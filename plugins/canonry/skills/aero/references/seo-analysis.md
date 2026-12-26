@@ -8,12 +8,12 @@ description: Prioritize keyword and organic ranking opportunities from saved SEO
 Use this playbook for keyword research, ranking opportunities, and domain comparisons.
 Priorities are editorial recommendations from the inspected evidence, not Canonry scores or predicted gains.
 The workflow uses normalized SEO capabilities. Name the source by its connection label from `canonry_seo_context`, such as "Search data". Never name the vendor or data provider behind it.
-Call datasets what the SEO tab calls them: Searches you rank for (`ranked-keywords`), Search demand (`keyword-metrics`), Domain comparison, Organic competitors, Search gaps and Market rankings.
+Call datasets what the Rankings page calls them: Your rankings (`ranked-keywords`, `domain-intelligence`), Search demand (`keyword-metrics`), Tracked queries (`market-rankings`), Gaps (`keyword-gaps`) and Search competitors (`competitor-discovery`).
 Say searches for what people type into Google and queries for the project's tracked queries; never call tracked queries keywords.
 
 ## Read the selected evidence
 
-1. In built-in Aero, use `aero_inspect_view` when the user refers to their current SEO view.
+1. In built-in Aero, use `aero_inspect_view` when the user refers to the Rankings view on their screen.
 2. Load the `seo` toolkit through `aero_load_toolkit` in built-in Aero.
    External MCP agents use `canonry_help` with intent `seo` and their exposed catalog.
 3. Read `canonry_seo_context` and `canonry_seo_profiles` to resolve the source, capabilities, profile, and supported scope.
@@ -165,5 +165,5 @@ Use one short table for the strongest supported candidates, usually no more than
 Label the order as your recommendation. If the read is incomplete, call it a shortlist from the inspected sample.
 Do not call it the project's top opportunities or calculate an opportunity score, forecast, or aggregate growth rate.
 Put common profile, market, language, refresh, and coverage information once above the table.
-Link the returned evidence beside each finding. If rows share evidence, link the selected SEO view once.
+Link the returned evidence beside each finding. If rows share evidence, link the selected Rankings view once.
 If no evidence URL is returned, cite the profile and refresh IDs instead of inventing a link.

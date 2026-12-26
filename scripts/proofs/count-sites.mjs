@@ -55,13 +55,16 @@ function returned(block) {
 }
 
 // Follow the actual field through a shorthand or a renamed constant. Reject
-// spreads and computed keys that could overwrite the value at publication.
+// computed keys and any spread after the field that could overwrite it.
 function property(object, key) {
   assert.ok(ts.isObjectLiteralExpression(object))
-  const found = one(object.properties.filter(p => {
+  const entries = [...object.properties]
+  const found = one(entries.filter(p => {
+    if (ts.isSpreadAssignment(p)) return false
     assert.ok(ts.isPropertyAssignment(p) || (ts.isShorthandPropertyAssignment(p) && !p.objectAssignmentInitializer))
     return name(p.name) === key
   }), key)
+  assert.ok(!entries.slice(entries.indexOf(found) + 1).some(ts.isSpreadAssignment), 'Spread after ' + key)
   return found.initializer ?? found.name
 }
 
@@ -645,7 +648,7 @@ locals(api, 'project-setup', 'checkStateOf', 'statuses', { results: accepts('$',
 locals(api, 'doctor/checks/seo-refresh', 'refreshReason', 'tasks', {
   partial: accepts('$.status', 'partial'), cancelled: accepts('$.status', 'cancelled'),
 })
-locals(api, 'measurement-discovery-v2', 'jaccard', '...left', { shared: flag('right.has($)') })
+locals('contracts', 'measurement-rebind', 'jaccard', '...left', { shared: flag('right.has($)') })
 locals(api, 'visibility-report-reader', 'summary', 'targetRows', {
   notMeasuredNoSources: flag('$.noSourcesOnly'), notMeasuredUnchecked: flag('$.uncheckedOnly'),
 })

@@ -9,7 +9,7 @@
 import { test, expect, onTestFinished, describe, afterEach } from 'vitest'
 
 import React from 'react'
-import { render, screen, cleanup, fireEvent, act, within } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, act, waitFor, within } from '@testing-library/react'
 
 import { AuthGate } from '../src/components/auth/AuthGate.js'
 import { handleAuthExpired } from '../src/api.js'
@@ -61,6 +61,8 @@ function dashboardFallback(urlStr: string) {
     })
   }
   if (/\/api\/v1\/projects(?:\?|$)/.test(urlStr)) return jsonResponse([dashboardProject])
+  if (urlStr.includes('/api/v1/status')) return jsonResponse({ projects: [] })
+  if (urlStr.includes('/ga/overview')) return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404)
   if (urlStr.includes('/projects/') && urlStr.endsWith('/overview')) return jsonResponse({}, 404)
   if (urlStr.includes('/runs/attention')) return jsonResponse({ since: '2026-01-01T00:00:00.000Z', items: [] })
   if (urlStr.includes('/runs')) return jsonResponse([])
@@ -185,8 +187,10 @@ describe('what a signed-in person sees', () => {
 
     const sidebar = within(screen.getByRole('complementary', { name: 'Primary navigation' }))
     expect(sidebar.getByText('owner')).toBeTruthy()
-    expect(sidebar.getByRole('button', { name: 'Sign out' })).toBeTruthy()
     expect(sidebar.getByRole('link', { name: 'Settings' })).toBeTruthy()
+    fireEvent.click(sidebar.getByRole('button', { name: /owner/ }))
+    const accountMenu = within(await screen.findByRole('menu', { name: 'Account menu' }))
+    expect(accountMenu.getByRole('menuitem', { name: 'Sign out' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
     const navigation = within(await screen.findByRole('dialog', { name: 'Navigation' }))
@@ -247,8 +251,13 @@ test('P2.7: one account does not inherit the cached data of the one before it', 
 
   const { container } = render(<AuthGate />)
   await screen.findByRole('heading', { name: 'Overview' })
-  const adminCache = readQueryCacheKeys(container)
-  expect(adminCache.some(key => /settings/i.test(key))).toBe(true)
+  // Open the view that loads the admin's service configuration.
+  const sidebar = within(screen.getByRole('complementary', { name: 'Primary navigation' }))
+  fireEvent.click(sidebar.getByRole('link', { name: 'Settings', exact: true }))
+  await screen.findByRole('heading', { name: 'Settings' })
+  await waitFor(() => expect(readQueryCacheKeys(container).some(key => /settings/i.test(key))).toBe(true))
+  fireEvent.click(sidebar.getByRole('link', { name: 'Overview', exact: true }))
+  await screen.findByRole('heading', { name: 'Overview' })
 
   // The administrator's session ends and a viewer signs in on the same tab.
   state.user = { name: 'watcher', role: 'viewer' }

@@ -23,6 +23,15 @@ import { formatMonthDay, formatSweepDay, observedInstant, type ObservedInstant }
  * (UI/CLI parity). Tested in `apps/web/test/visibility-trend-helpers.test.ts`.
  */
 
+/**
+ * The answers behind a cited rate on a competitor read: every answer whose
+ * engine returns sources, the same base AI Visibility divides by. Servers
+ * before `citationMeasuredResults` sent only the answers that listed a source.
+ */
+export function citedRateBase(counts: { sourceResults: number; citationMeasuredResults?: number }): number {
+  return counts.citationMeasuredResults ?? counts.sourceResults
+}
+
 /** Series keys for the two overall lines (overall mode plots both at once). */
 export const CITED_KEY = '__cited__'
 export const MENTIONED_KEY = '__mentioned__'
@@ -196,7 +205,8 @@ function toPercent(rate: number): number {
 
 /**
  * A rate as a chart value. A null rate (a cited rate with no answer whose
- * sources were checked) is a gap in the line, never a point at 0.
+ * sources were checked) gets no point, never a point at 0; the line joins
+ * across it.
  */
 function toPlotted(rate: number | null): number | null {
   return rate === null ? null : toPercent(rate)
@@ -517,7 +527,7 @@ export function trendToTone(direction: TrendDirection): MetricTone {
   }
 }
 
-// ── What changed: the query set and the models behind the trend ──
+// ── Setup changes: the query set and the models behind the trend ──
 
 type MetricsBucket = BrandMetricsDto['buckets'][number]
 
@@ -654,7 +664,7 @@ export function modelChangeRows(attribution: ModelAttribution, served: ServedMod
 }
 
 /**
- * The collapsed "What changed" line. It names what the latest point first
+ * The collapsed "Setup changes" line. It names what the latest point first
  * measured ("Sep 29 · 3 queries added · 4 new models"), or, when that point
  * brought nothing new, the day of the newest change. Null when nothing changed.
  */

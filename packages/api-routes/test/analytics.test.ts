@@ -1363,13 +1363,21 @@ describe('analytics fan-out (#480)', () => {
     expect(res.json().runId).toBe('ffffffff-ffff-ffff-ffff-fffffffff0a1')
   })
 
-  it('/analytics/sources runId=latest reads every location run of the newest sweep', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/sources?runId=latest' })
-    expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.payload)
-    expect(body.runIds).toEqual(['ffffffff-ffff-ffff-ffff-fffffffff0a1', '00000000-0000-0000-0000-0000000000a1'])
-    expect(body).toMatchObject({ runCount: 2, pooledAcrossRuns: true, runId: 'ffffffff-ffff-ffff-ffff-fffffffff0a1', answerTotal: 2 })
-    expect(body.filters.runId).toBe('latest')
+  it('/analytics/sources reads every location run of a sweep, by runId=latest or by naming each one', async () => {
+    const [michigan, florida] = ['ffffffff-ffff-ffff-ffff-fffffffff0a1', '00000000-0000-0000-0000-0000000000a1']
+    const read = (runId: string) => app.inject({ method: 'GET', url: `/api/v1/projects/fanout-analytics/analytics/sources?runId=${runId}` })
+    for (const runId of ['latest', `${florida},${michigan}`]) {
+      const res = await read(runId)
+      expect(res.statusCode, res.payload).toBe(200)
+      const body = JSON.parse(res.payload)
+      expect(body.runIds).toEqual([michigan, florida])
+      expect(body).toMatchObject({ runCount: 2, sweepCount: 1, pooledAcrossRuns: true, runId: michigan, answerTotal: 2, filters: { runId } })
+    }
+    expect((await read(florida)).json()).toMatchObject({ runCount: 1, runId: florida, runIds: [florida], answerTotal: 1 })
+    // One id nobody knows is an error, never a smaller count.
+    const unknown = await read(`${florida},run_unknown`)
+    expect(unknown.statusCode).toBe(404)
+    expect(unknown.json().error.message).toContain('run_unknown')
   })
 
   it('/analytics/sources refuses runId=latest when the latest sweep is outside the window', async () => {

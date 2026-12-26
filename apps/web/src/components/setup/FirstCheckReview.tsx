@@ -8,23 +8,24 @@ import { connectionUsesProviderAccount } from '../settings/ProviderConnectionTes
 
 /** What the first check does, for the info icon beside its heading. */
 export function firstCheckHelp(brand: string, usesAccount: boolean): string {
-  return `Asks each AI engine your queries and records whether answers mention ${brand} and whether they cite its site.${usesAccount ? ' It uses your provider account.' : ''}`
+  return `Asks each AI engine your queries and records whether answers mention ${brand} and whether they cite its site.${usesAccount ? ' Provider charges may apply.' : ''}`
 }
 
-/** The check spends a provider account unless every planned engine is a Local model server; until the preview loads, assume it does. */
+/** A held engine can resume before the operator confirms the check. */
 export function previewUsesProviderAccount(preview: RunPreviewDto | undefined): boolean {
-  return preview ? preview.engines.some(engine => connectionUsesProviderAccount(engine.provider)) : true
+  return preview?.engines.some(engine => connectionUsesProviderAccount(engine.provider)) ?? false
 }
 
 /**
  * The first AI Visibility check before it starts: the server's preview of what
  * it asks, the saved queries, and the actions that start it or step back.
  */
-export function FirstCheckReview({ preview, details, queries, usesAccount, alert, actions }: {
+export function FirstCheckReview({ preview, details, projectName, queries, usesAccount, alert, actions }: {
   /** The server's preview of this exact launch, read fresh. */
   preview: { data?: RunPreviewDto; isFetching: boolean; isError: boolean; refetch: () => unknown }
   /** Rows that lead the check's details, such as its website and market. */
   details: readonly RunPreviewDetail[]
+  projectName: string | null
   queries: readonly ApiQuery[]
   usesAccount: boolean
   /** Why the check cannot start, or why queuing it failed. */
@@ -40,14 +41,9 @@ export function FirstCheckReview({ preview, details, queries, usesAccount, alert
         failed={preview.isError}
         onRetry={() => { void preview.refetch() }}
         details={details}
+        queryReview={{ projectName, saved: queries }}
       />
-      <details>
-        <summary className="cursor-pointer py-2 text-label-14 text-link">Review saved queries</summary>
-        <ul className="detail-list mt-2" aria-label="Queries in this check">
-          {queries.map(query => <li key={query.id}>{query.query}</li>)}
-        </ul>
-      </details>
-      <p className="text-copy-13 text-secondary">{usesAccount ? 'Runs once using your provider account. No schedule is created.' : 'Runs once. No schedule is created.'}</p>
+      {preview.data?.canStart && !preview.isError ? <p className="text-copy-13 text-secondary">Runs once. No schedule is created.{usesAccount ? ' Provider charges may apply.' : null}</p> : null}
       {alert ? (
         <div role="alert" className="rounded-md border border-negative bg-negative-soft p-3 text-label-14 text-negative">
           <p>{alert}</p>

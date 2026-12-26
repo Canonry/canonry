@@ -14,7 +14,20 @@ Use a write-capable MCP connection to an instance with Google OAuth configured.
    access with Google. Read `canonry_ga_status` to confirm the effective
    property. A project with a service account uses that account first.
 
-The steps below cover service-account setup in the web dashboard and CLI.
+Before changing or disconnecting a shared property, read `revision` from `canonry_ga_status` or `cnry ga status <project> --format json`. Pass it as `expectedRevision` to `canonry_ga_connect` or `canonry_ga_disconnect`, or as `--expected-revision` to `cnry ga connect` or `cnry ga disconnect`. The dashboard sends it automatically. If the connection or the affected projects change, refresh status and review them again.
+
+## Connect in the dashboard
+
+1. Open **Project settings → Connections** and expand **Google Analytics**.
+2. An instance administrator chooses **Connect** and grants access in the Google window. If Canonry asks for the shared Google sign-in app first, set it up in **Settings**. An existing grant is reused.
+3. Pick the property, or enter its numeric **GA4 Property ID**, and choose **Connect**. Canonry verifies access. Projects on the same domain share this Google connection. A project service account takes precedence.
+4. Open **Activity** and choose **Sync from GA4** for the first reports. Later updates follow the **Data updates** schedule in **Project settings → Schedule and alerts**.
+
+The connected row has **Events that count as leads**, **Change property** and **Disconnect**.
+
+Saved reports belong to their property. They are kept when you change the property or disconnect, and return when you connect that property again. Disconnecting removes this project’s service account and, when this project made it, the domain’s shared GA4 sign-in. That disconnects every other project on the domain, so check them before confirming.
+
+The next steps cover the service account option.
 
 ---
 
@@ -82,12 +95,12 @@ The service account needs **Viewer** (or higher) access to your GA4 property.
 
 ### Web UI
 
-1. Navigate to your project → **Traffic** tab
+1. Open **Project settings → Connections**, expand **Google Analytics** and choose **Use a service account**.
 2. Enter your **GA4 Property ID** (the numeric ID from Step 4)
-3. Click **Upload .json key file** and select the service account key file you downloaded in Step 2
-4. Click **Connect GA4**
+3. Under **Service account key file**, choose the key file you downloaded in Step 2
+4. Click **Connect**
 
-Canonry verifies the credentials by making a test API call. On success, the page refreshes to show your traffic data.
+Canonry verifies access. Open **Activity** and choose **Sync from GA4** for the first reports. If you have several analytics sources, pick Google Analytics 4 there.
 
 ### CLI
 
@@ -111,14 +124,14 @@ GA4 connected for project "ainyc" (property 527609434).
 
 ### Web UI
 
-The **Traffic** tab on each project page provides:
+Open **Activity** in your project to see the following reports.
 
-- **Connection status** — shows the connected property ID and service account email
-- **Site traffic**: GA4 totals and daily charts for 7, 30, 90 or 180 days, compared with the previous period of the same length. Select a range and click Sync to refresh its traffic details.
-- **Top landing pages table** — sortable by sessions, organic sessions, users, and organic percentage
-- **Google organic search traffic**: GA4's "Google organic search traffic: Landing page + query string" report (clicks, impressions, CTR, average position and active users per landing page, with GA4's own Total row) for the last 7, 28, 90 or 180 days. Needs the property's Search Console link; see [Search Console landing pages](#search-console-landing-pages).
-- **Sync** — pull the latest traffic data from GA4
-- **Disconnect** — remove the GA4 connection. The property's stored data is kept and returns when you connect that property again
+- **Visitors**: visits, visits from search and from AI assistants, engaged visits and key events for 7, 30, 90 or 180 days, compared with the previous period of the same length. Pick a figure to chart it by day. Below it: channels, AI assistants and the pages AI visitors land on.
+- **Google organic search traffic**: open **Organic search** under Channels. This is GA4’s "Google organic search traffic: Landing page + query string" report (clicks, impressions, CTR, average position and active users per landing page, with GA4’s own Total row) for the last 7, 28, 90 or 180 days. Needs the property’s Search Console link; see [Search Console landing pages](#search-console-landing-pages).
+- **Pages**: page views, average time and pages per visit, then every page with its own figures.
+- **Social**: visits by platform, from ads or not, with conversions where they are measured.
+
+The property, the events that count as leads and **Disconnect** are in **Project settings → Connections**. Disconnect keeps the property’s stored data, and it returns when you connect that property again.
 
 ### CLI
 
@@ -228,7 +241,7 @@ You uploaded the wrong type of credential file. Make sure you downloaded a **ser
 
 You haven't connected GA4 to this project yet.
 
-**UI:** Navigate to the **Traffic** tab and use the connect form.
+**UI:** Open **Project settings → Connections**, expand **Google Analytics** and choose a connection method.
 
 **CLI:** Run `canonry ga connect` with your property ID and key file.
 

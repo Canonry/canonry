@@ -89,14 +89,24 @@ function counted(loop, variable, from, list) {
 // The prefix can be pruned arbitrarily. Every successful path must still
 // append one word at a time and end on an exact key. Check that no earlier
 // return can bypass the loop and that compilation only adds joined keys.
-function readLoop(fn) {
+function readLoop(fn, tree) {
+  const shortConst = tree.statements.find(s => ts.isVariableStatement(s)
+    && s.declarationList.declarations.some(d => d.name.getText() === 'SHORT_KEY_LENGTH'))
+  assert.ok(shortConst)
+  statement(local(shortConst, 'SHORT_KEY_LENGTH'), '4')
   const key = params(fn('brandKeyFromText'), ['value']).statements
   assert.equal(key.length, 1)
   statement(ret(key[0]), "brandWords(value).join('')")
   const size = params(fn('brandKeyLength', false), ['key']).statements
   assert.equal(size.length, 1)
   statement(ret(size[0]), '[...key].length')
-  const compiler = params(fn('compileBrandAliases'), ['aliases']).statements
+  const compileFn = fn('compileBrandAliases')
+  assert.ok(!compileFn.asteriskToken && !compileFn.modifiers?.some(m => m.kind !== ts.SyntaxKind.ExportKeyword))
+  assert.deepEqual(compileFn.parameters.map(p => name(p.name)), ['aliases', 'minKeyLength'])
+  assert.ok(!compileFn.parameters[0].initializer && !compileFn.parameters[0].dotDotDotToken && !compileFn.parameters[0].questionToken)
+  assert.ok(!compileFn.parameters[1].dotDotDotToken && !compileFn.parameters[1].questionToken)
+  statement(compileFn.parameters[1].initializer, '1')
+  const compiler = compileFn.body.statements
   assert.equal(compiler.length, 4)
   const [keys, longest, each, result] = compiler
   statement(local(keys, 'keys'), 'new Set<string>()')
@@ -108,22 +118,46 @@ function readLoop(fn) {
   assert.equal(compile.length, 5)
   statement(compile[0], 'if (!alias) continue')
   statement(local(compile[1], 'key'), 'brandKeyFromText(alias)')
-  statement(compile[2], 'if (!key) continue')
+  statement(compile[2], 'if (!key || key.length < minKeyLength) continue')
   statement(compile[3], 'keys.add(key)')
   statement(compile[4], 'if (key.length > longest) longest = key.length')
   statement(ret(result), '{ keys, longest }')
   const entry = params(fn('textContainsAnyBrandAlias'), ['text', 'aliases']).statements
   assert.equal(entry.length, 1)
   statement(ret(entry[0]), 'matcherMatchesText(compileBrandAliases(aliases), text)')
-  const body = params(fn('matcherMatchesText'), ['matcher', 'text']).statements
-  assert.equal(body.length, 9)
-  for (const [i, condition] of [[0, '!text || matcher.keys.size === 0'], [2, '!prepared'], [5, '!possible']]) {
-    statement(guard(body[i]), condition)
-    assert.equal(ret(body[i].thenStatement).kind, ts.SyntaxKind.FalseKeyword)
-  }
-  statement(local(body[1], 'prepared'), "typeof text === 'string' ? prepareBrandMatchText(text) : text")
-  statement(body[3], 'let possible = false')
-  const prefilter = body[4]
+  const anyCase = params(fn('textContainsAnyBrandAliasInAnyCase'), ['text', 'aliases']).statements
+  assert.equal(anyCase.length, 4)
+  statement(local(anyCase[0], 'matcher'), 'compileBrandAliases(aliases)')
+  statement(guard(anyCase[1]), '!text || matcher.keys.size === 0')
+  assert.equal(ret(anyCase[1].thenStatement).kind, ts.SyntaxKind.FalseKeyword)
+  statement(local(anyCase[2], 'prepared'), 'prepareBrandMatchText(text)')
+  statement(ret(anyCase[3]), 'prepared !== null && preparedTextMatches(matcher, prepared, IN_ANY_CASE)')
+  const counts = params(fn('keyCounts'), ['matcher', 'candidate', 'loose', 'hyphenTails', 'start', 'end', 'inCapitals']).statements
+  assert.equal(counts.length, 5)
+  const notKey = expr(guard(counts[0]), { 'matcher.keys.has(candidate)': '(next in keys)' })
+  assert.equal(ret(counts[0].thenStatement).kind, ts.SyntaxKind.FalseKeyword)
+  const longFloor = guard(counts[1])
+  assert.ok(ts.isBinaryExpression(longFloor))
+  statement(longFloor.left, 'candidate.length')
+  assert.equal(longFloor.operatorToken.kind, ts.SyntaxKind.GreaterThanEqualsToken)
+  statement(longFloor.right, 'SHORT_KEY_LENGTH')
+  assert.equal(ret(counts[1].thenStatement).kind, ts.SyntaxKind.TrueKeyword)
+  const isLoose = expr(guard(counts[2]), { loose: 'loose' })
+  assert.equal(ret(counts[2].thenStatement).kind, ts.SyntaxKind.FalseKeyword)
+  statement(local(counts[3], 'endsHyphenatedWord'), 'hyphenTails.has(start) && !hyphenTails.has(end + 1)')
+  const hyphenOk = expr(ret(counts[4]), { endsHyphenatedWord: 'endsHyphen', 'inCapitals(start, end)': 'caps' })
+  const outerEntry = params(fn('matcherMatchesText'), ['matcher', 'text']).statements
+  assert.equal(outerEntry.length, 4)
+  statement(guard(outerEntry[0]), '!text || matcher.keys.size === 0')
+  assert.equal(ret(outerEntry[0].thenStatement).kind, ts.SyntaxKind.FalseKeyword)
+  statement(local(outerEntry[1], 'prepared'), "typeof text === 'string' ? prepareBrandMatchText(text) : text")
+  statement(guard(outerEntry[2]), '!prepared')
+  assert.equal(ret(outerEntry[2].thenStatement).kind, ts.SyntaxKind.FalseKeyword)
+  statement(ret(outerEntry[3]), 'preparedTextMatches(matcher, prepared, null)')
+  const body = params(fn('preparedTextMatches'), ['matcher', 'prepared', 'inCapitals']).statements
+  assert.equal(body.length, 8)
+  statement(body[0], 'let possible = false')
+  const prefilter = body[1]
   assert.ok(ts.isForOfStatement(prefilter) && !prefilter.awaitModifier)
   statement(prefilter.initializer, 'const key')
   statement(prefilter.expression, 'matcher.keys')
@@ -131,31 +165,65 @@ function readLoop(fn) {
   const [possible] = prefilter.statement.statements
   statement(guard(possible), 'prepared.stripped.includes(key)')
   assert.deepEqual(possible.thenStatement.statements.map(node => node.getText()), ['possible = true', 'break'])
-  statement(local(body.at(-3), 'words'), 'wordsOfPreparedText(prepared)')
-  const outer = counted(body.at(-2), 'start', '0', 'words')
-  assert.equal(outer.length, 2)
+  statement(guard(body[2]), '!possible')
+  assert.equal(ret(body[2].thenStatement).kind, ts.SyntaxKind.FalseKeyword)
+  statement(local(body[3], 'runs'), 'wordsOfPreparedText(prepared)')
+  statement(body[4], 'const { words, tight, hyphenTails } = runs')
+  statement(local(body[5], 'capitals'), 'inCapitals ?? capitalsInPlace(prepared, runs)')
+  const outer = counted(body[6], 'start', '0', 'words')
+  assert.equal(outer.length, 3)
   statement(outer[0], "let candidate = ''")
-  const inner = counted(outer[1], 'end', 'start', 'words')
-  assert.equal(inner.length, 3)
-  const [append, hit, stop] = inner
+  statement(outer[1], 'let loose = false')
+  const inner = counted(outer[2], 'end', 'start', 'words')
+  assert.equal(inner.length, 4)
+  const [tighten, append, hit, stop] = inner
+  statement(guard(tighten), 'end > start && !tight[end]')
+  statement(tighten.thenStatement, 'loose = true')
   assert.ok(ts.isExpressionStatement(append) && ts.isBinaryExpression(append.expression))
   assert.equal(append.expression.operatorToken.kind, ts.SyntaxKind.PlusEqualsToken)
   statement(append.expression.left, 'candidate')
   const word = expr(append.expression.right, { 'words[end]': 'ws[0]' })
-  const match = expr(guard(hit), { 'matcher.keys.has(candidate)': 'next in keys' })
+  const match = expr(guard(hit), {
+    'keyCounts(matcher, candidate, loose, hyphenTails, start, end, capitals)': 'AliasKeyCounts(next, keys, nextLoose, endsHyphen(start, end), caps(start, end))',
+  })
   assert.equal(ret(hit.thenStatement).kind, ts.SyntaxKind.TrueKeyword)
   statement(guard(stop), 'candidate.length >= matcher.longest')
   assert.ok(ts.isBreakStatement(stop.thenStatement) && !stop.thenStatement.label)
-  assert.equal(ret(body.at(-1)).kind, ts.SyntaxKind.FalseKeyword)
+  assert.equal(ret(body[7]).kind, ts.SyntaxKind.FalseKeyword)
   return `
-ghost predicate AliasReadAt(ws: seq<AliasKey>, cur: AliasKey, keys: set<AliasKey>, cap: nat) {
-  if |ws| == 0 then false else
-  var next := cur + ${word};
-  if ${match} then true else if |next| >= cap then false else AliasReadAt(ws[1..], next, keys, cap)
+ghost predicate AliasKeyCounts(next: AliasKey, keys: set<AliasKey>, loose: bool, endsHyphen: bool, caps: bool) {
+  if ${notKey} then false
+  else if |next| >= 4 then true
+  else if ${isLoose} then false
+  else ${hyphenOk}
 }
 
-ghost predicate AliasReads(ws: seq<AliasKey>, keys: set<AliasKey>, cap: nat) {
-  |ws| > 0 && (AliasReadAt(ws, [], keys, cap) || AliasReads(ws[1..], keys, cap))
+ghost predicate AliasReadAt(ws: seq<AliasKey>, cur: AliasKey, loose: bool, start: nat, end: nat,
+                            keys: set<AliasKey>, cap: nat,
+                            tight: nat -> bool, endsHyphen: (nat, nat) -> bool, caps: (nat, nat) -> bool)
+  decreases |ws|
+{
+  if |ws| == 0 then false else
+  var nextLoose := loose || (end > start && !tight(end));
+  var next := cur + ${word};
+  if ${match} then true
+  else if |next| >= cap then false
+  else AliasReadAt(ws[1..], next, nextLoose, start, end + 1, keys, cap, tight, endsHyphen, caps)
+}
+
+ghost predicate AliasReadsFrom(ws: seq<AliasKey>, start: nat, keys: set<AliasKey>, cap: nat,
+                               tight: nat -> bool, endsHyphen: (nat, nat) -> bool, caps: (nat, nat) -> bool)
+  decreases |ws|
+{
+  |ws| > 0 && (
+    AliasReadAt(ws, [], false, start, start, keys, cap, tight, endsHyphen, caps) ||
+    AliasReadsFrom(ws[1..], start + 1, keys, cap, tight, endsHyphen, caps)
+  )
+}
+
+ghost predicate AliasReads(ws: seq<AliasKey>, keys: set<AliasKey>, cap: nat,
+                           tight: nat -> bool, endsHyphen: (nat, nat) -> bool, caps: (nat, nat) -> bool) {
+  AliasReadsFrom(ws, 0, keys, cap, tight, endsHyphen, caps)
 }
 `
 }
@@ -164,23 +232,51 @@ function overlap(fn, site) {
   const identity = params(fn('identityName'), ['name']).statements
   assert.equal(identity.length, 1)
   statement(ret(identity[0]), '{ name, key: brandKeyFromText(name) }')
+  const domainNames = params(fn('domainIdentityNames'), ['domain']).statements
+  assert.equal(domainNames.length, 2)
+  statement(local(domainNames[0], 'labelKey'), 'brandKeyFromText(brandLabelFromDomain(domain))')
+  const domainMap = ret(domainNames[1])
+  assert.ok(ts.isCallExpression(domainMap) && !domainMap.questionDotToken && domainMap.arguments.length === 1)
+  statement(domainMap.expression, 'competitorBrandAliases({ domain }).map')
+  const domainEntry = callback(domainMap.arguments[0], ['alias'], site).statements
+  assert.equal(domainEntry.length, 2)
+  statement(local(domainEntry[0], 'name'), 'identityName(alias)')
+  statement(ret(domainEntry[1]), 'name.key === labelKey && brandKeyLength(labelKey) < MIN_DOMAIN_BRAND_KEY_LENGTH ? { ...name, wordsOnly: true } : name')
+  const spell = params(fn('writtenWordsSpell'), ['name', 'key']).statements
+  assert.equal(spell.length, 3)
+  statement(local(spell[0], 'words'), 'brandWords(name)')
+  const spellOuter = counted(spell[1], 'start', '0', 'words')
+  assert.equal(spellOuter.length, 2)
+  statement(spellOuter[0], "let joined = ''")
+  const spellInner = spellOuter[1]
+  assert.ok(ts.isForStatement(spellInner) && ts.isBlock(spellInner.statement))
+  statement(spellInner.initializer, 'let end = start')
+  statement(spellInner.condition, 'end < words.length && joined.length < key.length')
+  statement(spellInner.incrementor, 'end++')
+  assert.equal(spellInner.statement.statements.length, 2)
+  statement(spellInner.statement.statements[0], 'joined += words[end]')
+  statement(spellInner.statement.statements[1], 'if (joined === key) return true')
+  assert.equal(ret(spell[2]).kind, ts.SyntaxKind.FalseKeyword)
   const found = params(fn('foundIn'), ['inner', 'outer']).statements
   assert.equal(found.length, 3)
   const [empty, short, contained] = found
   const missing = expr(guard(empty), { 'inner.key': '(|a| != 0)' })
   assert.equal(ret(empty.thenStatement).kind, ts.SyntaxKind.FalseKeyword)
-  const floor = guard(short)
+  const shortGuard = guard(short)
+  assert.ok(ts.isBinaryExpression(shortGuard) && shortGuard.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  const floor = shortGuard.left
   assert.ok(ts.isBinaryExpression(floor))
   statement(floor.left, 'inner.key.length')
   assert.equal(floor.operatorToken.kind, ts.SyntaxKind.LessThanToken)
   statement(floor.right, 'MIN_BRAND_ALIAS_KEY_LENGTH')
   assert.ok(Number.isSafeInteger(MIN_BRAND_ALIAS_KEY_LENGTH))
-  statement(ret(short.thenStatement), 'textContainsBrandAlias(outer.name, inner.name)')
+  statement(shortGuard.right, 'inner.wordsOnly')
+  statement(ret(short.thenStatement), 'writtenWordsSpell(outer.name, inner.key)')
   statement(ret(contained), 'outer.key.includes(inner.key)')
   const policy = params(fn('namesOverlap'), ['a', 'b']).statements
   assert.equal(policy.length, 1)
   const decision = expr(ret(policy[0]), {
-    'foundIn(a, b)': 'AliasFound(a, b, ab)', 'foundIn(b, a)': 'AliasFound(b, a, ba)',
+    'foundIn(a, b)': 'AliasFound(a, aWordsOnly, b, ab)', 'foundIn(b, a)': 'AliasFound(b, bWordsOnly, a, ba)',
   })
   const search = params(fn('overlappingName'), ['alias', 'names']).statements
   assert.equal(search.length, 1)
@@ -189,15 +285,15 @@ function overlap(fn, site) {
   const tests = [choose.left, choose.right].map(find => {
     const [check] = method(find, 'names', 'find', 1)
     return expr(callback(check, ['name'], site), {
-      'name.key': 'b.key', 'alias.key': 'a', 'namesOverlap(alias, name)': 'AliasOverlap(a, b.key, b.ab, b.ba)',
+      'name.key': 'b.key', 'alias.key': 'a', 'namesOverlap(alias, name)': 'AliasOverlap(a, false, b.key, b.wordsOnly, b.ab, b.ba)',
     })
   })
   return `
-ghost predicate AliasFound(a: AliasKey, b: AliasKey, whole: bool) {
-  if ${missing} then false else if |a| < ${MIN_BRAND_ALIAS_KEY_LENGTH} then whole else AliasContains(a, b)
+ghost predicate AliasFound(a: AliasKey, aWordsOnly: bool, b: AliasKey, whole: bool) {
+  if ${missing} then false else if |a| < ${MIN_BRAND_ALIAS_KEY_LENGTH} || aWordsOnly then whole else AliasContains(a, b)
 }
 
-ghost predicate AliasOverlap(a: AliasKey, b: AliasKey, ab: bool, ba: bool) {
+ghost predicate AliasOverlap(a: AliasKey, aWordsOnly: bool, b: AliasKey, bWordsOnly: bool, ab: bool, ba: bool) {
   ${decision}
 }
 
@@ -222,7 +318,7 @@ function manual(fn, site) {
   assert.equal(field(record, 'added'), 'entry.added === true')
   assert.equal(field(record, 'competitorKey'), 'normalizeCompetitorDomain(entry.domain)')
   assert.equal(field(record, 'aliasNames'), 'usableBrandAliases(aliases).map(identityName)')
-  assert.equal(field(record, 'domainNames'), 'competitorBrandAliases({ domain: entry.domain }).map(identityName)')
+  assert.equal(field(record, 'domainNames'), 'domainIdentityNames(entry.domain)')
   const find = callback(binding(fn, 'conflictsFor'), ['index', 'alias', 'explicit'], site).statements
   assert.equal(find.length, 4)
   statement(local(find[0], 'conflicts'), '[]')
@@ -362,7 +458,7 @@ function automatic(fn, site) {
   assert.equal(fields.properties.length, 10)
   assert.ok(fields.properties.every(p => ts.isShorthandPropertyAssignment(p) || ts.isPropertyAssignment(p)))
   assert.equal(field(fields, 'competitorKey'), 'competitorKey')
-  assert.equal(field(fields, 'domainNames'), 'competitorBrandAliases({ domain: entry.domain }).map(identityName)')
+  assert.equal(field(fields, 'domainNames'), 'domainIdentityNames(entry.domain)')
   assert.equal(field(fields, 'curatedNames'), 'usableBrandAliases(normalizeCompetitorAliases(entry.aliases)).map(identityName)')
   assert.equal(field(fields, 'blocked'), 'new Set(normalizeCompetitorAliases(entry.blockedAliases).map(brandKeyFromText))')
   const base = binding(fn, 'baseRejection')
@@ -379,8 +475,8 @@ function automatic(fn, site) {
   statement(drop.body, '({ domain: entry.domain, alias, reason, stored, ...extra })')
   const conditions = {
     'entry.blocked.has(name.key)': 'blocked',
-    'textContainsAnyBrandAlias(alias, entry.ownNames)': 'own',
-    'textContainsAnyBrandAlias(alias, entry.ownPinNames)': 'ownPin',
+    'textContainsAnyBrandAliasInAnyCase(alias, entry.ownNames)': 'own',
+    'textContainsAnyBrandAliasInAnyCase(alias, entry.ownPinNames)': 'ownPin',
     stored: 'stored', claim: 'AliasAny(a, project)',
   }
   const dropIf = (stmt, reason, condition, arity = 1) => {
@@ -426,7 +522,7 @@ function automatic(fn, site) {
   const clash = expr(callback(match, ['entry'], site), {
     'entry.index': 'y.idx', index: 'x.idx',
     'prepared[entry.index]!.competitorKey': 'y.owner', 'prepared[index]!.competitorKey': 'x.owner',
-    'namesOverlap(alias, entry.name)': 'AliasOverlap(x.key, y.key, false, false)',
+    'namesOverlap(alias, entry.name)': 'AliasOverlap(x.key, false, y.key, false, false, false)',
   })
   const [accept] = method(binding(fn, 'accepted'), 'fresh', 'filter', 1)
   const fresh = callback(accept, ['candidate'], site).statements
@@ -556,10 +652,10 @@ function extract() {
       if (track) site(node)
       return node
     }
-    if (file === reader) code += readLoop(fn)
+    if (file === reader) code += readLoop(fn, tree)
     else {
       imported(tree, './answer-visibility.js', 'MIN_BRAND_ALIAS_KEY_LENGTH', 'MIN_DOMAIN_BRAND_KEY_LENGTH')
-      imported(tree, './brand-matching.js', 'brandKeyFromText', 'brandKeyLength', 'textContainsBrandAlias', 'textContainsAnyBrandAlias')
+      imported(tree, './brand-matching.js', 'brandKeyFromText', 'brandKeyLength', 'brandWords', 'textContainsAnyBrandAliasInAnyCase')
       imported(tree, './record.js', 'asRecord')
       assert.equal(MIN_DOMAIN_BRAND_KEY_LENGTH, 4)
       code += layers(fn, site)

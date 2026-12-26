@@ -1,28 +1,67 @@
-import { formatModelName } from '@canonry/canonry-contracts'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
-import { AlertTriangle } from 'lucide-react'
-import { useQuery } from '@tanstack/react-query'
-import { useUnsavedChanges } from '../../hooks/use-unsaved-changes.js'
+import { Link, useRouter } from '@tanstack/react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { AlertTriangle, Bot } from 'lucide-react'
+import {
+  describeError,
+  formatModelName,
+  isOpenRouterRoute,
+  providerConnectionName,
+  ProviderKinds,
+  ProviderSelectionKinds,
+  resolveProviderRoute,
+  RunKinds,
+  RunStatuses,
+  SITE_AUDIT_MAX_PAGE_LIMIT,
+  SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
+  siteAuditPageBudgetSchema,
+  type QueryClass,
+  type SentimentBackfillPreview,
+} from '@canonry/canonry-contracts'
+import {
+  getApiV1ProjectsByNameMeasurementPlanOptions,
+  getApiV1ProjectsByNameMeasurementSetupOptions,
+  getApiV1ProjectsByNameRunsOptions,
+} from '@canonry/canonry-api-client/react-query'
 
-import { fetchSettings, isDashboardManagedRunKind, isEmbed, isPublicDemo, type ApiProject } from '../../api.js'
+import {
+  fetchSentimentSettings,
+  fetchSettings,
+  heyClient,
+  isDashboardManagedRunKind,
+  isEmbed,
+  isPublicDemo,
+  previewSentimentBackfill,
+  submitSentimentBackfill,
+  updateSentimentSettings,
+  type ApiProject,
+} from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
+import { useUnsavedChanges } from '../../hooks/use-unsaved-changes.js'
+import { formatSweepDay } from '../../lib/format-helpers.js'
+import { catalogRouteFamilies, isAnswerServiceRouteFor, isRoutedConnection, SWEEP_WORKFLOW } from '../../lib/provider-routes.js'
 import {
   FULL_SITE_PAGE_BUDGET_LABEL,
   PAGE_BUDGET_PRESETS,
   pageCountLabel,
   savedPageBudgetLabel,
 } from '../../lib/site-audit-page-budget.js'
+import { sameSites, scanSiteChoices, toggleSite } from '../../lib/site-audit-sites.js'
+import { addToast } from '../../lib/toast-store.js'
+import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
+import { sentimentQueryKey } from '../../queries/sentiment.js'
+import { ConnectionMark } from '../settings/ConnectionMark.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { OpenRouterModelPicker } from '../shared/OpenRouterModelPicker.js'
+import { Field, Fields, Saves, SettingRow, SettingSection } from '../shared/SettingRows.js'
 import { Button } from '../ui/button.js'
-import { describeError, isOpenRouterRoute, providerConnectionName, ProviderKinds, ProviderSelectionKinds, resolveProviderRoute, RunKinds, SITE_AUDIT_MAX_PAGE_LIMIT, SITE_AUDIT_ONBOARDING_PAGE_LIMIT, siteAuditPageBudgetSchema } from '@canonry/canonry-contracts'
-import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
-import { sameSites, scanSiteChoices, toggleSite } from '../../lib/site-audit-sites.js'
-import { catalogRouteFamilies, isAnswerServiceRouteFor, isRoutedConnection, SWEEP_WORKFLOW } from '../../lib/provider-routes.js'
+import { resolveAdvancedMeasurementMode } from './advanced-measurement/model.js'
 
-type EngineProject = Pick<ApiProject, 'name' | 'providers' | 'providerModels'>
-type EngineSave = Pick<ApiProject, 'providers' | 'providerModels'>
+type EngineProject = Pick<ApiProject, 'name' | 'providers' | 'providerModels' | 'configRevision'>
+type EngineSave = Pick<ApiProject, 'providers' | 'providerModels'> & { expectedConfigRevision?: number }
+
+const OUTLINE_BTN_CLASS =
+  'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50'
 
 function copyModels(models: Record<string, string> | undefined): Record<string, string> {
   return { ...(models ?? {}) }
@@ -42,49 +81,68 @@ export const ENGINE_SETTINGS_COPY = {
   saved: 'Engines saved.',
 } as const
 
-/**
- * Project-scoped provider selection and model inheritance. Kept apart from
- * metadata settings because a provider/model edit changes future execution,
- * not a project’s identity.
- */
-export function ProjectEngineSettingsSection({
-  project,
-  onSave,
-}: {
+interface EngineSettingsProps {
   project: EngineProject
   onSave: (next: EngineSave) => Promise<void>
-}) {
-  const { isAdmin } = useAccount()
-  // Do not request settings when this section is hidden for non-admins or embeds.
-  // Bookmarked Settings tabs must not trigger an unseen 403.
+  showMeasuring?: boolean
+  openRowId?: string | null
+  onOpenRowChange?: (rowId: string | null) => void
+}
+
+export function ProjectEngineSettingsSection(props: EngineSettingsProps) {
+  return <ProjectEngineEditor key={props.project.name} {...props} />
+}
+
+function routeHelp(provider: { name: string; kind?: string; defaultModel: string; profiles?: ReadonlyArray<{ description: string }> }): string {
+  if (provider.kind === 'answer-service') return provider.profiles?.[0]?.description ?? 'Search answer service profile.'
+  return isOpenRouterRoute(provider.name) ? provider.defaultModel : 'Model is detected/fixed for this browser engine.'
+}
+
+function ProjectEngineEditor({
+  project,
+  onSave,
+  showMeasuring = false,
+  openRowId,
+  onOpenRowChange,
+}: EngineSettingsProps) {
+  const { isAdmin, canWrite } = useAccount()
+  const embed = isEmbed()
+  const demo = isPublicDemo()
+  const editable = canWrite && !demo && !embed
+  const showEnginesSection = isAdmin && !embed
+  const hasRouter = Boolean(useRouter({ warn: false }) as unknown)
+
+  const [localOpen, setLocalOpen] = useState<string | null>(null)
+  const currentOpen = openRowId !== undefined ? openRowId : localOpen
+  const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+
+  const setRowOpen = (rowId: string, nextOpen: boolean, restoreFocus = false) => {
+    const next = nextOpen ? rowId : null
+    if (!nextOpen && restoreFocus) {
+      queueMicrotask(() => buttonRefs.current[rowId]?.focus())
+    }
+    if (openRowId === undefined) setLocalOpen(next)
+    onOpenRowChange?.(next)
+  }
+
+  const draftRevision = useRef<number | undefined>(undefined)
   const settings = useQuery({
     queryKey: ['settings'],
     queryFn: fetchSettings,
     staleTime: 60_000,
-    enabled: isAdmin && !isEmbed(),
+    enabled: showEnginesSection,
   })
-  useEffect(() => {
-    if (!settings.isLoading && window.location.hash === '#answer-engines') {
-      document.getElementById('answer-engines')?.scrollIntoView({ block: 'start' })
-    }
-  }, [settings.isLoading, project.name])
+
   const [automatic, setAutomatic] = useState(project.providers.length === 0)
   const [selected, setSelected] = useState<string[]>(project.providers)
   const [addedRoutes, setAddedRoutes] = useState<string[]>(project.providers.filter(isOpenRouterRoute))
   const [models, setModels] = useState<Record<string, string>>(() => copyModels(project.providerModels))
   const [saved, setSaved] = useState<EngineSave>({ providers: project.providers, providerModels: copyModels(project.providerModels) })
   const [saving, setSaving] = useState(false)
-  // Once the operator has touched the form, background dashboard refetches (which
-  // hand down a fresh `project` object identity even when the data is unchanged)
-  // must not reset their in-progress edits — mirror ProjectSettingsSection's
-  // `editing` guard.
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // Said beside Save engines, where the "not saved" note was, until the next edit.
-  const [notice, setNotice] = useState<string | null>(null)
-  const [engineSearch, setEngineSearch] = useState('')
-  const [selectedOnly, setSelectedOnly] = useState(false)
   const customInput = useRef<HTMLInputElement>(null)
+  const fieldId = useId()
 
   const catalog = useMemo(() => settings.data?.providerCatalog ?? [], [settings.data])
   const routeFamilies = useMemo(() => catalogRouteFamilies(catalog), [catalog])
@@ -93,21 +151,27 @@ export function ProjectEngineSettingsSection({
     () => new Set((settings.data?.providers ?? []).filter(provider => provider.configured).map(provider => provider.name)),
     [settings.data],
   )
-  // Engines "All configured" would run: never a routed connection, so a newly
-  // connected gateway or answer service never joins an existing project.
-  // The connection a row's credentials come from: an answer-service profile
-  // names it; any other route resolves it through the route families.
-  const rowConnection = (provider: { name: string; connection?: string | null }) => provider.connection ?? providerConnectionName(provider.name, routeFamilies)
-  const automaticEngines = useMemo(() => [...configured].filter(name => !isRoutedConnection(name, routeFamilies)), [configured, routeFamilies])
+  const rowConnection = (provider: { name: string; connection?: string | null }) =>
+    provider.connection ?? providerConnectionName(provider.name, routeFamilies)
+  const automaticEngines = useMemo(
+    () => [...configured].filter(name => !isRoutedConnection(name, routeFamilies)),
+    [configured, routeFamilies],
+  )
+
   const rows = useMemo(() => {
     const instanceModels = new Map(settings.data?.providers.map(provider => [provider.name, provider.model]))
-    const known = new Map(catalog.filter(entry => {
-      if (isRoutedConnection(entry.name, routeFamilies)) return false
-      if (isOpenRouterRoute(entry.name)) return addedRoutes.includes(entry.name) || selected.includes(entry.name)
-      // Answer-service profiles are opt-in rows, offered once their service is connected.
-      if (entry.kind === 'answer-service') return selected.includes(entry.name) || (isAnswerServiceRouteFor(entry, SWEEP_WORKFLOW) && configured.has(entry.connection ?? entry.name))
-      return true
-    }).map(entry => [entry.name, { ...entry, defaultModel: instanceModels.get(entry.name) || entry.defaultModel }]))
+    const known = new Map(
+      catalog
+        .filter(entry => {
+          if (isRoutedConnection(entry.name, routeFamilies)) return false
+          if (isOpenRouterRoute(entry.name)) return addedRoutes.includes(entry.name) || selected.includes(entry.name)
+          if (entry.kind === 'answer-service') {
+            return selected.includes(entry.name) || (isAnswerServiceRouteFor(entry, SWEEP_WORKFLOW) && configured.has(entry.connection ?? entry.name))
+          }
+          return true
+        })
+        .map(entry => [entry.name, { ...entry, defaultModel: instanceModels.get(entry.name) || entry.defaultModel }]),
+    )
     for (const provider of [...Object.keys(models), ...addedRoutes, ...selected]) {
       if (!known.has(provider)) {
         const pinned = resolveProviderRoute(provider, routeFamilies)?.selection
@@ -123,9 +187,11 @@ export function ProjectEngineSettingsSection({
         })
       }
     }
-    const profileOrder = new Map(catalog
-      .filter(entry => entry.selectionKind === ProviderSelectionKinds.profile)
-      .flatMap(entry => (entry.profiles ?? []).map((profile, index) => [profile.route, { service: entry.displayName, index }] as const)))
+    const profileOrder = new Map(
+      catalog
+        .filter(entry => entry.selectionKind === ProviderSelectionKinds.profile)
+        .flatMap(entry => (entry.profiles ?? []).map((profile, index) => [profile.route, { service: entry.displayName, index }] as const)),
+    )
     return [...known.values()].sort((a, b) => {
       const left = profileOrder.get(a.name)
       const right = profileOrder.get(b.name)
@@ -134,23 +200,22 @@ export function ProjectEngineSettingsSection({
         || a.displayName.localeCompare(b.displayName)
     })
   }, [catalog, models, settings.data?.providers, addedRoutes, selected, routeFamilies, configured])
+
   const hasModelChange = !sameModels(models, saved.providerModels)
   const draftProviders = automatic ? [] : selected
   const hasProviderChange = draftProviders.length !== saved.providers.length
     || draftProviders.some(provider => !saved.providers.includes(provider))
   const hasUnsavedChanges = hasProviderChange || hasModelChange
   const guard = useUnsavedChanges(hasUnsavedChanges, saving)
-  // Models added through the picker are only staged: they run once Save engines stores them.
-  const unsavedModels = draftProviders.filter(provider => isOpenRouterRoute(provider) && !saved.providers.includes(provider)).length
   const openRouterAvailable = Boolean(openRouterCatalog) && configured.has('openrouter')
+  const noDirectEngine = configured.size > 0 && automaticEngines.length === 0
 
+  const editingRef = useRef(editing)
+  const savingRef = useRef(saving)
+  editingRef.current = editing
+  savingRef.current = saving
   useEffect(() => {
-    // Re-sync from the prop only on a genuine project change, and never while the
-    // operator is mid-edit — a background dashboard refetch hands down a fresh
-    // `project` identity with unchanged data, and resetting then would wipe the
-    // in-progress selection. `editing`/`saving` are intentionally read but not in
-    // the dep list: their transitions must not themselves trigger a re-sync.
-    if (saving || editing) return
+    if (savingRef.current || editingRef.current) return
     const next = { providers: project.providers, providerModels: copyModels(project.providerModels) }
     setSaved(next)
     setAutomatic(next.providers.length === 0)
@@ -160,16 +225,9 @@ export function ProjectEngineSettingsSection({
   }, [project])
 
   function startEditing() {
+    if (!editing) draftRevision.current = project.configRevision
     setEditing(true)
-    setNotice(null)
-  }
-
-  function chooseEngines() {
-    startEditing()
-    setAutomatic(false)
-    // Preserve a previous explicit draft during this edit session. First entry
-    // materializes from the currently configured catalogue.
-    if (selected.length === 0) setSelected(automaticEngines)
+    setError(null)
   }
 
   function setModel(provider: string, value: string, currentIsKnown = false) {
@@ -177,9 +235,6 @@ export function ProjectEngineSettingsSection({
     setModels(current => {
       const next = { ...current }
       if (value === '__inherit__') delete next[provider]
-      // Switching to custom from a known catalog id must actually enter custom
-      // mode. Keeping the known id would make `selectValue` recompute back to it,
-      // so the custom input would never render — clear it to an empty draft.
       else if (value === '__custom__') next[provider] = currentIsKnown ? '' : (next[provider] ?? '')
       else next[provider] = value
       return next
@@ -187,46 +242,63 @@ export function ProjectEngineSettingsSection({
     if (value === '__custom__') queueMicrotask(() => customInput.current?.focus())
   }
 
-  function toggleProvider(provider: string, checked: boolean) {
-    startEditing()
-    // With no direct engine, rows show before any mode is chosen, so a ticked
-    // row is an explicit choice: automatic mode would save no engines.
-    setAutomatic(false)
-    setSelected(current => checked ? [...new Set([...current, provider])] : current.filter(name => name !== provider))
-  }
-
-  function cancel() {
+  function cancel(rowId: string) {
     setEditing(false)
-    setAutomatic(saved.providers.length === 0)
-    setSelected(saved.providers)
-    setAddedRoutes(saved.providers.filter(isOpenRouterRoute))
-    setModels(copyModels(saved.providerModels))
+    draftRevision.current = undefined
+    setSaved({ providers: project.providers, providerModels: copyModels(project.providerModels) })
+    setAutomatic(project.providers.length === 0)
+    setSelected(project.providers)
+    setAddedRoutes(project.providers.filter(isOpenRouterRoute))
+    setModels(copyModels(project.providerModels))
     setError(null)
-    setNotice(null)
+    setRowOpen(rowId, false, true)
   }
 
-  async function save() {
-    if (settings.isError || settings.isLoading || (!automatic && selected.length === 0)) return
-    if (Object.entries(models).some(([provider, model]) => (automatic || selected.includes(provider)) && !model.trim())) {
+  async function save(
+    rowId: string,
+    override?: { nextAutomatic?: boolean; nextSelected?: string[]; nextModels?: Record<string, string> },
+  ) {
+    const nextAuto = override?.nextAutomatic ?? automatic
+    const nextSel = override?.nextSelected ?? selected
+    const nextMod = override?.nextModels ?? models
+
+    if (!editable || saving || settings.isError || settings.isLoading) return
+    if (!nextAuto && nextSel.length === 0) {
+      setError('Choose at least one configured engine.')
+      return
+    }
+    if (Object.entries(nextMod).some(([provider, model]) => (nextAuto || nextSel.includes(provider)) && !model.trim())) {
       setError('Enter a custom model ID or use the instance setting.')
       return
     }
+
     setSaving(true)
     setError(null)
-    setNotice(null)
     try {
-      // Only persist overrides the operator can actually manage: drop blank
-      // custom drafts and (in choose mode) overrides for unselected engines, so a
-      // deselected engine's model never lingers and silently re-applies later.
       const providerModels = Object.fromEntries(
-        Object.entries(models).filter(([provider, model]) =>
-          model.trim() !== '' && (automatic || selected.includes(provider))).map(([provider, model]) => [provider, model.trim()]),
+        Object.entries(nextMod)
+          .filter(([provider, model]) => model.trim() !== '' && (nextAuto || nextSel.includes(provider)))
+          .map(([provider, model]) => [provider, model.trim()]),
       )
-      const next = { providers: automatic ? [] : selected, providerModels }
+      const next: EngineSave = {
+        providers: nextAuto ? [] : nextSel,
+        providerModels,
+        expectedConfigRevision: draftRevision.current ?? project.configRevision,
+      }
       await onSave(next)
+      draftRevision.current = undefined
       setSaved({ providers: [...next.providers], providerModels: copyModels(next.providerModels) })
+      setAutomatic(nextAuto)
+      setSelected(nextSel)
+      setModels(copyModels(next.providerModels))
       setEditing(false)
-      setNotice(ENGINE_SETTINGS_COPY.saved)
+      setRowOpen(rowId, false, true)
+      addToast({
+        title: ENGINE_SETTINGS_COPY.saved,
+        tone: 'positive',
+        dedupeKey: `project:engines:${project.name}`,
+        dedupeMode: 'replace',
+      })
     } catch (cause) {
       setError(describeError(cause))
     } finally {
@@ -234,166 +306,605 @@ export function ProjectEngineSettingsSection({
     }
   }
 
-  if (isEmbed() || !isAdmin) return null
-  if (settings.isLoading) {
-    return <section className="project-engine-settings" aria-busy="true"><p role="status" className="text-copy-14 text-secondary">Loading engine settings…</p></section>
-  }
-  if (settings.isError) {
-    return (
-      <section className="project-engine-settings">
-        <h2>Answer engines</h2>
-        <p role="alert" className="text-copy-14 text-negative-400">Could not load the engine catalogue. Saving is disabled until it is available.</p>
-        <Button type="button" variant="outline" size="sm" onClick={() => void settings.refetch()}>Retry</Button>
-      </section>
-    )
-  }
-  if (catalog.length === 0) {
-    return (
-      <section className="project-engine-settings">
-        <h2>Answer engines</h2>
-        <p role="alert" className="text-copy-14 text-negative-400">The engine catalogue is incomplete. Saving is disabled so existing project overrides cannot be cleared.</p>
-        <Button type="button" variant="outline" size="sm" onClick={() => void settings.refetch()}>Retry</Button>
-      </section>
-    )
-  }
-  if (configured.size === 0 && selected.length === 0 && !hasUnsavedChanges) {
-    return <section className="project-engine-settings"><h2>Answer engines</h2><p className="text-copy-14 text-secondary">Configure an answer engine in <Link to="/settings" className="text-link">global Settings</Link> before choosing project engines.</p></section>
-  }
-
-  // With no direct engine connected, "All connected engines" would run nothing
-  // (OpenRouter models and search answer services run only where chosen), so
-  // the panel leads with choosing what runs instead of offering that mode.
-  const noDirectEngine = configured.size > 0 && automaticEngines.length === 0
-  const onlyOpenRouter = noDirectEngine && configured.size > 0 && [...configured].every(name => name === 'openrouter')
-  const connectionNames = (settings.data?.providers ?? []).filter(provider => provider.configured).map(provider => provider.displayName)
-  const connectedLabel = connectionNames.length === 0 ? 'No connections configured. Saved selections remain below.' : `${connectionNames.length > 1 ? `${connectionNames.slice(0, -1).join(', ')} and ${connectionNames.at(-1)}` : connectionNames[0]} connected`
-  const engineHelp = onlyOpenRouter
-    ? 'OpenRouter runs only the models you choose here. A direct engine connected later in Settings can run too.'
-    : noDirectEngine
-      ? 'Search answer services and OpenRouter models run only where you choose them. A direct engine connected later in Settings can run too.'
-      : 'All connected engines includes engines connected later in global Settings. Search answer services and OpenRouter models run only where you choose them.'
-  const visibleRows = rows.filter(provider => (selected.includes(provider.name) || configured.has(rowConnection(provider)))
-    && (!selectedOnly || selected.includes(provider.name))
-    && `${provider.displayName} ${provider.name} ${provider.defaultModel}`.toLowerCase().includes(engineSearch.trim().toLowerCase()))
-  const showSave = !noDirectEngine || selected.length > 0 || hasUnsavedChanges
-  const connectLink = rows.some(provider => !configured.has(rowConnection(provider)))
-    ? <Link to="/settings" className="block w-fit text-label-14 text-secondary underline decoration-border-strong underline-offset-4 hover:text-heading">Connect another engine</Link>
-    : null
-
   function addRoutes(routes: string[]) {
     startEditing()
+    const baseSelected = automatic ? automaticEngines : selected
+    const nextSelected = [...new Set([...baseSelected, ...routes])]
     setAutomatic(false)
     setAddedRoutes(current => [...new Set([...current, ...routes])])
-    setSelected(current => [...new Set([...(automatic ? automaticEngines : current), ...routes])])
+    setSelected(nextSelected)
   }
 
-  function engineRow(provider: (typeof rows)[number]) {
-    const checked = selected.includes(provider.name)
-    const configuredNow = configured.has(rowConnection(provider))
-    const routed = isOpenRouterRoute(provider.name)
-    const stale = checked && !configuredNow
-    const model = models[provider.name]
-    const known = provider.knownModels.some(item => item.id === model)
-    const selectValue = model === undefined ? '__inherit__' : known ? model : '__custom__'
-    return (
-      <div key={provider.name} className="project-engine-row">
-        <label className="project-engine-provider w-full"><input type="checkbox" aria-label={routed ? providerDisplayName(provider.name, catalog) : undefined} checked={checked} disabled={!configuredNow && !checked} onChange={event => toggleProvider(provider.name, event.target.checked)} /> <span title={routed ? provider.defaultModel : undefined}>{routed ? formatModelName(provider.defaultModel, openRouterCatalog?.knownModels) : provider.displayName}</span>{routed && <span className="ml-auto text-label-14 text-secondary">via OpenRouter</span>}{!routed && !provider.modelConfigurable && <InfoTooltip text={routeHelp(provider)} />}{stale && <span className="text-label-12 text-caution-400">Not configured, skipped</span>}</label>
-        {stale && <Link to="/settings" hash={`provider-${rowConnection(provider)}`} className="text-label-12 text-link">Manage connection</Link>}
-        {checked && (provider.modelConfigurable ? (
-          <div className="project-engine-model">
-            <label htmlFor={`project-model-${provider.name}`}>Model</label>
-            <select id={`project-model-${provider.name}`} value={selectValue} onChange={event => setModel(provider.name, event.target.value, known)}>
-              <option value="__inherit__">Use instance setting: {provider.defaultModel || 'default'}</option>
-              {provider.knownModels.map(item => <option key={item.id} value={item.id}>{item.displayName}</option>)}
-              <option value="__custom__">Custom model ID…</option>
-            </select>
-            {selectValue === '__custom__' && <input ref={customInput} aria-label={`${provider.displayName} custom model ID`} value={model ?? ''} onChange={event => { startEditing(); setModels(current => ({ ...current, [provider.name]: event.target.value })) }} aria-describedby={`project-model-hint-${provider.name}`} />}
-            <p id={`project-model-hint-${provider.name}`} className="project-engine-help flex items-center gap-1.5">{model ? 'Project override' : 'Instance setting'} <InfoTooltip text={provider.modelValidationHint} /></p>
-          </div>
-        ) : null)}
-      </div>
-    )
-  }
-
-  const groups = new Map<string, typeof visibleRows>()
-  for (const provider of visibleRows) {
-    let label: string
-    if (isOpenRouterRoute(provider.name) || provider.kind === ProviderKinds['answer-service']) {
-      const connection = rowConnection(provider)
-      label = catalog.find(entry => entry.name === connection)?.displayName ?? connection
-    } else label = provider.mode === 'browser' ? 'Browser engines' : 'Direct engines'
-    const group = groups.get(label) ?? []
-    group.push(provider)
-    groups.set(label, group)
-  }
-  const engineList = <>
-    <div className="mt-3 flex flex-wrap items-center gap-3">
-      <input type="search" aria-label="Search answer engines" className="setup-input min-w-0 flex-1" placeholder="Search engines, models or profiles" value={engineSearch} onChange={event => setEngineSearch(event.target.value)} />
-      <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={selectedOnly} onChange={event => setSelectedOnly(event.target.checked)} />Selected only</label>
-    </div>
-    {[...groups].map(([label, entries]) => <div key={label} className="mt-4"><h3 className="mb-2 text-label-12 text-secondary">{label}</h3><div className="project-engine-list">{entries.map(engineRow)}</div></div>)}
-    {visibleRows.length === 0 && <p className="py-4 text-copy-14 text-secondary">No engines match this filter.</p>}
-  </>
+  const visibleRows = rows.filter(provider => configured.has(rowConnection(provider)) || selected.includes(provider.name))
 
   return (
-    <section id="answer-engines" className="project-engine-settings scroll-mt-24" aria-busy={saving}>
-      <div className="flex items-center gap-2">
-        <h2>Answer engines</h2>
-        <InfoTooltip text={engineHelp} />
-      </div>
-      {configured.size === 0 && <p className="mt-3 text-copy-14 text-caution-400">No connections configured. Saved selections remain below. Automatic selection resumes when a direct engine is connected.</p>}
-      {noDirectEngine ? (
-        <fieldset disabled={saving} className="project-engine-fieldset">
-          <legend className="sr-only">Engines to run</legend>
-          <p className="text-copy-14 text-heading">{connectedLabel}</p>
-          {selected.length === 0 && <p className="text-copy-14-strong text-caution-400">{onlyOpenRouter ? 'No models selected.' : 'Nothing selected to run.'}</p>}
-          {engineList}
-          <div className="space-y-2 pb-2">
-            {openRouterAvailable && openRouterCatalog ? <OpenRouterModelPicker triggerLabel={selected.some(isOpenRouterRoute) ? 'Add models' : onlyOpenRouter ? 'Choose models' : 'Choose OpenRouter models'} catalog={openRouterCatalog} selected={selected} disabled={saving} onAdd={addRoutes} /> : null}
-            {connectLink}
-          </div>
-        </fieldset>
-      ) : (
-        <fieldset disabled={saving} className="project-engine-fieldset">
-          <legend className="sr-only">Engines to run</legend>
-          <label><input type="radio" checked={automatic} onChange={() => { startEditing(); setAutomatic(true) }} /> All connected engines</label>
-          <label><input type="radio" checked={!automatic} onChange={chooseEngines} /> Choose engines</label>
-          {automatic && <div className="py-2 text-copy-14 text-secondary"><p>{automaticEngines.map(name => settings.data?.providers.find(provider => provider.name === name)?.displayName ?? name).join(' · ')}</p><p className="mt-1 text-label-12 text-muted">Future direct engine connections are included automatically.</p></div>}
-          {!automatic && engineList}
-          <div className="space-y-2 pb-2">
-            {openRouterAvailable && openRouterCatalog ? <OpenRouterModelPicker trigger="link" triggerLabel="Add OpenRouter models" catalog={openRouterCatalog} selected={selected} disabled={saving} onAdd={addRoutes} /> : null}
-            {connectLink}
-          </div>
-        </fieldset>
-      )}
-      <div className="mt-4 space-y-3 empty:hidden">
-        {!noDirectEngine && !automatic && selected.length === 0 && <p role="alert" className="text-copy-14 text-negative-400">Choose at least one configured engine.</p>}
-        {error && <p role="alert" className="text-copy-14 text-negative-400">{error}</p>}
-        {unsavedModels > 0 && !saving && <p role="status" className="text-copy-14 text-secondary">{unsavedModels === 1 ? '1 model added, not saved' : `${unsavedModels} models added, not saved`}</p>}
-        {notice && <p role="status" className="text-copy-14 text-positive">{notice}</p>}
-        {hasModelChange && <p className="flex items-center gap-1.5 text-copy-14 text-caution-400"><AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />Model changed <InfoTooltip text="Existing history remains visible. If the recorded model changes, month-to-month comparison may exclude that engine." /></p>}
-        {showSave && (
-          <div className="space-y-2">
-            <div className="flex gap-2"><Button type="button" variant={hasUnsavedChanges ? 'default' : 'outline'} onClick={() => void save()} disabled={saving || (!automatic && selected.length === 0)}>{saving ? 'Saving engines…' : 'Save engines'}</Button><Button type="button" variant="outline" onClick={cancel} disabled={saving}>Cancel</Button></div>
-            <p className="text-copy-14 text-secondary">Applies on the next check</p>
-          </div>
-        )}
-      </div>
+    <>
+      {showEnginesSection ? (
+        <SettingSection id="answer-engines" title="AI engines">
+          {settings.isLoading ? (
+            <p role="status" className="py-4 text-copy-14 text-secondary">Loading AI engine settings…</p>
+          ) : settings.isError || catalog.length === 0 ? (
+            <div className="grid gap-3 py-4">
+              <p role="alert" className="text-copy-14 text-negative">
+                {settings.isError
+                  ? 'Could not load the engine catalogue. Saving is disabled until it is available.'
+                  : 'The engine catalogue is incomplete. Saving is disabled so existing project overrides cannot be cleared.'}
+              </p>
+              <div>
+                <button type="button" onClick={() => void settings.refetch()} className={OUTLINE_BTN_CLASS}>
+                  Retry
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <SettingRow
+                id="g-all"
+                name="Which engines"
+                mark={<Bot className="size-5" />}
+                value={noDirectEngine ? `${selected.length} picked` : automatic ? 'All connected' : `${selected.length} picked`}
+                open={currentOpen === 'g-all'}
+                onToggle={next => {
+                  setError(null)
+                  setRowOpen('g-all', next)
+                }}
+                buttonRef={el => { buttonRefs.current['g-all'] = el }}
+              >
+                {noDirectEngine ? (
+                  <p>
+                    Search answer services and OpenRouter models run only where you turn them on. A direct engine connected later in Settings can run too.
+                  </p>
+                ) : (
+                  <Fields>
+                    <Field
+                      label="AI checks ask"
+                      wide
+                      htmlFor={`${fieldId}-which-engines`}
+                      help="Every connected engine includes ones you connect later. OpenRouter models and search answers run only where you turn them on"
+                    >
+                      <select
+                        id={`${fieldId}-which-engines`}
+                        disabled={!editable || saving}
+                        value={automatic ? 'all' : 'picked'}
+                        onChange={event => {
+                          startEditing()
+                          const nextAuto = event.target.value === 'all'
+                          setAutomatic(nextAuto)
+                          if (!nextAuto && selected.length === 0) setSelected(automaticEngines)
+                        }}
+                      >
+                        <option value="all">Every connected engine</option>
+                        <option value="picked">Only the ones turned on below</option>
+                      </select>
+                    </Field>
+                  </Fields>
+                )}
+
+                {openRouterAvailable && openRouterCatalog && editable ? (
+                  <div>
+                    <OpenRouterModelPicker
+                      trigger="link"
+                      triggerLabel={selected.some(isOpenRouterRoute) ? 'Add OpenRouter models' : 'Choose OpenRouter models'}
+                      catalog={openRouterCatalog}
+                      onRetry={() => { void settings.refetch() }}
+                      selected={selected}
+                      disabled={saving}
+                      onAdd={addRoutes}
+                    />
+                  </div>
+                ) : null}
+
+                {editable ? (
+                  <Saves
+                    saving={saving}
+                    disabled={!hasUnsavedChanges || (!automatic && selected.length === 0)}
+                    onSave={() => void save('g-all')}
+                    onCancel={() => cancel('g-all')}
+                    status={error}
+                    statusTone="negative"
+                    extras={
+                      hasRouter && rows.some(provider => !configured.has(rowConnection(provider))) ? (
+                        <Link to="/settings" className="text-copy-15-strong text-link hover:underline">
+                          Connect another engine
+                        </Link>
+                      ) : undefined
+                    }
+                  />
+                ) : null}
+              </SettingRow>
+
+              {visibleRows.map(provider => {
+                const rowId = `g-${provider.name}`
+                const routed = isOpenRouterRoute(provider.name)
+                const connName = rowConnection(provider)
+                const configuredNow = configured.has(connName)
+                const isOn = automatic
+                  ? (!isRoutedConnection(provider.name, routeFamilies) && provider.kind !== ProviderKinds['answer-service'] && configuredNow)
+                  : selected.includes(provider.name)
+                const stale = selected.includes(provider.name) && !configuredNow
+                const model = models[provider.name]
+                const known = provider.knownModels.some(item => item.id === model)
+                const selectValue = model === undefined ? '__inherit__' : known ? model : '__custom__'
+                const effectiveModel = model || provider.defaultModel || 'The maker’s default'
+                const displayName = routed
+                  ? `${formatModelName(provider.defaultModel, openRouterCatalog?.knownModels)} via OpenRouter`
+                  : provider.displayName.replace(' (Browser)', ' in Chrome')
+
+                const markId = routed
+                  ? 'provider-openrouter'
+                  : provider.mode === 'browser'
+                    ? 'browser-connection'
+                    : `provider-${connName}`
+
+                const handleToggleEngine = () => {
+                  const baseList = automatic ? automaticEngines : selected
+                  const nextSelected = isOn
+                    ? baseList.filter(name => name !== provider.name)
+                    : [...new Set([...baseList, provider.name])]
+                  void save(rowId, { nextAutomatic: false, nextSelected })
+                }
+
+                return (
+                  <SettingRow
+                    key={provider.name}
+                    id={rowId}
+                    name={displayName}
+                    mark={<ConnectionMark id={markId} fallback={Bot} />}
+                    value={isOn && !stale ? effectiveModel : undefined}
+                    quiet={stale ? 'Not configured, skipped' : !isOn ? 'Off' : undefined}
+                    open={currentOpen === rowId}
+                    onToggle={next => {
+                      setError(null)
+                      setRowOpen(rowId, next)
+                    }}
+                    buttonRef={el => { buttonRefs.current[rowId] = el }}
+                  >
+                    {stale ? (
+                      <p className="text-caution">
+                        Not configured, skipped.{' '}
+                        {hasRouter ? (
+                          <Link to="/settings" hash={`provider-${connName}`} className="text-link hover:underline">
+                            Manage connection
+                          </Link>
+                        ) : null}
+                      </p>
+                    ) : null}
+
+                    {provider.modelConfigurable ? (
+                      <Fields>
+                        <Field
+                          label="Model"
+                          htmlFor={`${fieldId}-model-${provider.name}`}
+                          help={model ? 'This project’s own pick' : 'From Settings, for every project'}
+                        >
+                          <select
+                            id={`${fieldId}-model-${provider.name}`}
+                            disabled={!editable || saving}
+                            value={selectValue}
+                            onChange={event => setModel(provider.name, event.target.value, known)}
+                          >
+                            <option value="__inherit__">
+                              Use instance setting: {provider.defaultModel || 'default'}
+                            </option>
+                            {provider.knownModels.map(item => (
+                              <option key={item.id} value={item.id}>{item.displayName}</option>
+                            ))}
+                            <option value="__custom__">Custom model ID…</option>
+                          </select>
+                        </Field>
+                        {selectValue === '__custom__' ? (
+                          <Field label="Custom model ID" htmlFor={`${fieldId}-custom-model-${provider.name}`}>
+                            <input
+                              ref={customInput}
+                              id={`${fieldId}-custom-model-${provider.name}`}
+                              type="text"
+                              readOnly={!editable}
+                              disabled={saving}
+                              value={model ?? ''}
+                              onChange={event => {
+                                startEditing()
+                                setModels(current => ({ ...current, [provider.name]: event.target.value }))
+                              }}
+                            />
+                          </Field>
+                        ) : null}
+                      </Fields>
+                    ) : (
+                      <p>{routeHelp(provider)}</p>
+                    )}
+
+                    {hasModelChange ? (
+                      <p className="flex items-center gap-1.5 text-copy-14 text-caution">
+                        <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+                        <span>Model changed</span>
+                        <InfoTooltip text="Existing history remains visible. If the recorded model changes, month-to-month comparison may exclude that engine." />
+                      </p>
+                    ) : null}
+
+                    {editable ? (
+                      <Saves
+                        saving={saving}
+                        disabled={!hasUnsavedChanges}
+                        onSave={() => void save(rowId)}
+                        onCancel={() => cancel(rowId)}
+                        status={error}
+                        statusTone="negative"
+                        extras={
+                          <button
+                            type="button"
+                            disabled={saving || (isOn && !automatic && selected.length <= 1)}
+                            onClick={handleToggleEngine}
+                            className={OUTLINE_BTN_CLASS}
+                          >
+                            {isOn ? 'Turn off' : 'Turn on'}
+                          </button>
+                        }
+                      />
+                    ) : null}
+                  </SettingRow>
+                )
+              })}
+            </>
+          )}
+        </SettingSection>
+      ) : null}
+
+      {showMeasuring ? (
+        <MeasuringSettingsSection
+          projectName={project.name}
+          canWrite={canWrite}
+          editable={editable}
+          openRowId={currentOpen}
+          onToggleRow={setRowOpen}
+          buttonRefs={buttonRefs}
+        />
+      ) : null}
+
       {guard.dialog}
-    </section>
+    </>
   )
 }
 
-/** The fixed identity a pinned row runs: its profile for an answer service, its model for a gateway. */
-function routeHelp(provider: { name: string; kind?: string; defaultModel: string; profiles?: ReadonlyArray<{ description: string }> }): string {
-  if (provider.kind === 'answer-service') return provider.profiles?.[0]?.description ?? 'Search answer service profile.'
-  return isOpenRouterRoute(provider.name) ? provider.defaultModel : 'Model is detected/fixed for this browser engine.'
+function MeasuringSettingsSection({
+  projectName,
+  canWrite,
+  editable,
+  openRowId,
+  onToggleRow,
+  buttonRefs,
+}: {
+  projectName: string
+  canWrite: boolean
+  editable: boolean
+  openRowId: string | null
+  onToggleRow: (rowId: string, nextOpen: boolean, restoreFocus?: boolean) => void
+  buttonRefs: React.MutableRefObject<Record<string, HTMLButtonElement | null>>
+}) {
+  const queryClient = useQueryClient()
+  const embed = isEmbed()
+  const demo = isPublicDemo()
+  const hasRouter = Boolean(useRouter({ warn: false }) as unknown)
+  const fieldId = useId()
+
+  const sentimentQuery = useQuery({
+    queryKey: sentimentQueryKey(projectName, 'settings'),
+    queryFn: () => fetchSentimentSettings(projectName),
+    retry: false,
+    staleTime: 0,
+    enabled: !embed,
+  })
+
+  const [backfillOpen, setBackfillOpen] = useState(false)
+  const [backfillRunId, setBackfillRunId] = useState('')
+  const [backfillClass, setBackfillClass] = useState<QueryClass>('branded')
+  const [preview, setPreview] = useState<SentimentBackfillPreview | null>(null)
+  const idempotencyKeyRef = useRef<string | null>(null)
+
+  const runsQuery = useQuery({
+    ...getApiV1ProjectsByNameRunsOptions({
+      client: heyClient,
+      path: { name: projectName },
+      query: { kind: RunKinds['answer-visibility'], limit: 10 },
+    }),
+    enabled: openRowId === 'm-tone' && backfillOpen && !embed,
+    retry: false,
+  })
+
+  const eligibleRuns = useMemo(
+    () => (runsQuery.data ?? []).filter(
+      run => run.status === RunStatuses.completed || run.status === RunStatuses.partial,
+    ),
+    [runsQuery.data],
+  )
+
+  const toggleSentimentMutation = useMutation({
+    mutationFn: async (enabled: boolean) => {
+      if (!(await fetchSentimentSettings(projectName)).actions.configure) {
+        throw new Error('Administrator permission is required to configure sentiment.')
+      }
+      return updateSentimentSettings(projectName, { enabled })
+    },
+    onSuccess: async () => {
+      setPreview(null)
+      idempotencyKeyRef.current = null
+      await queryClient.invalidateQueries({ queryKey: ['sentiment', projectName] })
+      await queryClient.invalidateQueries({ queryKey: ['project-overview-slim'] })
+    },
+  })
+
+  const previewBackfillMutation = useMutation({
+    mutationFn: async () => {
+      if (!(await fetchSentimentSettings(projectName)).actions.backfill) {
+        throw new Error('Administrator permission is required to backfill sentiment.')
+      }
+      return previewSentimentBackfill(projectName, {
+        mode: 'auto',
+        scope: 'project',
+        queryClass: backfillClass,
+        runId: backfillRunId,
+      })
+    },
+    onSuccess: value => {
+      setPreview(value)
+      idempotencyKeyRef.current = crypto.randomUUID()
+    },
+  })
+
+  const submitBackfillMutation = useMutation({
+    mutationFn: async () => {
+      if (!preview?.previewToken || !idempotencyKeyRef.current) {
+        throw new Error('Create and review a backfill preview first.')
+      }
+      if (!(await fetchSentimentSettings(projectName)).actions.backfill) {
+        throw new Error('Administrator permission is required to backfill sentiment.')
+      }
+      return submitSentimentBackfill(projectName, preview.previewToken, idempotencyKeyRef.current)
+    },
+    onSuccess: async () => {
+      setPreview(null)
+      idempotencyKeyRef.current = null
+      setBackfillOpen(false)
+      await queryClient.invalidateQueries({ queryKey: ['sentiment', projectName] })
+      addToast({
+        title: 'Rating past checks started',
+        detail: 'Each rating is saved when it is done.',
+        tone: 'positive',
+      })
+    },
+  })
+
+  const measurementSetupQuery = useQuery({
+    ...getApiV1ProjectsByNameMeasurementSetupOptions({ client: heyClient, path: { name: projectName } }),
+    enabled: !embed,
+    staleTime: 30_000,
+  })
+  const measurementPlanQuery = useQuery({
+    ...getApiV1ProjectsByNameMeasurementPlanOptions({ client: heyClient, path: { name: projectName } }),
+    enabled: !embed,
+    staleTime: 30_000,
+  })
+
+  const activePlan = measurementPlanQuery.data?.active ?? null
+  const propertyCount = activePlan?.plan.targets.length ?? 0
+  const marketCount = activePlan && Number(activePlan.plan.schemaVersion) === 2
+    ? ((activePlan.plan as { groups?: Array<{ parentGroupKey?: string }> }).groups ?? []).filter(
+      group => group.parentGroupKey === undefined,
+    ).length
+    : 0
+
+  const propertiesSummary = measurementPlanQuery.isPending
+    ? { quiet: 'Loading…' }
+    : propertyCount > 0
+      ? {
+          value: marketCount > 0
+            ? `${propertyCount} ${propertyCount === 1 ? 'property' : 'properties'} in ${marketCount} ${marketCount === 1 ? 'market' : 'markets'}`
+            : `${propertyCount} ${propertyCount === 1 ? 'property' : 'properties'}`,
+        }
+      : { quiet: 'One site' }
+
+  const setupMode = measurementSetupQuery.data
+    ? resolveAdvancedMeasurementMode({
+        activePlanSchemaVersion: activePlan ? Number(activePlan.plan.schemaVersion) : null,
+        hasDraft: Boolean(measurementSetupQuery.data.draft),
+      })
+    : null
+  const propertiesActionLabel = setupMode?.setupAction === 'continue'
+    ? 'Continue setup'
+    : setupMode?.setupAction === 'republish'
+      ? 'Republish setup'
+      : setupMode?.setupAction === 'edit'
+        ? 'Edit properties'
+        : 'Set up'
+
+  const sentimentData = sentimentQuery.data
+  const sentimentBusy = toggleSentimentMutation.isPending || previewBackfillMutation.isPending || submitBackfillMutation.isPending
+
+  return (
+    <SettingSection id="measuring-settings" title="Measuring">
+      {!embed ? (
+        <SettingRow
+          id="m-tone"
+          name="Sentiment"
+          value={sentimentData?.enabled ? 'On' : undefined}
+          quiet={sentimentQuery.isPending ? 'Loading…' : sentimentQuery.isError ? 'Unavailable' : !sentimentData?.enabled ? 'Off' : undefined}
+          open={openRowId === 'm-tone'}
+          onToggle={next => {
+            setBackfillOpen(false)
+            setPreview(null)
+            onToggleRow('m-tone', next)
+          }}
+          buttonRef={el => { buttonRefs.current['m-tone'] = el }}
+        >
+          <p>Rates each branded answer as favorable, mixed or unfavorable.</p>
+          {sentimentData?.actions.configure ? (
+            <p className="text-copy-14 text-secondary">{sentimentData.disclosure}</p>
+          ) : null}
+          {sentimentData && !sentimentData.ready ? (
+            <p className="text-copy-14 text-secondary">
+              {sentimentData.readinessReasons.join('; ') || 'An administrator must configure sentiment on this installation.'}
+            </p>
+          ) : null}
+
+          {editable && sentimentData ? (
+            <div className="flex flex-wrap items-center gap-3">
+              {sentimentData.actions.configure ? (
+                <button
+                  type="button"
+                  disabled={sentimentBusy}
+                  onClick={() => toggleSentimentMutation.mutate(!sentimentData.enabled)}
+                  className={OUTLINE_BTN_CLASS}
+                >
+                  {toggleSentimentMutation.isPending
+                    ? 'Saving…'
+                    : sentimentData.enabled
+                      ? 'Turn off'
+                      : 'Turn on'}
+                </button>
+              ) : null}
+              {sentimentData.actions.backfill ? (
+                <button
+                  type="button"
+                  disabled={sentimentBusy || !sentimentData.enabled || !sentimentData.ready}
+                  onClick={() => {
+                    setBackfillOpen(current => !current)
+                    setPreview(null)
+                  }}
+                  className={OUTLINE_BTN_CLASS}
+                >
+                  Rate past checks
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {toggleSentimentMutation.isError ? (
+            <p role="alert" className="text-copy-14 text-negative">
+              {describeError(toggleSentimentMutation.error)}
+            </p>
+          ) : null}
+
+          {editable && backfillOpen && sentimentData?.actions.backfill ? (
+            <div className="grid gap-4 border-t border-(--line-row) pt-4">
+              <Fields>
+                <Field label="Saved check" htmlFor={`${fieldId}-backfill-run`}>
+                  <select
+                    id={`${fieldId}-backfill-run`}
+                    disabled={sentimentBusy || runsQuery.isPending}
+                    value={backfillRunId}
+                    onChange={event => {
+                      setBackfillRunId(event.target.value)
+                      setPreview(null)
+                      idempotencyKeyRef.current = null
+                    }}
+                  >
+                    <option value="">{runsQuery.isPending ? 'Loading checks…' : 'Select a saved check'}</option>
+                    {eligibleRuns.map(run => (
+                      <option key={run.id} value={run.id}>
+                        {run.finishedAt ? formatSweepDay(run.finishedAt) : run.id} · {run.status}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Query class" htmlFor={`${fieldId}-backfill-class`}>
+                  <select
+                    id={`${fieldId}-backfill-class`}
+                    disabled={sentimentBusy}
+                    value={backfillClass}
+                    onChange={event => {
+                      setBackfillClass(event.target.value as QueryClass)
+                      setPreview(null)
+                      idempotencyKeyRef.current = null
+                    }}
+                  >
+                    <option value="branded">Branded</option>
+                    <option value="non-brand">Non-brand</option>
+                  </select>
+                </Field>
+              </Fields>
+
+              <div>
+                <button
+                  type="button"
+                  disabled={sentimentBusy || !backfillRunId || !sentimentData.enabled || !sentimentData.ready}
+                  onClick={() => previewBackfillMutation.mutate()}
+                  className={OUTLINE_BTN_CLASS}
+                >
+                  {previewBackfillMutation.isPending ? 'Checking answers…' : 'Review past check'}
+                </button>
+              </div>
+
+              {previewBackfillMutation.isError ? (
+                <p role="alert" className="text-copy-14 text-negative">
+                  {describeError(previewBackfillMutation.error)}
+                </p>
+              ) : null}
+
+              {preview ? (
+                <div className="grid gap-3">
+                  <p className="text-copy-14 text-primary">
+                    {preview.eligibleAssessments} {preview.eligibleAssessments === 1 ? 'answer' : 'answers'} to rate
+                    {preview.alreadyClassified > 0 ? ` (${preview.alreadyClassified} already rated)` : ''}
+                    {preview.estimatedCostUsd != null ? ` · estimated cost \$${preview.estimatedCostUsd}` : ''}.
+                  </p>
+                  <Saves
+                    primaryLabel={submitBackfillMutation.isPending ? 'Starting…' : 'Confirm'}
+                    saving={submitBackfillMutation.isPending}
+                    disabled={preview.eligibleAssessments === 0}
+                    onSave={() => submitBackfillMutation.mutate()}
+                    onCancel={() => {
+                      setBackfillOpen(false)
+                      setPreview(null)
+                    }}
+                    status={submitBackfillMutation.isError ? describeError(submitBackfillMutation.error) : undefined}
+                    statusTone="negative"
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </SettingRow>
+      ) : null}
+
+      <SettingRow
+        id="m-props"
+        name="Properties"
+        value={propertiesSummary.value}
+        quiet={propertiesSummary.quiet}
+        open={openRowId === 'm-props'}
+        onToggle={next => onToggleRow('m-props', next)}
+        buttonRef={el => { buttonRefs.current['m-props'] = el }}
+      >
+        <p>Measure several hotels, offices or parts of a site, each with its own queries.</p>
+        {canWrite && !embed && !demo ? (
+          <Saves
+            cancel={false}
+            primary={hasRouter ? (
+              <Link
+                to="/projects/$projectName/portfolio"
+                params={{ projectName }}
+                className={OUTLINE_BTN_CLASS}
+              >
+                {propertiesActionLabel}
+              </Link>
+            ) : (
+              <a
+                href={`/projects/${encodeURIComponent(projectName)}/portfolio`}
+                className={OUTLINE_BTN_CLASS}
+              >
+                {propertiesActionLabel}
+              </a>
+            )}
+          />
+        ) : null}
+      </SettingRow>
+    </SettingSection>
+  )
 }
 
 /** Visible copy for the Agent Readiness audit scans section, exported so tests assert the shipped strings. */
 export const SITE_HEALTH_SCAN_SETTINGS_COPY = {
   heading: 'Agent Readiness audit scans',
-  help: `Used by every scan, scheduled or manual, unless the scan sets its own. Onboarding's first look always checks ${pageCountLabel(SITE_AUDIT_ONBOARDING_PAGE_LIMIT)}.`,
+  help: `Used by every scan, scheduled or manual, unless the scan sets its own. The quick scan in setup respects smaller limits and caps the main domain at ${pageCountLabel(SITE_AUDIT_ONBOARDING_PAGE_LIMIT)}.`,
   sites: 'Sites scanned',
   mainSite: 'Main domain, always scanned',
   addSites: 'Add a site you own under Project settings, Owned domains.',
@@ -412,19 +923,12 @@ const CUSTOM_CHOICE = 'custom'
 
 type PageBudgetForm = { choice: string; customText: string }
 
-/** The select and custom field that show a saved budget: null is the full site, a preset its own option. */
 function pageBudgetForm(budget: number | null): PageBudgetForm {
   if (budget === null) return { choice: FULL_SITE_CHOICE, customText: '' }
   if (PAGE_BUDGET_PRESETS.some(preset => preset.value === budget)) return { choice: String(budget), customText: '' }
   return { choice: CUSTOM_CHOICE, customText: String(budget) }
 }
 
-/**
- * The budget a form would save: null for the full site, else whole pages. The
- * contract's own budget schema decides a custom number, so the dashboard
- * accepts exactly what the API does. Undefined while the custom number is not
- * a valid budget.
- */
 function pageBudgetFromForm({ choice, customText }: PageBudgetForm): number | null | undefined {
   if (choice === FULL_SITE_CHOICE) return null
   if (choice !== CUSTOM_CHOICE) return Number(choice)
@@ -435,22 +939,15 @@ function pageBudgetFromForm({ choice, customText }: PageBudgetForm): number | nu
 }
 
 /**
- * The project's saved Agent Readiness page budget: what every scan that sets no
- * budget of its own uses, scheduled or manual. Null is the full site.
- *
- * Writers can change it, except that a deployment which manages Agent Readiness
- * scans leaves it to administrators, as it does the scan controls themselves.
- * Everyone else, embeds and the public demo included, reads the saved value.
+ * Retained for existing callers (ProjectPage legacy view & tests) until ProjectPage switches to ProjectSettingsTabs.
  */
 export function SiteHealthScanSettingsSection({
   project,
   onSave,
 }: {
   project: Pick<ApiProject, 'siteAuditMaxPages'> & Partial<Pick<ApiProject, 'canonicalDomain' | 'ownedDomains' | 'siteAuditDomains'>>
-  /** Saves the budget, and the sites only when this edit changed them. */
   onSave: (settings: { siteAuditMaxPages: number | null; siteAuditDomains?: string[] }) => Promise<void>
 }) {
-  // The main domain is always scanned; each owned domain is a tick.
   const siteChoices = scanSiteChoices(project)
   const storedSites = project.siteAuditDomains ?? []
   const storedSitesKey = storedSites.join('\n')
@@ -463,10 +960,7 @@ export function SiteHealthScanSettingsSection({
   const storedBudget = project.siteAuditMaxPages ?? null
   const [saved, setSaved] = useState<number | null>(storedBudget)
   const [form, setForm] = useState<PageBudgetForm>(() => pageBudgetForm(storedBudget))
-  // Only a custom number the operator has typed gets an error; choosing
-  // "Custom number..." opens an empty field without scolding.
   const [customTouched, setCustomTouched] = useState(false)
-  // Mirrors the engine section: a background project refetch must not reset an edit in progress.
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -480,16 +974,12 @@ export function SiteHealthScanSettingsSection({
   const mainSiteNoteId = `${id}-main-site-note`
 
   useEffect(() => {
-    // Re-sync only when the stored budget itself changes, and never mid-edit.
-    // `editing`/`saving` are read but deliberately not dependencies.
     if (saving || editing) return
     setSaved(storedBudget)
     setForm(pageBudgetForm(storedBudget))
   }, [storedBudget])
 
   useEffect(() => {
-    // The same rule for the sites, keyed by their text so a refetch that
-    // returns an equal list is not a change.
     if (saving || editing) return
     setSavedSites(storedSites)
     setScannedSites(storedSites)
@@ -541,11 +1031,9 @@ export function SiteHealthScanSettingsSection({
     setError(null)
     setNotice(null)
     try {
-      // Sites only when changed: a stale list could name a domain no longer owned.
       await onSave({ siteAuditMaxPages: draft, ...(sitesChanged ? { siteAuditDomains: scannedSites } : {}) })
       setSaved(draft)
       setSavedSites(scannedSites)
-      // A typed custom number that matches a preset shows as that preset.
       setForm(pageBudgetForm(draft))
       setCustomTouched(false)
       setEditing(false)
@@ -557,33 +1045,30 @@ export function SiteHealthScanSettingsSection({
     }
   }
 
-  const fieldClass = 'h-9 w-full rounded-md border border-base bg-bg px-2 text-label-14 text-primary outline-none focus:border-strong focus:ring-2 focus:ring-mono-600 disabled:opacity-60'
-
   return (
-    <section className="project-engine-settings" aria-labelledby={headingId} aria-busy={saving}>
+    <section id="audit-scans" tabIndex={-1} className="project-engine-settings scroll-mt-24 focus-visible:outline-offset-4" aria-labelledby={headingId} aria-busy={saving}>
       <div className="section-head section-head-inline">
-        {/* The tooltip is a SIBLING of the heading so its text stays out of the heading's name. */}
         <div className="flex items-center gap-1.5">
           <h2 id={headingId}>{SITE_HEALTH_SCAN_SETTINGS_COPY.heading}</h2>
           <InfoTooltip text={SITE_HEALTH_SCAN_SETTINGS_COPY.help} />
         </div>
       </div>
       {canEdit ? (
-        <>
+        <div className="grid min-w-0 items-start gap-4 [overflow-wrap:anywhere] @[38rem]/engine-settings:grid-cols-2">
           {siteChoices.main && siteChoices.owned.length === 0 && (
-            <div className="mb-5 grid max-w-md gap-1">
-              <p className="text-label-14-strong text-heading">{SITE_HEALTH_SCAN_SETTINGS_COPY.sites}</p>
-              <p className="text-label-14-mono text-primary">{siteChoices.main}</p>
+            <div className="grid min-w-0 gap-1">
+              <p className="text-copy-14-strong text-primary">{SITE_HEALTH_SCAN_SETTINGS_COPY.sites}</p>
+              <p className="font-mono text-copy-14 text-primary">{siteChoices.main}</p>
               <p className="text-copy-13 text-secondary">{SITE_HEALTH_SCAN_SETTINGS_COPY.addSites}</p>
             </div>
           )}
           {siteChoices.main && siteChoices.owned.length > 0 && (
-            <fieldset className="mb-5 grid max-w-md gap-2">
-              <legend className="mb-2 text-label-14-strong text-heading">{SITE_HEALTH_SCAN_SETTINGS_COPY.sites}</legend>
-              <div className="flex items-center gap-2">
+            <fieldset className="grid min-w-0 gap-2">
+              <legend className="mb-2 text-copy-14-strong text-primary">{SITE_HEALTH_SCAN_SETTINGS_COPY.sites}</legend>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" checked disabled aria-describedby={mainSiteNoteId} className="size-4 rounded border-base accent-mono-200" />
-                  <span className="text-label-14-mono text-primary">{siteChoices.main}</span>
+                  <input type="checkbox" checked disabled aria-describedby={mainSiteNoteId} className="size-4 shrink-0 rounded" />
+                  <span className="font-mono text-copy-14 text-primary">{siteChoices.main}</span>
                 </label>
                 <span id={mainSiteNoteId} className="text-copy-13 text-secondary">{SITE_HEALTH_SCAN_SETTINGS_COPY.mainSite}</span>
               </div>
@@ -594,22 +1079,22 @@ export function SiteHealthScanSettingsSection({
                     checked={scannedSites.includes(site)}
                     disabled={saving}
                     onChange={event => tickSite(site, event.target.checked)}
-                    className="size-4 rounded border-base accent-mono-200 focus-visible:ring-2 focus-visible:ring-mono-400"
+                    className="size-4 shrink-0 rounded"
                   />
-                  <span className="text-label-14-mono text-primary">{site}</span>
+                  <span className="font-mono text-copy-14 text-primary">{site}</span>
                 </label>
               ))}
               <p className="text-copy-13 text-secondary">{SITE_HEALTH_SCAN_SETTINGS_COPY.addSites}</p>
             </fieldset>
           )}
-          <div className="grid max-w-sm gap-1">
-            <label htmlFor={selectId} className="text-label-14-strong text-heading">{SITE_HEALTH_SCAN_SETTINGS_COPY.pageBudget}</label>
+          <div className="grid min-w-0 max-w-sm gap-1">
+            <label htmlFor={selectId} className="text-copy-14-strong text-primary">{SITE_HEALTH_SCAN_SETTINGS_COPY.pageBudget}</label>
             <select
               id={selectId}
               value={form.choice}
               disabled={saving}
               onChange={event => choose(event.target.value)}
-              className={fieldClass}
+              className="h-10 w-full rounded-lg border border-(--line-control) bg-bg px-3 text-copy-15 text-primary"
             >
               <option value={FULL_SITE_CHOICE}>{FULL_SITE_PAGE_BUDGET_LABEL}</option>
               {PAGE_BUDGET_PRESETS.map(preset => (
@@ -619,7 +1104,7 @@ export function SiteHealthScanSettingsSection({
             </select>
             {form.choice === CUSTOM_CHOICE && (
               <>
-                <label htmlFor={customId} className="mt-2 text-label-14-strong text-heading">{SITE_HEALTH_SCAN_SETTINGS_COPY.customLabel}</label>
+                <label htmlFor={customId} className="mt-2 text-copy-14-strong text-primary">{SITE_HEALTH_SCAN_SETTINGS_COPY.customLabel}</label>
                 <input
                   ref={customInput}
                   id={customId}
@@ -633,7 +1118,7 @@ export function SiteHealthScanSettingsSection({
                   aria-invalid={showCustomError}
                   aria-describedby={showCustomError ? customErrorId : undefined}
                   onChange={event => typeCustom(event.target.value)}
-                  className={fieldClass}
+                  className="h-10 w-full rounded-lg border border-(--line-control) bg-bg px-3 text-copy-15 text-primary"
                 />
                 {showCustomError && (
                   <p id={customErrorId} role="alert" className="text-copy-14 text-negative">{SITE_HEALTH_SCAN_SETTINGS_COPY.customError}</p>
@@ -642,24 +1127,24 @@ export function SiteHealthScanSettingsSection({
             )}
             {scannedSites.length > 0 && <p className="text-copy-13 text-secondary">{SITE_HEALTH_SCAN_SETTINGS_COPY.sharedBudget}</p>}
           </div>
-          {error && <p role="alert" className="mt-3 text-copy-14 text-negative">{error}</p>}
-          {notice && <p role="status" className="mt-3 text-copy-14 text-positive">{notice}</p>}
-          <div className="mt-4 flex gap-2">
-            <Button type="button" onClick={() => void save()} disabled={saving || !changed}>
+          {error && <p role="alert" className="col-span-full text-copy-14 text-negative">{error}</p>}
+          {notice && <p role="status" className="col-span-full text-copy-14 text-positive">{notice}</p>}
+          <div className="col-span-full flex flex-wrap gap-2">
+            <Button type="button" size="sm" onClick={() => void save()} disabled={saving || !changed}>
               {saving ? SITE_HEALTH_SCAN_SETTINGS_COPY.saving : SITE_HEALTH_SCAN_SETTINGS_COPY.save}
             </Button>
-            <Button type="button" variant="outline" onClick={cancel} disabled={saving || !editing}>Cancel</Button>
+            <Button type="button" size="sm" variant="outline" onClick={cancel} disabled={saving || !editing}>Cancel</Button>
           </div>
-        </>
+        </div>
       ) : (
         <div className="grid gap-1">
           {siteChoices.main && (
             <p className="text-copy-14 text-secondary">
-              {SITE_HEALTH_SCAN_SETTINGS_COPY.sites}: <span className="text-strong">{[siteChoices.main, ...savedSites].join(', ')}</span>
+              {SITE_HEALTH_SCAN_SETTINGS_COPY.sites}: <span className="text-primary">{[siteChoices.main, ...savedSites].join(', ')}</span>
             </p>
           )}
           <p className="text-copy-14 text-secondary">
-            {SITE_HEALTH_SCAN_SETTINGS_COPY.pageBudget}: <span className="text-strong">{savedPageBudgetLabel(saved)}</span>
+            {SITE_HEALTH_SCAN_SETTINGS_COPY.pageBudget}: <span className="text-primary">{savedPageBudgetLabel(saved)}</span>
           </p>
         </div>
       )}

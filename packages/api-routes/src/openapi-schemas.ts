@@ -1,4 +1,11 @@
 import { mcpProfileDtoSchema } from '@canonry/canonry-contracts'
+import {
+  createProjectNoteBodySchema,
+  gaPagesResponseSchema,
+  projectNoteSchema,
+  projectNotesListResponseSchema,
+  updateProjectNoteBodySchema,
+} from '@canonry/canonry-contracts'
 import { chatGptModelListDtoSchema, chatGptModelSelectionRequestSchema, chatGptStatusDtoSchema, createUserInvitationRequestSchema, userInvitationDtoSchema, userInvitationListDtoSchema } from '@canonry/canonry-contracts'
 import { gbpLocalPostDtoSchema, gbpLocalPostListSchema, gbpLocalPostAttemptSchema, gbpLiveReviewsSchema, gbpReviewReplyRequestSchema, gbpReviewReplyReceiptSchema, gbpReviewReplyAttemptSchema, gbpLocalPostCreateSchema } from '@canonry/canonry-contracts'
 /**
@@ -218,6 +225,7 @@ import {
   measurementDraftAssignmentPageSchema,
   measurementDraftClassifyAssignmentsRequestSchema,
   measurementDraftClearAssignmentsRequestSchema,
+  measurementDraftConfirmTargetNamesRequestSchema,
   measurementDraftCompilePreviewResponseSchema,
   measurementDraftCreateRequestSchema,
   measurementDraftDiffPreviewResponseSchema,
@@ -611,6 +619,26 @@ const SCHEMA_TABLE = {
   GaAttributionTrendResponse: gaAttributionTrendResponseSchema,
   GaAcquisitionResponse: gaAcquisitionResponseSchema,
   GaSearchLandingPagesResponse: gaSearchLandingPagesResponseSchema,
+  GaPagesResponse: gaPagesResponseSchema,
+  HistorySummaryDto: z.object({
+    total: z.number().int().nonnegative(),
+    person: z.number().int().nonnegative(),
+    automatic: z.number().int().nonnegative(),
+    timeZone: z.string(),
+    automaticDays: z.array(z.object({ day: z.string(), total: z.number().int().nonnegative(), kinds: z.array(z.object({ action: z.string(), count: z.number().int().nonnegative() })) })),
+  }),
+  ProjectHistorySummaryDto: z.object({
+    total: z.number().int().nonnegative(),
+    person: z.number().int().nonnegative(),
+    automatic: z.number().int().nonnegative(),
+    timeZone: z.string(),
+    automaticDays: z.array(z.object({ day: z.string(), total: z.number().int().nonnegative(), kinds: z.array(z.object({ action: z.string(), count: z.number().int().nonnegative() })) })),
+    notes: z.number().int().nonnegative(),
+  }),
+  ProjectNoteCreateRequest: createProjectNoteBodySchema,
+  ProjectNoteDto: projectNoteSchema,
+  ProjectNotesResponse: projectNotesListResponseSchema,
+  ProjectNoteUpdateRequest: updateProjectNoteBodySchema,
   GaSocialReferralTrendResponse: gaSocialReferralTrendResponseSchema,
   GaTrafficResponse: gaTrafficResponseSchema,
   GbpLocalPost: gbpLocalPostDtoSchema,
@@ -692,6 +720,7 @@ const SCHEMA_TABLE = {
   MeasurementDraftAssignmentPage: measurementDraftAssignmentPageSchema,
   MeasurementDraftClassifyAssignmentsRequest: measurementDraftClassifyAssignmentsRequestSchema,
   MeasurementDraftClearAssignmentsRequest: measurementDraftClearAssignmentsRequestSchema,
+  MeasurementDraftConfirmTargetNamesRequest: measurementDraftConfirmTargetNamesRequestSchema,
   MeasurementDraftCompilePreviewResponse: measurementDraftCompilePreviewResponseSchema,
   MeasurementDraftCreateRequest: measurementDraftCreateRequestSchema,
   MeasurementDraftDiffPreviewResponse: measurementDraftDiffPreviewResponseSchema,

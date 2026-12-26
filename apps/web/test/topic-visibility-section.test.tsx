@@ -71,11 +71,16 @@ function installStats(respond: (params: URLSearchParams) => Response = () => jso
   return reads
 }
 
-function renderCard({ viewer = false, onManageTopics }: { viewer?: boolean; onManageTopics?: () => void } = {}) {
+function renderCard({ viewer = false }: { viewer?: boolean } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => queryClient.clear())
-  const card = <QueryClientProvider client={queryClient}><TopicVisibilitySection projectName="demo" revision="run-1" onManageTopics={onManageTopics} /></QueryClientProvider>
-  return render(viewer ? <AccountProvider account={{ name: 'viewer', role: 'viewer' }}>{card}</AccountProvider> : card)
+  const onQueryClassChange = vi.fn()
+  function view(queryClass: 'non-brand' | 'branded') {
+    const card = <QueryClientProvider client={queryClient}><TopicVisibilitySection projectName="demo" revision="run-1" queryClass={queryClass} onQueryClassChange={onQueryClassChange} /></QueryClientProvider>
+    return viewer ? <AccountProvider account={{ name: 'viewer', role: 'viewer' }}>{card}</AccountProvider> : card
+  }
+  const { rerender } = render(view('non-brand'))
+  return { onQueryClassChange, select: (queryClass: 'non-brand' | 'branded') => rerender(view(queryClass)) }
 }
 
 function topicRow(table: HTMLElement, name: string): HTMLElement {
@@ -128,7 +133,7 @@ describe('By topic', () => {
 
   test('opens a topic to its answer counts and one row per engine, and leads to its queries in the other class', async () => {
     const reads = installStats(params => jsonResponse(stats(defaultRows(), { queryClass: params.get('queryClass') === 'branded' ? 'branded' : 'non-brand' })))
-    renderCard()
+    const { select, onQueryClassChange } = renderCard()
     const table = await screen.findByRole('table', { name: 'By topic, non-brand queries' })
     expect(within(table).queryByRole('rowheader', { name: 'OpenAI' })).toBeNull()
 
@@ -150,9 +155,10 @@ describe('By topic', () => {
 
     // The topic's queries in the other class are one click away, and the topic stays open there.
     fireEvent.click(within(table).getByRole('button', { name: 'Plus 2 branded queries: show Branded' }))
+    expect(onQueryClassChange).toHaveBeenCalledWith('branded')
+    select('branded')
     const branded = await screen.findByRole('table', { name: 'By topic, branded queries' })
     expect(reads.map(read => read.params.get('queryClass'))).toEqual(['non-brand', 'branded'])
-    expect(screen.getByRole('radio', { name: 'Branded' }).getAttribute('aria-checked')).toBe('true')
     expect(within(branded).getByRole('button', { name: 'Therapy' }).getAttribute('aria-expanded')).toBe('true')
     expect(within(branded).getByRole('button', { name: 'Plus 2 non-brand queries: show Non-brand' })).toBeTruthy()
 
@@ -173,29 +179,30 @@ describe('By topic', () => {
         row('Unassigned', null, branded ? { ...empty, otherClassQueryCount: 2 } : empty),
       ], { queryClass: branded ? 'branded' : 'non-brand' }))
     })
-    renderCard()
+    const { select, onQueryClassChange } = renderCard()
     const table = await screen.findByRole('table', { name: 'By topic, non-brand queries' })
     expect(rowHeaders(table)).toEqual(['Therapy', 'Pediatrics'])
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
+    select('branded')
     const branded = await screen.findByRole('table', { name: 'By topic, branded queries' })
     expect(rowHeaders(branded)).toEqual(['Therapy', 'Pediatrics', 'Unassigned'])
     expect(within(topicRow(branded, 'Pediatrics')).getByText('No queries yet')).toBeTruthy()
 
     // A topic empty in this class still says how many queries it has in the other, and leads there.
     fireEvent.click(within(topicRow(branded, 'Unassigned')).getByRole('button', { name: '2 non-brand queries only: show Non-brand' }))
+    expect(onQueryClassChange).toHaveBeenCalledWith('non-brand')
+    select('non-brand')
     expect(await screen.findByRole('table', { name: 'By topic, non-brand queries' })).toBeTruthy()
-    expect(screen.getByRole('radio', { name: 'Non-brand' }).getAttribute('aria-checked')).toBe('true')
   })
 
   test('asks only for branded or non-brand, and labels a pooled answer from the response', async () => {
     const reads = installStats(params => jsonResponse(stats(defaultRows(), {
       queryClass: params.get('queryClass') === 'branded' ? 'pooled' : 'non-brand',
     })))
-    renderCard()
+    const { select } = renderCard()
     await screen.findByRole('table', { name: 'By topic, non-brand queries' })
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
+    select('branded')
     await screen.findByRole('table', { name: 'By topic, all queries' })
     expect(reads.map(read => read.params.get('queryClass'))).toEqual(['non-brand', 'branded'])
     expect(screen.getByText('All queries')).toBeTruthy()
@@ -240,18 +247,13 @@ describe('By topic', () => {
     expect(await screen.findByRole('table', { name: 'By topic, non-brand queries' })).toBeTruthy()
   })
 
-  test('without topics, offers a writer the way to make them and tells a viewer where they live', async () => {
+  test.each([false, true])('without topics, the optional report disappears after a successful read (viewer %s)', async viewer => {
     installStats(() => jsonResponse(stats([row('Unassigned', null)])))
-    const onManageTopics = vi.fn()
-    renderCard({ onManageTopics })
-    fireEvent.click(await screen.findByRole('button', { name: 'Create topics' }))
-    expect(onManageTopics).toHaveBeenCalledTimes(1)
+    renderCard({ viewer })
+    expect(screen.getByText('Loading topic results…')).toBeTruthy()
+    await waitFor(() => expect(screen.queryByText('Loading topic results…')).toBeNull())
+    expect(screen.queryByRole('heading', { name: 'By topic' })).toBeNull()
     expect(screen.queryByRole('table')).toBeNull()
-    cleanup()
-
-    renderCard({ viewer: true, onManageTopics })
-    expect(await screen.findByText('No topics yet. Someone with edit access can add them on the Queries tab.')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Create topics' })).toBeNull()
   })
 
   test('a failed read names the problem and retries', async () => {

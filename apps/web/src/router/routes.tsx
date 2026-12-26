@@ -8,6 +8,7 @@ import { getEmbedConfig, heyClient } from '../api.js'
 import { resolveProjectPageTab } from '../embed.js'
 import type { ProjectPageTab } from '../pages/ProjectPage.js'
 import { projectSections } from './sections.js'
+import { PAGE_CHOICES, type PageChoiceName } from '../hooks/use-page-choice.js'
 import { RUNS_STALE_MS } from '../queries/query-client.js'
 import { getApiV1ProjectsQueryKey, getApiV1ProjectsOptions, getApiV1RunsOptions } from '@canonry/canonry-api-client/react-query'
 import { cloudRunTrafficSetupSchema, seoTrendDaysSchema, seoTrendKeywordSchema, seoTrendMetricSchema, type CloudRunTrafficSetup, type SeoTrendDays, type SeoTrendMetric } from '@canonry/canonry-contracts'
@@ -44,7 +45,9 @@ export interface RouterContext {
   queryClient: QueryClient
 }
 
-type SearchParams = {
+type SearchParams = Partial<Record<PageChoiceName, string>> & {
+  overviewView?: 'charts' | 'table'
+  list?: string
   /** Opens the project's query manager after a navigation, so setup can hand off to it. */
   manageQueries?: boolean
   runId?: string
@@ -52,6 +55,11 @@ type SearchParams = {
   siteHealthRunId?: string
   seoProfileId?: string
   trafficSource?: string
+  activitySocialSource?: string
+  activityReport?: string
+  activityWindow?: string
+  activitySource?: string
+  activityTargetKey?: string
   connectCloudRun?: CloudRunTrafficSetup
   seoRunId?: string
   seoView?: string
@@ -59,6 +67,8 @@ type SearchParams = {
   seoTrendDays?: SeoTrendDays
   seoTrendMetric?: SeoTrendMetric
   seoTrendKeyword?: string
+  seoDemandKeyword?: string
+  seoDemandPage?: number
   /** Journeys tab: view, visitor period in days, selected visitor, list filters and page; agent period in hours. */
   journeyView?: string
   journeyDays?: string
@@ -76,8 +86,10 @@ type SearchParams = {
   seoQ?: string
   /** Ranked searches position band and keyword-gap category deep links from Overview. */
   seoBand?: string
-  seoGapKind?: string
+  seoGroup?: 'pages'
   evidenceId?: string
+  evidenceTab?: 'sources'
+  runView?: 'attention'
   runStatus?: string
   runKind?: string
   runProject?: string
@@ -136,6 +148,8 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: RootLayoutWithErrorBoundary,
   notFoundComponent: LazyNotFoundPage,
   validateSearch: (search: Record<string, unknown>): SearchParams => ({
+    overviewView: search.overviewView === 'charts' || search.overviewView === 'table' ? search.overviewView : undefined,
+    list: typeof search.list === 'string' && search.list ? search.list : undefined,
     manageQueries: search.manageQueries === true || search.manageQueries === 'true' ? true : undefined,
     runId: typeof search.runId === 'string' ? search.runId : undefined,
     siteHealthRunId: typeof search.siteHealthRunId === 'string' ? search.siteHealthRunId : undefined,
@@ -146,14 +160,18 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     seoTrendDays: seoTrendDaysSchema.safeParse(typeof search.seoTrendDays === 'string' ? Number(search.seoTrendDays) : search.seoTrendDays).data,
     seoTrendMetric: seoTrendMetricSchema.safeParse(search.seoTrendMetric).data,
     seoTrendKeyword: seoTrendKeywordSchema.safeParse(search.seoTrendKeyword).data,
+    seoDemandKeyword: seoTrendKeywordSchema.safeParse(search.seoDemandKeyword).data,
+    seoDemandPage: Number.isSafeInteger(search.seoDemandPage) && Number(search.seoDemandPage) > 0 ? Number(search.seoDemandPage) : undefined,
     seoRegion: typeof search.seoRegion === 'string' && search.seoRegion ? search.seoRegion : undefined,
     seoMarket: typeof search.seoMarket === 'string' && search.seoMarket ? search.seoMarket : undefined,
     seoShow: typeof search.seoShow === 'string' && search.seoShow ? search.seoShow : undefined,
     seoSort: typeof search.seoSort === 'string' && search.seoSort ? search.seoSort : undefined,
     seoQ: typeof search.seoQ === 'string' && search.seoQ ? search.seoQ : undefined,
+    seoGroup: search.seoGroup === 'pages' ? 'pages' : undefined,
     seoBand: typeof search.seoBand === 'string' && search.seoBand ? search.seoBand : undefined,
-    seoGapKind: typeof search.seoGapKind === 'string' && search.seoGapKind ? search.seoGapKind : undefined,
     evidenceId: typeof search.evidenceId === 'string' ? search.evidenceId : undefined,
+    evidenceTab: typeof search.evidenceId === 'string' && search.evidenceTab === 'sources' ? 'sources' : undefined,
+    runView: search.runView === 'attention' ? 'attention' : undefined,
     runStatus: typeof search.runStatus === 'string' ? search.runStatus : undefined,
     runKind: typeof search.runKind === 'string' ? search.runKind : undefined,
     runProject: typeof search.runProject === 'string' ? search.runProject : undefined,
@@ -174,10 +192,11 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     class: typeof search.class === 'string' ? search.class : undefined,
     ...Object.fromEntries([
       'queryWorkspace', 'researchMode', 'trackingQueryId', 'measurementScope', 'measurementScopeKey', 'measurementMarketKey', 'queryClass',
-      'measurementProvider', 'measurementModel', 'measurementLocation', 'measurementFrom', 'measurementTo',
+      'measurementLocation', 'measurementFrom', 'measurementTo',
       'measurementRevision', 'measurementRunId', 'measurementQueryKey', 'measurementAnswer',
       'journeyView', 'journeyDays', 'journeyVisitor', 'journeyEngine', 'journeyReturned', 'journeyOffset', 'agentHours',
-      'trafficSource',
+      'trafficSource', 'activitySocialSource', 'activityReport', 'activityWindow', 'activitySource', 'activityTargetKey',
+      ...PAGE_CHOICES,
     ].map(key => [key, typeof search[key] === 'string' && search[key] ? search[key] : undefined])),
   }),
 })
@@ -221,6 +240,9 @@ export const projectsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/projects',
   component: LazyProjectsPage,
+  beforeLoad: () => {
+    throw redirect({ to: '/', search: { overviewView: 'table' }, replace: true })
+  },
 })
 
 // Project URLs key off the human-readable project name (a kebab-case slug),
@@ -351,12 +373,26 @@ export const projectActivityRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/activity',
   component: projectTab('activity'),
+  beforeLoad: ({ params, search }) => {
+    if (getEmbedConfig()) return
+    const report = (search as { activityReport?: string; list?: string }).activityReport
+    const list = (search as { list?: string }).list
+    if (report === 'bots' || report === 'crawlers' || list === 'requests') {
+      throw redirect({ to: '/projects/$projectName/traffic', params, replace: true })
+    }
+  },
 })
 
 export const projectTrafficRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/traffic',
   component: projectTab('traffic'),
+})
+
+export const projectCompetitorsRoute = createRoute({
+  getParentRoute: () => projectLayoutRoute,
+  path: '/competitors',
+  component: projectTab('competitors'),
 })
 
 export const projectBacklinksRoute = createRoute({
@@ -411,6 +447,9 @@ export const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/history',
   component: LazyHistoryPage,
+  beforeLoad: () => {
+    throw redirect({ to: '/settings', hash: 'changes', replace: true })
+  },
 })
 
 export const settingsRoute = createRoute({
@@ -432,12 +471,21 @@ export const agentSetupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/agent-setup',
   component: LazyAgentSetupPage,
+  beforeLoad: () => {
+    throw redirect({ to: '/settings', hash: 'agents', replace: true })
+  },
 })
 
 export const backlinksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/backlinks',
   component: LazyBacklinksPage,
+  beforeLoad: async ({ context }) => {
+    if (getEmbedConfig()) return
+    const projects = await context.queryClient.ensureQueryData(getApiV1ProjectsOptions({ client: heyClient })).catch(() => null)
+    const first = projects?.[0]?.name
+    if (first) throw redirect({ to: '/projects/$projectName/backlinks', params: { projectName: first }, replace: true })
+  },
 })
 
 export const trafficRoute = createRoute({
@@ -470,6 +518,7 @@ export const routeTree = rootRoute.addChildren([
     projectReportRoute,
     projectActivityRoute,
     projectTrafficRoute,
+    projectCompetitorsRoute,
     projectBacklinksRoute,
     projectAgentReadinessRoute,
     projectTechnicalAeoRoute,

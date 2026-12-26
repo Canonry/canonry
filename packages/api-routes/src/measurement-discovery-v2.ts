@@ -2,9 +2,9 @@ import crypto from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
-  brandKeyFromText,
+  effectiveBrandNames,
   effectiveDomains,
-  MIN_DOMAIN_BRAND_KEY_LENGTH,
+  measurementDiscoveryIdentity,
   measurementDraftApplySitemapSelectionRequestSchema,
   measurementDraftAuthoringSchema,
   measurementDraftEtag,
@@ -14,14 +14,23 @@ import {
   measurementDraftMutationResponseSchema,
   measurementIdempotencyKeyConflict,
   measurementIdempotencyKeyRequired,
-  normalizeMeasurementHost,
+  measurementRebindFinder,
+  measurementTargetNameIssueMessage,
+  measurementTargetNameIssues,
+  MeasurementTargetNameIssueCodes,
   notFound,
+  parseMeasurementDiscoveryIdentity,
   parseMeasurementDraftEtagVersion,
+  renamedMeasurementTarget,
+  unconfirmedTargetNameMessage,
   validationError,
+  type AuditAction,
   type MeasurementDiscoveryRule,
   type MeasurementDraftAuthoring,
   type MeasurementDraftTarget,
   type MeasurementDraftWarning,
+  type MeasurementRebindCandidate,
+  type MeasurementTargetNameIssue,
   describeError,
   compareText,
   sortedUnique,
@@ -37,8 +46,10 @@ import { auditFromRequest, resolveProject, writeAuditLog } from './helpers.js'
 import {
   classifyMeasurementSitemapUrls,
   MeasurementDiscoveryConfigurationError,
+  sitemapPageKey,
   type MeasurementDiscoveryCandidate,
 } from './measurement-discovery.js'
+import { assertMeasurementDraftAuthoringLimits } from './measurement-draft-actions.js'
 import { draftCounts } from './measurement-draft-repo.js'
 import { MEASUREMENT_PLAN_WRITE_SCOPE } from './measurement-plan.js'
 import { fetchMeasurementSitemap, type MeasurementSitemapDocument } from './measurement-sitemap-fetch.js'
@@ -48,31 +59,12 @@ import { fetchMeasurementSitemap, type MeasurementSitemapDocument } from './meas
  * It is part of the discovery input checksum, so a rerun under a new compiler
  * is a new input rather than a silent change of answer.
  */
-export const MEASUREMENT_DISCOVERY_COMPILER_VERSION = 'measurement-discovery/2.0'
-
-/**
- * How similar a discovered candidate must be to a Target that vanished from the
- * sitemap before a rebind is worth showing. Exceeding it with exactly one
- * Target is the only thing that proposes a rebind; anything else is either a
- * new Target or an ambiguity the operator resolves.
- */
-export const MEASUREMENT_REBIND_THRESHOLD = 0.7
+export const MEASUREMENT_DISCOVERY_COMPILER_VERSION = 'measurement-discovery/2.1'
 
 const DISCOVERY_URL_LIMIT = 10_000
 const RECEIPT_TTL_MS = 24 * 60 * 60 * 1000
 
-export interface MeasurementDiscoveryIdentityParts {
-  host: string
-  pathTemplate: string
-  slug: string
-}
-
 export type MeasurementRebindProposalKind = 'new-target' | 'rebind' | 'ambiguous'
-
-export interface MeasurementRebindCandidate {
-  targetKey: string
-  score: number
-}
 
 export interface MeasurementRebindProposal {
   discoveryIdentity: string
@@ -90,6 +82,8 @@ export interface MeasurementRebindProposal {
 
 export interface MeasurementDiscoveryBindingInput {
   candidates: readonly MeasurementDiscoveryCandidate[]
+  /** Every page of the sitemap, also those the rule does not match: a Target found there has not moved. */
+  sitemapUrls: readonly string[]
   rule: MeasurementDiscoveryRule
   exclusions: readonly string[]
   targets: readonly MeasurementDraftTarget[]
@@ -99,33 +93,6 @@ export interface MeasurementDiscoveryBindingResult {
   proposals: MeasurementRebindProposal[]
   /** Stable keys the sitemap still covers at the identity they are already bound to. */
   unchanged: string[]
-}
-
-/**
- * The join key between a discovery run and a Target across time. It is built
- * from normalized URL structure and the extraction fields — host, the path
- * template the rule matched, and the slug it pulled out — and never from the
- * display label, which an operator is free to rewrite at any moment.
- *
- * Structured rather than hashed on purpose: a rebind has to compare the parts,
- * and a digest can only answer "same or not".
- */
-export function measurementDiscoveryIdentity(parts: MeasurementDiscoveryIdentityParts): string {
-  const host = normalizeMeasurementHost(parts.host.trim().toLowerCase())
-  const pathTemplate = normalizePathTemplate(parts.pathTemplate)
-  const slug = parts.slug.trim().toLowerCase()
-  return ['sitemap', '1', host, pathTemplate, slug].map(value => encodeURIComponent(value)).join(':')
-}
-
-export function parseMeasurementDiscoveryIdentity(value: string): MeasurementDiscoveryIdentityParts | null {
-  const parts = value.split(':')
-  if (parts.length !== 5 || parts[0] !== 'sitemap' || parts[1] !== '1') return null
-  try {
-    const [host, pathTemplate, slug] = parts.slice(2).map(part => decodeURIComponent(part)) as [string, string, string]
-    return host && pathTemplate && slug ? { host, pathTemplate, slug } : null
-  } catch {
-    return null
-  }
 }
 
 /**
@@ -139,42 +106,34 @@ export function parseMeasurementDiscoveryIdentity(value: string): MeasurementDis
 export function proposeMeasurementDiscoveryBindings(
   input: MeasurementDiscoveryBindingInput,
 ): MeasurementDiscoveryBindingResult {
-  const pathTemplate = normalizePathTemplate(input.rule.primary.pathTemplate)
   const excluded = new Set(input.exclusions.map(value => value.trim().toLowerCase()))
 
   const discovered = input.candidates.map(candidate => ({
     candidate,
-    identity: measurementDiscoveryIdentity({ host: hostOfUrl(candidate.primaryUrl), pathTemplate, slug: candidate.slug }),
+    identity: measurementDiscoveryIdentity({
+      host: new URL(candidate.primaryUrl).hostname,
+      pathTemplate: input.rule.primary.pathTemplate,
+      slug: candidate.slug,
+    }),
   }))
-  // Every identity the sitemap still covers, exclusions included: an excluded
-  // slug is present on the site, so the Target holding it has not gone missing
-  // and must never be offered as somewhere else's rebind.
   const present = new Set(discovered.map(entry => entry.identity))
-
   const bound = new Set(input.targets.flatMap(target => target.discoveryIdentity ? [target.discoveryIdentity] : []))
 
-  // Only a discovered Target whose URL disappeared can be rebound. A manually
-  // authored Target has no structural identity to compare, and matching it on
-  // its label alone is exactly what §10 forbids.
-  const missing = input.targets
-    .filter(target => target.source === 'sitemap' && target.status !== 'excluded')
-    .flatMap((target) => {
-      if (target.discoveryIdentity === undefined || present.has(target.discoveryIdentity)) return []
-      const parts = parseMeasurementDiscoveryIdentity(target.discoveryIdentity)
-      return parts ? [{ target, parts }] : []
-    })
+  // Only a Target whose own page is gone from the whole sitemap can have moved.
+  // One that the rule or an exclusion leaves out, or that is in another folder,
+  // is still where it was, however alike the two slugs are.
+  const listed = new Set(input.sitemapUrls.map(sitemapPageKey))
+  const rebindsFor = measurementRebindFinder(input.targets.filter((target) => {
+    const page = target.discoveryIdentity === undefined ? null : parseMeasurementDiscoveryIdentity(target.discoveryIdentity)
+    const key = page && sitemapPageKey(`https://${page.host}${page.pathTemplate.replace('{slug}', encodeURIComponent(page.slug))}`)
+    return key !== null && !listed.has(key)
+  }))
 
   const proposals: MeasurementRebindProposal[] = []
   for (const { candidate, identity } of discovered) {
     if (bound.has(identity)) continue
     if (excluded.has(candidate.slug) || excluded.has(identity.toLowerCase())) continue
-
-    const parts = parseMeasurementDiscoveryIdentity(identity)
-    if (!parts) continue
-    const candidates = missing
-      .map(entry => ({ targetKey: entry.target.stableKey, score: rebindScore(parts, entry.parts) }))
-      .filter(entry => entry.score > MEASUREMENT_REBIND_THRESHOLD)
-      .sort((left, right) => right.score - left.score || compareText(left.targetKey, right.targetKey))
+    const candidates = rebindsFor(identity)
 
     proposals.push({
       discoveryIdentity: identity,
@@ -196,37 +155,6 @@ export function proposeMeasurementDiscoveryBindings(
       .map(target => target.stableKey)
       .sort(compareText),
   }
-}
-
-/**
- * Weighted over the extraction fields, never the label. The slug carries most
- * of it because a restructure usually keeps the slug and moves the path; the
- * host and template make up the rest, so a Target that kept its place scores
- * above one that only shares a word.
- */
-function rebindScore(left: MeasurementDiscoveryIdentityParts, right: MeasurementDiscoveryIdentityParts): number {
-  const slug = left.slug === right.slug ? 1 : jaccard(slugTokens(left.slug), slugTokens(right.slug))
-  const host = left.host === right.host ? 1 : 0
-  const template = left.pathTemplate === right.pathTemplate ? 1 : 0
-  return Math.round((slug * 0.6 + host * 0.2 + template * 0.2) * 10_000) / 10_000
-}
-
-function slugTokens(slug: string): Set<string> {
-  return new Set(slug.split(/[-_]+/).filter(Boolean))
-}
-
-function jaccard(left: Set<string>, right: Set<string>): number {
-  if (left.size === 0 || right.size === 0) return 0
-  const shared = [...left].filter(token => right.has(token)).length
-  return shared / (left.size + right.size - shared)
-}
-
-function normalizePathTemplate(value: string): string {
-  return `/${value.split('/').map(segment => segment.trim().toLowerCase()).filter(Boolean).join('/')}`
-}
-
-function hostOfUrl(value: string): string {
-  return normalizeMeasurementHost(new URL(value).hostname)
 }
 
 function canonicalJson(value: unknown): string {
@@ -351,7 +279,7 @@ interface CommitInput {
   authoring: MeasurementDraftAuthoring
   changed: boolean
   warnings: MeasurementDraftWarning[]
-  audit: { action: string; diff: Record<string, unknown> }
+  audit: { action: AuditAction; diff: Record<string, unknown> }
   discovery?: {
     sitemapUrl: string
     rule: MeasurementDiscoveryRule
@@ -373,6 +301,7 @@ function commitDraft(app: FastifyInstance, input: CommitInput) {
   if (!authoring.success) {
     throw validationError('The action would leave the draft unreadable.', { issues: authoring.error.issues })
   }
+  assertMeasurementDraftAuthoringLimits(input.draft.authoring, authoring.data)
   const now = new Date().toISOString()
   const etagVersion = input.changed ? input.draft.row.etagVersion + 1 : input.draft.row.etagVersion
   const response = measurementDraftMutationResponseSchema.parse({
@@ -449,10 +378,14 @@ function commitDraft(app: FastifyInstance, input: CommitInput) {
 /**
  * Warnings are the review channel: they never block, and the path carries the
  * proposed key and the Target a rebind would land on, so a browser can offer
- * the choice without parsing a sentence.
+ * the choice without parsing a sentence. A new page whose name does not count
+ * as a mention says so too; a moved one keeps the names its Target has.
  */
-function proposalWarnings(proposals: readonly MeasurementRebindProposal[]): MeasurementDraftWarning[] {
-  return proposals.flatMap((proposal): MeasurementDraftWarning[] => {
+function proposalWarnings(
+  proposals: readonly MeasurementRebindProposal[],
+  nameIssues: ReadonlyMap<number, MeasurementTargetNameIssue>,
+): MeasurementDraftWarning[] {
+  return proposals.flatMap((proposal, index): MeasurementDraftWarning[] => {
     if (proposal.kind === 'rebind') {
       return [{
         code: 'measurement.discovery.proposed_rebind',
@@ -469,11 +402,17 @@ function proposalWarnings(proposals: readonly MeasurementRebindProposal[]): Meas
         path: ['targets', proposal.stableKey, 'rebind', candidate.targetKey],
       }))
     }
+    const nameIssue = nameIssues.get(index)
     return [{
       code: 'measurement.discovery.proposed_new_target',
       message: `'${proposal.discoveredUrl}' matches no existing Target and is proposed as a new one.`,
       path: ['targets', proposal.stableKey],
-    }]
+    }, ...(nameIssue ? [{
+      code: nameIssue.code,
+      message: nameIssue.code === MeasurementTargetNameIssueCodes.withoutBrand
+        ? unconfirmedTargetNameMessage(proposal.label) : measurementTargetNameIssueMessage(nameIssue),
+      path: ['targets', proposal.stableKey, 'aliases'],
+    }] : [])]
   })
 }
 
@@ -553,6 +492,7 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
 
     const { proposals } = proposeMeasurementDiscoveryBindings({
       candidates,
+      sitemapUrls: document.urls,
       rule: parsed.data.rule,
       exclusions,
       targets: draft.authoring.targets,
@@ -578,18 +518,21 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
       taken.add(stableKey)
       return { ...proposal, stableKey }
     })
-    const added: MeasurementDraftTarget[] = placed.map(proposal => ({
+    // A page's name is read from its address. It counts as a mention from the
+    // start only when it meets the scorer's length floor and includes the
+    // brand: "Botox" also fits an answer about any other clinic, so a name like
+    // that waits until someone confirms it. A later display-label edit
+    // deliberately does not rewrite the names.
+    const nameIssues = new Map(measurementTargetNameIssues({
+      aliases: placed.map(proposal => proposal.label),
+      brandNames: effectiveBrandNames(project),
+    }).map(issue => [issue.index, issue]))
+    const added: MeasurementDraftTarget[] = placed.map((proposal, index) => ({
       stableKey: proposal.stableKey,
       label: proposal.label,
       // Proposed, never included: discovery reviews and the operator decides.
       status: 'proposed',
-      // The label is deterministic output from the reviewed sitemap rule, so
-      // it is safe to seed as mention identity when it meets the scorer's
-      // specificity floor. A later display-label edit deliberately does not
-      // rewrite this approved identity.
-      aliases: brandKeyFromText(proposal.label).length >= MIN_DOMAIN_BRAND_KEY_LENGTH
-        ? [proposal.label]
-        : [],
+      aliases: nameIssues.has(index) ? [] : [proposal.label],
       urlMatchers: proposal.urlMatchers,
       source: 'sitemap',
       discoveredUrl: proposal.discoveredUrl,
@@ -612,7 +555,7 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
       requestChecksum,
       authoring,
       changed: added.length > 0 || draft.authoring.discovery?.inputChecksum !== discovery.inputChecksum,
-      warnings: proposalWarnings(placed),
+      warnings: proposalWarnings(placed, nameIssues),
       audit: {
         action: 'measurement.discovery.imported',
         diff: {
@@ -666,7 +609,8 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
       const proposal = targets.find(target =>
         target.status === 'proposed' && target.discoveryIdentity === selection.discoveryIdentity)
       if (!proposal) throw notFound('Discovery proposal', selection.discoveryIdentity)
-      const relabelled = selection.label ? { label: selection.label } : {}
+      const relabelled = (target: MeasurementDraftTarget) => selection.label
+        ? renamedMeasurementTarget(target, selection.label, effectiveBrandNames(project)) : target
 
       if (selection.action === 'ignore') {
         targets = targets.map(target => target === proposal ? { ...target, status: 'excluded' as const } : target)
@@ -676,7 +620,7 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
 
       if (selection.action === 'create') {
         targets = targets.map(target =>
-          target === proposal ? { ...target, ...relabelled, status: 'included' as const } : target)
+          target === proposal ? { ...relabelled(target), status: 'included' as const } : target)
         applied.push({ action: 'create', stableKey: proposal.stableKey, discoveryIdentity: selection.discoveryIdentity })
         continue
       }
@@ -694,8 +638,7 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
       // the structural identity and the matchers move. The old matchers stay,
       // so evidence collected against the previous URL still resolves.
       const rebound: MeasurementDraftTarget = {
-        ...existing,
-        ...relabelled,
+        ...relabelled(existing),
         urlMatchers: sortedUnique([...existing.urlMatchers, ...proposal.urlMatchers]),
         discoveredUrl: proposal.discoveredUrl,
         discoveryIdentity: proposal.discoveryIdentity,

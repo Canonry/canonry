@@ -1,167 +1,42 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import http from 'node:http'
-import net from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
-import { eq } from 'drizzle-orm'
 import { parse } from 'yaml'
-import { createTestDatabase } from '../../db/test/fixture.js'
-import { apiKeys, dashboardSessions, type DatabaseClient } from '@canonry/canonry-db'
-import { clearDashboardPassword, loadConfig, type CanonryConfig } from '../src/config.js'
-import { createServer } from '../src/server.js'
+import { dashboardSessions } from '@canonry/canonry-db'
+import { clearDashboardPassword, type CanonryConfig } from '../src/config.js'
+
+import {
+  LAN,
+  LOCAL_LOOKING,
+  PASSWORD,
+  DEFAULT_KEY_ID,
+  ROOT_KEY_REQUIRED,
+  SERVER_KEY_MISSING,
+  app,
+  db,
+  tmpDir,
+  buildServer,
+  restartFromDisk,
+  setup,
+  mintKey,
+  loseRootKey,
+  notTheConfiguredKey,
+  createProject,
+  expectRefusedWithoutWrites,
+  sessionKey,
+  setupAuditEntries,
+  useFirstRunInstall,
+  type SetupRequestCase,
+} from './session-setup-fixture.js'
 
 // The first dashboard password is a standing credential for the install's
 // default `*` key: every password sign-in binds to that key. Setting it is
 // therefore root, and only the root key itself, or a request made directly on
 // this machine, may do it.
 
-const SETUP_URL = '/api/v1/session/setup'
-const PASSWORD = 'operator-chosen-password'
-const DEFAULT_KEY_ID = 'key_default'
-const PUBLIC_HOST = 'canonry.example.com'
-const LAN = { host: '192.168.1.10:4100' }
-// What a remote visitor sends through a proxy that forwards the client's Host
-// and adds no forwarding header (nginx `proxy_set_header Host $host;` alone).
-const LOCAL_LOOKING = { host: 'localhost:4100' }
-const ROOT_KEY_REQUIRED = {
-  code: 'AUTH_REQUIRED',
-  message: 'Setting the dashboard password requires the root API key (apiKey in config.yaml), unless the request comes directly from this machine to a loopback-bound server that has no external URL, base path, or trusted proxy configured.',
-}
-const SERVER_KEY_MISSING = {
-  code: 'AUTH_INVALID',
-  message: 'Server API key not found — run canonry bootstrap',
-}
-
-interface InjectHeaders { [name: string]: string }
-interface SetupRequestCase { name: string; headers: InjectHeaders; remoteAddress?: string }
-interface ConfiguredAccessCase { name: string; configPatch?: Partial<CanonryConfig>; trustProxy?: string }
-
 describe('first-run POST /session/setup authority', () => {
-  let tmpDir: string
-  let app: Awaited<ReturnType<typeof createServer>> | undefined
-  let db: DatabaseClient | undefined
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-setup-authority-'))
-    vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
-    vi.stubEnv('CANONRY_AGENT_DISABLED', '1')
-    vi.stubEnv('CANONRY_DASHBOARD_REQUIRE_PASSWORD', '1')
-    vi.stubEnv('DO_NOT_TRACK', '1')
-    for (const key of ['CANONRY_BASE_PATH', 'CANONRY_TRUST_PROXY', 'CANONRY_OPERATOR_KEY_IDS', 'CANONRY_EMBED',
-      'CANONRY_EMBED_ORIGINS', 'CANONRY_EMBED_VIEWS', 'CANONRY_EMBED_PROJECT_TABS']) {
-      vi.stubEnv(key, undefined)
-    }
-  })
-
-  afterEach(async () => {
-    await app?.close()
-    db?.$client.close()
-    app = undefined
-    db = undefined
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-    vi.unstubAllEnvs()
-  })
-
-  async function buildServer(
-    host: string,
-    configPatch: Partial<CanonryConfig> = {},
-    configPath = path.join(tmpDir, 'config.yaml'),
-  ) {
-    const database = path.join(tmpDir, 'test.db')
-    db = createTestDatabase(database)
-    const rootKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    db.insert(apiKeys).values({
-      id: DEFAULT_KEY_ID, name: 'default',
-      keyHash: crypto.createHash('sha256').update(rootKey).digest('hex'),
-      keyPrefix: rootKey.slice(0, 9), scopes: ['*'], createdAt: new Date().toISOString(),
-    }).run()
-    const config: CanonryConfig = {
-      apiUrl: 'http://localhost:4100', database, apiKey: rootKey, telemetry: false, updateCheck: false,
-      ...configPatch,
-    }
-    const server = await createServer({ config, configPath, db, host, logger: false, assetsDir: path.join(tmpDir, 'assets') })
-    app = server
-    return { app: server, config, rootKey }
-  }
-
-  function setup(headers: InjectHeaders, remoteAddress?: string, url = SETUP_URL) {
-    return app!.inject({
-      method: 'POST', url, headers, payload: { password: PASSWORD },
-      ...(remoteAddress ? { remoteAddress } : {}),
-    })
-  }
-
-  async function mintKey(rootKey: string, payload: Record<string, unknown>) {
-    const response = await app!.inject({
-      method: 'POST', url: '/api/v1/keys', headers: { ...LAN, authorization: `Bearer ${rootKey}` }, payload,
-    })
-    expect(response.statusCode).toBe(200)
-    return response.json() as { id: string; key: string; scopes: string[]; projectId: string | null }
-  }
-
-  /** Takes the root key's row away, leaving `apiKey` in config.yaml, and returns a live full-instance key. */
-  async function loseRootKey(state: 'revoked' | 'deleted', rootKey: string) {
-    const other = await mintKey(rootKey, { name: 'ci' })
-    if (state === 'revoked') {
-      const revoke = await app!.inject({
-        method: 'POST', url: `/api/v1/keys/${DEFAULT_KEY_ID}/revoke`, headers: { ...LAN, authorization: `Bearer ${other.key}` },
-      })
-      expect(revoke.statusCode).toBe(200)
-    } else {
-      db!.delete(apiKeys).where(eq(apiKeys.id, DEFAULT_KEY_ID)).run()
-    }
-    return other
-  }
-
-  /** Authorization values from a caller who does not hold the configured root key. */
-  function notTheConfiguredKey(liveKey: string) {
-    return [`Bearer ${liveKey}`, `Bearer cnry_${crypto.randomBytes(16).toString('hex')}`, 'Bearer junk', '', undefined]
-  }
-
-  async function createProject(rootKey: string) {
-    const response = await app!.inject({
-      method: 'PUT', url: '/api/v1/projects/acme', headers: { ...LAN, authorization: `Bearer ${rootKey}` },
-      payload: { displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en' },
-    })
-    expect(response.statusCode).toBe(201)
-    return (response.json() as { id: string }).id
-  }
-
-  function expectRefusedWithoutWrites(
-    response: Awaited<ReturnType<typeof setup>>,
-    config: CanonryConfig,
-    error: { code: string; message: string },
-    name?: string,
-  ) {
-    expect(response.statusCode, name).toBe(401)
-    expect(response.json()).toEqual({ error })
-    expect(response.cookies).toEqual([])
-    expect(config.dashboardPasswordHash).toBeUndefined()
-    expect(fs.existsSync(path.join(tmpDir, 'config.yaml'))).toBe(false)
-    expect(db!.select().from(dashboardSessions).all()).toEqual([])
-  }
-
-  /** The cookie session from a setup or sign-in, resolved to the key it carries. */
-  async function sessionKey(response: Awaited<ReturnType<typeof setup>>, headers: InjectHeaders) {
-    const cookie = response.cookies.find(c => c.name === 'canonry_session')
-    expect(cookie).toBeDefined()
-    const self = await app!.inject({
-      method: 'GET', url: '/api/v1/keys/self', headers: { ...headers, cookie: `canonry_session=${cookie!.value}` },
-    })
-    expect(self.statusCode).toBe(200)
-    return self.json() as { id: string; scopes: string[]; projectId: string | null }
-  }
-
-  async function setupAuditEntries(rootKey: string) {
-    const history = await app!.inject({
-      method: 'GET', url: '/api/v1/history', headers: { ...LAN, authorization: `Bearer ${rootKey}` },
-    })
-    expect(history.statusCode).toBe(200)
-    return (history.json() as Array<Record<string, unknown>>)
-      .filter(entry => entry.action === 'dashboard-password.created')
-  }
+  useFirstRunInstall()
 
   describe('on an off-box bind', () => {
     it('keeps first-run setup untouched until the exact root key is presented as a Bearer token', async () => {
@@ -316,202 +191,9 @@ describe('first-run POST /session/setup authority', () => {
     })
   })
 
-  describe('on a loopback bind', () => {
-    // Each case changes one thing about an otherwise direct local request, on a
-    // server whose config names no other way in.
-    const indirect: SetupRequestCase[] = [
-      { name: 'Host is a LAN address', headers: { host: '192.168.1.10:4100' } },
-      { name: 'X-Forwarded-For is present', headers: { host: '127.0.0.1:4100', 'x-forwarded-for': '203.0.113.9' } },
-      // A trusted proxy would turn this into a loopback `request.ip`; the header alone refuses it.
-      { name: 'X-Forwarded-For names a loopback client', headers: { host: '127.0.0.1:4100', 'x-forwarded-for': '127.0.0.1' } },
-      { name: 'Forwarded is present', headers: { host: '127.0.0.1:4100', forwarded: 'for=203.0.113.9;proto=https' } },
-      { name: 'X-Forwarded-Host is present', headers: { ...LOCAL_LOOKING, 'x-forwarded-host': PUBLIC_HOST } },
-      { name: 'X-Forwarded-Proto is present', headers: { ...LOCAL_LOOKING, 'x-forwarded-proto': 'https' } },
-      // Any other X-Forwarded-* header, named in the code or not. A proxy may add only one.
-      { name: 'X-Forwarded-Prefix is present', headers: { ...LOCAL_LOOKING, 'x-forwarded-prefix': '/canonry' } },
-      { name: 'X-Forwarded-Port is present', headers: { ...LOCAL_LOOKING, 'x-forwarded-port': '443' } },
-      { name: 'X-Real-IP is present', headers: { ...LOCAL_LOOKING, 'x-real-ip': '203.0.113.9' } },
-      { name: 'Via is present', headers: { ...LOCAL_LOOKING, via: '1.1 edge-proxy' } },
-      { name: 'CF-Connecting-IP is present', headers: { ...LOCAL_LOOKING, 'cf-connecting-ip': '203.0.113.9' } },
-      { name: 'True-Client-IP is present', headers: { ...LOCAL_LOOKING, 'true-client-ip': '203.0.113.9' } },
-      { name: 'the socket peer is not loopback', headers: { host: '127.0.0.1:4100' }, remoteAddress: '203.0.113.9' },
-    ]
-
-    it('denies indirect requests without side effects and accepts each with the root key', async () => {
-      const { config, rootKey } = await buildServer('127.0.0.1')
-      for (const { name, headers, remoteAddress } of indirect) {
-        const refused = await setup(headers, remoteAddress)
-        expectRefusedWithoutWrites(refused, config, ROOT_KEY_REQUIRED, name)
-
-        // The positive control writes a session, an audit entry and a password.
-        // Reset all three before trying the next path against the same listener.
-        db!.$client.exec('SAVEPOINT first_run')
-        const accepted = await setup({ ...headers, authorization: `Bearer ${rootKey}` }, remoteAddress)
-        expect(accepted.statusCode, name).toBe(200)
-        expect(await sessionKey(accepted, headers)).toMatchObject({ id: DEFAULT_KEY_ID })
-        db!.$client.exec('ROLLBACK TO first_run; RELEASE first_run')
-        delete config.dashboardPasswordHash
-        fs.unlinkSync(path.join(tmpDir, 'config.yaml'))
-      }
-    })
-
-    // Host is whatever the client sent, and a proxy or TCP forwarder that adds
-    // no forwarding header delivers a remote visitor's `Host: localhost` over
-    // loopback. Config that names another way in therefore turns keyless setup
-    // off, for requests that look local too.
-    it.each<ConfiguredAccessCase>([
-      { name: 'publicUrl names an external host', configPatch: { publicUrl: `https://${PUBLIC_HOST}` } },
-      { name: 'publicUrl names an external sub-path', configPatch: { publicUrl: `https://${PUBLIC_HOST}/canonry/` } },
-      { name: 'apiUrl names an external host', configPatch: { apiUrl: `https://${PUBLIC_HOST}` } },
-      { name: 'publicUrl names a LAN address', configPatch: { publicUrl: 'http://192.168.1.10:4100' } },
-      { name: 'publicUrl cannot be parsed', configPatch: { publicUrl: 'canonry example' } },
-      { name: 'CANONRY_TRUST_PROXY trusts every hop', trustProxy: 'true' },
-      { name: 'CANONRY_TRUST_PROXY trusts a CIDR and an address', trustProxy: '127.0.0.0/8,127.0.0.1' },
-    ])('requires the root key for a local-looking request when $name', async ({ configPatch, trustProxy }) => {
-      if (trustProxy) vi.stubEnv('CANONRY_TRUST_PROXY', trustProxy)
-      const { config, rootKey } = await buildServer('127.0.0.1', configPatch)
-
-      expectRefusedWithoutWrites(await setup(LOCAL_LOOKING), config, ROOT_KEY_REQUIRED)
-
-      const accepted = await setup({ ...LOCAL_LOOKING, authorization: `Bearer ${rootKey}` })
-      expect(accepted.statusCode).toBe(200)
-      expect(await sessionKey(accepted, LOCAL_LOOKING)).toMatchObject({ id: DEFAULT_KEY_ID })
-    })
-
-    // A base path serves Canonry under a prefix for a reverse proxy to
-    // forward, so it names another way in, like an external publicUrl.
-    it.each<ConfiguredAccessCase & { basePathEnv?: string }>([
-      { name: 'basePath', configPatch: { basePath: '/canonry/' } },
-      { name: 'CANONRY_BASE_PATH', basePathEnv: 'canonry' },
-    ])('requires the root key for a local-looking request when $name sets a sub-path', async ({ configPatch, basePathEnv }) => {
-      if (basePathEnv) vi.stubEnv('CANONRY_BASE_PATH', basePathEnv)
-      const { config, rootKey } = await buildServer('127.0.0.1', configPatch)
-      const url = `/canonry${SETUP_URL}`
-
-      for (const headers of [LOCAL_LOOKING, { host: '127.0.0.1:4100' }]) {
-        expectRefusedWithoutWrites(await setup(headers, undefined, url), config, ROOT_KEY_REQUIRED)
-      }
-
-      const accepted = await setup({ ...LOCAL_LOOKING, authorization: `Bearer ${rootKey}` }, undefined, url)
-      expect(accepted.statusCode).toBe(200)
-      expect(accepted.json()).toEqual({ authenticated: true })
-    })
-
-    it.each<SetupRequestCase & ConfiguredAccessCase>([
-      { name: '127.0.0.1', headers: { host: '127.0.0.1:4100' } },
-      { name: 'IPv6 loopback with proxy trust disabled', headers: { host: '[::1]:4100' }, remoteAddress: '::1', trustProxy: 'false' },
-      { name: 'an IPv4-mapped loopback peer', headers: LOCAL_LOOKING, remoteAddress: '::ffff:127.0.0.1' },
-      // Loopback URLs and a disabled proxy setting name no other way in.
-      {
-        name: 'localhost with loopback apiUrl and publicUrl',
-        headers: LOCAL_LOOKING,
-        configPatch: { apiUrl: 'http://127.0.0.1:4100', publicUrl: 'http://localhost:4100/canonry/' },
-      },
-    ])('lets a direct request to $name set the password without a key', async ({ headers, remoteAddress, configPatch, trustProxy }) => {
-      if (trustProxy) vi.stubEnv('CANONRY_TRUST_PROXY', trustProxy)
-      const { config, rootKey } = await buildServer('127.0.0.1', configPatch)
-
-      const accepted = await setup(headers, remoteAddress)
-      expect(accepted.statusCode).toBe(200)
-      expect(accepted.json()).toEqual({ authenticated: true })
-      expect(config.dashboardPasswordHash).toMatch(/^scrypt\$1\$/)
-      expect(await sessionKey(accepted, headers)).toMatchObject({ id: DEFAULT_KEY_ID, scopes: ['*'], projectId: null })
-      expect(await setupAuditEntries(rootKey)).toEqual([expect.objectContaining({
-        actor: `api-key:${DEFAULT_KEY_ID}`,
-        credentialId: null,
-        diff: { authorizedBy: 'local-request' },
-      })])
-    })
-
-    // `inject` fakes the socket; this proves the gate reads a real one.
-    it('applies the same rule over a real loopback socket', async () => {
-      const { config } = await buildServer('127.0.0.1')
-      const address = await app!.listen({ port: 0, host: '127.0.0.1' })
-      const { port } = new URL(address)
-      const post = (headers: InjectHeaders) => new Promise<{ status: number; setCookie: string[] }>((resolve, reject) => {
-        const body = JSON.stringify({ password: PASSWORD })
-        const request = http.request({
-          host: '127.0.0.1', port: Number(port), method: 'POST', path: SETUP_URL,
-          headers: { ...headers, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
-        }, (response) => {
-          response.resume()
-          response.on('end', () => resolve({ status: response.statusCode ?? 0, setCookie: response.headers['set-cookie'] ?? [] }))
-        })
-        request.on('error', reject)
-        request.end(body)
-      })
-
-      const proxied = await post({ host: `127.0.0.1:${port}`, 'x-forwarded-for': '203.0.113.9' })
-      expect(proxied).toEqual({ status: 401, setCookie: [] })
-      expect(config.dashboardPasswordHash).toBeUndefined()
-
-      const direct = await post({ host: `127.0.0.1:${port}` })
-      expect(direct.status).toBe(200)
-      expect(direct.setCookie).toEqual([expect.stringMatching(/^canonry_session=/)])
-      expect(config.dashboardPasswordHash).toMatch(/^scrypt\$1\$/)
-    })
-
-    // A bare nginx `proxy_pass http://127.0.0.1:<port>;` talks HTTP/1.0 to
-    // Canonry, sets Host to that upstream, and adds no forwarding header, so
-    // every remote visitor arrives exactly like this. `http.request` always
-    // speaks HTTP/1.1, so this writes the request by hand.
-    it('requires the root key for an HTTP/1.0 request, as nginx sends upstream by default', async () => {
-      const { config, rootKey } = await buildServer('127.0.0.1')
-      const address = await app!.listen({ port: 0, host: '127.0.0.1' })
-      const { port } = new URL(address)
-      const postHttp10 = (authorization?: string) => new Promise<{ status: number; setsCookie: boolean }>((resolve, reject) => {
-        const body = JSON.stringify({ password: PASSWORD })
-        const socket = net.connect(Number(port), '127.0.0.1')
-        let raw = ''
-        socket.setEncoding('utf8')
-        socket.on('data', (chunk: string) => { raw += chunk })
-        // Without keep-alive, the server closes an HTTP/1.0 connection after the response.
-        socket.on('end', () => resolve({
-          status: Number(raw.split(' ')[1]),
-          setsCookie: /^set-cookie:/im.test(raw.split('\r\n\r\n')[0] ?? ''),
-        }))
-        socket.on('error', reject)
-        socket.write([
-          `POST ${SETUP_URL} HTTP/1.0`,
-          `Host: 127.0.0.1:${port}`,
-          'Connection: close',
-          'Content-Type: application/json',
-          `Content-Length: ${Buffer.byteLength(body)}`,
-          ...(authorization ? [`Authorization: ${authorization}`] : []),
-          '',
-          body,
-        ].join('\r\n'))
-      })
-
-      expect(await postHttp10()).toEqual({ status: 401, setsCookie: false })
-      expect(config.dashboardPasswordHash).toBeUndefined()
-      expect(fs.existsSync(path.join(tmpDir, 'config.yaml'))).toBe(false)
-      expect(db!.select().from(dashboardSessions).all()).toEqual([])
-
-      expect(await postHttp10(`Bearer ${rootKey}`)).toEqual({ status: 200, setsCookie: true })
-      expect(config.dashboardPasswordHash).toMatch(/^scrypt\$1\$/)
-    })
-
-    it.each(['revoked', 'deleted'] as const)('refuses a direct request when the root key is %s, writing nothing', async (state) => {
-      const { config, rootKey } = await buildServer('127.0.0.1')
-      await loseRootKey(state, rootKey)
-
-      const refused = await setup({ host: '127.0.0.1:4100' })
-      expectRefusedWithoutWrites(refused, config, SERVER_KEY_MISSING)
-    })
-  })
-
   // `canonry dashboard reset-password` edits config.yaml without a request, so
   // the first start that finds the password gone records it, once.
   describe('after the password is cleared from config.yaml', () => {
-    async function restartFromDisk() {
-      await app!.close()
-      app = await createServer({
-        config: loadConfig(), configPath: path.join(tmpDir, 'config.yaml'), db: db!, host: '0.0.0.0', logger: false,
-        assetsDir: path.join(tmpDir, 'assets'),
-      })
-    }
-
     async function passwordAuditTrail(rootKey: string) {
       const history = await app!.inject({
         method: 'GET', url: '/api/v1/history', headers: { ...LAN, authorization: `Bearer ${rootKey}` },

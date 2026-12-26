@@ -161,7 +161,7 @@ export function domainClaims() {
   partition('journeys exclude suspected fakes', c.agentTrustSchema, journeys, ['likely_fake'])
   partition('journey filters', c.agentTrustSchema, c.agentJourneysQuerySchema.shape.trust, ['likely_fake'])
   partition('market ranking filters', c.seoMarketRankingFilterSchema, c.seoMarketRankingOutcomeSchema,
-    ['needs-work', 'rival-ahead'])
+    ['needs-work', 'lower', 'rival-ahead'])
   partition('keyword gap results', c.seoKeywordGapKindSchema, c.seoKeywordGapModeSchema, ['outranked'])
 
   const live = vocabulary(c.adsLiveEntityTypeSchema, c.AdsLiveEntityTypes, c.adsActivationEntityTypeSchema)

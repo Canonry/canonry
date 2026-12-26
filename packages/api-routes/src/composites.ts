@@ -107,6 +107,7 @@ import {
   providerKey,
   type SuggestedQueryGscRow,
 } from '@canonry/canonry-intelligence'
+import { readCompetitorNames } from './competitor-names.js'
 import { isScopedRun, notProbeRun, resolveProject } from './helpers.js'
 import { incompleteMeasurementRuns, plannedMeasurementRun } from './measurement-run-completeness.js'
 import { compareInsightsForTriage, mapInsightRow, readLatestHealth, readInsightRows } from './intelligence.js'
@@ -566,6 +567,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       mentionMovement,
       movementComparison,
       competitors: overviewCompetitors,
+      competitorNames: readCompetitorNames(app.db, project.id).all(),
       providerScores,
       attentionItems,
       whatChanged,

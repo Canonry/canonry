@@ -26,6 +26,10 @@ export type VisibilityReportPopulationClass = z.output<typeof visibilityReportPo
 export const visibilityReportScopeKindSchema = z.enum(['project', 'group', 'market', 'property'])
 export type VisibilityReportScopeKind = z.output<typeof visibilityReportScopeKindSchema>
 
+/** What an answer did with a mention or a citation since the compared sweep. */
+export const visibilityReportQueryChangeSchema = z.enum(['lost', 'gained'])
+export type VisibilityReportQueryChange = z.output<typeof visibilityReportQueryChangeSchema>
+
 export const visibilityReportLocationSelectionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('all') }).strict(),
   z.object({ kind: z.literal('none') }).strict(),
@@ -73,6 +77,8 @@ const visibilityReportRequestShape = {
   queryId: nonBlankIdSchema.optional(),
   /** List-only refinement: it never changes summary, trend, evidence, or competitor populations. */
   search: z.string().trim().min(1).optional(),
+  /** List-only too: whole queries with an answer that lost or gained a signal. Empty without an available `comparison`. */
+  change: visibilityReportQueryChangeSchema.optional(),
   /** Opaque, selection-bound pagination token issued by this endpoint. */
   cursor: nonBlankIdSchema.optional(),
   limit: z.number().int().min(1).max(100).default(50),
@@ -138,16 +144,21 @@ export const visibilityReportRateSchema = z.object({
   /**
    * Why an unavailable rate is unavailable. `citation-not-measured`: every
    * answer came from an engine that returns no sources (a local model), so no
-   * citation was observed, which is never a 0%.
+   * citation was observed, which is never a 0%. `name-unconfirmed`: every
+   * answer was asked only for Properties without a name that counts as a
+   * mention.
    */
-  reason: z.enum(['no-population', 'incomplete', 'evidence-incomplete', 'identity-ambiguous', 'not-applicable', 'citation-not-measured']).optional(),
+  reason: z.enum(['no-population', 'incomplete', 'evidence-incomplete', 'identity-ambiguous', 'not-applicable', 'citation-not-measured', 'name-unconfirmed']).optional(),
   /**
    * Answers left out of a mention rate because they could not be tied to one
-   * Property (`mentionUnavailableReason: 'identity-ambiguous'`). They leave the
-   * numerator AND the denominator, so they are never counted as not mentioned.
-   * Present only on an available rate that left at least one answer out;
-   * absent means none were. When every answer is unattributable the rate is
-   * unavailable with reason `identity-ambiguous` instead.
+   * Property (`mentionUnavailableReason: 'identity-ambiguous'`), or were asked
+   * only for Properties without a name that counts as a mention
+   * (`'name-unconfirmed'`). They leave the numerator AND the denominator, so
+   * they are never counted as not mentioned. Present only on an available rate
+   * that left at least one answer out; absent means none were. When every
+   * answer is left out the rate is unavailable instead, with reason
+   * `name-unconfirmed` if all of them wait for a name and `identity-ambiguous`
+   * otherwise.
    */
   unattributed: z.number().int().positive().optional(),
   /**
@@ -285,12 +296,19 @@ export const visibilityReportSummarySchema = z.object({
    * subset, never an extra bucket. Present only when at least one is.
    */
   notMeasuredNoSources: z.number().int().positive().optional(),
+  /**
+   * Of `outcomes.notMeasured`, the Properties without a name that counts as a
+   * mention, such as an imported one whose name lacks the brand, so no mention
+   * of them was looked for. Disjoint from the two above; a subset, never an
+   * extra bucket. Present only when at least one is.
+   */
+  notMeasuredUnconfirmed: z.number().int().positive().optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.notMeasuredUnchecked !== undefined && value.notMeasuredUnchecked > value.outcomes.notMeasured) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['notMeasuredUnchecked'], message: 'notMeasuredUnchecked is a subset of outcomes.notMeasured' })
   }
-  if ((value.notMeasuredUnchecked ?? 0) + (value.notMeasuredNoSources ?? 0) > value.outcomes.notMeasured) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['notMeasuredNoSources'], message: 'notMeasuredUnchecked and notMeasuredNoSources are disjoint subsets of outcomes.notMeasured' })
+  if ((value.notMeasuredUnchecked ?? 0) + (value.notMeasuredNoSources ?? 0) + (value.notMeasuredUnconfirmed ?? 0) > value.outcomes.notMeasured) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['notMeasuredNoSources'], message: 'notMeasuredUnchecked, notMeasuredNoSources and notMeasuredUnconfirmed are disjoint subsets of outcomes.notMeasured' })
   }
 })
 export type VisibilityReportSummary = z.output<typeof visibilityReportSummarySchema>
@@ -348,6 +366,17 @@ export const visibilityReportQueryRowSchema = z.object({
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['citedTargetKeys'], message: 'citedTargetKeys is empty exactly when no saved link cites a Property' })
     }
   }).optional(),
+  /**
+   * This row's answers that lost or gained a signal since the sweep that
+   * `comparison` names. Only an answer that both sweeps measured can move.
+   * Absent when none did, and without an available comparison.
+   */
+  changes: z.object({
+    mentionsLost: z.number().int().nonnegative(),
+    mentionsGained: z.number().int().nonnegative(),
+    citationsLost: z.number().int().nonnegative(),
+    citationsGained: z.number().int().nonnegative(),
+  }).strict().optional(),
 }).strict()
 export type VisibilityReportQueryRow = z.output<typeof visibilityReportQueryRowSchema>
 
@@ -361,7 +390,8 @@ export const visibilityReportEvidenceRowSchema = z.object({
   location: z.string().nullable(),
   targetKeys: z.array(nonBlankIdSchema),
   mentioned: z.boolean().nullable(),
-  mentionUnavailableReason: z.literal('identity-ambiguous').optional(),
+  /** Why `mentioned` is null. `name-unconfirmed`: no Property the query was asked for has a name that counts as a mention. */
+  mentionUnavailableReason: z.enum(['identity-ambiguous', 'name-unconfirmed']).optional(),
   cited: z.boolean().nullable(),
   /** Present when `cited` is null because the answer's engine returns no sources. */
   citationUnavailableReason: z.literal('citation-not-measured').optional(),
@@ -479,6 +509,14 @@ export const visibilityReportComparisonSchema = z.discriminatedUnion('state', [
     mentionCoverage: visibilityReportRateChangeSchema,
     citationCoverage: visibilityReportRateChangeSchema,
     propertyReach: visibilityReportRateChangeSchema,
+    /**
+     * Queries with an answer that lost, or gained, a mention or a citation. One
+     * query can be in both. They count the whole population, whatever part of
+     * the list was asked for. Absent where the earlier definition lacks the
+     * selected scope, and from servers that predate the fields.
+     */
+    queriesLost: z.number().int().nonnegative().optional(),
+    queriesGained: z.number().int().nonnegative().optional(),
   }).strict(),
   z.object({
     state: z.literal('unavailable'),
@@ -488,12 +526,49 @@ export const visibilityReportComparisonSchema = z.discriminatedUnion('state', [
 ])
 export type VisibilityReportComparison = z.output<typeof visibilityReportComparisonSchema>
 
+const visibilityReportMatchedCountsSchema = z.object({
+  previous: z.number().int().nonnegative(),
+  current: z.number().int().nonnegative(),
+  total: z.number().int().positive(),
+}).strict()
+
+export const visibilityReportMatchedChangeUnavailableReasonSchema = z.enum(['no-previous-check', 'no-shared-answers'])
+export type VisibilityReportMatchedChangeUnavailableReason = z.output<typeof visibilityReportMatchedChangeUnavailableReasonSchema>
+export const VisibilityReportMatchedChangeUnavailableReasons = visibilityReportMatchedChangeUnavailableReasonSchema.enum
+
+/**
+ * A Simple project's change since its check before, on the answers both checks
+ * have: the same query, engine and place. `comparison` needs an unchanged
+ * setup, so one added query leaves it without a change. Here an answer that
+ * only one of the two checks has is in neither side. Checks of one day count
+ * once, as the dashboard draws them.
+ */
+export const visibilityReportMatchedChangeSchema = z.discriminatedUnion('state', [
+  z.object({
+    state: z.literal('available'),
+    previousRun: visibilityReportComparedRunSchema,
+    /** False when an engine gave some of these answers with another model than before. */
+    sameModels: z.boolean(),
+    /** Null when both checks measured this signal on none of the answers they share. */
+    mentionCoverage: visibilityReportMatchedCountsSchema.nullable(),
+    citationCoverage: visibilityReportMatchedCountsSchema.nullable(),
+  }).strict(),
+  z.object({
+    state: z.literal('unavailable'),
+    reason: visibilityReportMatchedChangeUnavailableReasonSchema,
+    previousRun: visibilityReportComparedRunSchema.nullable(),
+  }).strict(),
+])
+export type VisibilityReportMatchedChange = z.output<typeof visibilityReportMatchedChangeSchema>
+
 export const visibilityReportPopulationSchema = z.object({
   queryClass: visibilityReportPopulationClassSchema,
   summary: visibilityReportSummarySchema,
   trend: z.array(visibilityReportTrendPointSchema),
   /** Optional: report builds and servers that predate the field omit it. */
   comparison: visibilityReportComparisonSchema.optional(),
+  /** Simple projects only. Servers that predate the field omit it. */
+  matchedChange: visibilityReportMatchedChangeSchema.optional(),
   queries: visibilityReportPageSchema(visibilityReportQueryRowSchema),
   evidence: visibilityReportPageSchema(visibilityReportEvidenceRowSchema),
   /** `items: []` alone means no measured competitors only when this is available. */

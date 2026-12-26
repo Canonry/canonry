@@ -17,8 +17,8 @@ import { declaration, declarations, imported, method, name } from './syntax.mjs'
 const web = 'apps/web/src/'
 const invalidation = web + 'queries/query-invalidation.ts'
 const domains = {
-  project: '', google: 'google', gsc: 'google/gsc', bing: 'bing', ga: 'ga',
-  gbp: 'gbp', ads: 'ads', googleAds: 'google-ads', gtm: 'gtm',
+  project: '', setup: 'setup', google: 'google', gsc: 'google/gsc', bing: 'bing', ga: 'ga',
+  webAnalytics: 'web-analytics', gbp: 'gbp', ads: 'ads', googleAds: 'google-ads', gtm: 'gtm',
   conversionTracking: 'conversion-tracking', traffic: 'traffic', discovery: 'discover',
   researchRuns: 'research/runs', visibilityReport: 'visibility-report',
   queryTracking: 'query-tracking', technicalAeo: 'agent-readiness', seo: 'seo',
@@ -194,7 +194,6 @@ const keysByRead = {
   fetchQueries: ['setup', 'resume-queries', 0],
   fetchProviderConnection: ['settings', 'provider-connection', 0],
   fetchAeroPreview: ['aero-preview', 0],
-  fetchInsights: ['gbp-section-insights', 0],
   fetchAnalyticsMetrics: ['analytics-metrics', 0, 1, { extra: 'metricsFrameKey' }, { extra: 'analyticsRevision' }, 2],
   previewSchedule: ['schedule-preview', 0, { extra: 'kind' }, 1],
   fetchSentimentSettings: ['sentiment', 0, 'settings', null, null],
@@ -211,9 +210,8 @@ const callers = {
   'queries/sentiment.ts': ['fetchSentimentSettings', 'fetchSentimentJobs', 'fetchSentiment'],
   'components/project/SentimentSection.tsx': ['fetchSentimentJob', 'fetchSentimentEvidence'],
   'components/project/VisibilityTrendSection.tsx': ['fetchAnalyticsMetrics'],
-  'components/project/GbpSection.tsx': ['fetchInsights'],
   'components/project/ScheduleSection.tsx': ['previewSchedule'],
-  'components/settings/ProviderConfigForm.tsx': ['fetchProviderConnection'],
+  'components/settings/ProviderConfigForm.tsx': ['fetchProviderConnection', 'fetchProviderConnection'],
   'components/setup/AiVisibilitySetupPanel.tsx': ['fetchQueries'],
   'components/shared/AeroBar.tsx': ['fetchAeroPreview'],
   'pages/SetupPage.tsx': ['fetchQueries'],
@@ -272,7 +270,14 @@ function checkQuery(tree, file, callback, key, projections) {
     imported(tree, relative.startsWith('.') ? relative : './' + relative, symbol)
   }
   dependency(action, action === 'fetchAeroPreview' ? 'api-aero.ts' : 'api.ts')
-  const args = read.arguments.map(name)
+  const argRef = n => {
+    if (ts.isNonNullExpression(n)) return name(n.expression)
+    if (ts.isPropertyAccessExpression(n) && ts.isNonNullExpression(n.expression)) {
+      return name(n.expression.expression) + '.' + name(n.name)
+    }
+    return name(n)
+  }
+  const args = read.arguments.map(argRef)
   assert.equal(new Set(args).size, args.length)
   const slot = n => {
     if (ts.isStringLiteral(n)) return n.text
@@ -280,6 +285,10 @@ function checkQuery(tree, file, callback, key, projections) {
       const [part] = n.templateSpans
       assert.ok(n.templateSpans.length === 1 && !part.literal.text)
       return { prefix: n.head.text, input: slot(part.expression) }
+    }
+    if (ts.isPropertyAccessExpression(n) && n.questionDotToken) {
+      const index = args.indexOf(name(n.expression) + '.' + name(n.name))
+      return index === -1 ? { extra: name(n.expression) + '?.' + name(n.name) } : index
     }
     const id = name(n)
     if (id === 'undefined') {
@@ -316,7 +325,7 @@ function requestSites() {
       projections.set(id, project(fn))
       bind(fn)
     }
-    const pending = new Set(callers[path])
+    const pending = [...(callers[path] ?? [])]
     function visit(node) {
       if (ts.isPropertyAssignment(node) && node.name.text === 'queryFn' && ts.isArrowFunction(node.initializer)) {
         const fields = new Map()
@@ -327,13 +336,15 @@ function requestSites() {
           fields.set(id, property.initializer ?? property.name)
         }
         const action = checkQuery(tree, file, node.initializer, fields.get('queryKey'), projections)
-        assert.ok(pending.delete(action), action)
+        const at = pending.indexOf(action)
+        assert.ok(at >= 0, action)
+        pending.splice(at, 1)
         bind(node.initializer)
       }
       node.forEachChild(visit)
     }
     visit(tree)
-    assert.deepEqual([...pending], [], file)
+    assert.deepEqual(pending, [], file)
   }
   return sites
 }

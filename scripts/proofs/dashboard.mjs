@@ -8,7 +8,8 @@ const setup = 'pages/ProjectSetupTracker.tsx'
 const project = 'pages/ProjectPage.tsx'
 const research = 'components/project/ResearchQueriesSection.tsx'
 const portfolio = 'components/project/advanced-measurement/model.ts'
-const review = 'components/project/advanced-measurement/SetupQueriesGroupsReview.tsx'
+const setupSteps = 'components/project/advanced-measurement/setup-steps.ts'
+const setupStep = { strings: ['AdvancedMeasurementSetupStep'] }
 const scan = 'components/project/SiteHealthSection.tsx'
 const evidence = 'components/project/EvidenceTable.tsx'
 const integrity = 'components/project/ConversionIntegritySection.tsx'
@@ -23,14 +24,39 @@ const failedRead = '(input.canWrite && input.readError && !input.refreshing)'
 const unsettled = '(input.canWrite && (input.refreshing || input.providerReady === undefined || (input.loadingInputs && !input.hasInputs)))'
 const prerequisites = '(input.providerReady === true && input.hasInputs && !input.draftRequiresPublication)'
 const classification = { strings: ["ReportEvidence['classification']"] }
-const membership = { strings: ['AdvancedMeasurementGroupMembershipStatus'] }
+const membership = { strings: ['GroupMembershipMatchStatus'] }
 const legacy = '(status.activePlanSchemaVersion !== null && status.activePlanSchemaVersion < 2)'
 const advanced = '(status.activePlanSchemaVersion !== null && status.activePlanSchemaVersion >= 2)'
+const accountDecides = '(account === "signed-in" || account === "signed-out")'
 const noAssessment = '(input.answerMentioned === undefined || input.answerMentioned === null)'
 const hasMentionState = '(input.mentionState === "mentioned" || input.mentionState === "not-mentioned" || input.mentionState === "pending")'
 const legacyMention = `(${noAssessment} && !${hasMentionState})`
 
 export const dashboardRules = [
+  // The account answer wins. Otherwise a shared session opens only after its access check,
+  // or with an embed's own read-only key, and no answer never leads to a form. "Signed out"
+  // is no answer while the account read is missing: an install with accounts says it to everyone.
+  rule('components/auth/gate-step.ts', 'gateStep(account, session, embed, setupLink)', [
+    '(outcome === "open-account") === (account === "signed-in")',
+    '(outcome === "account-form") === (account === "signed-out")',
+    `(outcome === "open-embed") === (!${accountDecides} && session === "signed-in" && embed)`,
+    `(outcome === "check-access") === (!${accountDecides} && session === "signed-in" && !embed)`,
+    `(outcome === "use-setup-link") === (!${accountDecides} && session === "first-run" && setupLink)`,
+    `(outcome === "setup-form") === (!${accountDecides} && session === "first-run" && !setupLink)`,
+    `(outcome === "ask-again") === (!${accountDecides} && (session === "none" || (session === "signed-out" && account === "none")))`,
+    `(outcome === "password-form") === (!${accountDecides} && !(session in ["none", "signed-in", "first-run"]) && !(session === "signed-out" && account === "none"))`,
+  ], { strings: ['AccountAnswer', 'SessionAnswer'] }),
+  // A Rankings update is paid for. The empty page offers it only when it can also save the settings and read the site.
+  rule('components/project/SeoDataSection.tsx', 'mayUpdateRankings(isAdmin, canRun, embedded, publicDemo)', [
+    'outcome ==> isAdmin && canRun',
+    'embedded || publicDemo ==> !outcome',
+    'isAdmin && canRun && !embedded && !publicDemo ==> outcome',
+  ]),
+  rule('components/project/RankingsSetup.tsx', 'rankingsStart(mayUpdate, canWrite, hasSite, hasSource)', [
+    '(outcome === "start") === (mayUpdate && canWrite && hasSite && hasSource)',
+    '(outcome === "add-account") === (mayUpdate && canWrite && !(hasSite && hasSource))',
+    '(outcome === "ask-administrator") === !(mayUpdate && canWrite)',
+  ]),
   rule('lib/evidence-slot.ts', 'consensusModel(prior, next)', [
     'prior === undefined ==> outcome === next',
     '(outcome !== null) === (next !== null && (prior === undefined || prior === next))',
@@ -40,8 +66,11 @@ export const dashboardRules = [
   rule(project, 'awaitingMeasurementMode(hasSetup, hasPlan, loadingSetup, loadingPlan)', [
     '!outcome === (hasSetup || hasPlan || (!loadingSetup && !loadingPlan))',
   ]),
-  rule(project, 'citationGapBase(queryCounts)', [
-    'outcome + queryCounts.citationNotMeasured === queryCounts.total',
+  rule('pages/CompetitorsPage.tsx', 'competitorAddTarget(canManage, planKnown, advanced, marketPicked)', [
+    // A shared-list write is only ever for a site known to have no Advanced plan.
+    '(outcome === "project") === (canManage && planKnown && !advanced)',
+    '(outcome === "market") === (canManage && planKnown && advanced && marketPicked)',
+    'outcome === "project" || outcome === "market" || outcome === "none"',
   ]),
   rule('lib/ai-visibility-provider-readiness.ts', 'selectedProviderReadiness(api, cdp)', [
     '(outcome === false) === (api === false && cdp === false)',
@@ -94,10 +123,22 @@ export const dashboardRules = [
     '(outcome === "negative") === (classification === "invalid")',
     'outcome === "positive" || outcome === "neutral" || outcome === "negative" || outcome === "caution"',
   ], classification),
-  rule(review, 'isViewer(access)', [
-    'outcome === (access === "viewer")',
-  ], { strings: ['AdvancedMeasurementAccess'], id: 'measurementReviewViewer' }),
-  rule(review, 'membershipTone(status)', [
+  // A setup opens on work that is left, and never on a step that the step line keeps closed.
+  rule(setupSteps, 'initialStepFor(setup, isPublished)', [
+    '(outcome === "import") === !setup.hasPages',
+    '(outcome === "queries") === (setup.hasPages && !setup.hasUndecided && setup.hasIncluded && !setup.hasAssignments)',
+    '(outcome === "review") === (setup.hasPages && !setup.hasUndecided && setup.hasIncluded && setup.hasAssignments && !isPublished)',
+    'outcome === "import" || outcome === "properties" || outcome === "queries" || outcome === "review"',
+  ], setupStep),
+  // Someone else's change moves the operator back only as far as what is left in the setup needs.
+  rule(setupSteps, 'recoveredStepFor(setup, current)', [
+    '(outcome === "import") === (!setup.hasPages || current === "import")',
+    '(outcome === "properties") === (setup.hasPages && current !== "import" && (current === "properties" || !setup.hasIncluded))',
+    '(outcome === "review") === (setup.hasPages && setup.hasIncluded && setup.hasAssignments && current === "review")',
+    '(outcome === "queries") === (setup.hasPages && setup.hasIncluded && (current === "queries" || (current === "review" && !setup.hasAssignments)))',
+    'outcome === current || outcome === "import" || outcome === "properties" || outcome === "queries"',
+  ], setupStep),
+  rule('components/project/advanced-measurement/GroupMembershipImport.tsx', 'membershipTone(status)', [
     '(outcome === "positive") === (status === "matched")',
     '(outcome === "neutral") === (status === "duplicate")',
     '(outcome === "caution") === (status === "ambiguous" || status === "proposed" || status === "excluded")',
@@ -138,12 +179,11 @@ export const dashboardRules = [
   rule(scan, 'deferScanEvidence(input)', [
     '!outcome === (!input.unpublished && !input.active && !input.pending && (!input.needsAuthority || !input.failedRead))',
   ]),
-  rule(scan, 'scanTone(status)', [
-    '(outcome === "positive") === (status === "completed")',
-    '(outcome === "negative") === (status === "failed" || status === "cancelled")',
-    '(outcome === "caution") === (status === "queued" || status === "running" || status === "partial")',
-    'outcome === "neutral" || outcome === "positive" || outcome === "negative" || outcome === "caution"',
-  ]),
+  rule(scan, 'scanStepIndex(phase)', [
+    '(outcome === 1) === (phase === "checking")',
+    '(outcome === 2) === (phase === "arranging-map")',
+    '(outcome === 0) === (phase !== "checking" && phase !== "arranging-map")',
+  ], scanPhase),
   rule('lib/tone-helpers.ts', 'toneFromRunStatus(status)', [
     '(outcome === "positive") === (status === "completed")',
     '(outcome === "negative") === (status === "failed")',

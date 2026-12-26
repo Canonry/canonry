@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest'
 
-import { buildDashboard, toRunListItem, type ProjectData } from '../src/build-dashboard.js'
+import { buildDashboard, evidenceRowPlace, toRunListItem, type ProjectData } from '../src/build-dashboard.js'
 import { buildProjectCommandCenter } from '../src/lib/project-evidence.js'
 import type { ApiRun, ApiSettings } from '../src/api.js'
 import { connectionFixture } from './provider-settings-fixtures.js'
@@ -738,6 +738,38 @@ test('buildProjectCommandCenter keeps historical-only provider badges on their o
     ['kw_1', 'openai', 'snap_2', 'not-cited'],
     ['kw_2', '', null, 'pending'],
   ])
+
+  // Each pending query says why it has no answer. The latest check (run_2) may
+  // have asked any query that existed before it finished and got no answer:
+  // kw_2 (answered before), kw_3 (never answered) and kw_4 (added while it ran)
+  // all say no answer in the latest check. Only kw_5, added as it finished, has
+  // not been checked yet.
+  const add = (id: string, query: string, createdAt: string) => data.queries.push({ id, query, createdAt })
+  add('kw_3', 'seo audit near me', data.queries[0]!.createdAt)
+  add('kw_4', 'seo agency pricing', '2026-03-22T00:00:05Z')
+  add('kw_5', 'seo agency reviews', '2026-03-22T00:00:10Z')
+  const pending = (rows: typeof embedded) => rows.filter(row => row.citationState === 'pending' && !row.provider)
+    .map(row => [row.queryId, row.pendingReason, row.changeLabel, row.summary])
+  const noAnswer = (id: string, query: string) => [id, 'not-in-latest-check', 'No answer in the latest check', `No answer for "${query}" in the latest check.`]
+  const notChecked = ['kw_5', 'not-asked-yet', 'Awaiting first check', '"seo agency reviews" has been added but not checked yet.']
+  expect(pending(buildProjectCommandCenter(data, 'latest').visibilityEvidence)).toEqual([
+    noAnswer('kw_2', 'best local seo firm'), noAnswer('kw_3', 'seo audit near me'), noAnswer('kw_4', 'seo agency pricing'), notChecked,
+  ])
+  expect(pending(buildProjectCommandCenter(data).visibilityEvidence)).toEqual([
+    noAnswer('kw_3', 'seo audit near me'), noAnswer('kw_4', 'seo agency pricing'), notChecked,
+  ])
+  expect(pending(buildProjectCommandCenter({ ...data, latestRunDetails: [] }, 'latest').visibilityEvidence).map(row => row.slice(0, 2))).toEqual(
+    ['kw_1', 'kw_2', 'kw_3', 'kw_4', 'kw_5'].map(id => [id, 'no-check-yet']))
+
+  // A newer sweep that has not finished answered kw_5. The embed reads only the
+  // latest finished check, so kw_5 still has not been checked there.
+  data.timeline.push({
+    query: 'seo agency reviews',
+    runs: [{ runId: 'run_3', createdAt: '2026-03-23T00:00:00Z', citationState: 'cited', transition: 'new' }],
+    providerRuns: {},
+    modelRuns: {},
+  })
+  expect(pending(buildProjectCommandCenter(data, 'latest').visibilityEvidence).at(-1)).toEqual(notChecked)
 })
 
 test('buildProjectCommandCenter populates score gauges from the overview DTO when provided', () => {
@@ -1045,7 +1077,8 @@ test('buildProjectCommandCenter scopes per-location streak/changeLabel to that l
   // Florida has been "cited" consistently across both prior and current runs.
   // Michigan was "cited" previously but is "not-cited" in the latest run, so
   // its row should display a "lost" transition derived from michigan's own
-  // history, not florida's continued-cited streak.
+  // history, not florida's continued-cited streak. Claude ignored the location
+  // it was given, so its answers were saved without one.
   const prevCreatedAt = '2026-05-12T17:23:20.060Z'
   const latestCreatedAt = '2026-05-13T17:23:20.060Z'
   const data: ProjectData = {
@@ -1070,10 +1103,10 @@ test('buildProjectCommandCenter scopes per-location streak/changeLabel to that l
       ],
     },
     runs: [
-      { id: 'run_fl_prev', projectId: 'proj_loc_history', kind: 'answer-visibility', status: 'completed', trigger: 'manual', startedAt: prevCreatedAt, finishedAt: prevCreatedAt, error: null, createdAt: prevCreatedAt },
-      { id: 'run_mi_prev', projectId: 'proj_loc_history', kind: 'answer-visibility', status: 'completed', trigger: 'manual', startedAt: prevCreatedAt, finishedAt: prevCreatedAt, error: null, createdAt: prevCreatedAt },
-      { id: 'run_fl', projectId: 'proj_loc_history', kind: 'answer-visibility', status: 'completed', trigger: 'manual', startedAt: latestCreatedAt, finishedAt: latestCreatedAt, error: null, createdAt: latestCreatedAt },
-      { id: 'run_mi', projectId: 'proj_loc_history', kind: 'answer-visibility', status: 'completed', trigger: 'manual', startedAt: latestCreatedAt, finishedAt: latestCreatedAt, error: null, createdAt: latestCreatedAt },
+      { id: 'run_fl_prev', projectId: 'proj_loc_history', kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'florida', startedAt: prevCreatedAt, finishedAt: prevCreatedAt, error: null, createdAt: prevCreatedAt },
+      { id: 'run_mi_prev', projectId: 'proj_loc_history', kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'michigan', startedAt: prevCreatedAt, finishedAt: prevCreatedAt, error: null, createdAt: prevCreatedAt },
+      { id: 'run_fl', projectId: 'proj_loc_history', kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'florida', startedAt: latestCreatedAt, finishedAt: latestCreatedAt, error: null, createdAt: latestCreatedAt },
+      { id: 'run_mi', projectId: 'proj_loc_history', kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'michigan', startedAt: latestCreatedAt, finishedAt: latestCreatedAt, error: null, createdAt: latestCreatedAt },
     ],
     queries: [{ id: 'kw_1', query: 'polyurea roof coating', createdAt: '2026-05-10T00:00:00Z' }],
     competitors: [],
@@ -1092,6 +1125,12 @@ test('buildProjectCommandCenter scopes per-location streak/changeLabel to that l
           { runId: 'run_fl', createdAt: latestCreatedAt, citationState: 'cited', transition: 'cited', location: 'florida' },
           { runId: 'run_mi', createdAt: latestCreatedAt, citationState: 'not-cited', transition: 'lost', location: 'michigan' },
         ],
+        claude: [
+          { runId: 'run_fl_prev', createdAt: prevCreatedAt, citationState: 'not-cited', transition: 'new', location: null },
+          { runId: 'run_mi_prev', createdAt: prevCreatedAt, citationState: 'cited', transition: 'new', location: null },
+          { runId: 'run_fl', createdAt: latestCreatedAt, citationState: 'not-cited', transition: 'not-cited', location: null },
+          { runId: 'run_mi', createdAt: latestCreatedAt, citationState: 'cited', transition: 'cited', location: null },
+        ],
       },
       modelRuns: {},
     }],
@@ -1102,6 +1141,7 @@ test('buildProjectCommandCenter scopes per-location streak/changeLabel to that l
         kind: 'answer-visibility',
         status: 'completed',
         trigger: 'manual',
+        location: 'florida',
         startedAt: latestCreatedAt,
         finishedAt: latestCreatedAt,
         error: null,
@@ -1122,6 +1162,22 @@ test('buildProjectCommandCenter scopes per-location streak/changeLabel to that l
           searchQueries: [],
           location: 'florida',
           createdAt: latestCreatedAt,
+        }, {
+          id: 'snap_fl_claude',
+          runId: 'run_fl',
+          queryId: 'kw_1',
+          query: 'polyurea roof coating',
+          provider: 'claude',
+          model: 'claude-test',
+          citationState: 'not-cited',
+          answerMentioned: false,
+          answerText: 'florida claude snap',
+          citedDomains: [],
+          competitorOverlap: [],
+          groundingSources: [],
+          searchQueries: [],
+          location: null,
+          createdAt: latestCreatedAt,
         }],
       },
       {
@@ -1130,6 +1186,7 @@ test('buildProjectCommandCenter scopes per-location streak/changeLabel to that l
         kind: 'answer-visibility',
         status: 'completed',
         trigger: 'manual',
+        location: 'michigan',
         startedAt: latestCreatedAt,
         finishedAt: latestCreatedAt,
         error: null,
@@ -1150,6 +1207,22 @@ test('buildProjectCommandCenter scopes per-location streak/changeLabel to that l
           searchQueries: [],
           location: 'michigan',
           createdAt: latestCreatedAt,
+        }, {
+          id: 'snap_mi_claude',
+          runId: 'run_mi',
+          queryId: 'kw_1',
+          query: 'polyurea roof coating',
+          provider: 'claude',
+          model: 'claude-test',
+          citationState: 'cited',
+          answerMentioned: true,
+          answerText: 'michigan claude snap',
+          citedDomains: [],
+          competitorOverlap: [],
+          groundingSources: [],
+          searchQueries: [],
+          location: null,
+          createdAt: latestCreatedAt,
         }],
       },
     ],
@@ -1157,8 +1230,8 @@ test('buildProjectCommandCenter scopes per-location streak/changeLabel to that l
   }
 
   const evidence = buildProjectCommandCenter(data).visibilityEvidence
-  const florida = evidence.find(e => e.location === 'florida')
-  const michigan = evidence.find(e => e.location === 'michigan')
+  const florida = evidence.find(e => e.provider === 'gemini' && e.location === 'florida')
+  const michigan = evidence.find(e => e.provider === 'gemini' && e.location === 'michigan')
 
   expect(florida?.citationState).toBe('cited')
   expect(michigan?.citationState).toBe('lost')
@@ -1166,6 +1239,24 @@ test('buildProjectCommandCenter scopes per-location streak/changeLabel to that l
   // "lost" transition must not leak into florida's chart.
   expect(florida?.runHistory.map(r => r.runId)).toEqual(['run_fl_prev', 'run_fl'])
   expect(michigan?.runHistory.map(r => r.runId)).toEqual(['run_mi_prev', 'run_mi'])
+
+  // Each of Claude's answers counts where its run asked, with the answers that place had before.
+  const rows = (found: typeof evidence) => found.map(e => [e.provider, e.location, e.citationState, e.answerSnippet, e.runHistory.map(r => r.runId).join()])
+  expect(rows(evidence.filter(e => e.provider === 'claude'))).toEqual([
+    ['claude', 'florida', 'not-cited', 'florida claude snap', 'run_fl_prev,run_fl'],
+    ['claude', 'michigan', 'cited', 'michigan claude snap', 'run_mi_prev,run_mi'],
+  ])
+
+  // One place's list is built from its own runs alone. Its rows say so, or the answer drawer would open another place's.
+  const own = buildProjectCommandCenter({
+    ...data, place: 'michigan', runs: data.runs.filter(r => r.location === 'michigan'), latestRunDetails: data.latestRunDetails.slice(1),
+  }).visibilityEvidence
+  expect(rows(own)).toEqual([
+    ['claude', 'michigan', 'cited', 'michigan claude snap', 'run_mi_prev,run_mi'],
+    ['gemini', 'michigan', 'lost', 'michigan snap', 'run_mi_prev,run_mi'],
+  ])
+  expect(own.map(e => evidenceRowPlace('bluekettle', e.id))).toEqual(['michigan', 'michigan'])
+  expect(evidence.map(e => evidenceRowPlace('bluekettle', e.id))).toEqual([undefined, undefined, undefined, undefined])
 })
 
 test('buildProjectCommandCenter emits a single history-only row when no location has a snap', () => {
@@ -1449,7 +1540,7 @@ test('buildProjectCommandCenter keeps the latest completed sweep when newer fail
     },
     runs: [okRun, ...failedRuns],
     // The third query was added after the completed sweep and has never run.
-    queries: queries.map((query, index) => ({ id: `q_${index}`, query, createdAt: '2026-08-01T00:00:00Z' })),
+    queries: queries.map((query, index) => ({ id: `q_${index}`, query, createdAt: index === 2 ? '2026-09-02T00:00:00Z' : '2026-08-01T00:00:00Z' })),
     competitors: [],
     timeline: queries.map(query => ({ query, runs: [], providerRuns: {}, modelRuns: {} })),
     latestRunDetails: [{ ...okRun, snapshots: [snapshot(0, true, true), snapshot(1, false, false)] }],

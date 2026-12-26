@@ -6,10 +6,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { within } from '@testing-library/react'
 
+import { RunKinds } from '@canonry/canonry-contracts'
 import type { VisibilityReportResponse } from '@canonry/canonry-contracts'
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import {
   getApiV1ProjectsByNameMeasurementPlanQueryKey,
+  getApiV1ProjectsByNameRunsQueryKey,
   getApiV1ProjectsByNameVisibilityReportQueryKey,
   getApiV1ProjectsQueryKey,
   getApiV1RunsByIdQueryKey,
@@ -32,7 +34,7 @@ beforeAll(preloadSetupShell)
  * never-settling plan query paints a skeleton forever here.
  *
  * Seeding "this project has no advanced plan" is the state these tests are
- * actually describing, and it is the same setup portfolio-route.test.tsx uses.
+ * actually describing, and it is the same setup project-pages-fixture.tsx uses.
  */
 function seedNoMeasurementPlan(queryClient: QueryClient, fixture: ReturnType<typeof createDashboardFixture>): void {
   for (const entry of fixture.dashboard.projects) {
@@ -46,6 +48,23 @@ function seedNoMeasurementPlan(queryClient: QueryClient, fixture: ReturnType<typ
 /** Pages that read the project list directly mount their content once it resolves. */
 function seedProjectList(queryClient: QueryClient, fixture: ReturnType<typeof createDashboardFixture>): void {
   queryClient.setQueryData(getApiV1ProjectsQueryKey({ client: heyClient }), fixture.dashboard.projects.map(entry => entry.project))
+}
+
+function seedProjectRuns(queryClient: QueryClient, fixture: ReturnType<typeof createDashboardFixture>): void {
+  seedProjectList(queryClient, fixture)
+  for (const { project } of fixture.dashboard.projects) {
+    const projectRuns = fixture.dashboard.runs
+      .filter(run => run.projectId === project.id && run.kind === RunKinds['answer-visibility'])
+      .map(run => ({ ...run, error: run.statusDetail }))
+    queryClient.setQueryData(
+      getApiV1ProjectsByNameRunsQueryKey({
+        client: heyClient,
+        path: { name: project.name },
+        query: { kind: RunKinds['answer-visibility'], includeProbe: 'false', limit: 40 },
+      }),
+      projectRuns,
+    )
+  }
 }
 
 function visibilityReportQuery(projectName: string, selection: VisibilitySelectionState) {
@@ -185,18 +204,19 @@ test('Overview shows project activity and keeps the title, sidebar and breadcrum
   const html = await renderApp('/')
 
   expect(html).toContain('Open navigation')
-  expect(html).toMatch(/Visibility across all projects/)
+  expect(html).toMatch(/3 projects, 3 with AI checks/)
   // Every service is healthy, so Infrastructure stays out of the way.
   expect(html).not.toMatch(/Infrastructure/)
   expect(html).toMatch(/Citypoint Dental NYC/)
   expect(html).toMatch(/Harbor Legal Group/)
   expect(html).toMatch(/src="\.\/favicon\.svg"/)
   expect(html).toMatch(/Northstar Orthopedics/)
-  expect(html).toMatch(/One follow-up run is queued/)
 
   const overview = new DOMParser().parseFromString(html, 'text/html')
   const sidebar = overview.querySelector('#desktop-sidebar')!
   expect(sidebar.querySelector('a.sidebar-link[href="/"]')?.textContent).toBe('Overview')
+  expect(sidebar.querySelector('a.sidebar-link[href="/runs"]')?.textContent).toBe('Runs')
+  expect(sidebar.querySelector('a.sidebar-link[href="/settings"]')?.textContent).toBe('Settings')
   expect(overview.querySelector('h1.page-title')?.textContent).toBe('Overview')
   // On its own page the trail is the one crumb, never "Overview > Overview".
   const ownTrail = overview.querySelector('nav[aria-label="Breadcrumb"]')!
@@ -204,10 +224,10 @@ test('Overview shows project activity and keeps the title, sidebar and breadcrum
   expect(ownTrail.querySelector('a')).toBeNull()
   expect(sidebar.querySelector('a[aria-label="Canonry overview"]')?.getAttribute('href')).toBe('/')
 
-  expect(sidebar.textContent?.match(/vphase-1/g)).toEqual(['vphase-1'])
-  expect(sidebar.querySelector('.brand-version')?.textContent).toBe('vphase-1')
+  expect(sidebar.textContent).not.toMatch(/vphase-1/)
+  expect(sidebar.querySelector('.brand-version')).toBeNull()
   expect(sidebar.querySelector('.footer-version')).toBeNull()
-  expect([...sidebar.querySelectorAll('.footer a')].map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['GitHub', 'Discord', 'X', 'YouTube'])
+  expect(sidebar.querySelector('.footer')).toBeNull()
 })
 
 test('the setup breadcrumb names the page as its heading does', async () => {
@@ -221,12 +241,12 @@ test('the setup breadcrumb names the page as its heading does', async () => {
 })
 
 test('project route renders a concise visibility summary with progressive detail', async () => {
-  const html = await renderApp('/projects/project_citypoint')
+  const html = await renderApp('/projects/project_citypoint', {}, undefined, {}, seedProjectList)
 
   expect(html).toMatch(/Citypoint Dental NYC/)
-  // The compact Aero bar is fixed to the viewport, so project content reserves
-  // a matching bottom lane instead of letting the bar cover the final row.
-  expect(html).toMatch(/<div class="main-area main-area-agent-bar">/)
+  const page = document.createElement('div')
+  page.innerHTML = html
+  expect(within(page.querySelector('header.topbar')!).getByRole('button', { name: 'Ask Aero about Citypoint Dental NYC…' })).toBeTruthy()
   expect(html).toMatch(/<main id="content" class="page-shell">/)
   // The tab is labelled for what it shows. The route id stays `overview` —
   // embed configs pass that id on the wire (CANONRY_EMBED_PROJECT_TABS), so
@@ -241,23 +261,17 @@ test('project route renders a concise visibility summary with progressive detail
     .filter(link => !link.closest('.project-subnav-measure'))
     .map(link => link.textContent?.trim())
   expect(visibleTabs).toEqual([
-    'AI Visibility', 'Search engines', 'SEO', 'Activity', 'Agent Readiness', 'Journeys', 'Server traffic', 'Queries', 'More',
+    'AI Visibility', 'Search engines', 'Rankings', 'Activity', 'Agent Readiness', 'Journeys', 'Server traffic', 'Competitors', 'Queries', 'More',
   ])
   // The trend chart is the first card after the tabs: no Visibility card above it.
   const sidebar = doc.querySelector('#desktop-sidebar')!
   expect(sidebar.querySelector('a[href$="/settings"]:not([href="/settings"])')).toBeNull()
   expect(sidebar.querySelector('a[href="/settings"]')?.textContent).toBe('Settings')
   expect(doc.getElementById('overview-brief-title')).toBeNull()
-  expect([...doc.querySelectorAll('.av-card-title')].map(title => title.textContent)).toEqual([
-    'AI answers over time', 'Where competitors are winning', 'By engine', 'By topic', 'Past checks', 'Competitors over time',
-  ])
-  // The competitive card keeps its own section head, after the trend and before the query table.
-  const trend = html.indexOf('class="av-card-title">AI answers over time<')
-  const competitive = html.indexOf('class="av-card-title">Where competitors are winning<')
-  expect(trend).toBeGreaterThan(-1)
-  expect(competitive).toBeGreaterThan(trend)
-  expect(competitive).toBeLessThan(html.indexOf('<details id="evidence-section"'))
-  expect(html).toMatch(/<details class="av-details"><summary>Details<\/summary>/)
+  // One set of numbers, the queries, then topics. The page title is not repeated, and the
+  // competitor history, gap counts, mention breakdown and past checks have pages of their own.
+  const reports = ['AI Visibility', 'Queries', 'By topic', 'Query evidence', 'Competitors', 'Competitor gaps', 'Latest check', 'Mention share', 'Past checks']
+  expect([...doc.querySelectorAll('h2, h3')].map(title => title.textContent?.trim()).filter(title => title && reports.includes(title))).toEqual(['AI Visibility', 'Queries', 'By topic'])
   expect(html).not.toMatch(/Coverage now|Tracking scope changed|comparable queries/)
   expect(html).toMatch(/Mentioned/)
   expect(html).toMatch(/Cited/)
@@ -272,23 +286,18 @@ test('project route renders a concise visibility summary with progressive detail
   expect(html).not.toMatch(/Next action/)
   expect(html).not.toMatch(/Action queue/)
   expect(html).not.toMatch(/What needs your attention/)
-  expect(html).toMatch(/<details id="evidence-section"/)
-  expect(html).toMatch(/Query evidence/)
-  expect(html).toMatch(/class="av-card-title">By engine<\/h2>/)
-  // Past sweeps: one line per sweep, its time opening the run.
-  expect(html).toMatch(/class="av-card-title">Past checks<\/h2>/)
-  expect(html).toContain('aria-label="View the Mar 8, 12:15 PM check"')
-  expect(html).toContain('6 minutes 12 seconds')
   expect(html).not.toMatch(/Citation and engine diagnostics|Recent execution history/)
 })
 
 test('runs route renders the operational timeline and filters', async () => {
-  const html = await renderApp('/runs')
+  const html = await renderApp('/runs', {}, undefined, {}, seedProjectRuns)
 
   expect(html).toMatch(/Runs/)
-  expect(html).toMatch(/All statuses/)
-  expect(html).toMatch(/Queued follow-up after local ranking movement/)
-  expect(html).toMatch(/Citation losses on emergency-intent prompts/)
+  expect(html).toMatch(/AI checks/)
+  expect(html).toMatch(/Agent Readiness/)
+  expect(html).toMatch(/Data updates/)
+  expect(html).toMatch(/Run a check/)
+  expect(html).toMatch(/Citypoint Dental NYC/)
   const runs = new DOMParser().parseFromString(html, 'text/html')
   const trail = runs.querySelector('nav[aria-label="Breadcrumb"]')!
   expect([...trail.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href')])).toEqual([['Overview', '/']])
@@ -301,13 +310,16 @@ test('settings route loads connection details while retaining integration and se
   const html = await renderApp('/settings')
 
   expect(html).toMatch(/Settings/)
-  expect(html).toMatch(/Provider connections/)
+  expect(html).toMatch(/AI engines/)
   expect(html).toMatch(/Loading connections/)
-  expect(html).toMatch(/Service health/)
-  expect(html).toMatch(/Google OAuth/)
+  expect(await renderApp('/settings#service-health')).toMatch(/Both answered in the last minute/)
+  // Settings links open the Google OAuth editor separately from host configuration.
+  expect(await renderApp('/settings#google')).toMatch(/Save Google OAuth app/)
   // The config folder is named by how it is chosen, since a server can start with CANONRY_CONFIG_DIR.
-  expect(html).toMatch(/config\.yaml in the config folder: ~\/\.canonry, or the folder CANONRY_CONFIG_DIR names/)
-  expect(html).toMatch(/Configure Google OAuth|Update OAuth app/)
+  const host = await renderApp('/settings#self-hosting')
+  expect(host).toMatch(/Where things are stored/)
+  expect(host).toMatch(/Settings, keys and sign-ins are in config\.yaml\. Everything else is in data\.db\. Both are in the config folder, ~\/\.canonry by default/)
+  expect(host).not.toMatch(/Save Google OAuth app/)
 })
 
 test('traffic route offers a source-agnostic connect entry point', async () => {
@@ -423,16 +435,16 @@ test('setup route renders step indicator with all step labels', async () => {
 })
 
 test('runs route renders partial runs clearly', async () => {
-  const html = await renderApp('/runs', { runScenario: 'partial' })
+  const html = await renderApp('/runs?runsOpen=project_citypoint', { runScenario: 'partial' }, undefined, {}, seedProjectRuns)
 
-  expect(html).toMatch(/Partial AI Visibility check after quota cap/)
+  expect(html).toMatch(/Partly finished/)
   expect(html).toMatch(/Quota window closed mid-run/)
 })
 
 test('runs route renders failed runs clearly', async () => {
-  const html = await renderApp('/runs', { runScenario: 'failed' })
+  const html = await renderApp('/runs?runsOpen=project_citypoint', { runScenario: 'failed' }, undefined, {}, seedProjectRuns)
 
-  expect(html).toMatch(/Provider retries exhausted before results were captured/)
+  expect(html).toMatch(/Failed/)
   expect(html).toMatch(/Worker could not reach the provider after repeated retry exhaustion/)
 })
 
@@ -473,12 +485,13 @@ test('project search console route renders the Search engines section', async ()
 
   expect(html).toMatch(/Search engines/)
   expect(html).toMatch(/Search engine workspaces/)
-  expect(html).toMatch(/Google Search Console/)
+  expect(html).toMatch(/Loading search data…/)
   expect(html).toMatch(/>Google</)
   expect(html).toMatch(/>Bing</)
-  expect(html).toMatch(/aria-label="Refresh search data"/)
+  // A refresh is offered once an engine is known to be connected (router.test.tsx).
+  expect(html).not.toMatch(/aria-label="Refresh search data"/)
   expect(html).not.toMatch(/Coverage and performance/)
-  expect(html.indexOf('Search engine workspaces')).toBeLessThan(html.indexOf('Google Search Console'))
+  expect(html.indexOf('Search engine workspaces')).toBeLessThan(html.indexOf('Loading search data…'))
   expect(html).not.toMatch(/Bing \(OpenAI\)/)
   expect(html).not.toMatch(/Operator snapshot/)
   expect(html).not.toMatch(/Opportunities/)

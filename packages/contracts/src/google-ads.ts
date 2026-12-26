@@ -588,6 +588,8 @@ const googleAdsPerformancePeriodSchema = z.object({
 export const googleAdsPerformanceComparisonSchema = z.object({
   days: z.number().int().positive(),
   prior: googleAdsPerformancePeriodSchema,
+  /** Daily series for the prior equal-length period, oldest to newest, index-aligned with `daily`. */
+  priorDaily: z.array(googleAdsMetricsDailyPointSchema).optional(),
   change: z.object({
     impressions: fraction().nullable(),
     clicks: fraction().nullable(),

@@ -210,7 +210,7 @@ const flags = new Map([
 ])
 
 function projection(id, key, input, node, guard) {
-  if (ts.isConditionalExpression(node) && ts.isBinaryExpression(node.condition) && key !== 'anchor') {
+  if (ts.isConditionalExpression(node) && ts.isBinaryExpression(node.condition) && key !== 'anchor' && !(id === 'listRuns' && key === 'includeProbe')) {
     assert.ok(!guard)
     const choice = guarded(node)
     return projection(id, key, input, choice.value, choice.guard)
@@ -223,6 +223,16 @@ function projection(id, key, input, node, guard) {
       const [flag, off] = compare(node.condition, ts.SyntaxKind.EqualsEqualsEqualsToken)
       assert.equal(source(flag), from)
       assert.equal(off.kind, ts.SyntaxKind.FalseKeyword)
+    } else if (id === 'listRuns' && key === 'includeProbe') {
+      const [flag, absent] = compare(node.condition, ts.SyntaxKind.EqualsEqualsEqualsToken)
+      assert.equal(source(flag), from)
+      assert.equal(name(absent), 'undefined')
+      assert.equal(name(node.whenTrue), 'undefined')
+      assert.ok(ts.isConditionalExpression(node.whenFalse))
+      assert.equal(source(node.whenFalse.condition), from)
+      literal(node.whenFalse.whenTrue, '1')
+      literal(node.whenFalse.whenFalse, '0')
+      return
     } else assert.equal(source(node.condition), from)
     if (key === 'targets') {
       assert.ok(ts.isArrayLiteralExpression(node.whenTrue) && node.whenTrue.elements.length === 1)
@@ -320,9 +330,11 @@ const payloadOrder = new Map([
   ['generateQueries', ['provider', 'count']],
   ['generateKeywords', ['provider', 'count']],
   ['setQueryTopicAssignments', ['topic', 'queries']],
+  ['putQueries', ['queries', 'expectedQueries']],
+  ['webAnalyticsDisconnect', ['targetKey', 'expectedRevision']],
   ['appendCompetitors', ['competitors', 'acknowledgeBulkAdd']],
   ['getMeasurementReport', ['revision', 'runId', 'queryClass']],
-  ['listRuns', ['limit', 'kind', 'status', 'excludeKind', 'excludeKinds', 'since', 'until']],
+  ['listRuns', ['limit', 'kind', 'status', 'excludeKind', 'excludeKinds', 'since', 'until', 'includeProbe']],
   ['getTimeline', ['location', 'limit']],
   ['getSnapshotDiff', ['run1', 'run2']],
   ['getAnalyticsMetrics', ['window', 'queryClass', 'topic']],
@@ -346,13 +358,13 @@ function sources(params, fields) {
       continue
     }
     const symbol = name(param.name)
-    if (ts.isTypeLiteralNode(param.type)) {
+    if (param.type && ts.isTypeLiteralNode(param.type)) {
       for (const member of param.type.members) {
         const key = name(member.name)
         const wire = key.replace(/[A-Z]/g, c => '-' + c.toLowerCase())
         add(fields.has(wire) ? wire : key, symbol + (param.questionToken ? '?.' : '.') + key)
       }
-    } else if (symbol === 'query' && ts.isTypeReferenceNode(param.type)) {
+    } else if (symbol === 'query' && param.type && ts.isTypeReferenceNode(param.type)) {
       for (const key of fields) add(key, 'query.' + key)
     } else add(symbol === 'searchQuery' ? 'query' : symbol, symbol)
   }
@@ -413,7 +425,11 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
   const params = fn.parameters.slice(pathSize)
   for (const param of params) {
     assert.ok(!param.dotDotDotToken)
-    if (param.initializer) empty(param.initializer)
+    if (param.initializer) {
+      if (id === 'webAnalyticsStatus' && name(param.name) === 'includeConflicts') {
+        assert.equal(param.initializer.kind, ts.SyntaxKind.FalseKeyword)
+      } else empty(param.initializer)
+    }
   }
   const extra = headers(options.get('headers'), contract.headers)
   if (options.has('signal')) {
@@ -449,6 +465,95 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
     value = memory(prior.shift(), value, queryGuard)
     queryGuard = undefined
   }
+  if (id === 'triggerRun' || id === 'triggerSiteAudit') {
+    const field = id === 'triggerRun' ? 'previewToken' : 'expectedMainDomain'
+    const stmt = prior.shift()
+    assert.ok(ts.isIfStatement(stmt) && !stmt.elseStatement && ts.isExpressionStatement(stmt.thenStatement))
+    assert.equal(defined(stmt.expression), 'body?.' + field)
+    const awaited = stmt.thenStatement.expression
+    assert.ok(ts.isAwaitExpression(awaited) && ts.isCallExpression(awaited.expression))
+    assert.ok(ts.isPropertyAccessExpression(awaited.expression.expression)
+      && awaited.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+      && name(awaited.expression.expression.name) === 'requireReviewField'
+      && awaited.expression.arguments.length === 1)
+    literal(awaited.expression.arguments[0], field)
+  }
+  if (id === 'gaConnect' || id === 'gaDisconnect') {
+    const stmt = prior.shift()
+    assert.ok(ts.isIfStatement(stmt) && !stmt.elseStatement && ts.isExpressionStatement(stmt.thenStatement))
+    assert.equal(defined(stmt.expression), id === 'gaConnect' ? 'body.expectedRevision' : 'expectedRevision')
+    const awaited = stmt.thenStatement.expression
+    assert.ok(ts.isAwaitExpression(awaited) && ts.isCallExpression(awaited.expression))
+    assert.ok(ts.isPropertyAccessExpression(awaited.expression.expression)
+      && awaited.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+      && name(awaited.expression.expression.name) === 'requireGaRevisionSupport'
+      && awaited.expression.arguments.length === 1
+      && name(awaited.expression.arguments[0]) === 'project')
+  }
+  if (id === 'webAnalyticsDisconnect') {
+    const stmt = prior.shift()
+    assert.ok(ts.isIfStatement(stmt) && !stmt.elseStatement && ts.isBlock(stmt.thenStatement))
+    assert.equal(defined(stmt.expression), 'expectedRevision')
+    const stmts = stmt.thenStatement.statements
+    assert.equal(stmts.length, 5)
+    const [scopeName, scopeInit] = declaration(stmts[0])
+    assert.equal(scopeName, 'scope')
+    const [scopeLeft, scopeRight] = compare(scopeInit, ts.SyntaxKind.QuestionQuestionToken)
+    assert.equal(name(scopeLeft), 'targetKey')
+    assert.equal(scopeRight.kind, ts.SyntaxKind.NullKeyword)
+    const [statusName, statusInit] = declaration(stmts[1])
+    assert.equal(statusName, 'status')
+    assert.ok(ts.isAwaitExpression(statusInit) && ts.isCallExpression(statusInit.expression))
+    assert.ok(ts.isPropertyAccessExpression(statusInit.expression.expression)
+      && statusInit.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+      && name(statusInit.expression.expression.name) === 'webAnalyticsStatus'
+      && statusInit.expression.arguments.length === 2
+      && name(statusInit.expression.arguments[0]) === 'project'
+      && statusInit.expression.arguments[1].kind === ts.SyntaxKind.TrueKeyword)
+    const [currentName, currentInit] = declaration(stmts[2])
+    assert.equal(currentName, 'current')
+    assert.ok(ts.isCallExpression(currentInit) && ts.isPropertyAccessExpression(currentInit.expression)
+      && name(currentInit.expression.name) === 'find'
+      && ts.isPropertyAccessExpression(currentInit.expression.expression)
+      && name(currentInit.expression.expression.expression) === 'status'
+      && name(currentInit.expression.expression.name) === 'connections'
+      && currentInit.arguments.length === 1 && ts.isArrowFunction(currentInit.arguments[0]))
+    const finder = currentInit.arguments[0]
+    assert.equal(finder.parameters.length, 1)
+    const itemName = name(finder.parameters[0].name)
+    const [matchProv, matchKey] = compare(finder.body, ts.SyntaxKind.AmpersandAmpersandToken)
+    const [provLeft, provRight] = compare(matchProv, ts.SyntaxKind.EqualsEqualsEqualsToken)
+    assert.equal(source(provLeft), itemName + '.provider')
+    assert.equal(name(provRight), 'provider')
+    const [keyLeft, keyRight] = compare(matchKey, ts.SyntaxKind.EqualsEqualsEqualsToken)
+    assert.equal(source(keyLeft), itemName + '.targetKey')
+    assert.equal(name(keyRight), 'scope')
+    const missing = stmts[3]
+    assert.ok(ts.isIfStatement(missing) && !missing.elseStatement && ts.isBlock(missing.thenStatement))
+    assert.ok(ts.isPrefixUnaryExpression(missing.expression)
+      && missing.expression.operator === ts.SyntaxKind.ExclamationToken
+      && name(missing.expression.operand) === 'current')
+    assert.equal(missing.thenStatement.statements.length, 2)
+    const [absentCheck, missingThrow] = missing.thenStatement.statements
+    assert.ok(ts.isIfStatement(absentCheck) && !absentCheck.elseStatement && ts.isReturnStatement(absentCheck.thenStatement))
+    const [revLeft, revRight] = compare(absentCheck.expression, ts.SyntaxKind.EqualsEqualsEqualsToken)
+    assert.equal(name(revLeft), 'expectedRevision')
+    literal(revRight, 'absent')
+    assert.ok(ts.isObjectLiteralExpression(absentCheck.thenStatement.expression)
+      && absentCheck.thenStatement.expression.properties.length === 3)
+    const [retProv, retKey, retDisc] = absentCheck.thenStatement.expression.properties
+    assert.ok(ts.isShorthandPropertyAssignment(retProv) && name(retProv.name) === 'provider')
+    assert.ok(ts.isPropertyAssignment(retKey) && name(retKey.name) === 'targetKey' && name(retKey.initializer) === 'scope')
+    assert.ok(ts.isPropertyAssignment(retDisc) && name(retDisc.name) === 'disconnected' && retDisc.initializer.kind === ts.SyntaxKind.FalseKeyword)
+    assert.ok(ts.isThrowStatement(missingThrow))
+    const noRev = stmts[4]
+    assert.ok(ts.isIfStatement(noRev) && !noRev.elseStatement && ts.isBlock(noRev.thenStatement))
+    assert.ok(ts.isPrefixUnaryExpression(noRev.expression)
+      && noRev.expression.operator === ts.SyntaxKind.ExclamationToken
+      && source(noRev.expression.operand) === 'current.revision')
+    assert.equal(noRev.thenStatement.statements.length, 1)
+    assert.ok(ts.isThrowStatement(noRev.thenStatement.statements[0]))
+  }
   if (id === 'replyToGbpReview') {
     const [, failure] = declaration(prior.shift())
     assert.ok(ts.isArrowFunction(failure))
@@ -479,6 +584,23 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
     return
   }
 
+  if (id === 'putQueries') {
+    assert.ok(!prior.length && !queryGuard && body && Array.isArray(contract.body.oneOf) && contract.body.oneOf.length === 2)
+    const inputs = sources(params, new Set())
+    assert.deepEqual([...inputs.keys()], payloadOrder.get(id), 'Payload argument order for ' + id)
+    assert.ok(!params[0].questionToken && params[1].questionToken)
+    assert.ok(ts.isConditionalExpression(value))
+    const reversed = ts.isBinaryExpression(value.condition)
+      && value.condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+    const guard = defined(value.condition, reversed ? ts.SyntaxKind.EqualsEqualsEqualsToken : ts.SyntaxKind.ExclamationEqualsEqualsToken)
+    assert.equal(guard, 'expectedQueries')
+    const plain = unwrap(reversed ? value.whenTrue : value.whenFalse)
+    const guardedReplace = unwrap(reversed ? value.whenFalse : value.whenTrue)
+    const [plainVariant, replaceVariant] = contract.body.oneOf
+    project(id, plain, new Map([['queries', 'queries']]), new Set(Object.keys(plainVariant.properties)))
+    project(id, guardedReplace, new Map([['replacement', 'queries'], ['expectedQueries', 'expectedQueries']]), new Set(Object.keys(replaceVariant.properties)))
+    return
+  }
   const inputs = sources(params, fields)
   if (params.length > 1 || payloadOrder.has(id)) {
     assert.deepEqual([...inputs.keys()], payloadOrder.get(id), 'Payload argument order for ' + id)
@@ -531,7 +653,7 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
   if (queryGuard) {
     if (ts.isBinaryExpression(queryGuard)) guard = defined(queryGuard)
     else {
-      assert.ok(['locationName', 'release', 'kind', 'window', 'targetKey'].includes([...fields][0]))
+      assert.ok(['locationName', 'release', 'kind', 'window', 'targetKey', 'includeConflicts'].includes([...fields][0]))
       guard = source(queryGuard)
     }
   }

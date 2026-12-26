@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { calendarDateRange, linearTrend } from '@canonry/canonry-contracts'
-import { aiReferralDailyTrend, aiReferralMonthlySeries } from '../src/ga.js'
+import { aiReferralDailyTrend, aiReferralMeasuredZeroDates, aiReferralMonthlySeries } from '../src/ga.js'
 
 /**
  * GA4 counted AI sessions the same way the whole time, so its fitted line can
@@ -33,6 +33,20 @@ describe('aiReferralDailyTrend', () => {
   it('returns null without enough complete days', () => {
     expect(aiReferralDailyTrend(days, measured, null, now)).toBeNull()
     expect(aiReferralDailyTrend(days, ['2026-11-04', '2026-11-05', '2026-11-06'], '2026-10-01', now)).toBeNull()
+  })
+
+  it('names the measured zero days the trend counts, so a chart can draw them as 0', () => {
+    // 10-30 is the fit's zero. 10-28 predates the first AI row, 10-31 has no
+    // GA4 total, and 11-06 is still filling: none of them is a measured zero.
+    // No AI row can predate the first one, so 10-28 holds no sessions here:
+    // only the first-AI-row bound keeps it out.
+    const aiDays = days.filter(day => day.date >= '2026-10-29')
+    const zeros = aiReferralMeasuredZeroDates(aiDays, [...measured, '2026-11-06'], '2026-10-29', now)
+    expect(zeros).toEqual(['2026-10-30'])
+    // Every zero is a 0 inside the trend's own series, never a gap.
+    const fit = aiReferralDailyTrend(days, measured, '2026-10-29', now)!
+    for (const date of zeros) expect(date >= fit.startDate && date <= fit.endDate).toBe(true)
+    expect(aiReferralMeasuredZeroDates(days, measured, null, now)).toEqual([])
   })
 })
 

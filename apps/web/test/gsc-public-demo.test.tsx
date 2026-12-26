@@ -1,7 +1,7 @@
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
@@ -60,10 +60,10 @@ test('public demo opens synthetic AI reports while configuration and live sitema
   )
 
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Search performance' })).not.toBeNull())
-  const inspectionFilter = screen.getByRole('textbox', { name: 'Filter exact URL' })
-  fireEvent.change(inspectionFilter, { target: { value: 'https://example.com/saved-page' } })
-  expect(screen.getByLabelText('Filter exact URL')).toBe(inspectionFilter)
-  expect(screen.getByText('Filter exact URL').textContent).toBe('Filter exact URL')
+  fireEvent.click(screen.getByRole('tab', { name: 'Inspections' }))
+  // A whole address also asks for that page's own inspections, which can be older than the latest hundred.
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a page' }), { target: { value: 'https://example.com/saved-page' } })
+  await waitFor(() => expect(requests.some(path => path.includes('/google/gsc/inspections?') && path.includes('url=https%3A%2F%2Fexample.com%2Fsaved-page'))).toBe(true))
   expect(requests).not.toContain('/api/v1/settings')
   expect(requests.some((path) => path.includes('/google/properties'))).toBe(false)
   expect(requests.some((path) => path.includes('/google/gsc/sitemaps'))).toBe(false)
@@ -71,9 +71,9 @@ test('public demo opens synthetic AI reports while configuration and live sitema
   expect(screen.queryByRole('heading', { name: 'Sitemaps' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Add another' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Inspect URL' })).toBeNull()
-  expect(screen.queryByText('Setup & Configuration')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Setup' })).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'AI performance' }))
-  await screen.findByRole('link', { name: 'https://example.com/roofing/' })
+  expect((await screen.findByRole('link', { name: 'example.com/roofing/' })).getAttribute('href')).toBe('https://example.com/roofing/')
   expect(requests.some(path => path.includes('/google/gsc/report?') && path.includes('scope=generativeAi'))).toBe(true)
   expect(requests.some(path => path.includes('/google/gsc/sitemaps'))).toBe(false)
   expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
@@ -82,12 +82,15 @@ test('public demo opens synthetic AI reports while configuration and live sitema
 test.each([
   ['a read-only API key', { account: null, apiKey: { id: 'reader', scopes: ['read'], projectId: null, readOnly: true } }],
   ['a viewer account', { account: { name: 'Viewer', role: 'viewer' as const }, apiKey: null }],
-])('outside the public demo, %s keeps the Google Search Console controls unchanged', async (_label, access) => {
+  ['a project writer', { account: null, apiKey: { id: 'writer', scopes: ['*'], projectId: 'project-1', readOnly: false } }],
+])('outside the demo, %s can read stored history without invoking account-wide Google reads', async (_label, access) => {
+  const requests: string[] = []
   const restoreFetch = mockFetch((url) => {
     const path = pathOf(url)
+    requests.push(path)
     if (path.split('?')[0]?.endsWith('/runs')) return jsonResponse([])
     if (path.endsWith('/google/connections')) return jsonResponse([{
-      id: 'gsc-1', domain: 'example.com', connectionType: 'gsc', propertyId: 'sc-domain:example.com', sitemapUrl: 'https://example.com/sitemap.xml',
+      id: 'gsc-1', domain: 'example.com', connectionType: 'gsc', propertyId: null, sitemapUrl: null,
       scopes: [], createdAt: '2026-07-01T00:00:00.000Z', updatedAt: '2026-07-25T00:00:00.000Z',
     }])
     if (path.includes('/google/properties')) return jsonResponse({ sites: [{ siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner' }] })
@@ -114,10 +117,24 @@ test.each([
     </QueryClientProvider>,
   )
 
-  const disconnect = await screen.findByRole('button', { name: 'Disconnect' }) as HTMLButtonElement
-  // This grant cannot submit, so the sitemap card offers Reconnect; the account does not disable it.
-  const reconnect = await screen.findByRole('button', { name: 'Reconnect' }) as HTMLButtonElement
-  await waitFor(() => expect(reconnect.disabled).toBe(false))
-  expect(disconnect.disabled).toBe(false)
+  await screen.findByRole('heading', { name: 'Search performance' })
   expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'Sitemaps' }))
+  expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'Inspections' }))
+  expect(screen.getByRole('heading', { name: 'Inspection log' })).toBeTruthy()
+  if (access.apiKey?.projectId) {
+    // The site belongs to the whole account, so a project writer sees no row to change it.
+    expect(within(screen.getByRole('region', { name: 'Setup' })).getAllByRole('button').map(row => row.textContent)).toEqual(['Import30 days', 'Connectionexample.comAuthorized'])
+    fireEvent.click(screen.getByRole('button', { name: /^Import/ }))
+    expect(screen.getByRole('button', { name: 'Queue sync' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByText('Ask an administrator to select a Search Console property.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /^Connection/ }))
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy()
+  } else {
+    expect(screen.queryByRole('button', { name: 'Inspect URL' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Setup' })).toBeNull()
+  }
+  expect(requests.filter(path => /\/google\/(?:properties|gsc\/report)|\/settings/.test(path))).toEqual([])
 })

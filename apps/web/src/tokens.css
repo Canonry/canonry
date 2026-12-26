@@ -1,0 +1,170 @@
+/*
+ * Sizes and colors of the Canonry dashboard, in the app's own names (Tailwind 4).
+ * Imported right after geist.css in src/styles.css and listed in test/compiled-app-css.ts.
+ */
+
+:root, [data-theme='dark'] {
+  --ds-background-100: #0b0e12;      /* the page:                    bg-bg */
+  --ds-gray-1000: #edf0f5;           /* words and numbers:           text-primary */
+  --ds-gray-900: #a2a9b3;            /* notes, dates, column names:  text-secondary */
+  --ds-blue-900: #52a8ff;            /* you, and links:              text-link */
+  --you: var(--ds-blue-900);         /* your line on a chart */
+  --cited: var(--ds-teal-900);       /* your line when it counts citations */
+  --ds-green-900: #4dcb97;           /* up, with an arrow:           text-positive */
+  --ds-red-900: #ff6166;             /* down, with an arrow:         text-negative */
+  --ds-amber-900: #f2a20d;           /* fix this, with a triangle:   text-caution */
+  --you-fill: rgb(82 168 255 / .2);  /* your bar in a ranked list */
+  --cited-fill: color-mix(in srgb, var(--cited) 20%, transparent);
+  --rival: #b4bac4;                  /* the competitor someone picked */
+  --map-gray: #b4bac4;               /* neutral site-map state fill */
+  --row-fill: rgb(237 240 245 / .07);/* every other bar in a ranked list */
+  --card: #12161b;                   /* a card */
+  --card-on: #171c22;                /* card hover */
+  --picked: #20252c;                 /* the chosen tab or menu item */
+  --line-control: #292e35;           /* the edge of a button or a field */
+  --line-row: #1c2026;               /* between rows, and under the numbers */
+}
+[data-theme='light'] {
+  --ds-background-100: #ffffff;
+  --ds-gray-1000: #171717;
+  --ds-gray-900: #4d4d4d;
+  --ds-blue-900: #0068d6;
+  --ds-green-900: #1b7e44;
+  --ds-red-900: #d01121;
+  --ds-amber-900: #a35200;
+  --you-fill: rgb(0 104 214 / .14);
+  --cited-fill: color-mix(in srgb, var(--cited) 14%, transparent);
+  --rival: #6b6b6b;
+  --map-gray: #4d4d4d;
+  --row-fill: rgb(23 23 23 / .06);
+  --card: #f7f7f8;
+  --card-on: #f1f1f3;
+  --picked: #ededee;
+  --line-control: #e3e3e3;
+  --line-row: #ededed;
+}
+
+/* In an embed your line and your bar take the agency's accent. After the themes, which sit on the same element. */
+.app-shell-embed {
+  --you: var(--color-link);
+  --you-fill: color-mix(in srgb, var(--color-link) 20%, transparent);
+}
+
+@utility text-heading-36 { font-family: var(--font-sans); font-size: 36px; line-height: 44px; font-weight: 600; letter-spacing: -.045em; }
+@utility text-heading-30 { font-family: var(--font-sans); font-size: 30px; line-height: 38px; font-weight: 600; letter-spacing: -.03em; }
+@utility text-heading-28 { font-family: var(--font-sans); font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -.045em; }
+@utility text-heading-18 { font-family: var(--font-sans); font-size: 18px; line-height: 28px; font-weight: 600; letter-spacing: -.015em; }
+@utility text-copy-15 { font-family: var(--font-sans); font-size: 15px; line-height: 24px; font-weight: 400; }
+@utility text-copy-15-strong { font-family: var(--font-sans); font-size: 15px; line-height: 24px; font-weight: 500; }
+
+/* v8 shared semantic surface helpers */
+/* A wide table in a narrow space stacks: a row's name takes the first line, each number stands under its column's name. */
+/* Positioned, so a hidden label in a scrolled column cannot widen the page. */
+.stack-table { position: relative; container-type: inline-size; }
+@container (max-width: 760px) {
+  .stack-table > table, .stack-table > table > tbody { display: block; }
+  .stack-table > table > thead:not(:has(button)), .stack-table > table > thead > tr > th:not(:has(button)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* A table that sorts keeps its sort buttons, in one row above the rows. */
+  .stack-table > table > thead:has(button) { display: block; }
+  .stack-table > table > thead:has(button) > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; border-bottom: 1px solid var(--line-control); }
+  .stack-table > table > thead:has(button) > tr::before { content: 'Sort by'; color: var(--ds-gray-900); font-size: 14px; line-height: 20px; }
+  .stack-table > table > thead > tr > th:has(button) { display: flex; align-items: center; width: auto; padding: 0; border: 0; }
+  .stack-table > table > tbody > tr { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; height: auto; padding: 14px 0; }
+  .stack-table.thirds > table > tbody > tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stack-table > table > tbody > tr > td { width: auto; height: auto; min-width: 0; }
+  .stack-table > table > tbody > tr > td:not([colspan]) { padding: 0; border: 0; text-align: left; }
+  .stack-table > table > tbody > tr > :is(td:first-child, td[colspan]) { grid-column: 1 / -1; }
+  .stack-table > table > tbody > tr > td[data-label] { white-space: normal; }
+  .stack-table > table > tbody > tr > td[data-label]:empty { display: none; }
+  .stack-table > table > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; color: var(--ds-gray-900); font-size: 13px; line-height: 20px; font-weight: 400; }
+  /* The button that opens or changes a row stays at the end of its first line. */
+  .stack-table > table > tbody > tr > td:last-child:not([data-label], [colspan], :first-child) { position: absolute; top: 10px; right: 0; }
+  .stack-table > table > tbody > tr:has(> td:last-child:not([data-label], [colspan], :first-child)) > td:first-child { padding-right: 116px; }
+  .stack-table > table > tbody > tr:has(> td:last-child:not([data-label], [colspan], :first-child).w-11) > td:first-child { padding-right: 48px; }
+}
+.ring-da { display: block; flex: none; }
+.tab .v .soft, .v8-soft { font-size: 15px; line-height: 24px; font-weight: 500; letter-spacing: 0; color: var(--ds-gray-900); }
+.whys { list-style: none; margin: 4px 0 0; padding: 0; font-size: 14px; line-height: 22px; }
+.whys li { display: flex; gap: 12px; }
+.whys span { flex: 0 0 52px; color: var(--ds-gray-900); }
+
+/* v8 frameless numbers-as-tabs, sheet variants, and delta indicators */
+.tabs { display: flex; border-bottom: 1px solid var(--line-row); }
+.tab { position: relative; }
+.tab .b { display: block; min-height: 24px; margin-top: 4px; color: var(--ds-gray-900); }
+.aside { padding-bottom: 24px; color: var(--ds-gray-900); text-wrap: balance; }
+@media (min-width: 960px) { .aside { max-width: 264px; margin-left: auto; text-align: right; } }
+.solo { display: grid; place-items: center; min-height: 280px; color: var(--ds-gray-900); }
+.delta { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; letter-spacing: 0; white-space: nowrap; }
+/* The gray sits in a layer: outside every layer it would beat `text-positive` and `text-negative`, and no change would ever get its color. */
+@layer components { .delta { color: var(--ds-gray-900); } }
+.sheet { background: var(--ds-background-100); border-left: 1px solid var(--line-control); }
+.sheet.beside { width: min(480px, 100vw); box-shadow: -16px 0 40px rgb(0 0 0 / .28); }
+[data-theme='light'] .sheet.beside { box-shadow: -16px 0 40px rgb(0 0 0 / .08); }
+@utility border-secondary { border-color: var(--ds-gray-900); }
+
+/* v8 link and stepper primitives (from parts.css) */
+.link { color: var(--you); font-weight: 500; white-space: nowrap; }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.steps { max-width: 760px; margin: 0; padding: 0; list-style: none; }
+.step { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 20px; padding: 0 0 40px; position: relative; }
+.step:not(:last-child)::before { content: ''; position: absolute; left: 15.5px; top: 40px; bottom: 8px; width: 1px; background: var(--line-control); }
+.step > .mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line-control); color: var(--ds-gray-900); font-weight: 500; }
+.step.now > .mark { background: var(--ds-gray-1000); color: var(--ds-background-100); border-color: transparent; }
+.step.done > .mark { color: var(--ds-green-900); }
+.step h2 { line-height: 32px; }
+.step > div > p { color: var(--ds-gray-900); }
+.step:not(.now):not(.done) h2 { color: var(--ds-gray-900); }
+.step.now > div { display: grid; gap: 24px; }
+.step.now > div > p { margin-top: -20px; }
+.step.now h3 { margin-bottom: -16px; }
+.step > .link { height: 32px; }
+
+/* v8 shell, popover, search, overview, and Read Answer primitives (from parts.css) */
+.quiet { color: var(--ds-gray-900); }
+.sub { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--ds-gray-900); }
+.badge { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; font-size: 11px; line-height: 1; font-weight: 600; flex: none; color: var(--ds-gray-1000); background: var(--picked); }
+.switch { display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; padding: 0 10px; border: 1px solid var(--line-control); border-radius: 8px; font-weight: 500; background: var(--ds-background-100); }
+.busy { display: inline-flex; align-items: center; gap: 10px; padding-right: 8px; color: var(--ds-gray-900); }
+.find { display: flex; align-items: center; gap: 10px; width: 248px; height: 40px; padding: 0 14px; border: 1px solid var(--line-control); border-radius: 8px; color: var(--ds-gray-900); }
+.find.wide { width: 100%; height: 48px; }
+.pop { border: 1px solid var(--line-control); border-radius: 12px; background: var(--card); }
+.hits button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 10px; border-radius: 8px; font-weight: 500; }
+.read { overflow-y: auto; padding: 24px 32px 64px; }
+.states { display: flex; gap: 24px; margin-top: 16px; }
+.state { display: inline-flex; align-items: center; gap: 8px; color: var(--ds-gray-900); font-weight: 500; }
+.state.yes { color: var(--ds-gray-1000); }
+.state.yes svg { color: var(--ds-green-900); }
+.also { margin-top: 10px; color: var(--ds-gray-900); }
+.prose { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line-row); line-height: 26px; overflow-wrap: anywhere; }
+.prose mark, .sites .own a { background: color-mix(in srgb, var(--ds-blue-900) 24%, transparent); color: var(--ds-gray-1000); border-radius: 3px; padding: 0 2px; }
+.sites li { display: flex; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line-row); }
+.sites .paths { display: grid; gap: 4px; margin-top: 6px; padding-left: 16px; }
+.mine ul { border-top: 1px solid var(--line-control); }
+.wide { width: 100%; }
+
+/* v8 report primitives (from parts.css) */
+.controls { display: flex; align-items: center; gap: 12px; margin-bottom: 40px; }
+.tip { border: 1px solid var(--line-control); border-radius: 12px; background: var(--card); font-size: 14px; line-height: 22px; }
+.rail { padding-top: 32px; }
+.list { margin-top: 72px; }
+.list.first { margin-top: 0; }
+.listhead { display: flex; align-items: center; gap: 24px; margin-bottom: 12px; min-height: 40px; }
+.counts { gap: 2px; white-space: nowrap; }
+.counts button[aria-selected='true'] { background: var(--picked); color: var(--ds-gray-1000); }
+.who { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 14px; min-width: 0; }
+.empty { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 260px; padding: 32px; border-radius: 16px; background: var(--card); }
+.inside { display: grid; gap: 16px; color: var(--ds-gray-1000); }
+.facts-line { display: flex; flex-wrap: wrap; gap: 4px 32px; }
+.plain li { display: flex; align-items: center; gap: 24px; min-height: 48px; border-bottom: 1px solid var(--line-row); }
+.plain li:last-child { border-bottom: 0; }
+.fixes > li { border-top: 1px solid var(--line-row); }
+.fixes > li.cap { border-top: 0; color: var(--ds-gray-900); font-size: 14px; }
+.saves { display: flex; align-items: center; gap: 12px; }
+tr.open td.more svg { transform: rotate(90deg); }
+tr.er td { border-bottom-color: transparent; color: var(--ds-gray-900); }
+.k { display: flex; align-items: center; gap: 6px; color: var(--ds-gray-900); font-weight: 500; }
+.ring-da .track { fill: none; stroke: var(--row-fill); }
+.ring-da .arc { fill: none; stroke: var(--you); stroke-linecap: round; }
+.ring-da .n { font-variant-numeric: tabular-nums; }
+.mapkey { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--ds-gray-900); }

@@ -28,6 +28,12 @@ test('menus stay opaque, and motion, contrast and font choices reach the compile
   for (const family of ['geist', 'geist-mono']) expect(main).toContain(`import '@fontsource-variable/${family}/wght.css'`)
 })
 
+// On a phone a query's title is a block, where a height is exact: a title of three lines ran into the answer below it.
+test('the breakdown gives a height only to the headings at the top of its tables', () => {
+  const tall = rules.filter(rule => rule.selector.includes('.report-breakdown') && rule.declarations.some(([property, value]) => property === 'height' && value !== 'auto'))
+  expect(tall.map(rule => rule.selector)).toEqual(['.report-breakdown .evidence-table thead th'])
+})
+
 test('chart colors name a theme token and fall back to its dark value', () => {
   const tokens = compiledDeclarations(rules, ':root')
   const source = readFileSync(new URL('../src/components/shared/ChartPrimitives.tsx', import.meta.url), 'utf8')
@@ -42,7 +48,7 @@ test('chart colors name a theme token and fall back to its dark value', () => {
 // handles comma-grouped selectors (`.a, .b { … }`) and never matches a prefix
 // of a longer class (`.answer-highlight` inside `.answer-highlight-brand`).
 function ruleFor(css: string, selector: string) {
-  const anchor = new RegExp(`${escapeRegExp(selector)}(?=[\\s,{:>~+])`)
+  const anchor = new RegExp(`(?<![\\w-])${escapeRegExp(selector)}(?=[\\s,{:>~+])`)
   const match = anchor.exec(css)
   if (!match) {
     throw new Error(`Could not find compiled rule for ${selector}`)

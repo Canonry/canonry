@@ -19,6 +19,15 @@ const sitemapErrors = '(row.errors !== null && row.errors > 0)'
 const sitemapWarnings = '(row.warnings !== null && row.warnings > 0)'
 
 export const httpRules = [
+  // One verified Property is a mention. Only an answer read whole, for a Property with a
+  // name that counts, measures an absence. Everything else stays out of the rate, by its cause.
+  route('mention-outcome.ts', 'mentionOutcome(answer)', [
+    '(outcome === "mentioned") === (answer.measurable && answer.complete && answer.mentioned)',
+    '(outcome === "not-mentioned") === (answer.measurable && answer.complete && !answer.mentioned && !answer.ambiguous)',
+    '(outcome === "ambiguous") === (answer.measurable && answer.complete && !answer.mentioned && answer.ambiguous)',
+    '(outcome === "name-unconfirmed") === (answer.asked && !answer.measurable && !answer.nameless)',
+    '(outcome === "unmeasured") === (answer.measurable ? !answer.complete : (!answer.asked || answer.nameless))',
+  ]),
   route('measurement-run-completeness.ts', 'isCompleteMeasurement(planned, readable, missingSlots, hasUnboundSnapshot)', [
     '!planned ==> outcome',
     'planned && (!readable || hasUnboundSnapshot || missingSlots !== 0) ==> !outcome',
@@ -28,7 +37,11 @@ export const httpRules = [
     'outcome === (method in ["DELETE", "PATCH", "POST", "PUT"])',
   ]),
   route('auth.ts', 'isOverviewRead(rest)', [
-    'outcome === (rest !== null && rest in ["overview", "overview-summary", "visibility-report", "queries", "timeline", "competitors", "competitor-suggestions", "analytics/competitors", "analytics/metrics", "insights", "citations/visibility", "google/gsc/coverage", "bing/coverage"])',
+    'outcome === (rest !== null && rest in ["overview", "overview-summary", "visibility-report", "queries", "timeline", "competitors", "competitor-suggestions", "analytics/competitors", "analytics/metrics", "insights", "citations/visibility", "google/gsc/coverage", "bing/coverage", "notes"])',
+  ]),
+  route('auth.ts', 'readsAsClient(fromEmbedSurface, scopes)', [
+    // Internal notes are only for callers who can write them, and never for the iframe itself.
+    '!outcome === (!fromEmbedSurface && ("*" in scopes || "projects.write" in scopes))',
   ]),
   route('auth.ts', 'instanceAccess(role, projectBound, scopes)', [
     '(outcome === "viewer") === (role !== undefined && role !== "admin")',

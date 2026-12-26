@@ -6324,6 +6324,106 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       }
     },
   },
+  {
+    version: 245,
+    name: 'create-project-notes',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS project_notes (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        occurred_on TEXT NOT NULL,
+        body TEXT NOT NULL,
+        client_visible INTEGER NOT NULL DEFAULT 0,
+        author_id TEXT,
+        author_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_project_notes_project_occurred
+       ON project_notes (project_id, occurred_on DESC, created_at DESC)`,
+    ],
+  },
+  {
+    version: 246,
+    name: 'ga-page-metrics',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS ga_page_windows (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        property_id TEXT NOT NULL,
+        window_key TEXT NOT NULL CHECK (window_key IN ('7d', '30d', '90d', '180d')),
+        period_start TEXT NOT NULL,
+        period_end TEXT NOT NULL,
+        time_zone TEXT,
+        report_definition TEXT,
+        total_sessions INTEGER NOT NULL DEFAULT 0,
+        total_active_users INTEGER NOT NULL DEFAULT 0,
+        total_views INTEGER NOT NULL DEFAULT 0,
+        total_engagement_seconds REAL NOT NULL DEFAULT 0,
+        report_row_count INTEGER NOT NULL DEFAULT 0,
+        rows_capped INTEGER NOT NULL DEFAULT 0,
+        subject_to_thresholding INTEGER NOT NULL DEFAULT 0,
+        data_loss_from_other_row INTEGER NOT NULL DEFAULT 0,
+        synced_at TEXT NOT NULL,
+        sync_run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        CHECK (total_sessions >= 0 AND total_active_users >= 0 AND total_views >= 0 AND total_engagement_seconds >= 0 AND report_row_count >= 0)
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_ga_page_windows_project_window ON ga_page_windows (project_id, window_key)`,
+      `CREATE INDEX IF NOT EXISTS idx_ga_page_windows_run ON ga_page_windows (sync_run_id)`,
+      `CREATE TABLE IF NOT EXISTS ga_page_metrics (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        window_key TEXT NOT NULL CHECK (window_key IN ('7d', '30d', '90d', '180d')),
+        page_path TEXT NOT NULL,
+        sessions INTEGER NOT NULL DEFAULT 0,
+        active_users INTEGER NOT NULL DEFAULT 0,
+        views INTEGER NOT NULL DEFAULT 0,
+        engagement_seconds REAL NOT NULL DEFAULT 0,
+        synced_at TEXT NOT NULL,
+        sync_run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        CHECK (sessions >= 0 AND active_users >= 0 AND views >= 0 AND engagement_seconds >= 0)
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_ga_page_metrics_grain ON ga_page_metrics (project_id, window_key, page_path)`,
+      `CREATE INDEX IF NOT EXISTS idx_ga_page_metrics_order ON ga_page_metrics (project_id, window_key, views)`,
+      `CREATE INDEX IF NOT EXISTS idx_ga_page_metrics_run ON ga_page_metrics (sync_run_id)`,
+    ],
+  },
+  {
+    version: 247,
+    name: 'add-backlink-domain-ranks',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS backlink_domain_ranks (
+        domain TEXT NOT NULL,
+        release_id TEXT NOT NULL,
+        rank INTEGER,
+        harmonic_centrality REAL,
+        domain_authority INTEGER,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (domain, release_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_backlink_domain_ranks_release
+        ON backlink_domain_ranks (release_id)`,
+    ],
+  },
+  {
+    version: 248,
+    name: 'v8-preview-repair',
+    // v242 to v247 again. v8's own three migrations were numbered from 242,
+    // then from 243 and from 244, until each of those shipped on main. Only
+    // versions above the highest applied one run, so a database that opened a
+    // v8 preview skipped some of main's three, and one that ran main first
+    // skipped some of v8's. Everywhere else their tables, columns and indexes
+    // exist: a no-op.
+    statements: [],
+    run: (db) => {
+      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 248)) {
+        for (const statement of skipped.statements) db.run(sql.raw(statement))
+        skipped.run?.(db)
+      }
+    },
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

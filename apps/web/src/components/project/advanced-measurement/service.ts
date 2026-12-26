@@ -1,8 +1,10 @@
+import { measurementDraftCompileCheckSchema } from '@canonry/canonry-contracts'
 import type {
   DraftMutationResponse,
   MeasurementDraftAuthoring,
+  MeasurementDiscoveryFolder,
+  MeasurementDiscoveryResponse,
   MeasurementDraftContextOverride,
-  MeasurementDraftCompilePreviewResponse,
   MeasurementDraftDiffPreviewResponse,
   MeasurementDraftResponse,
   MeasurementDraftApplyGroupMembershipResponse,
@@ -17,11 +19,12 @@ import type {
 import {
   getApiV1ProjectsByNameMeasurementPlanDraft,
   getApiV1ProjectsByNameMeasurementSetup,
+  postApiV1ProjectsByNameMeasurementDiscovery,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplyAssignments,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplyGroupMembership,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplyPairedAssignments,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplySitemapSelection,
-  postApiV1ProjectsByNameMeasurementPlanDraftActionsCompilePreview,
+  postApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNames,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsCreate,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsDiffPreview,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsDiscard,
@@ -117,12 +120,15 @@ export interface AdvancedMeasurementService {
   loadSetup(projectName: string): Promise<MeasurementSetupResponse>
   loadDraft(projectName: string): Promise<MeasurementDraftResponse>
   createDraft(projectName: string, expectedActiveRevision: number | null): Promise<DraftMutationResponse>
+  /** The sitemap's folders of pages on the project's own domains, largest first. Reads only. */
+  sitemapFolders(projectName: string, sitemapUrl: string): Promise<MeasurementDiscoveryFolder[]>
   importSitemap(projectName: string, etag: string, input: SitemapImportInput): Promise<DraftMutationResponse>
   applySitemapSelection(
     projectName: string,
     etag: string,
     selections: SitemapSelectionInput[],
-    selectedTargetKeys: string[],
+    /** The complete set of included Properties. Leave out to decide only the selections. */
+    selectedTargetKeys?: string[],
   ): Promise<DraftMutationResponse>
   previewAssignments(projectName: string, input: MeasurementAudienceAssignmentInput): Promise<MeasurementAudienceAssignmentPreview>
   applyAssignments(projectName: string, etag: string, input: MeasurementAudienceAssignmentInput): Promise<DraftMutationResponse>
@@ -133,6 +139,8 @@ export interface AdvancedMeasurementService {
   removeAssignment(projectName: string, etag: string, targetKeys: string[], queryId: string): Promise<DraftMutationResponse>
   excludeTarget(projectName: string, etag: string, targetKey: string): Promise<DraftMutationResponse>
   upsertTarget(projectName: string, etag: string, target: MeasurementDraftAuthoring['targets'][number]): Promise<DraftMutationResponse>
+  /** Counts each Property's own name as a mention, which an import does only for a name with the brand in it. */
+  confirmTargetNames(projectName: string, etag: string, targetKeys: string[]): Promise<DraftMutationResponse>
   upsertMarket(projectName: string, etag: string, market: NonNullable<MeasurementDraftAuthoring['reportingScopes']>[number]): Promise<DraftMutationResponse>
   upsertGroup(projectName: string, etag: string, group: {
     stableKey: string
@@ -148,7 +156,7 @@ export interface AdvancedMeasurementService {
   removeCompetitor(projectName: string, etag: string, groupKey: string, competitorKey: string): Promise<DraftMutationResponse>
   previewGroupMembership(projectName: string, input: { csv: string }): Promise<GroupMembershipPreview>
   applyGroupMembership(projectName: string, etag: string, input: GroupMembershipApplyInput): Promise<GroupMembershipApplyResponse>
-  compilePreview(projectName: string): Promise<MeasurementDraftCompilePreviewResponse>
+  /** The server's check of the saved draft, with its compiled plan and what publishing would change. */
   diffPreview(projectName: string): Promise<MeasurementDraftDiffPreviewResponse>
   publish(projectName: string, etag: string, input: {
     expectedActiveRevision: number | null
@@ -173,18 +181,26 @@ export function isDraftConflict(error: unknown): boolean {
   return error instanceof ApiError && (error.statusCode === 404 || error.statusCode === 409 || error.statusCode === 412)
 }
 
+/** The API's own words are for developers, except where it marks a message as one for the operator. */
 export function setupErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) return fallback
+  if (error instanceof ApiError && error.details?.displayToOperator !== true) return fallback
   const message = error instanceof Error ? error.message.trim() : ''
   return message || fallback
 }
 
 /** Exposes only validation messages the API explicitly marks as operator-safe. */
-export function assignmentPreviewErrorMessage(error: unknown): string {
-  const fallback = 'Could not calculate assignment impact.'
-  if (!(error instanceof ApiError) || error.code !== 'VALIDATION_ERROR') return fallback
-  const message = error.message.trim()
-  return error.details?.displayToOperator === true && message ? message : fallback
+export function assignmentPreviewErrorMessage(error: unknown): string | { needsEngine: true } {
+  const fallback = 'Could not check what this adds.'
+  if (!(error instanceof ApiError) || error.code !== 'VALIDATION_ERROR' || error.details?.displayToOperator !== true) return fallback
+  // Empty project providers can also mean automatic selection. Only the
+  // server's compiled draft can tell us whether an engine is missing.
+  for (const checks of [error.details.candidateChecks, error.details.currentChecks]) {
+    const parsed = measurementDraftCompileCheckSchema.array().safeParse(checks)
+    if (parsed.success && parsed.data.some(check => check.severity === 'fail' && check.ruleId === 'execution-context-no-provider')) {
+      return { needsEngine: true }
+    }
+  }
+  return error.message.trim() || fallback
 }
 
 export const advancedMeasurementService: AdvancedMeasurementService = {
@@ -202,6 +218,11 @@ export const advancedMeasurementService: AdvancedMeasurementService = {
     headers: { 'Idempotency-Key': idempotencyKey() },
     body: { expectedActiveRevision },
   })),
+  sitemapFolders: async (projectName, sitemapUrl) => (await invokeWeb<MeasurementDiscoveryResponse>(() => postApiV1ProjectsByNameMeasurementDiscovery({
+    client: heyClient,
+    path: { name: projectName },
+    body: { sitemapUrl },
+  }))).folders,
   importSitemap: (projectName, etag, body) => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsImportSitemap({
     client: heyClient,
     path: { name: projectName },
@@ -212,7 +233,7 @@ export const advancedMeasurementService: AdvancedMeasurementService = {
     client: heyClient,
     path: { name: projectName },
     headers: mutationHeaders(etag),
-    body: { selections, selectedTargetKeys },
+    body: { selections, ...(selectedTargetKeys ? { selectedTargetKeys } : {}) },
   })),
   previewAssignments: (projectName, input) => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsPreviewAssignments({
     client: heyClient,
@@ -266,6 +287,12 @@ export const advancedMeasurementService: AdvancedMeasurementService = {
     headers: mutationHeaders(etag),
     body: { target },
   })),
+  confirmTargetNames: (projectName, etag, targetKeys) => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNames({
+    client: heyClient,
+    path: { name: projectName },
+    headers: mutationHeaders(etag),
+    body: { targetKeys },
+  })),
   upsertMarket: (projectName, etag, market) => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsUpsertMarket({
     client: heyClient,
     path: { name: projectName },
@@ -306,10 +333,6 @@ export const advancedMeasurementService: AdvancedMeasurementService = {
     path: { name: projectName },
     headers: mutationHeaders(etag),
     body: input,
-  })),
-  compilePreview: projectName => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsCompilePreview({
-    client: heyClient,
-    path: { name: projectName },
   })),
   diffPreview: projectName => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsDiffPreview({
     client: heyClient,

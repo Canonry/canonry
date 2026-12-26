@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compileMeasurementPlan } from '@canonry/canonry-contracts'
+import { compileMeasurementPlan, measurementStableKeySchema } from '@canonry/canonry-contracts'
 import {
   classifyMeasurementSitemapUrls,
   type MeasurementDiscoveryInput,
@@ -130,15 +130,19 @@ describe('classifyMeasurementSitemapUrls', () => {
     ])
   })
 
-  it.each([
-    'harbor%20point',
-    'harbor-%E2%98%83',
-    `harbor-${'x'.repeat(121)}`,
-  ])('keeps unsupported slug %s unmatched for review', (slug) => {
-    const result = classify([`https://northstar.example/locations/${slug}/`])
-    expect(result.unmatched).toEqual([
-      expect.objectContaining({ classification: 'unmatched', reason: 'unsupported-slug' }),
-    ])
+  it('gives every slug a key, also one that a key cannot hold', () => {
+    const long = `harbor-${'x'.repeat(121)}`
+    const result = classify(['cafe', 'caf%C3%A9', 'harbor%20point', '%E6%9D%B1%E4%BA%AC', '%E5%A4%A7%E9%98%AA', long]
+      .map(slug => `https://northstar.example/locations/${slug}/`))
+    expect(result.unmatched).toEqual([])
+    const keys = new Map(result.proposed.map(({ slug, stableKey }) => [slug, stableKey]))
+    expect(keys.get('cafe')).toBe('target-cafe')
+    expect(keys.get('café')).toMatch(/^target-cafe-[0-9a-f]{10}$/)
+    expect(keys.get('harbor point')).toMatch(/^target-harbor-point-[0-9a-f]{10}$/)
+    expect(keys.get('東京')).toMatch(/^target-[0-9a-f]{10}$/)
+    expect(new Set(keys.values()).size).toBe(6)
+    for (const key of keys.values()) expect(measurementStableKeySchema.safeParse(key).success, key).toBe(true)
+    expect(result.proposed.map(({ label }) => label)).toContain('Café')
   })
 
   it('keeps invalid, unowned, duplicate, and cap outcomes as deterministic diagnostics', () => {
@@ -167,6 +171,27 @@ describe('classifyMeasurementSitemapUrls', () => {
       'https://homes.northstar.example/alpha/',
     ]
     expect(classify(urls)).toEqual(classify([...urls].reverse()))
+
+    // Without a rule only the folders come back, each usable as the primary rule for exactly its pages.
+    const site = [
+      ...urls,
+      'https://www.northstar.example/locations/Alpha/?utm=1', 'http://northstar.example/locations/alpha',
+      'https://northstar.example/locations/harbor%20point/', 'https://northstar.example/locations/',
+      'https://northstar.example/caf%C3%A9%20bars/one/', 'https://northstar.example/', 'https://outside.example/locations/omega/',
+    ]
+    const listed = classify(site, { rules: undefined })
+    expect(listed).toEqual({ ...classify([...site].reverse(), { rules: undefined }), proposed: [], aliases: [], shared: [], unmatched: [], excluded: [] })
+    expect(listed.folders).toEqual([
+      { host: 'northstar.example', pathTemplate: '/locations/{slug}', pages: 3, exampleUrl: 'http://northstar.example/locations/alpha' },
+      { host: 'homes.northstar.example', pathTemplate: '/{slug}', pages: 1, exampleUrl: 'https://homes.northstar.example/alpha' },
+      { host: 'northstar.example', pathTemplate: '/caf%C3%A9%20bars/{slug}', pages: 1, exampleUrl: 'https://northstar.example/caf%C3%A9%20bars/one' },
+      { host: 'northstar.example', pathTemplate: '/{slug}', pages: 1, exampleUrl: 'https://northstar.example/locations' },
+    ])
+    for (const { host, pathTemplate, pages } of listed.folders) {
+      const applied = classify(site, { rules: { primary: { host, pathTemplate } } })
+      expect(applied.proposed).toHaveLength(pages)
+      expect(applied.folders).toEqual(listed.folders)
+    }
     expect(() => classify([], {
       rules: { primary: { host: 'northstar.example', pathTemplate: '/locations/{slug}-{kind}' } },
     })).toThrow('exactly one {slug} path segment')

@@ -63,6 +63,7 @@ import { queryTrackingRoutes } from './query-tracking.js'
 import { applyRoutes } from './apply.js'
 import type { ApplyRoutesOptions } from './apply.js'
 import { historyRoutes } from './history.js'
+import { projectNotesRoutes } from './project-notes.js'
 import { analyticsRoutes } from './analytics.js'
 import { intelligenceRoutes } from './intelligence.js'
 import { trafficAnalyticsRoutes } from './traffic-analytics.js'
@@ -819,6 +820,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       googleConnectionStore: opts.googleConnectionStore,
     } satisfies ApplyRoutesOptions)
     await api.register(historyRoutes)
+    await api.register(projectNotesRoutes)
     await api.register(analyticsRoutes)
     await api.register(intelligenceRoutes)
     await api.register(trafficAnalyticsRoutes)
@@ -961,6 +963,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       routePrefix: opts.routePrefix,
     } satisfies CDPRoutesOptions)
     await api.register(ga4Routes, {
+      googleStateSecret: opts.googleStateSecret,
       ga4CredentialStore: opts.ga4CredentialStore,
       googleConnectionStore: opts.googleConnectionStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
@@ -1180,8 +1183,8 @@ export { auditFromRequest, notProbeRun, writeAuditLog } from './helpers.js'
 export { reconnectProject } from './helpers.js'
 // A spot check (a list of queries, or a slice of a plan) is never a whole sweep.
 export { isScopedRun, notScopedRun } from './run-scope.js'
-// The read-time mention of stored answers, null when never checked; the notifier compares two.
-export { snapshotMentionObserver } from './helpers.js'
+// The read-time mention of stored answers, null when never checked, and the place each counts at; the notifier compares two.
+export { answerPlace, snapshotMentionObserver } from './helpers.js'
 // Per-Property mention and citation changes of one Advanced sweep, read through the overview's rule.
 export { readAdvancedSignalTransitions, type AdvancedSignalTransition, type AdvancedSignalTransitions } from './advanced-signal-changes.js'
 // The class of each tracked query, as query lists report it.

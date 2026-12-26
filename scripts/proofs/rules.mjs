@@ -37,8 +37,7 @@ const contracts = 'packages/contracts/src/'
 const routes = 'packages/api-routes/src/'
 const cli = 'packages/canonry/src/'
 const web = 'apps/web/src/'
-const audit = web + 'components/project/TechnicalAeoSection.tsx'
-const page = web + 'components/project/PageAuditEvidence.tsx'
+const siteHealth = web + 'components/project/SiteHealthSection.tsx'
 const factorBands = bands('score', 70, 40, ['pass', 'partial', 'fail'])
 
 export const rules = [
@@ -114,7 +113,7 @@ export const rules = [
     '(outcome === "small-base") === (prior > 0 && prior < 30)',
     '(outcome === "percent") === (prior >= 30)',
   ]),
-  rule(routes + 'advanced-signal-changes.ts', 'change(before, now)', [
+  rule(routes + 'visibility-report-reader.ts', 'signalChange(before, now)', [
     '(outcome === "gained") === (before === false && now === true)',
     '(outcome === "lost") === (before === true && now === false)',
     '(outcome === null) === (before === null || now === null || before === now)',
@@ -245,21 +244,39 @@ export const rules = [
       .map(([iterations, nodes, edges]) => `(outcome >= ${iterations}) === (nodeCount <= ${nodes} && edgeCount <= ${edges})`),
   ]),
 
-  // The server, drill-down and summary must agree at both score cutoffs.
-  rule(page, 'scoreTone(score)', bands('score', 70, 40), { id: 'pageScoreTone' }),
-  rule(page, 'scoreStatus(score)', factorBands),
-  rule(audit, 'scoreTone(score)', bands('score', 70, 40), { id: 'auditScoreTone' }),
-  rule(audit, 'scoreTextClass(score)', bands('score', 70, 40, ['text-positive-400', 'text-caution-400', 'text-negative-400'])),
-  rule(audit, 'statusLabel(score)', bands('score', 70, 40, ['Pass', 'Partial', 'Fail'])),
+  // Live v8 Agent Readiness scan progress, 6-state map styling, URL version counts, run status, and GBP reply copy.
+  rule(siteHealth, 'scanPhaseCopy(phase)', [
+    '(outcome === "Discovering pages") === (phase === "discovering")',
+    '(outcome === "Checking pages") === (phase === "checking")',
+    '(outcome === "Arranging map") === (phase === "arranging-map")',
+    '(outcome === "Waiting to start") === (phase === "queued")',
+    '(outcome === "Preparing scan") === (phase !== "discovering" && phase !== "checking" && phase !== "arranging-map" && phase !== "queued")',
+  ], { strings: ["SiteAuditProgressSnapshot['phase']"] }),
+  rule(siteHealth, 'isStrokedMapState(state)', [
+    'outcome === (state === "redirect" || state === "unchecked")',
+  ], { strings: ['SiteGraphVisualState'] }),
+  rule(web + 'pages/RunsPage.tsx', 'formatTriggerOrigin(trigger)', [
+    '(outcome === "On schedule") === (trigger === "scheduled")',
+    '(outcome === "By hand") === (trigger !== "scheduled")',
+  ]),
+  rule(siteHealth, 'urlVersionsFound(summary)', [
+    '(outcome === null) === (summary === null || summary === undefined)',
+    'summary !== null && summary !== undefined ? (summary.urlVersionsNotFetched === undefined ? outcome === summary.urlVersions : outcome === summary.urlVersions + summary.urlVersionsNotFetched) : true',
+  ], { output: 'number | null' }),
+  rule(web + 'pages/RunsPage.tsx', 'isActiveStatus(status)', [
+    'outcome === (status === "queued" || status === "running")',
+  ], { strings: ['RunStatus'] }),
   rule(web + 'lib/tone-helpers.ts', 'mentionShareTone(percent)', bands('percent', 50, 25), { id: 'webMentionShareTone' }),
   rule(web + 'components/shared/SentimentOverviewMetric.tsx', 'showsFavorableShare(judged)', ['outcome === (judged >= 10)']),
   rule(web + 'lib/project-scope.ts', 'effectiveQueryWorkspace(requested, canUseResearch)', [
     'canUseResearch ? outcome === requested : outcome !== "research"',
     'requested !== "research" ? outcome === requested : (canUseResearch || outcome === "tracked")',
   ], { strings: ['QueryWorkspace'] }),
-  rule(web + 'components/project/GbpSection.tsx', 'completionTone(count, total, emptyTone)', [
-    'count === total ? outcome === "positive" : (count === 0 ? outcome === emptyTone : outcome === "caution")',
-  ]),
+  rule(web + 'pages/RunsPage.tsx', 'viewFromRunKind(kind)', [
+    '(outcome === "scans") === (kind === "site-audit")',
+    '(outcome === "checks") === (kind === "answer-visibility" || kind === "aeo-discover-seed" || kind === "aeo-discover-probe")',
+    '(outcome === "updates") === (kind !== "site-audit" && kind !== "answer-visibility" && kind !== "aeo-discover-seed" && kind !== "aeo-discover-probe")',
+  ], { strings: ['RunKind'] }),
   rule(web + 'pages/SetupPage.tsx', 'isSuccessfulSetupRun(status, snapshotCount)', [
     'outcome === (snapshotCount >= 1 && (status === "completed" || status === "partial"))',
   ], { strings: ["RunListItemVm['status']"] }),

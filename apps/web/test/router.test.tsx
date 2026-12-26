@@ -1,9 +1,9 @@
-import { test, expect, beforeAll, afterEach, onTestFinished } from 'vitest'
+import { test, expect, beforeAll, afterEach, onTestFinished, vi } from 'vitest'
 import React from 'react'
 import { render, screen, waitFor, act, cleanup, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
-import { RunKinds, RunStatuses, projectDtoSchema, runDetailDtoSchema } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, projectDtoSchema, runDetailDtoSchema, runDtoSchema } from '@canonry/canonry-contracts'
 
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
@@ -46,20 +46,25 @@ async function renderRoute(pathname: string, options: Parameters<typeof createDa
 
 test('/ renders the overview page', async () => {
   const { container } = await renderRoute('/')
-  expect(container.innerHTML).toMatch(/Visibility across all projects/)
+  expect(container.querySelector('.page-title')?.textContent).toBe('Overview')
+  expect(container.innerHTML).toMatch(/3 projects, 3 with AI checks/)
 })
 
-test('/projects renders the projects page', async () => {
-  const { container } = await renderRoute('/projects')
-  expect(container.querySelector('.page-title')?.textContent).toBe('Projects')
+test('/projects redirects to Overview table view', async () => {
+  const { container, router } = await renderRoute('/projects')
+  expect(router.state.location.pathname).toBe('/')
+  expect(router.state.location.search.overviewView).toBe('table')
+  expect(container.querySelector('.page-title')?.textContent).toBe('Overview')
+  expect(screen.getByRole('radio', { name: 'Table' }).getAttribute('aria-checked')).toBe('true')
 })
 
 test('an unmatched address offers a working project recovery link', async () => {
   const { router } = await renderRoute('/missing-dashboard/example')
   expect(screen.getByRole('heading', { name: 'Page not found', exact: true })).toBeTruthy()
   fireEvent.click(screen.getByRole('link', { name: 'View projects', exact: true }))
-  await waitFor(() => expect(router.state.location.pathname).toBe('/projects'))
-  expect(await screen.findByRole('heading', { name: 'Projects', exact: true })).toBeTruthy()
+  await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+  expect(router.state.location.search.overviewView).toBe('table')
+  expect(await screen.findByRole('heading', { name: 'Overview', exact: true })).toBeTruthy()
 })
 
 test('/projects/$name resolves a project by its name', async () => {
@@ -94,65 +99,118 @@ test('a legacy UUID project URL redirects to the clean name URL', async () => {
   expect(router.state.location.pathname).toBe('/projects/acme-co/activity')
 })
 
-test('/runs filters status in the URL, opens a matching run, and clears combined filters', async () => {
+test('/runs switches views in the URL, excludes probe runs, and highlights a linked run', async () => {
   const fixture = createDashboardFixture()
-  const restore = mockFetch(url => pathOf(url) === '/api/v1/projects'
-    ? jsonResponse(fixture.dashboard.projects.map(item => item.project))
-    : pathOf(url).split('?')[0] === '/api/v1/runs'
-      ? jsonResponse(fixture.dashboard.runs)
-      : jsonResponse({ error: { message: 'No detail needed for this navigation check' } }, 503))
+  const seed = fixture.dashboard.runs.find(run => run.projectId === 'project_citypoint' && run.status === RunStatuses.completed)!
+  const checks = Array.from({ length: 4 }, (_, index) => runDtoSchema.parse({
+    projectId: seed.projectId, kind: seed.kind, status: seed.status, trigger: RunTriggers.manual,
+    id: `check-${index}`, location: `Market ${index}`,
+    createdAt: new Date(Date.now() - (4 - index) * 86_400_000).toISOString(),
+  }))
+  const requests: URL[] = []
+  const restore = mockFetch(url => {
+    const request = new URL(url)
+    const path = decodeURIComponent(request.pathname)
+    if (path === '/api/v1/projects') return jsonResponse(fixture.dashboard.projects.map(item => item.project))
+    if (path === '/api/v1/status') return jsonResponse({ projects: [] })
+    if (path === '/api/v1/runs/run_citypoint_queued_20260309') {
+      const queuedRun = fixture.dashboard.runs.find(r => r.id === 'run_citypoint_queued_20260309')!
+      return jsonResponse(runDetailDtoSchema.parse({ ...queuedRun, snapshots: [] }))
+    }
+    if (path === '/api/v1/projects/Citypoint Dental NYC/runs') {
+      requests.push(request)
+      const kind = request.searchParams.get('kind')
+      if (kind === RunKinds['site-audit']) {
+        return jsonResponse(fixture.dashboard.runs.filter(r => r.projectId === seed.projectId && r.kind === RunKinds['site-audit']))
+      }
+      if (request.searchParams.has('excludeKinds')) return jsonResponse([])
+      return jsonResponse([...fixture.dashboard.runs.filter(r => r.projectId === seed.projectId && r.kind === RunKinds['answer-visibility']), ...checks])
+    }
+    if (/^\/api\/v1\/projects\/[^/]+\/runs$/.test(path)) return jsonResponse([])
+    if (/^\/api\/v1\/projects\/[^/]+\/schedules$/.test(path)) return jsonResponse([])
+    return jsonResponse({ error: { message: 'No detail needed for this navigation check' } }, 503)
+  })
   onTestFinished(restore)
   const { router } = await renderRoute('/runs')
-  const table = screen.getByRole('table', { name: 'Recent runs across projects' })
-  fireEvent.change(screen.getByRole('combobox', { name: 'Filter runs by status' }), { target: { value: RunStatuses.queued } })
-  await waitFor(() => expect(router.state.location.search.runStatus).toBe(RunStatuses.queued))
-  expect(within(table).getAllByRole('row')).toHaveLength(2)
-  const opener = within(table).getByRole('button', { name: 'View Queued follow-up after local ranking movement for Citypoint Dental NYC' })
-  fireEvent.click(opener)
-  await waitFor(() => expect(router.state.location.search.runId).toBe('run_citypoint_queued_20260309'))
-  fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' })
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  await waitFor(() => expect(document.activeElement).toBe(opener))
-  await act(async () => { await router.navigate({ to: '/runs', search: { runStatus: RunStatuses.queued, runQuery: 'no matching project' } }) })
-  expect(await screen.findByRole('heading', { name: 'No runs match these filters' })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
-  await waitFor(() => expect(router.state.location.search.runStatus).toBeUndefined())
-  expect(router.state.location.search.runQuery).toBeUndefined()
-  expect(within(screen.getByRole('table', { name: 'Recent runs across projects' })).getAllByRole('row')).toHaveLength(fixture.dashboard.runs.length + 1)
+  await waitFor(() => expect(requests.some(req => req.searchParams.get('includeProbe') === 'false')).toBe(true))
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Agent Readiness' }))
+  await waitFor(() => expect(router.state.location.search.runsView).toBe('scans'))
+  await waitFor(() => expect(requests.at(-1)?.searchParams.get('kind')).toBe(RunKinds['site-audit']))
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Data updates' }))
+  await waitFor(() => expect(router.state.location.search.runsView).toBe('updates'))
+  await waitFor(() => expect(requests.at(-1)?.searchParams.has('excludeKinds')).toBe(true))
+
+  fireEvent.click(screen.getByRole('radio', { name: 'AI checks' }))
+  await waitFor(() => expect(router.state.location.search.runsView).toBeUndefined())
+
+  await act(async () => {
+    await router.navigate({ to: '/runs', search: { runId: 'run_citypoint_queued_20260309' } })
+  })
+  const table = await screen.findByRole('table')
+  await waitFor(() => {
+    const highlighted = table.querySelector('[data-highlighted="true"]')
+    expect(highlighted).not.toBeNull()
+    expect(highlighted!.textContent).toMatch(/Queued/)
+  })
 })
 
 test('run history errors show a readable message and retry the saved read', async () => {
   const fixture = createDashboardFixture()
   let unavailable = true
-  const restore = mockFetch(url => pathOf(url) === '/api/v1/projects'
-    ? jsonResponse(fixture.dashboard.projects.map(item => item.project))
-    : pathOf(url).split('?')[0] === '/api/v1/runs'
-      ? unavailable ? jsonResponse({ error: { code: 'UNAVAILABLE', message: 'Run history is temporarily unavailable.' } }, 503) : jsonResponse(fixture.dashboard.runs)
-      : jsonResponse({}))
+  const restore = mockFetch(url => {
+    const path = decodeURIComponent(pathOf(url).split('?')[0]!)
+    if (path === '/api/v1/projects') return jsonResponse(fixture.dashboard.projects.map(item => item.project))
+    if (path === '/api/v1/status') return jsonResponse({ projects: [] })
+    if (/^\/api\/v1\/projects\/[^/]+\/runs$/.test(path)) {
+      if (unavailable) {
+        return jsonResponse({ error: { code: 'UNAVAILABLE', message: 'Run history is temporarily unavailable.' } }, 503)
+      }
+      const projectName = path.split('/')[4]
+      const project = fixture.dashboard.projects.find(item => item.project.name === projectName)?.project
+      return jsonResponse(fixture.dashboard.runs.filter(r => r.projectId === project?.id && r.kind === RunKinds['answer-visibility']))
+    }
+    if (/^\/api\/v1\/projects\/[^/]+\/schedules$/.test(path)) return jsonResponse([])
+    if (path === '/api/v1/runs') return jsonResponse([])
+    return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Not needed for this test' } }, 404)
+  })
   onTestFinished(restore)
   await renderRoute('/runs')
   expect(await screen.findByText('Run history is temporarily unavailable.', { exact: true })).toBeTruthy()
   unavailable = false
   fireEvent.click(screen.getByRole('button', { name: 'Try again', exact: true }))
-  expect(await screen.findByRole('table', { name: 'Recent runs across projects' })).toBeTruthy()
-  expect(screen.queryByRole('heading', { name: 'Run history unavailable' })).toBeNull()
+  const table = await screen.findByRole('table')
+  expect(within(table).getByText('Citypoint Dental NYC')).toBeTruthy()
+  expect(screen.queryByText('Runs could not be loaded')).toBeNull()
 })
 
 test('/settings renders the settings page', async () => {
-  const { container } = await renderRoute('/settings')
-  expect(container.querySelector('.page-title')?.textContent).toBe('Settings')
+  await renderRoute('/settings')
+  expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy()
+})
+
+test('pages without a menu item still name themselves', async () => {
+  onTestFinished(mockFetch(() => jsonResponse({ error: { message: 'Not needed for titles' } }, 503)))
+  // A desktop screen, so the app draws its sidebar and the page shows its own title.
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const { router } = await renderRoute('/projects/project_citypoint/discovery')
+  expect(await screen.findByRole('heading', { level: 1, name: 'Queries' })).toBeTruthy()
+  await act(async () => { await router.navigate({ to: '/projects/project_citypoint/portfolio' as never }) })
+  expect(await screen.findByRole('heading', { level: 1, name: 'Advanced measurement setup' })).toBeTruthy()
 })
 
 test('Journeys is a project tab with no global page or sidebar link', async () => {
   const restore = mockFetch(() => jsonResponse({ error: { message: 'Not needed for navigation' } }, 503))
   onTestFinished(restore)
   const { router } = await renderRoute('/projects/project_citypoint/journeys')
-  expect(await screen.findByRole('navigation', { name: 'Journey view' })).toBeTruthy()
+  expect(await screen.findByRole('radiogroup', { name: 'Journey view' })).toBeTruthy()
   const links = screen.getAllByRole('link', { name: 'Journeys', exact: true })
   expect(links).toHaveLength(1)
   expect(links[0]!.getAttribute('href')).toMatch(/^\/projects\/[^/]+\/journeys$/)
   await act(async () => { await router.navigate({ to: '/journeys' as never }) })
-  expect(screen.queryByRole('navigation', { name: 'Journey view' })).toBeNull()
+  expect(screen.queryByRole('radiogroup', { name: 'Journey view' })).toBeNull()
 })
 
 test('/setup legacy rescue renders the established setup page', async () => {
@@ -167,11 +225,63 @@ test('unknown path renders the not-found page', async () => {
   expect(container.innerHTML).toMatch(/not found/i)
 })
 
+// ── Search ──
+
+test('Search lists every page of the project in the sidebar’s order, and the keyboard opens one', async () => {
+  localStorage.setItem('canonry:menu', JSON.stringify({ main: ['queries', 'overview'], more: ['history'] }))
+  onTestFinished(() => localStorage.removeItem('canonry:menu'))
+  const { router } = await renderRoute('/projects/project_citypoint')
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+  const panel = within(await screen.findByRole('dialog', { name: 'Search' }))
+  const pages = () => within(panel.getByRole('region', { name: 'In Citypoint Dental NYC' })).getAllByRole('button').map(page => page.textContent)
+  // The reader moved Queries to the top. Every page is there, also those under More reports.
+  expect(pages()).toEqual(['Queries', 'AI Visibility', 'Agent Readiness', 'Search engines', 'Activity', 'Server traffic', 'Competitors',
+    'Change history', 'Rankings', 'Conversions', 'Local presence', 'Journeys', 'Backlinks', 'Project settings'])
+
+  const field = panel.getByRole('searchbox', { name: 'Search projects, pages and queries' })
+  fireEvent.keyDown(field, { key: 'ArrowDown' })
+  expect(document.activeElement?.textContent).toContain('Citypoint Dental NYC')
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+  expect(document.activeElement).toBe(field)
+
+  fireEvent.change(field, { target: { value: 'rank' } })
+  expect(pages()).toEqual(['Rankings'])
+  fireEvent.keyDown(field, { key: 'Enter' })
+  await waitFor(() => expect(router.state.location.pathname).toBe('/projects/Citypoint Dental NYC/seo-data'))
+  expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull()
+})
+
+test.each([
+  { showResourceLinks: undefined, found: true },
+  { showResourceLinks: false, found: false },
+])('Search and the account menu lead to the documentation unless the operator hides outside links ($showResourceLinks)', async ({ showResourceLinks, found }) => {
+  window.__CANONRY_CONFIG__ = { dashboard: { showResourceLinks } } as typeof window.__CANONRY_CONFIG__
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  onTestFinished(() => { delete window.__CANONRY_CONFIG__; vi.unstubAllGlobals() })
+  await renderRoute('/projects/project_citypoint')
+  const address = (link: HTMLElement | null) => link?.getAttribute('href') ?? null
+  const docs = found ? 'https://docs.canonry.ai/' : null
+
+  fireEvent.click(await screen.findByRole('button', { name: /Workspace admin/ }))
+  const menu = within(await screen.findByRole('menu', { name: 'Account menu' }))
+  expect(address(menu.queryByRole('menuitem', { name: 'Documentation' }))).toBe(docs)
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  const panel = within(await screen.findByRole('dialog', { name: 'Search' }))
+  expect(address(panel.queryByRole('link', { name: 'Documentation' }))).toBe(docs)
+  // Somebody who types "help" finds it, or reads that nothing matches.
+  fireEvent.change(panel.getByRole('searchbox'), { target: { value: 'help' } })
+  expect(address(panel.queryByRole('link', { name: 'Documentation' }))).toBe(docs)
+  if (found) expect(panel.queryByText('No matches')).toBeNull()
+  else expect(await panel.findByText('No matches')).toBeTruthy()
+})
+
 // ── Project tab navigation ──
 
 test('/projects/$id/search-console renders the search engines tab', async () => {
-  const { container } = await renderRoute('/projects/project_citypoint/search-console')
-  expect(container.innerHTML).toMatch(/Google Search Console/)
+  const { container, router } = await renderRoute('/projects/project_citypoint/search-console')
+  expect((await screen.findByRole('tab', { name: 'Google' })).getAttribute('aria-selected')).toBe('true')
   const nav = container.querySelector('.project-subnav')
   const tabs = [...(nav?.querySelectorAll('.project-subnav-link') ?? [])]
     .filter(link => !link.closest('.project-subnav-measure'))
@@ -180,12 +290,64 @@ test('/projects/$id/search-console renders the search engines tab', async () => 
   expect(tabs.slice(0, 2)).toEqual(['AI Visibility', 'Search engines'])
   expect(tabs.at(-2)).toBe('Queries')
   expect(container.querySelector('.project-subnav-current')?.textContent).toBe('Search engines')
+
+  // The engine shown first stays out of the address, also after someone comes back to it.
+  for (const [engine, kept] of [['Bing', { searchEngine: 'bing' }], ['Google', {}]] as const) {
+    fireEvent.click(await screen.findByRole('tab', { name: engine }))
+    await waitFor(() => expect(router.state.location.search).toEqual(kept))
+  }
 })
 
-test('/projects/$id/conversions renders the conversion integrity workspace', async () => {
-  const { container } = await renderRoute('/projects/project_citypoint/conversions')
-  expect(container.innerHTML).toMatch(/Conversion Integrity/)
-  expect(container.innerHTML).toMatch(/Loading conversion setup/)
+test.each([
+  { connected: true, says: 'a refresh' },
+  { connected: false, says: 'no refresh, which would have nothing to read' },
+])('Search engines with a connected engine: $connected offers $says', async ({ connected }) => {
+  onTestFinished(mockFetch(url => {
+    const path = pathOf(url).split('?')[0]!
+    if (path.endsWith('/bing/status')) return jsonResponse({ connected, domain: 'citypoint.example', siteUrl: connected ? 'https://citypoint.example/' : null })
+    if (path.endsWith('/google/connections')) return jsonResponse([])
+    return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Not needed for this test' } }, 404)
+  }))
+  await renderRoute('/projects/project_citypoint/search-console')
+  // Google's report asks for the same connections, so its answer means that the page has them too.
+  expect(await screen.findByText('Google Search Console is not connected')).toBeTruthy()
+  const refresh = screen.queryByRole('button', { name: 'Refresh search data' })
+  expect(refresh === null).toBe(!connected)
+  if (refresh) expect((refresh as HTMLButtonElement).disabled).toBe(false)
+})
+
+test('/projects/$id/conversions switches to Google Ads, and Back and a new visit bring the choice back', async () => {
+  const { container, router } = await renderRoute('/projects/project_citypoint/conversions')
+  expect(container.innerHTML).toMatch(/Citypoint Dental NYC/)
+  const report = (name: string) => screen.findByRole('radio', { name })
+  expect((await report('Key events')).getAttribute('aria-checked')).toBe('true')
+
+  const pages = router.history.length
+  fireEvent.click(await report('Google Ads'))
+  await waitFor(async () => expect((await report('Google Ads')).getAttribute('aria-checked')).toBe('true'))
+  expect(router.state.location.search.conversionsReport).toBe('ads')
+  // Back leaves the page, it does not undo the choice.
+  expect(router.history.length).toBe(pages)
+
+  await act(() => router.navigate({ to: '/runs' }))
+  await act(async () => { router.history.back() })
+  await waitFor(async () => expect((await report('Google Ads')).getAttribute('aria-checked')).toBe('true'))
+
+  // The normal choice stays out of the address, and one the page does not offer reads as the normal one.
+  fireEvent.click(await report('Key events'))
+  await waitFor(() => expect(router.state.location.search.conversionsReport).toBeUndefined())
+  await act(() => router.navigate({ to: '.', search: { conversionsReport: 'nothing-like-it' } }))
+  expect((await report('Key events')).getAttribute('aria-checked')).toBe('true')
+})
+
+test('Competitors counts the answers of the engine picked on AI Visibility', async () => {
+  const reads: URL[] = []
+  onTestFinished(mockFetch(url => { reads.push(new URL(url)); return jsonResponse({ error: { message: 'not needed here' } }, 503) }))
+  const { container } = await renderRoute('/projects/project_citypoint?measurementProvider=gemini&measurementModel=gemini-3.8-flash')
+  expect(await screen.findByRole('button', { name: /Gemini, gemini-3\.8-flash/ })).toBeTruthy()
+  fireEvent.click([...container.querySelectorAll<HTMLAnchorElement>('.project-subnav a')].find(link => link.textContent?.trim() === 'Competitors')!)
+  await waitFor(() => expect(reads.some(read => read.pathname.endsWith('/analytics/competitors')
+    && read.searchParams.get('provider') === 'gemini' && read.searchParams.get('model') === 'gemini-3.8-flash')).toBe(true))
 })
 
 test('retired report URLs redirect to AI Visibility without reading the report API', async () => {
@@ -201,6 +363,44 @@ test('retired report URLs redirect to AI Visibility without reading the report A
   await waitFor(() => expect(requestedPaths.length).toBeGreaterThan(0))
   expect(requestedPaths.some(path => /\/report(?:\.html)?(?:\?|$)/.test(path))).toBe(false)
   expect([...container.querySelectorAll('h1')].map(heading => heading.textContent)).toEqual(['Citypoint Dental NYC'])
+})
+
+test('scan selection follows browser history and View latest scan clears only the scan pin', async () => {
+  const scans = ['first', 'second'].map((runId, index) => ({
+    runId, status: 'failed', hasCrawlData: false, finishedAt: `2026-12-11T12:0${index}:00Z`,
+  }))
+  onTestFinished(mockFetch(raw => {
+    const path = new URL(raw).pathname
+    if (path.endsWith('/agent-readiness/runs')) return jsonResponse({ scans })
+    const scan = scans.find(entry => path.endsWith(`/runs/${entry.runId}/progress`))
+    if (scan) return jsonResponse({ ...scan, phase: 'failed', error: `Error on ${scan.runId} scan` })
+    return jsonResponse({ error: { code: 'NOT_FOUND', message: 'No other report data' } }, 404)
+  }))
+  const { router } = await renderRoute('/projects/project_citypoint/agent-readiness?siteHealthRunId=first&measurementScope=group&measurementScopeKey=north')
+  await screen.findByText('Error on first scan')
+  await act(async () => {
+    await router.navigate({
+      to: '/projects/$projectName/agent-readiness',
+      params: { projectName: 'project_citypoint' },
+      search: previous => ({ ...previous, siteHealthRunId: 'second' }),
+    })
+  })
+  await screen.findByText('Error on second scan')
+  expect(router.state.location.search.siteHealthRunId).toBe('second')
+  await act(async () => router.history.back())
+  await screen.findByText('Error on first scan')
+  await act(async () => router.history.forward())
+  await screen.findByText('Error on second scan')
+  await act(async () => {
+    await router.navigate({
+      to: '/projects/$projectName/agent-readiness',
+      params: { projectName: 'project_citypoint' },
+      search: previous => ({ ...previous, siteHealthRunId: 'missing' }),
+    })
+  })
+  await screen.findByText('Selected scan unavailable')
+  fireEvent.click(screen.getByRole('button', { name: 'View latest scan' }))
+  await waitFor(() => expect(router.state.location.search).toEqual({ measurementScope: 'group', measurementScopeKey: 'north' }))
 })
 
 // Agent Readiness lived at `/technical-aeo` before it was renamed. Saved links
@@ -347,19 +547,10 @@ test.each([false, true])('deleting a project updates the live portfolio before n
       return new Response(null, { status: 204 })
     }
     if (path === '/api/v1/projects') return jsonResponse(projects)
+    if (path === '/api/v1/status') return jsonResponse({ projects: [] })
     if (path === '/api/v1/runs') {
       return jsonResponse(runs.filter(run => projects.some(project => project.id === run.projectId)
         && (!url.searchParams.has('kind') || run.kind === url.searchParams.get('kind'))))
-    }
-    // Activity: the server's latest run per job, for the projects that still exist.
-    if (path === '/api/v1/runs/attention') {
-      return jsonResponse({
-        since: '2026-09-08T00:00:00.000Z',
-        items: runs.flatMap(run => {
-          const project = projects.find(candidate => candidate.id === run.projectId)
-          return project ? [{ project: { id: project.id, name: project.name, displayName: project.displayName }, run }] : []
-        }),
-      })
     }
     if (path === '/api/v1/settings') return jsonResponse({ providers: [], providerCatalog: [], google: {}, bing: {} })
     if (path === '/api/v1/cdp/status') return jsonResponse({ connected: false, targets: [] })
@@ -375,7 +566,14 @@ test.each([false, true])('deleting a project updates the live portfolio before n
         state: 'simple', nextAction: 'start_setup', mode: 'simple', answerVisibilityProviderReady: true,
         activeRevision: null, activeSchemaVersion: null, draft: null,
       })
-      if (['runs', 'queries', 'schedules', 'notifications', 'google/connections'].includes(endpoint ?? '')) return jsonResponse([])
+      if (endpoint === 'runs') {
+        const kind = url.searchParams.get('kind')
+        const excludeKinds = url.searchParams.getAll('excludeKinds').flatMap(v => v.split(','))
+        return jsonResponse(runs.filter(run => run.projectId === project.id
+          && (!kind || run.kind === kind)
+          && !excludeKinds.includes(run.kind)))
+      }
+      if (['queries', 'schedules', 'notifications', 'google/connections'].includes(endpoint ?? '')) return jsonResponse([])
     }
     return jsonResponse({ error: { code: 'NOT_FOUND', message: `Unavailable ${path}` } }, 404)
   })
@@ -383,35 +581,46 @@ test.each([false, true])('deleting a project updates the live portfolio before n
   const queryClient = createQueryClient()
   queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } })
   onTestFinished(() => queryClient.clear())
-  const router = createAppRouter(queryClient, { initialEntries: ['/'] })
+  const router = createAppRouter(queryClient, { initialEntries: ['/runs?runsView=scans'] })
   await router.load()
   const { unmount } = render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
   onTestFinished(unmount)
 
-  const activity = () => within(screen.getByRole('heading', { name: 'Activity', exact: true }).closest('section')!)
-  await waitFor(() => expect(activity().getByRole('button', { name: /Alpha.*Agent Readiness audit scan/ })).toBeTruthy())
+  const runsTable = () => within(screen.getByRole('table'))
+  await waitFor(() => {
+    expect(runsTable().getByText('Alpha')).toBeTruthy()
+    expect(runsTable().getByText('Failed')).toBeTruthy()
+  })
   await act(async () => { await router.navigate({ to: '/projects/$projectName/settings', params: { projectName: 'alpha' } }) })
-  const deleteButton = await screen.findByRole('button', { name: 'Delete project', exact: true })
+  const deleteTrigger = await screen.findByRole('button', { name: 'Delete project', exact: true })
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
-  fireEvent.click(deleteButton)
-  fireEvent.click(screen.getByRole('button', { name: 'Yes, delete project' }))
+  fireEvent.click(deleteTrigger)
+  const confirmPanel = document.getElementById('p-gone-panel')!
+  fireEvent.click(within(confirmPanel).getByRole('button', { name: 'Delete project', exact: true }))
 
   await waitFor(() => expect(deletes).toEqual(['/api/v1/projects/alpha']))
   await waitFor(() => expect(router.state.location.pathname).toBe(lastProject ? '/setup' : '/'))
-  await waitFor(() => expect(screen.queryByRole('link', { name: 'Alpha', exact: true })).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Switch project, current project Alpha/ })).toBeNull())
   expect(queryClient.getQueryData<Array<{ name: string }>>(projectsCacheKey)?.map(project => project.name))
     .toEqual(lastProject ? [] : ['beta'])
   if (!lastProject) {
-    expect(screen.getByRole('link', { name: 'Beta', exact: true })).toBeTruthy()
+    const picker = screen.getByRole('button', { name: 'Switch project, current project Beta' })
+    fireEvent.click(picker)
+    const menu = screen.getByRole('menu', { name: 'Projects' })
+    expect(within(menu).getByRole('menuitem', { name: 'Beta', exact: true })).toBeTruthy()
+    expect(within(menu).queryByRole('menuitem', { name: 'Alpha', exact: true })).toBeNull()
+    await act(async () => { await router.navigate({ to: '/runs', search: { runsView: 'updates' } }) })
     await waitFor(() => {
-      expect(activity().getByRole('button', { name: /Beta.*Backlink extract/ })).toBeTruthy()
-      expect(activity().queryByRole('button', { name: /Alpha/ })).toBeNull()
+      expect(runsTable().getByText('Beta')).toBeTruthy()
+      expect(runsTable().getByText('Failed')).toBeTruthy()
+      expect(runsTable().queryByText('Alpha')).toBeNull()
     })
     fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
-    // The phone navigation names projects the way the sidebar does.
     const navigation = within(await screen.findByRole('dialog', { name: 'Navigation' }))
-    expect(navigation.getByRole('link', { name: 'Beta', exact: true })).toBeTruthy()
-    expect(navigation.queryByRole('link', { name: 'Alpha', exact: true })).toBeNull()
+    fireEvent.click(navigation.getByRole('button', { name: 'Switch project, current project Beta' }))
+    const mobileMenu = navigation.getByRole('menu', { name: 'Projects' })
+    expect(within(mobileMenu).getByRole('menuitem', { name: 'Beta', exact: true })).toBeTruthy()
+    expect(within(mobileMenu).queryByRole('menuitem', { name: 'Alpha', exact: true })).toBeNull()
   }
 })
 
@@ -444,74 +653,33 @@ test('sidebar highlights the active route', async () => {
   expect(settingsActive).toBe(true)
 })
 
-// ── Drawer via search params ──
+// ── Inline run focus via search params ──
 
-test('?runId= opens the run drawer', async () => {
-  const { container, fixture } = await renderRoute('/?runId=run_citypoint_001')
-  const firstRun = fixture.dashboard.runs[0]
-  if (firstRun) {
-    await waitFor(() => {
-      expect(container.innerHTML).toMatch(firstRun.summary)
-    })
-  }
-})
-
-test('run detail replaces stale queued status and shows independent answer signals', async () => {
-  let finishDetail: (response: Response) => void = () => {}
-  const pendingDetail = new Promise<Response>(resolve => { finishDetail = resolve })
-  const run = runDetailDtoSchema.parse({
-    id: 'run_citypoint_001', projectId: 'project_citypoint', kind: RunKinds['answer-visibility'], status: RunStatuses.completed,
-    trigger: 'manual', createdAt: '2026-11-06T12:00:00Z', startedAt: '2026-11-06T12:00:00Z', finishedAt: '2026-11-06T12:01:00Z',
-    snapshots: [
-      { id: 'cited-only', query: 'Cited-only result', citationState: 'cited', answerMentioned: false },
-      { id: 'mentioned-only', query: 'Mentioned-only result', citationState: 'not-cited', answerMentioned: true },
-      { id: 'unknown-mention', query: 'Older result', citationState: 'cited' },
-    ].map(snapshot => ({ ...snapshot, runId: 'run_citypoint_001', queryId: snapshot.id, provider: 'gemini', createdAt: '2026-11-06T12:01:00Z' })),
+test('/runs?runId= opens and highlights the matching run inline', async () => {
+  const fixture = createDashboardFixture()
+  const runId = 'run_citypoint_queued_20260309'
+  const run = fixture.dashboard.runs.find(item => item.id === runId)!
+  const restore = mockFetch(url => {
+    const path = decodeURIComponent(pathOf(url).split('?')[0]!)
+    if (path === '/api/v1/projects') return jsonResponse(fixture.dashboard.projects.map(item => item.project))
+    if (path === `/api/v1/runs/${runId}`) return jsonResponse(runDetailDtoSchema.parse({ ...run, snapshots: [] }))
+    if (path === '/api/v1/projects/Citypoint Dental NYC/runs') {
+      return jsonResponse(fixture.dashboard.runs.filter(r => r.projectId === 'project_citypoint' && r.kind === run.kind))
+    }
+    if (/^\/api\/v1\/projects\/[^/]+\/runs$/.test(path)) return jsonResponse([])
+    if (/^\/api\/v1\/projects\/[^/]+\/schedules$/.test(path)) return jsonResponse([])
+    if (path === '/api/v1/status') return jsonResponse({ projects: [] })
+    if (path === '/api/v1/runs') return jsonResponse([])
+    return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Not needed for this test' } }, 404)
   })
-  const restore = mockFetch(url => pathOf(url) === '/api/v1/runs/run_citypoint_001' ? pendingDetail.then(response => response.clone()) : jsonResponse({ error: { message: 'Not needed for drawer' } }, 503))
   onTestFinished(restore)
-  const { unmount } = await renderRoute('/?runId=run_citypoint_001', {}, fixture => {
-    fixture.dashboard.runs = [{ ...fixture.dashboard.runs[0]!, id: 'run_citypoint_001', status: RunStatuses.queued, summary: 'Queued synthetic check' }]
+  await renderRoute(`/runs?runId=${runId}`)
+  const table = await screen.findByRole('table')
+  await waitFor(() => {
+    const highlighted = table.querySelector('[data-highlighted="true"]')
+    expect(highlighted).not.toBeNull()
+    expect(highlighted!.textContent).toMatch(/Queued/)
   })
-  onTestFinished(unmount)
-  const dialog = within(await screen.findByRole('dialog'))
-  expect(dialog.getByText('Queued', { exact: true })).toBeTruthy()
-  await act(async () => { finishDetail(jsonResponse(run)); await pendingDetail })
-  await waitFor(() => expect(dialog.getByText('Completed', { exact: true })).toBeTruthy())
-  expect(dialog.queryByText('Queued', { exact: true })).toBeNull()
-  const cited = within(dialog.getByText('Cited-only result').closest<HTMLElement>('.material-base')!)
-  expect(cited.getByText('Cited', { exact: true })).toBeTruthy()
-  expect(cited.getByText('Not mentioned', { exact: true })).toBeTruthy()
-  const mentioned = within(dialog.getByText('Mentioned-only result').closest<HTMLElement>('.material-base')!)
-  expect(mentioned.getByText('Not cited', { exact: true })).toBeTruthy()
-  expect(mentioned.getByText('Mentioned', { exact: true })).toBeTruthy()
-  expect(within(dialog.getByText('Older result').closest<HTMLElement>('.material-base')!).getByText('Mention not measured')).toBeTruthy()
-})
-
-test.each([
-  [RunKinds['site-audit'], RunStatuses.running, 'Run is in progress…'],
-  [RunKinds['backlink-extract'], RunStatuses.completed, 'Run completed.'],
-  [RunKinds['answer-visibility'], RunStatuses.running, 'Waiting for first query result…'],
-  [RunKinds['answer-visibility'], RunStatuses.completed, 'No snapshot data available.'],
-])('run drawer describes %s %s without query snapshots', async (kind, status, expected) => {
-  const run = runDetailDtoSchema.parse({
-    id: 'drawer_run', projectId: 'project_citypoint', kind, status,
-    trigger: 'manual', createdAt: '2026-10-07T12:00:00Z',
-    startedAt: '2026-10-07T12:00:00Z',
-    finishedAt: status === RunStatuses.completed ? '2026-10-07T12:01:00Z' : null,
-    snapshots: [],
-  })
-  const restore = mockFetch(url => pathOf(url) === '/api/v1/runs/drawer_run'
-    ? jsonResponse(run)
-    : jsonResponse({ error: { message: 'Unneeded read for run drawer' } }, 503))
-  onTestFinished(restore)
-  const { unmount } = await renderRoute('/?runId=drawer_run')
-  onTestFinished(unmount)
-
-  await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain(expected))
-  if (kind !== RunKinds['answer-visibility']) {
-    expect(screen.getByRole('dialog').textContent).not.toMatch(/first query result|No snapshot data/)
-  }
 })
 
 // ── Browser back/forward ──
@@ -524,7 +692,7 @@ test('back/forward navigation works via router history', async () => {
     await router.navigate({ to: '/runs' })
   })
   await waitFor(() => {
-    expect(container.innerHTML).toMatch(/All statuses/)
+    expect(container.innerHTML).toMatch(/AI checks/)
   })
 
   // Navigate to /settings
@@ -532,7 +700,7 @@ test('back/forward navigation works via router history', async () => {
     await router.navigate({ to: '/settings' })
   })
   await waitFor(() => {
-    expect(container.innerHTML).toMatch(/Connections and answer engines/)
+    expect(container.innerHTML).toMatch(/For every project/)
   })
 
   // Go back to /runs
@@ -550,4 +718,25 @@ test('back/forward navigation works via router history', async () => {
   await waitFor(() => {
     expect(router.state.location.pathname).toBe('/settings')
   })
+})
+
+test('activity bots filter redirects to /traffic for operators but stays on /activity in embeds', async () => {
+  const prevConfig = (globalThis as { __CANONRY_CONFIG__?: unknown }).__CANONRY_CONFIG__
+  onTestFinished(() => {
+    if (prevConfig === undefined) delete (globalThis as { __CANONRY_CONFIG__?: unknown }).__CANONRY_CONFIG__
+    else (globalThis as { __CANONRY_CONFIG__?: unknown }).__CANONRY_CONFIG__ = prevConfig
+  })
+
+  // Operator mode redirects to /traffic
+  delete (globalThis as { __CANONRY_CONFIG__?: unknown }).__CANONRY_CONFIG__
+  const { router: operatorRouter } = await renderRoute('/projects/project_citypoint/activity?activityReport=bots')
+  expect(operatorRouter.state.location.pathname).toBe('/projects/project_citypoint/traffic')
+  cleanup()
+
+  // Embed mode stays on /activity
+  ;(globalThis as { __CANONRY_CONFIG__?: unknown }).__CANONRY_CONFIG__ = {
+    embed: { enabled: true, projectTabs: ['overview', 'activity'] },
+  }
+  const { router: embedRouter } = await renderRoute('/projects/project_citypoint/activity?activityReport=bots')
+  expect(embedRouter.state.location.pathname).toBe('/projects/project_citypoint/activity')
 })

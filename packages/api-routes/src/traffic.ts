@@ -58,6 +58,11 @@ import {
   TRAFFIC_EVENT_KIND_FILTER_HINT,
   parseTrafficEventGroupBy,
   TRAFFIC_EVENT_GROUP_BY_HINT,
+  TrafficEventGroupFields,
+  parseTrafficEventStatusFilter,
+  TRAFFIC_EVENT_STATUS_FILTER_HINT,
+  parseTrafficPagesPathClasses,
+  TRAFFIC_PAGES_PATH_CLASS_HINT,
   TrafficSeriesGranularities,
   trafficSeriesGranularitySchema,
   CloudflareTrafficDeliveryModes,
@@ -94,6 +99,7 @@ import {
   type ConnectableIntegration,
 } from '@canonry/canonry-contracts'
 import type {
+  AuditAction,
   CloudflareWorkerIngestResponse,
   CloudRunTrafficSetup,
   NormalizedTrafficRequest,
@@ -219,17 +225,23 @@ import {
 import {
   compareTrafficEventGroups,
   decodeTrafficEventCursor,
+  matchesTrafficPathClasses,
+  mergeTrafficEventGroups,
   mergeTrafficEventPages,
   optionalQueryString,
+  planTrafficEventPathClasses,
+  readPathClassFilteredTrafficEventRows,
   readTrafficEventCursorWindow,
   toTrafficEventGroup,
   TRAFFIC_EVENT_TABLES,
   trafficEventCursorPredicate,
   trafficEventFilterPredicates,
   trafficEventGroupColumns,
+  trafficEventGroupReferralExpressions,
   trafficEventOrder,
   type RankedTrafficEventRow,
   type TrafficEventFilters,
+  type TrafficEventPathClassPlan,
   type TrafficEventTable,
 } from './traffic-events-read.js'
 
@@ -4039,7 +4051,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     let windowStart: Date
     let allEvents: NormalizedTrafficRequest[]
     let nextCursor: string | undefined
-    let auditAction: string
+    let auditAction: AuditAction
     // The instant `lastSyncedAt` advances to on success. Defaults to windowEnd
     // (the pull's upper bound); the Vercel branch lowers it to the partial
     // boundary when an adaptive drain stops at its deadline mid-window.
@@ -5510,7 +5522,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     Params: { name: string }
     Querystring: {
       since?: string; until?: string; kind?: string; limit?: string; sourceId?: string; granularity?: string; sinceMinutes?: string
-      path?: string; agent?: string; cursor?: string; groupBy?: string
+      path?: string; agent?: string; pathClass?: string; status?: string; cursor?: string; groupBy?: string
     }
   }>('/projects/:name/traffic/events', async (request) => {
     const project = resolveProject(app.db, request.params.name)
@@ -5567,11 +5579,21 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     }
     const kinds = new Set<TrafficEventKind>(kindList)
 
-    // Path (a page and the pages under it, case counting) and agent (bot ID, or the
-    // AI product on AI-referral rows). Every part of the response honors them:
-    // totals, series, rows and groups describe the same slice.
+    // Path (a page and the pages under it, case counting), agent (bot ID, or the
+    // AI product on AI-referral rows), pathClass and status. Every part of the
+    // response honors them: totals, series, rows and groups describe the same slice.
     const pathFilter = optionalQueryString(request.query?.path, 'path')
     const agentFilter = optionalQueryString(request.query?.agent, 'agent')
+    const pathClassParam = optionalQueryString(request.query?.pathClass, 'pathClass')
+    const pathClasses = pathClassParam === null ? [] : parseTrafficPagesPathClasses(pathClassParam)
+    if (pathClasses === null) {
+      throw validationError(`"pathClass" must be ${TRAFFIC_PAGES_PATH_CLASS_HINT}`)
+    }
+    const statusParam = optionalQueryString(request.query?.status, 'status')
+    const statusFilter = statusParam === null ? null : parseTrafficEventStatusFilter(statusParam)
+    if (statusParam !== null && !statusFilter) {
+      throw validationError(`"status" must be ${TRAFFIC_EVENT_STATUS_FILTER_HINT}`)
+    }
     const groupByParam = optionalQueryString(request.query?.groupBy, 'groupBy')
     const groupBy = groupByParam === null ? null : parseTrafficEventGroupBy(groupByParam)
     if (groupByParam !== null && !groupBy) {
@@ -5607,8 +5629,28 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       sourceId: sourceIdParam || null,
       path: pathFilter,
       agent: agentFilter,
+      ...(pathClasses.length > 0 ? { pathClasses } : {}),
+      ...(statusFilter ? { statuses: statusFilter } : {}),
+    }
+    const responseFilters = {
+      kinds: kindList,
+      sourceId: sourceIdParam || null,
+      path: pathFilter,
+      agent: agentFilter,
+      ...(pathClassParam !== null ? { pathClasses } : {}),
+      ...(statusFilter ? { statuses: statusFilter } : {}),
     }
     const cursor = cursorParam === null ? null : decodeTrafficEventCursor(cursorParam, readFilters, sinceIso, untilIso)
+    const planForTable = (table: TrafficEventTable, baseWhere: SQL | undefined): TrafficEventPathClassPlan => {
+      if (pathClasses.length === 0) return { kind: 'all' }
+      const distinct = app.db
+        .select({ path: table.path })
+        .from(table.table)
+        .where(baseWhere)
+        .groupBy(table.path)
+        .all()
+      return planTrafficEventPathClasses(distinct.map((row) => String(row.path)), table.path, pathClasses)
+    }
     const pageRows = <T extends { tsHour: string }>(table: TrafficEventTable, where: SQL | undefined, read: (where: SQL | undefined, order: SQL[], take: number) => T[]): RankedTrafficEventRow<T>[] =>
       read(cursor ? and(where, trafficEventCursorPredicate(table, cursor)) : where, trafficEventOrder(table), limit + 1)
         .map((row) => ({
@@ -5617,25 +5659,57 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           keys: table.keyFields.map((field) => (row as unknown as Record<string, string | number>)[field]!),
           row,
         }))
+    const pageRowsWithPlan = <T extends { tsHour: string }>(
+      table: TrafficEventTable,
+      baseWhere: SQL | undefined,
+      pathPlan: TrafficEventPathClassPlan,
+      getPath: (row: T) => string,
+      read: (where: SQL | undefined, order: SQL[], take: number) => T[],
+    ): RankedTrafficEventRow<T>[] => {
+      if (pathPlan.kind === 'none') return []
+      if (pathPlan.kind === 'js') {
+        return readPathClassFilteredTrafficEventRows(table, baseWhere, cursor, sinceIso, untilIso, limit + 1, pathClasses, getPath, read)
+      }
+      return pageRows(table, pathPlan.kind === 'sql' ? and(baseWhere, pathPlan.predicate) : baseWhere, read)
+    }
     const rankedPages: RankedTrafficEventRow<TrafficEventEntry>[][] = []
     const groupEntries: TrafficEventGroup[] = []
-    const collectGroups = (table: TrafficEventTable, where: SQL | undefined) => {
-      if (!groupBy) return
+    const collectGroups = (table: TrafficEventTable, baseWhere: SQL | undefined, pathPlan: TrafficEventPathClassPlan) => {
+      if (!groupBy || pathPlan.kind === 'none') return
       const columns = trafficEventGroupColumns(table, groupBy)
-      const groupColumns = Object.values(columns)
+      const referralExprs = trafficEventGroupReferralExpressions(table)
+      const needsPathMerge = pathPlan.kind === 'js'
+      const needsOperatorMerge = table.kind === TrafficEventKinds['social-referral'] && groupBy.includes(TrafficEventGroupFields.operator)
+      const includesPath = groupBy.includes(TrafficEventGroupFields.path)
+      const selectColumns: Record<string, SQLiteColumn> = needsPathMerge && !includesPath
+        ? { ...columns, path: table.path }
+        : columns
+      const where = pathPlan.kind === 'sql' ? and(baseWhere, pathPlan.predicate) : baseWhere
       const rows = app.db
         .select({
-          ...columns,
+          ...selectColumns,
           hits: sql<number>`COALESCE(SUM(${table.hits}), 0)`,
+          ...referralExprs,
           rows: sql<number>`COUNT(*)`,
           firstHour: sql<string>`MIN(${table.tsHour})`,
           lastHour: sql<string>`MAX(${table.tsHour})`,
         })
         .from(table.table)
         .where(where)
-        .groupBy(...groupColumns)
+        .groupBy(...Object.values(selectColumns))
         .all() as unknown as Parameters<typeof toTrafficEventGroup>[1][]
-      for (const row of rows) groupEntries.push(toTrafficEventGroup(table.kind, row))
+      const entries: TrafficEventGroup[] = []
+      for (const row of rows) {
+        if (needsPathMerge && !matchesTrafficPathClasses(row.path ?? '', pathClasses)) continue
+        if (needsPathMerge && !includesPath) {
+          const groupRow = { ...row }
+          delete groupRow.path
+          entries.push(toTrafficEventGroup(table.kind, groupRow))
+        } else {
+          entries.push(toTrafficEventGroup(table.kind, row))
+        }
+      }
+      groupEntries.push(...(needsPathMerge || needsOperatorMerge ? mergeTrafficEventGroups(entries, groupBy) : entries))
     }
 
     let crawlerTotal = 0
@@ -5662,12 +5736,12 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       if (sourceIdParam) crawlerFilters.push(eq(crawlerEventsHourly.sourceId, sourceIdParam))
       crawlerFilters.push(...trafficEventFilterPredicates(TRAFFIC_EVENT_TABLES.crawler, readFilters))
       const crawlerWhere = and(...crawlerFilters)
-      collectGroups(TRAFFIC_EVENT_TABLES.crawler, crawlerWhere)
 
       // Segment the FULL window by path class (not just the limit-truncated row
       // slice below) so the totals reflect every hit. Buckets sum to the
-      // existing `crawlerHits` total, which stays unchanged.
-      const pathTotals = app.db
+      // existing `crawlerHits` total, which stays unchanged. Search engines
+      // remain counted in `crawlerContentHits` (not_to_build #10).
+      const rawPathTotals = app.db
         .select({
           pathNormalized: crawlerEventsHourly.pathNormalized,
           hits: sql<number>`COALESCE(SUM(${crawlerEventsHourly.hits}), 0)`,
@@ -5677,6 +5751,18 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         .where(crawlerWhere)
         .groupBy(crawlerEventsHourly.pathNormalized)
         .all()
+      const crawlerPathPlan = planTrafficEventPathClasses(
+        rawPathTotals.map((r) => r.pathNormalized),
+        crawlerEventsHourly.pathNormalized,
+        pathClasses,
+      )
+      const pathTotals = pathClasses.length === 0
+        ? rawPathTotals
+        : rawPathTotals.filter((r) => matchesTrafficPathClasses(r.pathNormalized, pathClasses))
+      const crawlerEffectiveWhere = crawlerPathPlan.kind === 'sql'
+        ? and(crawlerWhere, crawlerPathPlan.predicate)
+        : crawlerWhere
+      collectGroups(TRAFFIC_EVENT_TABLES.crawler, crawlerWhere, crawlerPathPlan)
       crawlerSegments = segmentCrawlerHits(
         pathTotals.map((r) => ({ pathNormalized: r.pathNormalized, hits: Number(r.hits) })),
       )
@@ -5688,100 +5774,105 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         + crawlerSegments.other
       totalEventRows += pathTotals.reduce((sum, row) => sum + Number(row.rows), 0)
 
-      const crawlerSeriesBucket = seriesBucketSql(crawlerEventsHourly.tsHour, granularity)
-      // Content-vs-infrastructure is decided per PATH, but grouping the series by
-      // (bucket, path) materializes one row per path per bucket, which on a large
-      // site is millions of rows for a 90-day window. Instead: read the DISTINCT
-      // paths once (the bound the totals query already lives with), classify them
-      // in JS, then aggregate per bucket with the non-content set pushed into SQL.
-      // Rows returned are now (distinct paths + buckets), never their product.
-      // `pathTotals` above already grouped this exact table by this exact
-      // column under this exact predicate. Re-running it doubled the grouped
-      // scan and re-classified every path a second time.
-      const distinctPaths = pathTotals.map((r) => ({ pathNormalized: r.pathNormalized }))
-      // Push whichever side is SMALLER into the IN list, so a site that is mostly
-      // assets costs the same as one that is mostly pages.
-      const contentPaths: string[] = []
-      const infraPaths: string[] = []
-      for (const { pathNormalized } of distinctPaths) {
-        if (classifyTrafficPath(pathNormalized) === TrafficPathClasses.content) contentPaths.push(pathNormalized)
-        else infraPaths.push(pathNormalized)
-      }
-      const useContentList = contentPaths.length <= infraPaths.length
-      const listed = useContentList ? contentPaths : infraPaths
-      // `inArray` binds one parameter per element and better-sqlite3 compiles
-      // with SQLITE_MAX_VARIABLE_NUMBER = 32766, so an unbounded list makes the
-      // whole route throw on exactly the high-cardinality sites this rewrite
-      // exists to serve. Past the cap, fall back to classifying the grouped
-      // rows in JS: more rows returned, but a correct answer instead of a 500.
-      const IN_LIST_CAP = 20_000
-      const listFitsInSql = listed.length <= IN_LIST_CAP
-      const contentExpr = listed.length === 0
-        // An empty list means one side is empty: either every path is content, or none is.
-        ? (useContentList ? sql`0` : sql`${crawlerEventsHourly.hits}`)
-        : useContentList
-          ? sql`CASE WHEN ${inArray(crawlerEventsHourly.pathNormalized, listed)} THEN ${crawlerEventsHourly.hits} ELSE 0 END`
-          : sql`CASE WHEN ${inArray(crawlerEventsHourly.pathNormalized, listed)} THEN 0 ELSE ${crawlerEventsHourly.hits} END`
-
-      if (listFitsInSql) {
-        const crawlerSeries = app.db
-          .select({
-            bucket: crawlerSeriesBucket,
-            hits: sql<number>`COALESCE(SUM(${crawlerEventsHourly.hits}), 0)`,
-            content: sql<number>`COALESCE(SUM(${contentExpr}), 0)`,
-          })
-          .from(crawlerEventsHourly)
-          .where(crawlerWhere)
-          .groupBy(crawlerSeriesBucket)
-          .all()
-        for (const row of crawlerSeries) {
-          const point = trafficSeriesPoint(seriesByBucket, String(row.bucket))
-          point.crawlerHits = Number(row.hits)
-          point.crawlerContentHits = Number(row.content)
+      if (crawlerPathPlan.kind !== 'none') {
+        const crawlerSeriesBucket = seriesBucketSql(crawlerEventsHourly.tsHour, granularity)
+        // Content-vs-infrastructure is decided per PATH, but grouping the series by
+        // (bucket, path) materializes one row per path per bucket, which on a large
+        // site is millions of rows for a 90-day window. Instead: read the DISTINCT
+        // paths once (the bound the totals query already lives with), classify them
+        // in JS, then aggregate per bucket with the non-content set pushed into SQL.
+        // Rows returned are now (distinct paths + buckets), never their product.
+        // `pathTotals` above already grouped this exact table by this exact
+        // column under this exact predicate. Re-running it doubled the grouped
+        // scan and re-classified every path a second time.
+        const distinctPaths = pathTotals.map((r) => ({ pathNormalized: r.pathNormalized }))
+        // Push whichever side is SMALLER into the IN list, so a site that is mostly
+        // assets costs the same as one that is mostly pages.
+        const contentPaths: string[] = []
+        const infraPaths: string[] = []
+        for (const { pathNormalized } of distinctPaths) {
+          if (classifyTrafficPath(pathNormalized) === TrafficPathClasses.content) contentPaths.push(pathNormalized)
+          else infraPaths.push(pathNormalized)
         }
-      } else {
-        const contentSet = new Set(useContentList ? contentPaths : infraPaths)
-        const grouped = app.db
-          .select({
-            bucket: crawlerSeriesBucket,
-            pathNormalized: crawlerEventsHourly.pathNormalized,
-            hits: sql<number>`COALESCE(SUM(${crawlerEventsHourly.hits}), 0)`,
-          })
-          .from(crawlerEventsHourly)
-          .where(crawlerWhere)
-          .groupBy(crawlerSeriesBucket, crawlerEventsHourly.pathNormalized)
-          .all()
-        for (const row of grouped) {
-          const point = trafficSeriesPoint(seriesByBucket, String(row.bucket))
-          const hits = Number(row.hits)
-          point.crawlerHits += hits
-          const inList = contentSet.has(row.pathNormalized)
-          if (useContentList ? inList : !inList) point.crawlerContentHits += hits
-        }
-      }
+        const useContentList = contentPaths.length <= infraPaths.length
+        const listed = useContentList ? contentPaths : infraPaths
+        // `inArray` binds one parameter per element and better-sqlite3 compiles
+        // with SQLITE_MAX_VARIABLE_NUMBER = 32766, so an unbounded list makes the
+        // whole route throw on exactly the high-cardinality sites this rewrite
+        // exists to serve. Past the cap, fall back to classifying the grouped
+        // rows in JS: more rows returned, but a correct answer instead of a 500.
+        const IN_LIST_CAP = 20_000
+        const listFitsInSql = crawlerPathPlan.kind !== 'js' && listed.length <= IN_LIST_CAP
+        const contentExpr = listed.length === 0
+          // An empty list means one side is empty: either every path is content, or none is.
+          ? (useContentList ? sql`0` : sql`${crawlerEventsHourly.hits}`)
+          : useContentList
+            ? sql`CASE WHEN ${inArray(crawlerEventsHourly.pathNormalized, listed)} THEN ${crawlerEventsHourly.hits} ELSE 0 END`
+            : sql`CASE WHEN ${inArray(crawlerEventsHourly.pathNormalized, listed)} THEN 0 ELSE ${crawlerEventsHourly.hits} END`
 
-      const crawlerPage = pageRows(
-        TRAFFIC_EVENT_TABLES.crawler,
-        crawlerWhere,
-        (where, order, take) => app.db.select().from(crawlerEventsHourly).where(where).orderBy(...order).limit(take).all(),
-      )
-      rankedPages.push(crawlerPage.map(({ row: r, ...ranked }) => ({
-        ...ranked,
-        row: {
-          kind: TrafficEventKinds.crawler,
-          sourceId: r.sourceId,
-          tsHour: r.tsHour,
-          botId: r.botId,
-          operator: r.operator,
-          verificationStatus: r.verificationStatus,
-          verificationManifests: [],
-          verificationUnattributedHits: r.hits,
-          pathNormalized: r.pathNormalized,
-          pathClass: classifyTrafficPath(r.pathNormalized),
-          status: r.status,
-          hits: r.hits,
-        },
-      })))
+        if (listFitsInSql) {
+          const crawlerSeries = app.db
+            .select({
+              bucket: crawlerSeriesBucket,
+              hits: sql<number>`COALESCE(SUM(${crawlerEventsHourly.hits}), 0)`,
+              content: sql<number>`COALESCE(SUM(${contentExpr}), 0)`,
+            })
+            .from(crawlerEventsHourly)
+            .where(crawlerEffectiveWhere)
+            .groupBy(crawlerSeriesBucket)
+            .all()
+          for (const row of crawlerSeries) {
+            const point = trafficSeriesPoint(seriesByBucket, String(row.bucket))
+            point.crawlerHits = Number(row.hits)
+            point.crawlerContentHits = Number(row.content)
+          }
+        } else {
+          const contentSet = new Set(useContentList ? contentPaths : infraPaths)
+          const grouped = app.db
+            .select({
+              bucket: crawlerSeriesBucket,
+              pathNormalized: crawlerEventsHourly.pathNormalized,
+              hits: sql<number>`COALESCE(SUM(${crawlerEventsHourly.hits}), 0)`,
+            })
+            .from(crawlerEventsHourly)
+            .where(crawlerEffectiveWhere)
+            .groupBy(crawlerSeriesBucket, crawlerEventsHourly.pathNormalized)
+            .all()
+          for (const row of grouped) {
+            if (!matchesTrafficPathClasses(row.pathNormalized, pathClasses)) continue
+            const point = trafficSeriesPoint(seriesByBucket, String(row.bucket))
+            const hits = Number(row.hits)
+            point.crawlerHits += hits
+            const inList = contentSet.has(row.pathNormalized)
+            if (useContentList ? inList : !inList) point.crawlerContentHits += hits
+          }
+        }
+
+        const crawlerPage = pageRowsWithPlan(
+          TRAFFIC_EVENT_TABLES.crawler,
+          crawlerWhere,
+          crawlerPathPlan,
+          (r: typeof crawlerEventsHourly.$inferSelect) => r.pathNormalized,
+          (where, order, take) => app.db.select().from(crawlerEventsHourly).where(where).orderBy(...order).limit(take).all(),
+        )
+        rankedPages.push(crawlerPage.map(({ row: r, ...ranked }) => ({
+          ...ranked,
+          row: {
+            kind: TrafficEventKinds.crawler,
+            sourceId: r.sourceId,
+            tsHour: r.tsHour,
+            botId: r.botId,
+            operator: r.operator,
+            verificationStatus: r.verificationStatus,
+            verificationManifests: [],
+            verificationUnattributedHits: r.hits,
+            pathNormalized: r.pathNormalized,
+            pathClass: classifyTrafficPath(r.pathNormalized),
+            status: r.status,
+            hits: r.hits,
+          },
+        })))
+      }
     }
 
     if (kinds.has(TrafficEventKinds['ai-user-fetch'])) {
@@ -5793,54 +5884,97 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       if (sourceIdParam) userFetchFilters.push(eq(aiUserFetchEventsHourly.sourceId, sourceIdParam))
       userFetchFilters.push(...trafficEventFilterPredicates(TRAFFIC_EVENT_TABLES['ai-user-fetch'], readFilters))
       const userFetchWhere = and(...userFetchFilters)
-      collectGroups(TRAFFIC_EVENT_TABLES['ai-user-fetch'], userFetchWhere)
+      const userFetchPathPlan = planForTable(TRAFFIC_EVENT_TABLES['ai-user-fetch'], userFetchWhere)
+      const userFetchEffectiveWhere = userFetchPathPlan.kind === 'sql'
+        ? and(userFetchWhere, userFetchPathPlan.predicate)
+        : userFetchWhere
+      collectGroups(TRAFFIC_EVENT_TABLES['ai-user-fetch'], userFetchWhere, userFetchPathPlan)
 
-      const total = app.db
-        .select({
-          total: sql<number>`COALESCE(SUM(${aiUserFetchEventsHourly.hits}), 0)`,
-          rows: sql<number>`COUNT(*)`,
-        })
-        .from(aiUserFetchEventsHourly)
-        .where(userFetchWhere)
-        .get()
-      aiUserFetchTotal = Number(total?.total ?? 0)
-      totalEventRows += Number(total?.rows ?? 0)
+      if (userFetchPathPlan.kind !== 'none') {
+        if (userFetchPathPlan.kind === 'js') {
+          const rows = app.db
+            .select({
+              pathNormalized: aiUserFetchEventsHourly.pathNormalized,
+              total: sql<number>`COALESCE(SUM(${aiUserFetchEventsHourly.hits}), 0)`,
+              rows: sql<number>`COUNT(*)`,
+            })
+            .from(aiUserFetchEventsHourly)
+            .where(userFetchWhere)
+            .groupBy(aiUserFetchEventsHourly.pathNormalized)
+            .all()
+          for (const row of rows) {
+            if (!matchesTrafficPathClasses(row.pathNormalized, pathClasses)) continue
+            aiUserFetchTotal += Number(row.total)
+            totalEventRows += Number(row.rows)
+          }
+        } else {
+          const total = app.db
+            .select({
+              total: sql<number>`COALESCE(SUM(${aiUserFetchEventsHourly.hits}), 0)`,
+              rows: sql<number>`COUNT(*)`,
+            })
+            .from(aiUserFetchEventsHourly)
+            .where(userFetchEffectiveWhere)
+            .get()
+          aiUserFetchTotal = Number(total?.total ?? 0)
+          totalEventRows += Number(total?.rows ?? 0)
+        }
 
-      const userFetchSeriesBucket = seriesBucketSql(aiUserFetchEventsHourly.tsHour, granularity)
-      const userFetchSeries = app.db
-        .select({
-          bucket: userFetchSeriesBucket,
-          hits: sql<number>`COALESCE(SUM(${aiUserFetchEventsHourly.hits}), 0)`,
-        })
-        .from(aiUserFetchEventsHourly)
-        .where(userFetchWhere)
-        .groupBy(userFetchSeriesBucket)
-        .all()
-      for (const row of userFetchSeries) {
-        trafficSeriesPoint(seriesByBucket, row.bucket).aiUserFetchHits = Number(row.hits)
+        const userFetchSeriesBucket = seriesBucketSql(aiUserFetchEventsHourly.tsHour, granularity)
+        if (userFetchPathPlan.kind === 'js') {
+          const userFetchSeries = app.db
+            .select({
+              bucket: userFetchSeriesBucket,
+              pathNormalized: aiUserFetchEventsHourly.pathNormalized,
+              hits: sql<number>`COALESCE(SUM(${aiUserFetchEventsHourly.hits}), 0)`,
+            })
+            .from(aiUserFetchEventsHourly)
+            .where(userFetchWhere)
+            .groupBy(userFetchSeriesBucket, aiUserFetchEventsHourly.pathNormalized)
+            .all()
+          for (const row of userFetchSeries) {
+            if (!matchesTrafficPathClasses(row.pathNormalized, pathClasses)) continue
+            trafficSeriesPoint(seriesByBucket, row.bucket).aiUserFetchHits += Number(row.hits)
+          }
+        } else {
+          const userFetchSeries = app.db
+            .select({
+              bucket: userFetchSeriesBucket,
+              hits: sql<number>`COALESCE(SUM(${aiUserFetchEventsHourly.hits}), 0)`,
+            })
+            .from(aiUserFetchEventsHourly)
+            .where(userFetchEffectiveWhere)
+            .groupBy(userFetchSeriesBucket)
+            .all()
+          for (const row of userFetchSeries) {
+            trafficSeriesPoint(seriesByBucket, row.bucket).aiUserFetchHits = Number(row.hits)
+          }
+        }
+
+        const userFetchPage = pageRowsWithPlan(
+          TRAFFIC_EVENT_TABLES['ai-user-fetch'],
+          userFetchWhere,
+          userFetchPathPlan,
+          (r: typeof aiUserFetchEventsHourly.$inferSelect) => r.pathNormalized,
+          (where, order, take) => app.db.select().from(aiUserFetchEventsHourly).where(where).orderBy(...order).limit(take).all(),
+        )
+        rankedPages.push(userFetchPage.map(({ row: r, ...ranked }) => ({
+          ...ranked,
+          row: {
+            kind: TrafficEventKinds['ai-user-fetch'],
+            sourceId: r.sourceId,
+            tsHour: r.tsHour,
+            botId: r.botId,
+            operator: r.operator,
+            verificationStatus: r.verificationStatus,
+            verificationManifests: [],
+            verificationUnattributedHits: r.hits,
+            pathNormalized: r.pathNormalized,
+            status: r.status,
+            hits: r.hits,
+          },
+        })))
       }
-
-      const userFetchPage = pageRows(
-        TRAFFIC_EVENT_TABLES['ai-user-fetch'],
-        userFetchWhere,
-        (where, order, take) => app.db.select().from(aiUserFetchEventsHourly).where(where).orderBy(...order).limit(take).all(),
-      )
-      rankedPages.push(userFetchPage.map(({ row: r, ...ranked }) => ({
-        ...ranked,
-        row: {
-          kind: TrafficEventKinds['ai-user-fetch'],
-          sourceId: r.sourceId,
-          tsHour: r.tsHour,
-          botId: r.botId,
-          operator: r.operator,
-          verificationStatus: r.verificationStatus,
-          verificationManifests: [],
-          verificationUnattributedHits: r.hits,
-          pathNormalized: r.pathNormalized,
-          status: r.status,
-          hits: r.hits,
-        },
-      })))
     }
 
     if (kinds.has(TrafficEventKinds['ai-referral'])) {
@@ -5852,77 +5986,132 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       if (sourceIdParam) aiFilters.push(eq(aiReferralEventsHourly.sourceId, sourceIdParam))
       aiFilters.push(...trafficEventFilterPredicates(TRAFFIC_EVENT_TABLES['ai-referral'], readFilters))
       const aiWhere = and(...aiFilters)
-      collectGroups(TRAFFIC_EVENT_TABLES['ai-referral'], aiWhere)
+      const aiPathPlan = planForTable(TRAFFIC_EVENT_TABLES['ai-referral'], aiWhere)
+      const aiEffectiveWhere = aiPathPlan.kind === 'sql' ? and(aiWhere, aiPathPlan.predicate) : aiWhere
+      collectGroups(TRAFFIC_EVENT_TABLES['ai-referral'], aiWhere, aiPathPlan)
 
-      // The paid/organic/unknown classes are computed over LANDED hits only: a
-      // redirect hop's paid tags are not a paid session, and every other
-      // surface's class split already excludes hops. `aiReferralHits` keeps its
-      // full-count contract; `landed`/`redirected` say how it divides.
-      const total = app.db
-        .select({
-          total: sql<number>`COALESCE(SUM(${aiReferralEventsHourly.sessionsOrHits}), 0)`,
-          nonhop: sql<number>`COALESCE(SUM(CASE WHEN ${referralLandedCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
-          landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
-          paid: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.paidSessionsOrHits} ELSE 0 END), 0)`,
-          organic: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.organicSessionsOrHits} ELSE 0 END), 0)`,
-          rows: sql<number>`COUNT(*)`,
-        })
-        .from(aiReferralEventsHourly)
-        .where(aiWhere)
-        .get()
-      aiReferralTotalHits = Number(total?.total ?? 0)
-      aiReferralNonHopHits = Number(total?.nonhop ?? 0)
-      aiReferralLandedHits = Number(total?.landed ?? 0)
-      aiReferralCounts = aiReferralClassCounts(
-        aiReferralLandedHits,
-        Number(total?.paid ?? 0),
-        Number(total?.organic ?? 0),
-      )
-      totalEventRows += Number(total?.rows ?? 0)
-
-      const referralSeriesBucket = seriesBucketSql(aiReferralEventsHourly.tsHour, granularity)
-      const referralSeries = app.db
-        .select({
-          bucket: referralSeriesBucket,
-          hits: sql<number>`COALESCE(SUM(${aiReferralEventsHourly.sessionsOrHits}), 0)`,
-          landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
-        })
-        .from(aiReferralEventsHourly)
-        .where(aiWhere)
-        .groupBy(referralSeriesBucket)
-        .all()
-      for (const row of referralSeries) {
-        const point = trafficSeriesPoint(seriesByBucket, row.bucket)
-        point.aiReferralHits = Number(row.hits)
-        point.aiReferralLandedHits = Number(row.landed)
-      }
-
-      const referralPage = pageRows(
-        TRAFFIC_EVENT_TABLES['ai-referral'],
-        aiWhere,
-        (where, order, take) => app.db.select().from(aiReferralEventsHourly).where(where).orderBy(...order).limit(take).all(),
-      )
-      rankedPages.push(referralPage.map(({ row: r, ...ranked }) => {
-        const counts = aiReferralClassCounts(r.sessionsOrHits, r.paidSessionsOrHits, r.organicSessionsOrHits)
-        return {
-          ...ranked,
-          row: {
-            kind: TrafficEventKinds['ai-referral'],
-            sourceId: r.sourceId,
-            tsHour: r.tsHour,
-            product: r.product,
-            operator: r.operator,
-            sourceDomain: r.sourceDomain,
-            evidenceType: r.evidenceType,
-            landingPathNormalized: r.landingPathNormalized,
-            status: r.status,
-            hits: counts.total,
-            paidHits: counts.paid,
-            organicHits: counts.organic,
-            unknownHits: counts.unknown,
-          },
+      if (aiPathPlan.kind !== 'none') {
+        // The paid/organic/unknown classes are computed over LANDED hits only: a
+        // redirect hop's paid tags are not a paid session, and every other
+        // surface's class split already excludes hops. `aiReferralHits` keeps its
+        // full-count contract; `landed`/`redirected` say how it divides.
+        if (aiPathPlan.kind === 'js') {
+          const rows = app.db
+            .select({
+              landingPathNormalized: aiReferralEventsHourly.landingPathNormalized,
+              total: sql<number>`COALESCE(SUM(${aiReferralEventsHourly.sessionsOrHits}), 0)`,
+              nonhop: sql<number>`COALESCE(SUM(CASE WHEN ${referralLandedCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+              landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+              paid: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.paidSessionsOrHits} ELSE 0 END), 0)`,
+              organic: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.organicSessionsOrHits} ELSE 0 END), 0)`,
+              rows: sql<number>`COUNT(*)`,
+            })
+            .from(aiReferralEventsHourly)
+            .where(aiWhere)
+            .groupBy(aiReferralEventsHourly.landingPathNormalized)
+            .all()
+          let aiPaid = 0
+          let aiOrganic = 0
+          for (const row of rows) {
+            if (!matchesTrafficPathClasses(row.landingPathNormalized, pathClasses)) continue
+            aiReferralTotalHits += Number(row.total)
+            aiReferralNonHopHits += Number(row.nonhop)
+            aiReferralLandedHits += Number(row.landed)
+            aiPaid += Number(row.paid)
+            aiOrganic += Number(row.organic)
+            totalEventRows += Number(row.rows)
+          }
+          aiReferralCounts = aiReferralClassCounts(aiReferralLandedHits, aiPaid, aiOrganic)
+        } else {
+          const total = app.db
+            .select({
+              total: sql<number>`COALESCE(SUM(${aiReferralEventsHourly.sessionsOrHits}), 0)`,
+              nonhop: sql<number>`COALESCE(SUM(CASE WHEN ${referralLandedCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+              landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+              paid: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.paidSessionsOrHits} ELSE 0 END), 0)`,
+              organic: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.organicSessionsOrHits} ELSE 0 END), 0)`,
+              rows: sql<number>`COUNT(*)`,
+            })
+            .from(aiReferralEventsHourly)
+            .where(aiEffectiveWhere)
+            .get()
+          aiReferralTotalHits = Number(total?.total ?? 0)
+          aiReferralNonHopHits = Number(total?.nonhop ?? 0)
+          aiReferralLandedHits = Number(total?.landed ?? 0)
+          aiReferralCounts = aiReferralClassCounts(
+            aiReferralLandedHits,
+            Number(total?.paid ?? 0),
+            Number(total?.organic ?? 0),
+          )
+          totalEventRows += Number(total?.rows ?? 0)
         }
-      }))
+
+        const referralSeriesBucket = seriesBucketSql(aiReferralEventsHourly.tsHour, granularity)
+        if (aiPathPlan.kind === 'js') {
+          const referralSeries = app.db
+            .select({
+              bucket: referralSeriesBucket,
+              landingPathNormalized: aiReferralEventsHourly.landingPathNormalized,
+              hits: sql<number>`COALESCE(SUM(${aiReferralEventsHourly.sessionsOrHits}), 0)`,
+              landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+            })
+            .from(aiReferralEventsHourly)
+            .where(aiWhere)
+            .groupBy(referralSeriesBucket, aiReferralEventsHourly.landingPathNormalized)
+            .all()
+          for (const row of referralSeries) {
+            if (!matchesTrafficPathClasses(row.landingPathNormalized, pathClasses)) continue
+            const point = trafficSeriesPoint(seriesByBucket, row.bucket)
+            point.aiReferralHits += Number(row.hits)
+            point.aiReferralLandedHits += Number(row.landed)
+          }
+        } else {
+          const referralSeries = app.db
+            .select({
+              bucket: referralSeriesBucket,
+              hits: sql<number>`COALESCE(SUM(${aiReferralEventsHourly.sessionsOrHits}), 0)`,
+              landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+            })
+            .from(aiReferralEventsHourly)
+            .where(aiEffectiveWhere)
+            .groupBy(referralSeriesBucket)
+            .all()
+          for (const row of referralSeries) {
+            const point = trafficSeriesPoint(seriesByBucket, row.bucket)
+            point.aiReferralHits = Number(row.hits)
+            point.aiReferralLandedHits = Number(row.landed)
+          }
+        }
+
+        const referralPage = pageRowsWithPlan(
+          TRAFFIC_EVENT_TABLES['ai-referral'],
+          aiWhere,
+          aiPathPlan,
+          (r: typeof aiReferralEventsHourly.$inferSelect) => r.landingPathNormalized,
+          (where, order, take) => app.db.select().from(aiReferralEventsHourly).where(where).orderBy(...order).limit(take).all(),
+        )
+        rankedPages.push(referralPage.map(({ row: r, ...ranked }) => {
+          const counts = aiReferralClassCounts(r.sessionsOrHits, r.paidSessionsOrHits, r.organicSessionsOrHits)
+          return {
+            ...ranked,
+            row: {
+              kind: TrafficEventKinds['ai-referral'],
+              sourceId: r.sourceId,
+              tsHour: r.tsHour,
+              product: r.product,
+              operator: r.operator,
+              sourceDomain: r.sourceDomain,
+              evidenceType: r.evidenceType,
+              landingPathNormalized: r.landingPathNormalized,
+              status: r.status,
+              hits: counts.total,
+              paidHits: counts.paid,
+              organicHits: counts.organic,
+              unknownHits: counts.unknown,
+            },
+          }
+        }))
+      }
     }
 
     if (kinds.has(TrafficEventKinds['social-referral'])) {
@@ -5934,70 +6123,154 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       if (sourceIdParam) socialFilters.push(eq(socialReferralEventsHourly.sourceId, sourceIdParam))
       socialFilters.push(...trafficEventFilterPredicates(TRAFFIC_EVENT_TABLES['social-referral'], readFilters))
       const socialWhere = and(...socialFilters)
-      collectGroups(TRAFFIC_EVENT_TABLES['social-referral'], socialWhere)
+      const socialPathPlan = planForTable(TRAFFIC_EVENT_TABLES['social-referral'], socialWhere)
+      const socialEffectiveWhere = socialPathPlan.kind === 'sql' ? and(socialWhere, socialPathPlan.predicate) : socialWhere
+      collectGroups(TRAFFIC_EVENT_TABLES['social-referral'], socialWhere, socialPathPlan)
 
-      const total = app.db
-        .select({
-          total: sql<number>`COALESCE(SUM(${socialReferralEventsHourly.rawHits}), 0)`,
-          nonhop: sql<number>`COALESCE(SUM(CASE WHEN ${socialReferralLandedCondition()} THEN ${socialReferralEventsHourly.rawHits} ELSE 0 END), 0)`,
-          landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
-          paid: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.paidSessionsOrHits} ELSE 0 END), 0)`,
-          organic: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.organicSessionsOrHits} ELSE 0 END), 0)`,
-          rows: sql<number>`COUNT(*)`,
-        })
-        .from(socialReferralEventsHourly)
-        .where(socialWhere)
-        .get()
-      socialReferralTotalHits = Number(total?.total ?? 0)
-      socialReferralNonHopHits = Number(total?.nonhop ?? 0)
-      socialReferralLandedHits = Number(total?.landed ?? 0)
-      socialReferralCounts = aiReferralClassCounts(
-        socialReferralLandedHits,
-        Number(total?.paid ?? 0),
-        Number(total?.organic ?? 0),
-      )
-      totalEventRows += Number(total?.rows ?? 0)
-
-      const socialSeriesBucket = seriesBucketSql(socialReferralEventsHourly.tsHour, granularity)
-      socialReferralSeriesRows = app.db
-        .select({
-          bucket: socialSeriesBucket,
-          hits: sql<number>`COALESCE(SUM(${socialReferralEventsHourly.rawHits}), 0)`,
-          landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
-        })
-        .from(socialReferralEventsHourly)
-        .where(socialWhere)
-        .groupBy(socialSeriesBucket)
-        .all()
-        .map((row) => ({ bucket: String(row.bucket), hits: Number(row.hits), landed: Number(row.landed) }))
-
-      const socialPage = pageRows(
-        TRAFFIC_EVENT_TABLES['social-referral'],
-        socialWhere,
-        (where, order, take) => app.db.select().from(socialReferralEventsHourly).where(where).orderBy(...order).limit(take).all(),
-      )
-      rankedPages.push(socialPage.map(({ row: r, ...ranked }) => {
-        const counts = aiReferralClassCounts(r.sessionsOrHits, r.paidSessionsOrHits, r.organicSessionsOrHits)
-        return {
-          ...ranked,
-          row: {
-            kind: TrafficEventKinds['social-referral'],
-            sourceId: r.sourceId,
-            tsHour: r.tsHour,
-            platform: r.platform,
-            operator: socialPlatformLabel(r.platform as SocialPlatform),
-            sourceDomain: r.sourceDomain,
-            evidenceType: r.evidenceType,
-            landingPathNormalized: r.landingPathNormalized,
-            status: r.status,
-            hits: r.rawHits,
-            landedHits: counts.total,
-            paidHits: counts.paid,
-            organicHits: counts.organic,
-            unknownHits: counts.unknown,
-          },
+      if (socialPathPlan.kind !== 'none') {
+        if (socialPathPlan.kind === 'js') {
+          const rows = app.db
+            .select({
+              landingPathNormalized: socialReferralEventsHourly.landingPathNormalized,
+              total: sql<number>`COALESCE(SUM(${socialReferralEventsHourly.rawHits}), 0)`,
+              nonhop: sql<number>`COALESCE(SUM(CASE WHEN ${socialReferralLandedCondition()} THEN ${socialReferralEventsHourly.rawHits} ELSE 0 END), 0)`,
+              landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+              paid: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.paidSessionsOrHits} ELSE 0 END), 0)`,
+              organic: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.organicSessionsOrHits} ELSE 0 END), 0)`,
+              rows: sql<number>`COUNT(*)`,
+            })
+            .from(socialReferralEventsHourly)
+            .where(socialWhere)
+            .groupBy(socialReferralEventsHourly.landingPathNormalized)
+            .all()
+          let socialPaid = 0
+          let socialOrganic = 0
+          for (const row of rows) {
+            if (!matchesTrafficPathClasses(row.landingPathNormalized, pathClasses)) continue
+            socialReferralTotalHits += Number(row.total)
+            socialReferralNonHopHits += Number(row.nonhop)
+            socialReferralLandedHits += Number(row.landed)
+            socialPaid += Number(row.paid)
+            socialOrganic += Number(row.organic)
+            totalEventRows += Number(row.rows)
+          }
+          socialReferralCounts = aiReferralClassCounts(socialReferralLandedHits, socialPaid, socialOrganic)
+        } else {
+          const total = app.db
+            .select({
+              total: sql<number>`COALESCE(SUM(${socialReferralEventsHourly.rawHits}), 0)`,
+              nonhop: sql<number>`COALESCE(SUM(CASE WHEN ${socialReferralLandedCondition()} THEN ${socialReferralEventsHourly.rawHits} ELSE 0 END), 0)`,
+              landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+              paid: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.paidSessionsOrHits} ELSE 0 END), 0)`,
+              organic: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.organicSessionsOrHits} ELSE 0 END), 0)`,
+              rows: sql<number>`COUNT(*)`,
+            })
+            .from(socialReferralEventsHourly)
+            .where(socialEffectiveWhere)
+            .get()
+          socialReferralTotalHits = Number(total?.total ?? 0)
+          socialReferralNonHopHits = Number(total?.nonhop ?? 0)
+          socialReferralLandedHits = Number(total?.landed ?? 0)
+          socialReferralCounts = aiReferralClassCounts(
+            socialReferralLandedHits,
+            Number(total?.paid ?? 0),
+            Number(total?.organic ?? 0),
+          )
+          totalEventRows += Number(total?.rows ?? 0)
         }
-      }))
+
+        const socialSeriesBucket = seriesBucketSql(socialReferralEventsHourly.tsHour, granularity)
+        if (socialPathPlan.kind === 'js') {
+          const rows = app.db
+            .select({
+              bucket: socialSeriesBucket,
+              landingPathNormalized: socialReferralEventsHourly.landingPathNormalized,
+              hits: sql<number>`COALESCE(SUM(${socialReferralEventsHourly.rawHits}), 0)`,
+              landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+            })
+            .from(socialReferralEventsHourly)
+            .where(socialWhere)
+            .groupBy(socialSeriesBucket, socialReferralEventsHourly.landingPathNormalized)
+            .all()
+          const byBucket = new Map<string, { bucket: string; hits: number; landed: number }>()
+          for (const row of rows) {
+            if (!matchesTrafficPathClasses(row.landingPathNormalized, pathClasses)) continue
+            const bucket = String(row.bucket)
+            const entry = byBucket.get(bucket) ?? { bucket, hits: 0, landed: 0 }
+            entry.hits += Number(row.hits)
+            entry.landed += Number(row.landed)
+            byBucket.set(bucket, entry)
+          }
+          socialReferralSeriesRows = [...byBucket.values()]
+        } else {
+          socialReferralSeriesRows = app.db
+            .select({
+              bucket: socialSeriesBucket,
+              hits: sql<number>`COALESCE(SUM(${socialReferralEventsHourly.rawHits}), 0)`,
+              landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+            })
+            .from(socialReferralEventsHourly)
+            .where(socialEffectiveWhere)
+            .groupBy(socialSeriesBucket)
+            .all()
+            .map((row) => ({ bucket: String(row.bucket), hits: Number(row.hits), landed: Number(row.landed) }))
+        }
+
+        const socialPage = pageRowsWithPlan(
+          TRAFFIC_EVENT_TABLES['social-referral'],
+          socialWhere,
+          socialPathPlan,
+          (r: typeof socialReferralEventsHourly.$inferSelect) => r.landingPathNormalized,
+          (where, order, take) => app.db.select().from(socialReferralEventsHourly).where(where).orderBy(...order).limit(take).all(),
+        )
+        rankedPages.push(socialPage.map(({ row: r, ...ranked }) => {
+          const counts = aiReferralClassCounts(r.sessionsOrHits, r.paidSessionsOrHits, r.organicSessionsOrHits)
+          return {
+            ...ranked,
+            row: {
+              kind: TrafficEventKinds['social-referral'],
+              sourceId: r.sourceId,
+              tsHour: r.tsHour,
+              platform: r.platform,
+              operator: socialPlatformLabel(r.platform as SocialPlatform),
+              sourceDomain: r.sourceDomain,
+              evidenceType: r.evidenceType,
+              landingPathNormalized: r.landingPathNormalized,
+              status: r.status,
+              hits: r.rawHits,
+              landedHits: counts.total,
+              paidHits: counts.paid,
+              organicHits: counts.organic,
+              unknownHits: counts.unknown,
+            },
+          }
+        }))
+      }
+    }
+
+    // `ai_user_fetch_likely_fake_hourly` stores no path or status column, so
+    // omit the count whenever `path`, `pathClass` or `status` narrows the read.
+    const canComputeLikelyFake = pathFilter === null && pathClasses.length === 0 && statusFilter === null
+    let aiUserFetchLikelyFakeTotal: number | undefined
+    if (canComputeLikelyFake) {
+      if (kinds.has(TrafficEventKinds['ai-user-fetch'])) {
+        const fakeFilters = [
+          eq(aiUserFetchLikelyFakeHourly.projectId, project.id),
+          gte(aiUserFetchLikelyFakeHourly.tsHour, sinceIso),
+          lte(aiUserFetchLikelyFakeHourly.tsHour, untilIso),
+        ]
+        if (sourceIdParam) fakeFilters.push(eq(aiUserFetchLikelyFakeHourly.sourceId, sourceIdParam))
+        if (agentFilter !== null) fakeFilters.push(eq(aiUserFetchLikelyFakeHourly.botId, agentFilter))
+        aiUserFetchLikelyFakeTotal = Number(
+          app.db
+            .select({ total: sql<number>`COALESCE(SUM(${aiUserFetchLikelyFakeHourly.hits}), 0)` })
+            .from(aiUserFetchLikelyFakeHourly)
+            .where(and(...fakeFilters))
+            .get()?.total ?? 0,
+        )
+      } else {
+        aiUserFetchLikelyFakeTotal = 0
+      }
     }
 
     // Newest hour first, then crawler, AI user-fetch, AI-referral, then each
@@ -6206,6 +6479,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         crawlerInfraHits: sumInfraHits(crawlerSegments),
         crawlerSegments,
         aiUserFetchHits: aiUserFetchTotal,
+        ...(aiUserFetchLikelyFakeTotal !== undefined ? { aiUserFetchLikelyFakeHits: aiUserFetchLikelyFakeTotal } : {}),
         aiReferralHits: aiReferralTotalHits,
         aiReferralLandedHits,
         aiReferralRedirectedHits: aiReferralTotalHits - aiReferralNonHopHits,
@@ -6223,7 +6497,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
             }
           : {}),
       },
-      filters: readFilters,
+      filters: responseFilters,
       eventRows: {
         total: totalEventRows,
         returned: trimmed.length,

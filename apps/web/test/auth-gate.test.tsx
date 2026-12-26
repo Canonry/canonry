@@ -4,7 +4,7 @@ import React from 'react'
 import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
 
 import { handleAuthExpired } from '../src/api.js'
-import { AuthGate, SETUP_DESCRIPTION, SETUP_ROOT_KEY_COPY } from '../src/components/auth/AuthGate.js'
+import { AuthGate, EMBED_RELOAD_COPY, SETUP_DESCRIPTION, SETUP_ROOT_KEY_COPY } from '../src/components/auth/AuthGate.js'
 import { mockFetch as installMockFetch, jsonResponse } from './mock-fetch.js'
 
 function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
@@ -13,6 +13,28 @@ function mockFetch(handler: (url: string, init?: RequestInit) => Response | Prom
 }
 
 const API_SESSION = '/api/v1/session'
+
+/** Time that only `waitThrough` moves, besides the short waits of a `findBy`. */
+function useSteppedTime() {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  onTestFinished(() => { vi.useRealTimers() })
+}
+
+async function waitThrough(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
+/** Time that only `waitThrough` moves, for a test that counts single milliseconds. */
+function useExactTime() {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+}
+
+/** The dashboard after `useExactTime`: a `findBy` waits by a clock that stands still. */
+async function openedDashboard() {
+  for (let turns = 0; turns < 5_000 && !screen.queryByRole('heading', { name: 'Overview' }); turns += 1) await waitThrough(1)
+  return screen.getByRole('heading', { name: 'Overview' })
+}
 
 const dashboardProject = {
   id: 'project_auth_gate',
@@ -73,6 +95,8 @@ function dashboardFallback(urlStr: string) {
     const name = decodeURIComponent(projectMatch[1])
     return jsonResponse({ ...dashboardProject, name, displayName: name, canonicalDomain: `${name}.example` })
   }
+  if (urlStr.includes('/api/v1/status')) return jsonResponse({ projects: [] })
+  if (urlStr.includes('/ga/overview')) return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404)
   if (urlStr.includes('/projects/') && urlStr.endsWith('/overview')) return jsonResponse({}, 404)
   if (urlStr.includes('/runs/attention')) return jsonResponse({ since: '2026-01-01T00:00:00.000Z', items: [] })
   if (urlStr.includes('/runs')) return jsonResponse([])
@@ -86,7 +110,7 @@ afterEach(() => {
 describe('AuthGate', () => {
   describe('initial auth state', () => {
     test('blocks embedded access to settings without asking for key metadata', async () => {
-      window.history.pushState({}, '', '/settings')
+      window.history.pushState({}, '', '/settings?report=engines')
       onTestFinished(() => { window.history.pushState({}, '', '/') })
       window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
       onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
@@ -221,6 +245,7 @@ describe('AuthGate', () => {
     })
 
     test('recovers failed access verification without creating the dashboard password twice', async () => {
+      useSteppedTime()
       let setupRequests = 0
       let metadataReads = 0
       let passwordCreated = false
@@ -255,24 +280,23 @@ describe('AuthGate', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Create password and continue' }))
       })
 
-      expect(await screen.findByRole('heading', { name: 'Could not verify API key access' })).toBeTruthy()
-      expect(screen.getByText('Temporary metadata failure')).toBeTruthy()
-      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+      await waitThrough(1_000)
+      await waitThrough(2_000)
+      expect(screen.getByRole('heading', { name: 'Canonry is not answering' })).toBeTruthy()
       expect(screen.queryByRole('button', { name: 'Create password and continue' })).toBeNull()
       expect(screen.queryByLabelText('Password')).toBeNull()
       expect(screen.queryByLabelText('Confirm password')).toBeNull()
       expect(screen.queryByRole('heading', { name: 'Overview' })).toBeNull()
       expect(setupRequests).toBe(1)
-      expect(metadataReads).toBe(1)
+      expect(metadataReads).toBe(3)
 
-      // The existing access-recovery action reloads the page. Remount with the
-      // real post-setup session contract: the cookie is valid, setup is closed.
-      cleanup()
+      // Asking again reads the real post-setup session: the cookie is valid,
+      // setup is closed.
       metadataUnavailable = false
-      render(<AuthGate />)
+      await waitThrough(4_000)
       expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
       expect(setupRequests).toBe(1)
-      expect(metadataReads).toBe(2)
+      expect(metadataReads).toBe(4)
     })
 
     test('asks for the root API key when the server refuses a keyless setup and sends it only with setup', async () => {
@@ -536,14 +560,12 @@ describe('AuthGate', () => {
       expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
     })
 
-    test('keeps a restored session locked when its API-key access cannot be verified', async () => {
+    test('keeps a restored session locked when its API-key access is refused', async () => {
       mockFetch((url) => {
         const urlStr = String(url)
         if (urlStr.includes(API_SESSION)) return jsonResponse({ authenticated: true })
         if (urlStr.includes('/api/v1/keys/self')) {
-          return jsonResponse({
-            error: { code: 'INTERNAL_ERROR', message: 'API-key metadata is temporarily unavailable.' },
-          }, 503)
+          return jsonResponse({ error: { code: 'FORBIDDEN', message: 'This key may not read itself.' } }, 403)
         }
         return dashboardFallback(urlStr)
       })
@@ -551,6 +573,7 @@ describe('AuthGate', () => {
       render(<AuthGate />)
 
       expect(await screen.findByRole('heading', { name: 'Could not verify API key access' })).toBeTruthy()
+      expect(screen.getByText('This key may not read itself.')).toBeTruthy()
       expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
       expect(screen.queryByRole('heading', { name: 'Overview' })).toBeNull()
     })
@@ -600,6 +623,331 @@ describe('AuthGate', () => {
       })
 
       expect(await screen.findByText('Sign in to Canonry')).toBeTruthy()
+    })
+  })
+
+  // A read the server could not answer says nothing about who is signed in.
+  describe('a server that gives no answer', () => {
+    const TOO_MANY = { statusCode: 429, error: 'Too Many Requests', message: 'Rate limit exceeded, retry in 1 minute' }
+    const busy = (seconds: number) => new Response(JSON.stringify(TOO_MANY), {
+      status: 429,
+      headers: { 'content-type': 'application/json', 'retry-after': String(seconds) },
+    })
+    const unreachable = (): Response => { throw new TypeError('Failed to fetch') }
+
+    /** An install without accounts or a password, like the public demo, whose first reads `refuse` answers while it can. */
+    function serve(refuse: (read: 'account' | 'session' | 'key') => Response | Promise<Response> | null) {
+      const reads = { account: 0, session: 0, key: 0 }
+      mockFetch((url) => {
+        const read = url.endsWith('/auth/session') ? 'account' : url.endsWith(API_SESSION) ? 'session' : url.includes('/keys/self') ? 'key' : null
+        if (!read) return dashboardFallback(url)
+        reads[read] += 1
+        const refused = refuse(read)
+        if (refused) return refused
+        if (read === 'account') return jsonResponse({ authRequired: false, user: null })
+        return read === 'session' ? jsonResponse({ authenticated: true, setupRequired: false }) : dashboardFallback(url)
+      })
+      return reads
+    }
+
+    function expectNoForm() {
+      expect(document.body.querySelector('form, input')).toBeNull()
+      expect(screen.queryByText('Sign in to Canonry')).toBeNull()
+      expect(screen.queryByRole('heading', { name: 'Overview' })).toBeNull()
+    }
+
+    test('a busy server gets the pause it asks for, and then the page opens by itself', async () => {
+      useSteppedTime()
+      let open = false
+      const reads = serve(() => open ? null : busy(60))
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Canonry is busy' })).toBeTruthy()
+      expect(screen.getByText('Too many pages were opened in a short time. This page opens by itself.')).toBeTruthy()
+      expect(screen.getByText('Next try in 60 seconds')).toBeTruthy()
+      expectNoForm()
+
+      await waitThrough(59_000)
+      expect(screen.getByText('Next try in 1 second')).toBeTruthy()
+      expect(reads).toEqual({ account: 1, session: 1, key: 0 })
+
+      open = true
+      await waitThrough(1_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(reads).toEqual({ account: 2, session: 2, key: 1 })
+    })
+
+    test('"Try again" asks at once, and only once while the answer is out', async () => {
+      useSteppedTime()
+      let answer: ((response: Response) => void) | null = null
+      let waited = false
+      const reads = { session: 0 }
+      mockFetch((url) => {
+        if (url.endsWith('/auth/session')) return jsonResponse({ authRequired: false, user: null })
+        if (!url.endsWith(API_SESSION)) return dashboardFallback(url)
+        reads.session += 1
+        if (!waited) return busy(60)
+        return new Promise<Response>((resolve) => { answer = resolve })
+      })
+
+      render(<AuthGate />)
+      const again = await screen.findByRole<HTMLButtonElement>('button', { name: 'Try again' })
+      waited = true
+      fireEvent.click(again)
+      await waitThrough(1)
+      expect(reads.session).toBe(2)
+      expect(screen.getByText('Trying again…')).toBeTruthy()
+      expect(again.disabled).toBe(true)
+
+      // A short pause does not hide what the page already said.
+      await act(async () => { answer?.(busy(1)) })
+      expect(screen.getByText('Next try in 1 second')).toBeTruthy()
+      expect(again.disabled).toBe(false)
+      expectNoForm()
+    })
+
+    test('a short interruption passes without a word, a longer one is named, and the pauses grow', async () => {
+      useExactTime()
+      let down = true
+      // It takes a moment until a request fails, and every pause begins after that.
+      const FAILS_AFTER_MS = 100
+      const failing = () => new Promise<Response>((_, fail) => { setTimeout(() => fail(new TypeError('Failed to fetch')), FAILS_AFTER_MS) })
+      const reads = serve(() => down ? failing() : null)
+
+      render(<AuthGate />)
+      await waitThrough(FAILS_AFTER_MS)
+      let tries = 1
+      const waitForPause = async (seconds: number) => {
+        await waitThrough(seconds * 1_000 - 1)
+        expect(reads.session).toBe(tries)
+        await waitThrough(1)
+        tries += 1
+        expect(reads.session).toBe(tries)
+        expectNoForm()
+        await waitThrough(FAILS_AFTER_MS)
+      }
+      for (const seconds of [1, 2]) {
+        expect(screen.getByText('Connecting to Canonry…')).toBeTruthy()
+        await waitForPause(seconds)
+      }
+      expect(screen.getByRole('heading', { level: 1, name: 'Canonry is not answering' })).toBeTruthy()
+      expect(screen.getByText('The server may be restarting, or the connection may be down. This page opens by itself.')).toBeTruthy()
+      for (const seconds of [4, 8, 16, 30, 30]) {
+        expect(screen.getByText(`Next try in ${seconds} seconds`)).toBeTruthy()
+        await waitForPause(seconds)
+      }
+
+      down = false
+      await waitThrough(30_000)
+      expect(await openedDashboard()).toBeTruthy()
+      // An answer ends it: nothing goes on counting behind the open page.
+      const settled = { ...reads }
+      await waitThrough(45_000)
+      expect(reads).toEqual(settled)
+    })
+
+    test.each([1, 2, 3])('a server that asks for a pause of %i s again and again is named after about three seconds', async (seconds) => {
+      useSteppedTime()
+      serve(() => busy(seconds))
+      render(<AuthGate />)
+      await waitThrough(0)
+      expect(screen.getByText('Connecting to Canonry…')).toBeTruthy()
+      for (let passed = 0; passed < 3; passed += seconds) await waitThrough(seconds * 1_000)
+      expect(screen.getByRole('heading', { level: 1, name: 'Canonry is busy' })).toBeTruthy()
+    })
+
+    // A proxy or a network sign-in answers 200 with a page of its own.
+    test.each([
+      ['the server', ['account', 'session', 'key']],
+      ['the access check', ['key']],
+    ])('a page that answers in place of %s is named, and never opens a form', async (_place, taken) => {
+      useSteppedTime()
+      let inTheWay = true
+      serve(read => inTheWay && taken.includes(read) ? new Response('<!doctype html><title>Sign in to the network</title>', { headers: { 'content-type': 'text/html' } }) : null)
+      render(<AuthGate />)
+      await waitThrough(0)
+      await waitThrough(1_000)
+      await waitThrough(2_000)
+      expect(screen.getByRole('heading', { level: 1, name: 'Canonry is not answering' })).toBeTruthy()
+      expect(screen.getByText('Another page answered in its place, such as a network sign-in or a proxy with a wrong path. This page opens by itself once Canonry answers.')).toBeTruthy()
+      expectNoForm()
+
+      inTheWay = false
+      await waitThrough(4_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+    })
+
+    test('a server that asks for no pause, or for an hour, is asked again after a second or a minute', async () => {
+      useExactTime()
+      let seconds = 0
+      const reads = serve(() => busy(seconds))
+      render(<AuthGate />)
+      await waitThrough(0)
+      await waitThrough(999)
+      expect(reads.session).toBe(1)
+      seconds = 3_600
+      await waitThrough(1)
+      expect(reads.session).toBe(2)
+      expect(screen.getByText('Next try in 60 seconds')).toBeTruthy()
+    })
+
+    test('while the access check goes unanswered, the dashboard stays locked and then opens', async () => {
+      useSteppedTime()
+      let open = false
+      const reads = serve(read => read === 'key' && !open ? busy(20) : null)
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Canonry is busy' })).toBeTruthy()
+      expect(screen.queryByText('Could not verify API key access')).toBeNull()
+      expectNoForm()
+
+      open = true
+      await waitThrough(20_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(reads.key).toBe(2)
+    })
+
+    /** An install with a shared password, whose access check `check` answers after the sign-in. */
+    async function signIn(check: () => Response | null) {
+      const calls = { signIn: 0, key: 0 }
+      mockFetch((url, init) => {
+        if (url.endsWith('/auth/session')) return jsonResponse({ authRequired: false, user: null })
+        if (url.endsWith(API_SESSION) && init?.method === 'POST') {
+          calls.signIn += 1
+          return jsonResponse({ authenticated: true })
+        }
+        if (url.endsWith(API_SESSION)) return jsonResponse({ authenticated: calls.signIn > 0, setupRequired: false })
+        if (!url.includes('/keys/self')) return dashboardFallback(url)
+        calls.key += 1
+        return check() ?? dashboardFallback(url)
+      })
+      render(<AuthGate />)
+      fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'the-right-password' } })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open dashboard' })) })
+      return calls
+    }
+
+    test('after the right password, a busy server is asked again and nobody types it twice', async () => {
+      useSteppedTime()
+      let open = false
+      const calls = await signIn(() => open ? null : busy(10))
+      expect(screen.getByRole('heading', { level: 1, name: 'Canonry is busy' })).toBeTruthy()
+      expectNoForm()
+
+      open = true
+      await waitThrough(10_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(calls).toEqual({ signIn: 1, key: 2 })
+    })
+
+    // What was typed stays, so one more press is enough.
+    test.each([
+      { form: 'account', account: true, setupRequired: false, fields: { Name: 'owner', Password: 'a-long-password' }, submit: 'Sign in' },
+      { form: 'shared password', account: false, setupRequired: false, fields: { Password: 'a-long-password' }, submit: 'Open dashboard' },
+      { form: 'first password', account: false, setupRequired: true, fields: { Password: 'a-long-password', 'Confirm password': 'a-long-password' }, submit: 'Create password and continue' },
+    ])('the $form form blames nothing that was typed when no answer comes', async ({ account, setupRequired, fields, submit }) => {
+      const restarting = () => new Response('<html><title>502 Bad Gateway</title></html>', { status: 502, statusText: 'Bad Gateway', headers: { 'content-type': 'text/html' } })
+      let answer: () => Response = unreachable
+      mockFetch((url, init) => {
+        if (init?.method === 'POST') return answer()
+        if (url.endsWith('/auth/session')) return jsonResponse({ authRequired: account, user: null })
+        return url.endsWith(API_SESSION) ? jsonResponse({ authenticated: false, setupRequired }) : dashboardFallback(url)
+      })
+      render(<AuthGate />)
+      const press = await screen.findByRole('button', { name: submit })
+      for (const [label, value] of Object.entries(fields)) fireEvent.change(screen.getByLabelText(label), { target: { value } })
+      const said = async () => {
+        await act(async () => { fireEvent.click(press) })
+        return screen.getByRole('alert').textContent
+      }
+      expect(await said()).toBe('Canonry did not answer. Check your connection, or try again in a moment.')
+      answer = restarting
+      expect(await said()).toBe('Canonry did not answer. Check your connection, or try again in a moment.')
+      for (const [label, value] of Object.entries(fields)) expect(screen.getByLabelText<HTMLInputElement>(label).value).toBe(value)
+
+      // The server's own words stay as they are, also when it asks for a pause.
+      answer = () => jsonResponse({ error: { code: 'QUOTA_EXCEEDED', message: 'Too many tries. Wait a minute.' } }, 429)
+      expect(await said()).toBe('Too many tries. Wait a minute.')
+    })
+
+    test('after the right password, a refused access check is named in the form', async () => {
+      await signIn(() => jsonResponse({ error: { code: 'FORBIDDEN', message: 'This key may not open the dashboard.' } }, 403))
+      expect(screen.getByRole('alert').textContent).toBe('This key may not open the dashboard.')
+      expect(screen.getByLabelText('Password')).toBeTruthy()
+      expect(screen.queryByRole('heading', { name: 'Overview' })).toBeNull()
+    })
+
+    // The server spends the token only together with the session it answers with.
+    test.each([
+      { read: 'the link', busyAt: '/session/setup-token', mints: 2, checks: 1 },
+      { read: 'the access check', busyAt: '/keys/self', mints: 1, checks: 2 },
+    ])('a setup link waits while $read gets no answer, and then signs in', async ({ busyAt, mints, checks }) => {
+      useSteppedTime()
+      const token = '0123456789abcdef'.repeat(4)
+      window.history.pushState({}, '', `/?token=${token}`)
+      onTestFinished(() => { window.history.pushState({}, '', '/') })
+      let open = false
+      let signedIn = false
+      const calls = { mints: 0, checks: 0 }
+      mockFetch((url, init) => {
+        if (url.endsWith('/auth/session')) return jsonResponse({ authRequired: false, user: null })
+        const mint = url.endsWith('/session/setup-token')
+        if (mint) calls.mints += 1
+        if (url.includes('/keys/self')) calls.checks += 1
+        if (!open && url.includes(busyAt)) return busy(10)
+        if (mint) {
+          expect(JSON.parse(String(init?.body))).toEqual({ token })
+          signedIn = true
+          return jsonResponse({ authenticated: true })
+        }
+        if (url.endsWith(API_SESSION)) return jsonResponse({ authenticated: signedIn, setupRequired: true })
+        return dashboardFallback(url)
+      })
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Canonry is busy' })).toBeTruthy()
+      expectNoForm()
+
+      open = true
+      await waitThrough(10_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(calls).toEqual({ mints, checks })
+      expect(window.location.search).toBe('')
+    })
+
+    // With accounts in use, the older read answers "signed out" to everyone.
+    test('no password form stands in for the account one while the account read goes unanswered', async () => {
+      useSteppedTime()
+      let open = false
+      mockFetch((url) => {
+        if (url.endsWith('/auth/session')) return open ? jsonResponse({ authRequired: true, user: null }) : busy(10)
+        if (url.endsWith(API_SESSION)) return jsonResponse({ authenticated: false, setupRequired: false })
+        return dashboardFallback(url)
+      })
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Canonry is busy' })).toBeTruthy()
+      expectNoForm()
+
+      open = true
+      await waitThrough(10_000)
+      expect(await screen.findByLabelText('Name')).toBeTruthy()
+    })
+
+    test('an older answer that needs no account settles it without the account read', async () => {
+      const reads = serve(read => read === 'account' ? unreachable() : null)
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(reads.session).toBe(1)
+    })
+
+    test('a refusal is an answer: the sign-in form shows it', async () => {
+      mockFetch((url) => url.endsWith(API_SESSION)
+        ? jsonResponse({ error: { code: 'FORBIDDEN', message: 'This address may not connect.' } }, 403)
+        : dashboardFallback(url))
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Canonry' })).toBeTruthy()
+      expect(screen.getByRole('alert').textContent).toBe('This address may not connect.')
     })
   })
 
@@ -687,6 +1035,338 @@ describe('AuthGate', () => {
       expect(screen.getAllByText('Overview').length).toBeGreaterThan(0)
 
       vi.useRealTimers()
+    })
+  })
+
+  // An embedded dashboard is an agency's client on the agency's own site. Every
+  // way its session can be refused shows the reload message there, never
+  // Canonry's sign-in, setup or account form. The same input outside an embed
+  // still shows that form.
+  describe('embedded dashboard', () => {
+    const CLIENT = { name: 'client', role: 'viewer' as const }
+
+    type Server = {
+      /** `/auth/session`; the hosted Embed proxy answers 403 because it never forwards it. */
+      account: { authRequired: boolean; user: typeof CLIENT | null } | 'proxy-403'
+      /** `/session`. */
+      session: { authenticated: boolean; setupRequired?: boolean }
+      /**
+       * Every other read. `refused` is the engine's 401 for a revoked or unknown
+       * key, which the proxy passes through. A hosted engine needs no dashboard
+       * password, so its `/session` still says signed in.
+       */
+      data?: 'refused'
+    }
+
+    type Refusal = {
+      event: string
+      server: Server
+      /** After the dashboard shows: what the server says next, and what asks it. */
+      then?: { server?: Partial<Server>; via: '401' | 're-check' }
+      /** What the same input shows outside an embed. */
+      form: { heading: string; field: 'Password' | 'Name' }
+    }
+
+    const REFUSALS: Refusal[] = [
+      {
+        event: 'the first session read says nobody is signed in',
+        server: { account: 'proxy-403', session: { authenticated: false, setupRequired: false } },
+        form: { heading: 'Sign in to Canonry', field: 'Password' },
+      },
+      {
+        event: 'the first session read asks for a first password',
+        server: { account: 'proxy-403', session: { authenticated: false, setupRequired: true } },
+        form: { heading: 'Create a dashboard password', field: 'Password' },
+      },
+      {
+        event: 'accounts are in use and nobody is signed in',
+        server: { account: { authRequired: true, user: null }, session: { authenticated: false } },
+        form: { heading: 'Sign in to Canonry', field: 'Name' },
+      },
+      {
+        event: 'the engine refuses the key behind the embed',
+        server: { account: 'proxy-403', session: { authenticated: true }, data: 'refused' },
+        form: { heading: 'Sign in to Canonry', field: 'Password' },
+      },
+      {
+        event: 'a request answers 401',
+        server: { account: 'proxy-403', session: { authenticated: true } },
+        then: { via: '401' },
+        form: { heading: 'Sign in to Canonry', field: 'Password' },
+      },
+      {
+        event: 'the re-check says the session ended',
+        server: { account: 'proxy-403', session: { authenticated: true } },
+        then: { server: { session: { authenticated: false } }, via: 're-check' },
+        form: { heading: 'Sign in to Canonry', field: 'Password' },
+      },
+      {
+        event: 'the re-check says the account was signed out',
+        server: { account: { authRequired: true, user: CLIENT }, session: { authenticated: false } },
+        then: { server: { account: { authRequired: true, user: null } }, via: 're-check' },
+        form: { heading: 'Sign in to Canonry', field: 'Name' },
+      },
+    ]
+
+    /** A host page's theme: dark, with its own background color. */
+    const HOST_THEME = { mode: 'dark', bg: '#0f172a' }
+    const ROUND_TRIP_MS = 5
+
+    function openEmbed() {
+      window.__CANONRY_CONFIG__ = { embed: { enabled: true, theme: HOST_THEME } }
+      onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
+    }
+
+    async function expectReloadMessage() {
+      const heading = await screen.findByRole('heading', { level: 1, name: EMBED_RELOAD_COPY.heading })
+      // In a status box, like the embed's other messages.
+      expect(heading.closest('[role="status"]')).not.toBeNull()
+      // The page shows the heading and nothing else. No cause: whatever brings
+      // a hosted frame here, it is never a link that ran out (the proxy answers
+      // those reads with 403).
+      expect(document.body.textContent).toBe(EMBED_RELOAD_COPY.heading)
+      // Nothing to sign in with, press or follow, and no logo or other image.
+      expect(document.body.querySelector(
+        'form, input, textarea, select, button, a, [role="button"], [role="link"], img, svg, [role="img"]',
+      )).toBeNull()
+      expect(screen.queryByTestId('auth-brand')).toBeNull()
+      // The host's theme, like the dashboard it replaces: its mode and its colors.
+      const shell = heading.closest<HTMLElement>('.app-shell-embed')
+      expect(shell?.getAttribute('data-theme')).toBe(HOST_THEME.mode)
+      expect(shell?.style.getPropertyValue('--canonry-embed-bg')).toBe(HOST_THEME.bg)
+    }
+
+    /** Opens the gate against `server`, ends the session the way `then` says, and returns a count of reads. */
+    async function refuse({ server: start, then }: Refusal) {
+      const server = { ...start }
+      let reads = 0
+      const readCount = () => reads
+      mockFetch((url) => {
+        reads += 1
+        if (url.includes('/api/v1/auth/session')) {
+          return server.account === 'proxy-403'
+            ? jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+            : jsonResponse(server.account)
+        }
+        if (url.includes(API_SESSION)) return jsonResponse(server.session)
+        if (server.data === 'refused') {
+          // After a round trip, as over a network: an answer that lands before
+          // the gate has finished opening would test React's scheduling instead.
+          const refused = jsonResponse({ error: { code: 'AUTH_INVALID', message: 'Invalid API key' } }, 401)
+          return new Promise<Response>((resolve) => { setTimeout(() => resolve(refused), ROUND_TRIP_MS) })
+        }
+        return dashboardFallback(url)
+      })
+      // Re-checks run on the minute timer, and a refused key's first reads
+      // retry on a timer a second later. Fake time keeps both inside the test:
+      // a timer still pending when it ends never fires into the next one.
+      if (then?.via === 're-check' || server.data === 'refused') {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        onTestFinished(() => { vi.useRealTimers() })
+      }
+
+      render(<AuthGate />)
+      if (!then) return readCount
+
+      // The dashboard shows first; then its session ends.
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      Object.assign(server, then.server)
+      await act(async () => {
+        if (then.via === '401') handleAuthExpired()
+        else vi.advanceTimersByTime(65_000)
+      })
+      return readCount
+    }
+
+    test.each(REFUSALS)('in an embed, when $event, it asks for a reload and shows no form', async (refusal) => {
+      openEmbed()
+      await refuse(refusal)
+      await expectReloadMessage()
+    })
+
+    test.each(REFUSALS)('outside an embed, when $event, it shows the sign-in form', async (refusal) => {
+      await refuse(refusal)
+
+      expect(await screen.findByRole('heading', { level: 1, name: refusal.form.heading })).toBeTruthy()
+      expect(screen.getByLabelText(refusal.form.field)).toBeTruthy()
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+    })
+
+    test('in an embed, once the engine refuses the key, the frame stops reading', async () => {
+      const refusedKey = REFUSALS.find((refusal) => refusal.server.data === 'refused')
+      if (!refusedKey) throw new Error('REFUSALS needs a refused-key row')
+      openEmbed()
+      const reads = await refuse(refusedKey)
+      await expectReloadMessage()
+
+      // Its first reads retry once, a second later. After that it asks
+      // nothing more, however long the message stays up.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+      const readsAfterRetry = reads()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+      })
+      expect(reads()).toBe(readsAfterRetry)
+    })
+
+    // The proxy answers 502 while the engine restarts.
+    test('in an embed, while the engine does not answer, it asks for a reload and opens by itself', async () => {
+      openEmbed()
+      useSteppedTime()
+      let restarting = true
+      mockFetch((url) => {
+        if (url.includes('/api/v1/auth/session')) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+        if (!url.includes(API_SESSION)) return dashboardFallback(url)
+        return restarting
+          ? jsonResponse({ error: { code: 'UPSTREAM_UNREACHABLE', message: 'dashboard is unavailable' } }, 502)
+          : jsonResponse({ authenticated: true })
+      })
+
+      render(<AuthGate />)
+      await waitThrough(0)
+      // A short interruption asks for nothing.
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+      await waitThrough(1_000)
+      await waitThrough(2_000)
+      await expectReloadMessage()
+
+      restarting = false
+      await waitThrough(4_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+    })
+
+    test('in an embed, an engine that asks for one second again and again gets the message after about three', async () => {
+      openEmbed()
+      useSteppedTime()
+      mockFetch(() => new Response('{}', { status: 503, headers: { 'content-type': 'application/json', 'retry-after': '1' } }))
+      render(<AuthGate />)
+      await waitThrough(0)
+      await waitThrough(1_000)
+      await waitThrough(1_000)
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+      await waitThrough(1_000)
+      await expectReloadMessage()
+    })
+
+    test('in an embed, it does not ask for a reload while the first session read is pending', async () => {
+      openEmbed()
+      let answer!: (response: Response) => void
+      mockFetch((url) => {
+        if (url.includes(API_SESSION)) return new Promise<Response>((resolve) => { answer = resolve })
+        return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+      })
+
+      render(<AuthGate />)
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+
+      await act(async () => {
+        answer(jsonResponse({ authenticated: false }))
+      })
+      await expectReloadMessage()
+    })
+
+    test.each([
+      { check: 'session', accounts: false },
+      { check: 'account', accounts: true },
+    ])('in an embed, when the $check re-check fails to answer, the dashboard stays open', async ({ accounts }) => {
+      openEmbed()
+      let offline = false
+      mockFetch((url) => {
+        if (url.includes('/api/v1/auth/session')) {
+          if (!accounts) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+          if (offline) throw new TypeError('Failed to fetch')
+          return jsonResponse({ authRequired: true, user: CLIENT })
+        }
+        if (url.includes(API_SESSION)) {
+          if (accounts) return jsonResponse({ authenticated: false })
+          if (offline) throw new TypeError('Failed to fetch')
+          return jsonResponse({ authenticated: true })
+        }
+        return dashboardFallback(url)
+      })
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      onTestFinished(() => { vi.useRealTimers() })
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+
+      offline = true
+      await act(async () => {
+        vi.advanceTimersByTime(65_000)
+      })
+
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+      expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy()
+    })
+
+    test('in an embed, once the message shows, the frame stops reading the session', async () => {
+      openEmbed()
+      let sessionReads = 0
+      mockFetch((url) => {
+        if (url.includes('/api/v1/auth/session')) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+        if (url.includes(API_SESSION)) {
+          sessionReads += 1
+          return jsonResponse({ authenticated: true })
+        }
+        return dashboardFallback(url)
+      })
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      onTestFinished(() => { vi.useRealTimers() })
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      // While the dashboard is open, the re-check reads the session every minute.
+      const readsWhileOpen = sessionReads
+      await act(async () => {
+        vi.advanceTimersByTime(65_000)
+      })
+      expect(sessionReads).toBe(readsWhileOpen + 1)
+
+      await act(async () => {
+        handleAuthExpired()
+      })
+      await expectReloadMessage()
+      // Nothing in the frame can bring the dashboard back, so it asks nothing more.
+      const readsAtMessage = sessionReads
+      await act(async () => {
+        vi.advanceTimersByTime(3 * 65_000)
+      })
+      expect(sessionReads).toBe(readsAtMessage)
+    })
+
+    // No hosted embed reaches the access error: the engine mints a first-run
+    // session only for a direct request on its own machine, and the hosted
+    // proxy refuses the mint. These tests drive the gate there anyway, with a
+    // first-run link whose `/keys/self` check is refused, so the guard is
+    // pinned for every state the gate has.
+    function firstRunLinkWithoutAccess() {
+      window.history.pushState({}, '', `/setup?token=${'0123456789abcdef'.repeat(4)}`)
+      onTestFinished(() => { window.history.pushState({}, '', '/') })
+      mockFetch((url, init) => {
+        if (url.includes('/api/v1/auth/session')) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+        if (url.endsWith('/session/setup-token') && init?.method === 'POST') return jsonResponse({ authenticated: true })
+        if (url.endsWith('/session')) return jsonResponse({ authenticated: false, setupRequired: true })
+        if (url.includes('/api/v1/keys/self')) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+        return dashboardFallback(url)
+      })
+    }
+
+    test('in an embed, when a first-run link cannot check its access, it asks for a reload', async () => {
+      openEmbed()
+      firstRunLinkWithoutAccess()
+      render(<AuthGate />)
+      await expectReloadMessage()
+    })
+
+    test('outside an embed, when a first-run link cannot check its access, it shows the access error', async () => {
+      firstRunLinkWithoutAccess()
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Could not verify API key access' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
     })
   })
 })

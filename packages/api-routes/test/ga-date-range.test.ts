@@ -4,8 +4,9 @@ import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
+import { eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { createClient, gaAiReferrals, gaSocialReferrals, gaTrafficSnapshots, gaDailyTotals } from '@canonry/canonry-db'
+import { createClient, gaAiReferrals, gaSocialReferrals, gaTrafficSnapshots, gaTrafficSummaries, gaDailyTotals } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { Ga4CredentialStore, Ga4CredentialRecord } from '../src/ga.js'
 
@@ -302,6 +303,30 @@ describe('GA4 routes: explicit date ranges', () => {
     // caller cannot tell which month the totals belong to.
     expect(body.periodStart).toBe('2026-05-01')
     expect(body.periodEnd).toBe('2026-05-31')
+  })
+
+  it('GET /ga/traffic keeps an explicit range sent with its window, even when the sync period covers all history', async () => {
+    // On the day a property is first synced, every stored row comes from that
+    // one sync, so its summary period covers all of history. An all-history
+    // read is answered over that period. The dashboard sends its window with
+    // the dates it names, and must get exactly those dates back.
+    db.insert(gaTrafficSummaries).values({
+      id: crypto.randomUUID(), projectId, periodStart: '2026-04-28', periodEnd: '2026-06-02',
+      totalSessions: 360, totalOrganicSessions: 144, totalUsers: 250, syncedAt: new Date().toISOString(),
+    }).run()
+    try {
+      const read = async (query: string) => {
+        const res = await app.inject({ method: 'GET', url: `/api/v1/projects/date-range/ga/traffic${query}` })
+        expect(res.statusCode, res.payload).toBe(200)
+        const body = JSON.parse(res.payload) as { periodStart: string | null; periodEnd: string | null; totalSessions: number }
+        return [body.periodStart, body.periodEnd, body.totalSessions]
+      }
+      // Control: this fixture really is a first sync day, so all history reads the summary's period.
+      expect(await read('')).toEqual(['2026-04-28', '2026-06-02', 360])
+      expect(await read('?window=7d&startDate=2026-05-25&endDate=2026-05-31')).toEqual(['2026-05-25', '2026-05-31', 70])
+    } finally {
+      db.delete(gaTrafficSummaries).where(eq(gaTrafficSummaries.projectId, projectId)).run()
+    }
   })
 
   it('GET /ga/traffic rejects an unrecognised window', async () => {

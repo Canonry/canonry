@@ -2,15 +2,20 @@ import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
-  return { ResponsiveContainer: passthrough, ComposedChart: passthrough, Line: () => null, XAxis: () => null, YAxis: () => null, Tooltip: () => null, CartesianGrid: () => null }
+  return { ResponsiveContainer: passthrough, ComposedChart: passthrough, Line: () => null, XAxis: () => null,
+    // Each drawn scale is marked, so a test can count them.
+    YAxis: ({ yAxisId, hide }: { yAxisId?: string; hide?: boolean }) => hide ? null : <span data-y-scale={yAxisId} />, Tooltip: () => null, CartesianGrid: () => null }
 })
 
 import { BingSection, bingPositionChange } from '../src/components/project/BingSection.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
+import { PageChoices } from '../src/hooks/use-page-choice.js'
+import { pinClockIn2026 } from './date-display.js'
 
 afterEach(() => {
   cleanup()
@@ -43,11 +48,12 @@ const traffic = {
 
 const weeklyTotals = { clicks: 30, impressions: 500, ctr: 0.06, avgImpressionPosition: 7.4, avgClickPosition: null, weeks: 4 }
 
-function listBody(groupBy: string, key: 'query' | 'page', rows: unknown[]) {
+function listBody(groupBy: string, key: 'query' | 'page', saved: Array<{ query?: string }>, total = saved.length, search?: string | null) {
+  const rows = search ? saved.filter(row => row.query!.includes(search)) : saved
   return {
     groupBy, rows: groupBy === 'week' ? [] : rows,
     weekly: groupBy === 'week' ? [{ date: '2026-10-24', ...weeklyTotals, weeks: 1 }] : [],
-    totalMatching: rows.length, truncated: false, window: traffic.window, latestAvailableDate: '2026-10-31',
+    totalMatching: search ? rows.length : total, truncated: total > rows.length, window: traffic.window, latestAvailableDate: '2026-10-31',
     totals: weeklyTotals,
     comparison: { days: 30, prior: { ...weeklyTotals, avgImpressionPosition: 8 }, difference: { clicks: 4, impressions: 20, ctr: 0.004, avgImpressionPosition: -0.6 } },
     [key === 'query' ? 'unusedKey' : 'unusedPage']: undefined,
@@ -56,14 +62,18 @@ function listBody(groupBy: string, key: 'query' | 'page', rows: unknown[]) {
 
 const snapshot = (kind: string, payload: unknown, status = 'ok', error: string | null = null) => ({ kind, status, payload, error, syncedAt: SYNCED_AT })
 
-function mountBing({ scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [] }: { scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>> } = {}) {
+function mountBing({ address, viewer = false, queries = 1, scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [], siteLists, offered = [{ url: SITE, verified: true }, { url: 'https://example.com/other/', verified: true }] }: { address?: string; viewer?: boolean; queries?: number; scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>>; siteLists?: Array<'fails' | Array<{ url: string; verified: boolean }>>; offered?: Array<{ url: string; verified: boolean }> } = {}) {
   // The project's bing-sync runs, newest first. Starting a sync adds a queued one.
   let syncRuns = runs
-  let connected = scopedSetup !== 'new'
-  let siteUrl = scopedSetup ? null : SITE
+  let connected = scopedSetup !== 'new' && !viewer
+  // `siteLists`: connected without a site, and what each read of the key's sites answers.
+  let siteUrl = scopedSetup || siteLists ? null : SITE
   if (embed) window.__CANONRY_CONFIG__ = { embed: { enabled: true } } as typeof window.__CANONRY_CONFIG__
   if (demo) window.__CANONRY_CONFIG__ = { demo: { enabled: true, readOnly: true, sampleData: true } }
   const requests: Array<{ method: string; path: string; search: URLSearchParams }> = []
+  // Most clicks first, as the API sends them. The one with the best position has the fewest clicks.
+  const savedQueries = [{ query: 'garage heater', clicks: 6, impressions: 60, ctr: 0.1, avgImpressionPosition: 4.2, avgClickPosition: null, weeks: 3 },
+    ...Array.from({ length: Math.min(queries, 500) - 1 }, (_, i) => ({ query: `heater ${i + 2}`, clicks: 5, impressions: 50, ctr: 0.1, avgImpressionPosition: 4 - i / 1000, avgClickPosition: null, weeks: 3 }))]
   const restore = mockFetch((url, init) => {
     const parsed = new URL(url)
     const path = parsed.pathname
@@ -75,9 +85,13 @@ function mountBing({ scopedSetup, synced = true, liveFails = false, embed = fals
     if (path.endsWith('/bing/connect')) {
       expect(JSON.parse(String(init?.body))).toEqual({ apiKey: 'own-key' })
       connected = true
-      return jsonResponse({ connected, domain: 'example.com', siteUrl, availableSites: [
-        { url: SITE, verified: true }, { url: 'https://example.com/other/', verified: true },
-      ] })
+      return jsonResponse({ connected, domain: 'example.com', siteUrl, availableSites: offered })
+    }
+    if (path.endsWith('/bing/sites')) {
+      const answer = siteLists!.shift()!
+      return answer === 'fails'
+        ? jsonResponse({ error: { code: 'PROVIDER_ERROR', message: 'Bing did not answer in time' } }, 502)
+        : jsonResponse({ sites: answer })
     }
     if (path.endsWith('/bing/set-site')) {
       const selected = JSON.parse(String(init?.body)) as { siteUrl: string }
@@ -100,7 +114,7 @@ function mountBing({ scopedSetup, synced = true, liveFails = false, embed = fals
     if (path.endsWith('/bing/traffic')) {
       return jsonResponse(synced ? traffic : { ...traffic, rows: [], totals: { clicks: 0, impressions: 0, ctr: 0 }, window: { startDate: null, endDate: null }, latestAvailableDate: null, earliestAvailableDate: null, periodComparison: null })
     }
-    if (path.endsWith('/bing/queries')) return jsonResponse(listBody(parsed.searchParams.get('groupBy') ?? 'query', 'query', synced ? [{ query: 'garage heater', clicks: 6, impressions: 60, ctr: 0.1, avgImpressionPosition: 4.2, avgClickPosition: null, weeks: 3 }] : []))
+    if (path.endsWith('/bing/queries')) return jsonResponse(listBody(parsed.searchParams.get('groupBy') ?? 'query', 'query', synced ? savedQueries : [], queries, parsed.searchParams.get('query')))
     if (path.endsWith('/bing/pages')) return jsonResponse(listBody(parsed.searchParams.get('groupBy') ?? 'page', 'page', [{ page: `${SITE}pricing/`, clicks: 2, impressions: 30, ctr: 2 / 30, avgImpressionPosition: 6, avgClickPosition: null, weeks: 2 }]))
     if (path.endsWith('/trends')) return jsonResponse({ project: 'sample', surface: 'index-coverage', window: '30d', startDate: null, endDate: null, groups: [] })
     if (path.endsWith('/bing/keyword-demand')) return jsonResponse({ market: { country: 'us', language: 'en-US' }, rows: [{ query: 'garage heater', country: 'us', language: 'en-US', latestWeek: '2026-10-25', latestImpressions: 510, latestBroadImpressions: 900, avgWeeklyImpressions: 480.4, weeks: 26, syncedAt: SYNCED_AT }], history: [] })
@@ -152,32 +166,101 @@ function mountBing({ scopedSetup, synced = true, liveFails = false, embed = fals
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   const section = <BingSection projectName="sample" refreshNonce={0} />
+  const router = address && createRouter({
+    routeTree: createRootRoute({ component: () => <PageChoices>{section}</PageChoices> }),
+    history: createMemoryHistory({ initialEntries: [address] }),
+  })
   render(<QueryClientProvider client={client}>{scopedSetup
     ? <AccountProvider account={null} apiKey={{ id: 'key', projectId: 'p1', scopes: ['*'], readOnly: false }}>{section}</AccountProvider>
-    : section}</QueryClientProvider>)
+    : viewer ? <AccountProvider account={null} apiKey={{ id: 'key', projectId: 'p1', scopes: ['read'], readOnly: true }}>{section}</AccountProvider>
+      : router ? <RouterProvider router={router as never} /> : section}</QueryClientProvider>)
   return { requests }
 }
 
 test.each(['new', 'previous'] as const)('a scoped writer selects a verified site on a %s Bing connection without account discovery', async scopedSetup => {
   const { requests } = mountBing({ scopedSetup })
   if (scopedSetup === 'new') {
-    fireEvent.change(await screen.findByLabelText('API Key'), { target: { value: 'own-key' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    expect(await screen.findByRole('heading', { name: 'Bing Webmaster Tools is not connected' })).not.toBeNull()
+    expect((screen.getByRole('button', { name: 'Connect Bing' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'own-key' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Bing' }))
     const select = await screen.findByRole('combobox', { name: 'Bing site' })
     expect(within(select).queryByRole('option', { name: /other/ })).toBeNull()
     fireEvent.change(select, { target: { value: SITE } })
   } else {
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Verified Bing site URL' }), { target: { value: SITE } })
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Site address' }), { target: { value: SITE } })
   }
-  fireEvent.click(screen.getByRole('button', { name: 'Set Site' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Use this site' }))
   await screen.findByRole('button', { name: /Clicks 24/ })
   expect(requests.some(request => request.path.endsWith('/bing/sites'))).toBe(false)
+})
+
+test('a site list that did not load is never read as a key without sites', async () => {
+  mountBing({ siteLists: ['fails', [], [{ url: SITE, verified: true }]] })
+  const none = /Bing lists no verified site/
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not load your Bing sites: Bing did not answer in time')
+  expect(screen.getByText('The API key is saved, and no site is chosen yet. Load the list again to choose one.')).not.toBeNull()
+  expect(screen.queryByText(none)).toBeNull()
+
+  // Only Bing's own empty list says that.
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText(none)).not.toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('a scoped writer whose key has no site for this project is told about this project only', async () => {
+  mountBing({ scopedSetup: 'new', offered: [{ url: 'https://example.com/other/', verified: true }] })
+  fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'own-key' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect Bing' }))
+  expect(await screen.findByText(/^The API key works, but Bing lists no verified site for example\.com\./)).not.toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Bing site' })).toBeNull()
+})
+
+test('a reader who cannot connect Bing is told who can, without a form', async () => {
+  mountBing({ viewer: true })
+  expect(await screen.findByRole('heading', { name: 'Bing Webmaster Tools is not connected' })).not.toBeNull()
+  expect(screen.getByText('An administrator of this project can connect it.')).not.toBeNull()
+  expect(screen.queryByLabelText('API key')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+test('a long list says what it leaves out, sorts what it loaded and searches everything saved', async () => {
+  const { requests } = mountBing({ queries: 1_240 })
+  const table = await screen.findByRole('table', { name: 'Bing queries' })
+  const firstColumn = () => within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0]!.textContent)
+  expect(firstColumn()).toHaveLength(10)
+  expect(firstColumn()[0]).toBe('garage heater')
+  expect(screen.getByText(/The 500 queries with the most clicks of 1,240\. Sorting covers these, and the search covers all\./)).not.toBeNull()
+  // A smaller position is a better rank, so the first click puts it on top.
+  fireEvent.click(within(table).getByRole('button', { name: /^Avg position/ }))
+  expect(firstColumn()[0]).toBe('heater 500')
+
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a Bing query' }), { target: { value: 'garage' } })
+  await waitFor(() => expect(requests.some(r => r.path.endsWith('/bing/queries') && r.search.get('query') === 'garage')).toBe(true))
+  await waitFor(() => expect(firstColumn()).toEqual(['garage heater']))
+  expect(screen.getByRole('tab', { name: 'Queries 1' })).not.toBeNull()
+})
+
+test('the search chart draws one figure at a time, on one scale', async () => {
+  // Bing has no such figure, so the chart starts on clicks.
+  mountBing({ address: '/?bingShow=nothing-like-it' })
+  const clicks = await screen.findByRole('button', { name: /^Clicks 24/ })
+  const impressions = screen.getByRole('button', { name: /^Times shown 420/ })
+  const scales = () => [...document.querySelectorAll('[data-y-scale]')].map(axis => axis.getAttribute('data-y-scale'))
+  expect(clicks.getAttribute('aria-pressed')).toBe('true')
+  expect(impressions.getAttribute('aria-pressed')).toBe('false')
+  expect(scales()).toEqual(['clicks'])
+  // Pressing another figure draws it in place of the last one.
+  fireEvent.click(impressions)
+  await waitFor(() => expect(impressions.getAttribute('aria-pressed')).toBe('true'))
+  expect(clicks.getAttribute('aria-pressed')).toBe('false')
+  expect(scales()).toEqual(['impressions'])
 })
 
 test('the search figures show the API totals and its comparison, position from the weekly read', async () => {
   const { requests } = mountBing()
   expect(await screen.findByRole('button', { name: 'Clicks 24, up 50.0% vs prior 30 days, an improvement' })).not.toBeNull()
-  expect(screen.getByRole('button', { name: 'Impressions 420, up 5.0% vs prior 30 days, an improvement' })).not.toBeNull()
+  expect(screen.getByRole('button', { name: 'Times shown 420, up 5.0% vs prior 30 days, an improvement' })).not.toBeNull()
   // A smaller position is a better rank, so the API's -0.6 reads as an improvement.
   expect(await screen.findByRole('button', { name: 'Avg position 7.4, down 0.6 vs prior 30 days, an improvement' })).not.toBeNull()
   expect(requests.find((r) => r.path.endsWith('/bing/traffic'))!.search.get('window')).toBe('30d')
@@ -186,10 +269,11 @@ test('the search figures show the API totals and its comparison, position from t
   // Nothing on mount asks Bing live.
   expect(requests.some((r) => r.path.endsWith('/bing/query-pages') || r.path.endsWith('/bing/page-queries'))).toBe(false)
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Show details for garage heater' }))
-  fireEvent.click(await screen.findByRole('button', { name: /Load pages from Bing/ }))
-  expect(await screen.findByText('from Bing, by week')).not.toBeNull()
-  expect(screen.getAllByTitle(`${SITE}pricing/`).length).toBeGreaterThan(0)
+  fireEvent.click(await screen.findByRole('button', { name: 'garage heater' }))
+  const sheet = within(await screen.findByRole('dialog', { name: 'garage heater' }))
+  fireEvent.click(sheet.getByRole('button', { name: 'Load pages from Bing' }))
+  expect(await sheet.findByText('from Bing, by week')).not.toBeNull()
+  expect(sheet.getAllByTitle(`${SITE}pricing/`)).toHaveLength(1)
 })
 
 test('each figure keeps its own basis when position was compared over a different period', async () => {
@@ -201,27 +285,34 @@ test('each figure keeps its own basis when position was compared over a differen
 })
 
 test('a failed load says so instead of claiming there is no data yet', async () => {
-  mountBing({ readsFail: true })
+  const { requests } = mountBing({ readsFail: true })
   expect(await screen.findByText('Could not load Bing data: database is locked')).not.toBeNull()
   expect(screen.queryByText(/INTERNAL_ERROR/)).toBeNull()
-  expect(screen.getByRole('button', { name: 'Retry' })).not.toBeNull()
+  const failed = () => requests.filter(r => /\/bing\/(?:traffic|site|sitemaps)$/.test(r.path)).length
+  const before = failed()
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(failed()).toBe(before + 3))
   expect(screen.queryByRole('heading', { name: 'No Bing search data yet' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Sync Bing data now' })).toBeNull()
 })
 
 test('a row opens on its own stored weeks and asks Bing only on request', async () => {
+  pinClockIn2026()
   const { requests } = mountBing({ liveFails: true })
-  fireEvent.click(await screen.findByRole('button', { name: 'Show details for garage heater' }))
+  const row = await screen.findByRole('button', { name: 'garage heater' })
+  fireEvent.click(row)
   await waitFor(() => expect(requests.some((r) => r.path.endsWith('/bing/queries') && r.search.get('match') === 'exact' && r.search.get('query') === 'garage heater' && r.search.get('groupBy') === 'week')).toBe(true))
-  expect(await screen.findByText('By week')).not.toBeNull()
+  const weeks = await screen.findByRole('table', { name: 'By week' })
+  expect(within(weeks).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Oct 24', '30', '500', '7.4'])
   expect(requests.some((r) => r.path.endsWith('/bing/query-pages'))).toBe(false)
 
-  fireEvent.click(screen.getByRole('button', { name: /Load pages from Bing/ }))
-  // The caution label reads "Bing refused this read"; its button is named by the reason.
-  expect(await screen.findByRole('button', { name: /InvalidParameter.*Nothing was stored/ })).not.toBeNull()
-  expect(screen.getByText('Bing refused this read')).not.toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Load pages from Bing' }))
+  expect(await screen.findByText(/^Bing refused this read: .*InvalidParameter.* Nothing was stored\.$/)).not.toBeNull()
   expect(requests.filter((r) => r.path.endsWith('/bing/query-pages'))).toHaveLength(1)
-  expect(screen.getByRole('button', { name: /Retry/ })).not.toBeNull()
+  expect(screen.getByRole('button', { name: 'Try again' })).not.toBeNull()
+  // Closing the sheet leads back to the row it was opened from.
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(document.activeElement).toBe(row))
 })
 
 test('before the first sync the tab offers a sync and keeps index coverage', async () => {
@@ -260,15 +351,19 @@ test('a sync that finished after the data was read loads the new data', async ()
 })
 
 test('site settings list one value per setting and open a setting to its rows', async () => {
+  pinClockIn2026()
   mountBing()
-  expect(await screen.findByText('2 blocked URLs')).not.toBeNull()
-  expect(screen.getByRole('button', { name: /Bing is keeping 2 URLs out of its results/ })).not.toBeNull()
+  expect(await screen.findByText(/^Bing is keeping 2 URLs out of its results, which also keeps them out of Copilot answers\./)).not.toBeNull()
+  // The message leads to the rows it is about, and has nothing left to say there.
+  fireEvent.click(screen.getByRole('button', { name: 'See them in Site settings' }))
+  expect(screen.getByRole('tab', { name: 'Site settings' }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.queryByText(/^Bing is keeping/)).toBeNull()
   const settings = within(await screen.findByRole('list', { name: 'Bing site settings' }))
   await waitFor(() => expect(settings.getByText('Owner key needed')).not.toBeNull())
   expect(settings.getByRole('button', { name: /only to the site owner key/ })).not.toBeNull()
   expect(settings.getByText('87 today \u00b7 2,410 this month')).not.toBeNull()
-  // A setting the last sync never read shows a dash, not a zero.
-  expect(settings.getAllByText('\u2014').length).toBeGreaterThan(0)
+  // A setting the last sync never read says so, not a zero.
+  expect(settings.getAllByText('Not read yet').length).toBeGreaterThan(0)
   // Each setting is a list item; a disclosure sits inside one, never as one.
   for (const item of settings.getAllByRole('listitem')) expect(item.tagName).toBe('DIV')
   const blocked = settings.getByText('Blocked URLs').closest('details') as HTMLDetailsElement
@@ -277,11 +372,12 @@ test('site settings list one value per setting and open a setting to its rows', 
   blocked.open = true
   blocked.dispatchEvent(new Event('toggle'))
   await waitFor(() => expect(within(blocked).getAllByText('Full removal')).toHaveLength(2))
-  expect(within(blocked).getByText('Sep 2, 2026')).not.toBeNull()
+  expect(within(blocked).getByText('Sep 2')).not.toBeNull()
 })
 
 test('a sitemap index starts closed and opens on its sitemaps', async () => {
   mountBing({ sitemapIndex: true })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const toggle = await screen.findByRole('button', { name: 'Show the sitemaps in /sitemap_index.xml' })
   expect(screen.getByText('Index \u00b7 1 sitemap')).not.toBeNull()
   expect(screen.queryByTitle(`${SITE}page-sitemap.xml`)).toBeNull()
@@ -292,6 +388,7 @@ test('a sitemap index starts closed and opens on its sitemaps', async () => {
 
 test('a sitemap Bing is missing comes first, with a one-click add', async () => {
   const { requests } = mountBing()
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const add = await screen.findByRole('button', { name: 'Add to Bing' })
   const row = add.closest('tr') as HTMLElement
   expect(within(row).getByText('Missing')).not.toBeNull()
@@ -306,6 +403,7 @@ test('a sitemap Bing is missing comes first, with a one-click add', async () => 
 
 test('a sitemap Bing refuses stays missing, so it can be added again', async () => {
   const { requests } = mountBing({ submitFails: true })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const add = await screen.findByRole('button', { name: 'Add to Bing' })
   const row = add.closest('tr') as HTMLElement
   fireEvent.click(add)
@@ -316,18 +414,28 @@ test('a sitemap Bing refuses stays missing, so it can be added again', async () 
   expect(screen.getByText('1 missing')).not.toBeNull()
 })
 
-test('crawl figures live in Crawl by day, with errors flagged on the card', async () => {
+test('crawl figures live in Crawl by day, and the errors lead there', async () => {
+  pinClockIn2026()
   mountBing({ crawlErrors: 3 })
-  expect(await screen.findByText('3 crawl errors')).not.toBeNull()
-  expect(screen.getByRole('button', { name: /Bingbot got errors from 3 URLs on Oct 31, 2026/ })).not.toBeNull()
-  fireEvent.click(screen.getByRole('tab', { name: 'Crawl by day' }))
-  const day = (await screen.findByText('Oct 31, 2026', { selector: 'td' })).closest('tr') as HTMLElement
-  expect(within(day).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Oct 31, 2026', '40', '3', '2', '35', '1', '0', '2', '0', '0', '0', '0', '0', '0', '9'])
+  fireEvent.click(await screen.findByRole('tab', { name: 'Index and crawl' }))
+  expect(await screen.findByText(/^Bingbot got errors from 3 URLs on Oct 31\./)).not.toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'See the crawl by day' }))
+  const crawl = await screen.findByRole('table', { name: 'Crawl by day' })
+  expect(within(crawl).getAllByRole('columnheader').map(head => head.textContent)).toEqual(['Day', 'Crawled', 'In the index', 'Errors', '4xx', '5xx', 'Inbound links'])
+  const day = within(crawl).getByRole('button', { name: 'Oct 31' })
+  expect(within(day.closest('tr')!).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Oct 31', '40', '2', '3', '2', '0', '9'])
+  // The day opens on every count Bing reports.
+  fireEvent.click(day)
+  const sheet = within(await screen.findByRole('dialog', { name: 'Crawl on Oct 31' }))
+  expect(sheet.getAllByRole('term').map(term => `${term.textContent} ${term.nextElementSibling!.textContent}`)).toEqual([
+    'Crawled 40', 'In the index 2', 'Errors 3', 'Answered 2xx 35', 'Moved (301) 1', 'Moved for now (302) 0', 'Answered 4xx 2', 'Answered 5xx 0',
+    'Other answers 0', 'Blocked by robots.txt 0', 'Timeouts 0', 'DNS failures 0', 'Malware 0', 'Inbound links 9',
+  ])
 })
 
 test('an embed shows the stored data with no live reads or writes', async () => {
   mountBing({ embed: true })
-  fireEvent.click(await screen.findByRole('button', { name: 'Show details for garage heater' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'garage heater' }))
   expect(await screen.findByText('Not available here.')).not.toBeNull()
   expect(screen.queryByRole('button', { name: /Load pages from Bing/ })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Submit all to Bing' })).toBeNull()
@@ -342,7 +450,7 @@ test('the public demo shows saved coverage and inspections without unsupported r
   expect(screen.getByRole('button', { name: 'This demo includes saved index coverage and URL inspections.' })).not.toBeNull()
   expect(screen.queryByRole('tab', { name: 'Crawl by day' })).toBeNull()
   expect(screen.queryByRole('button', { name: /Submit/ })).toBeNull()
-  fireEvent.click(await screen.findByRole('tab', { name: 'Inspections (1)' }))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Inspections 1' }))
   expect(await screen.findByTitle(`${SITE}pricing/`)).not.toBeNull()
   expect(screen.queryByRole('textbox', { name: 'URL to inspect' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Disconnect', hidden: true })).toBeNull()
@@ -367,34 +475,35 @@ test('each Bing tab group takes one tab stop and switches its list from the keyb
   const answer = Promise.withResolvers<void>()
   const { requests } = mountBing({ inspectAnswer: answer.promise })
 
-  const queries = await screen.findByRole('tab', { name: 'Queries' })
-  const pages = screen.getByRole('tab', { name: 'Pages' })
+  const queries = await screen.findByRole('tab', { name: 'Queries 1' })
+  const pages = screen.getByRole('tab', { name: 'Pages 1' })
   expect([queries.tabIndex, pages.tabIndex]).toEqual([0, -1])
-  expect(await within(screen.getByRole('tabpanel', { name: 'Queries' })).findByRole('button', { name: 'Show details for garage heater' })).not.toBeNull()
+  expect(await within(screen.getByRole('tabpanel', { name: 'Queries 1' })).findByRole('button', { name: 'garage heater' })).not.toBeNull()
   queries.focus()
   fireEvent.keyDown(queries, { key: 'ArrowRight' })
   expect(document.activeElement).toBe(pages)
   expect([queries.tabIndex, pages.tabIndex]).toEqual([-1, 0])
-  expect(await within(screen.getByRole('tabpanel', { name: 'Pages' })).findByTitle(`${SITE}pricing/`)).not.toBeNull()
+  expect(await within(screen.getByRole('tabpanel', { name: 'Pages 1' })).findByTitle(`${SITE}pricing/`)).not.toBeNull()
 
-  const notIndexed = screen.getByRole('tab', { name: 'Not indexed (1)' })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Index and crawl' }))
+  const notIndexed = await screen.findByRole('tab', { name: 'Not indexed 1' })
   const lists = within(screen.getByRole('tablist', { name: 'Bing index and crawl lists' })).getAllByRole('tab')
   expect(lists.map(tab => [tab.textContent, tab.tabIndex])).toEqual([
-    ['Not indexed (1)', 0], ['Status unknown (0)', -1], ['Indexed (0)', -1], ['Inspections (1)', -1], ['Crawl by day', -1],
+    ['Not indexed 1', 0], ['Status unknown 0', -1], ['Indexed 0', -1], ['Inspections 1', -1], ['Crawl by day', -1],
   ])
-  expect(await within(screen.getByRole('tabpanel', { name: 'Not indexed (1)' })).findByTitle(`${SITE}old/`)).not.toBeNull()
+  expect(await within(screen.getByRole('tabpanel', { name: 'Not indexed 1' })).findByTitle(`${SITE}old/`)).not.toBeNull()
   notIndexed.focus()
   fireEvent.keyDown(notIndexed, { key: 'End' })
   const crawl = screen.getByRole('tab', { name: 'Crawl by day' })
   expect(document.activeElement).toBe(crawl)
   expect(await within(screen.getByRole('tabpanel', { name: 'Crawl by day' })).findByText('No crawl stats stored yet.')).not.toBeNull()
   fireEvent.keyDown(crawl, { key: 'ArrowLeft' })
-  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Inspections (1)' }))
-  expect(await within(screen.getByRole('tabpanel', { name: 'Inspections (1)' })).findByTitle(`${SITE}pricing/`)).not.toBeNull()
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Inspections 1' }))
+  expect(await within(screen.getByRole('tabpanel', { name: 'Inspections 1' })).findByTitle(`${SITE}pricing/`)).not.toBeNull()
   // Bing can hold a check for up to a minute, so the button says so and takes no second click.
   const url = screen.getByRole('textbox', { name: 'URL to inspect' })
   fireEvent.change(url, { target: { value: `${SITE}new/` } })
-  fireEvent.click(screen.getByRole('button', { name: 'Inspect' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect URL' }))
   expect(((await screen.findByRole('button', { name: 'Inspecting…' })) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.keyDown(url, { key: 'Enter' })
   answer.resolve()

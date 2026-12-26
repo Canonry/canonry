@@ -1,13 +1,17 @@
 import {
   canonicalMeasurementPlanV2,
   compileQueryClassifier,
+  MEASUREMENT_DRAFT_MAX_TARGETS,
   measurementPlanV2ChecksumJson,
   measurementPlanV2Schema,
+  measurementTargetQueryNames,
   measurementV2UsageEdgeKey,
   normalizeMeasurementExactUrl,
   normalizeMeasurementHost,
   normalizeMeasurementPathPrefix,
   qualifiedNameIncludesName,
+  unconfirmedTargetNameMessage,
+  unconfirmedTargetNames,
   type LocationContext,
   type MeasurementDraftAuthoring,
   type MeasurementDraftCompileCheck,
@@ -36,12 +40,6 @@ import { providerAdapterForName } from './provider-models.js'
 import type { ProviderAdapterInfo } from './settings.js'
 import { measurementMentionAliasKey } from './measurement-report.js'
 
-/**
- * Spec §6 requires the Target collections to serve a thousand rows. The
- * compiler refuses past that rather than letting a runaway sitemap import
- * become a plan nobody can publish and nobody can shrink.
- */
-export const MEASUREMENT_DRAFT_MAX_TARGETS = 1_000
 export const MEASUREMENT_DRAFT_MAX_QUERIES = 1_000
 /** A published revision is read whole on every run pin, so it stays small enough to hold in memory. */
 export const MEASUREMENT_PLAN_V2_MAX_BYTES = 4 * 1024 * 1024
@@ -106,10 +104,9 @@ export function proposeQueryClass(queryText: string, brandNames: readonly string
 export function proposeQueryClassForTarget(
   queryText: string,
   brandNames: readonly string[],
-  target: { label: string; aliases: readonly string[] } | undefined,
+  target: Parameters<typeof measurementTargetQueryNames>[0] | undefined,
 ): MeasurementDraftQueryClass {
-  const names = target ? [...brandNames, target.label, ...target.aliases] : brandNames
-  return proposeQueryClass(queryText, names)
+  return proposeQueryClass(queryText, target ? [...brandNames, ...measurementTargetQueryNames(target)] : brandNames)
 }
 
 /** True for the host itself and for its dot-boundary subdomains, never for a suffix match. */
@@ -336,9 +333,6 @@ export function compileMeasurementDraft(
   const queriesById = new Map(context.trackedQueries.map(query => [query.id, query.query]))
 
   const targets = authoring.targets
-  if (targets.length > MEASUREMENT_DRAFT_MAX_TARGETS) {
-    sink.fail('target-limit-exceeded', `A draft holds at most ${MEASUREMENT_DRAFT_MAX_TARGETS} Targets.`, ['targets'])
-  }
   const seenTargetKeys = new Set<string>()
   targets.forEach((target, index) => {
     if (seenTargetKeys.has(target.stableKey)) {
@@ -353,7 +347,14 @@ export function compileMeasurementDraft(
   if (included.length === 0) {
     sink.fail('no-included-targets', 'A published plan needs at least one included Target.', ['targets'])
   }
+  // Spec §6 requires the Target collections to serve a thousand rows. The
+  // compiler refuses past that rather than letting a runaway sitemap import
+  // become a plan nobody can read. What is left out never reaches the plan.
+  if (included.length > MEASUREMENT_DRAFT_MAX_TARGETS) {
+    sink.fail('target-limit-exceeded', `A plan measures at most ${MEASUREMENT_DRAFT_MAX_TARGETS} Targets, and ${included.length} are included.`, ['targets'])
+  }
 
+  const unconfirmed = new Set(unconfirmedTargetNames(included.map(entry => entry.target), context.brandNames))
   // Keyed rather than scanned: §6 sizes these collections at a thousand
   // Targets, where a linear search per matcher is a quadratic walk.
   const matcherClaims = new Map<string, string>()
@@ -402,8 +403,10 @@ export function compileMeasurementDraft(
         sink.fail('target-identity-alias-unqualified', 'An identity phrase must include a Property alias and additional identifying context.', ['targets', targetIndex, 'identityAliases', index])
       }
     })
-    if (aliases.length === 0) {
-      sink.warn('target-without-aliases', `Target "${target.label}" has no aliases, so it can be cited but never mentioned.`, ['targets', targetIndex, 'aliases'])
+    if (unconfirmed.has(target)) {
+      sink.warn('target-name-unconfirmed', unconfirmedTargetNameMessage(target.label), ['targets', targetIndex, 'aliases'])
+    } else if (aliases.length === 0) {
+      sink.warn('target-without-aliases', `Target "${target.label}" has no aliases, so it can be cited but never mentioned. The mention rate leaves out answers asked only for it.`, ['targets', targetIndex, 'aliases'])
     }
     compiledTargets.push({
       target: {
@@ -413,6 +416,7 @@ export function compileMeasurementDraft(
         ...(target.identityAliases === undefined ? {} : { identityAliases: canonicalStrings(target.identityAliases) }),
         urlMatchers: matchers,
         mentionNotApplicable: aliases.length === 0,
+        ...(aliases.length === 0 ? { nameUnconfirmed: true as const } : {}),
         discoveryIdentity: target.discoveryIdentity ?? null,
       },
       targetIndex,

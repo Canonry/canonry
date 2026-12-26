@@ -10,6 +10,10 @@ export const integrationStateSchema = z.enum(['ok', 'failing', 'stale', 'never-s
 export const IntegrationStates = integrationStateSchema.enum
 export type IntegrationState = z.infer<typeof integrationStateSchema>
 
+export const integrationScheduleStateSchema = z.enum(['on', 'off', 'none'])
+export const IntegrationScheduleStates = integrationScheduleStateSchema.enum
+export type IntegrationScheduleState = z.infer<typeof integrationScheduleStateSchema>
+
 const dateTimeSchema = z.string().datetime({ offset: true })
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
@@ -28,6 +32,14 @@ export const integrationStatusRowSchema = z.object({
   latestError: z.string().max(300).nullable(),
   dataThrough: dateSchema.nullable(),
   dataAgeDays: z.number().int().nonnegative().nullable(),
+  /** Effective schedule state for this source: enabled, paused/disabled, or unscheduled. */
+  schedule: integrationScheduleStateSchema.optional(),
+  /**
+   * When the update that has not come was due: the first one planned since the last that worked, or since
+   * the schedule was switched on. Null while nothing is late, before the first update, and without a
+   * schedule that is on.
+   */
+  overdueSince: dateTimeSchema.nullable().optional(),
   doctorChecks: z.array(z.string()),
 })
 export type IntegrationStatusRow = z.infer<typeof integrationStatusRowSchema>

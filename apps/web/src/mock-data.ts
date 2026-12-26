@@ -599,12 +599,17 @@ const baseProjectCommandCenters: ProjectCommandCenterVm[] = [
         notes: 'Case-study content is aging, opening room for Citypoint.',
       },
     ],
+    competitorNames: [
+      { domain: 'downtownsmiles.com', label: 'downtownsmiles.com' },
+      { domain: 'harbordental.com', label: 'harbordental.com' },
+      { domain: 'clearlineortho.com', label: 'clearlineortho.com' },
+    ],
     recentRuns: [runCitypointQueued, runCitypointVisibility],
     visibilitySweeps: [runCitypointVisibility],
     suggestedQueries: {
       rows: [
         { query: 'emergency dentist near me', impressions: 4200, clicks: 87, avgPosition: 8, reason: '4.2K impressions · ranks #8 on Google' },
-        { query: 'invisalign brooklyn cost', impressions: 1850, clicks: 32, avgPosition: 14, reason: '1.9K impressions · ranks #14 — close to top 10' },
+        { query: 'invisalign brooklyn cost', impressions: 1850, clicks: 32, avgPosition: 14, reason: '1.9K impressions · ranks #14, close to top 10' },
         { query: 'dental implants downtown brooklyn', impressions: 920, clicks: 18, avgPosition: 22, reason: '920 impressions · ranks #22' },
       ],
       totalCandidates: 8,
@@ -787,6 +792,7 @@ const baseProjectCommandCenters: ProjectCommandCenterVm[] = [
         notes: 'Strong case-result pages keep it in rotation.',
       },
     ],
+    competitorNames: [{ domain: 'shorelineinjury.com', label: 'shorelineinjury.com' }],
     recentRuns: [runHarborVisibility],
     visibilitySweeps: [runHarborVisibility],
     suggestedQueries: {
@@ -965,6 +971,7 @@ const baseProjectCommandCenters: ProjectCommandCenterVm[] = [
         notes: 'Heavy physician proof and patient-story content.',
       },
     ],
+    competitorNames: [{ domain: 'regionaljointcare.com', label: 'regionaljointcare.com' }],
     recentRuns: [runNorthstarVisibility],
     visibilitySweeps: [],
     suggestedQueries: {

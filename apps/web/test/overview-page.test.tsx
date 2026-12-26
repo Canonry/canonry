@@ -3,15 +3,28 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { getApiV1ProjectsQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
-import { projectDtoSchema, projectOverviewSummaryDtoSchema, whatChangedProjectItems, type ProjectDto, type ProjectOverviewWhatChangedDto } from '@canonry/canonry-contracts'
+import {
+  IntegrationScheduleStates,
+  IntegrationStates,
+  projectDtoSchema,
+  projectOverviewSummaryDtoSchema,
+  SchedulableRunKinds,
+  whatChangedProjectItems,
+  type IntegrationScheduleState,
+  type ProjectDto,
+  type ProjectOverviewWhatChangedDto,
+} from '@canonry/canonry-contracts'
 
 import { heyClient } from '../src/api.js'
-import { AccountProvider } from '../src/contexts/account-context.js'
+import { AccountProvider, type SignedInAccount } from '../src/contexts/account-context.js'
 import { createAppRouter } from '../src/router/router.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
+import { pinClockIn2026 } from './date-display.js'
 
 afterEach(() => {
   cleanup()
+  delete window.__CANONRY_CONFIG__
+  window.localStorage.clear()
 })
 
 const projectsKey = getApiV1ProjectsQueryKey({ client: heyClient })
@@ -62,19 +75,20 @@ const BETA = projectDtoSchema.parse({ id: 'proj_beta', name: 'beta', displayName
 
 /** A compact response, valid against the server's schema, with separate class populations. */
 function overviewWith(project: ProjectDto, whatChanged: ProjectOverviewWhatChangedDto) {
+  const revision = whatChanged.mode === 'advanced' ? 3 : null
   return projectOverviewSummaryDtoSchema.parse({
     project, whatChanged,
     queryClassScope: { queryClass: 'all', figures: ['queryCounts', 'visibilitySummary', 'competitorPressure'], note: 'All queries' },
     mentionCoverage: {
       selection: {
-        mode: 'simple', queryClass: 'all', scope: { id: 'project', label: 'Project', kind: 'project', targetCount: 1 },
-        provider: null, model: null, location: { kind: 'all' }, time: { from: null, to: null }, revision: null,
-        run: { id: 'run_latest', explicit: false }, provenance: { kind: 'frozen-simple', definitionRevision: null },
-        measurement: { state: 'measured', activeRevision: null, measuredRevision: null, awaitingSweep: false, pendingAssignmentCount: 0, completedAt: '2026-09-08T00:00:00.000Z' },
+        mode: whatChanged.mode, queryClass: 'all', scope: { id: 'project', label: 'Project', kind: 'project', targetCount: 1 },
+        provider: null, model: null, location: { kind: 'all' }, time: { from: null, to: null }, revision,
+        run: { id: 'run_latest', explicit: false }, provenance: { kind: revision ? 'frozen-advanced' : 'frozen-simple', definitionRevision: revision },
+        measurement: { state: 'measured', activeRevision: revision, measuredRevision: revision, awaitingSweep: false, pendingAssignmentCount: 0, completedAt: '2026-09-08T00:00:00.000Z' },
         availability: { state: 'available' },
       },
       populations: [
-        { queryClass: 'non-brand', queryCount: 2, answerCount: 4, mentionCoverage: { numerator: 1, denominator: 4, rate: 0.25 }, citationCoverage: { numerator: 2, denominator: 4, rate: 0.5 } },
+        { queryClass: 'non-brand', queryCount: 2, answerCount: 4, mentionCoverage: { numerator: 1, denominator: 4, rate: 0.25 }, citationCoverage: { numerator: 1, denominator: 2, rate: 0.5, unchecked: 2 } },
         { queryClass: 'branded', queryCount: 1, answerCount: 2, mentionCoverage: { numerator: 2, denominator: 2, rate: 1 }, citationCoverage: { numerator: 1, denominator: 2, rate: 0.5 } },
       ],
     },
@@ -87,19 +101,19 @@ function overviewWith(project: ProjectDto, whatChanged: ProjectOverviewWhatChang
 }
 
 /** The server's `whatChanged` for a checked project with these counts, its rows built as the server builds them. */
-function whatChanged(project: ProjectDto, counts: { mentions?: number; citations?: number; activeRunIds?: string[] } = {}): ProjectOverviewWhatChangedDto {
+function whatChanged(project: ProjectDto, counts: { mentions?: number; citations?: number; gainedMentions?: number; activeRunIds?: string[] } = {}): ProjectOverviewWhatChangedDto {
   const signal = (queryCount: number) => ({ queryCount, queries: [], truncated: false })
   const activeRunIds = counts.activeRunIds ?? []
   return {
     mode: 'simple',
-    latestCheck: { runIds: ['run_latest'], createdAt: '2026-09-08T00:00:00.000Z' },
+    latestCheck: { runIds: ['run_latest'], createdAt: '2026-09-08T12:00:00.000Z' },
     comparison: { state: 'available', previousRunIds: ['run_previous'] },
     lostMentions: signal(counts.mentions ?? 0),
     lostCitations: signal(counts.citations ?? 0),
-    gainedMentions: signal(0),
+    gainedMentions: signal(counts.gainedMentions ?? 0),
     gainedCitations: signal(0),
     activeRuns: { count: activeRunIds.length, runIds: activeRunIds },
-    items: whatChangedProjectItems(project, { lostMentionQueries: counts.mentions ?? 0, gainedMentionQueries: 0, lostCitationQueries: counts.citations ?? 0, gainedCitationQueries: 0, activeRuns: activeRunIds.length }),
+    items: whatChangedProjectItems(project, { lostMentionQueries: counts.mentions ?? 0, gainedMentionQueries: counts.gainedMentions ?? 0, lostCitationQueries: counts.citations ?? 0, gainedCitationQueries: 0, activeRuns: activeRunIds.length }),
   }
 }
 
@@ -109,7 +123,15 @@ function whatChanged(project: ProjectDto, counts: { mentions?: number; citations
  */
 async function renderOverviewOf(read: {
   projects?: ProjectDto[]
+  account?: SignedInAccount | null
+  withTrends?: boolean
+  /** The latest rates of a project's report, for each query class: mentioned and cited of ten answers, and mentioned before. */
+  tenths?: Record<string, Partial<Record<'non-brand' | 'branded', [mentioned: number, cited: number, before: number]>>>
+  trendFailureProjects?: Set<string>
   holdProject?: string
+  statusResponse?: () => unknown
+  /** Google Analytics' own read, for each project whose status lists it. */
+  visits?: (project: ProjectDto) => Response
   responseProject?: (project: ProjectDto) => ProjectDto
   runs: () => unknown[]
   whatChanged: (project: ProjectDto) => ProjectOverviewWhatChangedDto | null
@@ -119,11 +141,24 @@ async function renderOverviewOf(read: {
   let holding = Boolean(read.holdProject)
   let heldProject = read.holdProject
   const held: Array<() => void> = []
-  const restore = mockFetch((url) => {
+  const scheduleWrites: Array<{ projectName: string; body: unknown }> = []
+
+  const restore = mockFetch((url, init) => {
     const path = pathOf(url).split('?')[0]
+    const method = init?.method ?? 'GET'
     if (path === '/api/v1/projects') return jsonResponse(projects)
     if (path === '/api/v1/runs') return jsonResponse(read.runs())
     if (path === '/api/v1/runs/attention') return jsonResponse(NO_ACTIVITY)
+    if (path === '/api/v1/status') return jsonResponse(read.statusResponse ? read.statusResponse() : { projects: [] })
+    const schedMatch = path.match(/^\/api\/v1\/projects\/([^/]+)\/schedule$/)
+    if (schedMatch && method === 'PUT') {
+      const projectName = decodeURIComponent(schedMatch[1]!)
+      const body = JSON.parse(String(init?.body ?? '{}'))
+      scheduleWrites.push({ projectName, body })
+      return jsonResponse({ id: 'sched-refresh', ...body })
+    }
+    const visited = projects.find(candidate => path === `/api/v1/projects/${candidate.name}/ga/overview`)
+    if (visited && read.visits) return read.visits(visited)
     const project = projects.find(candidate => path === `/api/v1/projects/${candidate.name}/overview-summary`)
     if (project) {
       overviewReads += 1
@@ -136,6 +171,73 @@ async function renderOverviewOf(read: {
       return holding && (!heldProject || heldProject === project.id)
         ? new Promise<Response>(resolve => { held.push(() => resolve(respond())) }) : respond()
     }
+    if (read.withTrends && path.endsWith('/visibility-report')) {
+      const projectName = path.split('/')[4]
+      if (projectName && read.trendFailureProjects?.has(projectName)) {
+        return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Trend unavailable' } }, 500)
+      }
+      const pts = (path.includes('/beta/') ? ['latest'] : ['previous', 'latest']).map((runId, i) => ({
+        runId,
+        createdAt: runId === 'latest' ? '2026-12-11T12:00:00Z' : '2026-12-05T12:00:00Z',
+        continuity: { state: i ? 'comparable' : 'first' },
+        mentionCoverage: { rate: 0.25, numerator: 1, denominator: 4 },
+        citationCoverage: { rate: 0.5, numerator: 1, denominator: 2 },
+      }))
+      const tenths = projectName ? read.tenths?.[projectName] : undefined
+      const ofTen = (numerator: number) => ({ rate: numerator / 10, numerator, denominator: 10 })
+      return jsonResponse({
+        selection: { queryClass: 'all', scope: { kind: 'project' }, market: null, provider: null, model: null, location: { kind: 'all' }, availability: { state: 'available' } },
+        populations: tenths ? Object.entries(tenths).map(([queryClass, [mentioned, citedNow, before]]) => ({
+          queryClass,
+          summary: { queryCount: 5, answerCount: 10, mentionCoverage: ofTen(mentioned), citationCoverage: ofTen(citedNow) },
+          comparison: {
+            state: 'available', previousRun: { id: 'run_prev', createdAt: '2026-12-05T12:00:00Z' },
+            mentionCoverage: { state: 'available', previous: ofTen(before), delta: (mentioned - before) / 10 },
+            citationCoverage: { state: 'available', previous: ofTen(citedNow), delta: 0 },
+          },
+          trend: pts,
+        })) : [
+          {
+            queryClass: 'non-brand',
+            summary: { queryCount: 2, answerCount: 4, mentionCoverage: { rate: 0.25, numerator: 1, denominator: 4 }, citationCoverage: { rate: 0.5, numerator: 1, denominator: 2, unchecked: 2 } },
+            comparison: {
+              state: 'available',
+              previousRun: { id: 'run_prev', createdAt: '2026-12-05T12:00:00Z' },
+              // 1.49 points: rounded once it is 1, by way of 1.5 it would read as 2.
+              mentionCoverage: { state: 'available', previous: { numerator: 71, denominator: 268, rate: 0.2649 }, delta: -0.0149 },
+              citationCoverage: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0 },
+            },
+            trend: pts,
+          },
+          {
+            queryClass: 'branded',
+            summary: { queryCount: 1, answerCount: 2, mentionCoverage: { rate: 1, numerator: 2, denominator: 2 }, citationCoverage: { rate: 0.5, numerator: 1, denominator: 2 } },
+            comparison: { state: 'unavailable', reason: 'no-previous-run' },
+            trend: pts.map(p => ({ ...p, mentionCoverage: { rate: 1, numerator: 2, denominator: 2 } })),
+          },
+        ],
+      })
+    }
+    // An out-of-scope chart response cannot replace the project's latest check.
+    if (path.endsWith('/visibility-report')) {
+      return jsonResponse({
+        selection: { queryClass: 'all', scope: { id: 'group:1', label: 'Group', kind: 'group', targetCount: 1 }, market: null, provider: null, model: null, location: { kind: 'all' }, availability: { state: 'available' } },
+        populations: [
+          {
+            queryClass: 'non-brand',
+            summary: { queryCount: 2, answerCount: 4, mentionCoverage: { numerator: 1, denominator: 4, rate: 0.25 }, citationCoverage: { numerator: 1, denominator: 2, rate: 0.5, unchecked: 2 } },
+            comparison: { state: 'unavailable', reason: 'no-previous-run' },
+            trend: [],
+          },
+          {
+            queryClass: 'branded',
+            summary: { queryCount: 1, answerCount: 2, mentionCoverage: { numerator: 2, denominator: 2, rate: 1 }, citationCoverage: { numerator: 1, denominator: 2, rate: 0.5 } },
+            comparison: { state: 'unavailable', reason: 'no-previous-run' },
+            trend: [],
+          },
+        ],
+      })
+    }
     if (path === '/api/v1/settings') return jsonResponse({ providers: [] })
     return jsonResponse({})
   })
@@ -146,25 +248,20 @@ async function renderOverviewOf(read: {
   await router.load()
   render(
     <QueryClientProvider client={queryClient}>
-      <AccountProvider account={null}>
+      <AccountProvider account={read.account ?? null}>
         <RouterProvider router={router} />
       </AccountProvider>
     </QueryClientProvider>,
   )
-  const whatChangedRows = () => {
-    const section = screen.getByRole('heading', { level: 2, name: 'What changed' }).closest('section')!
-    return [...section.querySelectorAll('.attention-item')].map(row => ({
-      title: row.querySelector('.attention-title')?.textContent,
-      detail: row.querySelector('.attention-detail')?.textContent,
-      href: row.getAttribute('href'),
-    }))
-  }
+  const cards = () => [...document.querySelectorAll('a[data-card]')]
   const refetchRuns = () => act(async () => {
     await queryClient.refetchQueries({ queryKey: getApiV1RunsQueryKey({ client: heyClient, query: { kind: 'answer-visibility' } }) })
   })
   return {
-    whatChangedRows,
+    router,
+    cards,
     refetchRuns,
+    scheduleWrites,
     overviewReads: () => overviewReads,
     holdOverviewReads: () => { holding = true; heldProject = undefined },
     heldOverviewReads: () => held.length,
@@ -172,105 +269,360 @@ async function renderOverviewOf(read: {
   }
 }
 
-// The page loads no answer evidence, so rows derived in the browser could
-// never report a lost mention or citation. It lists what each overview says.
-test('What changed lists the rows each project\'s overview reports, in order', async () => {
-  const { whatChangedRows } = await renderOverviewOf({ runs: () => [], whatChanged: project => whatChanged(project, { mentions: 2, citations: 1 }) })
+test('Overview Charts and Table views switch signals and query classes independently, show excluded-answer titles, and retry failed trend reads', async () => {
+  const failing = new Set(['acme'])
+  const { cards } = await renderOverviewOf({
+    projects: [ACME],
+    runs: () => [],
+    withTrends: true,
+    trendFailureProjects: failing,
+    whatChanged: project => whatChanged(project),
+  })
 
-  await waitFor(() => expect(whatChangedRows()).toEqual([
-    { title: 'Acme Coatings lost mentions', detail: '2 queries lost a mention in the latest check.', href: '/projects/acme' },
-    { title: 'Acme Coatings lost citations', detail: '1 query lost a citation in the latest check.', href: '/projects/acme' },
+  const card = () => cards()[0]! as HTMLElement
+  await waitFor(() => expect(card()?.textContent).toContain('25.0%'))
+  expect(card().textContent).toContain('mentioned')
+
+  // Failed trend read exposes a dedicated Retry button in the sparkline slot; recovering draws the SVG sparkline.
+  const retryTrend = await screen.findByRole('button', { name: 'Retry trend for Acme Coatings' })
+  failing.delete('acme')
+  fireEvent.click(retryTrend)
+  await waitFor(() => expect(card().querySelector('svg path')).toBeTruthy())
+  expect(within(card()).getByText('1 pt')).toBeTruthy()
+  const lineColor = () => card().querySelector('svg path[stroke]')?.getAttribute('stroke')
+  expect(lineColor()).toBe('var(--you)')
+
+  // Cited keeps excluded-answers details on hover title without mixing Mentioned counts, and its line is teal.
+  fireEvent.click(screen.getByRole('radio', { name: 'Cited' }))
+  expect(lineColor()).toBe('var(--cited)')
+  expect(card().textContent).toContain('50.0%')
+  expect(card().textContent).toContain('cited')
+  expect(card().querySelector('[title*="2 of 4 answers had sources that could not be checked"]')).toBeTruthy()
+
+  // Branded switches independently from non-brand.
+  fireEvent.click(screen.getByRole('radio', { name: 'Mentioned' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
+  await waitFor(() => expect(card().textContent).toContain('100%'))
+  expect(card().getAttribute('href')).toBe('/projects/acme?queryClass=branded')
+
+  // Charts | Table switch toggles into the table view and persists preferences.
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  const table = await screen.findByRole('table')
+  expect(within(table).getByRole('button', { name: 'Mentioned' })).toBeTruthy()
+  expect(within(table).getByRole('button', { name: 'Cited' })).toBeTruthy()
+  expect(within(table).getByText('100%')).toBeTruthy()
+  expect(within(table).getByText('50.0%')).toBeTruthy()
+  expect(JSON.parse(window.localStorage.getItem('canonry:overview') ?? '{}')).toMatchObject({
+    view: 'table',
+    metric: 'mentioned',
+    queryClass: 'branded',
+  })
+})
+
+test('a drop in the other query class stands on its own line with its own value', async () => {
+  const { cards } = await renderOverviewOf({
+    projects: [ACME, BETA],
+    runs: () => [],
+    withTrends: true,
+    tenths: { acme: { 'non-brand': [5, 4, 5], branded: [6, 9, 9] }, beta: { 'non-brand': [3, 2, 7], branded: [6, 9, 9] } },
+    whatChanged: project => whatChanged(project),
+  })
+  const card = (name: string) => cards().find(node => node.textContent!.includes(name))!
+  // The first line is the picked class: half the answers, as before. The branded drop never reads as its change.
+  await waitFor(() => expect(card('Acme Coatings').textContent).toContain('Branded 60.0% mentioned'))
+  expect(card('Acme Coatings').textContent).toMatch(/50\.0%.*mentioned.*No change.*Branded 60\.0% mentioned.*30 pts/)
+  expect(card('Acme Coatings').getAttribute('href')).toBe('/projects/acme?queryClass=branded')
+  // A card whose own number fell says that, and nothing of the other class.
+  expect(card('Beta Roofing').textContent).toMatch(/30\.0%.*40 pts/)
+  expect(card('Beta Roofing').textContent).not.toContain('Branded')
+})
+
+test('each number of the Overview table sorts by its own column', async () => {
+  await renderOverviewOf({
+    projects: [ACME, BETA],
+    runs: () => [],
+    withTrends: true,
+    tenths: { acme: { 'non-brand': [8, 1, 8], branded: [9, 9, 9] }, beta: { 'non-brand': [2, 6, 2], branded: [9, 9, 9] } },
+    whatChanged: project => whatChanged(project),
+  })
+  fireEvent.click(await screen.findByRole('radio', { name: 'Table' }))
+  const table = await screen.findByRole('table')
+  await waitFor(() => expect(within(table).getByText('60.0%')).toBeTruthy())
+  const names = () => [...table.querySelectorAll('tbody tr')].map(row => ['Acme Coatings', 'Beta Roofing'].find(name => row.textContent!.includes(name)))
+  const sort = (name: string) => fireEvent.click(within(table).getByRole('button', { name }))
+  const sorted = () => [...table.querySelectorAll('th[aria-sort]')].map(th => `${th.textContent} ${th.getAttribute('aria-sort')}`)
+
+  sort('Cited')
+  await waitFor(() => expect([names(), sorted()]).toEqual([['Beta Roofing', 'Acme Coatings'], ['Cited descending']]))
+  sort('Cited')
+  await waitFor(() => expect([names(), sorted()]).toEqual([['Acme Coatings', 'Beta Roofing'], ['Cited ascending']]))
+  sort('Mentioned')
+  await waitFor(() => expect([names(), sorted()]).toEqual([['Acme Coatings', 'Beta Roofing'], ['Mentioned descending']]))
+})
+
+test('Overview header StoppedUpdates warning line lists stopped projects and enables daily updates for writers while gating viewers and embeds', async () => {
+  pinClockIn2026()
+  const statusWith = (schedule: IntegrationScheduleState, row: object = {}) => ({
+    projects: [
+      {
+        project: ACME.name,
+        displayName: ACME.displayName,
+        integrations: [
+          {
+            integration: 'ga',
+            label: 'Google Analytics',
+            runKind: 'ga-sync',
+            sourceId: null,
+            state: IntegrationStates.stale,
+            schedule,
+            lastSuccessAt: '2026-08-20T12:00:00.000Z',
+            dataThrough: '2026-08-20',
+            dataAgeDays: 19,
+            consecutiveFailures: 0,
+            latestError: null,
+            ...row,
+          },
+        ],
+      },
+    ],
+  })
+  const stoppedStatus = statusWith(IntegrationScheduleStates.none)
+  const visits = (syncedAt: string) => () => jsonResponse({
+    totals: { sessions: 274 }, previousTotals: { sessions: 200 }, changePct: { sessions: 37 }, days: [], syncedAt,
+  })
+
+  let turnedOn = false
+  const { scheduleWrites } = await renderOverviewOf({
+    projects: [ACME],
+    runs: () => [],
+    // The first daily update is still to come, so nothing is late and the last one is as old as before.
+    statusResponse: () => turnedOn ? statusWith(IntegrationScheduleStates.on, { overdueSince: null }) : stoppedStatus,
+    visits: visits('2026-08-20T12:00:00.000Z'),
+    whatChanged: project => whatChanged(project),
+  })
+
+  const warningTrigger = await screen.findByRole('button', { name: /Acme Coatings stopped updating/ })
+  fireEvent.click(warningTrigger)
+  expect(screen.getByText(/Google Analytics, last updated Aug 20/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  expect(await screen.findByText('Stopped Aug 20')).toBeTruthy()
+  turnedOn = true
+  fireEvent.click(screen.getByRole('button', { name: 'Turn on daily updates' }))
+
+  await waitFor(() => expect(scheduleWrites).toEqual([
+    {
+      projectName: 'acme',
+      body: {
+        kind: SchedulableRunKinds['data-refresh'],
+        preset: 'daily',
+        timezone: expect.any(String),
+        enabled: true,
+      },
+    },
   ]))
-  expect(screen.getByText('1 of 4 answers · 2 of 4 engines')).toBeTruthy()
-  const projectLink = screen.getByRole('link', { name: 'Acme Coatings', exact: true })
-  expect(projectLink.getAttribute('aria-description')).toBe('Citation Coverage · 50.0%')
-  expect(projectLink.querySelector('.sidebar-dot-positive')).toBeTruthy()
-  expect(screen.getByText('Low')).toBeTruthy()
+  expect(await screen.findByText('Updated Aug 20')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /stopped updating/ })).toBeNull()
+
+  // A schedule cannot mend a source that keeps failing.
+  cleanup()
+  await renderOverviewOf({
+    projects: [ACME],
+    runs: () => [],
+    statusResponse: () => statusWith(IntegrationScheduleStates.none, { state: IntegrationStates.failing }),
+    whatChanged: project => whatChanged(project),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Acme Coatings stopped updating/ }))
+  expect(screen.getByRole('link', { name: 'Open connections' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Turn on daily updates' })).toBeNull()
+
+  // Viewer sees the warning and link to Activity, but no Turn on daily updates button.
+  cleanup()
+  await renderOverviewOf({
+    projects: [ACME],
+    account: { name: 'viewer', role: 'viewer' },
+    runs: () => [],
+    statusResponse: () => stoppedStatus,
+    whatChanged: project => whatChanged(project),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Acme Coatings stopped updating/ }))
+  expect(screen.getByText(/Google Analytics, last updated Aug 20/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Turn on daily updates' })).toBeNull()
+
+  // Someone switched these updates off, so there is nothing to fix and no line. The visits keep their change until they are old.
+  for (const [lastSuccessAt, says] of [['2026-08-20T12:00:00.000Z', 'Paused since Aug 20'], [new Date(Date.now() - 3_600_000).toISOString(), '37.0%']] as const) {
+    cleanup()
+    await renderOverviewOf({
+      projects: [ACME],
+      runs: () => [],
+      statusResponse: () => statusWith(IntegrationScheduleStates.off, { lastSuccessAt }),
+      visits: visits(lastSuccessAt),
+      whatChanged: project => whatChanged(project),
+    })
+    const row = (await screen.findByRole('link', { name: /Acme Coatings/ })).closest('tr')!
+    expect(await within(row).findByText(says)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /stopped updating/ })).toBeNull()
+  }
+
+  // Embed suppresses StoppedUpdates altogether.
+  cleanup()
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
+  await renderOverviewOf({
+    projects: [ACME],
+    runs: () => [],
+    statusResponse: () => stoppedStatus,
+    whatChanged: project => whatChanged(project),
+  })
+  await screen.findByRole('heading', { level: 1, name: 'Overview' })
+  expect(screen.queryByRole('button', { name: /stopped updating/ })).toBeNull()
 })
 
 // Runs in progress come from the polled run list, so queuing or starting a
 // run reads no overview. A finished sweep reads it once, and the page keeps
-// the last rows meanwhile rather than blanking to its skeleton.
+// the card value meanwhile rather than blanking to its skeleton.
 test('runs in progress come from the run list, and only a finished sweep reads the overview again', async () => {
   const sweep = { id: 'run_live', projectId: ACME.id, kind: 'answer-visibility', trigger: 'manual', location: null, startedAt: '2026-09-09T00:00:00.000Z', error: null, createdAt: '2026-09-09T00:00:00.000Z' }
   let runs: unknown[] = []
-  let finished = false
-  const { whatChangedRows, refetchRuns, overviewReads, holdOverviewReads, heldOverviewReads, releaseOverviewReads } = await renderOverviewOf({
+  const { cards, refetchRuns, overviewReads, holdOverviewReads, heldOverviewReads, releaseOverviewReads } = await renderOverviewOf({
     runs: () => runs,
-    whatChanged: project => whatChanged(project, finished ? { mentions: 1 } : {}),
+    whatChanged: project => whatChanged(project),
   })
-  await waitFor(() => expect(whatChangedRows().map(row => row.title)).toEqual(['All projects stable']))
+  await waitFor(() => expect(cards()[0]?.textContent).toContain('25.0%'))
   const readsBefore = overviewReads()
 
   runs = [{ ...sweep, status: 'running', finishedAt: null }]
   await refetchRuns()
-  await waitFor(() => expect(whatChangedRows()).toEqual([
-    { title: 'Acme Coatings has active runs', detail: '1 run in progress.', href: '/runs' },
-  ]))
+  await waitFor(() => expect(screen.getAllByRole('status').some(el => el.textContent?.includes('AI check running'))).toBe(true))
   expect(overviewReads()).toBe(readsBefore)
 
   runs = [{ ...sweep, status: 'completed', finishedAt: '2026-09-09T00:05:00.000Z' }]
-  finished = true
   holdOverviewReads()
   await refetchRuns()
   await waitFor(() => expect(heldOverviewReads()).toBe(1))
-  expect(whatChangedRows().map(row => row.title)).toEqual(['All projects stable'])
+  expect(cards()[0]?.textContent).toContain('25.0%')
 
   await act(async () => { releaseOverviewReads() })
-  await waitFor(() => expect(whatChangedRows()).toEqual([
-    { title: 'Acme Coatings lost mentions', detail: '1 query lost a mention in the latest check.', href: '/projects/acme' },
-  ]))
-  expect(overviewReads()).toBe(readsBefore + 1)
+  await waitFor(() => expect(overviewReads()).toBe(readsBefore + 1))
 
   // A lower-sorted location finishes in the same logical sweep. The first
   // completed id is unchanged, but the combined evidence is now different.
   runs.push({ ...sweep, id: 'run_a', location: 'West', status: 'completed', finishedAt: '2026-09-09T00:06:00.000Z' })
-  finished = false
   await refetchRuns()
-  await waitFor(() => expect(whatChangedRows().map(row => row.title)).toEqual(['All projects stable']))
-  expect(overviewReads()).toBe(readsBefore + 2)
+  await waitFor(() => expect(overviewReads()).toBe(readsBefore + 2))
 })
 
-// A project whose overview failed has unknown changes, so the portfolio is
-// never called clear: the project is named instead.
-test.each(['failed', 'wrong-project'])('What changed names a project with a %s summary, after the projects that held steady', async failure => {
-  const { whatChangedRows } = await renderOverviewOf({
+// A project whose summary failed may still have AI checks, so no part of the page says it has none.
+// Visits have their own read, and only a refusal for a missing connection reads as not connected.
+test.each([
+  { failure: 'failed', status: 500, body: { error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, visits: 'Could not load', card: 'Visits could not load' },
+  { failure: 'wrong-project', status: 200, body: { totals: { sessions: null }, previousTotals: { sessions: null }, changePct: { sessions: null }, days: [], syncedAt: null }, visits: 'Not synced yet', card: 'Visits are not synced yet' },
+])('a project with a $failure summary says it could not load, never that it has no AI checks', async ({ failure, status, body, visits, card }) => {
+  const { cards } = await renderOverviewOf({
     projects: [ACME, BETA],
+    statusResponse: () => ({ projects: [ACME, BETA].map(project => ({ project: project.name, displayName: project.displayName, integrations: [{
+      integration: 'ga', label: 'Google Analytics', runKind: 'ga-sync', sourceId: null, state: IntegrationStates.ok, schedule: IntegrationScheduleStates.on,
+      lastSuccessAt: null, dataThrough: null, dataAgeDays: null, consecutiveFailures: 0, latestError: null,
+    }] })) }),
+    visits: project => project.id === ACME.id
+      ? jsonResponse(body, status)
+      : jsonResponse({ error: { code: 'VALIDATION_ERROR', message: 'Google Analytics is not connected.', details: { reason: 'integration-not-connected' } } }, 400),
     runs: () => [],
     whatChanged: project => project.id === ACME.id && failure === 'failed' ? null : whatChanged(project),
     responseProject: project => project.id === ACME.id && failure === 'wrong-project' ? BETA : project,
   })
 
-  await waitFor(() => expect(whatChangedRows()).toEqual([
-    { title: '1 project unchanged', detail: 'Beta Roofing. No mentions or citations changed since the previous check.', href: null },
-    { title: '1 project couldn\'t be loaded', detail: 'Acme Coatings. Its changes are unknown.', href: null },
-  ]))
-  expect(screen.getByText('No competitors set')).toBeTruthy()
+  await waitFor(() => {
+    const acme = cards().find(c => c.textContent?.includes('Acme Coatings'))
+    const beta = cards().find(c => c.textContent?.includes('Beta Roofing'))
+    expect(acme?.textContent).toContain('Could not load')
+    expect(beta?.textContent).toContain('25.0%')
+  })
+  const acmeCard = cards().find(c => c.textContent?.includes('Acme Coatings'))!
+  expect(acmeCard.textContent).not.toMatch(/Not measured|Not checked/)
+  expect(acmeCard.getAttribute('href')).toBe('/projects/acme')
+  expect(screen.getByText('2 projects, 1 with AI checks, 1 could not load')).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Visits only' })).toBeNull()
+
+  const cardOf = (project: ProjectDto) => cards().find(c => c.textContent?.includes(project.displayName!))!
+  fireEvent.click(screen.getByRole('radio', { name: 'Visits' }))
+  await waitFor(() => expect(cardOf(ACME).textContent).toContain(card))
+  await waitFor(() => expect(cardOf(BETA).textContent).toContain('Visits are not connected'))
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  const row = screen.getByRole('link', { name: /Acme Coatings/ }).closest('tr')!
+  // Mentioned, Cited and Latest check all come from the summary.
+  expect(within(row).getAllByText('Could not load')).toHaveLength(failure === 'failed' ? 4 : 3)
+  expect(within(row).getAllByText(visits).length).toBeGreaterThan(0)
+  expect(within(row).queryByText(/^(Not checked yet|Not connected)$/)).toBeNull()
+  expect(within(screen.getByRole('link', { name: /Beta Roofing/ }).closest('tr')!).getByText('Not connected')).toBeTruthy()
 })
 
-test('an initial pending summary cannot turn missing evidence into unmeasured metrics or an all-clear', async () => {
-  const { heldOverviewReads, releaseOverviewReads, whatChangedRows } = await renderOverviewOf({
+test('an initial pending summary cannot turn missing evidence into unmeasured metrics', async () => {
+  const { cards, heldOverviewReads, releaseOverviewReads } = await renderOverviewOf({
     projects: [ACME, BETA], holdProject: BETA.id, runs: () => [],
     whatChanged: project => project.id === BETA.id ? null : whatChanged(project),
   })
   await waitFor(() => expect(heldOverviewReads()).toBe(1))
-  // A slow sibling cannot hide the completed project's actual coverage.
-  expect(await screen.findByText('1 of 4 answers · 2 of 4 engines')).toBeTruthy()
+  // A slow sibling renders a busy skeleton while the completed sibling shows real coverage.
+  await waitFor(() => expect(cards()).toHaveLength(2))
+  const acmeCard = cards().find(c => c.textContent?.includes('Acme Coatings'))!
+  const betaCard = cards().find(c => c.textContent?.includes('Beta Roofing'))!
+  expect(acmeCard.textContent).toContain('25.0%')
+  expect(betaCard.querySelector('[aria-busy="true"]')).toBeTruthy()
   expect(screen.queryByText('Not measured')).toBeNull()
-  expect(screen.queryByText('All projects stable')).toBeNull()
-  expect(screen.queryByRole('heading', { name: 'What changed' })).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  const betaRow = screen.getByRole('link', { name: /Beta Roofing/ }).closest('tr')!
+  expect(betaRow.querySelectorAll('[aria-busy="true"]')).toHaveLength(3)
+  expect(within(betaRow).queryByText('Not checked yet')).toBeNull()
+
   await act(async () => { releaseOverviewReads() })
-  await waitFor(() => expect(whatChangedRows().map(row => row.title)).toEqual(['1 project unchanged', "1 project couldn't be loaded"]))
-  expect(screen.getByText('Beta Roofing. Its changes are unknown.')).toBeTruthy()
+  await waitFor(() => expect(within(betaRow).getAllByText('Could not load')).toHaveLength(3))
+  expect(betaRow.textContent).not.toMatch(/Not measured|Not checked yet/)
+})
+
+// The run list covers only the last 30 days, and Overview reads each project's
+// summary. An embed card displays the project's latest check date cleanly.
+test.each([
+  {
+    when: 'it ran recently',
+    latestCheck: { runIds: ['run_recent'], createdAt: '2026-09-08T12:00:00.000Z' },
+    expectedDate: 'Sep 8',
+  },
+  {
+    when: 'its latest check is older',
+    latestCheck: { runIds: ['run_old'], createdAt: '2026-07-02T12:00:00.000Z' },
+    expectedDate: 'Jul 2',
+  },
+  {
+    when: 'it has no check yet',
+    latestCheck: null,
+    expectedDate: 'Not checked',
+  },
+])('an embed card says when the project ran: $when', async ({ latestCheck, expectedDate }) => {
+  pinClockIn2026()
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
+  const { cards } = await renderOverviewOf({
+    runs: () => [],
+    whatChanged: project => ({
+      ...whatChanged(project),
+      latestCheck,
+      ...(latestCheck ? {} : { comparison: { state: 'unavailable' as const, reason: 'not-measured' as const } }),
+    }),
+  })
+
+  await waitFor(() => expect(cards()[0]?.textContent).toContain(expectedDate))
+  expect(screen.queryByRole('link', { name: 'Add project' })).toBeNull()
 })
 
 // The failure keeps the destination's one name, the sidebar link's.
 test('when the project list cannot load, the page is named Overview and offers a retry', async () => {
   const { projectReads } = await renderUnavailableOverview()
 
-  expect(await screen.findByRole('heading', { level: 1, name: 'Overview unavailable' })).toBeTruthy()
-  expect(screen.getByText('Canonry could not load the project list.')).toBeTruthy()
-  expect(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry loading projects' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Overview', exact: true })).toBeTruthy()
+  const failed = await screen.findByRole('alert')
+  expect(within(failed).getByText('Could not load your projects.')).toBeTruthy()
+  expect(within(failed).getByRole('button', { name: 'Try again' })).toBeTruthy()
+  // Signing in is no way out: a session that ended opens the sign-in by itself.
+  expect(within(failed).queryByText(/sign in/i)).toBeNull()
   const sidebar = screen.getByRole('complementary', { name: 'Primary navigation' })
   expect(within(sidebar).getByRole('link', { name: 'Overview', exact: true }).getAttribute('href')).toBe('/')
   expect(within(sidebar).queryByRole('link', { name: 'Setup' })).toBeNull()
@@ -283,10 +635,9 @@ test('when the project list cannot load, the page is named Overview and offers a
 // A failed read retries through `pending`. The shell used to swap the page for
 // its skeleton then, and the page's remount retried at once: thousands of
 // reads a second, with the failure never on screen.
-
 test('a failed retry settles without a remount loop or loss of focus', async () => {
   const { queryClient, projectReads, holdReads, releaseReads } = await renderUnavailableOverview()
-  const retry = await screen.findByRole('button', { name: 'Retry loading projects' })
+  const retry = await screen.findByRole('button', { name: 'Try again' })
   await waitFor(() => expect(queryClient.getQueryState(projectsKey)?.fetchStatus).toBe('idle'))
   const readsBefore = projectReads()
 
@@ -297,15 +648,15 @@ test('a failed retry settles without a remount loop or loss of focus', async () 
   // The query drops its error while the retry is in flight.
   expect(queryClient.getQueryState(projectsKey)?.status).toBe('pending')
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
-  expect(screen.getByRole('heading', { level: 1, name: 'Overview unavailable' })).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('Could not load your projects.')
   expect(document.activeElement).toBe(retry)
 
   releaseReads()
   await waitFor(() => expect(queryClient.getQueryState(projectsKey)).toMatchObject({ status: 'error', fetchStatus: 'idle' }))
   // A remount immediately retries the failed list. Flush the query notification
-  // and require the same control to survive the pending → error transition.
+  // and require the same control to survive the pending -> error transition.
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   expect(projectReads()).toBeLessThan(10)
-  expect(screen.getByRole('heading', { level: 1, name: 'Overview unavailable' })).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('Could not load your projects.')
   expect(document.activeElement).toBe(retry)
 })

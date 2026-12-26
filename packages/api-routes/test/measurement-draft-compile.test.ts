@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { answerServiceCatalogFields, measurementDraftAuthoringSchema, routeFamiliesOf } from '@canonry/canonry-contracts'
+import { answerServiceCatalogFields, MEASUREMENT_DRAFT_MAX_TARGETS, measurementDraftAuthoringSchema, routeFamiliesOf } from '@canonry/canonry-contracts'
 import { createFakeAnswerServiceAdapter, FAKE_SERVICE_ID, fakeServiceDescriptor } from '@canonry/canonry-provider-answer-services/testing'
 import { compileMeasurementDraft } from '../src/measurement-draft-compile.js'
 import { invalidProviderSelections } from '../src/provider-models.js'
@@ -201,6 +201,20 @@ describe('measurement draft compiler', () => {
       trackedQueries: [{ id: 'q-best', query: 'best apartments downtown' }],
     })
     expect(result.checks.filter(check => check.ruleId === 'target-url-matcher-ambiguous')).toEqual([])
+  })
+
+  it('counts only included Properties against the limit, so leaving some out makes a setup publishable again', () => {
+    const limitCheck = (included: number) => {
+      const targets = Array.from({ length: MEASUREMENT_DRAFT_MAX_TARGETS + 1 }, (_, index) => ({
+        stableKey: `p-${index}`, label: `Property ${index}`, status: index < included ? 'included' as const : 'excluded' as const,
+        aliases: [], urlMatchers: [`https://northwind.example/p/${index}`], source: 'manual' as const,
+      }))
+      return compileMeasurementDraft({ defaultContext: { providers: ['openai'], locations: [] }, targets, assignments: [], groups: [] }, {
+        canonicalDomain: 'northwind.example', ownedDomains: [], brandNames: ['Northwind'], locations: [], trackedQueries: [],
+      }).checks.filter(check => check.ruleId === 'target-limit-exceeded')
+    }
+    expect(limitCheck(MEASUREMENT_DRAFT_MAX_TARGETS)).toEqual([])
+    expect(limitCheck(MEASUREMENT_DRAFT_MAX_TARGETS + 1)).toEqual([expect.objectContaining({ severity: 'fail', path: ['targets'] })])
   })
 
   it('uses original Property indices for every unassigned Property', () => {

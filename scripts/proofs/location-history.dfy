@@ -9,16 +9,27 @@ datatype TimelinePoint = TimelinePoint(runId: string, createdAt: string, citatio
 datatype TimelineBaseline = TimelineBaseline(answerMentioned: bool, lastMeasured: Option<string>)
 datatype TimelineHistory = TimelineHistory(slots: map<Option<string>, TimelineBaseline>, points: seq<TimelinePoint>)
 
-// Independent specification. Select a history before interpreting either
-// signal. The query has a single history. In an engine or model history even
-// the unlocated answers belong to a separate group from every named location.
-ghost function TimelinePrior(xs: seq<TimelineAnswer>, series: TimelineSeries, key: Option<string>): seq<TimelineAnswer>
+// Independent specification. The place an answer counts for. An engine that
+// applied its location names it on the answer. One that ignored it names none,
+// and the answer counts where its run asked from (`places`). It has no place
+// only if its run stores none either.
+ghost function TimelinePlace(row: TimelineAnswer, places: map<string, Option<string>>): Option<string> {
+  match row.location
+  case Some(applied) => Some(applied)
+  case None => if row.runId in places then places[row.runId] else None
+}
+
+// Select a history before interpreting either signal. The query has a single
+// history. In an engine or model history the answers of runs without a place
+// belong to a separate group from every named location.
+ghost function TimelinePrior(xs: seq<TimelineAnswer>, places: map<string, Option<string>>, series: TimelineSeries,
+                             key: Option<string>): seq<TimelineAnswer>
   decreases |xs|
 {
   if |xs| == 0 then [] else
   var row := xs[|xs|-1];
-  var keep := if series == QuerySeries then key.None? else row.location == key;
-  TimelinePrior(xs[..|xs|-1], series, key) + (if keep then [row] else [])
+  var keep := if series == QuerySeries then key.None? else TimelinePlace(row, places) == key;
+  TimelinePrior(xs[..|xs|-1], places, series, key) + (if keep then [row] else [])
 }
 
 // Search backwards for the last answer with sources. The previous mention
@@ -50,22 +61,23 @@ ghost function ExpectedPoint(prior: seq<TimelineAnswer>, row: TimelineAnswer, ti
     canonical, TimelineLabel(mentioned, row.answerMentioned, canonical), row.location)
 }
 
-lemma TimelineBaselines(xs: seq<TimelineAnswer>, times: map<string, string>, series: TimelineSeries, key: Option<string>)
-  ensures var prior := TimelinePrior(xs, series, key);
-    var slots := ComputeTransitions(xs, times, series).slots;
+lemma TimelineBaselines(xs: seq<TimelineAnswer>, times: map<string, string>, places: map<string, Option<string>>,
+                        series: TimelineSeries, key: Option<string>)
+  ensures var prior := TimelinePrior(xs, places, series, key);
+    var slots := ComputeTransitions(xs, times, places, series).slots;
     (key in slots <==> |prior| > 0) &&
     (key in slots ==> slots[key] == TimelineBaseline(prior[|prior|-1].answerMentioned, LastCitation(prior)))
-  ensures var measured := LastCitation(TimelinePrior(xs, series, key));
+  ensures var measured := LastCitation(TimelinePrior(xs, places, series, key));
     measured == None || measured == Some("cited") || measured == Some("not-cited")
   decreases |xs|
 {
   if |xs| > 0 {
     var before := xs[..|xs|-1];
-    TimelineBaselines(before, times, series, key);
+    TimelineBaselines(before, times, places, series, key);
     var row := xs[|xs|-1];
-    if (if series == QuerySeries then key.None? else row.location == key) {
-      var prior := TimelinePrior(before, series, key);
-      var next := TimelinePrior(xs, series, key);
+    if (if series == QuerySeries then key.None? else TimelinePlace(row, places) == key) {
+      var prior := TimelinePrior(before, places, series, key);
+      var next := TimelinePrior(xs, places, series, key);
       assert next == prior + [row];
       assert next[..|next|-1] == prior;
       assert next[|next|-1] == row;
@@ -74,43 +86,48 @@ lemma TimelineBaselines(xs: seq<TimelineAnswer>, times: map<string, string>, ser
         assert LastCitation(prior) == None;
       }
     } else {
-      assert TimelinePrior(xs, series, key) == TimelinePrior(before, series, key);
+      assert TimelinePrior(xs, places, series, key) == TimelinePrior(before, places, series, key);
     }
   }
 }
 
 // No point can be lost or duplicated. Relate every output position to the
 // prefix strictly before that position, including repeated rows and IDs.
-lemma TimelinePoints(xs: seq<TimelineAnswer>, times: map<string, string>, series: TimelineSeries, i: nat)
-  ensures |ComputeTransitions(xs, times, series).points| == |xs|
+lemma TimelinePoints(xs: seq<TimelineAnswer>, times: map<string, string>, places: map<string, Option<string>>,
+                     series: TimelineSeries, i: nat)
+  ensures |ComputeTransitions(xs, times, places, series).points| == |xs|
   ensures i < |xs| ==>
-    (var key := if series == QuerySeries then None else xs[i].location;
-     ComputeTransitions(xs, times, series).points[i] == ExpectedPoint(TimelinePrior(xs[..i], series, key), xs[i], times))
+    (var key := if series == QuerySeries then None else TimelinePlace(xs[i], places);
+     ComputeTransitions(xs, times, places, series).points[i] ==
+       ExpectedPoint(TimelinePrior(xs[..i], places, series, key), xs[i], times))
   decreases |xs|
 {
   if |xs| > 0 {
     var before := xs[..|xs|-1];
-    TimelinePoints(before, times, series, i);
+    TimelinePoints(before, times, places, series, i);
     if i == |before| {
-      var key := if series == QuerySeries then None else xs[i].location;
-      TimelineBaselines(before, times, series, key);
+      var key := if series == QuerySeries then None else TimelinePlace(xs[i], places);
+      TimelineBaselines(before, times, places, series, key);
     } else if i < |before| {
       assert before[..i] == xs[..i];
     }
   }
 }
 
-// Arbitrary insertions, removals or changes in all other locations cannot
-// change the next point for this location, including the null location.
+// Arbitrary insertions, removals or changes in all other places, even by
+// answers that name no location, cannot change the next point for this place.
+// The empty place of runs that asked from no location is one of them.
 lemma TimelineScopes(xs: seq<TimelineAnswer>, ys: seq<TimelineAnswer>, row: TimelineAnswer,
-                     times: map<string, string>, series: TimelineSeries)
-  ensures |ComputeTransitions(xs + [row], times, series).points| > |xs|
-  ensures |ComputeTransitions(ys + [row], times, series).points| > |ys|
-  ensures series != QuerySeries && TimelinePrior(xs, series, row.location) == TimelinePrior(ys, series, row.location)
-    ==> ComputeTransitions(xs + [row], times, series).points[|xs|] == ComputeTransitions(ys + [row], times, series).points[|ys|]
+                     times: map<string, string>, places: map<string, Option<string>>, series: TimelineSeries)
+  ensures |ComputeTransitions(xs + [row], times, places, series).points| > |xs|
+  ensures |ComputeTransitions(ys + [row], times, places, series).points| > |ys|
+  ensures var key := TimelinePlace(row, places);
+    series != QuerySeries && TimelinePrior(xs, places, series, key) == TimelinePrior(ys, places, series, key)
+    ==> ComputeTransitions(xs + [row], times, places, series).points[|xs|] ==
+        ComputeTransitions(ys + [row], times, places, series).points[|ys|]
 {
-  TimelinePoints(xs + [row], times, series, |xs|);
-  TimelinePoints(ys + [row], times, series, |ys|);
+  TimelinePoints(xs + [row], times, places, series, |xs|);
+  TimelinePoints(ys + [row], times, places, series, |ys|);
   assert (xs + [row])[..|xs|] == xs;
   assert (ys + [row])[..|ys|] == ys;
 }

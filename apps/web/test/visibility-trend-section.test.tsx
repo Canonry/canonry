@@ -4,7 +4,10 @@ import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { formatCalendarDay } from '@canonry/canonry-contracts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  delete window.__CANONRY_CONFIG__
+})
 
 // Expose the fields each mounted line reads from the chart without drawing SVG.
 vi.mock('recharts', async () => {
@@ -16,15 +19,15 @@ vi.mock('recharts', async () => {
   return {
     ResponsiveContainer: passthrough,
     ComposedChart: ({ data, children }: { data: Rows; children: React.ReactNode }) =>
-      <ChartData.Provider value={data}>{children}</ChartData.Provider>,
+      <ChartData.Provider value={data ?? []}>{children}</ChartData.Provider>,
     CartesianGrid: nul,
     XAxis: nul,
     YAxis: nul,
     Tooltip: nul,
     Legend: nul,
-    Line: function Line({ name, dataKey }: { name: string; dataKey: string }) {
+    Line: function Line({ name, dataKey, stroke }: { name: string; dataKey: string; stroke: string }) {
       const points = useContext(ChartData).map(row => row[dataKey])
-      return <span data-testid={`trend-line-${name}`} data-points={JSON.stringify(points)} />
+      return <span data-testid={`trend-line-${name}`} data-points={JSON.stringify(points)} data-stroke={stroke} />
     },
     Area: nul,
     Bar: nul,
@@ -32,12 +35,23 @@ vi.mock('recharts', async () => {
     Cell: nul,
     ReferenceArea: nul,
     ReferenceLine: nul,
+    useXAxisScale: () => undefined,
+    useYAxisScale: () => undefined,
   }
 })
 
-import { CITATION_NOT_MEASURED_TREND_COPY, VisibilityTrendSection } from '../src/components/project/VisibilityTrendSection.js'
+vi.mock('../src/hooks/use-drawer.js', () => ({ useDrawer: () => ({ openEvidence: vi.fn() }) }))
+
+import { CITATION_NOT_MEASURED_TREND_COPY, VisibilityOverview, VisibilityTrendSection } from '../src/components/project/VisibilityTrendSection.js'
+import { EvidenceTable } from '../src/components/project/EvidenceTable.js'
+import { PageHeadTarget } from '../src/components/project/page-head.js'
+import { useProjectDashboard } from '../src/queries/use-project-dashboard.js'
 import { mockFetch, jsonResponse } from './mock-fetch.js'
 import { cancelledSweepBetweenMetrics, removedAndReAddedMetrics, roundTripInsidePointMetrics } from './basket-scenarios-fixture.js'
+
+function enableEmbed() {
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true, renderToken: 'embed-token' } }
+}
 
 function provider(citationRate: number, mentionRate: number) {
   return { citationRate, cited: 1, total: 4, citationNotMeasured: 0, mentionRate, mentionedCount: 2 }
@@ -80,11 +94,6 @@ function metricsDto(
   }
 }
 
-// Shaped like the API actually emits: FULL ISO everywhere (the route stamps
-// `toISOString()`), with the synthetic bucket boundary deliberately NOT equal to
-// the sweep times inside it — that gap is what production looks like and what a
-// date-only fixture cannot reproduce. Date rendering itself is pinned in
-// `visibility-trend-dates.test.tsx`, which also pins a non-UTC timezone.
 const TWO_BUCKETS = [
   {
     startDate: '2026-04-01T00:00:00.000Z', endDate: '2026-04-08T00:00:00.000Z',
@@ -109,24 +118,20 @@ const TWO_BUCKETS = [
   },
 ]
 
-/** What the server reports for TWO_BUCKETS: first bucket to latest, per series. */
 const TWO_BUCKETS_CHANGE: WindowChange = {
   citationRate: { first: 0.25, latest: 0.75, delta: 0.5 },
   mentionRate: { first: 0.5, latest: 0.5, delta: 0 },
   mentionShare: { first: 0.25, latest: 0.75, delta: 0.5 },
 }
 
-/** The "What changed" disclosure under the trend card. */
 function whatChanged(): HTMLElement {
   return document.querySelector<HTMLElement>('details.av-wc')!
 }
 
-/** Each change row as [group, date, from, to]; a continued group names itself for screen readers only. */
 function changeRows(root: HTMLElement): string[][] {
   return [...root.querySelectorAll('.av-change-table tbody tr')].map(row => [...row.children].map(cell => (cell.textContent ?? '').replace(/\u00a0/g, ' ')))
 }
 
-/** The headline's label and figure as a screen reader reads them, in order, sr-only text included. */
 function headlineText(): string {
   return [
     document.querySelector('.visibility-trend-current-label')?.textContent,
@@ -134,23 +139,36 @@ function headlineText(): string {
   ].join(' ')
 }
 
-/** The bullets of the Details list directly under `root`. */
 function detailsText(root: Element): string[] {
   const details = [...root.querySelectorAll(':scope > details.av-details, :scope .av-wc-body > details.av-details')][0]
   return [...(details?.querySelectorAll(':scope > .av-details-list > li') ?? [])].map(item => item.textContent ?? '')
 }
 
-function renderSection(competitorDomains: readonly string[] = [], initialData?: ReturnType<typeof metricsDto>) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, initialData, initialDataUpdatedAt: 0 } } })
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={competitorDomains} />
-    </QueryClientProvider>,
-  )
+function allTooltipTexts(container: HTMLElement): string[] {
+  const buttons = within(container).queryAllByRole('button')
+  return buttons.flatMap((btn) => {
+    fireEvent.click(btn)
+    const text = (screen.queryByRole('tooltip') ?? document.querySelector('.material-tooltip'))?.textContent
+    fireEvent.click(btn)
+    return text ? [text] : []
+  })
 }
 
-// These model events and anchors are observed instants at UTC midnight, not
-// calendar dates. A New York viewer saw them on the preceding evening.
+/** A tracked competitor without a name. */
+const site = (domain: string) => ({ domain, label: domain })
+
+function renderEmbedSection(competitorDomains: readonly string[] = [], view: 'engines' | 'default' = 'engines', initialData?: ReturnType<typeof metricsDto>) {
+  enableEmbed()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, initialData, initialDataUpdatedAt: 0 } } })
+  const page = render(
+    <QueryClientProvider client={queryClient}>
+      <VisibilityTrendSection projectName="test-project" competitors={competitorDomains.map(site)} />
+    </QueryClientProvider>,
+  )
+  if (view === 'engines') fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentioned' } })
+  return page
+}
+
 const MODEL_EVENT_TIMEZONES = [
   { timezone: 'America/New_York', changeDay: 'Apr 7', anchorDay: 'Mar 24' },
   { timezone: 'Pacific/Auckland', changeDay: 'Apr 8', anchorDay: 'Mar 25' },
@@ -168,32 +186,158 @@ function observeInTimezone(timezone: string) {
   })
 }
 
-test('defaults to the by-engine view with a per-engine legend, and toggles to all-engines', async () => {
+const PROVENANCE = { kind: 'frozen-simple', definitionRevision: null } as const
+
+function makeV8Report(overrides: {
+  queryClass?: 'non-brand' | 'branded' | 'unknown'
+  trend?: Array<{
+    runId: string
+    createdAt: string
+    mentionNum: number
+    mentionDenom: number
+    citedNum: number
+    citedDenom: number
+    continuityState?: 'first' | 'comparable' | 'definition-changed' | 'model-changed'
+    queryCount?: number
+    /** Some of its answers are missing, so the server gives it no rates. */
+    unfinished?: boolean
+  }>
+  providers?: string[]
+  latestRunId?: string | null
+  completedAt?: string | null
+  /** The check before the newest one, wherever it falls. Without it a lone check is the project's first. */
+  previousCheckAt?: string
+} = {}) {
+  const queryClass = overrides.queryClass ?? 'non-brand'
+  const trendPoints = overrides.trend ?? [
+    { runId: 'run-1', createdAt: '2026-04-03T14:20:00.000Z', mentionNum: 2, mentionDenom: 4, citedNum: 1, citedDenom: 4, continuityState: 'first' as const },
+    { runId: 'run-2', createdAt: '2026-04-11T08:05:00.000Z', mentionNum: 2, mentionDenom: 4, citedNum: 3, citedDenom: 4, continuityState: 'comparable' as const },
+  ]
+  const last = trendPoints.at(-1)
+  const coverage = (numerator: number, denominator: number, unfinished = false) => unfinished
+    ? { numerator: null, denominator: null, rate: null, reason: 'evidence-incomplete' }
+    : { numerator, denominator, rate: denominator > 0 ? numerator / denominator : null }
+  return {
+    selection: {
+      mode: 'simple',
+      queryClass,
+      scope: { id: 'project', label: 'Whole site', kind: 'project', targetCount: 1 },
+      provider: null,
+      model: null,
+      location: { kind: 'all' },
+      time: { from: null, to: null },
+      revision: null,
+      run: { id: overrides.latestRunId !== undefined ? overrides.latestRunId : (last?.runId ?? null), explicit: false },
+      provenance: PROVENANCE,
+      measurement: {
+        state: last ? 'measured' : 'not-measured',
+        activeRevision: null,
+        measuredRevision: null,
+        awaitingSweep: false,
+        pendingAssignmentCount: 0,
+        completedAt: overrides.completedAt !== undefined ? overrides.completedAt : (last?.createdAt ?? null),
+      },
+      availability: { state: 'available' },
+    },
+    scopeOptions: [{ id: 'project', label: 'Whole site', kind: 'project', targetCount: 1 }],
+    filterOptions: { providers: overrides.providers ?? ['gemini'], models: [], locations: [{ kind: 'all' }] },
+    populations: [{
+      queryClass,
+      summary: {
+        queryCount: 4,
+        answerCount: last?.mentionDenom ?? 0,
+        mentionCoverage: last ? coverage(last.mentionNum, last.mentionDenom, last.unfinished) : { numerator: null, denominator: null, rate: null },
+        citationCoverage: last ? coverage(last.citedNum, last.citedDenom, last.unfinished) : { numerator: null, denominator: null, rate: null },
+        propertyReach: { numerator: null, denominator: null, rate: null, reason: 'no-population' },
+        outcomes: { bothSignals: 0, mentionedOnly: 0, citedOnly: 0, neither: 0, notMeasured: 0, total: 0 },
+      },
+      comparison: trendPoints.length === 1
+        ? { state: 'unavailable', reason: overrides.previousCheckAt ? 'definition-changed' : 'no-previous-run', previousRun: overrides.previousCheckAt ? { id: 'run-0', createdAt: overrides.previousCheckAt } : null }
+        : undefined,
+      trend: trendPoints.map((pt, idx) => ({
+        runId: pt.runId,
+        createdAt: pt.createdAt,
+        revision: null,
+        provenance: PROVENANCE,
+        queryCount: pt.queryCount ?? 4,
+        answerCount: pt.mentionDenom,
+        mentionCoverage: coverage(pt.mentionNum, pt.mentionDenom, pt.unfinished),
+        citationCoverage: coverage(pt.citedNum, pt.citedDenom, pt.unfinished),
+        continuity: { state: pt.continuityState ?? (idx === 0 ? 'first' : 'comparable'), comparedRunId: idx > 0 ? trendPoints[idx - 1]!.runId : null },
+      })),
+      queries: { items: [], nextCursor: null, total: 0 },
+      evidence: { items: [], nextCursor: null, total: 0 },
+      competitorAvailability: { state: 'available' },
+      competitors: [],
+      observedCompetitors: [],
+      breakdown: { providers: [], properties: [], groups: [] },
+    }],
+  }
+}
+
+/** The page's one header, where the section writes the date of the check it shows. */
+function WithPageHead({ children }: { children: React.ReactNode }) {
+  const [line, setLine] = React.useState<HTMLElement | null>(null)
+  const head = React.useMemo(() => ({ line, actions: null }), [line])
+  return <PageHeadTarget.Provider value={head}><p ref={setLine} data-testid="page-subtitle" />{children}</PageHeadTarget.Provider>
+}
+
+function emptyLandscape(queryClass = 'non-brand') {
+  return {
+    window: '90d',
+    scope: { kind: 'project' },
+    project: null,
+    pinned: [],
+    observed: [],
+    otherSources: [],
+    evidence: { answeredResults: 0, sourceResults: 0, missingAnswerTextResults: 0, mentionCredits: 0, incompleteSourceResults: 0, excludedProbeResults: 0, excludedNonCompletedResults: 0 },
+    filters: { scope: 'project', groupKey: null, provider: null, queryClass, location: null, runId: null },
+    truncated: false,
+  }
+}
+
+test('describes coincident Simple series and removes the note for a single signal', async () => {
+  onTestFinished(mockFetch((url) => {
+    const path = url.split('?')[0]!
+    if (path.endsWith('/notes')) return jsonResponse({ notes: [] })
+    return jsonResponse(metricsDto(TWO_BUCKETS.map(bucket => ({
+      ...bucket, citationRate: bucket.mentionRate, cited: bucket.mentionedCount,
+    }))))
+  }))
+  renderEmbedSection([], 'default')
+  const note = await screen.findByText('Mention and citation rates match at every point.')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Cited' }))
+  expect(note.isConnected).toBe(false)
+})
+
+test('opens with both signals, protects the last line, then breaks one signal down by engine', async () => {
   const restore = mockFetch((url) => {
     const path = url.split('?')[0]!
     if (path.endsWith('/projects/test-project/analytics/metrics')) {
       return jsonResponse(metricsDto(TWO_BUCKETS, 'non-brand', TWO_BUCKETS_CHANGE))
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
-
+  renderEmbedSection(['competitor.com'], 'default')
   expect(screen.getByRole('heading', { name: /AI answers over time/ })).toBeTruthy()
+  const signals = await screen.findByRole('group', { name: 'Trend legend' })
+  expect(screen.getByRole('combobox', { name: 'Metric' })).toHaveProperty('value', 'both')
+  expect([...document.querySelectorAll('.visibility-trend-current-value')].map(value => value.textContent)).toEqual(['50.0%', '75.0%'])
+  expect(within(signals).getByText('50.0%')).toBeTruthy()
+  expect(within(signals).getByText('75.0%')).toBeTruthy()
+  fireEvent.click(within(signals).getByRole('checkbox', { name: 'Mentioned' }))
+  expect((within(signals).getByRole('checkbox', { name: 'Cited' }) as HTMLInputElement).disabled).toBe(true)
+  expect(screen.getByRole('img', { name: /^Cited trend chart/ })).toBeTruthy()
 
-  // The legend only renders once the DTO has loaded (and only in by-engine
-  // mode) — wait on it rather than the chart skeleton, which shares the
-  // `.visibility-trend-chart` class.
-  const legend = await screen.findByRole('list', { name: 'Engines' })
-
-  // The controls are radio groups, like every AI Visibility card's. Metric is
-  // Cited / Mentioned / Mention share (no "Both"); Mentioned is the default.
-  expect(screen.queryByRole('radio', { name: 'Both' })).toBeNull()
-  expect(screen.getByRole('radio', { name: 'Cited' })).toBeTruthy()
-  expect(screen.getByRole('radio', { name: 'Mention share' })).toBeTruthy()
-  const mentioned = screen.getByRole('radio', { name: 'Mentioned' })
-  expect(mentioned.getAttribute('aria-checked')).toBe('true')
+  fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentioned' } })
+  const legend = screen.getByRole('list', { name: 'Engines' })
+  expect(screen.getByRole('option', { name: 'Cited' })).toBeTruthy()
+  expect(screen.queryByRole('option', { name: 'Mention share' })).toBeNull()
+  const mentioned = screen.getByRole('combobox', { name: 'Metric' })
+  expect(mentioned).toHaveProperty('value', 'mentioned')
   expect(mentioned.getAttribute('title')).toBeNull()
   const mentionedDescriptionId = mentioned.getAttribute('aria-describedby')
   expect(mentionedDescriptionId).toBeTruthy()
@@ -204,16 +348,15 @@ test('defaults to the by-engine view with a per-engine legend, and toggles to al
   const allEngines = screen.getByRole('radio', { name: 'All engines' })
   expect(byEngine.getAttribute('aria-checked')).toBe('true')
   expect(allEngines.getAttribute('aria-checked')).toBe('false')
-  expect(screen.getByRole('radio', { name: 'All' })).toBeTruthy()
+  expect(screen.getByRole('combobox', { name: 'Time window' })).toHaveProperty('value', 'all')
 
   // The headline pools every answer; Details opens on its base and says it is
   // not an engine average. Mentioned sits at 0.5 in both buckets and the query
   // set held still, so its change reads as none, with no caveat beside it.
   expect(document.querySelector('.visibility-trend-current-delta')?.textContent).toBe('no change')
-  expect(document.querySelector('.visibility-trend-current-label')?.textContent).toBe('Mentioned · all queries')
-  // The label already names the class, so the figure is heard with it once.
+  expect(document.querySelector('.visibility-trend-current-label')?.textContent).toBe('Mentioned')
   expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('50.0%')
-  expect(headlineText()).toBe('Mentioned · all queries 50.0%')
+  expect(headlineText()).toBe('Mentioned 50.0%')
   expect(document.querySelector('.visibility-trend-current .info-tooltip-trigger')).toBeNull()
   expect(screen.getByText('Mentioned rate across 2 checks. Latest 50.0%, no change over the period.')).toBeTruthy()
   expect(detailsText(document.querySelector('.visibility-trend')!)).toEqual([
@@ -222,13 +365,14 @@ test('defaults to the by-engine view with a per-engine legend, and toggles to al
     '50.0% pools all answers; not an average of engines',
   ])
 
-  // The legend lists each engine with its latest value (a direct read of the
-  // rightmost plotted point — gemini 50% in both buckets, openai 25% then gone),
-  // in the shared one-decimal percent format.
+  // The legend lists each engine with its latest value in the shared one-decimal percent format.
   expect(within(legend).getByText('Gemini')).toBeTruthy()
   expect(within(legend).getByText('OpenAI')).toBeTruthy()
   expect(within(legend).getByText('50.0%')).toBeTruthy()
   expect(within(legend).getByText('25.0%')).toBeTruthy()
+  fireEvent.click(within(legend).getByRole('checkbox', { name: 'OpenAI' }))
+  expect((within(legend).getByRole('checkbox', { name: 'Gemini' }) as HTMLInputElement).disabled).toBe(true)
+  fireEvent.click(within(legend).getByRole('checkbox', { name: 'OpenAI' }))
 
   // Switching to All engines presses it (no refetch) and drops the per-engine
   // legend and the pooling note: the headline now matches the one plotted line.
@@ -245,11 +389,13 @@ test('keeps engine, service and custom provider readings distinct after a refres
     ['__proto__']: provider(0, 0.5), constructor: provider(0, 0.5), __cited__: provider(1, 0.5),
   }
   const metrics = { ...metricsDto([{ ...TWO_BUCKETS[0], byProvider }, TWO_BUCKETS[1]]), byProvider }
-  onTestFinished(mockFetch(url => {
-    if (url.split('?')[0]!.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(metrics)
+  onTestFinished(mockFetch((url) => {
+    const path = url.split('?')[0]!
+    if (path.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(metrics)
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   }))
-  renderSection([], metricsDto(TWO_BUCKETS))
+  renderEmbedSection([], 'engines', metricsDto(TWO_BUCKETS))
 
   const legend = await screen.findByRole('list', { name: 'Engines' })
   expect((await within(legend).findByText('Gemini via Cloro')).closest('li')?.textContent).toBe('Gemini via Cloro25.0%')
@@ -272,11 +418,12 @@ test.each(MODEL_EVENT_TIMEZONES)('keeps model names out of the legend and lists 
     if (path.endsWith('/projects/test-project/analytics/metrics')) {
       return jsonResponse(metricsDto(TWO_BUCKETS, 'non-brand', TWO_BUCKETS_CHANGE))
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
 
   const legend = await screen.findByRole('list', { name: 'Engines' })
   expect(within(legend).getByText('Gemini')).toBeTruthy()
@@ -292,8 +439,6 @@ test.each(MODEL_EVENT_TIMEZONES)('keeps model names out of the legend and lists 
   ])
   // Model names left the legend, so a latest point that pools two models is said in Details.
   expect(detailsText(changes)).toEqual(['Apr 11 point mixes Gemini models: gemini-2.0-flash and gemini-2.5-flash'])
-  // Neither optional field is present on this DTO, so the change is dated
-  // plainly and no partial-history note appears.
   expect(screen.queryByText(/on or before/)).toBeNull()
   expect(screen.queryByText(/most recent/)).toBeNull()
 })
@@ -309,88 +454,559 @@ test.each(MODEL_EVENT_TIMEZONES)('dates an anchored change "on or before" and sa
     if (path.endsWith('/projects/test-project/analytics/metrics')) {
       return jsonResponse(anchored)
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
 
-  // The change can only be dated to the last sweep BEFORE the window, so the
-  // row must not read as an event that happened on that bucket's date.
   expect(await screen.findByText(`on or before ${changeDay}`)).toBeTruthy()
-  // The server caps per provider, so the note must name the engine whose
-  // history is clipped rather than implying every engine's list is partial.
   expect(detailsText(whatChanged())).toContain('Gemini: most recent 1 of 84 changes')
 })
 
-test('shows an empty state when there are no buckets yet', async () => {
-  const restore = mockFetch((url) => {
+test('shows an empty state when there are no checks yet', async () => {
+  vi.stubEnv('TZ', 'America/New_York')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  // Embed empty state
+  onTestFinished(mockFetch((url) => {
     const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project/analytics/metrics')) {
-      return jsonResponse(metricsDto([]))
-    }
+    if (path.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(metricsDto([]))
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
-  })
-  onTestFinished(restore)
-
-  renderSection()
-
+  }))
+  renderEmbedSection()
   await waitFor(() => {
-    expect(screen.getByText(/Run a check to start tracking/)).toBeTruthy()
+    expect(screen.getByText('No full checks for these queries in this period. Saved answers appear under Query evidence.')).toBeTruthy()
   })
+
+  // App v8 empty state
+  cleanup()
+  delete window.__CANONRY_CONFIG__
+  onTestFinished(serveRuns([], []))
+  const app = (evidence?: []) => render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <WithPageHead><VisibilityTrendSection projectName="test-project" evidence={evidence} /></WithPageHead>
+    </QueryClientProvider>,
+  )
+  app()
+  expect(await screen.findByText('The trend starts with the next check')).toBeTruthy()
+  await waitFor(() => expect(screen.getByTestId('page-subtitle').textContent).toBe(' · No completed check yet'))
+
+  // A read that failed is not a project without checks.
+  cleanup()
+  let failing = true
+  onTestFinished(mockFetch((url) => {
+    const path = url.split('?')[0]!
+    if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
+    if (path.endsWith('/projects/test-project/visibility-report')) return failing ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'The report could not be read.' } }, 500) : jsonResponse(makeV8Report())
+    if (path.endsWith('/projects/test-project/analytics/competitors')) return jsonResponse(emptyLandscape())
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
+    throw new Error(`Unexpected fetch: ${url}`)
+  }))
+  app([])
+  const failure = await screen.findByRole('alert')
+  expect(failure.textContent).toContain('AI visibility unavailable')
+  expect(screen.getByTestId('page-subtitle').textContent).toBe('')
+  expect(screen.queryByText('The trend starts with the next check')).toBeNull()
+  failing = false
+  fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(screen.getByTestId('page-subtitle').textContent).toMatch(/Checked Apr 11.*, 4:05 AM EDT/))
 })
 
-test('carries pooled classification-unavailable scope through an empty response', async () => {
-  const restore = mockFetch((url) => {
+test('carries pooled classification-unavailable scope without labeling an unsplit basket non-brand', async () => {
+  const requests: string[] = []
+  onTestFinished(mockFetch((url) => {
+    requests.push(url)
     const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project/analytics/metrics')) {
-      return jsonResponse(metricsDto([], 'pooled'))
+    if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
+    if (path.endsWith('/projects/test-project/visibility-report')) return jsonResponse(makeV8Report({ queryClass: 'unknown', trend: [] }))
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
+    throw new Error(`Unexpected fetch: ${url}`)
+  }))
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <VisibilityTrendSection projectName="test-project" competitors={[site('competitor.com')]} queryClass="unknown" evidence={[]} />
+    </QueryClientProvider>,
+  )
+  await screen.findByText('The trend starts with the next check')
+  expect(screen.queryByRole('radiogroup', { name: 'Query type' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Share of voice/ })).toBeNull()
+  expect(screen.queryByText('Share of voice')).toBeNull()
+  expect(requests.some(url => url.includes('/analytics/competitors'))).toBe(false)
+})
+
+test('renders share of voice as a metric view in v8 AI Visibility and switches the chart view', async () => {
+  let release!: () => void
+  const slow = new Promise<void>(resolve => { release = resolve })
+  let failing = true
+  let noShare: 'no-mentions' | 'no-competitors' | null = null
+  let places: 'one' | 'two' | 'two, with a brand left out of the trend' = 'one'
+  let periodReads = 0
+  const runReads: string[] = []
+  const restore = mockFetch(async (url) => {
+    const path = url.split('?')[0]!
+    if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
+    if (path.endsWith('/projects/test-project/visibility-report')) return jsonResponse(makeV8Report())
+    if (path.endsWith('/projects/test-project/analytics/competitors')) {
+      await slow
+      if (failing) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
+      if (noShare) return jsonResponse({ ...emptyLandscape('non-brand'), reason: noShare })
+      const runId = new URL(url, 'http://localhost').searchParams.get('runId')
+      if (runId) runReads.push(runId)
+      else periodReads += 1
+      if (places !== 'one') {
+        // Asked in York and Leeds together, which is two runs. York alone would give 66.7%.
+        const share = (you: number, total: number) => ({
+          evidence: { mentionCredits: total, answeredResults: total, sourceResults: total, citationMeasuredResults: total },
+          brands: [['test.example', you] as const, ['competitor.com', total - you] as const].map(([domain, mentionCount]) => ({ domain, label: domain, mentionCount, citationCount: 0, shareOfVoice: 100 * mentionCount / total })),
+        })
+        const { evidence, brands } = runId === 'york' ? share(4, 6) : share(6, 12)
+        const createdAt = '2026-04-11T08:05:00.000Z'
+        const points = [{ runId: 'york', runIds: ['york', 'leeds'], createdAt, comparableToPrevious: true, ...evidence, brands: places === 'two' ? brands : brands.slice(0, 1) }]
+        const before = share(3, 12)
+        points.unshift({ ...points[0]!, runId: 'york-1', runIds: ['york-1', 'leeds-1'], createdAt: '2026-04-03T14:20:00.000Z', ...before.evidence, brands: before.brands })
+        // Finished after the report was read, so it is not the check on show.
+        const late = share(1, 20)
+        const lateCheck = { createdAt: '2026-04-12T14:20:00.000Z', runIds: ['late'] }
+        if (places === 'two') {
+          const silent = { evidence: { ...late.evidence, mentionCredits: 0 }, brands: late.brands.map(brand => ({ ...brand, mentionCount: 0, shareOfVoice: null })) }
+          points.push(
+            { ...points[0]!, runId: 'late', ...lateCheck, comparableToPrevious: false, ...late.evidence, brands: late.brands },
+            { ...points[0]!, runId: 'silent', createdAt: '2026-04-13T14:20:00.000Z', runIds: ['silent'], comparableToPrevious: false, ...silent.evidence, brands: silent.brands },
+          )
+        }
+        return jsonResponse({
+          ...emptyLandscape('non-brand'), project: brands[0], pinned: [brands[1]], evidence: { ...emptyLandscape().evidence, ...evidence },
+          latestCheck: places === 'two' ? lateCheck : { createdAt, runIds: ['york', 'leeds'] }, ...(runId ? {} : { trend: { truncated: places !== 'two', points } }),
+        })
+      }
+      return jsonResponse({
+        ...emptyLandscape('non-brand'),
+        project: { domain: 'test.example', label: 'test', surfaceClass: 'own', pinned: false, mentionCount: 3, shareOfVoice: 75, citationCount: 2, answeredResults: 4, firstSeenAt: '2026-04-03T14:20:00.000Z', lastSeenAt: '2026-04-11T08:05:00.000Z', sampleUrls: [] },
+        pinned: [{ domain: 'competitor.com', label: 'competitor', surfaceClass: 'direct-competitor', pinned: true, mentionCount: 1, shareOfVoice: 25, citationCount: 1, answeredResults: 4, firstSeenAt: '2026-04-03T14:20:00.000Z', lastSeenAt: '2026-04-11T08:05:00.000Z', sampleUrls: [] }],
+        evidence: { answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, missingAnswerTextResults: 0, mentionCredits: 4, incompleteSourceResults: 0, excludedProbeResults: 0, excludedNonCompletedResults: 0 },
+        trend: {
+          truncated: false,
+          points: [
+            { runId: 'run-1', createdAt: '2026-04-03T14:20:00.000Z', comparableToPrevious: false, mentionCredits: 4, answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, brands: [{ domain: 'test.example', label: 'test', mentionCount: 1, citationCount: 1, shareOfVoice: 25 }, { domain: 'competitor.com', label: 'competitor', mentionCount: 3, citationCount: 1, shareOfVoice: 75 }] },
+            { runId: 'run-2', createdAt: '2026-04-11T08:05:00.000Z', comparableToPrevious: true, mentionCredits: 4, answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, brands: [{ domain: 'test.example', label: 'test', mentionCount: 3, citationCount: 2, shareOfVoice: 75 }, { domain: 'competitor.com', label: 'competitor', mentionCount: 1, citationCount: 1, shareOfVoice: 25 }] },
+          ],
+        },
+      })
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection(['competitor.com'])
-  await screen.findByText('Run a check to start tracking citations and mentions over time.')
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const section = (analyticsRevision: string) => (
+    <QueryClientProvider client={client}>
+      <VisibilityTrendSection projectName="test-project" competitors={[site('competitor.com')]} evidence={[]} analyticsRevision={analyticsRevision} />
+    </QueryClientProvider>
+  )
+  const { rerender } = render(section('run-1'))
 
-  expect(screen.getByText(/No answer-text brand mentions for you or tracked competitors in all answers/)).toBeTruthy()
+  // Until the competitor results are read, nobody can say that no brand was named.
+  const shareTab = await screen.findByRole('button', { name: /Share of voice/ })
+  expect(within(shareTab).getByText('Loading…')).toBeTruthy()
+  expect(screen.queryByText(/^(None|No brand was named)$/)).toBeNull()
+  release()
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Could not load competitor results.')
+  expect(within(shareTab).getByText('Could not load')).toBeTruthy()
+  expect(screen.queryByText(/^(None|No brand was named)$/)).toBeNull()
+  failing = false
+  fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+  expect(await within(shareTab).findByText('75.0%')).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  // A check that finishes while the page is open is read into the chart too.
+  expect(periodReads).toBe(1)
+  rerender(section('run-2'))
+  await waitFor(() => expect(periodReads).toBe(2))
+  expect(await within(shareTab).findByText('75.0%')).toBeTruthy()
+  expect(within(shareTab).getByText('3 of 4 brand mentions')).toBeTruthy()
+  expect(within(shareTab).getByText('50.0 pts')).toBeTruthy()
+  fireEvent.click(shareTab)
+  expect(await screen.findByRole('heading', { name: 'Share of voice at each check' })).toBeTruthy()
+  expect(screen.getByText('75.0%', { selector: 'td' })).toBeTruthy()
+  // No check on the chart comes before the first one, so it carries no reason.
+  expect(screen.queryByText('New setup')).toBeNull()
+
+  // Blue counts mentions and teal counts citations, on the line as on the bars.
+  const own = () => document.querySelector<HTMLElement>('[data-testid^="trend-line-"][data-stroke]:last-of-type')!.dataset.stroke
+  expect(own()).toBe('var(--you)')
+  // One answer listed no source. A competitor's cited rate still counts it, as yours does.
+  fireEvent.click(screen.getByRole('button', { name: /^Cited/ }))
+  expect(own()).toBe('var(--cited)')
+  // Mentioned and Cited stand together until someone hides the second one. Share of voice stands alone.
+  const chartColumns = () => within(screen.getByRole('table', { name: /at each check/ })).getAllByRole('columnheader').map(cell => cell.textContent)
+  expect(chartColumns()).toEqual(['Date', 'test-project', 'test-project, Mentioned', 'What changed'])
+  expect(screen.queryByText(/are the same at every check/)).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Also show Mentioned' }))
+  expect(chartColumns()).toEqual(['Date', 'test-project', 'What changed'])
+  fireEvent.click(shareTab)
+  expect(screen.queryByRole('checkbox', { name: /^Also show/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /^Cited/ }))
+  fireEvent.click(within(screen.getByRole('list', { name: 'Brands' })).getByRole('button', { name: /competitor/i }))
+  expect(await screen.findAllByText('25.0%', { selector: 'td' })).toHaveLength(3)
+  expect(screen.queryByText('33.3%')).toBeNull()
+
+  // A check of two places is one share over both. Its point on the trend has it, unless brands were left out there.
+  for (const next of ['two', 'two, with a brand left out of the trend'] as const) {
+    places = next
+    rerender(section(next))
+    expect(await within(shareTab).findByText('50.0%')).toBeTruthy()
+    expect(within(shareTab).getByText('6 of 12 brand mentions')).toBeTruthy()
+    expect(within(shareTab).getByText('25.0 pts')).toBeTruthy()
+    expect(runReads).toEqual(next === 'two' ? [] : ['york,leeds'])
+    if (next !== 'two') continue
+    // The API does not say why two checks cannot be compared: a new setup, or only an answer that is missing.
+    fireEvent.click(shareTab)
+    const rows = within(await screen.findByRole('table', { name: 'Share of voice at each check' })).getAllByRole('row').slice(1)
+    expect(rows.map(row => within(row).getAllByRole('cell').at(-1)!.textContent)).toEqual(['—', '—', 'Not compared', 'No brand named'])
+  }
+  places = 'one'
+
+  // Another period's results do not load: the chart says so, never that the period had no checks.
+  fireEvent.click(screen.getByRole('button', { name: /^Share of voice/ }))
+  failing = true
+  fireEvent.click(screen.getByRole('button', { name: 'Last 90 days' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Last 30 days' }))
+  expect(await screen.findByText('Could not load', { selector: 'p' })).toBeTruthy()
+  expect(screen.queryByText(/^(No checks in this period|The trend starts with the next check)$/)).toBeNull()
+
+  // That period had checks, and no answer in them named a brand.
+  failing = false
+  noShare = 'no-mentions'
+  fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('No brand was named in this period')).toBeTruthy()
+  expect(await within(shareTab).findByText('No brand was named')).toBeTruthy()
+  expect(screen.queryByText('No checks in this period')).toBeNull()
+  // Without a competitor there is nothing to have a share of, whoever was named.
+  noShare = 'no-competitors'
+  rerender(section('no competitors'))
+  expect(await within(shareTab).findByText('No competitors are tracked')).toBeTruthy()
+  expect(screen.getAllByText('No competitors are tracked')).toHaveLength(2)
+  expect(screen.queryByText(/^No brand was named/)).toBeNull()
 })
 
-test('renders mention-share as a metric view and hides the engine split', async () => {
-  const restore = mockFetch((url) => {
-    const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project/analytics/metrics')) {
-      return jsonResponse(metricsDto(TWO_BUCKETS, 'non-brand', TWO_BUCKETS_CHANGE))
+type Engine = 'gemini' | 'openai'
+interface SavedRun {
+  id: string
+  at: string
+  status?: 'completed' | 'partial' | 'cancelled'
+  /** The queries this run was asked to answer. Left out, it checked the whole project. */
+  only?: string[]
+  /** Where this run asked from. OpenAI ignores it here, and its answers are then saved without a place. */
+  place?: string
+  /** Each query's answers: whether each engine named the brand. An engine that failed has none. */
+  answers: Record<string, Partial<Record<Engine, boolean>>>
+  /** The run froze the answers it expected. The report gives no rates to a check that is missing one. */
+  unfinished?: boolean
+}
+
+/** Reads that wait: the list of runs, and the report for one place. */
+interface Waits { runs?: Promise<void>; placeReport?: Promise<void> }
+
+/** Answers every read AI Visibility makes from one table of saved runs, as the server derives them. */
+function serveRuns(runs: SavedRun[], tracked: string[], waits: Waits = {}) {
+  const createdAt = (id: string) => runs.find(run => run.id === id)!.at
+  const run = ({ id, at, status = 'completed', only, place = null }: SavedRun) => ({
+    id, projectId: 'p1', kind: 'answer-visibility', status, trigger: 'manual', location: place, error: null,
+    createdAt: at, startedAt: at, finishedAt: at, queries: only ?? null, measurementScope: null,
+  })
+  const answers = (saved: SavedRun) => Object.entries(saved.answers).flatMap(([query, engines]) =>
+    Object.entries(engines).map(([provider, answerMentioned]) => ({
+      id: `${saved.id}-${query}-${provider}`, runId: saved.id, queryId: query, query, provider, model: `${provider}-test`, servedModel: null,
+      location: provider === 'openai' ? null : saved.place ?? null, answerMentioned, mentionState: answerMentioned ? 'mentioned' : 'not-mentioned', citationState: 'not-cited',
+      answerText: `About ${query}`, citedDomains: [], competitorOverlap: [], recommendedCompetitors: [], groundingSources: [], searchQueries: [], createdAt: saved.at,
+    })))
+  const history = (saved: SavedRun[], query: string, provider?: string) => saved.flatMap(answers)
+    .filter(answer => answer.query === query && (!provider || answer.provider === provider))
+    .map(({ runId, answerMentioned, mentionState, citationState, location }) => ({
+      runId, createdAt: createdAt(runId), answerMentioned, mentionState, citationState, location, transition: 'not-cited', mentionTransition: mentionState,
+    }))
+  const locations = [...new Set(runs.flatMap(({ place }) => place ?? []))].map(label => ({ label, city: label, region: '', country: 'GB' }))
+  /** The checks a read asks for, each with the answers it counts. */
+  const checksFor = (searchParams: URLSearchParams) => {
+    const [from, to, engine, location] = ['from', 'to', 'provider', 'location'].map(name => searchParams.get(name))
+    const checks = runs.filter(({ at, status, only, place }) => !only && status !== 'cancelled' && (!from || at >= from) && (!to || at <= to) && (!location || place === location))
+    // A check of several places is one run per place, all started together.
+    return [...new Set(checks.map(({ at }) => at))].map((at) => {
+      const asked = checks.filter(saved => saved.at === at)
+      const counted = asked.flatMap(answers).filter(answer => !engine || answer.provider === engine)
+      return { at, asked, counted, named: counted.filter(answer => answer.answerMentioned).length }
+    })
+  }
+  return mockFetch(async (url) => {
+    const { pathname, searchParams } = new URL(url, 'http://localhost')
+    const path = pathname.replace(/^\/api\/v1/, '')
+    if (path === '/projects/test-project') return jsonResponse({ id: 'p1', name: 'test-project', displayName: 'Northstar', canonicalDomain: 'test.example', country: 'US', language: 'en', tags: [], labels: {}, providers: ['gemini', 'openai'], locations })
+    if (path === '/projects/test-project/runs') { await waits.runs; return jsonResponse(runs.map(run)) }
+    if (path === '/projects/test-project/queries') return jsonResponse(tracked.map(query => ({ id: query, query, createdAt: '2026-01-01T00:00:00.000Z' })))
+    if (path === '/projects/test-project/timeline') {
+      const window = runs.slice(-Number(searchParams.get('limit')))
+      return jsonResponse(tracked.map(query => ({
+        query, runs: history(window, query), modelRuns: {},
+        providerRuns: Object.fromEntries((['gemini', 'openai'] as const).map(engine => [engine, history(window, query, engine)]).filter(([, rows]) => rows!.length > 0)),
+      })))
     }
+    if (path.startsWith('/runs/')) {
+      const saved = runs.find(({ id }) => path === `/runs/${id}`)!
+      return jsonResponse({ ...run(saved), snapshots: answers(saved) })
+    }
+    if (path === '/projects/test-project/visibility-report') {
+      if (searchParams.has('location')) await waits.placeReport
+      return jsonResponse(makeV8Report({
+        providers: ['gemini', 'openai'],
+        trend: checksFor(searchParams).map(({ at, asked, counted, named }) => ({
+          runId: asked[0]!.id, createdAt: at, mentionNum: named, mentionDenom: counted.length, citedNum: 0, citedDenom: counted.length,
+          continuityState: 'comparable' as const, queryCount: new Set(asked.flatMap(saved => Object.keys(saved.answers))).size, unfinished: asked.some(saved => saved.unfinished),
+        })),
+      }))
+    }
+    if (path === '/projects/test-project/analytics/competitors') {
+      // One competitor is named in every answer. A check without an answer to count is left out.
+      const points = checksFor(searchParams).filter(({ counted }) => counted.length > 0).map(({ at, asked, counted, named }, index) => {
+        const mentionCredits = named + counted.length
+        return {
+          runId: asked[0]!.id, runIds: asked.map(({ id }) => id), createdAt: at, comparableToPrevious: index > 0, mentionCredits,
+          answeredResults: counted.length, sourceResults: counted.length, citationMeasuredResults: counted.length,
+          brands: [['test.example', named] as const, ['rival.example', counted.length] as const].map(([domain, mentionCount]) => ({ domain, label: domain, mentionCount, citationCount: 0, shareOfVoice: 100 * mentionCount / mentionCredits })),
+        }
+      })
+      const newest = points.at(-1)
+      if (!newest) return jsonResponse(emptyLandscape())
+      return jsonResponse({
+        ...emptyLandscape(), project: newest.brands[0], pinned: [newest.brands[1]], latestCheck: { createdAt: newest.createdAt, runIds: newest.runIds }, trend: { truncated: false, points },
+        evidence: { ...emptyLandscape().evidence, mentionCredits: newest.mentionCredits, answeredResults: newest.answeredResults },
+      })
+    }
+    if (path === '/projects/test-project/notes') return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
-  onTestFinished(restore)
+}
 
-  renderSection(['competitor.com'])
+/** The page's trend above its Queries list, on the same saved answers. */
+function AiVisibility() {
+  const [provider, setProvider] = React.useState('')
+  const [place, setPlace] = React.useState('')
+  const { commandCenter } = useProjectDashboard('test-project', { evidence: true, place })
+  return (
+    <WithPageHead>
+      <VisibilityTrendSection projectName="test-project" provider={provider} onProviderChange={setProvider} location={place} onLocationChange={setPlace} />
+      <EvidenceTable evidence={commandCenter?.visibilityEvidence ?? []} providerSelection={provider} onProviderSelectionChange={setProvider} />
+    </WithPageHead>
+  )
+}
 
-  await screen.findByRole('list', { name: 'Engines' })
-  const mentionShare = screen.getByRole('radio', { name: 'Mention share' })
-  act(() => { fireEvent.click(mentionShare) })
+test('the change compares each answer with the check before, whatever else has asked it since', async () => {
+  vi.stubEnv('TZ', 'America/New_York')
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-14T14:00:00.000Z') })
+  onTestFinished(() => { vi.unstubAllEnvs(); vi.useRealTimers() })
+  Element.prototype.scrollIntoView = vi.fn()
+  const open = (runs: SavedRun[], tracked: string[], page = <AiVisibility />, waits?: Waits) => {
+    cleanup()
+    onTestFinished(serveRuns(runs, tracked, waits))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}>{page}</QueryClientProvider>)
+    return client
+  }
+  const pick = (from: string, to: string) => {
+    fireEvent.click(screen.getByRole('button', { name: from }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: to }))
+  }
+  const endOn = (to: string) => {
+    pick('Last 90 days', 'Other dates')
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-03-15' } })
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: to } })
+  }
+  /** The first line to stand by the numbers, and the number it stands by. None may show while either still loads. */
+  const change = async (line: string, mentioned: string) => {
+    expect((await screen.findByText(/^(Change since|New |No (earlier )?answers|Answers are|First check|One check)/)).textContent).toBe(line)
+    expect(screen.getByRole('button', { name: `Mentioned ${mentioned}` })).toBeTruthy()
+  }
 
-  expect(mentionShare.getAttribute('aria-checked')).toBe('true')
-  expect(screen.queryByRole('radiogroup', { name: 'Series' })).toBeNull()
-  expect(screen.queryByRole('list', { name: 'Engines' })).toBeNull()
-  expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('75.0%')
-  // 0.25 to 0.75 across the two plotted points, in words, over its base.
-  expect(document.querySelector('.visibility-trend-current-delta')?.textContent).toBe('up 50.0 points')
-  expect(trendDetails()[0]).toBe('Latest point: 3 of 4 tracked-brand mentions')
-  expect(screen.getByText(/Latest 75\.0%, up 50\.0 points over the period\./)).toBeTruthy()
-  // The headline names mention share's scope, as it did before the cleanup,
-  // and assistive tech hears it with the name.
-  expect(document.querySelector('.visibility-trend-current-label')?.textContent).toBe('Mention share in non-brand answers')
-  expect(headlineText()).toBe('Mention share in non-brand answers 75.0%')
-  expect(screen.getByRole('img', { name: /^Mention share in non-brand answers trend chart/ })).toBeTruthy()
-  expect(screen.getByText(/75\.0% mention share in non-brand answers, 3 of 4 tracked-brand mentions were you/)).toBeTruthy()
+  open([
+    { id: 'mar-27', at: '2026-03-27T14:00:00.000Z', answers: { 'metal roofs': { gemini: false, openai: true }, 'roof repair': { gemini: false, openai: true }, 'slate roofs': { gemini: true, openai: false }, 'flat roofs': { gemini: true, openai: false } } },
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', status: 'partial', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false }, 'slate roofs': { gemini: true }, 'flat roofs': { gemini: true } } },
+    { id: 'by-hand', at: '2026-04-08T20:00:00.000Z', only: ['flat roofs'], answers: { 'flat roofs': { gemini: false, openai: true } } },
+    { id: 'stopped', at: '2026-04-09T20:00:00.000Z', status: 'cancelled', answers: { 'metal roofs': { gemini: false }, 'roof repair': { gemini: true }, 'slate roofs': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true, openai: true }, 'slate roofs': { gemini: false, openai: true }, 'flat roofs': { gemini: false, openai: false } } },
+    { id: 'by-hand-since', at: '2026-04-13T20:00:00.000Z', only: ['metal roofs', 'green roofs'], answers: { 'metal roofs': { gemini: false }, 'green roofs': { gemini: true } } },
+  ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs', 'green roofs'])
+  // Gemini named the brand in 3 of 4, then 2 of 4. OpenAI failed on Apr 3, so nothing says how it changed since.
+  await change('Change since Apr 3, without OpenAI', '62.5% 5 of 8 answers, down 25.0 pts since Apr 3')
+  // The links count the queries their tabs list. The query asked only by hand is on the list and in no change.
+  fireEvent.click(screen.getByRole('button', { name: '2 queries lost' }))
+  expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Lost 2')
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['All 5', 'Lost 2', 'Gained 1', 'Not mentioned 1', 'Not cited 5'])
+  // OpenAI's own change reaches back to the last check it answered.
+  pick('All engines', 'OpenAI')
+  await change('Change since Mar 27', '75.0% 3 of 4 answers, up 25.0 pts since Mar 27')
+  pick('OpenAI', 'All engines')
+  endOn('2026-04-05')
+  await change('Change since Mar 27, without OpenAI', '75.0% 3 of 4 answers, up 25.0 pts since Mar 27')
+  expect(screen.queryByRole('button', { name: /lost|gained/ })).toBeNull()
+
+  // Two queries were removed since Apr 3. The ones left went up, but that check as a whole went down.
+  open([
+    { id: 'mar-20', at: '2026-03-20T14:00:00.000Z', answers: { 'metal roofs': { gemini: false }, 'roof repair': { gemini: false }, 'tile roofs': { gemini: true }, 'flat roofs': { gemini: true } } },
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false }, 'tile roofs': { gemini: false }, 'flat roofs': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: true } } },
+  ], ['metal roofs', 'roof repair'])
+  await change('Change since Apr 3, on the 2 queries asked both times', '100% 2 of 2 answers, up 50.0 pts since Apr 3')
+  endOn('2026-04-05')
+  await change('Change since Mar 20', '25.0% 1 of 4 answers, down 25.0 pts since Mar 20')
+  // Only the first of the three checks. The next one already ran, so the trend does not wait for it.
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-03-25' } })
+  expect(await screen.findByText('First check')).toBeTruthy()
+  expect(screen.getByText('2 of 4 answers')).toBeTruthy()
+  expect(screen.getByText('One check in this period')).toBeTruthy()
+
+  // Two queries were added since Apr 3.
+  open([
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: true }, 'tile roofs': { gemini: false }, 'flat roofs': { gemini: false } } },
+  ], ['metal roofs', 'roof repair', 'tile roofs', 'flat roofs'])
+  await change('Change since Apr 3, on the 2 queries asked both times', '50.0% 2 of 4 answers, up 50.0 pts since Apr 3')
+
+  // A second check late on Apr 11 stands for the one 21 hours before. OpenAI only answered that one.
+  open([
+    { id: 'mar-27', at: '2026-03-27T14:00:00.000Z', answers: { 'metal roofs': { gemini: false }, 'roof repair': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T04:30:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true, openai: true } } },
+    { id: 'apr-11-again', at: '2026-04-12T01:30:00.000Z', status: 'partial', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false } } },
+  ], ['metal roofs', 'roof repair'])
+  await change('Change since Mar 27', '50.0% 1 of 2 answers, up 50.0 pts since Mar 27')
+  pick('All engines', 'OpenAI')
+  await change('No answers in the latest check', 'Not measured 0 of 0 answers')
+  expect(within(screen.getByRole('button', { name: /^Share of voice/ })).getByText('Not measured')).toBeTruthy()
+
+  // OpenAI is new here, not the query.
+  open([
+    { id: 'mar-27', at: '2026-03-27T14:00:00.000Z', answers: { 'metal roofs': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true } } },
+  ], ['metal roofs'])
+  await change('Change since Mar 27, without OpenAI', '100% 2 of 2 answers, up 100.0 pts since Mar 27')
+  pick('All engines', 'OpenAI')
+  await change('No earlier answers to compare with', '100% 1 of 1 answers')
+
+  // Leeds was not asked again on Apr 11. An answer counts where its run asked, even one saved without a place.
+  let readPlace!: () => void
+  const reads = open([
+    { id: 'mar-27-york', at: '2026-03-27T14:00:00.000Z', place: 'York', answers: { 'metal roofs': { gemini: true, openai: false }, 'roof repair': { gemini: true, openai: false } } },
+    { id: 'mar-27-leeds', at: '2026-03-27T14:00:00.000Z', place: 'Leeds', answers: { 'metal roofs': { gemini: true, openai: false }, 'roof repair': { gemini: false, openai: false } } },
+    { id: 'apr-3-york', at: '2026-04-03T14:00:00.000Z', place: 'York', answers: { 'metal roofs': { gemini: true, openai: false }, 'roof repair': { gemini: true, openai: false } } },
+    { id: 'apr-3-leeds', at: '2026-04-03T14:00:00.000Z', place: 'Leeds', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: false, openai: true } } },
+    { id: 'apr-11-york', at: '2026-04-11T14:00:00.000Z', place: 'York', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: false, openai: true } } },
+  ], ['metal roofs', 'roof repair'], undefined, { placeReport: new Promise(resolve => { readPlace = resolve }) })
+  const tabs = () => screen.getAllByRole('tab').map(tab => tab.textContent)
+  const york = ['All 2', 'Lost 1', 'Gained 2', 'Not mentioned 0', 'Not cited 2']
+  await change('Change since Apr 3, on the 4 answers both checks have', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
+  await waitFor(() => expect(tabs()).toEqual(york))
+  const figures = () => screen.getAllByRole('button', { name: /^(Mentioned|Cited|Share of voice) / })
+  expect(figures()[2]!.getAttribute('aria-label')).toBe('Share of voice 42.9% 3 of 7 brand mentions, up 4.4 pts since Apr 3')
+  pick('All places', 'York')
+  // Only York's report is still to come. Until it is read the numbers are every place's, dimmed, and nothing else of York's says how they changed.
+  await waitFor(() => expect(reads.isFetching()).toBe(1))
+  expect(figures().map(figure => figure.getAttribute('aria-label'))).toEqual(['Mentioned 75.0% 3 of 4 answers', 'Cited 0% 0 of 4 answers', 'Share of voice 42.9% 3 of 7 brand mentions'])
+  expect(figures()[0]!.closest('.opacity-60')).toBeTruthy()
+  readPlace()
+  await change('Change since Apr 3', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
+  expect(figures()[2]!.getAttribute('aria-label')).toBe('Share of voice 42.9% 3 of 7 brand mentions, up 9.5 pts since Apr 3')
+  expect(figures()[0]!.closest('.opacity-60')).toBeNull()
+  await waitFor(() => expect(tabs()).toEqual(york))
+  pick('York', 'Leeds')
+  await change('Change since Mar 27', '75.0% 3 of 4 answers, up 50.0 pts since Mar 27')
+  await waitFor(() => expect(tabs()).toEqual(['All 2', 'Lost 0', 'Gained 2', 'Not mentioned 0', 'Not cited 2']))
+
+  // Last checked in January. The answers are still on the page, so it never says there was no check, even before the runs are read.
+  let readRuns!: () => void
+  open([
+    { id: 'jan-5', at: '2026-01-05T15:00:00.000Z', answers: { 'metal roofs': { gemini: true } } },
+    { id: 'by-hand', at: '2026-04-08T20:00:00.000Z', only: ['metal roofs'], answers: { 'metal roofs': { gemini: true } } },
+  ], ['metal roofs'], undefined, { runs: new Promise(resolve => { readRuns = resolve }) })
+  const head = () => screen.getByTestId('page-subtitle').textContent
+  await waitFor(() => expect(head()).toMatch(/check/))
+  expect(head()).toContain('No AI checks in the last 90 days')
+  readRuns()
+  pick('Last 90 days', 'Last 30 days')
+  await waitFor(() => expect(head()).toContain('No AI checks in the last 30 days'))
+  pick('Last 30 days', 'Other dates')
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-02-01' } })
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-04-14' } })
+  await waitFor(() => expect(head()).toContain('No AI checks in the selected dates'))
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-01-02' } })
+  expect(head()).not.toContain('check')
+  await waitFor(() => expect(head()).toContain('Latest check Jan 5, 10:00 AM EST'))
+  // Setup asked only the chosen queries. That is no check of the project yet.
+  const setup: SavedRun = { id: 'setup', at: '2026-04-13T15:00:00.000Z', only: ['metal roofs'], answers: { 'metal roofs': { gemini: true } } }
+  open([setup], ['metal roofs'])
+  await waitFor(() => expect(head()).toContain('No completed check yet'))
+  // An Advanced report leaves out what ran before its plan was published, so it only speaks for its own setup.
+  for (const [dates, period] of [[{}, 'last 90 days'], [{ from: '2026-04-01' }, 'selected dates']] as const) {
+    open([setup], ['metal roofs'], (
+      <WithPageHead><VisibilityOverview projectName="test-project" selection={{ measurementScope: 'project', queryClass: 'non-brand', ...dates }} onSelectionChange={() => {}} /></WithPageHead>
+    ))
+    await waitFor(() => expect(head()).toContain(`No AI checks with this setup in the ${period}`))
+  }
+
+  // OpenAI answered one query then and all four now. The rate fell from 80%, and none of that is a change in an answer.
+  open([
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', status: 'partial', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true }, 'slate roofs': { gemini: true }, 'flat roofs': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true, openai: false }, 'slate roofs': { gemini: true, openai: false }, 'flat roofs': { gemini: false, openai: false } } },
+  ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
+  await change('Change since Apr 3, on the 5 answers both checks have', '50.0% 4 of 8 answers, no change since Apr 3')
+  // One answer missing out of twelve moves nothing worth a note. One out of nine does.
+  const sixQueries = ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs', 'tile roofs', 'green roofs']
+  for (const [fromOpenai, line, mentioned] of [
+    [6, 'Change since Apr 3', '100% 12 of 12 answers, up 9.1 pts since Apr 3'],
+    [3, 'Change since Apr 3, on the 8 answers both checks have', '100% 9 of 9 answers, up 12.5 pts since Apr 3'],
+  ] as const) {
+    const everyAnswer = Object.fromEntries(sixQueries.map((query, index) => [query, { gemini: true, ...(index < fromOpenai ? { openai: true } : {}) }]))
+    open([
+      { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', status: 'partial', answers: { ...everyAnswer, 'metal roofs': { gemini: false } } },
+      { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: everyAnswer },
+    ], sixQueries)
+    await change(line, mentioned)
+  }
+
+  // Stopped after two of its four queries. It has no rate, so nothing says it went up.
+  open([
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', answers: { 'metal roofs': { gemini: false }, 'roof repair': { gemini: true }, 'slate roofs': { gemini: true }, 'flat roofs': { gemini: true } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', status: 'partial', unfinished: true, answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: true }, 'slate roofs': {}, 'flat roofs': {} } },
+  ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
+  await change('Answers are missing, so no change is shown', 'Not measured Some answers are missing')
+  expect(screen.getByRole('button', { name: 'Cited Not measured Some answers are missing' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '1 query gained' })).toBeTruthy()
+
+  // Checked every midnight. The newest started 2 ms early, on the same Eastern day as the one before, and still compares with it.
+  const roofs = (...named: boolean[]) => Object.fromEntries(['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'].map((query, index) => [query, { gemini: named[index]! }]))
+  open([
+    { id: 'apr-12', at: '2026-04-12T04:00:00.006Z', answers: roofs(true, true, false, false) },
+    { id: 'apr-13', at: '2026-04-13T04:00:00.007Z', answers: roofs(true, true, true, true) },
+    { id: 'apr-14', at: '2026-04-14T03:59:59.998Z', answers: roofs(true, false, false, false) },
+  ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
+  await change('Change since Apr 13', '25.0% 1 of 4 answers, down 75.0 pts since Apr 13, a decline')
+  expect(screen.getByRole('button', { name: '3 queries lost' })).toBeTruthy()
+
+  // Checked twice a day. Each point stands for one day of checks, never for the whole history.
+  open([
+    { id: 'apr-12', at: '2026-04-12T10:00:00.000Z', answers: roofs(true, true, true, true) },
+    { id: 'apr-12-evening', at: '2026-04-12T22:00:00.000Z', answers: roofs(false, false, false, false) },
+    { id: 'apr-13', at: '2026-04-13T10:00:00.000Z', answers: roofs(true, true, true, true) },
+    { id: 'apr-13-evening', at: '2026-04-13T22:00:00.000Z', answers: roofs(true, true, true, false) },
+    { id: 'apr-14', at: '2026-04-14T10:00:00.000Z', answers: roofs(true, false, false, false) },
+  ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
+  await change('Change since Apr 13', '25.0% 1 of 4 answers, down 75.0 pts since Apr 13, a decline')
 })
 
 test('reads the head and legend from the API rates, so a rate near either end never prints as 0% or 100%', async () => {
-  // The chart rows round 0.0004 to 0 and 0.9996 to 100 for the axis.
   const edgeBuckets = [
     { ...TWO_BUCKETS[0]!, mentionRate: 0.9996, byProvider: { gemini: provider(0.25, 0.5) } },
     { ...TWO_BUCKETS[1]!, mentionRate: 0.0004, byProvider: { gemini: provider(0.75, 0.9996) } },
@@ -403,24 +1019,22 @@ test('reads the head and legend from the API rates, so a rate near either end ne
         mentionRate: { first: 0.9996, latest: 0.0004, delta: -0.9992 },
       }))
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
 
   const legend = await screen.findByRole('list', { name: 'Engines' })
-  // Head: the blended mentioned rate, 0.9996 then 0.0004.
   expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('<0.1%')
   expect(document.querySelector('.visibility-trend-current-delta')?.textContent).toBe('down 99.9 points')
   expect(screen.getByText('Mentioned rate across 2 checks. Latest <0.1%, down 99.9 points over the period.')).toBeTruthy()
-  // Legend: gemini's latest mentioned rate.
   expect(within(legend).getByText('>99.9%')).toBeTruthy()
   expect(screen.queryByText('0%')).toBeNull()
   expect(screen.queryByText('100%')).toBeNull()
 })
 
-/** A bucket where Gemini checked sources and Local, with no web access, did not. */
 function mixedEngineBucket(start: string, sweptAt: string, geminiCited: number) {
   return {
     startDate: start, endDate: start, dataStartDate: sweptAt, dataEndDate: sweptAt, sweepCount: 1,
@@ -443,23 +1057,22 @@ test('reads Cited over the answers with sources and names an engine without sour
         mixedEngineBucket('2026-04-08T00:00:00.000Z', '2026-04-11T08:05:00.000Z', 2),
       ]))
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
   await screen.findByRole('list', { name: 'Engines' })
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
 
   const legend = screen.getByRole('list', { name: 'Engines' })
   expect([...legend.querySelectorAll('li')].map(item => item.textContent)).toEqual([
     'Gemini100%',
     `Local${CITATION_NOT_MEASURED_TREND_COPY.value}`,
   ])
-  // 2 of the 2 answers with sources, not 2 of all 4.
   expect(detailsText(document.querySelector('.visibility-trend')!)[0]).toBe('Latest point: 2 of 2 answers')
   expect(screen.getByText(`Gemini 100% cited, 2 of 2 answers; Local cited ${CITATION_NOT_MEASURED_TREND_COPY.point}`)).toBeTruthy()
-  // An engine that cannot cite never reads as a 0% line.
   expect(within(legend).queryByText('0%')).toBeNull()
 })
 
@@ -478,15 +1091,16 @@ test('draws no Cited chart when no engine returns sources, while Mentioned still
         byProvider: { local: { citationRate: null, cited: 0, total: 4, citationNotMeasured: 4, mentionRate: 0.5, mentionedCount: 2 } },
       })
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
   await screen.findByRole('list', { name: 'Engines' })
   expect(screen.getByRole('img', { name: /^Mentioned trend chart/ })).toBeTruthy()
 
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
 
   expect(screen.getByText(CITATION_NOT_MEASURED_TREND_COPY.window)).toBeTruthy()
   expect(screen.queryByRole('img', { name: /^Cited trend chart/ })).toBeNull()
@@ -494,9 +1108,6 @@ test('draws no Cited chart when no engine returns sources, while Mentioned still
 })
 
 test('prints the server change across the window, never a subtraction of the plotted rates', async () => {
-  // The buckets plot 0.25 then 0.75 for Cited, but the server reports its own
-  // change. The head must print that figure, so a client-side subtraction
-  // (+50.0 pts) would fail here.
   const restore = mockFetch((url) => {
     const path = url.split('?')[0]!
     if (path.endsWith('/projects/test-project/analytics/metrics')) {
@@ -505,13 +1116,14 @@ test('prints the server change across the window, never a subtraction of the plo
         citationRate: { first: 0.25, latest: 0.75, delta: 0.1234 },
       }))
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
   await screen.findByRole('list', { name: 'Engines' })
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
 
   expect(document.querySelector('.visibility-trend-current-delta')?.textContent).toBe('up 12.3 points')
   expect(screen.queryByText('up 50.0 points')).toBeNull()
@@ -524,65 +1136,21 @@ test('shows the latest rate with no change when the server has none to report', 
     if (path.endsWith('/projects/test-project/analytics/metrics')) {
       return jsonResponse(metricsDto(TWO_BUCKETS, 'non-brand', NO_WINDOW_CHANGE))
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
   await screen.findByRole('list', { name: 'Engines' })
 
-  // Two plotted buckets, but no server change: the head prints the latest
-  // rate and no delta, rather than deriving one.
   expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('50.0%')
   expect(document.querySelector('.visibility-trend-current-delta')).toBeNull()
   expect(screen.getByText('Mentioned rate across 2 checks. Latest 50.0%.')).toBeTruthy()
 })
 
-test('labels a pooled mention-share trend as classification unavailable', async () => {
-  const pooledBuckets = TWO_BUCKETS.map(bucket => ({
-    ...bucket,
-    mentionShare: { ...bucket.mentionShare, scope: 'pooled' },
-  }))
-  const restore = mockFetch((url) => {
-    const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project/analytics/metrics')) {
-      return jsonResponse(metricsDto(pooledBuckets, 'non-brand', TWO_BUCKETS_CHANGE))
-    }
-    throw new Error(`Unexpected fetch: ${url}`)
-  })
-  onTestFinished(restore)
-
-  renderSection(['competitor.com'])
-  await screen.findByRole('list', { name: 'Engines' })
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
-
-  // "All answers", as the title's ⓘ says, never "pooled".
-  expect(screen.getByRole('img', { name: /^Mention share in all answers trend chart/ })).toBeTruthy()
-  expect(document.querySelector('.visibility-trend-current-label')?.textContent).toBe('Mention share in all answers')
-  expect(screen.queryByText(/pooled|classification unavailable/i)).toBeNull()
-})
-
-test('prompts for competitors before rendering the mention-share metric view', async () => {
-  const restore = mockFetch((url) => {
-    const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project/analytics/metrics')) {
-      return jsonResponse(metricsDto(TWO_BUCKETS, 'non-brand', TWO_BUCKETS_CHANGE))
-    }
-    throw new Error(`Unexpected fetch: ${url}`)
-  })
-  onTestFinished(restore)
-
-  renderSection([])
-
-  await screen.findByRole('list', { name: 'Engines' })
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
-
-  await waitFor(() => {
-    expect(screen.getByText(/Add tracked competitors/)).toBeTruthy()
-  })
-})
-
 test('refetches mention-share metrics when the competitor frame changes', async () => {
+  enableEmbed()
   const requests: string[] = []
   const restore = mockFetch((url) => {
     const path = url.split('?')[0]!
@@ -590,6 +1158,7 @@ test('refetches mention-share metrics when the competitor frame changes', async 
       requests.push(url)
       return jsonResponse(metricsDto(TWO_BUCKETS, 'non-brand', TWO_BUCKETS_CHANGE))
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
@@ -597,7 +1166,7 @@ test('refetches mention-share metrics when the competitor frame changes', async 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['competitor.com']} />
+      <VisibilityTrendSection projectName="test-project" competitors={[site('competitor.com')]} />
     </QueryClientProvider>,
   )
 
@@ -607,7 +1176,7 @@ test('refetches mention-share metrics when the competitor frame changes', async 
 
   view.rerender(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['competitor.com', 'new-rival.com']} />
+      <VisibilityTrendSection projectName="test-project" competitors={[site('competitor.com'), site('new-rival.com')]} />
     </QueryClientProvider>,
   )
 
@@ -626,22 +1195,19 @@ test.each(MODEL_EVENT_TIMEZONES)('files a change inherited from before the windo
 
   const restore = mockFetch((url) => {
     const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project/analytics/metrics')) {
-      return jsonResponse(anchored)
-    }
+    if (path.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(anchored)
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
 
-  // Dated "on or before", so nothing places it on a date inside the chart...
   expect(await screen.findByText(`on or before ${changeDay}`)).toBeTruthy()
-  // ...and the lower bound is surfaced, so the operator gets a closed range.
   expect(detailsText(whatChanged())).toContain(`Changed before this date range, after the ${anchorDay} check: Gemini`)
 })
 
-test('flags a real substitution as its own amber row', async () => {
+test('names substituted engines and discloses the selected and served models', async () => {
   const withServed = metricsDto(TWO_BUCKETS)
   Object.assign(withServed, {
     servedModelAttribution: {
@@ -666,17 +1232,19 @@ test('flags a real substitution as its own amber row', async () => {
 
   const restore = mockFetch((url) => {
     const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project/analytics/metrics')) {
-      return jsonResponse(withServed)
-    }
+    if (path.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(withServed)
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
 
-  const substitutions = await screen.findByRole('list', { name: 'Model substitutions' })
-  expect(substitutions.textContent).toBe('OpenAIselected gpt-5.6 · answered gpt-5.6-solsubstituted')
+  await screen.findByRole('list', { name: 'Engines' })
+  fireEvent.click(within(document.querySelector('section.visibility-trend')!).getByText('Details', { selector: 'summary' }))
+  expect(detailsText(document.querySelector('section.visibility-trend')!)).toContain(
+    'OpenAI answered with gpt-5.6-sol. The check requested gpt-5.6.',
+  )
 })
 
 test('never flags a Perplexity preset, and says in What changed which model it answered with', async () => {
@@ -702,33 +1270,34 @@ test('never flags a Perplexity preset, and says in What changed which model it a
     },
   })
   const restore = mockFetch((url) => {
-    if (url.split('?')[0]!.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(withPreset)
+    const path = url.split('?')[0]!
+    if (path.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(withPreset)
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
 
   await screen.findByRole('list', { name: 'Engines' })
-  expect(screen.queryByRole('list', { name: 'Model substitutions' })).toBeNull()
+  expect(screen.queryByText(/Model substitutions/, { selector: 'summary' })).toBeNull()
   expect(changeRows(whatChanged())).toEqual([['Perplexity', expect.stringMatching(/^Apr 11/), 'Perplexity: Sonar', 'fast']])
-  expect(within(whatChanged()).getByRole('button', { name: 'Preset picks its own model. Answered with GPT-6 Luna (was Perplexity: Sonar).' })).toBeTruthy()
+  expect(allTooltipTexts(whatChanged())).toContain('Preset picks its own model. Answered with GPT-6 Luna (was Perplexity: Sonar).')
 })
 
 test('says nothing about served models when the API omits them', async () => {
   const restore = mockFetch((url) => {
     const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project/analytics/metrics')) {
-      return jsonResponse(metricsDto(TWO_BUCKETS, 'non-brand', TWO_BUCKETS_CHANGE))
-    }
+    if (path.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(metricsDto(TWO_BUCKETS, 'non-brand', TWO_BUCKETS_CHANGE))
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
 
-  await screen.findByText('What changed')
-  expect(screen.queryByRole('list', { name: 'Model substitutions' })).toBeNull()
+  await screen.findByText('Setup changes')
+  expect(screen.queryByText(/Model substitutions/, { selector: 'summary' })).toBeNull()
 })
 
 test('hides model details and sweep commentary when there are no model changes', async () => {
@@ -758,31 +1327,23 @@ test('hides model details and sweep commentary when there are no model changes',
 
   const restore = mockFetch((url) => {
     const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project/analytics/metrics')) {
-      return jsonResponse(unchanged)
-    }
+    if (path.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(unchanged)
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
 
-  renderSection(['competitor.com'])
+  renderEmbedSection(['competitor.com'])
 
-  await screen.findByRole('list', { name: 'Engines' })
-  expect(screen.queryByText('What changed')).toBeNull()
+  await screen.findByText('This period has one data point. A trend needs two comparable points.')
+  expect(screen.queryByText('Setup changes')).toBeNull()
   expect(screen.queryByText('Setup changed')).toBeNull()
-  expect(screen.queryByRole('list', { name: 'Model substitutions' })).toBeNull()
+  expect(screen.queryByText(/Model substitutions/, { selector: 'summary' })).toBeNull()
   expect(screen.queryByText('Only one check so far. The trend line fills in after the next run.')).toBeNull()
-
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
-  expect(screen.queryByText(/Only one .* mention-share point so far/)).toBeNull()
 })
 
 const CLOSING_LINE = 'rather than from a real change in how AI answers about you, so compare periods carefully.'
 
-/** One confirmed update. The `summary` is a LEGACY field an older server used
- *  to send, kept here deliberately: it is the hostile wording this lane
- *  replaced, so a surface that ever renders the server's sentence again instead
- *  of building its own fails these tests loudly. */
 const OPENAI_CHANGE = {
   modelIds: ['chat-latest'],
   changeCount: 1,
@@ -809,6 +1370,7 @@ function mockMetrics(extra?: Record<string, unknown>) {
     if (path.endsWith('/projects/test-project/analytics/metrics')) {
       return jsonResponse({ ...metricsDto(TWO_BUCKETS), ...extra })
     }
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
 }
@@ -816,17 +1378,13 @@ function mockMetrics(extra?: Record<string, unknown>) {
 test('meets the reader with the model-update caveat before the headline number', async () => {
   onTestFinished(mockMetrics({ modelPointerChanges: { openai: OPENAI_CHANGE } }))
 
-  renderSection()
+  renderEmbedSection()
 
   const note = await screen.findByText(/The model behind OpenAI/)
   expect(note.textContent).toBe(
     `The model behind OpenAI was updated on ${formatCalendarDay('2026-06-24')}, inside this period. `
     + `Some of the movement in these numbers may come from this update ${CLOSING_LINE}`,
   )
-  // The point of the placement: the number the operator is about to send to a
-  // client must not be readable before the caveat. Above the chart is not
-  // enough — the headline value and its delta sit in the section head, above
-  // the chart too.
   const headline = document.querySelector('.visibility-trend-current-value')!
   expect(note.compareDocumentPosition(headline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   const chart = document.querySelector('.visibility-trend-chart')!
@@ -838,7 +1396,7 @@ test('states one fact per affected engine and closes with a single consequence',
     modelPointerChanges: { openai: OPENAI_CHANGE, perplexity: PERPLEXITY_CHANGE },
   }))
 
-  renderSection()
+  renderEmbedSection()
 
   const note = await screen.findByText(/The model behind OpenAI/)
   expect(note.textContent).toBe(
@@ -846,8 +1404,6 @@ test('states one fact per affected engine and closes with a single consequence',
     + `The model behind Perplexity was updated on ${formatCalendarDay('2026-06-10')}, inside this period. `
     + `Some of the movement in these numbers may come from these updates ${CLOSING_LINE}`,
   )
-  // Two engines are two facts and ONE warning. Repeating the consequence per
-  // engine read as two separate alarms about the same three numbers.
   const sentences = note.textContent!.split('. ').map(s => s.trim())
   expect(new Set(sentences).size).toBe(sentences.length)
 })
@@ -857,29 +1413,25 @@ test('puts a moving model id with no update on record in What changed, never in 
     modelPointerChanges: { openai: { modelIds: ['chat-latest'], changeCount: 0, unverifiedChangeCount: 0, knownGoodAsOf: '2026-07-20', checkedThroughPeriodEnd: false } },
   }))
 
-  renderSection()
+  renderEmbedSection()
 
   await screen.findByRole('list', { name: 'Engines' })
   expect(screen.queryByText(/The model behind/)).toBeNull()
-  // OpenAI has no change row here to carry it, so the note is a short Details
-  // line with the whole explanation behind its ⓘ.
   expect(detailsText(whatChanged())).toContain('OpenAI: no model updates on record')
-  expect(within(whatChanged()).getByRole('button', {
-    name: 'No model updates are on record for OpenAI in this period. This engine can be moved onto a different underlying model'
+  expect(allTooltipTexts(whatChanged())).toContain(
+    'No model updates are on record for OpenAI in this period. This engine can be moved onto a different underlying model'
       + ' without the data ever showing a different model name, so we check each period against a record of known updates.'
       + ` Nothing is listed inside this one. We last checked for model updates on ${formatCalendarDay('2026-07-20')}, and this period runs past that`
       + ' date, so there may be later updates we do not know about.',
-  })).toBeTruthy()
+  )
 })
 
 test('renders nothing at all when the API omits the field or reports no exposure', async () => {
   const restore = mockMetrics()
   onTestFinished(restore)
 
-  renderSection()
+  renderEmbedSection()
 
-  // Wait for the loaded chart before asserting an absence, so this cannot pass
-  // merely because the DTO had not arrived yet.
   await screen.findByRole('list', { name: 'Engines' })
   expect(screen.queryByText(/The model behind/)).toBeNull()
   expect(screen.queryByText(/No model updates are on record/)).toBeNull()
@@ -888,13 +1440,11 @@ test('renders nothing at all when the API omits the field or reports no exposure
   restore()
 
   onTestFinished(mockMetrics({ modelPointerChanges: {} }))
-  renderSection()
+  renderEmbedSection()
   await screen.findByRole('list', { name: 'Engines' })
   expect(screen.queryByText(/The model behind/)).toBeNull()
   expect(screen.queryByText(/No model updates are on record/)).toBeNull()
 })
-
-// ── Query-set changes: what the server's restated points can and cannot say ──
 
 function basketPoint(day: string, rate: 0 | 0.5 | 1, queryCount: number, revision: number) {
   return {
@@ -913,11 +1463,13 @@ function basketMetrics(buckets: unknown[], windowChange: WindowChange, basketCha
 
 function renderMetrics(metrics: unknown) {
   const restore = mockFetch((url) => {
-    if (url.split('?')[0]!.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(metrics)
+    const path = url.split('?')[0]!
+    if (path.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(metrics)
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
-  renderSection()
+  renderEmbedSection()
 }
 
 function trendDetails(): string[] {
@@ -933,18 +1485,15 @@ test('prints the change after a query is removed, since the server restates both
   ))
   await screen.findByRole('list', { name: 'Engines' })
 
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
   expect(document.querySelector('.visibility-trend-current-delta')?.textContent).toBe('up 100.0 points')
   expect(trendDetails().filter(item => item.startsWith('Not the same queries'))).toEqual([])
 
-  // The removal is still listed as the event it was.
   expect(changeRows(whatChanged())).toEqual([['Queries', expect.stringMatching(/^Jul 5/), '1 query removed']])
   expect(detailsText(whatChanged())).toEqual([expect.stringMatching(/^Removed Jul 5(, 2026)?: query b$/)])
 })
 
 test('names a query-set change without counting queries the points only happened to answer', async () => {
-  // {a, b} became {a, b, c}, and the Sep 28 sweep lost "b" to engine errors:
-  // both points answered 2 queries. Counting back from that printed 1 to 2.
   const flat = { first: 0.5, latest: 0.5, delta: 0 }
   renderMetrics(basketMetrics(
     [basketPoint('2026-09-20', 0.5, 2, 1), basketPoint('2026-09-28', 0.5, 2, 2)],
@@ -954,16 +1503,18 @@ test('names a query-set change without counting queries the points only happened
   await screen.findByRole('list', { name: 'Engines' })
 
   expect(changeRows(whatChanged())).toEqual([['Queries', expect.stringMatching(/^Sep 28/), '1 query added']])
-  // The change still shows, muted, with a caution icon whose name says why and
-  // the dated reason in Details.
   expect(document.querySelector('.visibility-trend-current-delta')?.textContent).toBe('no change')
-  expect(screen.getByRole('button', { name: 'Queries changed: 1 query added between the first and latest points, so the change compares different queries.' }).textContent).toBe('Queries changed')
+  const summary = 'Queries changed: 1 query added between the first and latest points, so the change compares different queries.'
+  const trigger = screen.getByRole('button', { name: summary })
+  expect(trigger.textContent).toBe('Queries changed')
+  fireEvent.click(trigger)
+  expect(document.querySelector('.material-tooltip')?.textContent).toBe(summary)
+  fireEvent.click(trigger)
   expect(trendDetails()[1]).toMatch(/^Not the same queries: 1 query added Sep 28(, 2026)?; first and latest points cover different queries$/)
   expect(document.querySelector('section.visibility-trend')?.textContent).not.toMatch(/\d+ quer(y|ies) (?:and|to|->) /)
 })
 
 test('says the points answered different numbers of queries when no recorded change explains it', async () => {
-  // The query set held still; one query went unanswered in the latest sweep.
   const change = { first: 0.5, latest: 1, delta: 0.5 }
   renderMetrics(basketMetrics(
     [basketPoint('2026-09-20', 0.5, 3, 1), basketPoint('2026-09-28', 1, 2, 1)],
@@ -972,22 +1523,25 @@ test('says the points answered different numbers of queries when no recorded cha
   ))
   await screen.findByRole('list', { name: 'Engines' })
 
-  // Shown, never withheld: qualified in view and never tone-coloured as a win.
   const delta = document.querySelector('.visibility-trend-current-delta')!
   expect(delta.textContent).toBe('up 50.0 points')
   expect(delta.className).toContain('text-muted')
   expect(delta.className).not.toContain('text-positive-400')
-  expect(screen.getByRole('button', { name: 'Queries changed: the first and latest points have answers for 3 and 2 queries, so the change compares different queries.' })).toBeTruthy()
+  const summary = 'Queries changed: the first and latest points have answers for 3 and 2 queries, so the change compares different queries.'
+  const trigger = screen.getByRole('button', { name: summary })
+  expect(trigger.textContent).toBe('Queries changed')
+  fireEvent.click(trigger)
+  expect(document.querySelector('.material-tooltip')?.textContent).toBe(summary)
+  fireEvent.click(trigger)
   expect(trendDetails()[1]).toBe('Not the same queries: first and latest points have answers for 3 and 2 queries')
   expect(screen.getByText('Mentioned rate across 2 checks. Latest 100%, up 50.0 points over the period, not the same queries.')).toBeTruthy()
 })
 
 test('prints the change when a query was removed and added back before the latest point', async () => {
-  // Both points read a and b: the server rejoins b's first answers once it is tracked again.
   renderMetrics(removedAndReAddedMetrics())
   await screen.findByRole('list', { name: 'Engines' })
 
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
   expect(document.querySelector('.visibility-trend-current-delta')?.textContent).toBe('up 50.0 points')
   expect(trendDetails().filter(item => item.startsWith('Not the same queries'))).toEqual([])
 })
@@ -998,7 +1552,7 @@ test('says what a pooled point\'s two sweeps differ by, not every query a change
   renderMetrics(cancelledSweepBetweenMetrics())
   await waitFor(() => expect(document.querySelector('.visibility-trend-current-value')).not.toBeNull())
 
-  expect(trendDetails().map(detail => detail.replace(/\u202f/g, ' '))).toContainEqual(expect.stringMatching(/^Jul 5(, 2026)? point mixes the 8:00 AM check and the 10:00 AM check, with 1 query added between them$/))
+  expect(trendDetails().map(detail => detail.replace(/\u202f/g, ' '))).toContainEqual(expect.stringMatching(/^Jul 5(, 2026)? point mixes the 8:00 AM UTC check and the 10:00 AM UTC check, with 1 query added between them$/))
   expect(trendDetails().join('\n')).not.toMatch(/2 queries/)
 })
 
@@ -1017,106 +1571,98 @@ test('names a query removed and added back inside a point of more than two sweep
 })
 
 test('opens on non-brand answers with a class toggle, and reads each class from its own server response', async () => {
-  // The server splits the answers; the card only asks for a class and prints
-  // what comes back. Each class gets its own latest rate and base.
-  const point = (mentioned: number, total: number) => ({
-    ...TWO_BUCKETS[1]!, mentionedCount: mentioned, total, mentionRate: mentioned / total, byProvider: { gemini: { ...provider(0.5, mentioned / total), mentionedCount: mentioned, total } },
-  })
-  const byClass: Record<string, unknown> = {
-    'non-brand': { ...metricsDto([point(21, 132)]), queryClass: 'non-brand' },
-    branded: { ...metricsDto([point(22, 24)]), queryClass: 'branded' },
-    all: { ...metricsDto([point(43, 156)]), queryClass: 'all' },
+  const byClass: Record<string, ReturnType<typeof makeV8Report>> = {
+    'non-brand': makeV8Report({ queryClass: 'non-brand', trend: [{ runId: 'run-1', createdAt: '2026-04-11T08:05:00.000Z', mentionNum: 21, mentionDenom: 132, citedNum: 33, citedDenom: 132 }] }),
+    // Branded queries were also checked before this period starts.
+    branded: makeV8Report({ queryClass: 'branded', previousCheckAt: '2025-12-01T08:05:00.000Z', trend: [{ runId: 'run-1', createdAt: '2026-04-11T08:05:00.000Z', mentionNum: 22, mentionDenom: 24, citedNum: 12, citedDenom: 24 }] }),
   }
   const requested: string[] = []
-  const restore = mockFetch((url) => {
-    const [path, search = ''] = url.split('?')
-    if (path!.endsWith('/projects/test-project/analytics/metrics')) {
-      const queryClass = new URLSearchParams(search).get('queryClass') ?? 'all'
-      requested.push(queryClass)
-      return jsonResponse(byClass[queryClass])
+  onTestFinished(mockFetch((url) => {
+    const parsed = new URL(url, 'http://localhost')
+    if (parsed.pathname.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
+    if (parsed.pathname.endsWith('/projects/test-project/visibility-report')) {
+      const qc = parsed.searchParams.get('queryClass') === 'branded' ? 'branded' : 'non-brand'
+      requested.push(qc)
+      return jsonResponse(byClass[qc])
     }
+    if (parsed.pathname.endsWith('/projects/test-project/analytics/competitors')) return jsonResponse(emptyLandscape())
+    if (parsed.pathname.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
-  })
-  onTestFinished(restore)
+  }))
+
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['competitor.com']} queryClassSplit />
+      <VisibilityTrendSection projectName="test-project" competitors={[site('competitor.com')]} queryClassSplit evidence={[]} />
     </QueryClientProvider>,
   )
 
-  // One measured point still opens on the chart and its filters; only the fine print waits in a closed Details.
-  const card = await screen.findByRole('region', { name: 'AI answers over time' })
-  const details = await within(card).findByText('Details', { selector: 'summary' })
-  expect(details.closest('details')).toHaveProperty('open', false)
-  expect(within(card).queryByText('Filters and details', { selector: 'summary' })).toBeNull()
-  const classes = screen.getByRole('radiogroup', { name: 'Query type' })
+  const classes = await screen.findByRole('radiogroup', { name: 'Query type' })
   expect(within(classes).getAllByRole('radio').map(radio => [radio.textContent, radio.getAttribute('aria-checked')])).toEqual([
-    ['Non-brand', 'true'], ['Branded', 'false'], ['All', 'false'],
+    ['Non-brand', 'true'], ['Branded', 'false'],
   ])
-  expect(classes.closest('details')).toBeNull()
-  expect(within(card).getByRole('radiogroup', { name: 'Metric' }).closest('details')).toBeNull()
-  expect(within(card).getByRole('radiogroup', { name: 'Time window' }).closest('details')).toBeNull()
-  const help = 'This view has one measurement point. A trend needs at least two comparable points.'
-  expect(screen.queryByText(help)).toBeNull()
-  expect(screen.getByRole('button', { name: help })).toBeTruthy()
   expect(requested).toEqual(['non-brand'])
-  // Beside the class control the label is the bare metric, so the figure carries the class for a screen reader.
-  expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('15.9% · non-brand queries')
-  expect(document.querySelector('.visibility-trend-current-value .sr-only')?.textContent).toBe(' · non-brand queries')
-  expect(headlineText()).toBe('Mentioned 15.9% · non-brand queries')
-  expect(trendDetails()[0]).toBe('Latest point: 21 of 132 answers')
-  expect(screen.getByText(/^Mentioned rate in non-brand answers across 1 check\. Latest 15\.9%\.$/)).toBeTruthy()
+  await screen.findByText('21 of 132 answers')
+  const numbers = within(document.querySelector<HTMLElement>('[data-numbers]')!)
+  expect(numbers.getByText('15.9%')).toBeTruthy()
+  expect(numbers.getByText('21 of 132 answers')).toBeTruthy()
+  expect(numbers.getByText('25.0%')).toBeTruthy()
+  expect(numbers.getByText('33 of 132 answers')).toBeTruthy()
+  expect(screen.getByText('First check')).toBeTruthy()
+  expect(screen.getByText('The trend starts with the next check')).toBeTruthy()
 
-  await act(async () => { fireEvent.click(within(classes).getByRole('radio', { name: 'Branded' })) })
-  await waitFor(() => expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('91.7% · branded queries'))
-  expect(trendDetails()[0]).toBe('Latest point: 22 of 24 answers')
-
-  await act(async () => { fireEvent.click(within(classes).getByRole('radio', { name: 'All' })) })
-  await waitFor(() => expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('27.6% · all queries'))
-  expect(trendDetails()[0]).toBe('Latest point: 43 of 156 answers')
-  expect(requested).toEqual(['non-brand', 'branded', 'all'])
-
-  // Mention share is non-brand already: it reads the unsplit response and the
-  // class toggle steps aside, as the series toggle does.
-  await act(async () => { fireEvent.click(within(classes).getByRole('radio', { name: 'Non-brand' })) })
-  await waitFor(() => expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('15.9% · non-brand queries'))
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
-  expect(screen.queryByRole('radiogroup', { name: 'Query type' })).toBeNull()
-  await waitFor(() => expect(document.querySelector('.visibility-trend-current-label')?.textContent).toBe('Mention share in non-brand answers'))
-  expect(requested.at(-1)).toBe('all')
+  fireEvent.click(within(classes).getByRole('radio', { name: 'Branded' }))
+  await screen.findByText('22 of 24 answers')
+  const brandedNumbers = within(document.querySelector<HTMLElement>('[data-numbers]')!)
+  expect(brandedNumbers.getByText('91.7%')).toBeTruthy()
+  expect(brandedNumbers.getByText('22 of 24 answers')).toBeTruthy()
+  expect(brandedNumbers.getByText('50.0%')).toBeTruthy()
+  expect(brandedNumbers.getByText('12 of 24 answers')).toBeTruthy()
+  expect(screen.getAllByText('One check in this period')).toHaveLength(2)
+  expect(screen.queryByText(/^(First check|The trend starts with the next check)$/)).toBeNull()
+  expect(requested).toEqual(['non-brand', 'branded'])
 })
 
-test('keeps the pooled card, with no class toggle, when the project cannot split its queries', async () => {
+test('keeps no class toggle when the project cannot split its queries', async () => {
   const urls: string[] = []
-  const restore = mockFetch((url) => {
-    if (url.split('?')[0]!.endsWith('/projects/test-project/analytics/metrics')) {
-      urls.push(url)
-      return jsonResponse(metricsDto(TWO_BUCKETS, 'non-brand', TWO_BUCKETS_CHANGE))
-    }
+  onTestFinished(mockFetch((url) => {
+    urls.push(url)
+    const path = url.split('?')[0]!
+    if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
+    if (path.endsWith('/projects/test-project/visibility-report')) return jsonResponse(makeV8Report({ queryClass: 'unknown' }))
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
-  })
-  onTestFinished(restore)
-  renderSection()
+  }))
 
-  await screen.findByRole('list', { name: 'Engines' })
-  expect(screen.queryByRole('radiogroup', { name: 'Query type' })).toBeNull()
-  expect(screen.getByText('Mentioned · all queries').closest('.sr-only')).toBeNull()
-  expect(urls.some(url => url.includes('queryClass'))).toBe(false)
-})
-
-test('says a class has no answers in the window instead of asking for a first check', async () => {
-  const restore = mockFetch((url) => {
-    if (url.split('?')[0]!.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse({ ...metricsDto([]), queryClass: 'non-brand' })
-    throw new Error(`Unexpected fetch: ${url}`)
-  })
-  onTestFinished(restore)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" queryClassSplit />
+      <VisibilityTrendSection projectName="test-project" queryClass="unknown" queryClassSplit={false} evidence={[]} />
     </QueryClientProvider>,
   )
-  expect(await screen.findByText('No non-brand answers in this window.')).toBeTruthy()
+
+  await screen.findByRole('heading', { name: 'Mentioned at each check' })
+  expect(screen.queryByRole('radiogroup', { name: 'Query type' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Share of voice/ })).toBeNull()
+  expect(screen.queryByText('Share of voice')).toBeNull()
+})
+
+test('says a class has no answers yet while keeping the Query type switch usable', async () => {
+  onTestFinished(mockFetch((url) => {
+    const path = url.split('?')[0]!
+    if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
+    if (path.endsWith('/projects/test-project/visibility-report')) return jsonResponse(makeV8Report({ queryClass: 'non-brand', trend: [], completedAt: null, latestRunId: null }))
+    if (path.endsWith('/projects/test-project/analytics/competitors')) return jsonResponse(emptyLandscape())
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
+    throw new Error(`Unexpected fetch: ${url}`)
+  }))
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <VisibilityTrendSection projectName="test-project" queryClassSplit evidence={[]} />
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText('The trend starts with the next check')).toBeTruthy()
   expect(screen.getByRole('radiogroup', { name: 'Query type' })).toBeTruthy()
 })

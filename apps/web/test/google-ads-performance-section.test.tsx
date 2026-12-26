@@ -22,6 +22,7 @@ vi.mock('recharts', () => {
 
 import { GoogleAdsPerformanceSection } from '../src/components/project/GoogleAdsPerformanceSection.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
+import { pinClockIn2026 } from './date-display.js'
 
 afterEach(() => {
   cleanup()
@@ -189,6 +190,7 @@ function plottedSeries() {
 
 describe('GoogleAdsPerformanceSection', () => {
   test('renders stored totals, period deltas, the daily series, and per-campaign figures', async () => {
+    pinClockIn2026()
     const requested: string[] = []
     renderSection(performanceDto(), requested)
     expect(screen.getByText('Loading Google Ads performance…')).toBeTruthy()
@@ -218,25 +220,27 @@ describe('GoogleAdsPerformanceSection', () => {
     fireEvent.click(details.querySelector('summary')!)
     expect(details.open).toBe(true)
     expect(provenanceValue(details, 'Google Ads customer')).toBe('5550001234')
-    expect(provenanceValue(details, 'Latest closed day')).toBe('Aug 14, 2026')
-    expect(provenanceValue(details, 'Open day excluded')).toBe('Aug 15, 2026')
+    expect(provenanceValue(details, 'Latest closed day')).toBe('Aug 14')
+    expect(provenanceValue(details, 'Open day excluded')).toBe('Aug 15')
     expect(provenanceValue(details, 'Account time zone')).toBe('Days close in America/Los_Angeles')
     const captured = provenanceValue(details, 'Snapshot captured')
-    expect(captured).toMatch(/2026/)
+    // A named day, never the raw instant, with no year in the current one. The day
+    // itself follows the runner's zone.
+    expect(captured).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/)
     expect(captured).not.toContain('2026-08-15T')
 
     // The header names the closed range. Capture-day provenance lives in
     // Performance data details, not in one combined sentence.
-    expect(screen.getByText(/Aug 1, 2026 to Aug 14, 2026/)).toBeTruthy()
+    expect(screen.getByText(/^Aug 1 to Aug 14 · /)).toBeTruthy()
     expect(screen.queryByText(/still open, excluded/)).toBeNull()
 
     // Daily series, including the densified day marked as measured zero.
     // The screen-reader list mirrors the PLOTTED series, so it reads
     // "Spend …, Conversions …" for the default selection. It must follow the
     // tile toggles rather than hard-coding two metrics.
-    expect(screen.getByText(/Aug 3, 2026:\s*Spend \$84\.00, Conversions 2\.5/)).toBeTruthy()
-    expect(screen.getByText(/Aug 4, 2026:\s*Spend \$96\.00, Conversions 3/)).toBeTruthy()
-    expect(screen.getByText(/Aug 5, 2026:\s*Spend \$0\.00, Conversions 0.*no delivery reported/)).toBeTruthy()
+    expect(screen.getByText(/Aug 3:\s*Spend \$84\.00, Conversions 2\.5/)).toBeTruthy()
+    expect(screen.getByText(/Aug 4:\s*Spend \$96\.00, Conversions 3/)).toBeTruthy()
+    expect(screen.getByText(/Aug 5:\s*Spend \$0\.00, Conversions 0.*no delivery reported/)).toBeTruthy()
 
     // Campaign table.
     const brand = campaignRow('Brand search')
@@ -406,6 +410,7 @@ describe('GoogleAdsPerformanceSection', () => {
   })
 
   test('screen-reader series follow the plotted selection', async () => {
+    pinClockIn2026()
     renderSection(performanceDto())
     await screen.findByText('$1,284.50')
     expect(plottedSeries()).toEqual([['costMicros', 'spend'], ['conversions', 'conversions']])
@@ -420,19 +425,19 @@ describe('GoogleAdsPerformanceSection', () => {
     fireEvent.click(clicks)
     expect(clicks.getAttribute('aria-pressed')).toBe('true')
     expect(plottedSeries()).toEqual([['costMicros', 'spend'], ['conversions', 'conversions'], ['clicks', 'clicks']])
-    expect(screen.getByText('Aug 3, 2026: Spend $84.00, Conversions 2.5, Clicks 60')).toBeTruthy()
-    expect(screen.getByText('Aug 4, 2026: Spend $96.00, Conversions 3, Clicks 80')).toBeTruthy()
+    expect(screen.getByText('Aug 3: Spend $84.00, Conversions 2.5, Clicks 60')).toBeTruthy()
+    expect(screen.getByText('Aug 4: Spend $96.00, Conversions 3, Clicks 80')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /^Spend/ }))
     fireEvent.click(screen.getByRole('button', { name: /^Conversions/ }))
     expect(clicks.hasAttribute('disabled')).toBe(true)
-    expect(screen.getByText('Aug 3, 2026: Clicks 60')).toBeTruthy()
+    expect(screen.getByText('Aug 3: Clicks 60')).toBeTruthy()
     const impressions = screen.getByRole('button', { name: /^Impressions/ })
     fireEvent.click(impressions)
     fireEvent.click(clicks)
     expect(plottedSeries()).toEqual([['impressions', 'impressions']])
-    expect(screen.getByText('Aug 3, 2026: Impressions 900')).toBeTruthy()
-    expect(screen.getByText('Aug 4, 2026: Impressions 1,100')).toBeTruthy()
+    expect(screen.getByText('Aug 3: Impressions 900')).toBeTruthy()
+    expect(screen.getByText('Aug 4: Impressions 1,100')).toBeTruthy()
 
     const ctr = screen.getByRole('button', { name: /^CTR/ })
     fireEvent.click(ctr)
@@ -440,12 +445,13 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(ctr.hasAttribute('disabled')).toBe(true)
     fireEvent.click(ctr)
     expect(plottedSeries()).toEqual([['ctr', 'ctr']])
-    expect(screen.getByText('Aug 3, 2026: CTR 6.7%')).toBeTruthy()
-    expect(screen.getByText('Aug 4, 2026: CTR 7.3%')).toBeTruthy()
-    expect(screen.getByText('Aug 5, 2026: CTR not available, no delivery reported')).toBeTruthy()
+    expect(screen.getByText('Aug 3: CTR 6.7%')).toBeTruthy()
+    expect(screen.getByText('Aug 4: CTR 7.3%')).toBeTruthy()
+    expect(screen.getByText('Aug 5: CTR not available, no delivery reported')).toBeTruthy()
   })
 
   test('omits open-day and time-zone provenance when the snapshot does not supply them', async () => {
+    pinClockIn2026()
     renderSection(performanceDto({
       source: { ...performanceDto().source!, openDate: null, timeZone: null },
     }))
@@ -457,8 +463,8 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(within(details).queryByText('Account time zone')).toBeNull()
     expect(within(details).queryByText(/Days close in/)).toBeNull()
     expect(provenanceValue(details, 'Google Ads customer')).toBe('5550001234')
-    expect(provenanceValue(details, 'Latest closed day')).toBe('Aug 14, 2026')
-    expect(provenanceValue(details, 'Snapshot captured')).toMatch(/2026/)
+    expect(provenanceValue(details, 'Latest closed day')).toBe('Aug 14')
+    expect(provenanceValue(details, 'Snapshot captured')).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/)
   })
 
   test('does not claim a sync is running when no day has closed', async () => {

@@ -72,7 +72,7 @@ import type { DoctorContext, ProjectInfo } from './doctor/types.js'
 import { countGbpDailyDays, readGbpDailySpan } from './gbp-daily-metrics.js'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { hasActiveMeasurementPlan } from './run-queue.js'
-import { nextRunFromSchedule, schedulerRefusal } from './schedule-utils.js'
+import { firstDueSince } from './schedule-utils.js'
 import { projectIntegrationRows, type StatusRoutesOptions } from './status.js'
 
 /**
@@ -381,8 +381,7 @@ function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, la
     .all()
   let runs = false
   for (const schedule of enabled) {
-    const since = latestOf([lastAt, instantOf(schedule.enabledAt), instantOf(schedule.createdAt)]) ?? lastAt
-    const due = schedulerRefusal(schedule) ? null : nextRunFromSchedule(schedule, new Date(since))
+    const due = firstDueSince(schedule, lastAt)
     if (!due) continue
     runs = true
     if (now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {

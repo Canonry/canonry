@@ -13,9 +13,6 @@ export const indexes = {
     ['buildEvidenceFromTimeline', 'providersFromLatestRun', 'allSnapshots', 'provider'],
     ['buildEvidenceFromTimeline', 'historyByQuery', 'timeline', 'query', '*'],
   ],
-  'apps/web/src/components/project/ActivityParts.tsx': [
-    ['StackedSeriesChart', 'labels', 'series', 'dataKey', 'label'],
-  ],
   'apps/web/src/components/project/AiTrafficHistoryPanel.tsx': [
     ['AiTrafficHistoryPanel.useMemo', 'shown', '^monthRows', 'bucket'],
   ],
@@ -24,22 +21,17 @@ export const indexes = {
   ],
   'apps/web/src/components/project/DiscoverySection.tsx': [
     ['TrackedQueriesWorkspace', 'topicNames', 'topics', 'id', 'name'],
-    ['assignmentScopeLabel', 'targetLabels', 'workspace.targets', 'stableKey', 'label'],
-    ['assignmentScopeLabel', 'groupLabels', 'workspace.groups', 'stableKey', 'label'],
-    ['assignmentScopeLabel', 'marketLabels', 'workspace.markets', 'stableKey', 'label'],
-    ['assignmentScopeLabel', 'allTargetKeys', 'row.assignments', 'targetKey'],
-    ['assignmentScopeLabel', 'relevantTargetKeys', 'relevantAssignments', 'targetKey'],
-    ['assignmentRelationships', 'targetLabels', 'workspace.targets', 'stableKey', 'label'],
-    ['assignmentRelationships', 'groupLabels', 'workspace.groups', 'stableKey', 'label'],
-    ['assignmentRelationships', 'marketLabels', 'workspace.markets', 'stableKey', 'label'],
+    ['assignmentLabels', 'targetLabels', 'workspace.targets', 'stableKey', 'label'],
+    ['assignmentLabels', 'groupLabels', 'workspace.groups', 'stableKey', 'label'],
+    ['assignmentLabels', 'marketLabels', 'workspace.markets', 'stableKey', 'label'],
+    ['assignmentSummary', 'allTargetKeys', 'row.assignments', 'targetKey'],
+    ['assignmentSummary', 'targets', 'assignments', 'targetKey'],
     ['previewWorkloadLine', 'stillTracked', 'preview.tracked', 'queryId'],
     ['PreviewClassifications', 'propertyCount:size', 'row.assignments', 'targetKey'],
   ],
   'apps/web/src/components/project/GbpSection.tsx': [
-    ['GbpSection', 'evidenceLocationNames', 'evidenceLocations', 'locationName'],
-    ['GbpSection', 'keywordLocationNames', 'trackedLocations', 'locationName'],
-    ['GbpLocationEvidenceTable', 'lodgingByLocation', 'lodging', 'locationName', '*'],
-    ['GbpLocationEvidenceTable', 'placeByLocation', 'places', 'locationName', '*'],
+    ['GbpSection', 'evidenceLocationSet', 'evidenceLocations', 'locationName'],
+    ['buildProfileRows', 'lodgingByLocation', 'lodging', 'locationName', '*'],
   ],
   'apps/web/src/components/project/GscLiveReport.tsx': [
     ['PerformanceChart', 'byDate', 'daily', 'date', '*'],
@@ -54,14 +46,18 @@ export const indexes = {
     ['VisibilityScopePicker', 'groupById', 'groups', 'id', '*'],
   ],
   'apps/web/src/components/project/advanced-measurement/AdvancedMeasurementSection.tsx': [
-    ['AdvancedMeasurementSection.useMemo', 'projectQueryIds', '^queries', 'id'],
-    ['AdvancedMeasurementSection.createAndPairQuestions', 'idByText', 'refreshed', 'query', 'id'],
-    ['AdvancedMeasurementSection', '.counts.queries:size', 'viewDraft.authoring.assignments', 'queryId'],
+    ['AdvancedMeasurementSection.useMemo', 'return', '^queries', 'id'],
+    ['AdvancedMeasurementSection.importPages', 'known', '^draft.authoring.targets', 'stableKey'],
+    ['AdvancedMeasurementSection.addQueryPerProperty', 'idByText', 'saved', 'query', 'id'],
   ],
-  'apps/web/src/components/project/advanced-measurement/SetupQueriesGroupsReview.tsx': [
-    ['propertyNames', 'labels', 'properties', 'id', 'label'],
-    ['audienceOptionLabel', 'known', 'properties', 'id'],
-    ['AdvancedMeasurementQueriesStep', 'patternExpansions:list', 'patternPairs', 'text'],
+  'apps/web/src/components/project/advanced-measurement/setup-checks.ts': [
+    ['eachRun', 'queries:size', 'plan.executionNodes', 'queryId'],
+  ],
+  'apps/web/src/components/project/advanced-measurement/setup-steps.ts': [
+    ['setupStepStatuses', 'measured', 'authoring.assignments', 'targetKey'],
+  ],
+  'apps/web/src/components/project/advanced-measurement/setup-view.ts': [
+    ['setupProperties', 'names', 'authoring.targets', 'stableKey', 'label'],
   ],
   'apps/web/src/components/project/advanced-measurement/v1-report-adapter.ts': [
     ['adaptVersionOneMeasurementReport', 'targetConfig', 'plan.targets', 'stableKey', '*'],
@@ -88,9 +84,6 @@ export const indexes = {
   ],
   'apps/web/src/pages/MeasurementPropertyPage.tsx': [
     ['MeasurementPropertyPage.useMemo', 'textById', '^planV2.querySnapshots', 'queryId', 'queryText'],
-  ],
-  'apps/web/src/queries/use-dashboard-overview.ts': [
-    ['useDashboardOverview.useMemo', 'projectsById', '^projects', 'id', '*'],
   ],
   'packages/api-routes/src/ads.ts': [
     ['adsRoutes.get /projects/:name/ads/live-delivery', 'storedAdGroupIds', 'storedAdGroupRows', 'id'],
@@ -193,6 +186,7 @@ export const indexes = {
   ],
   'packages/api-routes/src/history.ts': [
     ['historyRoutes.get /projects/:name/timeline', 'runCreatedAtById', 'projectRuns', 'id', 'createdAt'],
+    ['historyRoutes.get /projects/:name/timeline', 'runLocationById', 'projectRuns', 'id', 'location'],
     ['historyRoutes.get /projects/:name/snapshots/diff', 'runsById', 'runRows', 'id', '*'],
   ],
   'packages/api-routes/src/market-competitor-names.ts': [

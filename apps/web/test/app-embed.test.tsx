@@ -1,4 +1,4 @@
-import { test, expect, beforeAll, afterEach } from 'vitest'
+import { test, expect, beforeAll, afterEach, onTestFinished } from 'vitest'
 import { within } from '@testing-library/react'
 
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -11,6 +11,7 @@ import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { preloadShellDetails } from '../src/App.js'
+import { DOCS_LINKS } from '../src/lib/docs-links.js'
 import { parseVisibilitySelection, visibilityReportFirstPageQuery } from '../src/lib/measurement-view-url.js'
 import type { VisibilitySelectionState } from '../src/lib/measurement-view-url.js'
 import {
@@ -199,38 +200,42 @@ function visibilityReportResponse(selection: VisibilitySelectionState): Visibili
 test('without embed config the full application chrome renders', async () => {
   const html = await renderAt('/')
   expect(html).toContain('class="sidebar"')
-  expect(html).toContain('class="footer-links"')
-  expect(html).toContain('aria-label="GitHub"')
+  expect(html).toContain('href="/settings"')
   expect(html).toContain('class="topbar"')
-  expect(html).toContain('class="footer"')
   expect(html).toContain('Open navigation')
   expect(html).not.toContain('app-shell-embed')
 })
 
-test('the standalone dashboard links to the official community channels in its footer', async () => {
+test('the standalone dashboard links to the documentation and the official community channels in Settings > System', async () => {
   const page = document.createElement('div')
-  page.innerHTML = await renderAt('/')
-  const community = within(page).getByRole('navigation', { name: 'Canonry community' })
-  expect(within(community).getAllByRole('link')).toHaveLength(3)
+  document.body.append(page)
+  onTestFinished(() => { page.remove() })
+  page.innerHTML = await renderAt('/settings#help')
+  const helpSection = within(page).getByRole('region', { name: /Help and community/ })
+  expect(within(helpSection).getAllByRole('link')).toHaveLength(5)
+  expect(within(helpSection).getByRole('link', { name: 'Documentation' }).getAttribute('href')).toBe(DOCS_LINKS.home)
+  expect(within(helpSection).getByRole('link', { name: 'GitHub' }).getAttribute('href')).toBe('https://github.com/Canonry/canonry')
   for (const [name, href] of [
     ['Discord', CANONRY_COMMUNITY_LINKS.discord],
     ['X', CANONRY_COMMUNITY_LINKS.x],
     ['YouTube', CANONRY_COMMUNITY_LINKS.youtube],
   ] as const) {
-    const link = within(community).getByRole('link', { name })
+    const link = within(helpSection).getByRole('link', { name })
     expect(link.getAttribute('href')).toBe(href)
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
-    expect(link.getAttribute('title')).toBe(name)
-    expect(link.textContent).toBe('')
-    expect(link.querySelector('svg[aria-hidden="true"] path')).toBeTruthy()
   }
 })
 
 test('a managed dashboard can show product resources without community links', async () => {
   const page = document.createElement('div')
-  page.innerHTML = await renderAt('/', undefined, { showResourceLinks: true, managedInstance: true })
-  expect(within(page).getByRole('link', { name: 'GitHub' })).toBeTruthy()
-  expect(within(page).queryByRole('navigation', { name: 'Canonry community' })).toBeNull()
+  document.body.append(page)
+  onTestFinished(() => { page.remove() })
+  page.innerHTML = await renderAt('/settings#help', undefined, { showResourceLinks: true, managedInstance: true })
+  const helpSection = within(page).getByRole('region', { name: /Help and community/ })
+  expect(within(helpSection).getByRole('link', { name: 'GitHub' })).toBeTruthy()
+  for (const name of ['Discord', 'X', 'YouTube']) {
+    expect(within(helpSection).queryByRole('link', { name })).toBeNull()
+  }
 })
 
 test('dashboard resource-link opt-out removes the sidebar and footer icon clusters', async () => {
@@ -250,17 +255,6 @@ test.each([
   const html = await renderAt('/', undefined, dashboard, true)
   expect(html).not.toContain('New version v4.139.1 available')
   expect(html).not.toContain('class="brand-version"')
-})
-
-test('dashboard update-notification opt-out removes the version badge without disabling the static version', async () => {
-  const visible = await renderAt('/', undefined, undefined, true)
-  const hidden = await renderAt('/', undefined, { showUpdateNotification: false }, true)
-
-  expect(visible).toContain('New version v4.139.1 available')
-  expect(visible).toContain('brand-update-bubble')
-  expect(hidden).not.toContain('New version v4.139.1 available')
-  expect(hidden).not.toContain('brand-update-bubble')
-  expect(hidden).toContain('vphase-1')
 })
 
 test('embed mode renders chromeless: no nav / topbar / footer / toaster, only the view', async () => {
@@ -388,19 +382,18 @@ test('the client Queries route renders the client query list only under the gran
   expect(fallback).toContain('AI answers over time')
 })
 
-test('embed hides the overview competitor and query managers', async () => {
+test('embed hides the overview query manager', async () => {
   const embed = await renderAt('/projects/project_citypoint', { enabled: true })
   const operator = await renderAt('/projects/project_citypoint')
 
   // Operator sees the overview write affordances. Identity editing now lives
   // in project Settings instead of the overview header.
-  expect(operator).toContain('Manage competitors')
   expect(operator).toContain('Manage queries')
   expect(operator).not.toContain('+ add domain')
   expect(operator).not.toContain('Also known as')
-  // The write affordances do not render in the embed.
-  expect(embed).not.toContain('Manage competitors')
+  // The write affordance does not render in the embed, and competitors are managed on their own page.
   expect(embed).not.toContain('Manage queries')
+  expect(operator + embed).not.toContain('Manage competitors')
 
   // Project tags moved to a read-only Settings row, so neither the operator
   // chrome nor the embed header renders a tag row. The embed subtitle still
@@ -411,20 +404,20 @@ test('embed hides the overview competitor and query managers', async () => {
   expect(embedDoc.querySelector('.page-header .tag-row')).toBeNull()
 })
 
-test('embed shows the query evidence and By engine cards and omits past sweeps and topics', async () => {
+test('embed shows the query evidence and By engine cards and omits topics', async () => {
   const embedDoc = parseHtml(await renderAt('/projects/project_citypoint', { enabled: true, views: ['project'] }))
   const operatorDoc = parseHtml(await renderAt('/projects/project_citypoint'))
 
-  expect(detailsForTitle(operatorDoc, 'Query evidence')?.hasAttribute('open')).toBe(true)
-  expect(cardForTitle(operatorDoc, 'By engine')).not.toBeNull()
+  // The app lists queries in place of the embed's two cards.
+  expect(operatorDoc.querySelector('#queries-list')).not.toBeNull()
+  expect(detailsForTitle(operatorDoc, 'Query evidence')).toBeFalsy()
+  expect(operatorDoc.querySelector('section[aria-label="By engine"], table[aria-label^="By engine,"]')).toBeNull()
   expect(cardForTitle(operatorDoc, 'By topic')).not.toBeNull()
-  expect(cardForTitle(operatorDoc, 'Past checks')).not.toBeNull()
 
   expect(detailsForTitle(embedDoc, 'Query evidence')?.hasAttribute('open')).toBe(true)
-  expect(cardForTitle(embedDoc, 'By engine')).not.toBeNull()
+  expect(embedDoc.querySelector('section[aria-label="By engine"], table[aria-label^="By engine,"]')).not.toBeNull()
   // Topics are an operator surface: an embed shows no topic UI.
   expect(cardForTitle(embedDoc, 'By topic')).toBeNull()
-  expect(cardForTitle(embedDoc, 'Past checks')).toBeNull()
 })
 
 // A default embed config (enabled, no `views` allowlist) makes every top-level
@@ -434,11 +427,11 @@ test('embed shows the query evidence and By engine cards and omits past sweeps a
 // just the project-tab buttons. Same rule: hide the mutating control, keep the
 // read-only view.
 test('embed hides the operator write controls on the top-level admin pages (default config, no views allowlist)', async () => {
-  // /runs — "Run all projects" triggers a sweep across every project.
+  // /runs — "Run a check" opens the sheet to trigger sweeps.
   const runsEmbed = await renderAt('/runs', { enabled: true })
   const runsOperator = await renderAt('/runs')
-  expect(runsOperator).toContain('Run all projects')
-  expect(runsEmbed).not.toContain('Run all projects')
+  expect(runsOperator).toContain('Run a check')
+  expect(runsEmbed).not.toContain('Run a check')
   expect(runsEmbed).toContain('Runs') // the read-only page still renders
 
   // /traffic — "Connect a source" opens the write drawer. The source panel

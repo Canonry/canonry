@@ -1,6 +1,7 @@
 import { onboardingSystemBlockReason } from '../src/lib/onboarding-telemetry.js'
 import { describe, it, expect } from 'vitest'
 import { buildSystemHealthCards, getLaunchBlockedReason, buildSetupModel, serviceStatusTooltip, systemHealthNeedingAttention } from '../src/lib/health-helpers.js'
+import { sourceUpdates } from '../src/lib/source-updates.js'
 import type { HealthSnapshot, SettingsVm, SetupWizardVm } from '../src/view-models.js'
 
 function makeHealth(overrides?: Partial<HealthSnapshot>): HealthSnapshot {
@@ -146,4 +147,30 @@ describe('systemHealthNeedingAttention', () => {
     expect(buildSystemHealthCards(cards, makeHealth(), makeSettings({ providerStatuses: [], providersKnown: false })).find(card => card.id === 'provider'))
       .toMatchObject({ label: 'Providers', tone: 'neutral', detail: 'Unknown' })
   })
+})
+
+it('calls a source stopped only when it keeps failing or an update is really missing', () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+  const weekly = { integration: 'ga', state: 'stale', schedule: 'on', overdueSince: null, lastSuccessAt: ago(4), dataThrough: null } as const
+  const says = (row: Partial<Parameters<typeof sourceUpdates>[0]>) => {
+    const { state, old } = sourceUpdates({ ...weekly, ...row })
+    return old ? `${state}, old` : state
+  }
+  expect(says({})).toBe('working')
+  expect(says({ lastSuccessAt: ago(7.5), overdueSince: ago(0.5) })).toBe('working, old')
+  expect(says({ lastSuccessAt: ago(8.5), overdueSince: ago(1.5) })).toBe('stopped, old')
+  // Switched on again a moment ago: nothing is late yet, and the figures are still the old ones.
+  expect(says({ lastSuccessAt: ago(20) })).toBe('working, old')
+  expect(says({ schedule: 'none' })).toBe('stopped')
+  // A quiet site has no newer day of data, although it was read yesterday.
+  expect(says({ schedule: 'none', lastSuccessAt: ago(1.5) })).toBe('working')
+  expect(says({ schedule: 'none', lastSuccessAt: ago(1.5), integration: 'traffic' })).toBe('stopped')
+  // Neither has updates of its own: a log file comes when someone sends it, and a Worker should never go silent.
+  const received = { schedule: 'none', lastSuccessAt: null, integration: 'traffic', dataThrough: '2026-01-02' } as const
+  expect(says({ ...received, doctorChecks: ['traffic.source.recent-data'] })).toBe('working, old')
+  expect(says({ ...received, doctorChecks: ['traffic.source.recent-data', 'traffic.source.worker-version'] })).toBe('stopped, old')
+  expect(says({ state: 'failing', lastSuccessAt: ago(0.1) })).toBe('stopped')
+  expect(says({ state: 'failing', schedule: 'off' })).toBe('paused')
+  expect(says({ state: 'ok', schedule: 'off', lastSuccessAt: ago(0.1) })).toBe('paused')
+  expect(says({ state: 'never-synced', lastSuccessAt: null })).toBe('waiting')
 })

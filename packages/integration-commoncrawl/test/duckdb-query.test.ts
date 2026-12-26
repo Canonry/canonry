@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import { queryBacklinks } from '../src/duckdb-query.js'
+import { queryBacklinks, queryDomainRanks } from '../src/duckdb-query.js'
 
 let duckdb: unknown
 let tmpDir: string
@@ -118,5 +118,25 @@ describe('queryBacklinks', () => {
       duckdb: null,
     })
     expect(rows).toEqual([])
+  })
+})
+
+describe('queryDomainRanks', () => {
+  test('finds each target by column name in both published layouts, and counts every ranked site', async () => {
+    const targets = ['roots.io', 'shop.example', 'nope.example']
+    const layouts = [
+      ['#harmonicc_pos\t#harmonicc_val\t#pr_pos\t#pr_val\t#host_rev', '1\t3.1E7\t2\t0.02\tcom.github', '2\t2.9E7\t9\t0.001\tio.roots', '3\t1.4E7\t4\t0.003\torg.wordpress', '4\t12.5\t3\t1.0E-9\texample.shop'],
+      ['#harmonicc_pos\t#harmonicc_val\t#pr_pos\t#pr_val\t#host_rev\t#n_hosts', '1\t3.1E7\t2\t0.02\tcom.github\t90', '2\t2.9E7\t9\t0.001\tio.roots\t5', '3\t1.4E7\t4\t0.003\torg.wordpress\t7', '4\t12.5\t3\t1.0E-9\texample.shop\t1'],
+    ]
+    for (const [index, lines] of layouts.entries()) {
+      const ranksPath = path.join(tmpDir, `ranks-${index}.txt.gz`)
+      await fs.writeFile(ranksPath, gzipSync(Buffer.from(`${lines.join('\n')}\n`, 'utf8')))
+      const { sitesInRelease, rows } = await queryDomainRanks({ ranksPath, targets, duckdb })
+      expect(sitesInRelease).toBe(4)
+      expect(rows.sort((a, b) => a.rank - b.rank)).toEqual([
+        { domain: 'roots.io', rank: 2, harmonicCentrality: 2.9e7 },
+        { domain: 'shop.example', rank: 4, harmonicCentrality: 12.5 },
+      ])
+    }
   })
 })

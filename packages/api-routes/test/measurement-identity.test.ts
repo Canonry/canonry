@@ -101,6 +101,32 @@ describe('assignment-aware identity attribution', () => {
     expect(overview.propertiesMentioned).toEqual({ numerator: 1, denominator: 1, rate: 1 })
   })
 
+  it('leaves out an answer asked only for a property whose name is unconfirmed, and keeps the rate', () => {
+    const input = fixture()
+    input.targets[1] = { ...input.targets[1]!, aliases: [], nameUnconfirmed: true }
+    input.observations[0]!.answerText = 'Harbor Point is listed.'
+    const overview = buildMeasurementOverview(input)
+    expect(overview.mentionCoverage).toEqual({ numerator: 1, denominator: 1, rate: 1, unattributed: 1 })
+    expect(overview.properties.map(row => row.mentionCoverage)).toEqual([
+      { numerator: 1, denominator: 1, rate: 1 }, { numerator: null, denominator: null, rate: null, reason: 'aliasless' },
+    ])
+
+    // A second property on the same query that has no name for another reason still withholds it.
+    input.targets.push({ id: 'nameless', label: 'Nameless', aliases: [], urls: [] })
+    input.usageEdges.push({ id: 'edge-nameless', type: 'target', targetId: 'nameless', executionId: 'exec-loft' })
+    input.scopeTargetIds = [...input.scopeTargetIds, 'nameless']
+    expect(buildMeasurementOverview(input).mentionCoverage.reason).toBe('aliasless')
+  })
+
+  it('has no rate when every answer was asked for a property whose name is unconfirmed', () => {
+    const input = fixture()
+    input.targets[1] = { ...input.targets[1]!, aliases: [], nameUnconfirmed: true }
+    input.usageEdges = input.usageEdges.filter(edge => edge.type === 'target' && edge.targetId === input.targets[1]!.id)
+    input.expectedSlots = input.expectedSlots.filter(slot => slot.executionId === 'exec-loft')
+    input.observations = input.observations.filter(observation => observation.executionId === 'exec-loft')
+    expect(buildMeasurementOverview(input).mentionCoverage).toEqual({ numerator: null, denominator: null, rate: null, reason: 'aliasless' })
+  })
+
   it('retains property reach when a separate assigned answer is ambiguous', () => {
     const input = fixture()
     input.usageEdges.push({ id: 'second-harbor', type: 'target', targetId: 'harbor', executionId: 'exec-loft' })

@@ -36,6 +36,10 @@ export type SeoContext = {
         id: string;
         label: string;
         provider: 'dataforseo';
+        locations?: Array<{
+            code: number;
+            label: string;
+        }>;
         capabilities: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
     }>;
     scopes: Array<{
@@ -190,6 +194,10 @@ export type SeoQuote = {
         includeSubdomains: boolean;
     }>;
     capabilities: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
+    marketLocations?: Array<{
+        code: number;
+        label: string;
+    }>;
     availability: 'ready' | 'unavailable';
     reason: string | null;
 };
@@ -2278,7 +2286,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2287,7 +2295,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2296,7 +2304,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2311,6 +2319,7 @@ export type VisibilityReportResponse = {
             };
             notMeasuredUnchecked?: number;
             notMeasuredNoSources?: number;
+            notMeasuredUnconfirmed?: number;
         };
         trend: Array<{
             runId: string;
@@ -2335,7 +2344,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2344,7 +2353,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2367,7 +2376,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2383,7 +2392,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2399,7 +2408,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2409,9 +2418,38 @@ export type VisibilityReportResponse = {
                 state: 'unavailable';
                 reason: 'current-unavailable' | 'previous-unavailable' | 'not-applicable';
             };
+            queriesLost?: number;
+            queriesGained?: number;
         } | {
             state: 'unavailable';
             reason: 'no-selected-run' | 'no-previous-run' | 'scoped-run' | 'partial-run' | 'definition-changed' | 'model-changed' | 'legacy-unknown';
+            previousRun: {
+                id: string;
+                createdAt: string;
+                completedAt: string | null;
+            } | null;
+        };
+        matchedChange?: {
+            state: 'available';
+            previousRun: {
+                id: string;
+                createdAt: string;
+                completedAt: string | null;
+            };
+            sameModels: boolean;
+            mentionCoverage: {
+                previous: number;
+                current: number;
+                total: number;
+            } | null;
+            citationCoverage: {
+                previous: number;
+                current: number;
+                total: number;
+            } | null;
+        } | {
+            state: 'unavailable';
+            reason: 'no-previous-check' | 'no-shared-answers';
             previousRun: {
                 id: string;
                 createdAt: string;
@@ -2434,7 +2472,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2443,7 +2481,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2452,6 +2490,12 @@ export type VisibilityReportResponse = {
                     answers: number;
                     citedAnswers: number;
                     citedTargetKeys: Array<string>;
+                };
+                changes?: {
+                    mentionsLost: number;
+                    mentionsGained: number;
+                    citationsLost: number;
+                    citationsGained: number;
                 };
             }>;
             nextCursor: string | null;
@@ -2468,7 +2512,7 @@ export type VisibilityReportResponse = {
                 location: string | null;
                 targetKeys: Array<string>;
                 mentioned: boolean | null;
-                mentionUnavailableReason?: 'identity-ambiguous';
+                mentionUnavailableReason?: 'identity-ambiguous' | 'name-unconfirmed';
                 cited: boolean | null;
                 citationUnavailableReason?: 'citation-not-measured';
                 answerText: string | null;
@@ -2492,7 +2536,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2501,7 +2545,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2520,7 +2564,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2529,7 +2573,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2543,7 +2587,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2552,7 +2596,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2566,7 +2610,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2575,7 +2619,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2591,7 +2635,7 @@ export type VisibilityReportResponse = {
             numerator: number | null;
             denominator: number | null;
             rate: number | null;
-            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
             unattributed?: number;
             unchecked?: number;
             citationNotMeasured?: number;
@@ -2600,7 +2644,7 @@ export type VisibilityReportResponse = {
             numerator: number | null;
             denominator: number | null;
             rate: number | null;
-            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
             unattributed?: number;
             unchecked?: number;
             citationNotMeasured?: number;
@@ -2656,6 +2700,7 @@ export type QueryTrackingWorkspaceResponse = {
         parentGroupIds?: Array<string>;
         marketKeys?: Array<string>;
     }>;
+    nextCheckAt?: string | null;
     tracked: Array<{
         queryId: string;
         queryText: string;
@@ -2985,6 +3030,7 @@ export type AgentPromptRequest = {
             queryKey?: string;
             queryId?: string;
             search?: string;
+            change?: 'lost' | 'gained';
             cursor?: string;
             limit: number;
         };
@@ -4361,6 +4407,7 @@ export type BacklinkHistoryEntry = {
     top10HostsShare: string;
     queriedAt: string;
     source: 'commoncrawl' | 'bing-webmaster';
+    domainAuthority?: number | null;
 };
 
 export type BacklinkListResponse = {
@@ -4376,6 +4423,7 @@ export type BacklinkListResponse = {
         source: 'commoncrawl' | 'bing-webmaster';
         excludedLinkingDomains?: number;
         excludedHosts?: number;
+        domainAuthority?: number | null;
     } | null;
     total: number;
     rows: Array<{
@@ -4411,6 +4459,7 @@ export type BacklinkSummaryDto = {
     source: 'commoncrawl' | 'bing-webmaster';
     excludedLinkingDomains?: number;
     excludedHosts?: number;
+    domainAuthority?: number | null;
 };
 
 export type BacklinksInstallResultDto = {
@@ -6001,7 +6050,7 @@ export type ProjectOverviews = Array<{
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -6010,7 +6059,7 @@ export type ProjectOverviews = Array<{
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -6163,6 +6212,11 @@ export type ProjectOverviews = Array<{
                 aiReferralCount: number;
                 requests: number;
                 breakdownCapped: boolean;
+            };
+            answerCount?: number;
+            plannedAnswers?: number;
+            answersByProvider?: {
+                [key: string]: number;
             };
             createdAt: string;
             snapshots?: Array<{
@@ -6361,7 +6415,6 @@ export type ProjectOverviews = Array<{
                     stopped: boolean;
                 };
             } | null;
-            plannedAnswers?: number;
             providerBatches?: Array<{
                 id: string;
                 provider: string;
@@ -6664,6 +6717,10 @@ export type ProjectOverviews = Array<{
         totalQueries: number;
         pressureLabel: 'None' | 'Low' | 'Moderate' | 'High';
         citedQueries: Array<string>;
+    }>;
+    competitorNames?: Array<{
+        domain: string;
+        label: string;
     }>;
     providerScores: Array<{
         provider: string;
@@ -7668,6 +7725,7 @@ export type CompetitorLandscapeResponse = {
     evidence: {
         answeredResults: number;
         sourceResults: number;
+        citationMeasuredResults?: number;
         missingAnswerTextResults: number;
         mentionCredits: number;
         incompleteSourceResults: number;
@@ -7757,6 +7815,7 @@ export type CompetitorLandscapeResponse = {
             evidence: {
                 answeredResults: number;
                 sourceResults: number;
+                citationMeasuredResults?: number;
                 missingAnswerTextResults: number;
                 mentionCredits: number;
                 incompleteSourceResults: number;
@@ -7781,6 +7840,8 @@ export type CompetitorLandscapeResponse = {
         provider: string | null;
         model?: string;
         groupBy?: 'model';
+        from?: string;
+        to?: string;
         queryClass: 'all' | 'branded' | 'non-brand';
         location: string | null;
         runId: string | null;
@@ -7789,6 +7850,36 @@ export type CompetitorLandscapeResponse = {
     truncated: boolean;
     runCount?: number;
     runIds?: Array<string>;
+    latestCheck?: {
+        createdAt: string;
+        runIds: Array<string>;
+    };
+    namedInstead?: {
+        domain: string;
+        queries: Array<{
+            query: string;
+            providers: Array<string>;
+        }>;
+    };
+    trend?: {
+        truncated: boolean;
+        points: Array<{
+            runId: string;
+            runIds?: Array<string>;
+            createdAt: string;
+            comparableToPrevious: boolean;
+            mentionCredits: number;
+            answeredResults: number;
+            sourceResults: number;
+            citationMeasuredResults?: number;
+            brands: Array<{
+                domain: string;
+                mentionCount: number;
+                citationCount: number;
+                shareOfVoice: number | null;
+            }>;
+        }>;
+    };
     countUnits?: {
         answers: Array<string>;
         distinctNames: Array<string>;
@@ -9254,6 +9345,8 @@ export type InstanceStatusDto = {
             latestError: string | null;
             dataThrough: string | null;
             dataAgeDays: number | null;
+            schedule?: 'on' | 'off' | 'none';
+            overdueSince?: string | null;
             doctorChecks: Array<string>;
         }>;
     }>;
@@ -9284,6 +9377,7 @@ export type Ga4AiReferralDailyDto = {
             organicSessions: number;
         }>;
     }>;
+    measuredZeroDates?: Array<string>;
     sources: Array<string>;
     totalSessions: number;
     totalPaidSessions: number;
@@ -9672,6 +9766,7 @@ export type Ga4PropertiesDto = {
 };
 
 export type Ga4StatusDto = {
+    revision?: string;
     connected: boolean;
     propertyId: string | null;
     clientEmail: string | null;
@@ -9714,6 +9809,17 @@ export type Ga4SyncResponseDto = {
             status: 'ready' | 'unavailable' | 'error';
             windows: Array<{
                 window: '7d' | '28d' | '90d' | '180d';
+                rowCount: number;
+                reportRowCount: number;
+                rowsCapped: boolean;
+            }>;
+            rowCount: number;
+            error?: string;
+        };
+        pageMetrics?: {
+            status: 'ready' | 'error';
+            windows: Array<{
+                window: '7d' | '30d' | '90d' | '180d';
                 rowCount: number;
                 reportRowCount: number;
                 rowsCapped: boolean;
@@ -9874,6 +9980,120 @@ export type GaSearchLandingPagesResponse = {
         state: 'has-data' | 'not-linked' | 'no-search-data' | 'unknown';
         searchConsoleImpressions: number | null;
     } | null;
+};
+
+export type GaPagesResponse = {
+    source: 'ga4-page-metrics';
+    window: '7d' | '30d' | '90d' | '180d';
+    days: number;
+    sort: 'views' | 'visitors' | 'sessions' | 'time' | 'time-asc' | 'pages-per-session' | 'page';
+    q: string | null;
+    scope: {
+        project: string;
+        targetKey: string | null;
+        attribution: 'project-only';
+        unavailableDimensions: Array<'property' | 'target' | 'market'>;
+    };
+    period: {
+        startDate: string;
+        endDate: string;
+        timeZone: string | null;
+    } | null;
+    syncedAt: string | null;
+    total: {
+        sessions: number;
+        activeUsers: number;
+        screenPageViews: number;
+        userEngagementDuration: number;
+        averageEngagementSeconds: number | null;
+        pagesPerSession: number | null;
+    } | null;
+    reportRowCount: number | null;
+    rowsCapped: boolean;
+    subjectToThresholding: boolean;
+    dataLossFromOtherRow: boolean;
+    totalRows: number;
+    lowTrafficThreshold: number;
+    pages: Array<{
+        sessions: number;
+        activeUsers: number;
+        screenPageViews: number;
+        userEngagementDuration: number;
+        averageEngagementSeconds: number | null;
+        pagesPerSession: number | null;
+        pagePath: string;
+        viewShare: number | null;
+        lowTraffic: boolean;
+    }>;
+};
+
+export type HistorySummaryDto = {
+    total: number;
+    person: number;
+    automatic: number;
+    timeZone: string;
+    automaticDays: Array<{
+        day: string;
+        total: number;
+        kinds: Array<{
+            action: string;
+            count: number;
+        }>;
+    }>;
+};
+
+export type ProjectHistorySummaryDto = {
+    total: number;
+    person: number;
+    automatic: number;
+    timeZone: string;
+    automaticDays: Array<{
+        day: string;
+        total: number;
+        kinds: Array<{
+            action: string;
+            count: number;
+        }>;
+    }>;
+    notes: number;
+};
+
+export type ProjectNoteCreateRequest = {
+    occurredOn: string;
+    body: string;
+    clientVisible: boolean;
+};
+
+export type ProjectNoteDto = {
+    id: string;
+    projectId: string;
+    occurredOn: string;
+    body: string;
+    clientVisible: boolean;
+    authorId: string | null;
+    authorName: string;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type ProjectNotesResponse = {
+    notes: Array<{
+        id: string;
+        projectId: string;
+        occurredOn: string;
+        body: string;
+        clientVisible: boolean;
+        authorId: string | null;
+        authorName: string;
+        createdAt: string;
+        updatedAt: string;
+    }>;
+};
+
+export type ProjectNoteUpdateRequest = {
+    occurredOn?: string;
+    body?: string;
+    clientVisible?: boolean;
 };
 
 export type GaSocialReferralTrendResponse = {
@@ -10123,6 +10343,44 @@ export type GaTrafficResponse = {
     windowDays: number | null;
     periodStart: string | null;
     periodEnd: string | null;
+    listCoverage?: {
+        traffic: {
+            from: string;
+            to: string;
+        } | null;
+        ai: {
+            from: string;
+            to: string;
+        } | null;
+        social: {
+            from: string;
+            to: string;
+        } | null;
+        channels: {
+            from: string | null;
+            to: string | null;
+            complete: boolean;
+            capped: boolean;
+            returnedCount: number;
+            totalCount: number;
+        };
+        aiAssistants: {
+            from: string | null;
+            to: string | null;
+            complete: boolean;
+            capped: boolean;
+            returnedCount: number;
+            totalCount: number;
+        };
+        landingPages: {
+            from: string | null;
+            to: string | null;
+            complete: boolean;
+            capped: boolean;
+            returnedCount: number;
+            totalCount: number;
+        };
+    };
 };
 
 export type GbpLocalPost = {
@@ -10454,6 +10712,19 @@ export type GbpSummaryDto = {
         deltaPct: {
             [key: string]: number | null;
         };
+        window28?: {
+            startDate: string;
+            endDate: string;
+            totals: {
+                [key: string]: number;
+            };
+            priorTotals: {
+                [key: string]: number;
+            } | null;
+            deltaPct: {
+                [key: string]: number | null;
+            } | null;
+        } | null;
     };
     freshness: {
         dataThroughDate: string | null;
@@ -10700,6 +10971,15 @@ export type GoogleAdsPerformanceDto = {
                 costPerConversionMicros: number | null;
             };
         };
+        priorDaily?: Array<{
+            date: string;
+            origin: 'provider' | 'filled';
+            impressions: number;
+            clicks: number;
+            costMicros: number;
+            conversions: number;
+            ctr: number | null;
+        }>;
         change: {
             impressions: number | null;
             clicks: number | null;
@@ -10950,6 +11230,7 @@ export type GscCoverageSummaryDto = {
         localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
         inspectedAt: string;
     }>;
+    indexingUrls?: Array<string>;
     deindexed: Array<{
         url: string;
         previousState: string | null;
@@ -12509,6 +12790,11 @@ export type LatestProjectRunDto = {
             requests: number;
             breakdownCapped: boolean;
         };
+        answerCount?: number;
+        plannedAnswers?: number;
+        answersByProvider?: {
+            [key: string]: number;
+        };
         createdAt: string;
         snapshots?: Array<{
             id: string;
@@ -12706,7 +12992,6 @@ export type LatestProjectRunDto = {
                 stopped: boolean;
             };
         } | null;
-        plannedAnswers?: number;
         providerBatches?: Array<{
             id: string;
             provider: string;
@@ -12877,6 +13162,11 @@ export type TriggerAllRunsResponse = Array<{
         requests: number;
         breakdownCapped: boolean;
     };
+    answerCount?: number;
+    plannedAnswers?: number;
+    answersByProvider?: {
+        [key: string]: number;
+    };
     createdAt: string;
     projectName: string;
 } | {
@@ -12888,9 +13178,18 @@ export type TriggerAllRunsResponse = Array<{
 }>;
 
 export type RunPreviewDto = {
+    previewToken?: string;
     mode: 'simple' | 'advanced';
     revision: number | null;
     queryCount: number;
+    plannedQueries?: Array<{
+        id: string;
+        query: string;
+    }>;
+    unassignedQueries?: Array<{
+        id: string;
+        query: string;
+    }>;
     assignmentCount: number | null;
     queryClasses: Array<{
         queryClass: 'branded' | 'non-brand' | 'unknown';
@@ -12938,7 +13237,10 @@ export type LocationContext = {
 
 export type MeasurementDiscoveryRequest = {
     sitemapUrl: string;
-    rule: {
+    /**
+     * Omit to list the sitemap folders first, then use the host and pathTemplate of one as rule.primary.
+     */
+    rule?: {
         primary: {
             host: string;
             pathTemplate: string;
@@ -12957,6 +13259,18 @@ export type MeasurementDiscoveryRequest = {
 };
 
 export type MeasurementDiscoveryResponse = {
+    /**
+     * Every sitemap folder on the project's domains with a page that can become a Target, largest first.
+     */
+    folders: Array<{
+        host: string;
+        pathTemplate: string;
+        /**
+         * How many Targets this folder proposes as rule.primary, before exclusions.
+         */
+        pages: number;
+        exampleUrl: string;
+    }>;
     proposed: Array<{
         classification: 'proposed';
         reason: 'primary-match';
@@ -13132,6 +13446,10 @@ export type MeasurementDraftClearAssignmentsRequest = {
     targetKey: string;
 };
 
+export type MeasurementDraftConfirmTargetNamesRequest = {
+    targetKeys: Array<string>;
+};
+
 export type MeasurementDraftCompilePreviewResponse = {
     ok: true;
     compiledChecksum: string;
@@ -13177,6 +13495,7 @@ export type MeasurementDraftCompilePreviewResponse = {
                 host: string;
             }>;
             mentionNotApplicable: boolean;
+            nameUnconfirmed?: true;
             discoveryIdentity: string | null;
         }>;
         groups: Array<{
@@ -13313,6 +13632,7 @@ export type MeasurementDraftDiffPreviewResponse = {
                 host: string;
             }>;
             mentionNotApplicable: boolean;
+            nameUnconfirmed?: true;
             discoveryIdentity: string | null;
         }>;
         groups: Array<{
@@ -13500,6 +13820,7 @@ export type MeasurementDraftPinCompetitorRequest = {
     domain: string;
     label?: string;
     aliases?: Array<string>;
+    addAliases?: Array<string>;
 };
 
 export type MeasurementDraftPinCompetitorResponse = {
@@ -15705,6 +16026,7 @@ export type MeasurementPlanResponse = {
                     host: string;
                 }>;
                 mentionNotApplicable: boolean;
+                nameUnconfirmed?: true;
                 discoveryIdentity: string | null;
             }>;
             groups: Array<{
@@ -15819,6 +16141,7 @@ export type MeasurementPlanV2PublishResponse = {
                     host: string;
                 }>;
                 mentionNotApplicable: boolean;
+                nameUnconfirmed?: true;
                 discoveryIdentity: string | null;
             }>;
             groups: Array<{
@@ -16015,6 +16338,7 @@ export type MeasurementPlanVersionResponse = {
                     host: string;
                 }>;
                 mentionNotApplicable: boolean;
+                nameUnconfirmed?: true;
                 discoveryIdentity: string | null;
             }>;
             groups: Array<{
@@ -17819,7 +18143,7 @@ export type ProjectOverviewDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -17828,7 +18152,7 @@ export type ProjectOverviewDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -17981,6 +18305,11 @@ export type ProjectOverviewDto = {
                 aiReferralCount: number;
                 requests: number;
                 breakdownCapped: boolean;
+            };
+            answerCount?: number;
+            plannedAnswers?: number;
+            answersByProvider?: {
+                [key: string]: number;
             };
             createdAt: string;
             snapshots?: Array<{
@@ -18179,7 +18508,6 @@ export type ProjectOverviewDto = {
                     stopped: boolean;
                 };
             } | null;
-            plannedAnswers?: number;
             providerBatches?: Array<{
                 id: string;
                 provider: string;
@@ -18483,6 +18811,10 @@ export type ProjectOverviewDto = {
         pressureLabel: 'None' | 'Low' | 'Moderate' | 'High';
         citedQueries: Array<string>;
     }>;
+    competitorNames?: Array<{
+        domain: string;
+        label: string;
+    }>;
     providerScores: Array<{
         provider: string;
         model: string | null;
@@ -18754,7 +19086,7 @@ export type ProjectOverviewSummaryDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -18763,7 +19095,7 @@ export type ProjectOverviewSummaryDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -19180,6 +19512,7 @@ export type ProjectSetupDto = {
     nextAction: 'run_agent_readiness' | 'retry_agent_readiness' | 'connect_engine' | 'add_queries' | 'publish_plan' | 'run_ai_visibility' | 'repair_ai_visibility' | 'wait' | 'open_project';
     tracks: {
         agentReadiness: {
+            quickScanPageLimit?: number;
             state: 'not_started' | 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
             runId: string | null;
             startedAt: string | null;
@@ -19209,6 +19542,8 @@ export type ProjectSetupDto = {
             mode?: 'simple' | 'advanced';
             blockedBy: 'no_engine' | 'no_queries' | 'plan_unpublished' | 'engines_failing' | null;
             engines: Array<string>;
+            nextCheckQueryCount?: number;
+            unassignedQueryCount?: number;
             queries: {
                 total: number;
                 nonBrand: number;
@@ -19289,6 +19624,7 @@ export type TrafficAnalyticsResponse = {
             prior: number;
             deltaPct: number | null;
         };
+        aiUserFetchLikelyFakeHits?: number;
         referralArrivals: {
             current: number;
             prior: number;
@@ -19814,6 +20150,7 @@ export type ResultsExportDto = {
         since: string | null;
         until: string | null;
         includeProbes: boolean;
+        queryClass?: 'all' | 'branded' | 'non-brand';
     };
     recordCount: number;
     records: Array<{
@@ -20088,6 +20425,11 @@ export type RunDetailDto = {
         requests: number;
         breakdownCapped: boolean;
     };
+    answerCount?: number;
+    plannedAnswers?: number;
+    answersByProvider?: {
+        [key: string]: number;
+    };
     createdAt: string;
     snapshots?: Array<{
         id: string;
@@ -20285,7 +20627,6 @@ export type RunDetailDto = {
             stopped: boolean;
         };
     } | null;
-    plannedAnswers?: number;
     providerBatches?: Array<{
         id: string;
         provider: string;
@@ -20467,6 +20808,11 @@ export type RunDto = {
         requests: number;
         breakdownCapped: boolean;
     };
+    answerCount?: number;
+    plannedAnswers?: number;
+    answersByProvider?: {
+        [key: string]: number;
+    };
     createdAt: string;
 };
 
@@ -20572,6 +20918,11 @@ export type RunsAttentionDto = {
                 aiReferralCount: number;
                 requests: number;
                 breakdownCapped: boolean;
+            };
+            answerCount?: number;
+            plannedAnswers?: number;
+            answersByProvider?: {
+                [key: string]: number;
             };
             createdAt: string;
         };
@@ -22880,6 +23231,7 @@ export type TrafficEventsResponse = {
             other: number;
         };
         aiUserFetchHits: number;
+        aiUserFetchLikelyFakeHits?: number;
         aiReferralHits: number;
         aiReferralLandedHits: number;
         aiReferralRedirectedHits: number;
@@ -22898,6 +23250,8 @@ export type TrafficEventsResponse = {
         sourceId: string | null;
         path: string | null;
         agent: string | null;
+        pathClasses?: Array<'content' | 'sitemap' | 'robots' | 'asset' | 'other'>;
+        statuses?: Array<number>;
     };
     eventRows: {
         total: number;
@@ -22977,17 +23331,20 @@ export type TrafficEventsResponse = {
         unknownHits: number;
     }>;
     groups?: {
-        by: Array<'agent' | 'path' | 'status' | 'source'>;
+        by: Array<'agent' | 'operator' | 'path' | 'status' | 'source'>;
         total: number;
         returned: number;
         truncated: boolean;
         entries: Array<{
             kind: 'crawler' | 'ai-user-fetch' | 'ai-referral' | 'social-referral';
             agent?: string;
+            operator?: string;
             path?: string;
             status?: number;
             sourceId?: string;
             hits: number;
+            landedHits?: number;
+            redirectedHits?: number;
             rows: number;
             firstHour: string;
             lastHour: string;
@@ -24218,6 +24575,8 @@ export type WebAnalyticsAiReferralsResponse = {
 export type WebAnalyticsConnectResponse = {
     connection: {
         provider: string;
+        reconnectRequired?: boolean;
+        revision?: string;
         targetKey: string | null;
         displayName: string;
         countUnit: 'page_views' | 'sessions' | 'visits';
@@ -24284,6 +24643,8 @@ export type WebAnalyticsProvidersResponse = {
 export type WebAnalyticsStatusResponse = {
     connections: Array<{
         provider: string;
+        reconnectRequired?: boolean;
+        revision?: string;
         targetKey: string | null;
         displayName: string;
         countUnit: 'page_views' | 'sessions' | 'visits';
@@ -27363,7 +27724,13 @@ export type GetApiV1ProjectsByNameSeoProfilesByIdResponses = {
 export type GetApiV1ProjectsByNameSeoProfilesByIdResponse = GetApiV1ProjectsByNameSeoProfilesByIdResponses[keyof GetApiV1ProjectsByNameSeoProfilesByIdResponses];
 
 export type PutApiV1ProjectsByNameSeoProfilesByIdData = {
-    body: SeoProfileInput;
+    body: SeoProfileInput | {
+        profile: SeoProfileInput;
+        /**
+         * Last read profile revision. Zero creates only. A stale edit returns CONFLICT unless identical.
+         */
+        expectedRevision: number;
+    };
     path: {
         /**
          * Project name.
@@ -27964,9 +28331,9 @@ export type GetApiV1ProjectsByNameSeoMarketRankingsData = {
          */
         regionKey?: string;
         /**
-         * Only rows with this outcome. `partly-checked` is a partial search that did not reach the site, so ranks past its depth are unknown; `needs-work` is ranks 11 and deeper, not ranked or partly checked; `rival-ahead` is rows where a tracked competitor ranks above the site.
+         * Only rows with this outcome. `lower` is ranks 11 and deeper (`ranks-11-20` or `ranks-21-plus`); `partly-checked` is a partial search that did not reach the site, so ranks past its depth are unknown; `needs-work` is ranks 11 and deeper, not ranked or partly checked; `rival-ahead` is rows where a tracked competitor ranks above the site.
          */
-        outcome?: 'needs-work' | 'page-1' | 'ranks-11-20' | 'ranks-21-plus' | 'not-ranked' | 'partly-checked' | 'rival-ahead' | 'failed' | 'cancelled';
+        outcome?: 'needs-work' | 'page-1' | 'ranks-11-20' | 'ranks-21-plus' | 'lower' | 'not-ranked' | 'partly-checked' | 'rival-ahead' | 'failed' | 'cancelled';
         /**
          * Only rows whose query, searched text or market label contains this text, ignoring case.
          */
@@ -29243,6 +29610,66 @@ export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetRespon
 };
 
 export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponse = PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponses[keyof PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponses];
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesData = {
+    body: MeasurementDraftConfirmTargetNamesRequest;
+    headers: {
+        /**
+         * Current draft ETag. Missing returns 428; stale returns 412.
+         */
+        'If-Match': string;
+        /**
+         * Replay key. The same key with a different request body returns 409.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/measurement-plan/draft/actions/confirm-target-names';
+};
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesErrors = {
+    /**
+     * The action payload is invalid.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller may read the draft but not mutate it.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or draft not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The idempotency key was already used with a different request body.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The draft changed since it was loaded.
+     */
+    412: ErrorEnvelope;
+    /**
+     * The draft ETag was not supplied in `If-Match`.
+     */
+    428: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesError = PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesErrors[keyof PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesErrors];
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponses = {
+    /**
+     * Draft mutated; the new ETag and counts are returned.
+     */
+    200: MeasurementDraftMutationResponse;
+};
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponse = PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponses[keyof PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponses];
 
 export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsMergeTargetsData = {
     body: MeasurementDraftMergeTargetsRequest;
@@ -31338,6 +31765,10 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          */
         scopeKey?: string;
         /**
+         * Limit project, group, or property results to the exact frozen market edges. Omit when scope is market.
+         */
+        marketKey?: string;
+        /**
          * All returns separate populations and, for a selected Simple sweep, engine totals across all queries.
          */
         queryClass?: 'non-brand' | 'branded' | 'unknown' | 'all';
@@ -31381,6 +31812,10 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          * Query list search only. Does not change summary or trend denominators.
          */
         search?: string;
+        /**
+         * Query list only: the queries with an answer that lost, or gained, a mention or a citation since the sweep in comparison. Empty when that comparison is unavailable.
+         */
+        change?: 'lost' | 'gained';
         /**
          * Exact frozen measurement revision.
          */
@@ -32765,6 +33200,10 @@ export type GetApiV1ProjectsByNameResultsExportData = {
          * Include operator/agent probe runs. Defaults to `false`.
          */
         includeProbes?: boolean;
+        /**
+         * Restrict exported observations to branded or non-brand queries (default unfiltered / all). Active v2 measurement plans use frozen assignment classes; Simple projects use compileQueryClassifier over project brand names.
+         */
+        queryClass?: 'all' | 'branded' | 'non-brand';
     };
     url: '/api/v1/projects/{name}/results/export';
 };
@@ -32870,6 +33309,9 @@ export type PostApiV1ProjectsByNameQueriesResponse = PostApiV1ProjectsByNameQuer
 export type PutApiV1ProjectsByNameQueriesData = {
     body: {
         queries: Array<string>;
+    } | {
+        replacement: Array<string>;
+        expectedQueries: Array<string>;
     };
     path: {
         /**
@@ -32880,6 +33322,15 @@ export type PutApiV1ProjectsByNameQueriesData = {
     query?: never;
     url: '/api/v1/projects/{name}/queries';
 };
+
+export type PutApiV1ProjectsByNameQueriesErrors = {
+    /**
+     * The saved query list changed or a tracked assignment prevents replacement.
+     */
+    409: ErrorEnvelope;
+};
+
+export type PutApiV1ProjectsByNameQueriesError = PutApiV1ProjectsByNameQueriesErrors[keyof PutApiV1ProjectsByNameQueriesErrors];
 
 export type PutApiV1ProjectsByNameQueriesResponses = {
     /**
@@ -33545,7 +33996,7 @@ export type PostApiV1ProjectsByNameCompetitorsByDomainAliasesBlockData = {
 
 export type PostApiV1ProjectsByNameCompetitorsByDomainAliasesBlockErrors = {
     /**
-     * Invalid names, more than 50 blocked names, or a name is a curated alias or a name of the plan's own pin of this competitor.
+     * Invalid names, more than 50 blocked names, or a name is a curated alias, the competitor's own domain name, or a name of the plan's own pin of this competitor.
      */
     400: ErrorEnvelope;
     /**
@@ -33655,6 +34106,14 @@ export type GetApiV1ProjectsByNameAnalyticsCompetitorsData = {
          */
         window?: '7d' | '30d' | '90d' | 'all';
         /**
+         * Inclusive UTC lower bound (YYYY-MM-DD) on run creation time. Overrides window when supplied.
+         */
+        from?: string;
+        /**
+         * Inclusive UTC upper bound (YYYY-MM-DD) on run creation time. Includes the whole UTC day.
+         */
+        to?: string;
+        /**
          * Advanced Measurement market (v2 group stable key). Omit for the project-wide landscape.
          */
         groupKey?: string;
@@ -33679,13 +34138,17 @@ export type GetApiV1ProjectsByNameAnalyticsCompetitorsData = {
          */
         queryClass?: 'all' | 'branded' | 'non-brand';
         /**
-         * Restrict evidence to one stored location label.
+         * Restrict evidence to one stored location label, ignoring case. An answer belongs to the location it was asked for, including from an engine that ignored it.
          */
         location?: string;
         /**
-         * Restrict evidence to one stored answer-visibility run, or pass latest for the latest sweep (same rule as analytics/sources).
+         * Restrict evidence to one stored answer-visibility run, or to several separated by commas (a check of several locations is one run each: latestCheck and each trend point list them). Pass latest for the latest sweep (same rule as analytics/sources). An unknown run is refused with 404.
          */
         runId?: string;
+        /**
+         * A competitor's domain. Adds namedInstead: every query with a counted answer that named this competitor and not the project, with the engines that did. It changes no count. A domain that is no competitor in the scope read is a 404, because the answers were not searched for it.
+         */
+        namedInstead?: string;
     };
     url: '/api/v1/projects/{name}/analytics/competitors';
 };
@@ -33696,7 +34159,7 @@ export type GetApiV1ProjectsByNameAnalyticsCompetitorsErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Project not found.
+     * Project, run or named competitor not found.
      */
     404: ErrorEnvelope;
 };
@@ -33909,6 +34372,10 @@ export type GetApiV1ProjectsByNameRunsData = {
          * Only return runs created at or before this ISO 8601 timestamp, applied before the limit. Omitted means no upper bound.
          */
         until?: string;
+        /**
+         * Set to "0" or "false" to exclude probe runs before the limit. Set to "1" or "true" to include them. Omitted preserves existing behavior (includes probes).
+         */
+        includeProbe?: string;
     };
     url: '/api/v1/projects/{name}/runs';
 };
@@ -33936,6 +34403,10 @@ export type PostApiV1ProjectsByNameRunsData = {
             targets?: Array<string>;
         };
         location?: string;
+        /**
+         * For a default manual check only. Send the token returned by run-preview to reject a changed workload before queueing.
+         */
+        previewToken?: string;
         allLocations?: boolean;
         noLocation?: boolean;
         /**
@@ -33963,7 +34434,7 @@ export type PostApiV1ProjectsByNameRunsErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Run already in progress.
+     * Run already in progress or the reviewed workload changed.
      */
     409: ErrorEnvelope;
     /**
@@ -34461,6 +34932,10 @@ export type GetApiV1ProjectsByNameHistoryData = {
          * Exact entity type filter.
          */
         entityType?: string;
+        /**
+         * Filter audit entries by origin class: person, automatic, or all (default).
+         */
+        actorClass?: 'person' | 'automatic' | 'all';
     };
     url: '/api/v1/projects/{name}/history';
 };
@@ -34518,6 +34993,10 @@ export type GetApiV1HistoryData = {
          * Exact entity type filter.
          */
         entityType?: string;
+        /**
+         * Filter audit entries by origin class: person, automatic, or all (default).
+         */
+        actorClass?: 'person' | 'automatic' | 'all';
     };
     url: '/api/v1/history';
 };
@@ -34530,6 +35009,312 @@ export type GetApiV1HistoryResponses = {
 };
 
 export type GetApiV1HistoryResponse = GetApiV1HistoryResponses[keyof GetApiV1HistoryResponses];
+
+export type GetApiV1ProjectsByNameHistorySummaryData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Inclusive ISO 8601 lower bound.
+         */
+        since?: string;
+        /**
+         * Inclusive ISO 8601 upper bound.
+         */
+        until?: string;
+        /**
+         * Literal audit action prefix.
+         */
+        actionPrefix?: string;
+        /**
+         * Exact entity identity filter.
+         */
+        entityId?: string;
+        /**
+         * Exclude entity types; repeated or comma-separated.
+         */
+        excludeEntityTypes?: Array<string>;
+        /**
+         * Exact audit action filter.
+         */
+        action?: string;
+        /**
+         * Exact actor, or api for legacy API, API-key, and user actors.
+         */
+        actor?: string;
+        /**
+         * Exact entity type filter.
+         */
+        entityType?: string;
+        /**
+         * IANA time zone for per-day automatic grouping (default UTC).
+         */
+        tz?: string;
+    };
+    url: '/api/v1/projects/{name}/history/summary';
+};
+
+export type GetApiV1ProjectsByNameHistorySummaryErrors = {
+    /**
+     * Invalid filters or time zone.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameHistorySummaryError = GetApiV1ProjectsByNameHistorySummaryErrors[keyof GetApiV1ProjectsByNameHistorySummaryErrors];
+
+export type GetApiV1ProjectsByNameHistorySummaryResponses = {
+    /**
+     * Project history summary returned.
+     */
+    200: ProjectHistorySummaryDto;
+};
+
+export type GetApiV1ProjectsByNameHistorySummaryResponse = GetApiV1ProjectsByNameHistorySummaryResponses[keyof GetApiV1ProjectsByNameHistorySummaryResponses];
+
+export type GetApiV1HistorySummaryData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Inclusive ISO 8601 lower bound.
+         */
+        since?: string;
+        /**
+         * Inclusive ISO 8601 upper bound.
+         */
+        until?: string;
+        /**
+         * Literal audit action prefix.
+         */
+        actionPrefix?: string;
+        /**
+         * Exact entity identity filter.
+         */
+        entityId?: string;
+        /**
+         * Exclude entity types; repeated or comma-separated.
+         */
+        excludeEntityTypes?: Array<string>;
+        /**
+         * Exact audit action filter.
+         */
+        action?: string;
+        /**
+         * Exact actor, or api for legacy API, API-key, and user actors.
+         */
+        actor?: string;
+        /**
+         * Exact entity type filter.
+         */
+        entityType?: string;
+        /**
+         * IANA time zone for per-day automatic grouping (default UTC).
+         */
+        tz?: string;
+    };
+    url: '/api/v1/history/summary';
+};
+
+export type GetApiV1HistorySummaryErrors = {
+    /**
+     * Invalid filters or time zone.
+     */
+    400: ErrorEnvelope;
+};
+
+export type GetApiV1HistorySummaryError = GetApiV1HistorySummaryErrors[keyof GetApiV1HistorySummaryErrors];
+
+export type GetApiV1HistorySummaryResponses = {
+    /**
+     * Workspace history summary returned.
+     */
+    200: HistorySummaryDto;
+};
+
+export type GetApiV1HistorySummaryResponse = GetApiV1HistorySummaryResponses[keyof GetApiV1HistorySummaryResponses];
+
+export type GetApiV1ProjectsByNameNotesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Inclusive YYYY-MM-DD lower bound on occurredOn.
+         */
+        from?: string;
+        /**
+         * Inclusive YYYY-MM-DD upper bound on occurredOn.
+         */
+        to?: string;
+        /**
+         * Alias for from (inclusive YYYY-MM-DD lower bound).
+         */
+        since?: string;
+        /**
+         * Alias for to (inclusive YYYY-MM-DD upper bound).
+         */
+        until?: string;
+        /**
+         * Filter by client visibility (ignored on embed surfaces, which always force true).
+         */
+        clientVisible?: 'true' | 'false';
+    };
+    url: '/api/v1/projects/{name}/notes';
+};
+
+export type GetApiV1ProjectsByNameNotesErrors = {
+    /**
+     * Invalid query parameters.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameNotesError = GetApiV1ProjectsByNameNotesErrors[keyof GetApiV1ProjectsByNameNotesErrors];
+
+export type GetApiV1ProjectsByNameNotesResponses = {
+    /**
+     * Project notes returned.
+     */
+    200: ProjectNotesResponse;
+};
+
+export type GetApiV1ProjectsByNameNotesResponse = GetApiV1ProjectsByNameNotesResponses[keyof GetApiV1ProjectsByNameNotesResponses];
+
+export type PostApiV1ProjectsByNameNotesData = {
+    body: ProjectNoteCreateRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/notes';
+};
+
+export type PostApiV1ProjectsByNameNotesErrors = {
+    /**
+     * Invalid note payload.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Requires admin session and projects.write scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameNotesError = PostApiV1ProjectsByNameNotesErrors[keyof PostApiV1ProjectsByNameNotesErrors];
+
+export type PostApiV1ProjectsByNameNotesResponses = {
+    /**
+     * Project note created.
+     */
+    201: ProjectNoteDto;
+};
+
+export type PostApiV1ProjectsByNameNotesResponse = PostApiV1ProjectsByNameNotesResponses[keyof PostApiV1ProjectsByNameNotesResponses];
+
+export type DeleteApiV1ProjectsByNameNotesByNoteIdData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Project note ID.
+         */
+        noteId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/notes/{noteId}';
+};
+
+export type DeleteApiV1ProjectsByNameNotesByNoteIdErrors = {
+    /**
+     * Requires admin session and projects.write scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or note not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type DeleteApiV1ProjectsByNameNotesByNoteIdError = DeleteApiV1ProjectsByNameNotesByNoteIdErrors[keyof DeleteApiV1ProjectsByNameNotesByNoteIdErrors];
+
+export type DeleteApiV1ProjectsByNameNotesByNoteIdResponses = {
+    /**
+     * Project note deleted.
+     */
+    204: void;
+};
+
+export type DeleteApiV1ProjectsByNameNotesByNoteIdResponse = DeleteApiV1ProjectsByNameNotesByNoteIdResponses[keyof DeleteApiV1ProjectsByNameNotesByNoteIdResponses];
+
+export type PatchApiV1ProjectsByNameNotesByNoteIdData = {
+    body: ProjectNoteUpdateRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Project note ID.
+         */
+        noteId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/notes/{noteId}';
+};
+
+export type PatchApiV1ProjectsByNameNotesByNoteIdErrors = {
+    /**
+     * Invalid note update payload.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Requires admin session and projects.write scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or note not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PatchApiV1ProjectsByNameNotesByNoteIdError = PatchApiV1ProjectsByNameNotesByNoteIdErrors[keyof PatchApiV1ProjectsByNameNotesByNoteIdErrors];
+
+export type PatchApiV1ProjectsByNameNotesByNoteIdResponses = {
+    /**
+     * Project note updated.
+     */
+    200: ProjectNoteDto;
+};
+
+export type PatchApiV1ProjectsByNameNotesByNoteIdResponse = PatchApiV1ProjectsByNameNotesByNoteIdResponses[keyof PatchApiV1ProjectsByNameNotesByNoteIdResponses];
 
 export type GetApiV1ProjectsByNameSnapshotsData = {
     body?: never;
@@ -34760,7 +35545,7 @@ export type GetApiV1ProjectsByNameAnalyticsSourcesData = {
          */
         offset?: number;
         /**
-         * Read one stored answer-visibility run instead of pooling every run in the window. An unknown id is 404; a probe, unfinished, partially measured, or out-of-window run is 400. Pass latest to read the latest sweep: with an active measurement plan, the run the measurement reads display; otherwise the newest completed or partial sweep, every location included. A latest sweep older than the window is 400.
+         * Read one stored answer-visibility run, or several separated by commas (a check of several locations is one run each), instead of pooling every run in the window. An unknown id is 404; a probe, unfinished, partially measured, or out-of-window run is 400. Pass latest to read the latest sweep: with an active measurement plan, the run the measurement reads display; otherwise the newest completed or partial sweep, every location included. A latest sweep older than the window is 400.
          */
         runId?: string;
         /**
@@ -45253,6 +46038,10 @@ export type PostApiV1ProjectsByNameGaConnectData = {
     body: {
         propertyId: string;
         keyJson?: string;
+        /**
+         * Opaque revision from GA4 status, including a disconnected state.
+         */
+        expectedRevision?: string;
     };
     path: {
         /**
@@ -45277,6 +46066,10 @@ export type PostApiV1ProjectsByNameGaConnectErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The reviewed GA4 connection changed.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGaConnectError = PostApiV1ProjectsByNameGaConnectErrors[keyof PostApiV1ProjectsByNameGaConnectErrors];
@@ -45300,7 +46093,12 @@ export type DeleteApiV1ProjectsByNameGaDisconnectData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Revision returned by GA4 status.
+         */
+        expectedRevision?: string;
+    };
     url: '/api/v1/projects/{name}/ga/disconnect';
 };
 
@@ -45317,6 +46115,10 @@ export type DeleteApiV1ProjectsByNameGaDisconnectErrors = {
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The reviewed GA4 connection changed.
+     */
+    409: ErrorEnvelope;
 };
 
 export type DeleteApiV1ProjectsByNameGaDisconnectError = DeleteApiV1ProjectsByNameGaDisconnectErrors[keyof DeleteApiV1ProjectsByNameGaDisconnectErrors];
@@ -45578,6 +46380,61 @@ export type GetApiV1ProjectsByNameGaSearchLandingPagesResponses = {
 };
 
 export type GetApiV1ProjectsByNameGaSearchLandingPagesResponse = GetApiV1ProjectsByNameGaSearchLandingPagesResponses[keyof GetApiV1ProjectsByNameGaSearchLandingPagesResponses];
+
+export type GetApiV1ProjectsByNameGaPagesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Window days: 7, 30, 90, or 180.
+         */
+        days?: '7' | '30' | '90' | '180';
+        /**
+         * Window key: 7d, 30d, 90d, or 180d.
+         */
+        window?: '7d' | '30d' | '90d' | '180d';
+        /**
+         * Optional target key (echoed in scope; GA4 page metrics are project-only).
+         */
+        targetKey?: string;
+        /**
+         * Sort column.
+         */
+        sort?: 'views' | 'sessions' | 'activeUsers' | 'averageEngagementSeconds' | 'pagesPerSession' | 'pagePath';
+        /**
+         * Case-insensitive page path substring filter.
+         */
+        q?: string;
+    };
+    url: '/api/v1/projects/{name}/ga/pages';
+};
+
+export type GetApiV1ProjectsByNameGaPagesErrors = {
+    /**
+     * Invalid query parameters.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGaPagesError = GetApiV1ProjectsByNameGaPagesErrors[keyof GetApiV1ProjectsByNameGaPagesErrors];
+
+export type GetApiV1ProjectsByNameGaPagesResponses = {
+    /**
+     * Stored GA4 per-page metrics returned.
+     */
+    200: GaPagesResponse;
+};
+
+export type GetApiV1ProjectsByNameGaPagesResponse = GetApiV1ProjectsByNameGaPagesResponses[keyof GetApiV1ProjectsByNameGaPagesResponses];
 
 export type PostApiV1ProjectsByNameGaSyncData = {
     body?: {
@@ -46035,6 +46892,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsConnectData = {
          */
         provider: string;
         /**
+         * Revision from web analytics status, or "absent" to require a new connection. Checked before and after verification.
+         */
+        expectedRevision?: string;
+        /**
          * Stable key of the Property this connection belongs to. Omit for the project-wide connection.
          */
         targetKey?: string;
@@ -46070,6 +46931,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsConnectErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The connection or its sync state changed. Refresh status and review the connection again.
+     */
+    409: ErrorEnvelope;
     /**
      * The provider rate limit held through every retry.
      */
@@ -46108,15 +46973,27 @@ export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderData = {
          * Stable key of the Property whose connection to remove. Omit for the project-wide connection.
          */
         targetKey?: string;
+        /**
+         * Revision from web analytics status, or "absent" to require no connection.
+         */
+        expectedRevision?: string;
     };
     url: '/api/v1/projects/{name}/web-analytics/connections/{provider}';
 };
 
 export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors = {
     /**
+     * Invalid Property key or revision.
+     */
+    400: ErrorEnvelope;
+    /**
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The connection or its sync state changed. Refresh status and review the connection again.
+     */
+    409: ErrorEnvelope;
 };
 
 export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderError = DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors[keyof DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors];
@@ -46138,7 +47015,12 @@ export type GetApiV1ProjectsByNameWebAnalyticsStatusData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Return changed sources for recovery with reconnectRequired and no saved data or sync details.
+         */
+        includeConflicts?: boolean;
+    };
     url: '/api/v1/projects/{name}/web-analytics/status';
 };
 
@@ -46147,6 +47029,10 @@ export type GetApiV1ProjectsByNameWebAnalyticsStatusErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The source changed or the host must reload configuration.
+     */
+    409: ErrorEnvelope;
 };
 
 export type GetApiV1ProjectsByNameWebAnalyticsStatusError = GetApiV1ProjectsByNameWebAnalyticsStatusErrors[keyof GetApiV1ProjectsByNameWebAnalyticsStatusErrors];
@@ -47960,6 +48846,14 @@ export type GetApiV1ProjectsByNameBacklinksDomainsData = {
          * Stored source. Common Crawl is active; bing-webmaster is historical-only.
          */
         source?: string;
+        /**
+         * Case-insensitive substring filter on linkingDomain.
+         */
+        q?: string;
+        /**
+         * Diff against the previous release of the same source (returns empty when no previous release exists).
+         */
+        change?: 'all' | 'new' | 'gone';
     };
     url: '/api/v1/projects/{name}/backlinks/domains';
 };
@@ -49154,11 +50048,19 @@ export type GetApiV1ProjectsByNameTrafficEventsData = {
          */
         agent?: string;
         /**
-         * The previous page's `eventRows.nextCursor`. Repeat the first page's kind, sourceId, path and agent; the cursor keeps the first page's window.
+         * `all` or a comma-separated list of path classes: content, sitemap, robots, asset, other. Totals, series, rows and groups all honor it.
+         */
+        pathClass?: string;
+        /**
+         * Comma-separated HTTP status codes (integers 0-599, where 0 is unobserved), for example `404,410`. Totals, series, rows and groups all honor it.
+         */
+        status?: string;
+        /**
+         * The previous page's `eventRows.nextCursor`. Repeat the first page's kind, sourceId, path, agent, pathClass (other than `all`) and status; the cursor keeps the first page's window.
          */
         cursor?: string;
         /**
-         * Comma-separated totals over the whole filtered window: agent, path, status, source. Groups are always split by kind, sorted most hits first and capped by `limit`.
+         * Comma-separated totals over the whole filtered window: agent, operator, path, status, source. Groups are always split by kind, sorted most hits first and capped by `limit`. `ai-referral` and `social-referral` groups also carry `landedHits` and `redirectedHits`.
          */
         groupBy?: string;
     };
@@ -51295,6 +52197,10 @@ export type GetApiV1ProjectsByNameAgentReadinessRunsResponse = GetApiV1ProjectsB
 export type PostApiV1ProjectsByNameAgentReadinessRunsData = {
     body?: {
         /**
+         * Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.
+         */
+        expectedMainDomain?: string;
+        /**
          * Deprecated compatibility alias for the sitemap override.
          */
         sitemapUrl?: string;
@@ -51351,7 +52257,7 @@ export type PostApiV1ProjectsByNameAgentReadinessRunsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * A crawl with different effective options is already queued or running.
+     * The main domain changed or a crawl with different effective options is already queued or running.
      */
     409: ErrorEnvelope;
     /**
@@ -51409,6 +52315,10 @@ export type GetApiV1ProjectsByNameTechnicalAeoRunsResponse = GetApiV1ProjectsByN
 export type PostApiV1ProjectsByNameTechnicalAeoRunsData = {
     body?: {
         /**
+         * Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.
+         */
+        expectedMainDomain?: string;
+        /**
          * Deprecated compatibility alias for the sitemap override.
          */
         sitemapUrl?: string;
@@ -51465,7 +52375,7 @@ export type PostApiV1ProjectsByNameTechnicalAeoRunsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * A crawl with different effective options is already queued or running.
+     * The main domain changed or a crawl with different effective options is already queued or running.
      */
     409: ErrorEnvelope;
     /**

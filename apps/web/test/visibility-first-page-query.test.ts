@@ -65,12 +65,12 @@ describe('useVisibilityReportFirstPage', () => {
     const expectedHash = hashKey(getApiV1ProjectsByNameVisibilityReportQueryKey({ client: heyClient, path: { name: 'demo' }, query: visibilityReportFirstPageQuery(scoped) }))
     const firstPages = queryClient.getQueryCache().findAll().filter(query => {
       const key = query.queryKey[0] as { _id?: string; query?: { limit?: number } }
-      return key._id === 'getApiV1ProjectsByNameVisibilityReport' && key.query?.limit === 25
+      return key._id === 'getApiV1ProjectsByNameVisibilityReport' && key.query?.limit === 12
     })
     expect(firstPages.map(query => query.queryHash)).toEqual([expectedHash])
     expect(reportRequests(requests)).toHaveLength(1)
     expect(Object.fromEntries(new URL(reportRequests(requests)[0]!).searchParams)).toEqual({
-      scope: 'group', scopeKey: 'north', marketKey: 'coastal-maine', queryClass: 'non-brand', provider: 'gemini', limit: '25',
+      scope: 'group', scopeKey: 'north', marketKey: 'coastal-maine', queryClass: 'non-brand', provider: 'gemini', limit: '12',
     })
   })
 

@@ -1,25 +1,53 @@
-import { changedModels, formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
-import { type ReactNode, useEffect, useState } from 'react'
-import * as Dialog from '@radix-ui/react-dialog'
-import { Search, X } from 'lucide-react'
-import { brandKeyFromText, CitationStates, effectiveDomains, MentionStates, MentionTransitions, normalizeProjectDomain, VisibilityStates, type MentionIdentity, type MentionState } from '@canonry/canonry-contracts'
+import {
+  changedModels,
+  CitationStates,
+  describeError,
+  effectiveDomains,
+  formatModelName,
+  hostMatchesAnyDomain,
+  hostOf,
+  MentionStates,
+  MentionTransitions,
+  normalizeProjectDomain,
+  openRouterRouteModel,
+  ProviderNames,
+  RunKinds,
+  VisibilityStates,
+  type MentionIdentity,
+  type MentionState,
+  type SentimentAssessmentSummary,
+  type SentimentSummary,
+} from '@canonry/canonry-contracts'
+import { type QueryClient, QueryClientContext } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
+import { Bot, CalendarDays, Check, Minus, Search } from 'lucide-react'
+import { type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react'
 
-import { findEvidenceForModal } from '../../lib/project-evidence.js'
-import { addEvidenceAnswer, type EvidenceSlot } from '../../lib/evidence-slot.js'
-import { mentionDisplayStatus, mentionDisplayTransition, type MentionDisplayStatus } from '../../lib/mention-display-status.js'
-import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
-import { Button } from '../ui/button.js'
-import { Drawer } from './Drawer.js'
-import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { DIFFERENT_SUBJECT_COPY } from '../../lib/mention-identity-copy.js'
-import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
-import { MergedSources, SourceLink } from '../shared/SourceLink.js'
-import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
 import { fetchRunDetail, type GroundingSource } from '../../api.js'
-import type { CitationInsightVm, DashboardVm, ProjectCommandCenterVm, RunHistoryPoint } from '../../view-models.js'
-import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
+import { evidenceRowPlace } from '../../build-dashboard.js'
+import { useDrawer } from '../../hooks/use-drawer.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
+import { companiesNamed, competitorNamer, type NamedCompetitor } from '../../lib/companies-named.js'
+import { addEvidenceAnswer, type EvidenceSlot } from '../../lib/evidence-slot.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
+import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
+import { mentionDisplayStatus, mentionDisplayTransition, type MentionDisplayStatus } from '../../lib/mention-display-status.js'
+import { DIFFERENT_SUBJECT_COPY } from '../../lib/mention-identity-copy.js'
+import { findEvidenceForModal } from '../../lib/project-evidence.js'
+import { safeExternalUrl } from '../../lib/safe-url.js'
+import { cn } from '../../lib/utils.js'
+import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
+import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
+import type { CitationInsightVm, DashboardVm, ProjectCommandCenterVm, RunHistoryPoint } from '../../view-models.js'
+import { ConnectionMark } from '../settings/ConnectionMark.js'
+import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
+import { ANSWER_MARKDOWN_COPY, AnswerMarkdown } from '../shared/AnswerMarkdown.js'
+import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { RunDetailLink } from '../shared/RunDetailLink.js'
+import { MergedSources } from '../shared/SourceLink.js'
+import { Button } from '../ui/button.js'
+import { Sheet, SheetContent, SheetTitle } from '../ui/sheet.js'
+import { Drawer } from './Drawer.js'
 
 /** Shape of snapshot data used for display — works for both current evidence and fetched historical snapshots. */
 export interface EvidenceDisplayData {
@@ -30,6 +58,9 @@ export interface EvidenceDisplayData {
   visibilityTransition?: string
   provider: string
   model: string | null
+  servedModel?: string | null
+  runId?: string | null
+  createdAt?: string | null
   answerSnippet: string
   citedDomains: string[]
   citedCompetitorDomains: string[]
@@ -46,7 +77,6 @@ export interface EvidenceDisplayData {
   changeLabel: string
   summary: string
 }
-
 
 interface CompetitorSignalFields {
   citedCompetitorDomains?: readonly string[]
@@ -97,7 +127,7 @@ function describeMentionChange(transition?: string, mentionState?: string): stri
   }
 }
 
-/** The modal's empty states, exported so tests assert the shipped strings. */
+/** The sheet's empty states, exported so tests assert the shipped strings. */
 export const EVIDENCE_EMPTY_COPY = {
   sourcesPending: 'Sources appear after the first check.',
   noSources: 'This answer has no sources.',
@@ -105,16 +135,20 @@ export const EVIDENCE_EMPTY_COPY = {
   nothingRecorded: 'No mention assessment or sources recorded for this check.',
 } as const
 
+const MAX_RECENT_CHECKS = 12
+const MAX_SITE_PATHS = 6
+const COPIED_RESET_MS = 2000
+
 /**
- * Each check's chip names its day ("Nov 7", with the year outside the current
+ * Each check's label names its day ("Nov 7", with the year outside the current
  * one). Checks that share a day add their time ("Nov 7, 3:04 PM"), so no two
- * chips read alike.
+ * items read alike.
  */
 function checkChipLabels(runs: readonly { createdAt: string }[]): string[] {
   const days = runs.map(run => formatSweepDay(run.createdAt))
-  return runs.map((run, index) => days.filter(day => day === days[index]).length > 1
+  return runs.map((run, index) => (days.filter(day => day === days[index]).length > 1
     ? formatSweepInstant(run.createdAt)
-    : days[index]!)
+    : days[index]!))
 }
 
 // A single sweep can check the same query in several locations.
@@ -123,10 +157,10 @@ function checkKey(run: RunHistoryPoint) {
 }
 
 async function fetchAnswer(runId: string, query: string, provider: string, location: string | null) {
-  const { snapshots } = await fetchRunDetail(runId)
+  const run = await fetchRunDetail(runId)
   let slot: EvidenceSlot | undefined
-  for (const answer of snapshots ?? []) {
-    if (answer.query === query && answer.provider === provider && (answer.location ?? null) === location) {
+  for (const answer of run.snapshots ?? []) {
+    if (answer.query === query && answer.provider === provider && (answer.location ?? run.location ?? null) === location) {
       slot = addEvidenceAnswer(slot, answer)
     }
   }
@@ -146,6 +180,9 @@ function historicalDisplay(run: RunHistoryPoint, provider: string, slot: Evidenc
     visibilityTransition: transition,
     provider,
     model: snap?.model ?? run.model ?? null,
+    servedModel: snap?.servedModel ?? null,
+    runId: run.runId,
+    createdAt: run.createdAt,
     answerSnippet: snap?.answerText ?? '',
     citedDomains: snap?.citedDomains ?? [],
     ...evidenceCompetitorSignals(snap ?? {}),
@@ -160,16 +197,242 @@ function historicalDisplay(run: RunHistoryPoint, provider: string, slot: Evidenc
   }
 }
 
+function formatModelLabel(provider: string, rawModel: string | null | undefined): string {
+  if (!rawModel) return providerDisplayName(provider)
+  if (openRouterRouteModel(provider) || rawModel.includes('/')) return formatModelName(rawModel)
+  return rawModel
+}
+
+function shortRunId(runId: string): string {
+  return runId.length > 14 ? runId.slice(0, 12) : runId
+}
+
+function providerMarkId(provider: string): string {
+  return provider === ProviderNames.cdpChatgpt ? 'browser-connection' : `provider-${provider}`
+}
+
+interface SentimentVerdict {
+  label: string
+  tone: 'positive' | 'caution' | 'negative' | 'neutral'
+  reason: string | null
+}
+
+const SENTIMENT_OUTCOME_VERDICT: Readonly<Record<string, { label: string; tone: SentimentVerdict['tone'] } | undefined>> = {
+  favorable: { label: 'Favorable', tone: 'positive' },
+  mixed: { label: 'Mixed', tone: 'caution' },
+  unfavorable: { label: 'Unfavorable', tone: 'negative' },
+  factual: { label: 'Named, no opinion', tone: 'neutral' },
+  'ambiguous-judgment': { label: 'Opinion unclear', tone: 'neutral' },
+  'ambiguous-subject': { label: 'Unclear subject', tone: 'neutral' },
+}
+
+function readCachedSentimentVerdict(
+  queryClient: QueryClient | undefined,
+  projectName: string,
+  params: {
+    snapshotId?: string | null
+    queryId?: string | null
+    provider: string
+    location: string | null
+    runId?: string | null
+  },
+): SentimentVerdict | null {
+  if (!queryClient) return null
+  const summaries = queryClient.getQueriesData<SentimentSummary>({
+    queryKey: ['sentiment', projectName, 'summary'],
+  })
+  let match: SentimentAssessmentSummary | undefined
+  for (const [, summary] of summaries) {
+    if (!summary) continue
+    const runMatches = !params.runId
+      || summary.selection.runId === params.runId
+      || (summary.selection.runIds?.includes(params.runId) ?? false)
+    for (const row of summary.queries) {
+      if (params.queryId && row.queryId !== params.queryId) continue
+      const found = row.assessments.find((item) => {
+        if (params.snapshotId && item.sourceSnapshotId === params.snapshotId) return true
+        return runMatches && item.provider === params.provider && item.location === params.location
+      })
+      if (found) {
+        match = found
+        break
+      }
+    }
+    if (match) break
+  }
+  if (!match?.outcome) return null
+  const mapped = SENTIMENT_OUTCOME_VERDICT[match.outcome]
+  if (!mapped) return null
+  return { ...mapped, reason: match.reason ?? null }
+}
+
+interface SourcePage {
+  uri: string
+  href: string
+  pathLabel: string
+  title: string | null
+}
+
+interface GroupedSourceSite {
+  host: string
+  isOwn: boolean
+  pages: SourcePage[]
+}
+
+interface UnsafeSourceItem {
+  uri: string
+  title: string | null
+}
+
+function pathLabelFromUrl(url: URL): string {
+  const path = url.pathname || '/'
+  if (path === '/' && !url.search && !url.hash) return 'Home page'
+  return `${path}${url.search}${url.hash}`
+}
+
+function groupSourcesBySite(
+  groundingSources: readonly GroundingSource[],
+  evidenceUrls: readonly string[],
+  citedDomains: readonly string[],
+  projectDomains: readonly string[],
+): { sites: GroupedSourceSite[]; unsafeSources: UnsafeSourceItem[] } {
+  const rawEntries: Array<{ uri: string; title: string | null }> = []
+  const seenUris = new Set<string>()
+  const pushUnique = (uri: string, title: string | null) => {
+    const trimmed = uri.trim()
+    if (!trimmed || seenUris.has(trimmed)) return
+    seenUris.add(trimmed)
+    rawEntries.push({ uri: trimmed, title: title?.trim() || null })
+  }
+
+  for (const src of groundingSources) pushUnique(src.uri, src.title || null)
+  for (const url of evidenceUrls) pushUnique(url, null)
+
+  const byHost = new Map<string, SourcePage[]>()
+  const unsafeSources: UnsafeSourceItem[] = []
+
+  for (const entry of rawEntries) {
+    const safeHref = safeExternalUrl(entry.uri)
+    if (!safeHref || !/^https?:\/\//i.test(safeHref)) {
+      unsafeSources.push(entry)
+      continue
+    }
+    let parsed: URL | null = null
+    try {
+      parsed = new URL(safeHref)
+    } catch {
+      unsafeSources.push(entry)
+      continue
+    }
+    const host = hostOf(safeHref) ?? parsed.hostname.replace(/^www\./i, '').toLowerCase()
+    const pages = byHost.get(host) ?? []
+    pages.push({
+      uri: entry.uri,
+      href: safeHref,
+      pathLabel: pathLabelFromUrl(parsed),
+      title: entry.title,
+    })
+    byHost.set(host, pages)
+  }
+
+  if (byHost.size === 0 && unsafeSources.length === 0 && citedDomains.length > 0) {
+    for (const domain of citedDomains) {
+      const host = hostOf(domain) ?? normalizeProjectDomain(domain)
+      if (host && !byHost.has(host)) byHost.set(host, [])
+    }
+  }
+
+  const sites: GroupedSourceSite[] = [...byHost.entries()].map(([host, pages]) => ({
+    host,
+    isOwn: hostMatchesAnyDomain(host, projectDomains),
+    pages,
+  }))
+
+  sites.sort((a, b) => {
+    if (a.isOwn !== b.isOwn) return a.isOwn ? -1 : 1
+    if (b.pages.length !== a.pages.length) return b.pages.length - a.pages.length
+    return a.host.localeCompare(b.host)
+  })
+
+  return { sites, unsafeSources }
+}
+
+function CopyActionButton({
+  label,
+  getText,
+  disabled = false,
+}: {
+  label: string
+  getText: () => string
+  disabled?: boolean
+}) {
+  const [state, setState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
+  const [errorText, setErrorText] = useState('')
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const copyingRef = useRef(false)
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current)
+  }, [])
+
+  const handleCopy = async () => {
+    if (copyingRef.current || disabled) return
+    copyingRef.current = true
+    setState('copying')
+    try {
+      await navigator.clipboard.writeText(getText())
+      setErrorText('')
+      setState('copied')
+      if (timerRef.current !== null) clearTimeout(timerRef.current)
+      timerRef.current = setTimeout(() => setState('idle'), COPIED_RESET_MS)
+    } catch (err) {
+      setState('failed')
+      setErrorText(err instanceof TypeError ? ANSWER_MARKDOWN_COPY.failed : describeError(err))
+    } finally {
+      copyingRef.current = false
+    }
+  }
+
+  return (
+    <span className="inline-flex items-center gap-2">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-disabled={state === 'copying' || disabled}
+        aria-busy={state === 'copying'}
+        onClick={() => { void handleCopy() }}
+        className="link rounded-sm text-copy-15-strong text-link hover:underline underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11"
+      >
+        {state === 'copying' ? ANSWER_MARKDOWN_COPY.copying : state === 'copied' ? ANSWER_MARKDOWN_COPY.copied : label}
+      </button>
+      <span role="status" className={state === 'failed' ? 'text-copy-13 text-negative' : 'sr-only'}>
+        {state === 'copied' ? ANSWER_MARKDOWN_COPY.copied : state === 'failed' ? errorText : ''}
+      </span>
+    </span>
+  )
+}
+
+function RouterDrawerBridge({ children }: {
+  children: (actions: { openEvidence: (id: string) => void }) => ReactNode
+}) {
+  const { openEvidence } = useDrawer()
+  return <>{children({ openEvidence })}</>
+}
+
 /** Subscribe to project history only while the shell is showing an answer. */
-export function EvidenceDrawer({ projectName, dashboard, evidenceId, loading, onClose, onClosed }: {
+export function EvidenceDrawer({ projectName, dashboard, evidenceId, initialTab, loading, onClose, onClosed }: {
   projectName: string | null
   dashboard: DashboardVm | null
   evidenceId: string
+  initialTab?: 'mentions' | 'sources'
   loading: ReactNode
   onClose: () => void
   onClosed: () => void
 }) {
-  const { commandCenter, evidenceLoading, evidenceError, isError, refetch } = useProjectDashboard(projectName, { evidence: true })
+  const { commandCenter, evidenceLoading, evidenceError, isError, refetch } = useProjectDashboard(projectName,
+    { evidence: true, place: projectName ? evidenceRowPlace(projectName, evidenceId) : undefined })
+  // The competitors' names. AI Visibility reads the same whole-project overview, so an answer opened there asks for nothing more.
+  const { commandCenter: overview, overviewLoading } = useProjectDashboard(projectName, { overview: true })
   const selected = findEvidenceForModal(commandCenter, dashboard, evidenceId)
   if (selected) {
     // A refresh can reuse a row index for a different answer. Keep the open
@@ -178,7 +441,7 @@ export function EvidenceDrawer({ projectName, dashboard, evidenceId, loading, on
     const lastCheck = evidence.runHistory.at(-1)
     const key = JSON.stringify([project.project.id, evidence.queryId, evidence.query, evidence.provider,
       evidence.location, evidence.sourceSnapshotId ?? evidence.sourceRunId ?? (lastCheck && checkKey(lastCheck))])
-    return <EvidenceDetailModal key={key} {...selected} onClose={onClose} onClosed={onClosed} />
+    return <EvidenceDetailModal key={key} initialTab={initialTab} {...selected} competitors={overviewLoading ? null : (overview ?? project).competitorNames} onClose={onClose} onClosed={onClosed} />
   }
   if (evidenceLoading) return loading
   return (
@@ -191,31 +454,41 @@ export function EvidenceDrawer({ projectName, dashboard, evidenceId, loading, on
 
 export function EvidenceDetailModal({
   evidence,
+  initialTab: _initialTab = 'mentions',
   project,
+  competitors = project.competitorNames,
   onClose,
   onClosed,
+  onSelectEvidence,
 }: {
   evidence: CitationInsightVm
+  initialTab?: 'mentions' | 'sources'
   project: ProjectCommandCenterVm
+  /** What every page calls the competitors. Null while the names load. */
+  competitors?: readonly NamedCompetitor[] | null
   onClose: () => void
   onClosed?: () => void
+  onSelectEvidence?: (id: string) => void
 }) {
-  const [showFullAnswer, setShowFullAnswer] = useState(false)
-  const [sidebarTab, setSidebarTab] = useState<'mentions' | 'sources'>('mentions')
+  const hasRouter = Boolean(useRouter({ warn: false }) as unknown)
+  const queryClient = useContext(QueryClientContext)
+  const searchedHeadingId = useId()
+  const sourcesHeadingId = useId()
+
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [runCache, setRunCache] = useState<Partial<Record<string, EvidenceSlot | null>>>({})
   const [failedKey, setFailedKey] = useState<string | null>(null)
 
   const projectDomains = effectiveDomains(project.project)
-  const myDomains = new Set(projectDomains.map(normalizeProjectDomain))
   const history = evidence.runHistory
-  const changes = changedModels(history)
+  const recentHistory = history.slice(-MAX_RECENT_CHECKS)
+  const changes = changedModels(recentHistory)
   // The timeline can include newer, unfinished sweeps after the displayed answer.
   const latestRun = evidence.sourceRunId
     ? history.find(run => run.runId === evidence.sourceRunId && (run.location ?? null) === evidence.location)
     : history.at(-1)
-  const hasHistory = history.some(run => run !== latestRun)
-  const chipLabels = checkChipLabels(history)
+  const hasMultipleChecks = recentHistory.length > 1
+  const chipLabels = checkChipLabels(recentHistory)
   const selectedRun = selectedKey ? history.find(run => checkKey(run) === selectedKey) : undefined
   const runId = selectedRun?.runId
   const location = selectedRun?.location ?? null
@@ -229,7 +502,6 @@ export function EvidenceDetailModal({
   function selectCheck(run?: RunHistoryPoint) {
     setSelectedKey(run && run !== latestRun ? checkKey(run) : null)
     setFailedKey(null)
-    setShowFullAnswer(false)
   }
 
   // A focus refresh can move the check or drop it while its answer is in flight.
@@ -237,7 +509,6 @@ export function EvidenceDetailModal({
     if (!selectedKey) return
     if (!runId || !cacheKey) {
       setSelectedKey(null)
-      setShowFullAnswer(false)
       return
     }
     if (!loadingHistory) return
@@ -258,7 +529,8 @@ export function EvidenceDetailModal({
   const currentStatus = mentionDisplayStatus(evidence)
   const needsAnswer = !evidence.answerSnippet || currentStatus === 'unmeasured'
   const requestKey = needsAnswer && latestRunId
-    ? JSON.stringify([latestRunId, evidence.query, evidence.provider, latestLocation, currentStatus]) : null
+    ? JSON.stringify([latestRunId, evidence.query, evidence.provider, latestLocation, currentStatus])
+    : null
   const loadedSlot = fetched?.key === requestKey ? fetched.snapshot : undefined
   const loaded = loadedSlot?.answer
   useEffect(() => {
@@ -274,7 +546,8 @@ export function EvidenceDetailModal({
   // terms or identity. Its fetched answer supplies the complete assessment.
   const historyOnly = !evidence.sourceSnapshotId && !evidence.sourceRunId
   const current = loaded && (currentStatus === 'unmeasured' || (historyOnly && mentionDisplayStatus(loaded) !== 'unmeasured'))
-    ? loaded : evidence
+    ? loaded
+    : evidence
   const resolvedStatus = mentionDisplayStatus(current)
   const latestTransition = mentionDisplayTransition(resolvedStatus, latestRun?.mentionTransition ?? latestRun?.visibilityTransition)
   const isViewingHistory = !!selectedRun
@@ -288,6 +561,9 @@ export function EvidenceDetailModal({
       visibilityTransition: latestTransition,
       provider: evidence.provider,
       model: loaded?.model ?? evidence.model,
+      servedModel: loaded?.servedModel ?? evidence.servedModel ?? null,
+      runId: loaded?.runId ?? evidence.sourceRunId ?? latestRun?.runId ?? null,
+      createdAt: loaded?.createdAt ?? latestRun?.createdAt ?? null,
       answerSnippet: evidence.answerSnippet || loaded?.answerText || '',
       citedDomains: loaded?.citedDomains ?? evidence.citedDomains,
       ...evidenceCompetitorSignals(loaded ?? evidence, evidence),
@@ -298,7 +574,8 @@ export function EvidenceDetailModal({
       searchQueries: loaded?.searchQueries ?? evidence.searchQueries ?? [],
       evidenceUrls: loaded?.citedUrls ?? evidence.evidenceUrls,
       changeLabel: resolvedStatus === currentStatus && evidence.visibilityChangeLabel
-        ? evidence.visibilityChangeLabel : describeMentionChange(latestTransition, resolvedStatus),
+        ? evidence.visibilityChangeLabel
+        : describeMentionChange(latestTransition, resolvedStatus),
       summary: evidence.summary,
     }
 
@@ -307,22 +584,23 @@ export function EvidenceDetailModal({
   const isMentioned = mentionStatus === MentionStates.mentioned
   const isNotMentioned = mentionStatus === MentionStates['not-mentioned']
   const isUnmeasured = mentionStatus === 'unmeasured'
-  const hasMentionData = !isUnmeasured
-    || display.mentionedCompetitorDomains.length > 0
-    || display.recommendedCompetitors.length > 0
+
   const mergedSources = selectedRun ? snapshot?.mergedSources : loadedSlot?.mergedSources ?? evidence.mergedSources
-  const hasSourceData = !!mergedSources?.length || display.citedDomains.length > 0
-    || display.citedCompetitorDomains.length > 0
-    || display.groundingSources.length > 0
-    || display.evidenceUrls.length > 0
-  // The engine returns no sources, so the Sources tab explains why it is empty.
-  const sourcesNotMeasured = !mergedSources?.length && display.citationState === CitationStates['not-measured']
-    && display.citedDomains.length === 0 && display.groundingSources.length === 0 && display.evidenceUrls.length === 0
-  // A recorded answer without links has no sources; with no answer recorded,
-  // nothing says whether it would have had any.
-  const noSourcesCopy = isPending
+  const { sites, unsafeSources } = groupSourcesBySite(
+    display.groundingSources,
+    display.evidenceUrls,
+    display.citedDomains,
+    projectDomains,
+  )
+  const hasSourceData = Boolean(mergedSources?.length) || sites.length > 0 || unsafeSources.length > 0
+  const sourcesNotMeasured = !hasSourceData && display.citationState === CitationStates['not-measured']
+  const isCited = display.citationState === CitationStates.cited || display.citationState === 'emerging'
+  const isCitationPending = display.citationState === 'pending'
+  const noSourcesCopy = isPending || isCitationPending
     ? EVIDENCE_EMPTY_COPY.sourcesPending
-    : display.answerSnippet ? EVIDENCE_EMPTY_COPY.noSources : EVIDENCE_EMPTY_COPY.sourcesNotRecorded
+    : display.answerSnippet
+      ? EVIDENCE_EMPTY_COPY.noSources
+      : EVIDENCE_EMPTY_COPY.sourcesNotRecorded
 
   // Terms to highlight in the AI answer
   const projectDisplayName = project.project.displayName || project.project.name
@@ -330,14 +608,10 @@ export function EvidenceDetailModal({
     ...projectDomains.map(normalizeProjectDomain),
     projectDisplayName,
     projectDisplayName.split(' ').slice(0, 2).join(' '),
-    // Include matchedTerms so token-based matches are highlighted in the answer body
     ...display.matchedTerms,
   ].filter(t => t.trim().length > 2)
 
-  // Competitor highlight terms: the server-matched names and hosts (curated
-  // aliases included) plus recommended competitor names.
   const competitorTerms = competitorHighlightTerms(display)
-
   const highlightTermGroups: HighlightTermGroup[] = [
     { terms: brandTerms, className: 'answer-highlight-brand' },
     ...(competitorTerms.length > 0
@@ -345,424 +619,484 @@ export function EvidenceDetailModal({
       : []),
   ]
 
-  // CSS variant key. The legacy values 'cited' / 'not-cited' were misleading
-  // because the hero card represents the mention signal (brand in the answer
-  // text), not the citation signal. Renamed to match the data source.
-  const stateKey: 'mentioned' | 'not-mentioned' | 'lost' | 'pending' =
-    isPending || isUnmeasured ? 'pending' :
-    isNotMentioned && display.visibilityTransition === MentionTransitions.lost ? 'lost' :
-    isMentioned ? 'mentioned' : 'not-mentioned'
-
-  // Hero copy
-  const showModelInHeadline = isViewingHistory || evidence.historyScope !== 'provider'
-  const providerIdentity = showModelInHeadline && display.model && display.model !== openRouterRouteModel(display.provider)
-    ? `${providerDisplayName(display.provider)} (${openRouterRouteModel(display.provider) ? formatModelName(display.model) : display.model})`
-    : providerDisplayName(display.provider)
-  const providerMeta = isUnmeasured ? providerIdentity : `${providerIdentity} \u00b7 ${display.changeLabel.toLowerCase()}`
-  const providerMetaNote = !isViewingHistory && evidence.historyScope === 'provider'
-    ? [
-        evidence.model && evidence.model !== openRouterRouteModel(evidence.provider) ? `Current model: ${openRouterRouteModel(evidence.provider) ? formatModelName(evidence.model) : evidence.model}` : null,
-        evidence.modelsSeen && evidence.modelsSeen.length > 1 ? `History spans ${evidence.modelsSeen.length} models` : null,
-      ].filter(Boolean).join(' \u00b7 ')
-    : ''
-  const heroCopy = (() => {
-    if (isMentioned) {
-      return {
-        label: 'Mentioned in answer',
-        title: 'Your brand or domain is mentioned in this answer',
-        meta: providerMeta,
-      }
+  // Sibling engine answers for the same query + location in the current view
+  const engineSiblings = (() => {
+    const seenProviders = new Set<string>()
+    const siblings: CitationInsightVm[] = []
+    const matchesQuery = (item: CitationInsightVm) =>
+      Boolean(item.provider)
+      && (evidence.queryId && item.queryId ? item.queryId === evidence.queryId : item.query === evidence.query)
+      && (item.location ?? null) === (evidence.location ?? null)
+    for (const item of project.visibilityEvidence) {
+      if (!matchesQuery(item) || seenProviders.has(item.provider)) continue
+      seenProviders.add(item.provider)
+      siblings.push(item.provider === evidence.provider ? evidence : item)
     }
-    if (isNotMentioned && display.mentionIdentity === 'wrong-subject') {
-      return {
-        label: DIFFERENT_SUBJECT_COPY.label,
-        title: DIFFERENT_SUBJECT_COPY.project,
-        meta: providerMeta,
-      }
+    if (evidence.provider && !seenProviders.has(evidence.provider)) {
+      siblings.unshift(evidence)
     }
-    if (isNotMentioned && display.visibilityTransition === MentionTransitions.lost) {
-      return {
-        label: 'Mention lost',
-        title: 'Your brand no longer appears in this answer',
-        meta: providerMeta,
-      }
-    }
-    if (isPending) {
-      return {
-        label: 'Pending',
-        title: 'Awaiting first check',
-        meta: 'No provider data yet',
-      }
-    }
-    if (isUnmeasured) return {
-      label: 'Mention not measured',
-      title: 'This answer has no recorded mention assessment',
-      meta: providerMeta,
-    }
-    return {
-      label: 'Not mentioned in answer',
-      title: 'Your brand or domain was not mentioned in this answer',
-      meta: providerMeta,
-    }
+    return siblings
   })()
 
+  // Earlier checks menu items (last 12, newest first)
+  const activeHistoryRun = selectedRun ?? latestRun ?? recentHistory.at(-1)
+  const activeHistoryIndex = activeHistoryRun ? recentHistory.indexOf(activeHistoryRun) : -1
+  const activeCheckLabel = activeHistoryIndex >= 0
+    ? (!evidence.location && activeHistoryRun?.location
+      ? `${chipLabels[activeHistoryIndex]} · ${activeHistoryRun.location}`
+      : chipLabels[activeHistoryIndex]!)
+    : 'Earlier checks'
 
-  return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose() }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay-scrim/80 backdrop-blur-sm" />
-        <Dialog.Content
-          className="evidence-modal"
-          aria-describedby={undefined}
-          onCloseAutoFocus={event => { if (onClosed) { event.preventDefault(); onClosed() } }}
-        >
-          {/* ── Header ── */}
-          <div className="evidence-modal-header">
-            <div className="min-w-0 flex-1">
-              <Dialog.Title className="text-heading-20 text-primary truncate">{evidence.query}</Dialog.Title>
-            </div>
-            <Dialog.Close className="inline-flex size-8 items-center justify-center rounded-md text-muted transition hover:bg-mono-800 hover:text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 shrink-0">
-              <X className="size-4" />
-              <span className="sr-only">Close</span>
-            </Dialog.Close>
+  const earlierCheckItems: ActionMenuItem[] = recentHistory
+    .map((run, index) => {
+      const status = mentionDisplayStatus(run)
+      const label = !evidence.location && run.location ? `${chipLabels[index]} · ${run.location}` : chipLabels[index]!
+      const modelChanged = Boolean(changes[index])
+      const description = [
+        mentionStatusLabel(status),
+        run === latestRun ? 'Latest' : null,
+        modelChanged ? 'Model changed' : null,
+      ].filter(Boolean).join(' · ')
+      return {
+        key: checkKey(run),
+        label,
+        description,
+        selected: run === activeHistoryRun,
+        onSelect: () => selectCheck(run),
+      }
+    })
+    .reverse()
+
+  // Subtitle: served model + run id (or one-off day)
+  const rawDisplayModel = display.servedModel ?? display.model
+  const modelText = formatModelLabel(display.provider, rawDisplayModel)
+  const hasModelSubstitution = Boolean(
+    display.servedModel
+    && display.model
+    && display.servedModel !== display.model
+    && display.model !== openRouterRouteModel(display.provider),
+  )
+  const substitutionNote = hasModelSubstitution
+    ? `Requested ${formatModelLabel(display.provider, display.model)}; engine answered with ${formatModelLabel(display.provider, display.servedModel)}.`
+    : null
+  const modelsSeenNote = !isViewingHistory && evidence.modelsSeen && evidence.modelsSeen.length > 1
+    ? `History spans ${evidence.modelsSeen.length} models.`
+    : null
+
+  // Competitor names mentioned in prose. Only a tracked one waits for its name.
+  const competitorNames = companiesNamed(display, competitorNamer(competitors ?? []))
+  const namesLoading = competitors === null && Boolean(display.mentionedCompetitorDomains?.length)
+
+  // Cached sentiment verdict (when SentimentContext / QueryClient has loaded it)
+  const sentimentVerdict = readCachedSentimentVerdict(queryClient, project.project.name, {
+    snapshotId: selectedRun ? snapshot?.answer.id : loaded?.id ?? evidence.sourceSnapshotId,
+    queryId: evidence.queryId,
+    provider: display.provider,
+    location: isViewingHistory ? location : evidence.location,
+    runId: display.runId,
+  })
+
+  const renderHeaderAndBody = (openEvidence?: (id: string) => void) => (
+    <>
+      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-(--line-row) py-4 pl-10 pr-14 max-sm:pl-5 max-sm:pr-14">
+        {engineSiblings.length > 0 && (
+          <div
+            role="group"
+            aria-label="AI engines"
+            className="inline-flex flex-wrap items-center gap-0.5 rounded-[10px] bg-(--card) p-[3px]"
+          >
+            {engineSiblings.map((sibling) => {
+              const active = sibling.provider === evidence.provider
+              const handleSwitch = () => {
+                if (active) return
+                onSelectEvidence?.(sibling.id)
+                openEvidence?.(sibling.id)
+              }
+              return (
+                <button
+                  key={sibling.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={handleSwitch}
+                  className={cn(
+                    'inline-flex h-[34px] items-center gap-2 rounded-[7px] px-3.5 text-copy-15-strong transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11',
+                    active
+                      ? 'bg-(--picked) text-primary shadow-xs'
+                      : 'text-secondary hover:text-primary',
+                  )}
+                >
+                  <ConnectionMark id={providerMarkId(sibling.provider)} fallback={Bot} />
+                  <span>{providerDisplayName(sibling.provider)}</span>
+                </button>
+              )
+            })}
           </div>
+        )}
 
-          {/* ── Run history timeline ── */}
-          {hasHistory && (
-            <div className="evidence-modal-timeline">
-              <p className="drawer-section-label mb-1.5">Check history</p>
-              <div className="flex items-center gap-1 overflow-x-auto pb-1">
-                {history.map((run, i) => {
-                  const isSelected = run === (selectedRun ?? latestRun)
-                  const status = mentionDisplayStatus(run)
-                  const transition = run.mentionTransition ?? run.visibilityTransition
-                  const dotColor = status === MentionStates.mentioned
-                    ? 'bg-positive-400' : status === MentionStates['not-mentioned'] && transition === MentionTransitions.lost
-                      ? 'bg-negative-400' : 'bg-mono-600'
-                  const label = !evidence.location && run.location ? `${chipLabels[i]} · ${run.location}` : chipLabels[i]!
-                  const modelChanged = Boolean(changes[i])
-                  return (
-                    <button
-                      key={checkKey(run)}
-                      type="button"
-                      className={`evidence-run-dot ${isSelected ? 'evidence-run-dot--selected' : ''}`}
-                      onClick={() => selectCheck(run)}
-                      aria-label={[
-                        `Check ${label}: ${mentionStatusLabel(status)}`,
-                        run.model ? `model ${run.model.includes('/') ? formatModelName(run.model) : run.model}` : null,
-                        modelChanged ? 'model changed' : null,
-                      ].filter(Boolean).join(', ')}
-                      aria-pressed={isSelected}
-                    >
-                      <span
-                        className={`size-2 rounded-full ${dotColor} ${modelChanged ? 'ring-1 ring-caution-300/80 ring-offset-2 ring-offset-bg' : ''}`}
-                        aria-hidden="true"
-                      />
-                      <span className="text-label-12 text-muted">{label}</span>
-                    </button>
-                  )
-                })}
-              </div>
-              {selectedRun && (
-                <p className="text-copy-13 text-secondary mt-1">
-                  Viewing the check from {formatSweepInstant(selectedRun.createdAt)} · <span className="capitalize">{mentionStatusLabel(mentionDisplayStatus(selectedRun))}</span>
-                  <button type="button" className="text-secondary hover:text-strong ml-2" onClick={() => selectCheck()}>{'\u2190'} Back to latest</button>
+        <div className="flex-1" />
+
+        {hasMultipleChecks && (
+          <ActionMenu
+            label={activeCheckLabel}
+            menuLabel="Earlier checks"
+            icon={<CalendarDays className="size-4" />}
+            items={earlierCheckItems}
+            align="right"
+          />
+        )}
+      </header>
+
+      <div className="read flex-1 overflow-y-auto px-10 pt-8 pb-18 max-sm:px-5 max-sm:pt-6 max-sm:pb-12">
+        <SheetTitle asChild>
+          <h2
+            data-quote=""
+            className="text-[18px] leading-[26px] font-semibold tracking-[-0.01em] text-primary [overflow-wrap:anywhere]"
+          >
+            {evidence.query}
+          </h2>
+        </SheetTitle>
+
+        <div className="sub mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-15 text-secondary">
+          <span>{modelText}</span>
+          {substitutionNote && (
+            <InfoTooltip text={substitutionNote} placement="bottom">
+              <span className="text-copy-14 text-secondary">Model substituted</span>
+            </InfoTooltip>
+          )}
+          {modelsSeenNote && (
+            <InfoTooltip text={modelsSeenNote} placement="bottom">
+              <span className="text-copy-14 text-secondary">{evidence.modelsSeen!.length} models</span>
+            </InfoTooltip>
+          )}
+          {display.runId ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span title="The check that saved this answer">
+                {hasRouter ? (
+                  <RunDetailLink
+                    run={{
+                      id: display.runId,
+                      kind: RunKinds['answer-visibility'],
+                      projectId: project.project.id,
+                    }}
+                    projectName={project.project.name}
+                    className="link text-copy-15-strong text-link hover:underline underline-offset-[3px]"
+                    label={`Open check ${display.runId}`}
+                  >
+                    {shortRunId(display.runId)}
+                  </RunDetailLink>
+                ) : (
+                  <span>{shortRunId(display.runId)}</span>
+                )}
+              </span>
+            </>
+          ) : display.createdAt ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>Asked once, {formatSweepDay(display.createdAt)}</span>
+            </>
+          ) : null}
+          {selectedRun && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>Viewing {formatSweepInstant(selectedRun.createdAt)}</span>
+              <button
+                type="button"
+                onClick={() => selectCheck()}
+                className="link ml-1 text-copy-14 font-medium text-link hover:underline underline-offset-[3px]"
+              >
+                Back to latest
+              </button>
+            </>
+          )}
+        </div>
+
+        {loadingHistory ? (
+          <div className="py-12 text-copy-15 text-secondary">
+            Loading this check{'\u2026'}
+          </div>
+        ) : (
+          <>
+            {/* Independent verdicts row: Mentioned, Cited, Sentiment (when available) */}
+            <div className="states mt-5 flex flex-wrap items-center gap-x-6 gap-y-2">
+              <span className={cn('state inline-flex items-center gap-2 font-medium', isMentioned ? 'yes text-primary' : 'text-secondary')}>
+                {isMentioned
+                  ? <Check className="size-4 text-positive" aria-hidden="true" />
+                  : <Minus className="size-4 text-secondary" aria-hidden="true" />}
+                <span>
+                  {isMentioned
+                    ? 'Mentions you'
+                    : isNotMentioned
+                      ? 'Doesn\u2019t mention you'
+                      : isPending
+                        ? 'Awaiting first check'
+                        : 'Mention not measured'}
+                </span>
+              </span>
+
+              {isNotMentioned && display.mentionIdentity === 'wrong-subject' && (
+                <InfoTooltip text={DIFFERENT_SUBJECT_COPY.project} placement="bottom">
+                  <span className="text-copy-14 text-secondary">{DIFFERENT_SUBJECT_COPY.label}</span>
+                </InfoTooltip>
+              )}
+
+              <span className={cn('state inline-flex items-center gap-2 font-medium', isCited ? 'yes text-primary' : 'text-secondary')}>
+                {isCited
+                  ? <Check className="size-4 text-positive" aria-hidden="true" />
+                  : <Minus className="size-4 text-secondary" aria-hidden="true" />}
+                {display.citationState === CitationStates['not-measured'] ? (
+                  <InfoTooltip text={CITATION_NOT_MEASURED.sources} placement="bottom">
+                    <span>{CITATION_NOT_MEASURED.label}</span>
+                  </InfoTooltip>
+                ) : (
+                  <span>
+                    {isCited
+                      ? 'Cites you'
+                      : isCitationPending
+                        ? 'Sources pending'
+                        : !display.answerSnippet && !hasSourceData
+                          ? 'Sources not saved'
+                          : 'Doesn\u2019t cite you'}
+                  </span>
+                )}
+              </span>
+
+              {sentimentVerdict && (
+                <span
+                  className={cn(
+                    'state inline-flex items-center gap-2 font-medium',
+                    sentimentVerdict.tone === 'positive'
+                      ? 'yes text-primary'
+                      : sentimentVerdict.tone === 'negative'
+                        ? 'text-negative'
+                        : sentimentVerdict.tone === 'caution'
+                          ? 'text-caution'
+                          : 'text-secondary',
+                  )}
+                >
+                  {sentimentVerdict.tone === 'positive'
+                    ? <Check className="size-4 text-positive" aria-hidden="true" />
+                    : <Minus className="size-4" aria-hidden="true" />}
+                  {sentimentVerdict.reason ? (
+                    <InfoTooltip text={sentimentVerdict.reason} placement="bottom">
+                      <span>{sentimentVerdict.label}</span>
+                    </InfoTooltip>
+                  ) : (
+                    <span>{sentimentVerdict.label}</span>
+                  )}
+                </span>
+              )}
+            </div>
+
+            {competitorNames.length > 0 && (
+              <p className="also mt-2.5 text-copy-15 text-secondary">
+                {namesLoading ? 'Loading names…' : (
+                  <>
+                    {isMentioned ? 'Also names' : 'Names'}{' '}
+                    <span data-quote="">{competitorNames.join(', ')}</span>
+                  </>
+                )}
+              </p>
+            )}
+
+            {/* Answer prose with <mark> highlights */}
+            <div
+              data-quote="answer"
+              className="prose mt-7 border-t border-(--line-row) pt-6 text-copy-15 leading-[26px] text-primary [overflow-wrap:anywhere] [&_.answer-markdown]:max-w-none [&_.answer-markdown]:text-copy-15 [&_.answer-markdown]:leading-[26px] [&_.answer-markdown]:text-primary [&_.answer-markdown_p]:mb-0 [&_.answer-markdown_p+p]:mt-3.5 [&_.answer-markdown_strong]:font-semibold [&_.answer-markdown_strong]:text-primary [&_.answer-markdown_h2]:mt-6 [&_.answer-markdown_h3]:mt-6 [&_.answer-markdown_h4]:mt-6 [&_.answer-markdown_mark.answer-highlight-brand]:rounded-[3px] [&_.answer-markdown_mark.answer-highlight-brand]:bg-[color-mix(in_srgb,var(--you)_24%,transparent)] [&_.answer-markdown_mark.answer-highlight-brand]:px-0.5 [&_.answer-markdown_mark.answer-highlight-brand]:text-primary"
+            >
+              {display.answerSnippet ? (
+                <AnswerMarkdown highlightGroups={highlightTermGroups}>
+                  {display.answerSnippet}
+                </AnswerMarkdown>
+              ) : (
+                <p className="text-copy-15 text-secondary">
+                  {isViewingHistory && display.summary ? display.summary : 'No answer text recorded for this check'}
                 </p>
               )}
-              {!isViewingHistory && (evidence.modelTransitions?.length ?? 0) > 0 && (
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {evidence.modelTransitions!.map((transition) => (
-                    <span
-                      key={JSON.stringify([transition.runId, transition.location ?? null])}
-                      className="inline-flex items-center rounded-full border border-caution-400/30 bg-caution-400/10 px-2 py-1 text-label-12 text-caution-100"
-                    >
-                      {`${transition.fromModel} -> ${transition.toModel} on ${new Date(transition.createdAt).toLocaleDateString()}`}
-                      {!evidence.location && transition.location ? ` · ${transition.location}` : null}
-                    </span>
-                  ))}
-                </div>
-              )}
             </div>
-          )}
 
-          {/* ── Two-column body ── */}
-          <div className="evidence-modal-body">
-            {loadingHistory && (
-              <div className="md:col-span-2 flex items-center justify-center py-12 text-muted text-label-14">
-                Loading this check{'\u2026'}
-              </div>
+            {/* Copy answer and Copy link */}
+            <p className="mt-6 flex flex-wrap items-center gap-5">
+              {display.answerSnippet.trim().length > 0 && (
+                <CopyActionButton label="Copy answer" getText={() => display.answerSnippet} />
+              )}
+              <CopyActionButton
+                label="Copy link"
+                getText={() => (typeof window !== 'undefined' ? window.location.href : '')}
+              />
+            </p>
+
+            {/* What it searched */}
+            {display.searchQueries.length > 0 && (
+              <section aria-labelledby={searchedHeadingId} className="mt-8">
+                <h3 id={searchedHeadingId} className="text-copy-15 font-semibold text-primary">
+                  <InfoTooltip
+                    text="The search queries this AI engine issued while researching your query. Distinct from cited sources."
+                    placement="bottom"
+                  >
+                    <span>
+                      What it searched{' '}
+                      <span className="font-normal text-secondary">
+                        · {display.searchQueries.length} {display.searchQueries.length === 1 ? 'search' : 'searches'}
+                      </span>
+                    </span>
+                  </InfoTooltip>
+                </h3>
+                <ul className="mt-2 grid gap-1.5">
+                  {display.searchQueries.map((q, i) => (
+                    <li key={`${i}-${q}`} data-quote="" className="flex items-start gap-2.5 py-1 text-copy-15 text-primary">
+                      <Search className="mt-1 size-4 shrink-0 text-secondary" aria-hidden="true" />
+                      <span className="[overflow-wrap:anywhere]">{q}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
 
-            {!loadingHistory && (
-              <>
-                {/* Left: status + AI answer */}
-                <div className="evidence-modal-main">
-                  {/* Position hero */}
-                  <div className={`evidence-position-hero evidence-position-hero--${stateKey}`}>
-                    <p className={`evidence-position-label evidence-position-label--${stateKey}`}>
-                      {heroCopy.label}
-                    </p>
-                    <p className={`evidence-position-title evidence-position-title--${stateKey}`}>
-                      {heroCopy.title}
-                    </p>
-                    <p className="evidence-position-meta">{heroCopy.meta}</p>
-                    {providerMetaNote && (
-                      <p className="mt-1 text-copy-13 text-muted">{providerMetaNote}</p>
-                    )}
-                  </div>
+            {/* Sources grouped by domain, Your site first */}
+            <section aria-labelledby={sourcesHeadingId} className="mt-8">
+              <h3 id={sourcesHeadingId} className="text-copy-15 font-semibold text-primary">
+                Sources
+                {sites.length > 0 && (
+                  <span className="font-normal text-secondary">
+                    {' '}· {sites.length} {sites.length === 1 ? 'site' : 'sites'}
+                  </span>
+                )}
+              </h3>
 
-                  {/* AI answer */}
-                  {display.answerSnippet && (
-                    <div>
-                      <p className="drawer-section-label">What the AI said</p>
-                      <div className={`answer-snippet-block ${showFullAnswer ? 'evidence-answer-expanded' : 'evidence-answer-collapsed'}`}>
-                        <AnswerMarkdown highlightGroups={highlightTermGroups} copyable>{display.answerSnippet}</AnswerMarkdown>
-                      </div>
-                      {display.answerSnippet.length > 280 && (
-                        <button
-                          type="button"
-                          className="mt-1.5 text-button-14 text-muted hover:text-neutral transition-colors"
-                          onClick={() => setShowFullAnswer(!showFullAnswer)}
-                        >
-                          {showFullAnswer ? '\u2191 Collapse' : '\u2193 Show full answer'}
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {/* A past check without its answer says why: not saved, or not
-                      loaded. The latest answer's summary is never shown: it
-                      only restates the status above. */}
-                  {!display.answerSnippet && (
-                    <div className="material-base px-4 py-8 text-center text-secondary text-label-14">
-                      {isViewingHistory && display.summary ? display.summary : 'No answer text recorded for this check'}
-                    </div>
-                  )}
-
-                  {/* Web searches the model ran while researching the prompt */}
-                  {display.searchQueries.length > 0 && (
-                    <div>
-                      <div className="drawer-section-label flex items-center">
-                        <span>Web searches the model ran</span>
-                        <InfoTooltip text="The search queries this AI model issued while researching your prompt. They reveal how the model reformulated your query: the phrasings worth optimizing your content for. Distinct from grounding sources (what it found) and citations (what it linked)." />
-                      </div>
-                      <ul className="grid gap-1">
-                        {display.searchQueries.map((q, i) => (
-                          <li key={`${i}-${q}`} className="flex items-start gap-2 text-label-14 text-neutral">
-                            <Search className="size-3.5 mt-0.5 shrink-0 text-faint" aria-hidden="true" />
-                            <span className="break-words">{q}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {/* Action items — only for latest run */}
-                  {!isViewingHistory && !isUnmeasured && evidence.relatedTechnicalSignals.length > 0 && (
-                    <div>
-                      <p className="drawer-section-label">
-                        {isMentioned ? 'Why you\'re mentioned' : 'What to fix'}
-                      </p>
-                      <div className="action-items-list">
-                        {evidence.relatedTechnicalSignals.map((signal, i) => (
-                          <div key={i} className="action-item">
-                            <svg
-                              className={`action-item-icon ${isMentioned ? 'text-positive-400' : 'text-caution-400'}`}
-                              viewBox="0 0 16 16" fill="none" aria-hidden="true"
+              {sites.length > 0 && (
+                <ul className="sites mt-2 divide-y divide-(--line-row)">
+                  {sites.map((site) => {
+                    const firstPage = site.pages.at(0)
+                    const singlePageTitle = site.pages.length === 1 && firstPage?.title && firstPage.title !== firstPage.uri
+                      ? firstPage.title
+                      : null
+                    const visiblePages = site.pages.slice(0, MAX_SITE_PATHS)
+                    const remainingCount = site.pages.length - visiblePages.length
+                    return (
+                      <li key={site.host} className={cn('py-2.5', site.isOwn && 'own')}>
+                        <div className="flex items-baseline gap-4">
+                          {firstPage ? (
+                            <a
+                              href={firstPage.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={cn(
+                                'shrink-0 font-medium hover:underline underline-offset-[3px]',
+                                site.isOwn
+                                  ? 'rounded-[3px] bg-[color-mix(in_srgb,var(--you)_24%,transparent)] px-1 text-primary'
+                                  : 'text-primary',
+                              )}
                             >
-                              {isMentioned
-                                ? <path d="M3 8l3.5 3.5L13 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                                : (
-                                  <>
-                                    <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="1.5" />
-                                    <path d="M8 5v3.5M8 10.5v0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                                  </>
-                                )
-                              }
-                            </svg>
-                            <span className="action-item-text">{signal}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Right: leaderboard + sources */}
-                <div className="evidence-modal-sidebar">
-                  {/* Tabbed sidebar navigation */}
-                  {(hasMentionData || hasSourceData) && (
-                    <div className="sidebar-tabs">
-                      <button
-                        className={`sidebar-tab ${sidebarTab === 'mentions' ? 'sidebar-tab--active' : ''}`}
-                        onClick={() => setSidebarTab('mentions')}
-                        type="button"
-                        title="Whether the answer text names your brand or domain, and any company names found in it."
-                      >
-                        Mentions
-                      </button>
-                      <button
-                        className={`sidebar-tab ${sidebarTab === 'sources' ? 'sidebar-tab--active' : ''}`}
-                        onClick={() => setSidebarTab('sources')}
-                        type="button"
-                        title="Links the model used to build the answer. Your domain in these links is what counts as cited."
-                      >
-                        Sources
-                      </button>
-                    </div>
-                  )}
-
-                  {sidebarTab === 'mentions' && (
-                    <>
-                      <div>
-                        <div className="drawer-section-label flex items-center">
-                          <span>Mention in answer</span>
-                          <InfoTooltip text="Canonry scans the AI answer for your owned domains and project name. This is independent from grounding or citation sources." />
+                              {site.host}
+                            </a>
+                          ) : (
+                            <span
+                              className={cn(
+                                'shrink-0 font-medium',
+                                site.isOwn
+                                  ? 'rounded-[3px] bg-[color-mix(in_srgb,var(--you)_24%,transparent)] px-1 text-primary'
+                                  : 'text-primary',
+                              )}
+                            >
+                              {site.host}
+                            </span>
+                          )}
+                          {site.isOwn && (
+                            <span className="mine shrink-0 text-copy-14 text-secondary">Your site</span>
+                          )}
+                          {(site.pages.length > 1 || singlePageTitle) && (
+                            <span className="ml-auto min-w-0 truncate text-copy-14 text-secondary">
+                              {site.pages.length > 1 ? `${site.pages.length} pages` : singlePageTitle}
+                            </span>
+                          )}
                         </div>
-                        <div className={`mention-status mention-status--${isMentioned ? 'mentioned' : 'not-mentioned'}`}>
-                          <span className="mention-status-icon">{isPending ? '…' : isMentioned ? '✓' : '—'}</span>
-                          <span className="mention-status-label">
-                            {mentionStatusLabel(mentionStatus)}
-                          </span>
-                        </div>
-                        {isNotMentioned && display.mentionIdentity === 'wrong-subject' && (
-                          <div className="mt-1.5 flex items-center gap-1 text-label-12 text-muted">
-                            <span>{DIFFERENT_SUBJECT_COPY.label}</span>
-                            <InfoTooltip text={DIFFERENT_SUBJECT_COPY.project} />
-                          </div>
-                        )}
-
-                        {/* Matched terms chips */}
-                        {display.matchedTerms.length > 0 && (
-                          <div className="mt-2">
-                            <p className="text-label-12 normal-case text-muted mb-1.5">Matched in answer</p>
-                            <div className="flex flex-wrap gap-1.5">
-                              {display.matchedTerms.map(term => (
-                                <span key={term} className="mention-chip mention-chip--brand">{term}</span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* When not visible, show what was searched for */}
-                        {isNotMentioned && display.matchedTerms.length === 0 && (
-                          <div className="mt-2">
-                            <p className="text-label-12 normal-case text-muted mb-1.5">Searched for</p>
-                            <div className="flex flex-wrap gap-1.5">
-                              {brandTerms.map(term => (
-                                <span key={term} className="mention-chip mention-chip--muted">{term}</span>
-                              ))}
-                            </div>
-                            <p className="text-copy-13 text-secondary mt-1.5">None of these appear in the answer text.</p>
-                          </div>
-                        )}
-                      </div>
-
-                      {(display.recommendedCompetitors.length > 0 || display.mentionedCompetitorDomains.length > 0) && (
-                        <div>
-                          <div className="drawer-section-label flex items-center">
-                            <span>Competitors in answer</span>
-                            <InfoTooltip text="Competitors detected in the answer text. Includes tracked competitor brands and names extracted by Canonry; source-link competitors stay in the Sources tab." />
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {(() => {
-                              const domainChips = display.mentionedCompetitorDomains.map(d => d.replace(/^www\./, ''))
-                              const domainKeys = new Set(domainChips.map(d => brandKeyFromText(d.replace(/\.[^.]+$/, ''))))
-                              const filteredNames = display.recommendedCompetitors.filter(
-                                name => !domainKeys.has(brandKeyFromText(name))
-                              )
-                              return [...filteredNames, ...domainChips].map(name => (
-                                <span key={name} className="mention-chip mention-chip--competitor">{name}</span>
-                              ))
-                            })()}
-                          </div>
-                        </div>
-                      )}
-
-                    </>
-                  )}
-
-                  {sidebarTab === 'sources' && (
-                    <>
-                      {display.citedDomains.length > 0 && (
-                        <div>
-                          <div className="drawer-section-label flex items-center">
-                            <span>Domains from source links</span>
-                            <InfoTooltip text="These domains were extracted from grounding or citation URLs. They are supporting-source metadata, not proof that the answer text mentioned them." />
-                          </div>
-                          <div className="citation-leaderboard">
-                            {display.citedDomains.map((domain, i) => {
-                              const norm = domain.toLowerCase().replace(/^www\./, '')
-                              const isYou = myDomains.has(norm)
-                              const isCompetitor = !isYou && display.citedCompetitorDomains.some(
-                                c => c.toLowerCase().replace(/^www\./, '') === norm,
-                              )
-                              const variant = isYou ? 'you' : isCompetitor ? 'competitor' : 'other'
-                              return (
-                                <div key={domain} className={`citation-leaderboard-item citation-leaderboard-item--${variant}`}>
-                                  <span className="citation-leaderboard-rank">#{i + 1}</span>
-                                  <span className="citation-leaderboard-domain">{domain}</span>
-                                  {isYou && <span className="citation-leaderboard-tag">You</span>}
-                                  {isCompetitor && <span className="citation-leaderboard-tag">Competitor</span>}
-                                </div>
-                              )
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {display.groundingSources.length > 0 && (
-                        <div>
-                          <div className="drawer-section-label flex items-center">
-                            <span>Grounding source links ({display.groundingSources.length})</span>
-                            <InfoTooltip text="Links the model used as grounding or supporting context while producing the answer. They are separate from mentions in the answer text." />
-                          </div>
-                          <ul className="grid min-w-0 gap-3">
-                            {display.groundingSources.map((src, i) => (
-                              <li key={i} className="min-w-0">
-                                <SourceLink url={src.uri} title={src.title} />
+                        {visiblePages.length > 0 && (
+                          <ul className="paths mt-1.5 ml-4 grid gap-1">
+                            {visiblePages.map((page) => (
+                              <li key={page.uri} className="min-w-0">
+                                <a
+                                  href={page.href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={page.uri}
+                                  className="inline-block max-w-full truncate text-copy-14 text-link hover:underline underline-offset-[3px]"
+                                >
+                                  {page.pathLabel}
+                                </a>
                               </li>
                             ))}
+                            {remainingCount > 0 && (
+                              <li className="text-copy-14 text-secondary">and {remainingCount} more</li>
+                            )}
                           </ul>
-                        </div>
-                      )}
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
 
-                      {display.evidenceUrls.length > 0 && (
-                        <div>
-                          <p className="drawer-section-label">Evidence URLs</p>
-                          <ul className="grid min-w-0 gap-3">
-                            {display.evidenceUrls.map((url) => (
-                              <li key={url} className="min-w-0"><SourceLink url={url} /></li>
-                            ))}
-                          </ul>
-                        </div>
+              {unsafeSources.length > 0 && (
+                <ul className="mt-2 divide-y divide-(--line-row)">
+                  {unsafeSources.map((src) => (
+                    <li key={src.uri} className="py-2.5 text-copy-14 [overflow-wrap:anywhere]">
+                      {src.title && src.title !== src.uri && (
+                        <span className="block font-medium text-primary">{src.title}</span>
                       )}
+                      <span className="text-secondary">{src.uri}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
 
-                      <MergedSources answers={mergedSources} />
-                      {sourcesNotMeasured && (
-                        <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED.sources}</p>
-                      )}
-
-                      {!sourcesNotMeasured && !mergedSources?.length && display.citedDomains.length === 0 && display.groundingSources.length === 0 && display.evidenceUrls.length === 0 && (
-                        <p className="flex items-center justify-center h-24 text-center text-copy-14 text-secondary">
-                          {noSourcesCopy}
-                        </p>
-                      )}
-                    </>
-                  )}
-
-                  {/* No data state */}
-                  {!hasMentionData && !hasSourceData && (
-                    <p className="flex items-center justify-center h-24 text-center text-copy-14 text-secondary">
-                      {EVIDENCE_EMPTY_COPY.nothingRecorded}
-                    </p>
-                  )}
+              {mergedSources?.length ? (
+                <div className="mt-4 space-y-3">
+                  <MergedSources answers={mergedSources} />
                 </div>
-              </>
-            )}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+              ) : null}
+
+              {sourcesNotMeasured && (
+                <p className="mt-2 text-copy-15 text-secondary">{CITATION_NOT_MEASURED.sources}</p>
+              )}
+
+              {!sourcesNotMeasured && !hasSourceData && (
+                <p className="mt-2 text-copy-15 text-secondary">
+                  {isUnmeasured && !isMentioned && !isNotMentioned && !isPending
+                    ? EVIDENCE_EMPTY_COPY.nothingRecorded
+                    : noSourcesCopy}
+                </p>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+    </>
+  )
+
+  return (
+    <Sheet open onOpenChange={(open) => { if (!open) onClose() }}>
+      <SheetContent
+        variant="read"
+        defaultWidth={680}
+        aria-label="Saved answer"
+        aria-describedby={undefined}
+        className="sheet px-0 py-0 bg-bg border-l border-(--line-control)"
+        onCloseAutoFocus={(event) => {
+          if (onClosed) {
+            event.preventDefault()
+            onClosed()
+          }
+        }}
+      >
+        {hasRouter ? (
+          <RouterDrawerBridge>
+            {({ openEvidence }) => renderHeaderAndBody(openEvidence)}
+          </RouterDrawerBridge>
+        ) : (
+          renderHeaderAndBody()
+        )}
+      </SheetContent>
+    </Sheet>
   )
 }

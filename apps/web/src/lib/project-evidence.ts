@@ -7,7 +7,7 @@ export function buildProjectCommandCenter(data: ProjectData, scope: EvidenceScop
   // uses the frozen assignment classes in its scoped overview adapters.
   const evidence = data.queries.length || data.timeline.length || data.latestRunDetails.length
     ? buildEvidenceFromTimeline(data.project.name, data.timeline, data.latestRunDetails, data.queries,
-        compileQueryClassifier(effectiveBrandNames(data.project)), scope)
+        compileQueryClassifier(effectiveBrandNames(data.project)), scope, data)
     : []
   return projectSummary(data, projectRunItems(data), evidence)
 }

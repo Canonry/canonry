@@ -3,7 +3,7 @@ import type {
   MeasurementPlanResponse,
   MeasurementReportResponse,
 } from '@canonry/canonry-api-client'
-import { VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
+import { formatCalendarDay, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
 
 import type {
   AdvancedMeasurementEvidence,
@@ -131,7 +131,8 @@ function reportDate(value?: string): string {
   if (!value) return ''
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return ''
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  // The UTC day, named as every dashboard date is: the year only outside the current one.
+  return formatCalendarDay(date.toISOString().slice(0, 10))
 }
 
 function nextActionText(overview: MeasurementOverviewResponse): string | undefined {

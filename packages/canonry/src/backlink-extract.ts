@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import path from 'node:path'
 import { and, desc, eq } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import {
@@ -10,7 +11,9 @@ import {
   runs,
 } from '@canonry/canonry-db'
 import {
+  ccReleasePaths,
   queryBacklinks,
+  queryDomainRanks,
   loadDuckdb as defaultLoadDuckdb,
   type BacklinkRow,
 } from '@canonry/canonry-integration-commoncrawl'
@@ -24,6 +27,7 @@ import {
   describeError,
   type OutcomeReasonCode,
 } from '@canonry/canonry-contracts'
+import { competitorDomains, domainsWithoutRank, storeDomainRanks } from './domain-ranks.js'
 import { createLogger } from './logger.js'
 import { outcomeFailure } from './outcome-telemetry.js'
 import { startRunOutcome } from './sync-outcome.js'
@@ -32,6 +36,7 @@ const log = createLogger('BacklinkExtract')
 
 export interface BacklinkExtractDeps {
   queryBacklinks: typeof queryBacklinks
+  queryDomainRanks: typeof queryDomainRanks
   loadDuckdb: () => unknown
   now: () => Date
 }
@@ -44,6 +49,7 @@ export interface ExecuteBacklinkExtractOptions {
 function defaultDeps(): BacklinkExtractDeps {
   return {
     queryBacklinks,
+    queryDomainRanks,
     loadDuckdb: defaultLoadDuckdb,
     now: () => new Date(),
   }
@@ -163,6 +169,13 @@ export async function executeBacklinkExtract(
         },
       }).run()
     })
+
+    // A project or competitor added after the release sync is ranked from the file it left behind.
+    const ranksPath = path.join(path.dirname(sync.vertexPath), ccReleasePaths(release).ranksFilename)
+    const unranked = domainsWithoutRank(db, release, [targetDomain, ...competitorDomains(db, projectId)])
+    if (unranked.length > 0 && fs.existsSync(ranksPath)) {
+      await storeDomainRanks(db, { release, ranksPath, domains: unranked, duckdb, queryDomainRanks: deps.queryDomainRanks, now: deps.now })
+    }
 
     const finishedAt = deps.now().toISOString()
     db.update(runs).set({ status: RunStatuses.completed, finishedAt }).where(eq(runs.id, runId)).run()

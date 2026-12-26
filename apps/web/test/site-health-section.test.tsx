@@ -11,18 +11,15 @@ import {
   getApiV1ProjectsByNameAgentReadinessCrawlPagesAuditQueryKey,
   getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey,
   getApiV1ProjectsByNameAgentReadinessCrawlQueryKey,
-  getApiV1ProjectsByNameAgentReadinessDeadLinksQueryKey,
   getApiV1ProjectsByNameAgentReadinessGraphQueryKey,
-  getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey,
   getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey,
-  getApiV1ProjectsByNameAgentReadinessStructureInfiniteQueryKey,
-  getApiV1ProjectsByNameAgentReadinessStructureQueryKey,
+  getApiV1ProjectsByNameAgentReadinessTrendQueryKey,
 } from '@canonry/canonry-api-client/react-query'
 
 import { SiteHealthSection } from '../src/components/project/SiteHealthSection.js'
+import { FACTOR_SHARE_NOT_RECORDED, SITES_CHANGED_HELP } from '../src/components/project/TechnicalAeoSection.js'
 import { heyClient } from '../src/api.js'
-import { SITE_HEALTH_CHECK_HELP } from '../src/components/project/site-health-check-help.js'
-import type { SiteCrawlPageDto, SiteCrawlSummaryDto } from '@canonry/canonry-contracts'
+import type { SiteAuditIssueDto, SiteCrawlPageDto, SiteCrawlSummaryDto } from '@canonry/canonry-contracts'
 import { AccountProvider } from '../src/contexts/account-context.js'
 
 const mutationMock = vi.hoisted(() => ({
@@ -58,67 +55,28 @@ vi.mock('@tanstack/react-router', async () => {
   }
 })
 
-vi.mock('../src/components/project/TechnicalAeoSection.js', () => ({
-  TechnicalAeoSection: ({
-    runId,
-    integrated,
-  }: {
-    runId?: string | null
-    integrated?: boolean
-  }) => (
-    <div data-integrated={integrated ? 'true' : 'false'}>
-      Score view for {runId ?? 'latest'}
-    </div>
-  ),
-}))
-
-// Stable ids for the edge arrays the map is handed, so a test can assert the
-// renderer was never given a NEW array (which would rebuild Sigma). Hoisted
-// because the mock factory runs before this module body does.
-const { edgeIdentity } = vi.hoisted(() => {
-  const seen = new WeakMap<object, number>()
-  let next = 0
+vi.mock('../src/components/project/TechnicalAeoSection.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/components/project/TechnicalAeoSection.js')>()
   return {
-    edgeIdentity(edges: unknown): number {
-      if (!edges || typeof edges !== 'object') return -1
-      const existing = seen.get(edges as object)
-      if (existing !== undefined) return existing
-      next += 1
-      seen.set(edges as object, next)
-      return next
-    },
+    ...actual,
+    TechnicalAeoSection: ({
+      runId,
+      integrated,
+      onOpenChecksTab,
+    }: {
+      runId?: string | null
+      integrated?: boolean
+      onOpenChecksTab?: () => void
+    }) => (
+      <div data-integrated={integrated ? 'true' : 'false'}>
+        <span>Score view for {runId ?? 'latest'}</span>
+        {onOpenChecksTab && (
+          <button type="button" onClick={onOpenChecksTab}>All checks</button>
+        )}
+      </div>
+    ),
   }
 })
-
-vi.mock('../src/components/project/SiteGraphSigma.js', () => ({
-  SiteGraphSigma: ({
-    nodes,
-    edges,
-    showTemplateLinks,
-    onSelectNode,
-  }: {
-    nodes: Array<{ nodeKey: string; path: string; x: number; y: number }>
-    edges?: Array<{ edgeKey: string }>
-    showTemplateLinks?: boolean
-    onSelectNode?: (node: { nodeKey: string; path: string; x: number; y: number }) => void
-  }) => (
-    <div role="img" aria-label="Interactive site map">
-      {nodes.map((node) => (
-        <button key={node.nodeKey} type="button" onClick={() => onSelectNode?.(node)}>{node.path}</button>
-      ))}
-      {/* What the renderer was actually handed, so a test can assert which
-          links are drawn and that positions never move. */}
-      <span data-testid="site-map-edge-keys">{(edges ?? []).map((edge) => edge.edgeKey).join(',')}</span>
-      <span data-testid="site-map-show-template">{String(showTemplateLinks)}</span>
-      {/* Identity of the edge array the renderer was handed. Toggling must not
-          change it, because a new array rebuilds the whole Sigma instance. */}
-      <span data-testid="site-map-edges-identity">{String(edgeIdentity(edges))}</span>
-      <span data-testid="site-map-node-positions">
-        {nodes.map((node) => `${node.nodeKey}:${node.x},${node.y}`).join(';')}
-      </span>
-    </div>
-  ),
-}))
 
 const projectName = 'citypoint'
 const projectId = 'proj_1'
@@ -138,7 +96,6 @@ function scan(
   }
 }
 
-/** The scan history is served newest first, exactly as the dropdown reads it. */
 function scanHistoryKey() {
   return getApiV1ProjectsByNameAgentReadinessRunsQueryKey({
     client: heyClient,
@@ -167,8 +124,6 @@ function summary(runId: string, pagesDiscovered: number, complete = true): SiteC
     linkScoreVersion: '1',
     effectiveOptions: { checkDeadLinks: false },
     complete,
-    // A real `CrawlTerminationReason` from @canonry/agent-readiness, not an invented
-    // token: the plain-word copy is a closed map over that exact vocabulary.
     termination: complete ? null : 'max-pages',
     detailsAvailable: true,
     counts: {
@@ -176,7 +131,6 @@ function summary(runId: string, pagesDiscovered: number, complete = true): SiteC
       pagesFetched: pagesDiscovered - 2,
       pagesEligible: pagesDiscovered - 5,
       edges: pagesDiscovered * 7,
-      // The API reports the map's link total here, the same number as the graph fixture's totalEdges.
       internalLinks: 1,
       findings: 4,
     },
@@ -184,7 +138,7 @@ function summary(runId: string, pagesDiscovered: number, complete = true): SiteC
   }
 }
 
-const homePage = {
+const homePage: SiteCrawlPageDto = {
   nodeKey: 'page_home',
   url: 'https://citypoint.example/',
   finalUrl: 'https://citypoint.example/',
@@ -206,10 +160,11 @@ const homePage = {
   outboundOccurrences: 10,
   linkScoreRaw: 1,
   linkScoreNormalized: 100,
-  healthState: 'eligible' as const,
+  healthState: 'eligible',
+  healthReason: 'indexable',
 }
 
-const servicesPage = {
+const servicesPage: SiteCrawlPageDto = {
   ...homePage,
   nodeKey: 'page_services',
   url: 'https://citypoint.example/services/roof-repair',
@@ -227,7 +182,7 @@ const servicesPage = {
   linkScoreNormalized: 40,
 }
 
-const contactPage = {
+const contactPage: SiteCrawlPageDto = {
   ...servicesPage,
   nodeKey: 'page_contact',
   url: 'https://citypoint.example/contact',
@@ -246,29 +201,44 @@ const contentEdge = {
   isTemplate: false,
 }
 
-/** A nav link: the same anchor to the same page from every page on the site. */
-const templateEdge = {
-  edgeKey: 'nav-contact',
-  sourceNodeKey: 'page_services',
-  targetNodeKey: 'page_contact',
-  followable: true,
-  occurrences: 1,
-  isTemplate: true,
-}
-
-function seedInitialRootPage(queryClient: QueryClient) {
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey({
+function scoredPagesKey(runId: string) {
+  return {
     client: heyClient,
     path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: 'page_home', limit: 1 },
-  }), {
-    project: projectName,
-    hasCrawlData: true,
-    runId: 'run_1',
-    total: 1,
-    nextCursor: null,
-    healthStateFilter: null,
-    pages: [homePage],
+    query: { runId, auditState: 'success', urlVersions: 'exclude' as const, sort: 'score-asc' as const, limit: 200 },
+  }
+}
+
+function unlistedPagesKey(runId: string) {
+  return {
+    client: heyClient,
+    path: { name: projectName },
+    query: { runId, inventoryEligible: false, urlVersions: 'exclude' as const, sort: 'path' as const, limit: 200 },
+  }
+}
+
+function seedInventoryRows(queryClient: QueryClient, runId: string, pages: SiteCrawlPageDto[], extra: Record<string, unknown> = {}) {
+  const input = scoredPagesKey(runId)
+  const response = { project: projectName, hasCrawlData: true, runId, total: pages.length, nextCursor: null, pages, ...extra }
+  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(input), {
+    pages: [response],
+    pageParams: [input],
+  })
+}
+
+function seedUnlistedRows(queryClient: QueryClient, runId: string, pages: SiteCrawlPageDto[]) {
+  const input = unlistedPagesKey(runId)
+  const response = { project: projectName, hasCrawlData: true, runId, total: pages.length, nextCursor: null, pages }
+  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(input), {
+    pages: [response],
+    pageParams: [input],
+  })
+}
+
+function seedIssues(queryClient: QueryClient, runId: string, issues: SiteAuditIssueDto[], state: 'available' | 'partial' | 'unavailable' = 'available', complete = true) {
+  queryClient.setQueryData(['agent-readiness-issues-all', projectName, runId], {
+    data: { project: projectName, runId, state, complete, total: issues.length, nextCursor: null, issues },
+    forbidden: false,
   })
 }
 
@@ -314,65 +284,10 @@ function seedRun(
     sampled: false,
     ...graphOverrides,
   })
-  const pagesInput = {
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId, urlVersions: 'exclude', limit: 200, sort: 'path' },
-  } as const
-  const pagesResponse = {
-    project: projectName,
-    hasCrawlData: true,
-    runId,
-    total: 2,
-    nextCursor: null,
-    pages: [homePage, servicesPage],
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey(pagesInput), pagesResponse)
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(pagesInput), {
-    pages: [pagesResponse],
-    pageParams: [pagesInput],
-  })
-
-  const structureInput = {
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId, parentPath: '/', limit: 100 },
-  } as const
-  const structureResponse = {
-    project: projectName,
-    hasCrawlData: true,
-    runId,
-    parentPath: '/',
-    nextCursor: null,
-    children: [{
-      path: '/services',
-      url: null,
-      hasPage: false,
-      pageCount: 14,
-      inventoryEligibleCount: 12,
-      fetchedCount: 14,
-    }],
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessStructureQueryKey(structureInput), structureResponse)
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessStructureInfiniteQueryKey(structureInput), {
-    pages: [structureResponse],
-    pageParams: [structureInput],
-  })
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId, nodeKey: 'page_services', limit: 100 },
-  }), {
-    project: projectName,
-    hasCrawlData: true,
-    runId,
-    nodeKey: 'page_services',
-    url: servicesPage.url,
-    inbound: [],
-    outbound: [],
-    inboundTruncated: false,
-    outboundTruncated: false,
-  })
+  seedInventoryRows(queryClient, runId, [servicesPage, homePage])
+  seedUnlistedRows(queryClient, runId, [])
+  seedIssues(queryClient, runId, [])
+  queryClient.setQueryData(['agent-readiness-factor-pages-all', projectName, runId], [])
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesAuditQueryKey({
     client: heyClient,
     path: { name: projectName },
@@ -390,7 +305,7 @@ function seedRun(
     evidenceState: 'complete',
     factors: [{
       id: 'content-depth',
-      name: 'Content depth',
+      name: 'Content Depth',
       weight: 12,
       score: 35,
       status: 'fail',
@@ -402,7 +317,6 @@ function seedRun(
   })
 }
 
-/** The project as GET /projects/:name returns it; Agent Readiness reads only its saved page budget. */
 function storedProject(siteAuditMaxPages: number | null) {
   return {
     id: projectId, name: projectName, displayName: 'Citypoint', canonicalDomain: 'citypoint.example',
@@ -417,12 +331,10 @@ function projectKey() {
   return getApiV1ProjectsByNameQueryKey({ client: heyClient, path: { name: projectName } })
 }
 
-/** The Score view's score read for one scan, which the header shares. */
 function scoreKey(runId: string) {
   return getApiV1ProjectsByNameAgentReadinessQueryKey({ client: heyClient, path: { name: projectName }, query: { runId } })
 }
 
-/** GET /agent-readiness?runId=… as the API answers it. */
 function scoreResponse(runId: string, aggregateScore: number, runStatus: 'completed' | 'partial' = 'completed', hasData = true) {
   return {
     project: projectName, hasData, runId, runStatus,
@@ -437,7 +349,6 @@ function makeClient() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  // On the project page the project is already loaded; Scan settings reads that cache.
   queryClient.setQueryData(projectKey(), storedProject(null))
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_1')))
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({
@@ -464,37 +375,16 @@ function renderSection(
   return queryClient
 }
 
-const MAP_VIEW_HELP = 'Explore how pages, site sections, and internal links fit together.'
-const TECHNICAL_VIEW_HELP = 'Prioritize findings and inspect the pages that need work.'
-const MAP_NAVIGATION_HELP = 'Scroll to zoom. Click a page to inspect it.'
-const LINK_SPLIT_HELP = 'Menu, header, and footer links repeat on every page, so they say nothing about which pages relate to each other. Links written in your page text do.'
-const STALE_LAYOUT_HELP = 'Page positions on this map were set before menu and footer links were separated. Run a new scan to update them.'
-const TOO_FEW_HELP = 'This scan found fewer than 15 pages and did not read where each link sits in the page. On a site that small every link is on most pages, so menu and footer links cannot be told apart from the rest.'
-const LEGACY_SPLIT_HELP = 'This scan ran before menu and footer links were separated. Run a new scan to split them out.'
-const RULE_HELP = {
-  applied: 'This scan told menu and footer links apart by how often the same link repeats across pages. It cannot spot a link written into the page text when its wording matches the menu. Run a new scan to read the page layout instead.',
-  'applied-placement': 'This scan read where each link sits in the page, so links in the page text are separated from the menu, header, and footer even when they use the same wording.',
-  'applied-placement-with-ubiquity': 'This scan read where each link sits in the page. Some pages mark out no menu or main area, so those links fall back to how often the link repeats across pages, which can miss a link written into the page text.',
-  'applied-placement-partial': 'This scan read where each link sits in the page. Some pages mark out no menu or main area, and this scan found fewer than 15 pages, so nothing could tell those links apart. They are counted as links in your page text, which is what a link no rule marked as menu, header, or footer means here.',
-} as const
-const METRIC_HELP = {
-  clicksFromHome: 'How many clicks it takes to reach this page from the home page, following links. This always counts every link, including menu and footer.',
-  linkImportance: 'How much link value flows to this page, based on how many pages link to it and how important those pages are. Shown relative to the highest page on this site, which is 100%. This always counts every link, including menu and footer.',
-  linksInFiltered: 'How many other pages link to this page. Right now this counts only links written in your page text. Menu and footer links are hidden.',
-  linksInAll: 'How many other pages link to this page. This counts every link, including menu and footer.',
-  linksOutFiltered: 'How many other pages this page links to. Right now this counts only links written in your page text. Menu and footer links are hidden.',
-  linksOutAll: 'How many other pages this page links to. This counts every link, including menu and footer.',
-  technicalScore: 'How well this page is set up for AI and search engines to read, from 0 to 100. Open a page to see what it is marked down for.',
-  linkTimes: 'How many times this link appears on the page it comes from.',
-} as const
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
+
 function deferredResponse() {
   let resolve!: (value: Response) => void
   const promise = new Promise<Response>(done => { resolve = done })
   return { promise, resolve }
 }
+
 type SiteRead = { method: string; path: string; query: Record<string, string> }
 function installSiteReads(receipts: Record<string, unknown>) {
   const reads: SiteRead[] = []
@@ -503,22 +393,55 @@ function installSiteReads(receipts: Record<string, unknown>) {
     reads.push({ method: input instanceof Request ? input.method : init?.method ?? 'GET', path: url.pathname, query: Object.fromEntries(url.searchParams) })
     const key = Object.keys(receipts).sort((left, right) => right.length - left.length).find(path => url.pathname.endsWith(path))
     if (!key) return jsonResponse({ error: { code: 'NOT_FOUND', message: 'No fixture for this read' } }, 404)
-    const body = await receipts[key]
+    const entry = receipts[key]
+    const body = typeof entry === 'function' ? await (entry as (url: URL) => unknown)(url) : await entry
     return body instanceof Response ? body : jsonResponse(body)
   }))
   return reads
 }
-function seedInventoryRows(queryClient: QueryClient, runId: string, pages: SiteCrawlPageDto[]) {
-  const input = { client: heyClient, path: { name: projectName }, query: { runId, urlVersions: 'exclude', limit: 200, sort: 'path' } } as const
-  const response = { project: projectName, hasCrawlData: true, runId, total: pages.length, nextCursor: null, pages }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey(input), response)
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(input), { pages: [response], pageParams: [input] })
+
+function numbersStrip(): HTMLElement {
+  const el = document.querySelector('[data-numbers]')
+  if (!el) throw new Error('Expected [data-numbers] strip')
+  return el as HTMLElement
 }
-function compactPage(page: SiteCrawlPageDto) {
-  return { nodeKey: page.nodeKey, url: page.url, path: page.path, depth: page.depth, indexabilityState: page.indexabilityState, fetchState: page.fetchState, auditState: page.auditState, auditScore: page.auditScore, inventoryEligible: page.inventoryEligible, inboundUniqueEdges: page.inboundUniqueEdges, outboundUniqueEdges: page.outboundUniqueEdges, linkScoreNormalized: page.linkScoreNormalized, healthState: page.healthState }
+
+function openScanAgainSheet() {
+  fireEvent.click(screen.getByRole('button', { name: /Scan again|Scan the site|Run scan again/ }))
+  return screen.getByRole('dialog', { name: /Scan again|Scan the site/ })
 }
-function storedNeighbor(edgeKey: string, isTemplate: boolean) {
-  return { edgeKey, sourceNodeKey: `source-${edgeKey}`, sourceUrl: `https://citypoint.example/${edgeKey}`, targetNodeKey: 'page_services', targetUrl: servicesPage.url, relation: 'anchor', internal: true, followable: true, occurrences: 1, followableOccurrences: 1, nofollowOccurrences: 0, anchors: ['Roof repair'], isTemplate, templateRatio: isTemplate ? 0.9 : 0.1, templateSource: 'ubiquity', placementOccurrences: null }
+
+function storedNeighbor(edgeKey: string) {
+  return {
+    edgeKey,
+    sourceNodeKey: `source-${edgeKey}`,
+    sourceUrl: `https://citypoint.example/${edgeKey}`,
+    targetNodeKey: 'page_services',
+    targetUrl: servicesPage.url,
+    relation: 'anchor',
+    internal: true,
+    followable: true,
+    occurrences: 1,
+    followableOccurrences: 1,
+    nofollowOccurrences: 0,
+    anchors: ['Roof repair'],
+    isTemplate: false,
+    templateRatio: 0.1,
+    templateSource: 'ubiquity',
+    placementOccurrences: null,
+  }
+}
+
+function seedExactProgress(queryClient: QueryClient, phase: 'failed' | 'cancelled' | 'queued' | 'checking') {
+  const status = phase === 'checking' ? 'running' : phase
+  queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_selected', status, false), scan('run_1')))
+  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
+    client: heyClient, path: { name: projectName, runId: 'run_selected' },
+  }), {
+    project: projectName, runId: 'run_selected', status, phase,
+    attempt: null, layout: { state: 'pending', layoutVersion: null, failureCode: null, updatedAt: null },
+    error: status === 'failed' ? 'The crawl could not reach the sitemap.' : null,
+  })
 }
 
 beforeEach(() => {
@@ -551,8 +474,7 @@ test('managed scans hide the plain recovery button on a cold failed-run handoff 
   const recovery = screen.getByRole('alert', { name: 'Audit scan recovery' })
   expect(recovery.textContent).toContain('The crawl could not reach the sitemap.')
   expect(within(recovery).queryByRole('button', { name: 'Run scan again' })).toBeNull()
-  expect(screen.queryByRole('button', { name: /Run scan/ })).toBeNull()
-  expect(screen.queryByText('Scan settings')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Scan again|Scan the site|Run scan/ })).toBeNull()
   expect(mutationMock.mutate).not.toHaveBeenCalled()
 })
 
@@ -564,79 +486,109 @@ test('public demo hides Agent Readiness audit scan controls and skips the unavai
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_1')))
   renderSection(queryClient, {}, 'viewer')
 
-  expect(screen.queryByRole('button', { name: /Run scan/ })).toBeNull()
-  expect(screen.queryByText('Scan settings')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Scan again|Scan the site|Run scan/ })).toBeNull()
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Scans are run by your Canonry team'))
-  expect(request.mock.calls.some(([request]) => new URL((request as Request).url).pathname.endsWith('/schedule'))).toBe(false)
+  expect(request.mock.calls.some(([req]) => new URL((req as Request).url).pathname.endsWith('/schedule'))).toBe(false)
 })
 
-test('leads with the map, truthful crawl metrics, and an explicit disabled dead-link state', async () => {
+test('leads with the score view, truthful numbers row, and an explicit disabled dead-link state', async () => {
   const fetchMock = vi.fn<typeof fetch>(async () => new Response('{}', { status: 500 }))
   vi.stubGlobal('fetch', fetchMock)
-  const queryClient = renderSection()
+  renderSection()
 
-  // The selected tab names the feature; the section heads the scan it shows.
-  const scanHeading = screen.getByRole('heading', { name: 'Audit scan', level: 2 })
-  expect(screen.getByRole('heading', { name: 'Site map', level: 2 })).not.toBeNull()
-  expect(scanHeading.nextElementSibling?.contains(screen.getByRole('button', { name: MAP_VIEW_HELP }))).toBe(true)
-  expect(screen.getByRole('button', { name: MAP_NAVIGATION_HELP })).not.toBeNull()
-  expect(screen.queryByRole('link', { name: 'Build measurement plan' })).toBeNull()
-  expect(screen.queryByRole('region', { name: 'Define what to measure' })).toBeNull()
-  expect(screen.queryByRole('heading', { name: 'Agent Readiness' })).toBeNull()
-  expect(screen.getByRole('option', { name: 'Latest scan' })).not.toBeNull()
-  expect(screen.getByRole('button', { name: 'Shows the most complete scan from the latest day with results. Choose a dated entry to view another scan.' })).not.toBeNull()
-  expect(screen.getByRole('tab', { name: 'Map' }).getAttribute('aria-selected')).toBe('true')
-  expect(screen.getByRole('img', { name: 'Interactive site map' })).not.toBeNull()
-  expect(screen.getByText('Dead-link check')).not.toBeNull()
-  expect(screen.getByText('Broken links: not checked')).not.toBeNull()
-  expect(screen.queryByText('0 broken links')).toBeNull()
+  expect(screen.getByText('citypoint.example · Scanned Aug 8')).not.toBeNull()
+  expect(screen.getByRole('button', { name: 'Scan again' })).not.toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Audit scan' })).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'View an Agent Readiness audit scan' })).toBeNull()
 
-  const deadLinksKey = getApiV1ProjectsByNameAgentReadinessDeadLinksQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', limit: 50 },
-  })
-  await waitFor(() => expect(queryClient.getQueryState(deadLinksKey)?.fetchStatus).toBe('idle'))
-  expect(queryClient.getQueryState(deadLinksKey)?.dataUpdatedAt).toBe(0)
+  const strip = numbersStrip()
+  const scoreTab = within(strip).getByRole('tab', { name: /^Score(?:\b|\d)/ })
+  expect(scoreTab.getAttribute('aria-selected')).toBe('true')
+  expect(within(strip).getByText('84')).not.toBeNull()
+  expect(within(strip).getByText('Good')).not.toBeNull()
+  expect(within(strip).getByText('out of 100, first scan')).not.toBeNull()
+  expect(within(strip).getByText('37')).not.toBeNull()
+  expect(within(strip).getByText('of 42 found')).not.toBeNull()
+  // Nobody looked, so this never reads as none, or as none of 0 checked.
+  expect(within(strip).getByText('Not checked')).not.toBeNull()
+  expect(within(strip).queryByText(/^None$|checked$/, { exact: false })).toBe(within(strip).getByText('Not checked'))
+  expect(screen.getByText('Score view for run_1')).not.toBeNull()
+
+  const pagesScannedTab = within(strip).getByRole('tab', { name: /of 42 found/ })
+  fireEvent.click(pagesScannedTab)
+  expect(pagesScannedTab.getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('region', { name: 'How the pages link to each other' })).not.toBeNull()
+  expect(screen.getByRole('heading', { name: 'Sections' })).not.toBeNull()
+
+  await act(async () => {})
   expect(fetchMock.mock.calls.some(([input]) => {
     const url = input instanceof Request ? input.url : String(input)
     return url.includes('/dead-links')
   })).toBe(false)
 })
 
-const SCORE_READ_PATH = '/api/v1/projects/citypoint/agent-readiness'
-
-function scanHeader(): HTMLElement {
-  return screen.getByRole('heading', { name: /^(Audit scan|Earlier scan)$/, level: 2 }).parentElement as HTMLElement
-}
-
-test('leads the header with the shown scan\'s score on every view, from the Score view\'s read', async () => {
+test('a scan whose pages and links did not load says so, never that its links were not checked', async () => {
+  let failing = true
+  let release!: () => void
+  const slow = new Promise<void>(resolve => { release = resolve })
+  installSiteReads({
+    '/agent-readiness/crawl': async () => {
+      await slow
+      return failing ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500) : summary('run_1', 42)
+    },
+  })
   const queryClient = makeClient()
-  queryClient.removeQueries({ queryKey: scoreKey('run_1') })
-  const reads = installSiteReads({ '/agent-readiness': scoreResponse('run_1', 84) })
+  for (const query of [undefined, { runId: 'run_1' }]) {
+    queryClient.removeQueries({ queryKey: getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({ client: heyClient, path: { name: projectName }, ...(query ? { query } : {}) }), exact: true })
+  }
   renderSection(queryClient)
 
-  const score = await within(scanHeader()).findByText('Score 84/100')
-  // State first: the scan's status, then its score.
-  expect(score.previousElementSibling?.textContent).toBe('Complete')
-  // One read, of the operation and scan the Score view reads, so the two share
-  // a cache entry and cannot disagree.
+  expect(await within(numbersStrip()).findByText('loading')).not.toBeNull()
+  expect(within(numbersStrip()).queryByText('Not checked')).toBeNull()
+  release()
+  const alert = await screen.findByText('Pages and links from this scan could not load: Database is busy')
+  expect(within(numbersStrip()).getByText('84')).not.toBeNull()
+  expect(within(numbersStrip()).getByText('did not load')).not.toBeNull()
+  expect(within(numbersStrip()).queryByText('Not checked')).toBeNull()
+  failing = false
+  fireEvent.click(within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))
+  // The same scan, once read, is one that really did not check its links.
+  expect(await within(numbersStrip()).findByText('Not checked')).not.toBeNull()
+  expect(screen.queryByText(/could not load/)).toBeNull()
+})
+
+const SCORE_READ_PATH = '/api/v1/projects/citypoint/agent-readiness'
+
+test('leads the numbers row with the shown scan\'s score on every view, from the Score view\'s read', async () => {
+  const queryClient = makeClient()
+  queryClient.removeQueries({ queryKey: scoreKey('run_1') })
+  const reads = installSiteReads({
+    '/agent-readiness': scoreResponse('run_1', 84),
+    '/issues': { project: projectName, runId: 'run_1', state: 'available', complete: true, total: 0, nextCursor: null, issues: [] },
+    '/pages': { project: projectName, runId: 'run_1', auditedAt: '2026-08-08T18:16:33.000Z', total: 0, pages: [] },
+  })
+  renderSection(queryClient)
+
+  const strip = await waitFor(() => numbersStrip())
+  await within(strip).findByText('84')
+  expect(within(strip).getByText('Good')).not.toBeNull()
   const scoreReads = () => reads.filter(read => read.path === SCORE_READ_PATH)
   expect(scoreReads()).toEqual([{ method: 'GET', path: SCORE_READ_PATH, query: { runId: 'run_1' } }])
   expect(queryClient.getQueryData(scoreKey('run_1'))).toMatchObject({ runId: 'run_1', aggregateScore: 84 })
-  for (const view of ['Pages', 'Score', 'Map'] as const) {
-    fireEvent.click(screen.getByRole('tab', { name: view }))
-    expect(within(scanHeader()).getByText('Score 84/100')).not.toBeNull()
-  }
+
+  fireEvent.click(within(strip).getByRole('tab', { name: /of 42 found/ }))
+  expect(within(strip).getByText('84')).not.toBeNull()
+  fireEvent.click(within(strip).getByRole('tab', { name: /^Score(?:\b|\d)/ }))
+  expect(within(strip).getByText('84')).not.toBeNull()
   expect(scoreReads()).toHaveLength(1)
 })
 
 test.each([
-  { state: 'a partial scan', badge: 'Partial scan', score: 'Score so far 86/100' },
-  { state: 'a scan the API holds no score for', badge: 'Complete', score: null },
-  { state: 'a failed scan', badge: 'Scan failed', score: null },
-  { state: 'a running scan', badge: 'Scan running', score: null },
-] as const)('names a score in the header only for a scored scan: $state', async ({ state, badge, score }) => {
+  { state: 'a partial scan', expectScoreRead: true },
+  { state: 'a scan the API holds no score for', expectScoreRead: true },
+  { state: 'a failed scan', expectScoreRead: false },
+  { state: 'a running scan', expectScoreRead: false },
+] as const)('names a score in the numbers row only for a scored scan: $state', async ({ state, expectScoreRead }) => {
   const queryClient = makeClient()
   queryClient.removeQueries({ queryKey: scoreKey('run_1') })
   let props: Partial<React.ComponentProps<typeof SiteHealthSection>> = {}
@@ -647,50 +599,32 @@ test.each([
     seedExactProgress(queryClient, state === 'a failed scan' ? 'failed' : 'checking')
     props = { initialRunId: 'run_selected' }
   }
-  // Every read answers with a score, so a read the header should not make would show one.
   const reads = installSiteReads({
     '/agent-readiness': state === 'a scan the API holds no score for'
       ? scoreResponse('run_1', 0, 'completed', false)
       : scoreResponse(props.initialRunId ?? 'run_1', 86, state === 'a partial scan' ? 'partial' : 'completed'),
+    '/issues': { project: projectName, runId: 'run_1', state: 'available', complete: true, total: 0, nextCursor: null, issues: [] },
+    '/pages': { project: projectName, runId: 'run_1', auditedAt: '2026-08-08T18:16:33.000Z', total: 0, pages: [] },
   })
   renderSection(queryClient, props)
 
-  expect(within(scanHeader()).getByText(badge)).not.toBeNull()
-  if (score) {
-    expect(await within(scanHeader()).findByText(score)).not.toBeNull()
+  if (state === 'a partial scan') {
+    expect(await screen.findByText('86')).not.toBeNull()
+    expect(screen.getByText(/This scan stopped at the page limit/)).not.toBeNull()
     return
   }
-  if (state === 'a scan the API holds no score for') {
+  if (state === 'a failed scan') {
+    expect(within(screen.getByRole('alert', { name: 'Audit scan recovery' })).getByText('Scan failed')).not.toBeNull()
+  } else if (state === 'a running scan') {
+    expect(within(screen.getByRole('region', { name: 'Current scan progress' })).getByText('Scanning site')).not.toBeNull()
+  }
+  if (expectScoreRead) {
     await waitFor(() => expect(queryClient.getQueryState(scoreKey('run_1'))?.status).toBe('success'))
   } else {
-    // A failed or unfinished scan has no score to read.
     await act(async () => {})
     expect(reads.filter(read => read.path === SCORE_READ_PATH)).toEqual([])
   }
-  expect(within(scanHeader()).queryByText(/^Score/)).toBeNull()
-})
-
-test('offers Scan history only once there is a scan to choose', async () => {
-  const historyHelp = 'Shows the most complete scan from the latest day with results. Choose a dated entry to view another scan.'
-  // No scan yet, and a first scan still running: the picker could only offer "Latest scan".
-  for (const scans of [[], [scan('run_first', 'running', false)]]) {
-    const queryClient = makeClient()
-    queryClient.setQueryData(scanHistoryKey(), scanHistory(...scans))
-    queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({ client: heyClient, path: { name: projectName } }), {
-      ...summary('unused', 0), hasCrawlData: false, legacyAuditAvailable: false, runId: null, detailsAvailable: false,
-    })
-    renderSection(queryClient)
-    expect(screen.queryByText('Scan history')).toBeNull()
-    expect(screen.queryByRole('combobox', { name: 'View an Agent Readiness audit scan' })).toBeNull()
-    expect(screen.queryByRole('button', { name: historyHelp })).toBeNull()
-    cleanup()
-    queryClient.clear()
-  }
-
-  renderSection()
-  expect(screen.getByText('Scan history')).not.toBeNull()
-  expect(screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' })).not.toBeNull()
-  expect(screen.getByRole('button', { name: historyHelp })).not.toBeNull()
+  expect(screen.queryByText(/^out of 100/)).toBeNull()
 })
 
 test('shows the requested and effective hosts when the site moves to a different address', () => {
@@ -707,7 +641,7 @@ test('shows the requested and effective hosts when the site moves to a different
   expect(within(banner).getByText('Site address changed during this scan.')).not.toBeNull()
   expect(within(banner).getByText('citypoint.example')).not.toBeNull()
   expect(within(banner).getByText('new-citypoint.example')).not.toBeNull()
-  expect(within(banner).getByText(/The map and inventory use the new address/)).not.toBeNull()
+  expect(banner.textContent).toContain('The scan started at citypoint.example and continued at new-citypoint.example.')
 })
 
 test('does not warn when the submitted site redirects between apex and www', () => {
@@ -736,132 +670,70 @@ test('does not warn when the submitted site upgrades from HTTP to HTTPS', () => 
   expect(screen.queryByText('Site address changed during this scan.')).toBeNull()
 })
 
-test('uses the server-owned health state for both the inventory badge and selected-page badge', () => {
+test('uses the server-owned health state for the map legend and tooltip', () => {
   const queryClient = makeClient()
-  const pagesInput = {
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', urlVersions: 'exclude', limit: 200, sort: 'path' },
-  } as const
-  const failedPage = {
+  const failedPage: SiteCrawlPageDto = {
     ...servicesPage,
     // Deliberately conflicts with the legacy fields: the server health state wins.
     fetchState: 'html',
     indexabilityState: 'indexable',
     auditState: 'success',
     inventoryEligible: true,
-    healthState: 'failed' as const,
+    healthState: 'failed',
+    healthReason: 'fetch-error',
   }
-  const pagesResponse = {
-    project: projectName,
-    hasCrawlData: true,
-    runId: 'run_1',
-    total: 2,
-    nextCursor: null,
-    pages: [homePage, failedPage],
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey(pagesInput), pagesResponse)
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(pagesInput), {
-    pages: [pagesResponse],
-    pageParams: [pagesInput],
-  })
   const graphInput = {
     client: heyClient,
     path: { name: projectName },
     query: { runId: 'run_1', maxNodes: 20_000, maxEdges: 50_000 },
   } as const
-  const graph = queryClient.getQueryData<{ nodes: Array<typeof homePage & { x: number; y: number }> }>(
+  const graph = queryClient.getQueryData<{ nodes: Array<SiteCrawlPageDto & { x: number; y: number }> }>(
     getApiV1ProjectsByNameAgentReadinessGraphQueryKey(graphInput),
   )!
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessGraphQueryKey(graphInput), {
     ...graph,
-    nodes: graph.nodes.map((page) => page.nodeKey === failedPage.nodeKey
-      ? { ...page, ...failedPage }
-      : page),
+    nodes: graph.nodes.map(page => (page.nodeKey === failedPage.nodeKey ? { ...page, ...failedPage } : page)),
   })
-
-  renderSection(queryClient)
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-  fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
-
-  expect(screen.getAllByText('Broken')).toHaveLength(2)
-})
-
-test('shows link importance on the 0 to 100 scale every crawl writes', () => {
-  // A site audit scores each page 0 to 100 against the crawl's top page. Any
-  // value at or below 1 used to read as a 0 to 1 fraction, so a real page
-  // scoring 0.85 out of 100 showed as 85.0%.
-  const queryClient = makeClient()
-  seedRun(queryClient, 'run_1', summary('run_1', 42), {
-    nodes: [
-      { ...homePage, x: 0, y: 0 },
-      { ...servicesPage, linkScoreNormalized: 0.85, x: 1, y: 1 },
-    ],
-  })
-  const scoredPage = (nodeKey: string, path: string, linkScoreNormalized: number | null) => ({
-    ...servicesPage,
-    nodeKey,
-    path,
-    url: `https://citypoint.example${path}`,
-    finalUrl: `https://citypoint.example${path}`,
-    linkScoreNormalized,
-  })
-  const pagesInput = {
+  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey({
     client: heyClient,
     path: { name: projectName },
-    query: { runId: 'run_1', urlVersions: 'exclude', limit: 200, sort: 'path' },
-  } as const
-  const pagesResponse = {
+    query: { runId: 'run_1', healthState: 'failed', urlVersions: 'exclude', limit: 200 },
+  }), {
     project: projectName,
     hasCrawlData: true,
     runId: 'run_1',
-    total: 5,
+    total: 1,
     nextCursor: null,
-    pages: [
-      scoredPage('page_top', '/top', 100),
-      scoredPage('page_high', '/high', 85),
-      scoredPage('page_low', '/low', 0.85),
-      scoredPage('page_one', '/one', 1),
-      scoredPage('page_unscored', '/unscored', null),
-    ],
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey(pagesInput), pagesResponse)
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(pagesInput), {
-    pages: [pagesResponse],
-    pageParams: [pagesInput],
+    pages: [{ ...failedPage, httpStatus: 502 }],
   })
 
   renderSection(queryClient)
+  fireEvent.click(within(numbersStrip()).getByRole('tab', { name: /of 42 found/ }))
 
-  // The selected page's tile.
-  fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
-  const tile = screen.getByText('Link importance').parentElement as HTMLElement
-  expect(within(tile).getByText('0.9%')).toBeTruthy()
+  const legend = document.querySelector('.mapkey')!
+  expect(within(legend as HTMLElement).getByText('Broken')).not.toBeNull()
 
-  // The Pages table column.
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-  const header = screen.getAllByRole('columnheader')
-    .find((cell) => cell.textContent?.startsWith('Link importance')) as HTMLElement
-  const table = header.closest('table') as HTMLElement
-  const column = within(table).getAllByRole('columnheader').indexOf(header)
-  const importance = (path: string) => {
-    const row = within(table).getByRole('button', { name: path }).closest('tr') as HTMLElement
-    return within(row).getAllByRole('cell')[column]?.textContent
-  }
-  expect(importance('/top')).toBe('100%')
-  expect(importance('/high')).toBe('85.0%')
-  expect(importance('/low')).toBe('0.9%')
-  expect(importance('/one')).toBe('1.0%')
-  expect(importance('/unscored')).toBe('Not scored')
+  const mapRegion = screen.getByRole('region', { name: 'How the pages link to each other' })
+  // homePage has inbound 3 (pos 0), failedPage has inbound 1 (pos 1)
+  fireEvent.keyDown(mapRegion, { key: 'ArrowRight' })
+  const tip = mapRegion.querySelector('.tip') as HTMLElement
+  expect(tip).not.toBeNull()
+  expect(within(tip).getByText('/services/roof-repair')).not.toBeNull()
+  expect(within(tip).getByText('Broken: error 502')).not.toBeNull()
 })
 
-test('connects a selected graph page score to its exact audit finding in the same run', () => {
+test('connects a page row score in the Pages tab to its exact audit finding in the same run', () => {
   const queryClient = renderSection()
 
-  fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
+  fireEvent.click(screen.getByRole('tab', { name: /^Pages 2$/ }))
+  const pageButton = screen.getByRole('button', { name: '/services/roof-repair' })
+  const row = pageButton.closest('tr')!
+  expect(within(row).getByText('61')).not.toBeNull()
 
-  expect(screen.getByRole('heading', { name: 'Findings and fixes for this page' })).not.toBeNull()
-  expect(screen.getByLabelText('Score 61 out of 100')).not.toBeNull()
+  fireEvent.click(pageButton)
+
+  expect(screen.getByText('Enough detail').getAttribute('title')).toBe('Content Depth')
+  expect(screen.getByText('35 of 100')).not.toBeNull()
   expect(screen.getByText('The page is too thin.')).not.toBeNull()
   expect(screen.getByText('Add complete answers to the page.')).not.toBeNull()
   expect(queryClient.getQueryState(getApiV1ProjectsByNameAgentReadinessCrawlPagesAuditQueryKey({
@@ -871,167 +743,154 @@ test('connects a selected graph page score to its exact audit finding in the sam
   }))).not.toBeUndefined()
 })
 
-test('keyboard navigation preserves the scan totals across Map, Pages and Score', () => {
+test('keyboard navigation preserves the numbers row totals across Score and Pages scanned', () => {
   renderSection()
 
-  // One feature name; the views say what each one shows.
-  const views = screen.getByRole('tablist', { name: 'Agent Readiness views' })
-  expect(within(views).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Map', 'Pages', 'Score'])
-  const map = screen.getByRole('tab', { name: 'Map' })
-  const inventory = screen.getByRole('tab', { name: 'Pages' })
-  const technical = screen.getByRole('tab', { name: 'Score' })
-  expect(map.id).not.toBe('')
-  expect(document.getElementById(map.getAttribute('aria-controls') ?? '')).toBe(screen.getByRole('tabpanel'))
-  expect(map.getAttribute('tabindex')).toBe('0')
-  expect(inventory.getAttribute('tabindex')).toBe('-1')
-  expect(document.getElementById(screen.getByRole('tabpanel').getAttribute('aria-labelledby') ?? '')).toBe(map)
+  const strip = numbersStrip()
+  const views = within(strip).getByRole('tablist', { name: 'Agent Readiness views' })
+  const tabs = within(views).getAllByRole('tab')
+  expect(tabs).toHaveLength(2)
+  const scoreTab = tabs[0]!
+  const pagesTab = tabs[1]!
+  expect(scoreTab.getAttribute('tabindex')).toBe('0')
+  expect(pagesTab.getAttribute('tabindex')).toBe('-1')
+  expect(document.getElementById(scoreTab.getAttribute('aria-controls') ?? '')).toBe(screen.getByRole('tabpanel', { name: /^Score/ }))
 
-  // The four scan counts, label and value, so each view's own count
-  // ("2 pages", "N pages scored") reads against the same numbers.
-  const scanCounts = () => {
-    const strip = screen.getByText('Pages found').parentElement!.parentElement!
-    return ['Pages found', 'Pages checked', 'Indexable', 'Internal links']
-      .map(label => [label, within(strip).getByText(label).parentElement!.lastElementChild!.textContent])
-  }
-  const counts = [['Pages found', '42'], ['Pages checked', '40'], ['Indexable', '37'], ['Internal links', '1']]
+  expect(within(strip).getByText('84')).not.toBeNull()
+  expect(within(strip).getByText('37')).not.toBeNull()
+  expect(within(strip).getByText('of 42 found')).not.toBeNull()
+  expect(within(strip).getByText('Not checked')).not.toBeNull()
 
-  const helpFor = (name: string) => within(screen.getByText(name)).getByRole('button').getAttribute('aria-label')
-  expect(helpFor('Pages found')).toMatch(/pages this scan discovered.*Hiding menu and footer links does not change it/)
-  expect(helpFor('Pages checked')).toMatch(/pages it found this scan actually loaded.*Hiding menu and footer links does not change it/)
-  expect(helpFor('Internal links')).toMatch(/links between pages.*including menu and footer/)
-  expect(scanCounts()).toEqual(counts)
-  expect(within(screen.getByRole('complementary', { name: 'Site sections' })).getByText('Folders in this scan')).not.toBeNull()
-  map.focus()
-  fireEvent.keyDown(map, { key: 'ArrowRight' })
-  expect(document.activeElement).toBe(inventory)
-  expect(inventory.getAttribute('aria-selected')).toBe('true')
-  expect(document.getElementById(screen.getByRole('tabpanel').getAttribute('aria-labelledby') ?? '')).toBe(inventory)
-  expect(scanCounts()).toEqual(counts)
-  expect(screen.queryByRole('combobox', { name: 'Filter pages by site' })).toBeNull()
+  const pagesTooltip = within(strip).getByRole('button', { name: 'Pages scanned' })
+  fireEvent.focus(pagesTooltip)
+  expect(screen.getByRole('tooltip').textContent).toContain('Pages checked: 40.')
+  fireEvent.keyDown(pagesTooltip, { key: 'Escape' })
 
-  fireEvent.keyDown(inventory, { key: 'End' })
-  expect(document.activeElement).toBe(technical)
-  expect(technical.getAttribute('aria-selected')).toBe('true')
-  expect(screen.getByRole('button', { name: TECHNICAL_VIEW_HELP })).not.toBeNull()
-  expect(scanCounts()).toEqual(counts)
-  expect(screen.queryByText('Dead-link check')).toBeNull()
+  scoreTab.focus()
+  fireEvent.keyDown(scoreTab, { key: 'ArrowRight' })
+  expect(document.activeElement).toBe(pagesTab)
+  expect(pagesTab.getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('region', { name: 'How the pages link to each other' })).not.toBeNull()
+  expect(within(strip).getByText('84')).not.toBeNull()
+  expect(within(strip).getByText('37')).not.toBeNull()
+
+  fireEvent.keyDown(pagesTab, { key: 'Home' })
+  expect(document.activeElement).toBe(scoreTab)
+  expect(scoreTab.getAttribute('aria-selected')).toBe('true')
   expect(screen.getByText('Score view for run_1')).not.toBeNull()
-
-  fireEvent.keyDown(technical, { key: 'Home' })
-  expect(document.activeElement).toBe(map)
-  expect(map.getAttribute('aria-selected')).toBe('true')
 })
 
 test('keeps every detail read pinned to the selected historical run', async () => {
   const queryClient = makeClient()
-  seedInitialRootPage(queryClient)
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_1'), scan('run_old', 'partial')))
-  const oldSummary = { ...summary('run_old', 18, false), effectiveOptions: { checkDeadLinks: true }, deadLinks: { state: 'partial' as const, checked: 14, found: 2, unverified: 1 } }
-  seedRun(queryClient, 'run_old', summary('run_old', 18, false))
-  // Existing producers supply server fixtures, not expected request identities.
+  const oldSummary = {
+    ...summary('run_old', 18, false),
+    effectiveOptions: { checkDeadLinks: true },
+    deadLinks: { state: 'partial' as const, checked: 14, found: 2, unverified: 1 },
+  }
+  seedRun(queryClient, 'run_old', oldSummary)
   const receipts = {
     '/run_old/progress': { project: projectName, runId: 'run_old', phase: 'partial', attempt: null, error: null },
     '/crawl': oldSummary,
+    '/agent-readiness': { ...scoreResponse('run_old', 71, 'partial'), pagesDiscovered: 18, pagesAudited: 13 },
     '/graph': queryClient.getQueryData(getApiV1ProjectsByNameAgentReadinessGraphQueryKey({ client: heyClient, path: { name: projectName }, query: { runId: 'run_old', maxNodes: 20_000, maxEdges: 50_000 } })),
-    '/crawl/pages': queryClient.getQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey({ client: heyClient, path: { name: projectName }, query: { runId: 'run_old', urlVersions: 'exclude', limit: 200, sort: 'path' } })),
-    '/structure': queryClient.getQueryData(getApiV1ProjectsByNameAgentReadinessStructureQueryKey({ client: heyClient, path: { name: projectName }, query: { runId: 'run_old', parentPath: '/', limit: 100 } })),
-    '/internal-links/neighbors': queryClient.getQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({ client: heyClient, path: { name: projectName }, query: { runId: 'run_old', nodeKey: 'page_services', limit: 100 } })),
+    '/issues': { project: projectName, runId: 'run_old', state: 'available', complete: false, total: 0, nextCursor: null, issues: [] },
+    '/pages': { project: projectName, runId: 'run_old', auditedAt: '2026-08-08T18:16:33.000Z', total: 0, pages: [] },
+    '/crawl/pages': (url: URL) => url.searchParams.get('inventoryEligible') === 'false'
+      ? { project: projectName, hasCrawlData: true, runId: 'run_old', total: 0, nextCursor: null, pages: [] }
+      : { project: projectName, hasCrawlData: true, runId: 'run_old', total: 2, nextCursor: null, pages: [servicesPage, homePage] },
     '/crawl/pages/audit': queryClient.getQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesAuditQueryKey({ client: heyClient, path: { name: projectName }, query: { runId: 'run_old', nodeKey: 'page_services' } })),
-    '/dead-links': { project: projectName, runId: 'run_old', state: 'partial', checkDeadLinks: true, checked: 14, found: 2, unverified: 1, total: 2, nextCursor: null, deadLinks: [] },
+    '/changes': { project: projectName, state: 'unavailable', reason: 'partial-not-comparable', changes: [], nextCursor: null },
+    '/dead-links': {
+      project: projectName, runId: 'run_old', state: 'partial', checkDeadLinks: true, checked: 14, found: 2, unverified: 1, total: 1, nextCursor: null,
+      deadLinks: [{ ...storedNeighbor('offers'), findingKey: 'k1', evidence: { statusCode: 404, reason: 'http-error' } }],
+    },
   }
-  for (const receipt of Object.values(receipts)) expect(receipt).toBeDefined()
-  // No old detail cache remains: a selected historical read must cross the SDK.
   queryClient.removeQueries({ predicate: query => JSON.stringify(query.queryKey).includes('run_old') })
   const reads = installSiteReads(receipts)
-  renderSection(queryClient)
-  fireEvent.change(screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }), { target: { value: 'run_old' } })
-  await screen.findByText('Partial scan')
-  expect(await screen.findByText('18')).not.toBeNull()
-  await screen.findByText('Broken links: 2 found so far, 1 unchecked')
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
+  renderSection(queryClient, { initialRunId: 'run_old' })
+
+  await screen.findByText('71')
+  expect(await screen.findByText('of 18 found')).not.toBeNull()
+  expect(screen.getByText('of 14 checked')).not.toBeNull()
+  expect(screen.getByText('Score view for run_old').parentElement?.getAttribute('data-integrated')).toBe('true')
+
+  fireEvent.click(screen.getByRole('tab', { name: /^Pages 2$/ }))
   fireEvent.click(await screen.findByRole('button', { name: '/services/roof-repair' }))
   await screen.findByText('The page is too thin.')
-  await screen.findByRole('region', { name: 'Links in (0)' })
-  expect(screen.getAllByText('Clicks from home')).not.toHaveLength(0)
-  expect(screen.getAllByText('Link importance')).not.toHaveLength(0)
-  fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
-  expect(screen.getByText('Score view for run_old').getAttribute('data-integrated')).toBe('true')
+
   expect(reads).toEqual(expect.arrayContaining([
     { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/crawl', query: { runId: 'run_old' } },
+    { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness', query: { runId: 'run_old' } },
     { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/graph', query: { runId: 'run_old', maxNodes: '20000', maxEdges: '50000' } },
-    { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/crawl/pages', query: { runId: 'run_old', urlVersions: 'exclude', limit: '200', sort: 'path' } },
-    { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/structure', query: { runId: 'run_old', parentPath: '/', limit: '100' } },
-    { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/internal-links/neighbors', query: { runId: 'run_old', nodeKey: 'page_services', limit: '100' } },
+    { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/issues', query: { limit: '100', runId: 'run_old' } },
+    { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/pages', query: { limit: '500', offset: '0', sort: 'score-asc', runId: 'run_old' } },
+    { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/crawl/pages', query: { runId: 'run_old', auditState: 'success', urlVersions: 'exclude', sort: 'score-asc', limit: '200' } },
+    { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/crawl/pages', query: { runId: 'run_old', inventoryEligible: 'false', urlVersions: 'exclude', sort: 'path', limit: '200' } },
     { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/crawl/pages/audit', query: { runId: 'run_old', nodeKey: 'page_services' } },
-    { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/dead-links', query: { runId: 'run_old', limit: '50' } },
+    { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/dead-links', query: { limit: '200', runId: 'run_old' } },
   ]))
   const progressPath = '/api/v1/projects/citypoint/agent-readiness/runs/run_old/progress'
   expect(reads.filter(read => read.path === progressPath)).toEqual([{ method: 'GET', path: progressPath, query: {} }])
-  expect(reads.filter(read => read.path !== progressPath).every(read => read.query.runId === 'run_old')).toBe(true)
+  expect(reads.filter(read => read.path !== progressPath).every(read => (read.path.endsWith('/changes') ? read.query.toRunId : read.query.runId) === 'run_old')).toBe(true)
 })
 
-test('uses the API preferred scan by default and preserves an explicitly selected same-day partial scan', async () => {
+test('uses the API preferred scan by default and preserves an explicitly selected same-day partial scan', () => {
   const queryClient = makeClient()
   queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(scan('run_partial', 'partial'), scan('run_1')), preferredRunId: 'run_1' })
   seedRun(queryClient, 'run_partial', summary('run_partial', 18, false))
+  queryClient.setQueryData(scoreKey('run_partial'), { ...scoreResponse('run_partial', 65, 'partial'), pagesDiscovered: 18, pagesAudited: 13 })
+  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
+    client: heyClient,
+    path: { name: projectName, runId: 'run_partial' },
+  }), {
+    project: projectName, runId: 'run_partial', status: 'partial', phase: 'partial',
+    attempt: null, layout: { state: 'ready', layoutVersion: 'site-health-fa2-v1', failureCode: null, updatedAt: null }, error: null,
+  })
+
   renderSection(queryClient)
-  expect(screen.getByText('42')).not.toBeNull()
-  expect(screen.queryByText('Partial scan')).toBeNull()
-  fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
+  expect(screen.getByText('of 42 found')).not.toBeNull()
   expect(screen.getByText('Score view for run_1')).not.toBeNull()
-  fireEvent.change(screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }), { target: { value: 'run_partial' } })
-  expect(await screen.findByText('Score view for run_partial')).not.toBeNull()
-  expect(screen.getByText('Partial scan')).not.toBeNull()
-  fireEvent.click(screen.getByRole('tab', { name: 'Map' }))
-  expect(screen.getByText('18')).not.toBeNull()
-  fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
+  expect(screen.queryByText(/This scan stopped at the page limit/)).toBeNull()
+
+  cleanup()
+  renderSection(queryClient, { initialRunId: 'run_partial' })
+  expect(screen.getByText('of 18 found')).not.toBeNull()
   expect(screen.getByText('Score view for run_partial')).not.toBeNull()
+  expect(screen.getByText(/This scan stopped at the page limit/)).not.toBeNull()
 })
 
 test('shows a finished rescan started here even when the preferred scan is an earlier same-day scan', async () => {
   const queryClient = makeClient()
-  // Both scans completed on the same day; the API prefers the one that checked more pages.
   const sched = { ...scan('run_sched'), finishedAt: '2026-08-08T08:05:00.000Z' }
   const manualFinished = { ...scan('run_manual'), createdAt: '2026-08-08T14:00:00.000Z', startedAt: '2026-08-08T14:00:00.000Z', finishedAt: '2026-08-08T14:05:00.000Z' }
   queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(sched), preferredRunId: 'run_sched' })
   seedRun(queryClient, 'run_sched', summary('run_sched', 502))
+  queryClient.setQueryData(scoreKey('run_sched'), { ...scoreResponse('run_sched', 84), pagesDiscovered: 502, pagesAudited: 497 })
   seedRun(queryClient, 'run_manual', summary('run_manual', 500))
+  queryClient.setQueryData(scoreKey('run_manual'), { ...scoreResponse('run_manual', 91), pagesDiscovered: 500, pagesAudited: 495 })
   mutationMock.mutate.mockImplementation(() => { mutationMock.data = { runId: 'run_manual', status: 'queued' } })
-  renderSection(queryClient)
-  const history = screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }) as HTMLSelectElement
-  expect(screen.getByText('502')).not.toBeNull()
-  expect(history.value).toBe('')
 
-  fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-  expect(screen.getByRole('heading', { name: 'Audit scan', level: 2 })).not.toBeNull()
+  renderSection(queryClient)
+  expect(screen.getByText('of 502 found')).not.toBeNull()
+
+  openScanAgainSheet()
+  fireEvent.click(screen.getByRole('button', { name: 'Start scan' }))
   for (const status of ['queued', 'running'] as const) {
     const active = { ...manualFinished, status, finishedAt: null, hasCrawlData: false }
     act(() => {
       queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(active, sched), preferredRunId: 'run_sched' })
     })
     await screen.findByRole('button', { name: status === 'queued' ? 'Scan queued' : 'Scan running' })
-    expect.soft(screen.queryByRole('heading', { name: 'Audit scan', level: 2 }), status).not.toBeNull()
-    expect(screen.getByText('502')).not.toBeNull()
+    expect(screen.getByText('of 502 found')).not.toBeNull()
   }
   expect(screen.getByText(/a newer scan is running/i)).not.toBeNull()
 
   act(() => {
     queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(manualFinished, sched), preferredRunId: 'run_sched' })
   })
-  await waitFor(() => expect(screen.getByText('500')).not.toBeNull())
-  expect(history.value).toBe('run_manual')
-  fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
+  await waitFor(() => expect(screen.getByText('of 500 found')).not.toBeNull())
   expect(screen.getByText('Score view for run_manual')).not.toBeNull()
-
-  // Choosing the default returns to the preferred scan and stops following the rescan.
-  fireEvent.change(history, { target: { value: '' } })
-  expect(await screen.findByText('Score view for run_sched')).not.toBeNull()
-  expect(screen.getByRole('heading', { name: 'Audit scan', level: 2 })).not.toBeNull()
-  expect(history.value).toBe('')
-  act(() => {
-    queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(manualFinished, sched), preferredRunId: 'run_sched' })
-  })
-  expect(screen.getByText('Score view for run_sched')).not.toBeNull()
 })
 
 test('keeps the preferred scan when a rescan started here fails', async () => {
@@ -1039,6 +898,7 @@ test('keeps the preferred scan when a rescan started here fails', async () => {
   const prior = scan('run_1', 'partial')
   queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(prior), preferredRunId: 'run_1' })
   seedRun(queryClient, 'run_1', summary('run_1', 42, false))
+  queryClient.setQueryData(scoreKey('run_1'), scoreResponse('run_1', 84, 'partial'))
   const error = 'The homepage returned HTTP 403. Allow the audit to read the public homepage.'
   const reads = installSiteReads({
     '/run_failed/progress': { runId: 'run_failed', phase: 'failed', error, attempt: null },
@@ -1046,7 +906,8 @@ test('keeps the preferred scan when a rescan started here fails', async () => {
   mutationMock.mutate.mockImplementation(() => { mutationMock.data = { runId: 'run_failed', status: 'queued' } })
   renderSection(queryClient)
 
-  fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
+  openScanAgainSheet()
+  fireEvent.click(screen.getByRole('button', { name: 'Start scan' }))
   act(() => {
     queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(scan('run_failed', 'failed', false), prior), preferredRunId: 'run_1' })
   })
@@ -1054,22 +915,14 @@ test('keeps the preferred scan when a rescan started here fails', async () => {
   const warning = await screen.findByRole('alert')
   expect(await within(warning).findByText(error)).not.toBeNull()
   expect(warning.textContent).toContain('Showing results from an earlier scan.')
-  expect(within(scanHeader()).getByRole('heading', { name: 'Earlier scan' })).not.toBeNull()
-  expect(screen.getByText('Partial scan')).not.toBeNull()
-  const history = screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }) as HTMLSelectElement
-  expect(history.value).toBe('')
-  fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
+  expect(screen.getByText('The earlier scan was partial.')).not.toBeNull()
   expect(screen.getByText('Score view for run_1')).not.toBeNull()
 
-  const failedOption = within(history).getByRole('option', { name: /Failed$/ }) as HTMLOptionElement
-  fireEvent.change(history, { target: { value: failedOption.value } })
+  cleanup()
+  renderSection(queryClient, { initialRunId: 'run_failed' })
   expect(await screen.findByRole('heading', { name: 'Scan failed' })).not.toBeNull()
   expect(within(screen.getByRole('alert')).getByText(error)).not.toBeNull()
   expect(screen.queryByText('Score view for run_1')).toBeNull()
-
-  fireEvent.change(history, { target: { value: 'run_1' } })
-  expect(await screen.findByText('Score view for run_1')).not.toBeNull()
-  expect(screen.queryByText(error)).toBeNull()
   expect(reads.filter(read => read.path.endsWith('/run_failed/progress'))).toHaveLength(1)
 })
 
@@ -1077,6 +930,7 @@ test('explains the latest partial scan while showing an earlier result and when 
   const queryClient = makeClient()
   queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(scan('run_cut', 'partial'), scan('run_1')), preferredRunId: 'run_1' })
   seedRun(queryClient, 'run_cut', summary('run_cut', 8, false))
+  queryClient.setQueryData(scoreKey('run_cut'), { ...scoreResponse('run_cut', 62, 'partial'), pagesDiscovered: 8, pagesAudited: 6 })
   const error = 'The scan stopped before any pages could be scored.'
   installSiteReads({
     '/run_cut/progress': { runId: 'run_cut', phase: 'partial', termination: 'max-pages', error, attempt: null },
@@ -1085,11 +939,12 @@ test('explains the latest partial scan while showing an earlier result and when 
   const notice = (await screen.findByText(error)).closest('[role=status]')!
   expect(notice.textContent).toContain('The latest scan was partial.')
   expect(notice.textContent).toContain('Showing results from an earlier scan.')
-  expect(notice.textContent).toContain('Raise the page budget in Scan settings.')
-  expect(screen.getByText('42')).not.toBeNull()
+  expect(notice.textContent).toContain('Raise Pages to read in Scan again.')
+  expect(screen.getByText('of 42 found')).not.toBeNull()
 
-  fireEvent.change(screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }), { target: { value: 'run_cut' } })
-  expect(await screen.findByText('8')).not.toBeNull()
+  cleanup()
+  renderSection(queryClient, { initialRunId: 'run_cut' })
+  expect(await screen.findByText('of 8 found')).not.toBeNull()
   expect(screen.getByText(error)).not.toBeNull()
   expect(screen.queryByText(/Showing results from an earlier scan/)).toBeNull()
 })
@@ -1101,6 +956,7 @@ test('attributes both partial scans’ stop reasons and waits for the latest det
     preferredRunId: 'run_long',
   })
   seedRun(queryClient, 'run_long', summary('run_long', 400, false))
+  queryClient.setQueryData(scoreKey('run_long'), scoreResponse('run_long', 80, 'partial'))
   const latestProgress = deferredResponse()
   installSiteReads({
     '/run_short/progress': latestProgress.promise,
@@ -1109,13 +965,13 @@ test('attributes both partial scans’ stop reasons and waits for the latest det
   renderSection(queryClient)
 
   expect(screen.queryByText(/stopped before it checked every page/)).toBeNull()
-  const earlier = screen.getByRole('heading', { name: 'The earlier scan was partial.' }).closest<HTMLElement>('[role=status]')!
+  const earlier = screen.getByText('The earlier scan was partial.').closest<HTMLElement>('[role=status]')!
   expect(within(earlier).getByText(/stopped at the page limit/)).not.toBeNull()
 
   await act(async () => {
     latestProgress.resolve(jsonResponse({ runId: 'run_short', phase: 'partial', termination: 'max-duration' }))
   })
-  const latest = screen.getByRole('heading', { name: 'The latest scan was partial.' }).closest<HTMLElement>('[role=status]')!
+  const latest = screen.getByText('The latest scan was partial.').closest<HTMLElement>('[role=status]')!
   expect(await within(latest).findByText(/ran out of time/)).not.toBeNull()
   expect(within(latest).queryByText(/stopped at the page limit/)).toBeNull()
 })
@@ -1136,7 +992,7 @@ test.each([true, false])('retries the exact failure details after a read error, 
   expect(await screen.findByText(error)).not.toBeNull()
   expect(screen.queryByText('Scan details could not load.')).toBeNull()
   expect(reads.filter(read => read.path.endsWith('/run_failed/progress'))).toHaveLength(2)
-  expect(Boolean(within(scanHeader()).queryByText('Score 84/100'))).toBe(hasPrior)
+  expect(Boolean(document.querySelector('[data-numbers]'))).toBe(hasPrior)
 })
 
 test('shows the recorded reason a completed scan produced no score without hiding its map', async () => {
@@ -1146,9 +1002,9 @@ test('shows the recorded reason a completed scan produced no score without hidin
   installSiteReads({ '/run_1/progress': { runId: 'run_1', phase: 'completed', error, attempt: null } })
   renderSection(queryClient)
   expect(await screen.findByText(error)).not.toBeNull()
-  expect(screen.getByRole('img', { name: 'Interactive site map' })).not.toBeNull()
-  expect(within(scanHeader()).getByText('Complete')).not.toBeNull()
-  expect(within(scanHeader()).queryByText(/^Score/)).toBeNull()
+  fireEvent.click(within(numbersStrip()).getByRole('tab', { name: /of 42 found/ }))
+  expect(screen.getByRole('region', { name: 'How the pages link to each other' })).not.toBeNull()
+  expect(screen.queryByText(/^out of 100/)).toBeNull()
   expect(screen.queryByText('3 crawl errors')).toBeNull()
 })
 
@@ -1158,7 +1014,6 @@ test('waits for a completed scan’s stored cause before saying it finished with
   const progress = deferredResponse()
   installSiteReads({ '/run_1/progress': progress.promise })
   renderSection(queryClient)
-  // The generic line would be swapped for the recorded reason once it loads.
   expect(screen.queryByText('This scan finished without a score.')).toBeNull()
   await act(async () => {
     progress.resolve(jsonResponse({ runId: 'run_1', phase: 'completed', attempt: null }))
@@ -1170,54 +1025,52 @@ test('falls back to the newest terminal run when scan history omits preferred se
   const queryClient = makeClient()
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_partial', 'partial'), scan('run_1')))
   seedRun(queryClient, 'run_partial', summary('run_partial', 18, false))
+  queryClient.setQueryData(scoreKey('run_partial'), { ...scoreResponse('run_partial', 74, 'partial'), pagesDiscovered: 18, pagesAudited: 13 })
+  queryClient.setQueryData(['agent-readiness-page-changes', projectName, 'run_partial'], new Map())
 
   renderSection(queryClient)
 
-  expect(screen.getByText('Partial scan')).not.toBeNull()
-  expect(screen.getByText('18')).not.toBeNull()
+  expect(screen.getByText('of 18 found')).not.toBeNull()
   expect(screen.getByText(/stopped at the page limit/i)).not.toBeNull()
 
-  fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
+  fireEvent.click(within(numbersStrip()).getByRole('tab', { name: /of 18 found/ }))
   expect(screen.getByText(/stopped at the page limit/i)).not.toBeNull()
 })
 
-test('dismisses Scan settings on outside click, Escape or launch and starts one labelled scan with safe defaults', () => {
+test('dismisses Scan again on Cancel, Escape or launch and starts one labelled scan with safe defaults', () => {
   renderSection()
-  const summary = screen.getByText('Scan settings', { selector: 'summary' })
-  const settings = summary.closest('details') as HTMLDetailsElement
-  const pageBudget = screen.getByRole('combobox', { name: 'Page budget' })
+  const sheet = openScanAgainSheet()
+  const pageBudget = within(sheet).getByRole('combobox', { name: 'Pages to read' })
 
-  fireEvent.click(summary)
-  expect(screen.queryByRole('checkbox', { name: 'Scan citypoint.example' })).toBeNull()
-  expect(screen.getByRole('checkbox', { name: 'Check dead links' })).toHaveProperty('checked', false)
-  fireEvent.pointerDown(pageBudget)
-  expect(settings.open).toBe(true)
-  fireEvent.pointerDown(document.body)
-  expect(settings.open).toBe(false)
+  expect(within(sheet).queryByRole('checkbox', { name: /^citypoint\.example\b/ })).toBeNull()
+  expect(within(sheet).getByRole('checkbox', { name: /^Broken links\b/ })).toHaveProperty('checked', false)
+  expect(within(sheet).getByRole('checkbox', { name: /^Places you serve\b/ })).toHaveProperty('checked', false)
+  expect(within(sheet).getByRole('checkbox', { name: /^Forms and agent tools\b/ })).toHaveProperty('checked', true)
 
-  // Escape closes it and returns focus to the control that opened it.
-  settings.open = true
-  pageBudget.focus()
-  fireEvent.keyDown(pageBudget, { key: 'Escape' })
-  expect(settings.open).toBe(false)
-  expect(document.activeElement).toBe(summary)
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('dialog', { name: 'Scan again' })).toBeNull()
 
-  // An open panel would cover the new scan's progress.
-  settings.open = true
-  fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
+  const reopened = openScanAgainSheet()
+  fireEvent.keyDown(reopened, { key: 'Escape' })
+  expect(screen.queryByRole('dialog', { name: 'Scan again' })).toBeNull()
+
+  const forLaunch = openScanAgainSheet()
+  expect(within(forLaunch).getByRole('combobox', { name: 'Pages to read' })).not.toBeNull()
+  expect(pageBudget).toBeDefined()
+  fireEvent.click(within(forLaunch).getByRole('button', { name: 'Start scan' }))
+  expect(screen.queryByRole('dialog', { name: 'Scan again' })).toBeNull()
   expect(mutationMock.mutate).toHaveBeenCalledTimes(1)
-  expect(settings.open).toBe(false)
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
     projectLabel: 'Citypoint',
-    body: { checkDeadLinks: false },
+    body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, sites: [] },
   }))
 })
 
 test('releases a pinned onboarding scan before the header starts its replacement', async () => {
   const queryClient = makeClient()
-  const onReleaseInitialRun = vi.fn()
+  const onRunChange = vi.fn()
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
     client: heyClient,
     path: { name: projectName, runId: 'run_1' },
@@ -1231,19 +1084,18 @@ test('releases a pinned onboarding scan before the header starts its replacement
     error: null,
   })
 
-  renderSection(queryClient, { initialRunId: 'run_1', onReleaseInitialRun })
-  const history = screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }) as HTMLSelectElement
-  expect(history.value).toBe('run_1')
+  renderSection(queryClient, { initialRunId: 'run_1', onRunChange })
+  expect(screen.getByText('of 42 found')).not.toBeNull()
 
-  fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
+  openScanAgainSheet()
+  fireEvent.click(screen.getByRole('button', { name: 'Start scan' }))
 
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false },
+    body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, sites: [] },
   }))
-  expect(onReleaseInitialRun).toHaveBeenCalledOnce()
-  expect(history.value).toBe('')
+  expect(onRunChange).toHaveBeenCalledExactlyOnceWith(undefined)
 
   act(() => {
     queryClient.setQueryData(
@@ -1255,132 +1107,137 @@ test('releases a pinned onboarding scan before the header starts its replacement
 
   act(() => {
     seedRun(queryClient, 'run_2', summary('run_2', 64))
+    queryClient.setQueryData(scoreKey('run_2'), { ...scoreResponse('run_2', 88), pagesDiscovered: 64, pagesAudited: 59 })
     queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_2'), scan('run_1')))
   })
-  await waitFor(() => expect(screen.getByText('64')).not.toBeNull())
-  expect(history.value).toBe('')
+  await waitFor(() => expect(screen.getByText('of 64 found')).not.toBeNull())
 })
 
-test('sends the chosen crawl budget and optional checks', () => {
-  // The only way to change either budget used to be the CLI, which the
-  // dashboard never mentions, so "this scan ran out of time" was a dead end.
+test('sends the chosen crawl budget and optional checks without maxDepth', () => {
   const queryClient = makeClient()
   renderSection(queryClient)
 
-  const geographic = screen.getByRole('checkbox', { name: 'Geographic signals' }) as HTMLInputElement
-  const agents = screen.getByRole('checkbox', { name: 'Agent integrations' }) as HTMLInputElement
-  expect(geographic.checked).toBe(false)
+  const sheet = openScanAgainSheet()
+  const brokenLinks = within(sheet).getByRole('checkbox', { name: /Broken links/ }) as HTMLInputElement
+  const places = within(sheet).getByRole('checkbox', { name: /Places you serve/ }) as HTMLInputElement
+  const agents = within(sheet).getByRole('checkbox', { name: /Forms and agent tools/ }) as HTMLInputElement
+  expect(brokenLinks.checked).toBe(false)
+  expect(places.checked).toBe(false)
   expect(agents.checked).toBe(true)
-  // Independent literals: the optional checks feed the Agent Readiness score.
-  expect(screen.getByRole('button', { name: 'Checks whether pages say where your business operates: your address, service areas, map coordinates, and location details that search engines can read. Useful for businesses serving specific places. Off by default; enabling it adds this check to the Agent Readiness score.' })).not.toBeNull()
-  expect(screen.getByRole('button', { name: 'Checks whether AI agents can understand your forms, discover actions such as site search, and find links to tools or APIs. Reads page information only; it does not submit forms or run actions. Included in the Agent Readiness score by default.' })).not.toBeNull()
-  for (const text of Object.values(SITE_HEALTH_CHECK_HELP)) {
-    const help = screen.getByRole('button', { name: text })
-    fireEvent.click(help)
-    expect(help.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByText(text!)).not.toBeNull()
-    expect(agents.checked).toBe(true)
-    expect(mutationMock.mutate).not.toHaveBeenCalled()
-    fireEvent.keyDown(help, { key: 'Escape' })
-    expect(help.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByText(text!)).toBeNull()
-  }
-  fireEvent.click(geographic)
+  expect(within(sheet).queryByLabelText('Crawl depth')).toBeNull()
+
+  fireEvent.click(places)
   fireEvent.click(agents)
-  fireEvent.change(screen.getByLabelText('Page budget'), { target: { value: '500' } })
-  fireEvent.change(screen.getByLabelText('Crawl depth'), { target: { value: '2' } })
-  fireEvent.click(screen.getByRole('button', { name: /Run scan/ }))
+  fireEvent.change(within(sheet).getByLabelText('Pages to read'), { target: { value: '500' } })
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Start scan' }))
 
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false, includeGeo: true, includeAgentSkills: false, maxPages: 500, maxDepth: 2 },
+    body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, includeGeo: true, includeAgentSkills: false, maxPages: 500, sites: [] },
   }))
 })
 
 test.each([
-  { saved: null, label: 'Default: full site' },
-  { saved: 2_500, label: 'Default: 2,500 pages' },
-  { saved: 750, label: 'Default: 750 pages' },
-])('the no-budget choice names the saved budget ($saved) and still sends no budget', ({ saved, label }) => {
+  { saved: null, selected: 'whole', sentMaxPages: undefined },
+  { saved: 2_500, selected: '2500', sentMaxPages: 2_500 },
+  { saved: 750, selected: '750', sentMaxPages: 750 },
+])('the default choice preselects and sends the effective budget ($saved)', ({ saved, selected, sentMaxPages }) => {
   const queryClient = makeClient()
   queryClient.setQueryData(projectKey(), storedProject(saved))
   renderSection(queryClient)
 
-  const budget = screen.getByRole('combobox', { name: 'Page budget' }) as HTMLSelectElement
+  const sheet = openScanAgainSheet()
+  const budget = within(sheet).getByRole('combobox', { name: 'Pages to read' }) as HTMLSelectElement
   const options = within(budget).getAllByRole('option') as HTMLOptionElement[]
   expect(options.map(option => [option.value, option.textContent])).toEqual([
-    ['', label],
-    // A smaller saved budget adds a one-off full-site choice; with none, the default already is the full site.
-    ...(saved === null ? [] : [['50000', 'Full site']]),
-    ['100', '100 pages (quick look)'],
-    ['500', '500 pages'],
-    ['2500', '2,500 pages'],
-    ['10000', '10,000 pages'],
+    ['whole', 'The whole site'],
+    ['100', '100'],
+    ['500', '500'],
+    ['2500', '2,500'],
+    ['10000', '10,000'],
+    ...(saved === 750 ? [['750', '750']] : []),
   ])
-  expect(budget.value).toBe('')
-  expect(screen.getByRole('button', { name: 'How many pages one scan may read before it stops. Project default uses your saved budget. Full site checks up to 50,000 pages.' })).not.toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-  // The server resolves the saved budget; the dashboard never fills one in.
-  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false } }))
+  expect(budget.value).toBe(selected)
+
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Start scan' }))
+  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    projectName,
+    projectId,
+    body: {
+      expectedMainDomain: 'citypoint.example',
+      checkDeadLinks: false,
+      ...(sentMaxPages !== undefined ? { maxPages: sentMaxPages } : {}),
+      sites: [],
+    },
+  }))
 })
 
 test('the no-budget choice follows the cached project after a Settings save', async () => {
   const queryClient = makeClient()
   renderSection(queryClient)
-  const budget = screen.getByRole('combobox', { name: 'Page budget' })
-  expect(within(budget).getByRole('option', { name: 'Default: full site' }).getAttribute('value')).toBe('')
+  const sheet = openScanAgainSheet()
+  const budget = within(sheet).getByRole('combobox', { name: 'Pages to read' }) as HTMLSelectElement
+  expect(budget.value).toBe('whole')
 
-  // Project Settings writes the saved project into this same cache entry.
   act(() => { queryClient.setQueryData(projectKey(), storedProject(10_000)) })
-
-  expect((await within(budget).findByRole('option', { name: 'Default: 10,000 pages' })).getAttribute('value')).toBe('')
-  expect(within(budget).queryByRole('option', { name: 'Default: full site' })).toBeNull()
+  await waitFor(() => expect(budget.value).toBe('10000'))
 })
 
-test('offers a one-off full-site scan only when the project saved a smaller budget, and sends the hard limit', async () => {
+test('sends the hard limit for a one-off whole-site scan only when a smaller budget is saved', async () => {
   const queryClient = makeClient()
   renderSection(queryClient)
-  const budget = screen.getByRole('combobox', { name: 'Page budget' })
-  // No saved budget: the project default already is the full site, so there is no second full-site choice.
-  expect(within(budget).queryByRole('option', { name: 'Full site' })).toBeNull()
+  const sheet = openScanAgainSheet()
+  const budget = within(sheet).getByRole('combobox', { name: 'Pages to read' }) as HTMLSelectElement
 
   act(() => { queryClient.setQueryData(projectKey(), storedProject(10_000)) })
-  const fullSite = await within(budget).findByRole('option', { name: 'Full site' })
-  expect(fullSite.getAttribute('value')).toBe('50000')
-  expect(within(budget).getAllByRole('option').map(option => option.textContent)).toEqual([
-    'Default: 10,000 pages', 'Full site', '100 pages (quick look)', '500 pages', '2,500 pages', '10,000 pages',
-  ])
-  fireEvent.change(budget, { target: { value: '50000' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false, maxPages: 50_000 } }))
+  await waitFor(() => expect(budget.value).toBe('10000'))
+
+  fireEvent.change(budget, { target: { value: 'whole' } })
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Start scan' }))
+  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    projectName,
+    projectId,
+    body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, maxPages: 50_000, sites: [] },
+  }))
 })
 
-test('names no number for the no-budget choice before the project read lands', async () => {
+test('disables Pages to read and Start scan before the project read lands', async () => {
   const queryClient = makeClient()
   queryClient.removeQueries({ queryKey: projectKey(), exact: true })
   const project = deferredResponse()
   const reads = installSiteReads({ '/projects/citypoint': project.promise })
   renderSection(queryClient)
 
-  const budget = screen.getByRole('combobox', { name: 'Page budget' })
-  expect((within(budget).getAllByRole('option')[0] as HTMLOptionElement).textContent).toBe('Project default')
+  const sheet = openScanAgainSheet()
+  const budget = within(sheet).getByRole('combobox', { name: 'Pages to read' }) as HTMLSelectElement
+  const start = within(sheet).getByRole('button', { name: 'Start scan' }) as HTMLButtonElement
+  expect(budget.disabled).toBe(true)
+  expect(start.disabled).toBe(true)
+
   await waitFor(() => expect(reads.filter(read => read.path === '/api/v1/projects/citypoint')).toHaveLength(1))
   await act(async () => { project.resolve(jsonResponse(storedProject(500))) })
-  await waitFor(() => expect((within(budget).getAllByRole('option')[0] as HTMLOptionElement).textContent).toBe('Default: 500 pages'))
+  await waitFor(() => expect(budget.value).toBe('500'))
+  expect(budget.disabled).toBe(false)
+  expect(start.disabled).toBe(false)
 })
 
-test.each([
-  { surface: 'managed viewer', props: {}, role: 'viewer' as const },
-])('reads no project for a hidden Scan settings ($surface)', async ({ surface, props, role }) => {
-  if (surface === 'managed viewer') window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
+test('hides Scan again for managed viewers and skips the project read in embeds', async () => {
+  window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
   const queryClient = makeClient()
-  queryClient.removeQueries({ queryKey: projectKey(), exact: true })
+  renderSection(queryClient, {}, 'viewer')
+  expect(screen.queryByRole('button', { name: /Scan again|Scan the site/ })).toBeNull()
+  cleanup()
+  queryClient.clear()
+
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
+  const embedClient = makeClient()
+  embedClient.removeQueries({ queryKey: projectKey(), exact: true })
   const reads = installSiteReads({})
-  renderSection(queryClient, props, role)
+  renderSection(embedClient, {}, 'viewer')
   await act(async () => {})
 
-  expect(screen.queryByRole('combobox', { name: 'Page budget' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Scan again|Scan the site/ })).toBeNull()
   expect(reads.filter(read => read.path === '/api/v1/projects/citypoint')).toEqual([])
 })
 
@@ -1410,16 +1267,14 @@ test('defers the terminal-only crawl read for an active exact run and keeps prog
 
   renderSection(queryClient, { initialRunId: 'run_active' })
 
-  await waitFor(() => expect(screen.getByRole('status', { name: 'Current scan progress' })).not.toBeNull())
+  const region = await screen.findByRole('region', { name: 'Current scan progress' })
+  expect(within(region).getByRole('status').textContent).toContain('Discovering pages')
   expect(fetchMock).not.toHaveBeenCalled()
-  expect(screen.getByRole('status', { name: 'Current scan progress' }).textContent).toContain('Discovering pages')
 })
 
 test('uses exact stored progress when the project run list is unavailable', async () => {
   const queryClient = makeClient()
-  queryClient.removeQueries({
-    queryKey: scanHistoryKey(),
-  })
+  queryClient.removeQueries({ queryKey: scanHistoryKey() })
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
     client: heyClient,
     path: { name: projectName, runId: 'run_handoff' },
@@ -1444,18 +1299,14 @@ test('uses exact stored progress when the project run list is unavailable', asyn
 
   renderSection(queryClient, { initialRunId: 'run_handoff' })
 
-  const progress = await screen.findByRole('status', { name: 'Current scan progress' })
-  expect(progress.textContent).toContain('Checking pages')
-  const selectedTab = screen.getByRole('tab', { name: 'Map' })
-  const panel = document.getElementById(selectedTab.getAttribute('aria-controls') ?? '')
-  expect(panel).toBe(progress.closest('[role="tabpanel"]'))
-  expect(document.getElementById(panel?.getAttribute('aria-labelledby') ?? '')).toBe(selectedTab)
-  expect(requestedPaths.some((path) => path.endsWith('/agent-readiness/crawl'))).toBe(false)
+  const region = await screen.findByRole('region', { name: 'Current scan progress' })
+  expect(within(region).getByRole('status').textContent).toContain('Checking pages')
+  expect(requestedPaths.some(path => path.endsWith('/agent-readiness/crawl'))).toBe(false)
 })
 
-test('releases a stale exact handoff after the stored progress route returns not found', async () => {
+test('keeps a missing scan pinned until the operator explicitly chooses Latest', async () => {
   const queryClient = makeClient()
-  const onReleaseInitialRun = vi.fn()
+  const onRunChange = vi.fn()
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input)
     if (url.includes('/agent-readiness/runs/run_missing/progress')) {
@@ -1467,19 +1318,22 @@ test('releases a stale exact handoff after the stored progress route returns not
     return new Response('{}', { status: 500, headers: { 'content-type': 'application/json' } })
   }))
 
-  renderSection(queryClient, { initialRunId: 'run_missing', onReleaseInitialRun })
-  screen.getByRole('status', { name: 'Current scan progress' })
+  renderSection(queryClient, { initialRunId: 'run_missing', onRunChange })
+  screen.getByRole('region', { name: 'Current scan progress' })
 
-  await waitFor(() => expect(onReleaseInitialRun).toHaveBeenCalledOnce())
-  // The callback fires inside the effect that clears the selection, before
-  // React re-renders without the progress status, so wait for that render.
-  await waitFor(() => expect(screen.queryByRole('status', { name: 'Current scan progress' })).toBeNull())
-  await screen.findByRole('img', { name: 'Interactive site map' })
-  expect(onReleaseInitialRun).toHaveBeenCalledOnce()
+  expect((await screen.findByRole('alert')).textContent).toContain('not found in this project')
+  expect(screen.queryByText('84')).toBeNull()
+  expect(onRunChange).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'View latest scan' }))
+  expect(await screen.findByText('84')).not.toBeNull()
+  expect(onRunChange).toHaveBeenCalledExactlyOnceWith(undefined)
 })
 
 test('releases local exact-run selection when durable handoff state is cleared', () => {
   const queryClient = makeClient()
+  queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(scan('run_2'), scan('run_1')), preferredRunId: 'run_2' })
+  seedRun(queryClient, 'run_2', summary('run_2', 77))
+  queryClient.setQueryData(scoreKey('run_2'), { ...scoreResponse('run_2', 91), pagesDiscovered: 77, pagesAudited: 72 })
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
     client: heyClient,
     path: { name: projectName, runId: 'run_1' },
@@ -1498,11 +1352,11 @@ test('releases local exact-run selection when durable handoff state is cleared',
     </QueryClientProvider>
   )
   const { rerender } = render(view('run_1'))
-  expect((screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }) as HTMLSelectElement).value).toBe('run_1')
+  expect(screen.getByText('Score view for run_1')).not.toBeNull()
 
   rerender(view(undefined))
 
-  expect((screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }) as HTMLSelectElement).value).toBe('')
+  expect(screen.getByText('Score view for run_2')).not.toBeNull()
 })
 
 test('pins an onboarding handoff to its exact active scan after reload', () => {
@@ -1521,19 +1375,20 @@ test('pins an onboarding handoff to its exact active scan after reload', () => {
     legacyAuditAvailable: false,
     runId: 'run_handoff',
     runStatus: 'running',
+    deadLinks: { state: 'unavailable' as const },
   })
 
   renderSection(queryClient, { initialRunId: 'run_handoff' })
 
   expect(screen.getByRole('region', { name: 'Current scan progress' }).textContent).toContain('Scanning site')
-  expect((screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }) as HTMLSelectElement).value).toBe('run_handoff')
-  expect(screen.queryByRole('img', { name: 'Interactive site map' })).toBeNull()
+  expect(screen.queryByRole('region', { name: 'How the pages link to each other' })).toBeNull()
 })
 
 test('releases the final score as soon as exact progress is terminal despite stale running scan history', () => {
   const queryClient = makeClient()
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_handoff', 'running', false), scan('run_previous')))
   seedRun(queryClient, 'run_handoff')
+  queryClient.setQueryData(scoreKey('run_handoff'), scoreResponse('run_handoff', 84))
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
     client: heyClient,
     path: { name: projectName, runId: 'run_handoff' },
@@ -1550,7 +1405,6 @@ test('releases the final score as soon as exact progress is terminal despite sta
   renderSection(queryClient, { initialRunId: 'run_handoff' })
 
   expect(screen.queryByRole('region', { name: 'Current scan progress' })).toBeNull()
-  fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
   expect(screen.getByText('Score view for run_handoff')).not.toBeNull()
 })
 
@@ -1567,6 +1421,7 @@ test('shows exact stored scan progress as raw stages and counts, never a fabrica
     legacyAuditAvailable: false,
     runId: 'run_active',
     runStatus: 'running',
+    deadLinks: { state: 'unavailable' as const },
   })
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
     client: heyClient,
@@ -1595,9 +1450,9 @@ test('shows exact stored scan progress as raw stages and counts, never a fabrica
 
   renderSection(queryClient)
 
-  const phase = screen.getByRole('status', { name: 'Current scan progress' })
   const progress = screen.getByRole('region', { name: 'Current scan progress' })
-  expect(within(phase).getByText(/Checking pages/)).not.toBeNull()
+  const phase = within(progress).getByRole('status')
+  expect(phase.textContent).toContain('Checking pages')
   expect(within(progress).getByText('47')).not.toBeNull()
   expect(within(progress).getByText('19')).not.toBeNull()
   expect(within(progress).getByText('Links found')).not.toBeNull()
@@ -1626,13 +1481,12 @@ test('reserves live counters before the scan attempt has persisted', async () =>
   renderSection(queryClient, { initialRunId: 'run_queued' })
 
   const progress = screen.getByRole('region', { name: 'Current scan progress' })
-  const phase = screen.getByRole('status', { name: 'Current scan progress' })
+  const phase = within(progress).getByRole('status')
   const counters = within(progress).getByLabelText('Live scan counters')
 
-  expect(within(counters).getAllByText('—')).toHaveLength(4)
+  expect(within(counters).getAllByText('Not started')).toHaveLength(4)
   expect(phase.getAttribute('aria-live')).toBe('polite')
   expect(phase.getAttribute('aria-atomic')).toBe('true')
-  // The phase is announced, not shown: the visible progress is the fixed-height step bar.
   expect(phase.className).toContain('sr-only')
   expect(within(progress).getByRole('progressbar', { name: 'Scan progress' }).getAttribute('aria-valuetext')).toBe('Find pages')
   expect(progress.hasAttribute('aria-live')).toBe(false)
@@ -1670,15 +1524,16 @@ test('keeps the exact onboarding run in arranging-map state until its terminal l
 
   renderSection(queryClient, { initialRunId: 'run_handoff' })
 
-  const progress = screen.getByRole('status', { name: 'Current scan progress' })
-  expect(progress.textContent).toContain('Arranging map')
-  expect(screen.queryByRole('img', { name: 'Interactive site map' })).toBeNull()
+  const progress = screen.getByRole('region', { name: 'Current scan progress' })
+  expect(within(progress).getByRole('status').textContent).toContain('Arranging map')
+  expect(screen.queryByRole('region', { name: 'How the pages link to each other' })).toBeNull()
 })
 
 test('waits for arranging-map to finish before loading the large graph payload', async () => {
   const queryClient = makeClient()
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_handoff')))
   seedRun(queryClient, 'run_handoff')
+  queryClient.setQueryData(scoreKey('run_handoff'), scoreResponse('run_handoff', 84))
   queryClient.removeQueries({
     queryKey: getApiV1ProjectsByNameAgentReadinessGraphQueryKey({
       client: heyClient,
@@ -1728,7 +1583,9 @@ test('waits for arranging-map to finish before loading the large graph payload',
   }))
 
   renderSection(queryClient, { initialRunId: 'run_handoff' })
-  expect(screen.getByRole('status', { name: 'Current scan progress' }).textContent).toContain('Arranging map')
+  const progress = screen.getByRole('region', { name: 'Current scan progress' })
+  expect(within(progress).getByRole('status').textContent).toContain('Arranging map')
+  expect(graphRequests).toHaveLength(0)
 
   layoutPublished = true
   act(() => {
@@ -1739,13 +1596,15 @@ test('waits for arranging-map to finish before loading the large graph payload',
     })
   })
 
-  await screen.findByRole('img', { name: 'Interactive site map' })
+  const pagesTab = await waitFor(() => within(numbersStrip()).getByRole('tab', { name: /of 42 found/ }))
+  fireEvent.click(pagesTab)
+  await screen.findByRole('region', { name: 'How the pages link to each other' })
   expect(graphRequests).toHaveLength(1)
 })
 
-test('offers rerun recovery when a pinned scan is cancelled before a map exists', async () => {
+test('offers rerun recovery when a pinned scan is cancelled before a map exists', () => {
   const queryClient = makeClient()
-  const onReleaseInitialRun = vi.fn()
+  const onRunChange = vi.fn()
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_handoff', 'cancelled', false)))
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
     client: heyClient,
@@ -1770,7 +1629,7 @@ test('offers rerun recovery when a pinned scan is cancelled before a map exists'
 
   renderSection(queryClient, {
     initialRunId: 'run_handoff',
-    onReleaseInitialRun,
+    onRunChange,
   })
 
   expect(fetchMock).not.toHaveBeenCalled()
@@ -1778,35 +1637,33 @@ test('offers rerun recovery when a pinned scan is cancelled before a map exists'
   expect(recovery.textContent).toContain('Scan cancelled')
   expect(recovery.textContent).toContain('before Canonry could publish a site map')
   fireEvent.click(within(recovery).getByRole('button', { name: 'Run scan again' }))
+  const sheet = screen.getByRole('dialog', { name: 'Scan the site' })
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Start scan' }))
   expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
     projectName,
     projectId,
-    body: { checkDeadLinks: false },
+    body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, sites: [] },
   }))
-  expect(onReleaseInitialRun).toHaveBeenCalledOnce()
+  expect(onRunChange).toHaveBeenCalledOnce()
 })
 
 test('names the remedy beside the stop reason of a partial scan', () => {
   const queryClient = makeClient()
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_partial', 'partial')))
   seedRun(queryClient, 'run_partial', summary('run_partial', 18, false))
+  queryClient.setQueryData(scoreKey('run_partial'), scoreResponse('run_partial', 74, 'partial'))
 
   renderSection(queryClient)
 
   const stoppedBanner = screen.getByText(/stopped at the page limit/i)
   expect(stoppedBanner.closest('[role=status]')).not.toBeNull()
   expect(stoppedBanner.textContent).toContain('This scan stopped at the page limit, so some pages were not checked.')
-  // Naming the limit without naming the remedy leaves nothing to act on.
-  expect(stoppedBanner.textContent).toContain('Raise the page budget in Scan settings.')
+  expect(stoppedBanner.textContent).toContain('Raise Pages to read in Scan again.')
 })
 
 test('loads the complete inventory in 200-page batches', async () => {
   const queryClient = makeClient()
-  const pagesInput = {
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', urlVersions: 'exclude', limit: 200, sort: 'path' as const },
-  }
+  const pagesInput = scoredPagesKey('run_1')
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(pagesInput), {
     pages: [{
       project: projectName,
@@ -1835,70 +1692,21 @@ test('loads the complete inventory in 200-page batches', async () => {
   vi.stubGlobal('fetch', fetchMock)
 
   renderSection(queryClient)
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
+  fireEvent.click(screen.getByRole('tab', { name: /^Pages 3$/ }))
 
-  // Not "pages found": the scan counts above use that for every address discovered (42 here).
-  expect(screen.getByText('Showing 2 of 3 pages.')).not.toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Load more pages' }))
+  const showMore = screen.getByRole('button', { name: 'Show 100 more' })
+  expect(showMore).not.toBeNull()
+  fireEvent.click(showMore)
 
-  await waitFor(() => expect(screen.getByText('Showing 3 of 3 pages.')).not.toBeNull())
+  await waitFor(() => expect(screen.getByRole('button', { name: '/contact' })).not.toBeNull())
   expect(fetchMock.mock.calls.some(([input]) => {
     const url = input instanceof Request ? input.url : String(input)
     return url.includes('cursor=cursor_2')
   })).toBe(true)
-  expect(screen.getByRole('button', { name: '/contact' })).not.toBeNull()
-  expect(screen.queryByRole('button', { name: 'Load more pages' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Show 100 more' })).toBeNull()
 })
 
-test('makes loaded-window inventory search limits explicit', () => {
-  const queryClient = makeClient()
-  const pagesInput = {
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', urlVersions: 'exclude', limit: 200, sort: 'path' as const },
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(pagesInput), {
-    pages: [{
-      project: projectName,
-      hasCrawlData: true,
-      runId: 'run_1',
-      total: 500,
-      nextCursor: 'cursor_2',
-      pages: [homePage, servicesPage],
-    }],
-    pageParams: [pagesInput],
-  })
-
-  renderSection(queryClient)
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search loaded pages' }), {
-    target: { value: '/not-loaded-yet' },
-  })
-
-  expect(screen.getByText('No matches in the 2 loaded pages. Load more pages to continue searching.')).not.toBeNull()
-  expect(screen.getByRole('button', { name: 'Load more pages' })).not.toBeNull()
-  expect(screen.queryByText('No pages match this search.')).toBeNull()
-})
-
-test('expands site sections lazily while preserving the selected run', async () => {
-  const queryClient = makeClient()
-  const reads = installSiteReads({ '/structure': {
-    project: projectName, hasCrawlData: true, runId: 'run_1', parentPath: '/services', nextCursor: null,
-    children: [{ path: '/services/roof-repair', url: servicesPage.url, hasPage: true, pageCount: 1, inventoryEligibleCount: 1, fetchedCount: 1 }],
-  } })
-  renderSection(queryClient)
-  const sections = screen.getByRole('complementary', { name: 'Site sections' })
-  expect(sections.compareDocumentPosition(screen.getByRole('img', { name: 'Interactive site map' })) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-  await act(async () => {})
-  expect(reads.filter(read => read.path.endsWith('/structure') && read.query.parentPath === '/services')).toHaveLength(0)
-  fireEvent.click(within(sections).getByRole('button', { name: 'Expand /services' }))
-  await within(sections).findByRole('button', { name: '/services/roof-repair' })
-  expect(reads.filter(read => read.path.endsWith('/structure'))).toEqual([{ method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/structure', query: { runId: 'run_1', parentPath: '/services', limit: '100' } }])
-  fireEvent.click(within(sections).getByRole('button', { name: 'Collapse /services' }))
-  expect(within(sections).queryByRole('button', { name: '/services/roof-repair' })).toBeNull()
-})
-
-test('queries dead-link details only when the summary says the check ran', async () => {
+test('queries dead-link details only when the summary says the check ran and counts distinct target URLs', async () => {
   const queryClient = makeClient()
   const enabledSummary = {
     ...summary('run_1', 42),
@@ -1908,15 +1716,12 @@ test('queries dead-link details only when the summary says the check ran', async
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({
     client: heyClient,
     path: { name: projectName },
-  }), enabledSummary)
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({
-    client: heyClient,
-    path: { name: projectName },
     query: { runId: 'run_1' },
   }), enabledSummary)
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input)
     if (!url.includes('/agent-readiness/dead-links')) return new Response('{}', { status: 500 })
+    // 3 link rows pointing to 2 distinct broken addresses: AR-3 counts distinct targetUrl (2), not found (3).
     return new Response(JSON.stringify({
       project: projectName,
       runId: 'run_1',
@@ -1927,14 +1732,20 @@ test('queries dead-link details only when the summary says the check ran', async
       unverified: 0,
       total: 3,
       nextCursor: null,
-      deadLinks: [],
+      deadLinks: [
+        { ...storedNeighbor('offers'), targetUrl: 'https://citypoint.example/gone-a', findingKey: 'k1', evidence: { statusCode: 404, reason: 'http-error' } },
+        { ...storedNeighbor('summer'), targetUrl: 'https://citypoint.example/gone-a', findingKey: 'k2', evidence: { statusCode: 404, reason: 'http-error' } },
+        { ...storedNeighbor('winter'), targetUrl: 'https://citypoint.example/gone-b', findingKey: 'k3', evidence: { statusCode: 410, reason: 'http-error' } },
+      ],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   })
   vi.stubGlobal('fetch', fetchMock)
 
   renderSection(queryClient)
 
-  await waitFor(() => expect(screen.getByText('Broken links: 3 found')).not.toBeNull())
+  const strip = numbersStrip()
+  await waitFor(() => expect(within(strip).getByText('2')).not.toBeNull())
+  expect(within(strip).getByText('of 41 checked')).not.toBeNull()
   expect(fetchMock.mock.calls.some(([input]) => {
     const url = input instanceof Request ? input.url : String(input)
     return url.includes('/agent-readiness/dead-links')
@@ -1942,22 +1753,17 @@ test('queries dead-link details only when the summary says the check ran', async
 })
 
 test('does not call a scan clean when some links could never be fetched', async () => {
-  // The reported shape: nothing broken, six links unreachable. "none found"
-  // alone would claim an absence the scan never established, and the six must
-  // never be folded into the broken count.
   const queryClient = makeClient()
   const enabledSummary = {
     ...summary('run_1', 42),
     effectiveOptions: { checkDeadLinks: true },
     deadLinks: { state: 'complete' as const, checked: 193, found: 0, unverified: 6 },
   }
-  for (const query of [undefined, { runId: 'run_1' }]) {
-    queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({
-      client: heyClient,
-      path: { name: projectName },
-      ...(query ? { query } : {}),
-    }), enabledSummary)
-  }
+  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({
+    client: heyClient,
+    path: { name: projectName },
+    query: { runId: 'run_1' },
+  }), enabledSummary)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input)
     if (!url.includes('/agent-readiness/dead-links')) return new Response('{}', { status: 500 })
@@ -1977,9 +1783,12 @@ test('does not call a scan clean when some links could never be fetched', async 
 
   renderSection(queryClient)
 
-  await waitFor(() => expect(screen.getByText('Broken links: none found, 6 unchecked')).not.toBeNull())
-  expect(screen.queryByText('Broken links: none found')).toBeNull()
-  expect(screen.queryByText('Broken links: 6 found')).toBeNull()
+  const strip = numbersStrip()
+  await waitFor(() => expect(within(strip).getByText('0')).not.toBeNull())
+  expect(within(strip).getByText('of 193 checked')).not.toBeNull()
+  const brokenTile = within(strip).getByText('Broken links').closest('.tab')!
+  expect(brokenTile.getAttribute('title')).toBe('6 links did not answer')
+  expect(within(strip).queryByText('6')).toBeNull()
 })
 
 test('reports broken and unchecked links side by side when both exist', async () => {
@@ -1989,13 +1798,11 @@ test('reports broken and unchecked links side by side when both exist', async ()
     effectiveOptions: { checkDeadLinks: true },
     deadLinks: { state: 'complete' as const, checked: 40, found: 2, unverified: 5 },
   }
-  for (const query of [undefined, { runId: 'run_1' }]) {
-    queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({
-      client: heyClient,
-      path: { name: projectName },
-      ...(query ? { query } : {}),
-    }), enabledSummary)
-  }
+  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({
+    client: heyClient,
+    path: { name: projectName },
+    query: { runId: 'run_1' },
+  }), enabledSummary)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input)
     if (!url.includes('/agent-readiness/dead-links')) return new Response('{}', { status: 500 })
@@ -2009,18 +1816,26 @@ test('reports broken and unchecked links side by side when both exist', async ()
       unverified: 5,
       total: 2,
       nextCursor: null,
-      deadLinks: [],
+      deadLinks: [
+        { ...storedNeighbor('offers'), targetUrl: 'https://citypoint.example/missing-1', findingKey: 'k1', evidence: { statusCode: 404, reason: 'http-error' } },
+        { ...storedNeighbor('summer'), targetUrl: 'https://citypoint.example/missing-2', findingKey: 'k2', evidence: { statusCode: 404, reason: 'http-error' } },
+      ],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }))
 
   renderSection(queryClient)
 
-  // 2 and 5 stay separate numbers; the badge never shows their sum.
-  await waitFor(() => expect(screen.getByText('Broken links: 2 found, 5 unchecked')).not.toBeNull())
-  expect(screen.queryByText('Broken links: 7 found')).toBeNull()
+  const strip = numbersStrip()
+  await waitFor(() => expect(within(strip).getByText('2')).not.toBeNull())
+  expect(within(strip).getByText('of 40 checked')).not.toBeNull()
+  expect(within(strip).getByText('Broken links').closest('.tab')?.getAttribute('title')).toBe('5 links did not answer')
+  expect(within(strip).queryByText('7')).toBeNull()
+
+  fireEvent.click(screen.getByRole('tab', { name: /^Broken links 2$/ }))
+  expect(screen.getByText('5 more links did not answer')).not.toBeNull()
 })
 
-test('preserves the full selected path and URL in the inspector', async () => {
+test('preserves the full selected path and URL in the Pages tab', () => {
   const queryClient = makeClient()
   const longPath = `/services/${'roof-repair-'.repeat(32)}details`
   const longUrl = `https://citypoint.example${longPath}`
@@ -2028,11 +1843,11 @@ test('preserves the full selected path and URL in the inspector', async () => {
   seedRun(queryClient, 'run_1', summary('run_1', 42), { nodes: [{ ...homePage, x: 0, y: 0 }, { ...longPage, x: 1, y: 1 }] })
   seedInventoryRows(queryClient, 'run_1', [homePage, longPage])
   renderSection(queryClient)
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-  fireEvent.click(screen.getByRole('button', { name: longPath }))
-  expect(screen.getByRole('heading', { name: longPath, level: 3 })).toBeTruthy()
-  expect(screen.getByText(longUrl)).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'Open page' }).getAttribute('href')).toBe(longUrl)
+  fireEvent.click(screen.getByRole('tab', { name: /^Pages 2$/ }))
+  const pageButton = screen.getByRole('button', { name: longPath })
+  expect(pageButton.getAttribute('title')).toBe(longUrl)
+  fireEvent.click(pageButton)
+  expect(screen.getByRole('link', { name: 'Open the page' }).getAttribute('href')).toBe(longUrl)
 })
 
 test('lists pages only, says how many URL versions the audit skipped, and shows a parameter page with its parameters', async () => {
@@ -2041,72 +1856,22 @@ test('lists pages only, says how many URL versions the audit skipped, and shows 
   const parameterPage = { ...servicesPage, nodeKey: 'page_blog_2', path: '/blog', url: parameterUrl, finalUrl: parameterUrl }
   seedRun(queryClient, 'run_1', summary('run_1', 42), { nodes: [{ ...homePage, x: 0, y: 0 }, { ...parameterPage, x: 1, y: 1 }] })
   const seedList = (urlVersions: number, urlVersionsNotFetched = 0) => {
-    const input = { client: heyClient, path: { name: projectName }, query: { runId: 'run_1', urlVersions: 'exclude', limit: 200, sort: 'path' } } as const
-    const response = {
-      project: projectName, hasCrawlData: true, runId: 'run_1', total: 2, nextCursor: null, pages: [homePage, parameterPage],
+    seedInventoryRows(queryClient, 'run_1', [homePage, parameterPage], {
       inventorySummary: { scope: 'selected-snapshot', total: 4857, eligible: 2, excluded: 4855, excludedReasons: [], urlVersions, urlVersionsNotFetched },
-    }
-    queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(input), { pages: [response], pageParams: [input] })
+    })
   }
   seedList(4855)
   renderSection(queryClient)
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
+  fireEvent.click(screen.getByRole('tab', { name: /^Pages 2$/ }))
 
-  expect(screen.getByRole('button', { name: /^4,855 URL versions skipped\. These addresses add parameters/ })).not.toBeNull()
-  // Copies the crawl skipped without fetching count too: they were found, just not fetched.
+  expect(screen.getByText('4,855 URL versions skipped')).not.toBeNull()
   act(() => seedList(3, 40))
-  await waitFor(() => expect(screen.getByRole('button', { name: /^43 URL versions skipped\. These addresses add parameters/ })).not.toBeNull())
-  act(() => seedList(4855))
-  await waitFor(() => expect(screen.getByRole('button', { name: /^4,855 URL versions skipped\./ })).not.toBeNull())
-  // Two rows can share a path; the parameters on their own line tell them apart.
+  await waitFor(() => expect(screen.getByText('43 URL versions skipped')).not.toBeNull())
   const row = screen.getByRole('button', { name: '/blog?page=2' })
-  expect(within(row).getByText('/blog')).not.toBeNull()
-  expect(within(row).getByText('?page=2')).not.toBeNull()
+  expect(row.getAttribute('title')).toBe(parameterUrl)
 
   act(() => seedList(0))
-  await waitFor(() => expect(screen.queryByRole('button', { name: /URL versions? skipped/ })).toBeNull())
-})
-
-test('shows the selected page’s incoming and outgoing links', async () => {
-  const queryClient = makeClient()
-  const edge = {
-    edgeKey: 'home-services',
-    sourceNodeKey: homePage.nodeKey,
-    sourceUrl: homePage.url,
-    targetNodeKey: servicesPage.nodeKey,
-    targetUrl: servicesPage.url,
-    relation: 'anchor',
-    internal: true,
-    followable: true,
-    occurrences: 1,
-    followableOccurrences: 1,
-    nofollowOccurrences: 0,
-    anchors: ['Roof repair'],
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: 'page_services', limit: 100 },
-  }), {
-    project: projectName,
-    hasCrawlData: true,
-    runId: 'run_1',
-    nodeKey: 'page_services',
-    url: servicesPage.url,
-    inbound: [edge],
-    outbound: [{ ...edge, edgeKey: 'services-home', sourceNodeKey: servicesPage.nodeKey, sourceUrl: servicesPage.url, targetNodeKey: homePage.nodeKey, targetUrl: homePage.url }],
-    inboundTruncated: false,
-    outboundTruncated: false,
-  })
-
-  renderSection(queryClient)
-  fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-
-  const linksIn = screen.getByRole('region', { name: 'Links in (1)' })
-  const linksOut = screen.getByRole('region', { name: 'Links out (1)' })
-  expect(within(linksIn).getByText('Roof repair')).not.toBeNull()
-  expect(within(linksOut).getByText('Roof repair')).not.toBeNull()
+  await waitFor(() => expect(screen.queryByText(/URL versions? skipped/)).toBeNull())
 })
 
 test('a failed latest scan promises earlier results only when there are some', () => {
@@ -2127,973 +1892,153 @@ test('a failed latest scan promises earlier results only when there are some', (
   expect(screen.queryByText('Full-site map not available')).toBeNull()
 })
 
-test.each([1, 3])('shows %i recorded crawl errors for a scored run and opens its page inventory', async (errors) => {
-  const queryClient = makeClient()
-  queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_1'), scan('run_old')))
-  seedRun(queryClient, 'run_old', summary('run_old', 18))
-  queryClient.setQueryData(scoreKey('run_old'), { ...scoreResponse('run_old', 81), pagesErrored: errors })
-  const reads = installSiteReads({})
-  renderSection(queryClient)
-  expect(screen.queryByRole('button', { name: 'View pages' })).toBeNull()
-  fireEvent.change(screen.getByLabelText('View an Agent Readiness audit scan'), { target: { value: 'run_old' } })
+test('opens failed pages separately from broken links and preserves multiple referring URLs for one 404', async () => {
+  const client = makeClient()
+  const runId = 'run_1'
+  const missing: SiteCrawlPageDto = {
+    ...servicesPage,
+    fetchState: 'fetch-error',
+    httpStatus: 404,
+    healthState: 'failed',
+    healthReason: 'fetch-error',
+    inventoryEligible: false,
+    auditState: 'not-audited',
+    auditScore: null,
+    urlVersionOf: null,
+  }
+  const sources = [storedNeighbor('offers'), storedNeighbor('summer')]
+  const broken = { state: 'complete' as const, checked: 40, found: 2, unverified: 0 }
+  seedRun(client, runId, { ...summary(runId, 42), deadLinks: broken })
+  seedInventoryRows(client, runId, [homePage])
+  seedUnlistedRows(client, runId, [missing])
+  client.setQueryData(scoreKey(runId), scoreResponse(runId, 79))
+  installSiteReads({
+    '/dead-links': {
+      ...broken,
+      runId,
+      total: 2,
+      nextCursor: null,
+      deadLinks: sources.map(source => ({
+        ...source,
+        findingKey: source.edgeKey,
+        evidence: { statusCode: 404, reason: 'http-error' },
+      })),
+    },
+  })
+  renderSection(client)
 
-  const count = await screen.findByText(errors === 1 ? '1 crawl error' : '3 crawl errors')
-  expect(count.parentElement!.parentElement!.textContent).toContain('Pages checked')
-  fireEvent.click(within(count.parentElement!).getByRole('button', { name: 'View pages' }))
-  const pages = screen.getByRole('tab', { name: 'Pages' })
-  expect(pages.getAttribute('aria-selected')).toBe('true')
-  expect(document.activeElement).toBe(pages)
-  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Filter pages by status' }).value).toBe('all')
-  expect(screen.getByRole('table')).not.toBeNull()
-  expect(screen.getByLabelText<HTMLSelectElement>('View an Agent Readiness audit scan').value).toBe('run_old')
-  expect(reads.some(read => read.path.endsWith('/progress'))).toBe(false)
+  fireEvent.click(await screen.findByRole('tab', { name: /^Left out of search 1$/ }))
+  expect(screen.getByText('/services/roof-repair')).not.toBeNull()
+  expect(screen.getByText('It could not be read')).not.toBeNull()
+
+  fireEvent.click(screen.getByRole('tab', { name: /^Broken links 1$/ }))
+  const targetBtn = screen.getByRole('button', { name: '/services/roof-repair' })
+  const row = targetBtn.closest('tr')!
+  expect(within(row).getByText('Error 404')).not.toBeNull()
+  expect(within(row).getByText('2 pages')).not.toBeNull()
+
+  fireEvent.click(targetBtn)
+  expect(screen.getByRole('button', { name: '/offers' })).not.toBeNull()
+  expect(screen.getByRole('button', { name: '/summer' })).not.toBeNull()
 })
 
-test('marks a score-only scan in the history and renders its legacy state, not an error', () => {
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
-  vi.stubGlobal('fetch', fetchMock)
+test('lists non-indexable pages in Left out of search with plain reasons and scan note', () => {
   const queryClient = makeClient()
-  queryClient.setQueryData(
-    scanHistoryKey(),
-    scanHistory(scan('run_1'), scan('run_legacy', 'completed', false)),
-  )
-  // With the route fix a legacy run answers 200 with hasCrawlData:false rather
-  // than 404, so the existing no-crawl path takes over.
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_legacy' },
-  }), {
-    project: projectName,
-    hasCrawlData: false,
-    legacyAuditAvailable: true,
-    runId: null,
-    runStatus: null,
-    requestedRootUrl: null,
-    rootUrl: null,
-    effectiveOptions: {},
-    complete: false,
-    termination: null,
-    detailsAvailable: false,
-    counts: { pagesDiscovered: 0, pagesFetched: 0, pagesEligible: 0, edges: 0, findings: 0 },
-    deadLinks: { state: 'unavailable' as const },
-  })
-
-  renderSection(queryClient)
-
-  const legacyOption = screen.getByRole('option', { name: /Score only/ }) as HTMLOptionElement
-  expect(legacyOption.value).toBe('run_legacy')
-  const crawlOption = screen.getByRole('option', { name: /Completed$/ }) as HTMLOptionElement
-  expect(crawlOption.value).toBe('run_1')
-
-  fireEvent.change(screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }), {
-    target: { value: 'run_legacy' },
-  })
-
-  expect(screen.getByRole('heading', { name: 'Full-site map not available' })).not.toBeNull()
-  expect(screen.getByText(/The existing score is preserved/)).not.toBeNull()
-  expect(screen.queryByRole('heading', { name: 'Agent Readiness could not load' })).toBeNull()
-  expect(screen.queryByRole('alert')).toBeNull()
-
-  fireEvent.click(screen.getByRole('button', { name: 'View score' }))
-  expect(screen.getByText('Score view for run_legacy').getAttribute('data-integrated')).toBe('true')
-
-})
-
-test('narrows the page list to hidden pages through the server-side filter', () => {
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
-  vi.stubGlobal('fetch', fetchMock)
-  const queryClient = makeClient()
-  const hiddenPage = {
+  const reasons = [
+    ['noindex', 'The page asks to stay out'],
+    ['canonical-to-other', 'It names another page as the original'],
+    ['redirect-terminal', 'It sends visitors to another page'],
+    ['robots-disallow', 'robots.txt blocks it'],
+    ['non-html', 'Not a web page'],
+    ['fetch-error', 'It could not be read'],
+    ['not-fetched', 'It was not read'],
+    ['unknown', 'Not known'],
+  ] as const
+  const pages: SiteCrawlPageDto[] = reasons.map(([reason], idx) => ({
     ...contactPage,
-    nodeKey: 'page_hidden',
-    url: 'https://citypoint.example/thank-you',
-    finalUrl: 'https://citypoint.example/thank-you',
-    path: '/thank-you',
-    indexabilityState: 'noindex',
-    indexabilityReasons: ['meta-robots-noindex', 'x-robots-noindex', 'brand-new-crawler-reason'],
-    healthState: 'hidden' as const,
-  }
-  const hiddenInput = {
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', healthState: 'hidden', urlVersions: 'exclude', limit: 200, sort: 'path' },
-  } as const
-  const hiddenResponse = {
-    project: projectName,
-    hasCrawlData: true,
-    runId: 'run_1',
-    total: 1,
-    nextCursor: null,
-    pages: [hiddenPage],
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey(hiddenInput), hiddenResponse)
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(hiddenInput), {
-    pages: [hiddenResponse],
-    pageParams: [hiddenInput],
-  })
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: 'page_hidden', limit: 100 },
-  }), {
-    project: projectName,
-    hasCrawlData: true,
-    runId: 'run_1',
-    nodeKey: 'page_hidden',
-    url: hiddenPage.url,
-    inbound: [],
-    outbound: [],
-    inboundTruncated: false,
-    outboundTruncated: false,
-  })
+    nodeKey: `page_out_${idx}`,
+    url: `https://citypoint.example/out-${idx}`,
+    finalUrl: `https://citypoint.example/out-${idx}`,
+    path: `/out-${idx}`,
+    inventoryEligible: false,
+    auditState: 'not-audited',
+    auditScore: null,
+    healthState: 'hidden',
+    healthReason: reason,
+  }))
+  seedUnlistedRows(queryClient, 'run_1', pages)
 
   renderSection(queryClient)
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
+  fireEvent.click(screen.getByRole('tab', { name: /^Left out of search 8$/ }))
 
-  // The status filter and the search share one filter bar.
-  const filters = screen.getByRole('group', { name: 'Page filters' })
-  const status = within(filters).getByRole<HTMLSelectElement>('combobox', { name: 'Filter pages by status' })
-  expect(within(filters).getByRole('searchbox', { name: 'Search loaded pages' })).not.toBeNull()
-  expect(Array.from(status.options, option => option.text)).toEqual(['All pages', 'Hidden pages'])
-  expect(status.value).toBe('all')
-  expect(screen.getByRole('button', { name: '/services/roof-repair' })).not.toBeNull()
-
-  fireEvent.change(status, { target: { value: 'hidden' } })
-
-  expect(status.value).toBe('hidden')
-  expect(screen.getByRole('button', { name: '/thank-you' })).not.toBeNull()
-  expect(screen.queryByRole('button', { name: '/services/roof-repair' })).toBeNull()
-
-  // The reasons read in plain words, and an unknown one is shown rather than dropped.
-  fireEvent.click(screen.getByRole('button', { name: '/thank-you' }))
-  const reasons = screen.getByRole('list', { name: 'Why this page is hidden' })
-  expect(within(reasons).getByText('Hidden by meta robots tag')).not.toBeNull()
-  expect(within(reasons).getByText('Hidden by X-Robots-Tag header')).not.toBeNull()
-  expect(within(reasons).getByText('brand-new-crawler-reason')).not.toBeNull()
+  expect(screen.getByText('What the scan read on each page, not what Google reports')).not.toBeNull()
+  for (const [idx, [, copy]] of reasons.entries()) {
+    const row = screen.getByText(`/out-${idx}`).closest('tr')!
+    expect(within(row).getByText(copy)).not.toBeNull()
+  }
 })
 
-test('writes same-site link targets as paths and keeps the full URL on hover', () => {
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
-  vi.stubGlobal('fetch', fetchMock)
+test('writes same-site link targets as paths and keeps the full URL on hover', async () => {
   const queryClient = makeClient()
-  const baseEdge = {
-    edgeKey: 'home-services',
-    sourceNodeKey: homePage.nodeKey,
-    sourceUrl: homePage.url,
-    targetNodeKey: servicesPage.nodeKey,
-    targetUrl: servicesPage.url,
-    relation: 'anchor',
-    internal: true,
-    followable: true,
-    occurrences: 1,
-    followableOccurrences: 1,
-    nofollowOccurrences: 0,
-    anchors: ['Roof repair'],
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: 'page_services', limit: 100 },
-  }), {
-    project: projectName,
-    hasCrawlData: true,
-    runId: 'run_1',
-    nodeKey: 'page_services',
-    url: servicesPage.url,
-    inbound: [baseEdge],
-    outbound: [
-      {
-        ...baseEdge,
-        edgeKey: 'services-offsite',
-        sourceNodeKey: servicesPage.nodeKey,
-        sourceUrl: servicesPage.url,
-        targetNodeKey: null,
-        targetUrl: 'https://directory.example/citypoint',
-      },
-    ],
-    inboundTruncated: false,
-    outboundTruncated: false,
+  const broken = { state: 'complete' as const, checked: 40, found: 2, unverified: 0 }
+  seedRun(queryClient, 'run_1', { ...summary('run_1', 42), deadLinks: broken })
+  installSiteReads({
+    '/dead-links': {
+      ...broken,
+      runId: 'run_1',
+      total: 2,
+      nextCursor: null,
+      deadLinks: [
+        {
+          ...storedNeighbor('offers'),
+          findingKey: 'k1',
+          targetUrl: servicesPage.url,
+          evidence: { statusCode: 404, reason: 'http-error' },
+        },
+        {
+          ...storedNeighbor('summer'),
+          findingKey: 'k2',
+          targetUrl: 'https://directory.example/citypoint',
+          evidence: { statusCode: 404, reason: 'http-error' },
+        },
+      ],
+    },
   })
 
   renderSection(queryClient)
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-  fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
+  fireEvent.click(await screen.findByRole('tab', { name: /^Broken links 2$/ }))
 
-  const linksIn = screen.getByRole('region', { name: 'Links in (1)' })
-  const homeCell = within(linksIn).getByText('/')
-  expect(homeCell.getAttribute('title')).toBe('https://citypoint.example/')
-  expect(within(linksIn).queryByText('https://citypoint.example/')).toBeNull()
+  const sameSite = screen.getByRole('button', { name: '/services/roof-repair' })
+  expect(sameSite.getAttribute('title')).toBe(servicesPage.url)
+  expect(screen.queryByText(servicesPage.url)).toBeNull()
 
   // A genuinely cross-host target is never disguised as an internal path.
-  const linksOut = screen.getByRole('region', { name: 'Links out (1)' })
-  expect(within(linksOut).getByText('https://directory.example/citypoint')).not.toBeNull()
-})
-
-test('inspects a map page that is outside the loaded inventory window', async () => {
-  // The map holds every node while the inventory pages 200 at a time. This
-  // selects a node that is ONLY on the map, so the by-key read is the only
-  // thing that can supply its reasons.
-  const queryClient = makeClient()
-  seedInitialRootPage(queryClient)
-  const offWindowPage = {
-    ...contactPage,
-    nodeKey: 'page_far',
-    url: 'https://citypoint.example/far',
-    path: '/far',
-    indexabilityState: 'noindex',
-    indexabilityReasons: ['x-robots-noindex'],
-    healthState: 'hidden' as const,
-  }
-  // On the map, absent from the loaded inventory page.
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessGraphQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', maxNodes: 20_000, maxEdges: 50_000 },
-  }), {
-    project: projectName, hasCrawlData: true, runId: 'run_1', rootNodeKey: 'page_home',
-    layout: { state: 'ready', version: 'site-health-fa2-v2', computedAt: '2026-08-08T18:16:33.000Z' },
-    totalNodes: 3, totalEdges: 1,
-    nodes: [{ ...homePage, x: 0, y: 0 }, { ...servicesPage, x: 1, y: 1 }, { ...compactPage(offWindowPage), x: 2, y: 2 }],
-    edges: [], omittedNodes: 0, omittedEdges: 0, sampled: false,
-  })
-  const reads = installSiteReads({ '/crawl/pages': {
-    project: projectName, hasCrawlData: true, runId: 'run_1', total: 1, nextCursor: null,
-    healthStateFilter: null, pages: [offWindowPage],
-  } })
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: 'page_far', limit: 100 },
-  }), {
-    project: projectName, hasCrawlData: true, runId: 'run_1', nodeKey: 'page_far',
-    url: offWindowPage.url, inbound: [], outbound: [], inboundTruncated: false, outboundTruncated: false,
-  })
-
-  renderSection(queryClient)
-  // Select it from the MAP, which is the only place it appears.
-  fireEvent.click(screen.getByRole('button', { name: '/far' }))
-
-  // The by-key read is what supplies its reasons; without it this page would
-  // render as though the crawler gave no reason at all.
-  await waitFor(() => expect(
-    within(screen.getByRole('list', { name: 'Why this page is hidden' }))
-      .getByText('Hidden by X-Robots-Tag header'),
-  ).not.toBeNull())
-  expect(reads.filter(read => read.path.endsWith('/crawl/pages'))).toEqual([{ method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/crawl/pages', query: { runId: 'run_1', nodeKey: 'page_far', limit: '1' } }])
-  expect(within(screen.getByRole('list', { name: 'Why this page is hidden' })).queryByText('Hidden by meta robots tag')).toBeNull()
-})
-
-test('names a URL version opened from the map and says why it was not scored', async () => {
-  // The list leaves URL versions out, so the map is the only way to open one.
-  const queryClient = makeClient()
-  seedInitialRootPage(queryClient)
-  const copy = {
-    ...contactPage,
-    nodeKey: 'page_far_map',
-    url: 'https://citypoint.example/far?view=map',
-    path: '/far',
-    canonicalUrl: 'https://citypoint.example/far',
-    indexabilityState: 'unknown',
-    indexabilityReasons: ['canonical-to-other'],
-    healthState: 'hidden' as const,
-    auditState: 'url-version',
-    auditScore: null,
-    urlVersionOf: 'https://citypoint.example/far',
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessGraphQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', maxNodes: 20_000, maxEdges: 50_000 },
-  }), {
-    project: projectName, hasCrawlData: true, runId: 'run_1', rootNodeKey: 'page_home',
-    layout: { state: 'ready', version: 'site-health-fa2-v2', computedAt: '2026-08-08T18:16:33.000Z' },
-    totalNodes: 3, totalEdges: 0,
-    nodes: [{ ...homePage, x: 0, y: 0 }, { ...servicesPage, x: 1, y: 1 }, { ...compactPage(copy), x: 2, y: 2 }],
-    edges: [], omittedNodes: 0, omittedEdges: 0, sampled: false,
-  })
-  installSiteReads({
-    '/crawl/pages': { project: projectName, hasCrawlData: true, runId: 'run_1', total: 1, nextCursor: null, healthStateFilter: null, pages: [copy] },
-    '/crawl/pages/audit': {
-      state: 'not-audited', project: projectName, runId: 'run_1', complete: true, termination: null,
-      nodeKey: copy.nodeKey, url: copy.url, auditState: 'url-version', auditScore: null, factors: [], criticalDefects: [],
-    },
-  })
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: copy.nodeKey, limit: 100 },
-  }), {
-    project: projectName, hasCrawlData: true, runId: 'run_1', nodeKey: copy.nodeKey,
-    url: copy.url, inbound: [], outbound: [], inboundTruncated: false, outboundTruncated: false,
-  })
-
-  renderSection(queryClient)
-  fireEvent.click(screen.getByRole('button', { name: '/far' }))
-
-  await waitFor(() => expect(
-    within(screen.getByRole('list', { name: 'Why this page is hidden' })).getByText('URL version of /far, not scored'),
-  ).not.toBeNull())
-  await waitFor(() => expect(screen.getByText('This address is a URL version of another page, so it was not scored.')).not.toBeNull())
-})
-
-test('says the reasons are unknown when the single-page read fails', async () => {
-  // A failed read is not "this page has no reasons". Rendering it as such is
-  // indistinguishable from a page that genuinely has none.
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
-  vi.stubGlobal('fetch', fetchMock)
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-  })
-  queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_1')))
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({
-    client: heyClient, path: { name: projectName },
-  }), summary('run_1', 42))
-  seedRun(queryClient, 'run_1')
-  const offWindowPage = {
-    ...contactPage, nodeKey: 'page_far', url: 'https://citypoint.example/far', path: '/far',
-    indexabilityState: 'noindex', indexabilityReasons: ['x-robots-noindex'], healthState: 'hidden' as const,
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessGraphQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', maxNodes: 20_000, maxEdges: 50_000 },
-  }), {
-    project: projectName, hasCrawlData: true, runId: 'run_1', rootNodeKey: 'page_home',
-    layout: { state: 'ready', version: 'site-health-fa2-v2', computedAt: '2026-08-08T18:16:33.000Z' },
-    totalNodes: 3, totalEdges: 1,
-    nodes: [{ ...homePage, x: 0, y: 0 }, { ...servicesPage, x: 1, y: 1 }, { ...offWindowPage, x: 2, y: 2 }],
-    edges: [], omittedNodes: 0, omittedEdges: 0, sampled: false,
-  })
-
-  renderSection(queryClient)
-  fireEvent.click(screen.getByRole('button', { name: '/far' }))
-
-  // The by-key read is left to fail against the stubbed 500.
-  await waitFor(() => expect(
-    screen.getByText(/any reason this page is hidden is unknown/i),
-  ).not.toBeNull())
-  expect(screen.queryByRole('list', { name: 'Why this page is hidden' })).toBeNull()
-})
-
-test('keeps a filtered selection until the server says it does not match', async () => {
-  for (const filterState of ['applied', 'unavailable-legacy-scan'] as const) {
-    const queryClient = makeClient()
-    seedInitialRootPage(queryClient)
-    const hiddenPage = { ...contactPage, nodeKey: 'page_hidden_far', url: 'https://citypoint.example/thanks', path: '/thanks', indexabilityState: 'noindex', indexabilityReasons: ['meta-robots-noindex'], healthState: 'hidden' as const }
-    const hiddenInput = { client: heyClient, path: { name: projectName }, query: { runId: 'run_1', healthState: 'hidden', urlVersions: 'exclude', limit: 200, sort: 'path' } } as const
-    const hiddenResponse = { project: projectName, hasCrawlData: true, runId: 'run_1', total: 1, nextCursor: null, healthStateFilter: 'applied', pages: [hiddenPage] }
-    queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(hiddenInput), { pages: [hiddenResponse], pageParams: [hiddenInput] })
-    const deferred = deferredResponse()
-    const reads = installSiteReads({ '/crawl/pages': deferred.promise })
-    const answer = jsonResponse({ project: projectName, hasCrawlData: true, runId: 'run_1', total: 0, nextCursor: null, healthStateFilter: filterState, pages: [] })
-    try {
-      renderSection(queryClient)
-      fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-      fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
-      fireEvent.change(screen.getByRole('combobox', { name: 'Filter pages by status' }), { target: { value: 'hidden' } })
-      await screen.findByRole('button', { name: '/thanks' })
-      await waitFor(() => expect(reads.filter(read => read.path.endsWith('/crawl/pages'))).toHaveLength(1))
-      expect(screen.getByRole('heading', { name: '/services/roof-repair', level: 3 })).not.toBeNull()
-      expect(screen.getByText('Loading page details…')).not.toBeNull()
-      expect(reads).toEqual([{ method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/crawl/pages', query: { runId: 'run_1', healthState: 'hidden', nodeKey: 'page_services', limit: '1' } }])
-      await act(async () => { deferred.resolve(answer) })
-      if (filterState === 'applied') {
-        await screen.findByText('Select a page to inspect its internal links and crawl signals.')
-        expect(screen.queryByRole('heading', { name: '/services/roof-repair', level: 3 })).toBeNull()
-      } else {
-        await waitFor(() => expect(screen.queryByText('Loading page details…')).toBeNull())
-        expect(screen.getByRole('heading', { name: '/services/roof-repair', level: 3 })).not.toBeNull()
-      }
-    } finally {
-      deferred.resolve(answer)
-      await act(async () => { await deferred.promise })
-      cleanup()
-      queryClient.clear()
-    }
-  }
-})
-
-test('says so when a scan is too old to filter, instead of showing an empty list', () => {
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
-  vi.stubGlobal('fetch', fetchMock)
-  const queryClient = makeClient()
-  const legacyInput = {
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', healthState: 'hidden', urlVersions: 'exclude', limit: 200, sort: 'path' },
-  } as const
-  const legacyResponse = {
-    project: projectName, hasCrawlData: true, runId: 'run_1', total: 0, nextCursor: null,
-    healthStateFilter: 'unavailable-legacy-scan' as const, pages: [],
-  }
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey(legacyInput), legacyResponse)
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesInfiniteQueryKey(legacyInput), {
-    pages: [legacyResponse], pageParams: [legacyInput],
-  })
-
-  renderSection(queryClient)
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-  fireEvent.change(screen.getByRole('combobox', { name: 'Filter pages by status' }), { target: { value: 'hidden' } })
-
-  expect(screen.getByText('This scan cannot be filtered. Run a new scan to filter its pages.')).not.toBeNull()
-})
-
-test('leads the site sections list with the root page, which is in no folder', async () => {
-  // The sections list shows folders, and the home page belongs to none of
-  // them, so it used to be the one page with nowhere to click.
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
-  vi.stubGlobal('fetch', fetchMock)
-  const queryClient = makeClient()
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: 'page_home', limit: 100 },
-  }), {
-    project: projectName, hasCrawlData: true, runId: 'run_1', nodeKey: 'page_home',
-    url: homePage.url, inbound: [], outbound: [], inboundTruncated: false, outboundTruncated: false,
-  })
-
-  renderSection(queryClient)
-
-  const sections = screen.getByRole('complementary', { name: 'Site sections' })
-  const rows = within(sections).getAllByRole('listitem')
-  // The root leads the list, written as the path it is.
-  expect(within(rows[0]!).getByRole('button', { name: '/' })).not.toBeNull()
-  expect(within(rows[1]!).getByRole('button', { name: '/services' })).not.toBeNull()
-
-  // And it selects the root page rather than a folder path.
-  fireEvent.click(within(rows[0]!).getByRole('button', { name: '/' }))
-  await waitFor(() => expect(
-    screen.getByRole('heading', { name: '/', level: 3 }),
-  ).not.toBeNull())
-})
-
-/** A map with both kinds of link, and a page reachable only through the nav. */
-function seedTemplateLinkGraph(overrides: Record<string, unknown> = {}) {
-  const queryClient = makeClient()
-  seedRun(queryClient, 'run_1', summary('run_1', 42), {
-    totalEdges: 2,
-    totalTemplateEdges: 1,
-    totalContentEdges: 1,
-    nodes: [
-      { ...homePage, x: 0, y: 0 },
-      { ...servicesPage, x: 1, y: 1 },
-      { ...contactPage, x: -1, y: 1 },
-    ],
-    edges: [contentEdge, templateEdge],
-    ...overrides,
-  })
-  return queryClient
-}
-
-test('toggling menu and footer links changes the visible count without moving a page', () => {
-  renderSection(seedTemplateLinkGraph())
-
-  const toggle = screen.getByRole('checkbox', { name: 'Show menu and footer links' }) as HTMLInputElement
-  expect(toggle.checked).toBe(false)
-  expect(toggle.disabled).toBe(false)
-  expect(screen.getByTestId('site-map-link-counts').textContent)
-    .toBe('1 link in your page text. 1 menu and footer link hidden.')
-
-  // The renderer holds EVERY edge and is told to hide the template ones.
-  // Handing it a shorter list instead would rebuild the renderer on a
-  // checkbox, which is what used to kill the map.
-  expect(screen.getByTestId('site-map-edge-keys').textContent).toBe('home-services,nav-contact')
-  expect(screen.getByTestId('site-map-show-template').textContent).toBe('false')
-
-  const positionsBefore = screen.getByTestId('site-map-node-positions').textContent
-  const edgeIdentityBefore = screen.getByTestId('site-map-edges-identity').textContent
-  fireEvent.click(toggle)
-
-  expect(screen.getByTestId('site-map-edge-keys').textContent).toBe('home-services,nav-contact')
-  expect(screen.getByTestId('site-map-show-template').textContent).toBe('true')
-  expect(screen.getByTestId('site-map-link-counts').textContent)
-    .toBe('1 link in your page text, 1 menu and footer.')
-  // The layout was published without template links, so drawing them is a
-  // rendering change only: nothing re-runs and no page moves.
-  expect(screen.getByTestId('site-map-node-positions').textContent).toBe(positionsBefore)
-  expect(screen.getByTestId('site-map-edges-identity').textContent).toBe(edgeIdentityBefore)
-})
-
-test('omits link-filter explanations and controls when the map has no links', () => {
-  const queryClient = makeClient()
-  seedRun(queryClient, 'run_1', {
-    ...summary('run_1', 1),
-    counts: {
-      pagesDiscovered: 1,
-      pagesFetched: 1,
-      pagesEligible: 1,
-      edges: 0,
-      findings: 0,
-    },
-  }, {
-    totalNodes: 1,
-    totalEdges: 0,
-    totalTemplateEdges: 0,
-    totalContentEdges: 0,
-    nodes: [{ ...homePage, x: 0, y: 0 }],
-    edges: [],
-  })
-
-  renderSection(queryClient)
-
-  expect(screen.getByRole('heading', { name: 'Site map' })).not.toBeNull()
-  expect(screen.queryByTestId('site-map-link-counts')).toBeNull()
-  expect(screen.queryByRole('checkbox', { name: 'Show menu and footer links' })).toBeNull()
-  expect(screen.queryByRole('button', {
-    name: `${LINK_SPLIT_HELP} ${RULE_HELP.applied}`,
-  })).toBeNull()
-})
-
-test('disables the toggle in plain words when a scan is too small to classify', () => {
-  renderSection(seedTemplateLinkGraph({
-    templateDetection: 'unavailable-too-few-pages',
-    totalTemplateEdges: 0,
-    totalContentEdges: 2,
-  }))
-
-  const toggle = screen.getByRole('checkbox', { name: 'Show menu and footer links' }) as HTMLInputElement
-  expect(toggle.disabled).toBe(true)
-  expect(screen.getByRole('button', {
-    name: `${LINK_SPLIT_HELP} ${TOO_FEW_HELP}`,
-  })).not.toBeNull()
-  // It must not claim a split it could not make, so every link is drawn.
-  expect(screen.getByTestId('site-map-link-counts').textContent).toBe('All 2 links shown.')
-  expect(screen.getByTestId('site-map-edge-keys').textContent).toBe('home-services,nav-contact')
-})
-
-test('disables the toggle and explains a scan that predates the split', () => {
-  renderSection(seedTemplateLinkGraph({ templateDetection: 'unavailable-legacy-scan' }))
-
-  expect((screen.getByRole('checkbox', { name: 'Show menu and footer links' }) as HTMLInputElement).disabled).toBe(true)
-  expect(screen.getByRole('button', {
-    name: `${LINK_SPLIT_HELP} ${LEGACY_SPLIT_HELP}`,
-  })).not.toBeNull()
-  expect(screen.getByTestId('site-map-edge-keys').textContent).toBe('home-services,nav-contact')
-  expect(screen.getByTestId('site-map-show-template').textContent).toBe('true')
-})
-
-// Asserting the record's own value, not a substring of it, so the test cannot
-// keep passing once the shipped copy says something different.
-test.each([
-  'applied',
-  'applied-placement',
-  'applied-placement-with-ubiquity',
-  'applied-placement-partial',
-] as const)('renders the shipped rule copy for %s, and keeps the control usable', (templateDetection) => {
-  // These counts are the output of a rule, and the rule changes between scans.
-  // A reader who cannot see which rule produced the split cannot tell a real
-  // change on the site from a change in how it was measured.
-  renderSection(seedTemplateLinkGraph({ templateDetection }))
-
-  // The explanation moved into a keyboard-reachable tooltip whose accessible
-  // name IS the shipped string. Nothing was dropped in the compression.
-  const help = `${LINK_SPLIT_HELP} ${RULE_HELP[templateDetection]}`
-  expect(screen.getByRole('button', { name: help })).not.toBeNull()
-  // It answers "so what" BEFORE "which rule": a reader wants to know why the
-  // map hides most of their links, not which algorithm decided it.
-  const trigger = screen.getByRole('button', { name: help })
-  fireEvent.focus(trigger)
-  expect(screen.getByText(help).getAttribute('aria-hidden')).toBe('true')
-  fireEvent.keyDown(trigger, { key: 'Escape' })
-  expect(screen.queryByText(help)).toBeNull()
-  // The visible line is the numbers, in words a reader owns.
-  expect(screen.getByTestId('site-map-link-counts').textContent)
-    .toBe('1 link in your page text. 1 menu and footer link hidden.')
-  // Every one of these states DID split the links, so the toggle works and the
-  // counts are real.
-  expect((screen.getByRole('checkbox', { name: 'Show menu and footer links' }) as HTMLInputElement).disabled).toBe(false)
+  const crossSite = screen.getByRole('button', { name: 'https://directory.example/citypoint' })
+  expect(crossSite.getAttribute('title')).toBe('https://directory.example/citypoint')
 })
 
 test('names what a capped map was given against the whole scan', () => {
-  // "Shown" belongs to the map's own count of the links it draws, so the cap
-  // line says what the map holds, not what it shows.
   const queryClient = makeClient()
-  seedRun(queryClient, 'run_1', summary('run_1', 42), { sampled: true, totalNodes: 5, totalEdges: 9, omittedNodes: 3, omittedEdges: 8 })
+  seedRun(queryClient, 'run_1', summary('run_1', 42), {
+    sampled: true, totalNodes: 5, totalEdges: 9, omittedNodes: 3, omittedEdges: 8,
+  })
   renderSection(queryClient)
+  fireEvent.click(within(numbersStrip()).getByRole('tab', { name: /of 42 found/ }))
 
   expect(screen.getByText('Map limited to 2 of 5 pages and 1 of 9 links')).not.toBeNull()
-  expect(screen.queryByText(/^Showing/)).toBeNull()
 })
-
-test('says when a map\'s page positions still include the nav mesh', () => {
-  for (const staleLayout of [true, false]) {
-    const queryClient = seedTemplateLinkGraph({ layout: {
-      state: 'ready', version: 'site-health-fa2-v2', computedAt: '2026-08-08T18:16:33.000Z', templateLinksExcluded: !staleLayout,
-    } })
-    renderSection(queryClient)
-    const help = `${LINK_SPLIT_HELP} ${RULE_HELP.applied}${staleLayout ? ` ${STALE_LAYOUT_HELP}` : ''}`
-    expect(screen.getByRole('button', { name: help })).not.toBeNull()
-    if (!staleLayout) expect(screen.queryByRole('button', { name: `${LINK_SPLIT_HELP} ${RULE_HELP.applied} ${STALE_LAYOUT_HELP}` })).toBeNull()
-    cleanup()
-    queryClient.clear()
-  }
-})
-
-test('reads an empty page-text link set as a finding, with the real hidden counts', async () => {
-  // canonry.ai: the homepage has 49 inbound / 30 outbound links but only 1
-  // inbound / 5 outbound CONTENT links. With menu and footer hidden (the
-  // default) a page whose only connections are chrome drew nothing and said
-  // nothing, so a correct and interesting result looked like a broken map.
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
-  vi.stubGlobal('fetch', fetchMock)
-  const queryClient = seedTemplateLinkGraph()
-  const templateEdge = (edgeKey: string, sourceNodeKey: string, targetNodeKey: string) => ({
-    edgeKey,
-    sourceNodeKey,
-    sourceUrl: `https://citypoint.example/${sourceNodeKey}`,
-    targetNodeKey,
-    targetUrl: `https://citypoint.example/${targetNodeKey}`,
-    relation: 'anchor',
-    internal: true,
-    followable: true,
-    occurrences: 1,
-    followableOccurrences: 1,
-    nofollowOccurrences: 0,
-    anchors: ['Home'],
-    isTemplate: true,
-    templateRatio: 0.9,
-  })
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: 'page_services', limit: 100 },
-  }), {
-    project: projectName,
-    hasCrawlData: true,
-    runId: 'run_1',
-    nodeKey: 'page_services',
-    url: servicesPage.url,
-    templateDetection: 'applied',
-    linkKind: 'all',
-    // Only nav links point here, which is the whole finding.
-    inbound: [templateEdge('t1', 'page_home', 'page_services'), templateEdge('t2', 'page_contact', 'page_services')],
-    outbound: [],
-    inboundTruncated: false,
-    outboundTruncated: false,
-  })
-
-  renderSection(queryClient)
-  fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
-
-  // Named counts, not an apology and not silence.
-  expect(await screen.findByText('No links in the page text point here. 2 menu and footer links hidden.')).toBeTruthy()
-  // Zero of ANY kind is a different fact and says so.
-  expect(screen.getByText('This page links to nothing.')).toBeTruthy()
-
-  // Switching nav links on shows them rather than the finding.
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Show menu and footer links' }))
-  expect(screen.queryByText('No links in the page text point here. 2 menu and footer links hidden.')).toBeNull()
-})
-
-test('the link tiles count exactly what the tables list, in both toggle states', async () => {
-  // Reported on canonry.ai: the tiles read "Links in 48 / Links out 26" while
-  // the tables directly beneath read "(1)" and "(2)". Both were right, and
-  // side by side with no labels the pair read as a broken table.
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
-  vi.stubGlobal('fetch', fetchMock)
-  // The crawl's own totals for this page must match the links seeded below,
-  // the way a real crawl's do: 5 unique inbound edges, 2 outbound.
-  const servicesWithLinks = { ...servicesPage, inboundUniqueEdges: 5, outboundUniqueEdges: 2 }
-  const queryClient = seedTemplateLinkGraph({
-    nodes: [
-      { ...homePage, x: 0, y: 0 },
-      { ...servicesWithLinks, x: 1, y: 1 },
-      { ...contactPage, x: -1, y: 1 },
-    ],
-  })
-
-  const link = (edgeKey: string, isTemplate: boolean) => ({
-    edgeKey,
-    sourceNodeKey: 'page_home',
-    sourceUrl: 'https://citypoint.example/',
-    targetNodeKey: 'page_services',
-    targetUrl: servicesPage.url,
-    relation: 'anchor',
-    internal: true,
-    followable: true,
-    occurrences: 1,
-    followableOccurrences: 1,
-    nofollowOccurrences: 0,
-    anchors: ['Roof repair'],
-    isTemplate,
-    templateRatio: isTemplate ? 0.9 : 0.1,
-  })
-  // One content link in among four nav links in; two content links out.
-  const inbound = [link('in-content', false), ...Array.from({ length: 4 }, (_, i) => link(`in-nav-${i}`, true))]
-  const outbound = [link('out-a', false), link('out-b', false)]
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: 'page_services', limit: 100 },
-  }), {
-    project: projectName,
-    hasCrawlData: true,
-    runId: 'run_1',
-    nodeKey: 'page_services',
-    url: servicesPage.url,
-    templateDetection: 'applied',
-    linkKind: 'all',
-    inbound,
-    outbound,
-    inboundTruncated: false,
-    outboundTruncated: false,
-  })
-
-  renderSection(queryClient)
-  fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
-
-  const tile = (label: string) => {
-    const term = screen.getByText(label)
-    return term.parentElement as HTMLElement
-  }
-
-  // Filter ON (the default): tile and table agree on the content-only count,
-  // and the hidden amount is named rather than silently dropped.
-  await waitFor(() => expect(within(tile('Links in')).getByText('1')).toBeTruthy())
-  expect(within(tile('Links in')).getByText('4 menu and footer hidden')).toBeTruthy()
-  expect(screen.getByRole('region', { name: 'Links in (1)' })).toBeTruthy()
-  // The hidden count is exactly the difference between the two states.
-  expect(within(tile('Links out')).getByText('2')).toBeTruthy()
-  expect(within(tile('Links out')).queryByText(/menu and footer hidden/)).toBeNull()
-  expect(screen.getByRole('region', { name: 'Links out (2)' })).toBeTruthy()
-
-  // Depth and importance are full-graph values, and the panel says so rather
-  // than letting them look filtered.
-  // The standalone footnote is gone: `siteHealthMetricHelp` already appends
-  // that same sentence to both tiles it describes, so the page said it twice.
-  expect(screen.getByRole('button', { name: METRIC_HELP.clicksFromHome })).toBeTruthy()
-  expect(screen.getByRole('button', { name: METRIC_HELP.linkImportance })).toBeTruthy()
-
-  // Filter OFF: both show totals and the secondary line disappears.
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Show menu and footer links' }))
-  expect(within(tile('Links in')).getByText('5')).toBeTruthy()
-  expect(within(tile('Links in')).queryByText(/menu and footer hidden/)).toBeNull()
-  expect(screen.getByRole('region', { name: 'Links in (5)' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: METRIC_HELP.clicksFromHome })).toBeTruthy()
-})
-
-test('a link tile never presents a bounded count as a total', async () => {
-  const cases = [
-    { state: 'complete', total: 48, visible: 1, hidden: 47, truncated: false, showAll: false, value: '1', note: '47 menu and footer hidden', help: 'How many other pages link to this page. Right now this counts only links written in your page text. Menu and footer links are hidden.' },
-    { state: 'complete', total: 500, visible: 60, hidden: 40, truncated: true, showAll: false, value: '60+', note: 'At least 40 menu and footer hidden', help: 'How many other pages link to this page. Right now this counts only links written in your page text. Menu and footer links are hidden.' },
-    { state: 'complete', total: 48, visible: 1, hidden: 47, truncated: false, showAll: true, value: '48', note: null, help: 'How many other pages link to this page. This counts every link, including menu and footer.' },
-    { state: 'complete', total: 3, visible: 3, hidden: 0, truncated: false, showAll: false, value: '3', note: null, help: 'How many other pages link to this page. Right now this counts only links written in your page text. Menu and footer links are hidden.' },
-    { state: 'pending', total: 48, visible: 1, hidden: 47, truncated: false, showAll: false, value: '48', note: null, help: 'How many other pages link to this page. This counts every link, including menu and footer.' },
-    { state: 'error', total: 48, visible: 1, hidden: 47, truncated: false, showAll: false, value: '48', note: null, help: 'How many other pages link to this page. This counts every link, including menu and footer.' },
-  ] as const
-  for (const row of cases) {
-    const queryClient = seedTemplateLinkGraph({ nodes: [{ ...homePage, x: 0, y: 0 }, { ...servicesPage, inboundUniqueEdges: row.total, x: 1, y: 1 }, { ...contactPage, x: -1, y: 1 }] })
-    const deferred = deferredResponse()
-    const edges = Array.from({ length: row.visible + row.hidden }, (_, index) => storedNeighbor(`edge-${index}`, index >= row.visible))
-    const response = { project: projectName, hasCrawlData: true, runId: 'run_1', nodeKey: 'page_services', url: servicesPage.url, templateDetection: 'applied', linkKind: 'all', inbound: edges, outbound: [], inboundTruncated: row.truncated, outboundTruncated: false }
-    const key = getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({ client: heyClient, path: { name: projectName }, query: { runId: 'run_1', nodeKey: 'page_services', limit: 100 } })
-    if (row.state === 'complete') queryClient.setQueryData(key, response)
-    else { queryClient.removeQueries({ queryKey: key }); installSiteReads({ '/internal-links/neighbors': row.state === 'pending' ? deferred.promise : jsonResponse({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Neighbor evidence unavailable' } }, 503) }) }
-    try {
-      renderSection(queryClient)
-      fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
-      if (row.showAll) fireEvent.click(screen.getByRole('checkbox', { name: 'Show menu and footer links' }))
-      if (row.state === 'pending') await screen.findByText('Loading page links…')
-      if (row.state === 'error') await screen.findByText('Page links could not be loaded.')
-      const tile = screen.getByText('Links in').parentElement!
-      await waitFor(() => expect(within(tile).getByText(row.value)).not.toBeNull())
-      expect(within(tile).getByRole('button', { name: row.help })).not.toBeNull()
-      if (row.note) expect(within(tile).getByText(row.note)).not.toBeNull()
-      else expect(within(tile).queryByText(/menu and footer hidden/)).toBeNull()
-      if (row.state === 'complete') expect(screen.getByRole('region', { name: `Links in (${row.showAll ? row.visible + row.hidden : row.visible})` })).not.toBeNull()
-      if (row.total === 500) { fireEvent.click(screen.getByRole('checkbox', { name: 'Show menu and footer links' })); expect(within(tile).getByText('500')).not.toBeNull(); expect(within(tile).queryByText(/menu and footer hidden/)).toBeNull(); expect(within(tile).getByRole('button', { name: 'How many other pages link to this page. This counts every link, including menu and footer.' })).not.toBeNull() }
-    } finally {
-      deferred.resolve(jsonResponse(response))
-      await act(async () => { await deferred.promise })
-      cleanup()
-      queryClient.clear()
-    }
-  }
-
-})
-
-test('presents server-filtered link counts and rows in both toggle states', async () => {
-  // Stored API receipts already exclude self-links. This UI contract checks
-  // the two remaining inbound categories and exact table/count presentation.
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
-  vi.stubGlobal('fetch', fetchMock)
-  // 2 real inbound (1 content, 1 nav) and 1 real outbound, as the crawl's own
-  // page metrics count them: the self-link is in neither, at either layer.
-  const servicesWithLinks = { ...servicesPage, inboundUniqueEdges: 2, outboundUniqueEdges: 1 }
-  const queryClient = seedTemplateLinkGraph({
-    nodes: [
-      { ...homePage, x: 0, y: 0 },
-      { ...servicesWithLinks, x: 1, y: 1 },
-      { ...contactPage, x: -1, y: 1 },
-    ],
-  })
-  const link = (edgeKey: string, from: string, to: string, isTemplate: boolean) => ({
-    edgeKey,
-    sourceNodeKey: from,
-    sourceUrl: `https://citypoint.example/${from}`,
-    targetNodeKey: to,
-    targetUrl: `https://citypoint.example/${to}`,
-    relation: 'anchor',
-    internal: true,
-    followable: true,
-    occurrences: 1,
-    followableOccurrences: 1,
-    nofollowOccurrences: 0,
-    anchors: isTemplate ? [] : ['Roof repair'],
-    isTemplate,
-    templateRatio: isTemplate ? 0.9 : 0.1,
-  })
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: 'page_services', limit: 100 },
-  }), {
-    project: projectName,
-    hasCrawlData: true,
-    runId: 'run_1',
-    nodeKey: 'page_services',
-    url: servicesPage.url,
-    templateDetection: 'applied',
-    linkKind: 'all',
-    // The API no longer returns the self-link in either direction: the writer
-    // drops it and the migration cleared the stored ones.
-    inbound: [link('in-content', 'page_home', 'page_services', false), link('in-nav', 'page_contact', 'page_services', true)],
-    outbound: [link('out-content', 'page_services', 'page_home', false)],
-    inboundTruncated: false,
-    outboundTruncated: false,
-  })
-
-  renderSection(queryClient)
-  fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
-
-  const tile = (label: string) => screen.getByText(label).parentElement as HTMLElement
-
-  // Filter on: tiles match the server's content-only table input.
-  await waitFor(() => expect(within(tile('Links in')).getByText('1')).toBeTruthy())
-  expect(within(tile('Links in')).getByText('1 menu and footer hidden')).toBeTruthy()
-  expect(screen.getByRole('region', { name: 'Links in (1)' })).toBeTruthy()
-  expect(within(tile('Links out')).getByText('1')).toBeTruthy()
-  expect(screen.getByRole('region', { name: 'Links out (1)' })).toBeTruthy()
-
-  // Filter off: tiles show the crawl's totals, which also exclude the
-  // self-link, and the tables agree with them.
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Show menu and footer links' }))
-  expect(within(tile('Links in')).getByText('2')).toBeTruthy()
-  expect(screen.getByRole('region', { name: 'Links in (2)' })).toBeTruthy()
-  expect(within(tile('Links out')).getByText('1')).toBeTruthy()
-  expect(screen.getByRole('region', { name: 'Links out (1)' })).toBeTruthy()
-})
-
-test('the tile tooltips are keyboard reachable and follow the menu and footer toggle', async () => {
-  const fetchMock = vi.fn(async () => new Response('{}', { status: 500 }))
-  vi.stubGlobal('fetch', fetchMock)
-  const servicesWithLinks = { ...servicesPage, inboundUniqueEdges: 2, outboundUniqueEdges: 1 }
-  const queryClient = seedTemplateLinkGraph({
-    nodes: [
-      { ...homePage, x: 0, y: 0 },
-      { ...servicesWithLinks, x: 1, y: 1 },
-      { ...contactPage, x: -1, y: 1 },
-    ],
-  })
-  const link = (edgeKey: string, from: string, to: string, isTemplate: boolean) => ({
-    edgeKey,
-    sourceNodeKey: from,
-    sourceUrl: `https://citypoint.example/${from}`,
-    targetNodeKey: to,
-    targetUrl: `https://citypoint.example/${to}`,
-    relation: 'anchor',
-    internal: true,
-    followable: true,
-    occurrences: 1,
-    followableOccurrences: 1,
-    nofollowOccurrences: 0,
-    anchors: isTemplate ? [] : ['Roof repair'],
-    isTemplate,
-    templateRatio: isTemplate ? 0.9 : 0.1,
-  })
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessInternalLinksNeighborsQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-    query: { runId: 'run_1', nodeKey: 'page_services', limit: 100 },
-  }), {
-    project: projectName,
-    hasCrawlData: true,
-    runId: 'run_1',
-    nodeKey: 'page_services',
-    url: servicesPage.url,
-    templateDetection: 'applied',
-    linkKind: 'all',
-    inbound: [link('in-content', 'page_home', 'page_services', false), link('in-nav', 'page_contact', 'page_services', true)],
-    outbound: [link('out-content', 'page_services', 'page_home', false)],
-    inboundTruncated: false,
-    outboundTruncated: false,
-  })
-
-  renderSection(queryClient)
-  fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
-
-  // The explanation is the trigger's accessible name, so a screen reader gets
-  // it without a hover ever happening.
-  await waitFor(() => expect(screen.getByRole('button', { name: METRIC_HELP.linksInFiltered })).toBeTruthy())
-  expect(screen.getByRole('button', { name: METRIC_HELP.linksOutFiltered })).toBeTruthy()
-  expect(screen.getByRole('button', { name: METRIC_HELP.clicksFromHome })).toBeTruthy()
-  expect(screen.getByRole('button', { name: METRIC_HELP.linkImportance })).toBeTruthy()
-
-  // Focus alone reveals the bubble, so the copy is not hover-only.
-  const trigger = screen.getByRole('button', { name: METRIC_HELP.linksInFiltered })
-  expect(trigger.getAttribute('aria-expanded')).toBe('false')
-  fireEvent.focus(trigger)
-  expect(trigger.getAttribute('aria-expanded')).toBe('true')
-  expect(screen.getByText(METRIC_HELP.linksInFiltered).getAttribute('aria-hidden')).toBe('true')
-  fireEvent.keyDown(trigger, { key: 'Escape' })
-  expect(trigger.getAttribute('aria-expanded')).toBe('false')
-  expect(screen.queryByText(METRIC_HELP.linksInFiltered)).toBeNull()
-
-  // Toggle off the filter and the two filterable tiles stop claiming to be
-  // content-only, while the two full-graph tiles are untouched.
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Show menu and footer links' }))
-  expect(screen.getByRole('button', { name: METRIC_HELP.linksInAll })).toBeTruthy()
-  expect(screen.getByRole('button', { name: METRIC_HELP.linksOutAll })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: METRIC_HELP.linksInFiltered })).toBeNull()
-  expect(screen.getByRole('button', { name: METRIC_HELP.clicksFromHome })).toBeTruthy()
-  expect(screen.getByRole('button', { name: METRIC_HELP.linkImportance })).toBeTruthy()
-
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-  for (const [columnName, help] of [['Links in', METRIC_HELP.linksInAll], ['Links out', METRIC_HELP.linksOutAll], ['Score', METRIC_HELP.technicalScore]] as const) {
-    const column = within(screen.getByRole('region', { name: 'Pages' })).getAllByRole('columnheader').find(header => header.textContent?.trim() === columnName)
-    expect(column).toBeDefined()
-    expect(within(column!).getByRole('button', { name: help })).not.toBeNull()
-  }
-  fireEvent.click(screen.getByRole('button', { name: '/services/roof-repair' }))
-  const neighbors = screen.getByRole('region', { name: 'Links in (2)' })
-  expect(within(neighbors).getByRole('button', { name: METRIC_HELP.linkTimes })).not.toBeNull()
-
-})
-
-function seedExactProgress(queryClient: QueryClient, phase: 'failed' | 'cancelled' | 'queued' | 'checking') {
-  const status = phase === 'checking' ? 'running' : phase
-  queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_selected', status, false), scan('run_1')))
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey({
-    client: heyClient, path: { name: projectName, runId: 'run_selected' },
-  }), {
-    project: projectName, runId: 'run_selected', status, phase,
-    attempt: null, layout: { state: 'pending', layoutVersion: null, failureCode: null, updatedAt: null },
-    error: status === 'failed' ? 'The crawl could not reach the sitemap.' : null,
-  })
-}
 
 test.each(['failed', 'cancelled'] as const)('managed scans hide %s recovery in regular and embedded views', phase => {
   for (const surface of ['regular', 'embed'] as const) {
-    window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] },
+    window.__CANONRY_CONFIG__ = {
+      dashboard: { managedRunKinds: ['site-audit'] },
       ...(surface === 'embed' ? { embed: { enabled: true } } : {}),
     }
     const queryClient = makeClient()
     seedExactProgress(queryClient, phase)
     renderSection(queryClient, { initialRunId: 'run_selected' }, 'viewer')
     expect(screen.getByRole('alert', { name: 'Audit scan recovery' }).textContent).toContain(phase === 'failed' ? 'Scan failed' : 'Scan cancelled')
-    expect(screen.queryByRole('button', { name: /Run scan|Run Agent Readiness audit scan/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Scan again|Scan the site|Run scan/ })).toBeNull()
     cleanup()
     queryClient.clear()
   }
@@ -3102,14 +2047,20 @@ test.each(['failed', 'cancelled'] as const)('managed scans hide %s recovery in r
 test('managed scans guard the dispatcher before releasing a pinned run', () => {
   const queryClient = makeClient()
   seedExactProgress(queryClient, 'failed')
-  const onReleaseInitialRun = vi.fn()
-  renderSection(queryClient, { initialRunId: 'run_selected', onReleaseInitialRun }, 'viewer')
-  // Exercise an already-rendered plain Button: dispatch must not trust its visibility.
+  const onRunChange = vi.fn()
+  queryClient.setQueryData(projectKey(), storedProject(25))
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AccountProvider account={null} apiKey={{ id: 'project-writer', projectId, readOnly: false, scopes: ['*'] }}>
+        <SiteHealthSection projectName={projectName} projectId={projectId} initialRunId="run_selected" onRunChange={onRunChange} />
+      </AccountProvider>
+    </QueryClientProvider>,
+  )
   const button = screen.getByRole('button', { name: 'Run scan again' })
   window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
   fireEvent.click(button)
   expect(mutationMock.mutate).not.toHaveBeenCalled()
-  expect(onReleaseInitialRun).not.toHaveBeenCalled()
+  expect(onRunChange).not.toHaveBeenCalled()
   expect(screen.getByRole('alert', { name: 'Audit scan recovery' })).not.toBeNull()
 })
 
@@ -3123,18 +2074,19 @@ test.each(['header', 'failed'] as const)('managed scans preserve admin launches 
       props = { initialRunId: 'run_selected' }
     }
     renderSection(queryClient, props, role)
-    const buttons = screen.queryAllByRole('button', { name: /Run scan|Run Agent Readiness audit scan/ })
+    const buttons = screen.queryAllByRole('button', { name: /Scan again|Run scan again/ })
     if (role === 'viewer') {
       expect(buttons).toHaveLength(0)
-      expect(screen.queryByText('Scan settings')).toBeNull()
-      expect(screen.queryByRole('checkbox', { name: 'Check dead links' })).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
     } else {
       expect(buttons.length).toBeGreaterThan(0)
       fireEvent.click(buttons.at(-1)!)
+      const sheet = screen.getByRole('dialog', { name: /Scan again|Scan the site/ })
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Start scan' }))
       expect(mutationMock.mutate).toHaveBeenCalledWith(expect.objectContaining({
         projectName,
         projectId,
-        body: { checkDeadLinks: false },
+        body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, sites: [] },
       }))
     }
     cleanup()
@@ -3148,9 +2100,9 @@ test.each(['queued', 'checking'] as const)('managed viewer retains operator-star
   const queryClient = makeClient()
   seedExactProgress(queryClient, phase)
   renderSection(queryClient, { initialRunId: 'run_selected' }, 'viewer')
-  const progress = screen.getByRole('status', { name: 'Current scan progress' })
-  expect(progress.textContent).toContain(phase === 'queued' ? 'Waiting to start' : 'Checking pages')
-  expect(screen.queryByRole('button', { name: /Run scan/ })).toBeNull()
+  const progress = screen.getByRole('region', { name: 'Current scan progress' })
+  expect(within(progress).getByRole('status').textContent).toContain(phase === 'queued' ? 'Waiting to start' : 'Checking pages')
+  expect(screen.queryByRole('button', { name: /Scan again|Scan the site|Run scan/ })).toBeNull()
 })
 
 test.each(['running', 'failed', 'partial'] as const)('managed viewer retains map, pages, page evidence and %s explanation', state => {
@@ -3159,6 +2111,7 @@ test.each(['running', 'failed', 'partial'] as const)('managed viewer retains map
   if (state === 'partial') {
     queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_1', 'partial')))
     seedRun(queryClient, 'run_1', summary('run_1', 42, false))
+    queryClient.setQueryData(scoreKey('run_1'), scoreResponse('run_1', 84, 'partial'))
   } else {
     queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_new', state, false), scan('run_1')))
   }
@@ -3168,44 +2121,330 @@ test.each(['running', 'failed', 'partial'] as const)('managed viewer retains map
     : state === 'failed'
       ? 'The latest scan failed. Showing results from an earlier scan.'
       : 'This scan stopped at the page limit, so some pages were not checked.', { exact: false })).not.toBeNull()
-  expect(screen.getByRole('img', { name: 'Interactive site map' })).not.toBeNull()
-  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
-  expect(screen.getByRole('table')).not.toBeNull()
-  fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
+
   expect(screen.getByText('Score view for run_1')).not.toBeNull()
+  fireEvent.click(within(numbersStrip()).getByRole('tab', { name: /of 42 found/ }))
+  expect(screen.getByRole('region', { name: 'How the pages link to each other' })).not.toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: /^Pages 2$/ }))
+  expect(screen.getByRole('table')).not.toBeNull()
 })
 
-test('managed viewer retains dead-link results', () => {
+test('managed viewer retains dead-link results', async () => {
   window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
   const queryClient = makeClient()
-  seedRun(queryClient, 'run_1', { ...summary('run_1', 42),
+  seedRun(queryClient, 'run_1', {
+    ...summary('run_1', 42),
     deadLinks: { state: 'complete', checked: 41, found: 3, unverified: 0 },
   })
-  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessDeadLinksQueryKey({
-    client: heyClient, path: { name: projectName }, query: { runId: 'run_1', limit: 50 },
-  }), { project: projectName, runId: 'run_1', state: 'complete', checkDeadLinks: true,
-    checked: 41, found: 3, unverified: 0, total: 3, nextCursor: null, deadLinks: [],
+  queryClient.setQueryData(['agent-readiness-dead-links-all', projectName, 'run_1'], {
+    project: projectName,
+    runId: 'run_1',
+    state: 'complete',
+    checkDeadLinks: true,
+    checked: 41,
+    found: 3,
+    unverified: 0,
+    total: 2,
+    nextCursor: null,
+    deadLinks: [
+      { ...storedNeighbor('offers'), targetUrl: 'https://citypoint.example/a', findingKey: 'k1', evidence: { statusCode: 404, reason: 'http-error' } },
+      { ...storedNeighbor('summer'), targetUrl: 'https://citypoint.example/b', findingKey: 'k2', evidence: { statusCode: 404, reason: 'http-error' } },
+    ],
   })
   renderSection(queryClient, {}, 'viewer')
-  expect(screen.getByText('Broken links: 3 found')).not.toBeNull()
-  expect(screen.queryByRole('checkbox', { name: 'Check dead links' })).toBeNull()
+
+  const strip = numbersStrip()
+  expect(within(strip).getByText('2')).not.toBeNull()
+  expect(within(strip).getByText('of 41 checked')).not.toBeNull()
+  expect(screen.getByRole('tab', { name: /^Broken links 2$/ })).not.toBeNull()
+  expect(screen.queryByRole('checkbox', { name: /Broken links/ })).toBeNull()
 })
 
-test('the default crawl depth says what it is, and deeper limits exist', async () => {
-  renderSection()
-  const depth = screen.getByLabelText('Crawl depth')
-  expect(within(depth).getByRole('option', { name: 'Default (10 clicks)' }).getAttribute('value')).toBe('')
-  expect(within(depth).getByRole('option', { name: '100 clicks (maximum)' }).getAttribute('value')).toBe('100')
-  expect(Math.max(...within(depth).getAllByRole('option').map(option => Number(option.getAttribute('value'))))).toBe(100)
-  fireEvent.change(depth, { target: { value: '100' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-  expect(mutationMock.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectName, projectId, body: { checkDeadLinks: false, maxDepth: 100 } }))
+test('scores show band words, comparison baselines, and Sites changed without was', () => {
+  const cases = [
+    { aggregateScore: 84, band: 'Good', previousScore: null, previousAuditedAt: null, reason: null, base: 'out of 100, first scan' },
+    { aggregateScore: 68, band: 'Needs work', previousScore: 68, previousAuditedAt: '2026-08-01T18:00:00.000Z', reason: null, base: 'out of 100, same as Aug 1' },
+    { aggregateScore: 54, band: 'Poor', previousScore: 61, previousAuditedAt: '2026-08-01T18:00:00.000Z', reason: null, base: 'out of 100, was 61' },
+    { aggregateScore: 56, band: 'Poor', previousScore: 80, previousAuditedAt: '2026-08-01T18:00:00.000Z', reason: 'sites-changed' as const, base: 'out of 100' },
+  ]
+  for (const row of cases) {
+    const queryClient = makeClient()
+    queryClient.setQueryData(scoreKey('run_1'), {
+      ...scoreResponse('run_1', row.aggregateScore),
+      previousScore: row.previousScore,
+      previousAuditedAt: row.previousAuditedAt,
+      deltaUnavailableReason: row.reason,
+    })
+    renderSection(queryClient)
+    const strip = numbersStrip()
+    expect(within(strip).getByText(String(row.aggregateScore))).not.toBeNull()
+    expect(within(strip).getByText(row.band)).not.toBeNull()
+    const baseEl = within(strip).getByText(row.base)
+    if (row.reason === 'sites-changed') {
+      expect(baseEl.getAttribute('title')).toBe(SITES_CHANGED_HELP)
+      expect(within(strip).queryByText(/was/)).toBeNull()
+    }
+    cleanup()
+    queryClient.clear()
+  }
+})
 
+test('orders unified list tabs, uses plain check names, computes Fixed by stable key, and links Checks to findings and Pages', async () => {
+  const queryClient = makeClient()
+  queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_1'), scan('run_prev')))
+  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessTrendQueryKey({
+    client: heyClient,
+    path: { name: projectName },
+    query: { limit: 365 },
+  }), {
+    project: projectName,
+    points: [
+      { runId: 'run_prev', auditedAt: '2026-08-01T18:00:00.000Z', aggregateScore: 70, pagesAudited: 37 },
+      { runId: 'run_1', auditedAt: '2026-08-08T18:16:33.000Z', aggregateScore: 84, pagesAudited: 37 },
+    ],
+  })
+  queryClient.setQueryData(scoreKey('run_1'), {
+    ...scoreResponse('run_1', 72),
+    previousScore: 70,
+    previousAuditedAt: '2026-08-01T18:00:00.000Z',
+    factors: [
+      { id: 'ai-crawler-access', name: 'AI Crawler Access', weight: 4, sharePct: 3.6, avgScore: 30, status: 'fail', pagesPassing: 5, pagesPartial: 10, pagesFailing: 22 },
+      { id: 'geographic-signals', name: 'Geographic Signals', weight: 6, sharePct: 0, avgScore: 80, status: 'pass', pagesPassing: 37, pagesPartial: 0, pagesFailing: 0 },
+      { id: 'content-depth', name: 'Content Depth', weight: 10, sharePct: null, avgScore: 60, status: 'partial', pagesPassing: 20, pagesPartial: 10, pagesFailing: 7 },
+    ],
+    crossCuttingIssues: [
+      { factorId: 'ai-crawler-access', factorName: 'AI Crawler Access', avgScore: 30, affectedPages: 12, totalPages: 37, affectedPct: 32.4, topRecommendations: ['Allow GPTBot'] },
+    ],
+  })
+
+  const actionable: SiteAuditIssueDto = {
+    id: 'issue-actionable',
+    code: 'robots-blocked',
+    source: 'factor',
+    factorId: 'ai-crawler-access',
+    disposition: 'actionable',
+    severity: 'high',
+    message: 'AI crawlers blocked — GPTBot denied.',
+    affectedPages: 12,
+    stableIdentity: true,
+    examples: [{ url: servicesPage.url, nodeKey: servicesPage.nodeKey, detail: 'Blocked', recommendations: ['Allow GPTBot'] }],
+  }
+  const look: SiteAuditIssueDto = {
+    id: 'issue-look',
+    code: 'thin-copy',
+    source: 'content',
+    factorId: null,
+    disposition: 'advisory',
+    severity: 'low',
+    message: 'Thin page copy.',
+    affectedPages: 5,
+    stableIdentity: true,
+    examples: [],
+  }
+  seedIssues(queryClient, 'run_1', [look, actionable])
+  seedIssues(queryClient, 'run_prev', [
+    // Still present (different id, same source+factorId+code) -> NOT fixed
+    { ...actionable, id: 'issue-prev-same-key' },
+    // Gone now + stableIdentity: true -> FIXED
+    {
+      id: 'issue-fixed',
+      code: 'missing-faq',
+      source: 'factor',
+      factorId: 'faq-content',
+      disposition: 'actionable',
+      severity: 'medium',
+      message: 'No FAQ schema.',
+      affectedPages: 8,
+      stableIdentity: true,
+      examples: [],
+    },
+    // Gone now + stableIdentity: false -> ignored
+    {
+      id: 'issue-unstable',
+      code: 'temp-timeout',
+      source: 'crawl',
+      factorId: null,
+      disposition: 'actionable',
+      severity: 'medium',
+      message: 'Temporary timeout.',
+      affectedPages: 3,
+      stableIdentity: false,
+      examples: [],
+    },
+  ])
+
+  queryClient.setQueryData(['agent-readiness-factor-pages-all', projectName, 'run_1'], [
+    {
+      url: servicesPage.url,
+      status: 'success',
+      overallScore: 61,
+      factors: [{ id: 'ai-crawler-access', name: 'AI Crawler Access', weight: 4, score: 25 }],
+    },
+  ])
+  queryClient.setQueryData(['agent-readiness-page-changes', projectName, 'run_1'], new Map([[servicesPage.url, 50]]))
+
+  installSiteReads({
+    '/issues/issue-actionable/pages': {
+      project: projectName,
+      runId: 'run_1',
+      issueId: 'issue-actionable',
+      total: 1,
+      nextCursor: null,
+      pages: [{ url: servicesPage.url, nodeKey: servicesPage.nodeKey, detail: 'Blocked', recommendations: ['Allow GPTBot'] }],
+    },
+  })
+
+  renderSection(queryClient)
+
+  const strip = numbersStrip()
+  expect(within(strip).getByText('Things to fix')).not.toBeNull()
+  expect(within(strip).getByText('1')).not.toBeNull()
+  // The second line names the other list, and stays empty without one.
+  expect(within(strip).getByText('1 more worth a look')).not.toBeNull()
+
+  const detailsList = screen.getByRole('tablist', { name: 'Agent Readiness lists' })
+  expect(within(detailsList).getAllByRole('tab').map(tab => tab.textContent)).toEqual([
+    'To fix 1',
+    'Worth a look 1',
+    'Fixed 1',
+    'Checks 3',
+    'Pages 2',
+  ])
+
+  // To fix opens by default with formatted message & plain check name.
+  expect(screen.getByText('AI crawlers blocked: GPTBot denied')).not.toBeNull()
+  expect(screen.getByText('AI crawlers let in').getAttribute('title')).toBe('AI Crawler Access')
+
+  // Worth a look shows 'Page content' when factorId is null.
+  fireEvent.click(within(detailsList).getByRole('tab', { name: 'Worth a look 1' }))
+  expect(screen.getByText('Thin page copy')).not.toBeNull()
+  expect(screen.getByText('Page content')).not.toBeNull()
+
+  // Fixed tab shows only stable-identity resolved issues.
+  fireEvent.click(within(detailsList).getByRole('tab', { name: 'Fixed 1' }))
+  expect(screen.getByText('Since the scan on Aug 1')).not.toBeNull()
+  expect(screen.getByText('No FAQ schema')).not.toBeNull()
+  expect(screen.queryByText('Temporary timeout')).toBeNull()
+
+  // Checks tab shows plain names weakest first and exact share copy without weight percents.
+  fireEvent.click(within(detailsList).getByRole('tab', { name: 'Checks 3' }))
+  const checkRows = within(screen.getByRole('table')).getAllByRole('row').slice(1)
+  expect(checkRows.map(r => within(r).getAllByRole('cell')[0]?.textContent)).toEqual([
+    'AI crawlers let in',
+    'Enough detail',
+    'City and service area',
+  ])
+  expect(screen.getByRole('columnheader', { name: 'Partly pass' })).not.toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'AI crawlers let in' }))
+  expect(screen.getByText('Worth 3.6% of the score')).not.toBeNull()
+  expect(document.body.textContent).not.toMatch(/(?<![\d.])4% of the score/)
+
+  fireEvent.click(screen.getByRole('button', { name: 'City and service area' }))
+  expect(screen.getByText('Does not count toward the score here. Every page passes')).not.toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Enough detail' }))
+  expect(screen.getByText(FACTOR_SHARE_NOT_RECORDED)).not.toBeNull()
+
+  // 'See its finding' jumps to To fix filtered to that check; clicking the page opens it in Pages with 'was 50'.
+  fireEvent.click(screen.getByRole('button', { name: 'AI crawlers let in' }))
+  fireEvent.click(screen.getByRole('button', { name: 'See its finding' }))
+  expect(within(detailsList).getByRole('tab', { name: 'To fix 1' }).getAttribute('aria-selected')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: 'AI crawlers blocked: GPTBot denied' }))
+  const issuePageBtn = await screen.findByRole('button', { name: '/services/roof-repair' })
+  fireEvent.click(issuePageBtn)
+
+  expect(within(detailsList).getByRole('tab', { name: 'Pages 2' }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByText('was 50').getAttribute('title')).toBe('50 at the scan before')
+  expect(screen.getByText('The page is too thin.')).not.toBeNull()
+
+  // Without a finding worth a look, neither the list nor a "0 more" is named.
+  act(() => { seedIssues(queryClient, 'run_1', [actionable]) })
+  await waitFor(() => expect(within(detailsList).queryByRole('tab', { name: /Worth a look/ })).toBeNull())
+  expect(within(strip).getByText('Things to fix')).not.toBeNull()
+  expect(within(strip).queryByText(/worth a look/)).toBeNull()
+})
+
+test('SiteAtlasMap renders six states, section dimming, and keyboard navigation', () => {
+  const queryClient = makeClient()
+  const nodes = [
+    { ...homePage, nodeKey: 'n1', path: '/', url: 'https://citypoint.example/', x: 0, y: 0, inboundUniqueEdges: 10, healthState: 'eligible' as const },
+    { ...servicesPage, nodeKey: 'n2', path: '/services/a', url: 'https://citypoint.example/services/a', x: 1, y: 1, inboundUniqueEdges: 5, healthState: 'hidden' as const, healthReason: 'noindex' as const },
+    { ...contactPage, nodeKey: 'n3', path: '/file.pdf', url: 'https://citypoint.example/file.pdf', x: 2, y: 0, inboundUniqueEdges: 2, healthState: 'resource' as const },
+    { ...contactPage, nodeKey: 'n4', path: '/old', url: 'https://citypoint.example/old', x: 0, y: 2, inboundUniqueEdges: 1, healthState: 'redirect' as const, healthReason: 'redirect-terminal' as const },
+    { ...contactPage, nodeKey: 'n5', path: '/broken', url: 'https://citypoint.example/broken', x: 2, y: 2, inboundUniqueEdges: 4, healthState: 'failed' as const, healthReason: 'fetch-error' as const },
+    { ...contactPage, nodeKey: 'n6', path: '/later', url: 'https://citypoint.example/later', x: 1, y: 2, inboundUniqueEdges: 0, healthState: 'unchecked' as const },
+  ]
+  seedRun(queryClient, 'run_1', summary('run_1', 42), { nodes, totalNodes: 6 })
+  queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey({
+    client: heyClient,
+    path: { name: projectName },
+    query: { runId: 'run_1', healthState: 'failed', urlVersions: 'exclude', limit: 200 },
+  }), {
+    project: projectName, hasCrawlData: true, runId: 'run_1', total: 1, nextCursor: null,
+    pages: [{ ...nodes[4]!, httpStatus: 500 }],
+  })
+
+  renderSection(queryClient)
+  fireEvent.click(within(numbersStrip()).getByRole('tab', { name: /of 42 found/ }))
+
+  const legend = document.querySelector('.mapkey') as HTMLElement
+  for (const label of ['Indexable', 'Hidden or points elsewhere', 'Not a page', 'Moved', 'Broken', 'Not checked']) {
+    expect(within(legend).getByText(label)).not.toBeNull()
+  }
+
+  const mapRegion = screen.getByRole('region', { name: 'How the pages link to each other' })
+  // One path per present state (6 total before picking a section).
+  const svg = mapRegion.querySelector('svg[height="420"]')!
+  expect(svg.querySelectorAll('path')).toHaveLength(6)
+
+  // Picking a section keeps its pages highlighted and dims the rest.
+  const sectionBtn = screen.getByRole('button', { name: /Top pages/ })
+  fireEvent.click(sectionBtn)
+  expect(sectionBtn.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByRole('button', { name: 'Clear' })).not.toBeNull()
+
+  fireEvent.keyDown(mapRegion, { key: 'ArrowRight' })
+  expect(mapRegion.querySelector('.tip')?.textContent).toContain('Hidden: the page asks to stay out')
+  fireEvent.keyDown(mapRegion, { key: 'ArrowRight' })
+  expect(mapRegion.querySelector('.tip')?.textContent).toContain('Broken: error 500')
+  fireEvent.keyDown(mapRegion, { key: 'Escape' })
+  expect(mapRegion.querySelector('.tip')).toBeNull()
+})
+
+test('embed hides scan controls, opens page links in a new tab, and degrades cleanly on 403 issues', async () => {
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
+  const queryClient = makeClient()
+  queryClient.setQueryData(scoreKey('run_1'), {
+    ...scoreResponse('run_1', 75),
+    factors: [{ id: 'ai-crawler-access', name: 'AI Crawler Access', weight: 4, sharePct: 3.6, avgScore: 30, status: 'fail', pagesPassing: 1, pagesPartial: 0, pagesFailing: 1 }],
+  })
+  queryClient.setQueryData(['agent-readiness-factor-pages-all', projectName, 'run_1'], [
+    { url: servicesPage.url, status: 'success', overallScore: 61, factors: [{ id: 'ai-crawler-access', name: 'AI Crawler Access', weight: 4, score: 30 }] },
+  ])
+  queryClient.removeQueries({ queryKey: ['agent-readiness-issues-all', projectName, 'run_1'] })
+  installSiteReads({
+    '/issues': jsonResponse({ error: { code: 'FORBIDDEN', message: 'This endpoint is not available for the configured embed tabs.' } }, 403),
+  })
+
+  renderSection(queryClient, {}, 'viewer')
+
+  await act(async () => {})
+  expect(screen.queryByRole('button', { name: /Scan again|Scan the site/ })).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(within(numbersStrip()).queryByText('Things to fix')).toBeNull()
+  expect(screen.queryByRole('tab', { name: /^To fix/ })).toBeNull()
+
+  fireEvent.click(screen.getByRole('tab', { name: /^Checks 1$/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'AI crawlers let in' }))
+  const pageLink = screen.getByRole('link', { name: '/services/roof-repair' })
+  expect(pageLink.getAttribute('href')).toBe(servicesPage.url)
+  expect(pageLink.getAttribute('target')).toBe('_blank')
 })
 
 describe('a scan that covered two sites', () => {
   const LOCATOR = 'apartments.citypoint.example'
-  const locatorPage = {
+  const locatorPage: SiteCrawlPageDto = {
     ...servicesPage,
     nodeKey: 'page_westshore',
     url: `https://${LOCATOR}/westshore`,
@@ -3222,100 +2461,67 @@ describe('a scan that covered two sites', () => {
 
   function seedTwoSites(queryClient: QueryClient) {
     const twoSites = { ...summary('run_1', 42), sites }
-    queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({ client: heyClient, path: { name: projectName } }), twoSites)
     queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({ client: heyClient, path: { name: projectName }, query: { runId: 'run_1' } }), twoSites)
     seedInventoryRows(queryClient, 'run_1', [homePage, servicesPage, locatorPage])
   }
 
-  function seedSiteFolders(queryClient: QueryClient, site: string, children: Array<{ path: string; pageCount: number }>) {
-    const input = { client: heyClient, path: { name: projectName }, query: { runId: 'run_1', parentPath: '/', limit: 100, site } } as const
-    const response = {
-      project: projectName, hasCrawlData: true, runId: 'run_1', complete: true, termination: null, site, parentPath: '/', nextCursor: null,
-      children: children.map(child => ({ ...child, url: null, hasPage: false, inventoryEligibleCount: child.pageCount, fetchedCount: child.pageCount })),
-    }
-    queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessStructureInfiniteQueryKey(input), { pages: [response], pageParams: [input] })
-  }
-
-  test('names the other site under its pages, and filters the list by site on the server', async () => {
+  test('names the other site on its pages in the Pages tab', () => {
     const queryClient = makeClient()
     seedTwoSites(queryClient)
-    const reads = installSiteReads({ '/crawl/pages': {
-      project: projectName, hasCrawlData: true, runId: 'run_1', complete: true, termination: null,
-      // Whole-scan inventory, whatever the site filter.
-      inventorySummary: { scope: 'selected-snapshot', total: 45, eligible: 39, excluded: 6, excludedReasons: [], urlVersions: 3, urlVersionsNotFetched: 0 },
-      total: 1, nextCursor: null, healthStateFilter: null, site: LOCATOR, pages: [locatorPage],
-    } })
     renderSection(queryClient)
-    fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Pages 3$/ }))
 
-    const siteFilter = screen.getByRole('combobox', { name: 'Filter pages by site' }) as HTMLSelectElement
-    expect([...siteFilter.options].map(option => option.textContent)).toEqual(['All sites', 'citypoint.example', LOCATOR])
-    // In the mixed list the locator page reads as its path, its site on a second line.
-    const locatorRow = screen.getByRole('button', { name: /^\/westshore/ })
-    expect(within(locatorRow).getByText(LOCATOR)).not.toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Filter pages by site' })).toBeNull()
+    const locatorRow = screen.getByRole('button', { name: `${LOCATOR}/westshore` })
     expect(locatorRow.getAttribute('title')).toBe(locatorPage.url)
-    expect(within(screen.getByRole('button', { name: '/services/roof-repair' })).queryByText('citypoint.example')).toBeNull()
-
-    fireEvent.change(siteFilter, { target: { value: LOCATOR } })
-    await waitFor(() => expect(reads.some(read => read.path.endsWith('/crawl/pages') && read.query.site === LOCATOR)).toBe(true))
-    // A list of one site needs no site name.
-    const filteredRow = await screen.findByRole('button', { name: '/westshore' })
-    expect(within(filteredRow).queryByText(LOCATOR)).toBeNull()
-    // The URL versions beside one site's page count are the whole scan's, and say so.
-    expect(screen.getByRole('button', { name: /^3 URL versions skipped in this scan\. / })).not.toBeNull()
+    expect(screen.getByRole('button', { name: '/services/roof-repair' })).not.toBeNull()
   })
 
-  test('Site sections list each site closed, and open into that site\'s own folders', async () => {
+  test('groups secondary-site nodes under their host in Map Sections', () => {
     const queryClient = makeClient()
     seedTwoSites(queryClient)
-    seedSiteFolders(queryClient, 'citypoint.example', [{ path: '/services', pageCount: 14 }])
-    seedSiteFolders(queryClient, LOCATOR, [{ path: '/westshore', pageCount: 2 }])
+    seedRun(queryClient, 'run_1', { ...summary('run_1', 42), sites }, {
+      nodes: [
+        { ...homePage, x: 0, y: 0 },
+        { ...servicesPage, x: 1, y: 1 },
+        { ...locatorPage, x: 2, y: 2 },
+      ],
+      totalNodes: 3,
+    })
     renderSection(queryClient)
+    fireEvent.click(within(numbersStrip()).getByRole('tab', { name: /of 42 found/ }))
 
-    const sections = screen.getByRole('complementary', { name: 'Site sections' })
-    expect(within(sections).getByText('Sites and folders in this scan')).not.toBeNull()
-    expect(within(sections).getByText(LOCATOR)).not.toBeNull()
-    expect(within(sections).queryByRole('button', { name: '/westshore' })).toBeNull()
-    fireEvent.click(within(sections).getByRole('button', { name: `Expand ${LOCATOR}` }))
-    expect(await within(sections).findByRole('button', { name: '/westshore' })).not.toBeNull()
-    expect(within(sections).queryByRole('button', { name: '/services' })).toBeNull()
+    const sectionsList = screen.getByRole('list', { name: 'Sections' })
+    const sectionBtn = within(sectionsList).getByRole('button', { name: new RegExp(LOCATOR) })
+    fireEvent.click(sectionBtn)
+    expect(sectionBtn.getAttribute('aria-pressed')).toBe('true')
   })
 
-  test('shows the reason a secondary site could not be reached beside its hostname', () => {
-    const queryClient = makeClient()
-    const error = 'The public homepage requires a login. Allow the audit to read it.'
-    seedRun(queryClient, 'run_1', { ...summary('run_1', 42), sites: [sites[0]!, {
-      ...sites[1]!, rootUrl: null, pages: 0, pagesAudited: 0, pagesEligible: 0, aggregateScore: null, error,
-    }] })
-    renderSection(queryClient)
-    const row = screen.getByText(LOCATOR).closest('li')!
-    expect(within(row).getByText('Not reached')).not.toBeNull()
-    expect(within(row).getByText(error)).not.toBeNull()
-  })
-
-  test('Scan settings tick the saved sites and send the ones ticked', () => {
+  test('Scan again ticks the saved sites and sends the ones ticked', () => {
     const queryClient = makeClient()
     queryClient.setQueryData(projectKey(), { ...storedProject(null), ownedDomains: [LOCATOR, 'citypoint-careers.example'], siteAuditDomains: [LOCATOR] })
     renderSection(queryClient)
 
-    fireEvent.click(screen.getByText('Scan settings'))
-    const main = screen.getByRole('checkbox', { name: 'Scan citypoint.example' }) as HTMLInputElement
+    const sheet1 = openScanAgainSheet()
+    const main = within(sheet1).getByRole('checkbox', { name: /^citypoint\.example\b/ }) as HTMLInputElement
     expect(main.checked).toBe(true)
     expect(main.disabled).toBe(true)
-    expect((screen.getByRole('checkbox', { name: `Scan ${LOCATOR}` }) as HTMLInputElement).checked).toBe(true)
-    expect((screen.getByRole('checkbox', { name: 'Scan citypoint-careers.example' }) as HTMLInputElement).checked).toBe(false)
+    expect((within(sheet1).getByRole('checkbox', { name: LOCATOR }) as HTMLInputElement).checked).toBe(true)
+    expect((within(sheet1).getByRole('checkbox', { name: 'citypoint-careers.example' }) as HTMLInputElement).checked).toBe(false)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ body: { checkDeadLinks: false, sites: [LOCATOR] } }))
+    fireEvent.click(within(sheet1).getByRole('button', { name: 'Start scan' }))
+    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({
+      body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, sites: [LOCATOR] },
+    }))
 
-    fireEvent.click(screen.getByText('Scan settings'))
-    fireEvent.click(screen.getByRole('checkbox', { name: `Scan ${LOCATOR}` }))
-    fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ body: { checkDeadLinks: false, sites: [] } }))
+    const sheet2 = openScanAgainSheet()
+    fireEvent.click(within(sheet2).getByRole('checkbox', { name: LOCATOR }))
+    fireEvent.click(within(sheet2).getByRole('button', { name: 'Start scan' }))
+    expect(mutationMock.mutate).toHaveBeenLastCalledWith(expect.objectContaining({
+      body: { expectedMainDomain: 'citypoint.example', checkDeadLinks: false, sites: [] },
+    }))
 
-    // Ticks apply to one scan: the next one starts from the saved choice again.
-    fireEvent.click(screen.getByText('Scan settings'))
-    expect((screen.getByRole('checkbox', { name: `Scan ${LOCATOR}` }) as HTMLInputElement).checked).toBe(true)
+    const sheet3 = openScanAgainSheet()
+    expect((within(sheet3).getByRole('checkbox', { name: LOCATOR }) as HTMLInputElement).checked).toBe(true)
   })
-
 })

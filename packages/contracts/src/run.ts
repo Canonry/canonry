@@ -134,7 +134,11 @@ export const MentionTransitions = mentionTransitionSchema.enum
  */
 const operatorTriggerSchema = z.enum([RunTriggers.manual, RunTriggers.probe])
 
+const runPreviewTokenSchema = z.string().regex(/^[0-9a-f]{64}$/)
+
 export const runTriggerRequestSchema = z.object({
+  /** Admission precondition for the unfiltered manual launch described by run-preview. */
+  previewToken: runPreviewTokenSchema.optional(),
   kind: z.literal(RunKinds['answer-visibility']).optional(),
   trigger: operatorTriggerSchema.optional(),
   // Only omission selects the configured roster. An empty selection must
@@ -168,6 +172,10 @@ export const runTriggerRequestSchema = z.object({
 }).refine(
   (data) => Number(Boolean(data.location)) + Number(Boolean(data.allLocations)) + Number(Boolean(data.noLocation)) <= 1,
   { message: 'Only one of "location", "allLocations", or "noLocation" may be provided' },
+).refine(
+  data => !data.previewToken || !(data.trigger === RunTriggers.probe || data.providers || data.queries || data.measurementScope
+    || data.location || data.allLocations || data.noLocation || data.dispatchMode || data.force),
+  { message: 'A reviewed check must use the default manual run settings.', path: ['previewToken'] },
 )
 
 export type RunTriggerRequest = z.infer<typeof runTriggerRequestSchema>
@@ -335,6 +343,24 @@ export const runDtoSchema = z.object({
    * on every other run.
    */
   syncSummary: runSyncSummarySchema.optional(),
+  /**
+   * Number of stored answer snapshots for an `answer-visibility` run. Omitted
+   * on other run kinds and by older servers.
+   */
+  answerCount: z.number().int().nonnegative().optional(),
+  /**
+   * Answers an answer-visibility sweep set out to collect, recorded when it
+   * started: every query it asks times every engine it calls (a published
+   * plan's slots for those engines), leaving out engines it skips or cannot
+   * reach. Omitted before the sweep starts, on runs from before it was
+   * recorded, on other run kinds, and by older servers.
+   */
+  plannedAnswers: z.number().int().nonnegative().optional(),
+  /**
+   * Stored answer snapshot counts keyed by provider name for an
+   * `answer-visibility` run. Omitted on other run kinds and by older servers.
+   */
+  answersByProvider: z.record(z.string(), z.number().int().nonnegative()).optional(),
   createdAt: z.string(),
 })
 
@@ -387,11 +413,19 @@ export const runPreviewBlockedReasonSchema = z.enum(['unpublished-plan', 'no-que
 export type RunPreviewBlockedReason = z.infer<typeof runPreviewBlockedReasonSchema>
 export const RunPreviewBlockedReasons = runPreviewBlockedReasonSchema.enum
 
+const runPreviewQuerySchema = z.object({ id: z.string(), query: z.string() }).strict()
+
 /** Stored-only projection of the next unfiltered manual sweep; it reserves no work. */
 export const runPreviewDtoSchema = z.object({
+  /** Send this back to require the same workload at admission. Absent on blocked checks and older servers. */
+  previewToken: runPreviewTokenSchema.optional(),
   mode: z.enum(['simple', 'advanced']),
   revision: z.number().int().positive().nullable(),
   queryCount: z.number().int().nonnegative(),
+  /** Unique query identities and text, frozen at the published revision in Advanced. */
+  plannedQueries: z.array(runPreviewQuerySchema).optional(),
+  /** Saved queries outside that revision. Absent on older servers. */
+  unassignedQueries: z.array(runPreviewQuerySchema).optional(),
   assignmentCount: z.number().int().nonnegative().nullable(),
   queryClasses: z.array(z.object({
     queryClass: visibilityReportPopulationClassSchema,
@@ -809,14 +843,6 @@ export const runDetailDtoSchema = runDtoSchema.extend({
    * reports them); omitted by older servers.
    */
   providerFailures: z.record(z.string(), runProviderFailureSchema).nullable().optional(),
-  /**
-   * Answers an answer-visibility sweep set out to collect, recorded when it
-   * started: every query it asks times every engine it calls (a published
-   * plan's slots for those engines), leaving out engines it skips or cannot
-   * reach. Omitted before the sweep starts, on runs from before it was
-   * recorded, on other run kinds, and by older servers.
-   */
-  plannedAnswers: z.number().int().nonnegative().optional(),
   /** The run's provider batches, oldest first. Empty when nothing was batched. */
   providerBatches: z.array(providerBatchSummaryDtoSchema).optional(),
   /** Usage and estimated cost per provider and price tier. Empty when no answer carries usage. */
@@ -847,6 +873,7 @@ export const auditHistoryQuerySchema = z.object({
   action: z.string().trim().min(1).optional().describe('Exact audit action filter.'),
   actionPrefix: z.string().trim().min(1).optional().describe('Literal audit action prefix; percent and underscore are not wildcards.'),
   actor: z.string().trim().min(1).optional().describe('Exact actor, or api for legacy API, API-key, and user actors.'),
+  actorClass: z.enum(['person', 'automatic', 'all']).optional().describe('Filter audit entries by origin class: person, automatic, or all (default).'),
   entityType: z.string().trim().min(1).optional().describe('Exact entity type filter.'),
   entityId: z.string().trim().min(1).optional().describe('Exact entity identity filter.'),
   excludeEntityTypes: z.preprocess(value => {

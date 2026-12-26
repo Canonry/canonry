@@ -1,7 +1,8 @@
 import crypto from 'node:crypto'
-import { and, asc, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
+  backlinkDomainRanks,
   backlinkDomains,
   backlinkSummaries,
   ccReleaseSyncs,
@@ -10,6 +11,7 @@ import {
 } from '@canonry/canonry-db'
 import {
   AppError,
+  BacklinkDomainChangeFilters,
   BacklinkSources,
   CcReleaseSyncStatuses,
   OutcomeReasonCodes,
@@ -17,11 +19,15 @@ import {
   RunKinds,
   RunStatuses,
   RunTriggers,
+  backlinkDomainChangeFilterSchema,
   backlinkSourceSchema,
+  escapeLikePattern,
   missingDependency,
   parseDecimalInteger,
   parseRunError,
+  rankedDomain,
   validationError,
+  type BacklinkDomainChangeFilter,
   type BacklinkHistoryEntry,
   type BacklinkListResponse,
   type BacklinkSource,
@@ -36,7 +42,10 @@ import {
   type CcReleaseSyncStatus,
   type RunDto,
 } from '@canonry/canonry-contracts'
-import { compareReleaseIds, isValidReleaseId } from '@canonry/canonry-integration-commoncrawl'
+import {
+  compareReleaseIds,
+  isValidReleaseId,
+} from '@canonry/canonry-integration-commoncrawl'
 import { resolveProject } from './helpers.js'
 import { backlinkCrawlerExclusionClause } from './backlinks-filter.js'
 import { readCommonCrawlSourceState } from './backlinks-source-state.js'
@@ -101,7 +110,70 @@ function mapSyncRow(row: typeof ccReleaseSyncs.$inferSelect): CcReleaseSyncDto {
   }
 }
 
-function mapSummaryRow(row: typeof backlinkSummaries.$inferSelect): BacklinkSummaryDto {
+/** Reads stored `domainAuthority` values keyed by `releaseId` for one domain. */
+export function readDomainAuthorityMap(
+  db: DatabaseClient,
+  targetDomain: string,
+  releaseIds?: readonly string[],
+): Map<string, number | null> {
+  const domain = rankedDomain(targetDomain)
+  if (!domain) return new Map()
+  if (releaseIds && releaseIds.length === 0) return new Map()
+
+  const condition = releaseIds
+    ? and(eq(backlinkDomainRanks.domain, domain), inArray(backlinkDomainRanks.releaseId, [...releaseIds]))
+    : eq(backlinkDomainRanks.domain, domain)
+
+  const rows = db
+    .select({
+      releaseId: backlinkDomainRanks.releaseId,
+      domainAuthority: backlinkDomainRanks.domainAuthority,
+    })
+    .from(backlinkDomainRanks)
+    .where(condition)
+    .all()
+
+  return new Map(rows.map((row) => [row.releaseId, row.domainAuthority ?? null]))
+}
+
+/** Reads stored `domainAuthority` values keyed by `release` across one or more target domains. */
+export function readDomainAuthorityForReleases(
+  db: DatabaseClient,
+  rows: ReadonlyArray<{ release: string; targetDomain: string }>,
+): Map<string, number | null> {
+  const releasesByDomain = new Map<string, string[]>()
+  for (const row of rows) {
+    const domain = rankedDomain(row.targetDomain)
+    if (!domain) continue
+    const list = releasesByDomain.get(domain) ?? []
+    list.push(row.release)
+    releasesByDomain.set(domain, list)
+  }
+
+  const out = new Map<string, number | null>()
+  for (const [domain, releases] of releasesByDomain) {
+    const byRelease = readDomainAuthorityMap(db, domain, releases)
+    for (const [release, score] of byRelease) {
+      out.set(release, score)
+    }
+  }
+  return out
+}
+
+function readDomainAuthority(
+  db: DatabaseClient,
+  targetDomain: string,
+  releaseId: string,
+  source: BacklinkSource,
+): number | null {
+  if (source !== BacklinkSources.commoncrawl) return null
+  return readDomainAuthorityMap(db, targetDomain, [releaseId]).get(releaseId) ?? null
+}
+
+function mapSummaryRow(
+  row: typeof backlinkSummaries.$inferSelect,
+  domainAuthority: number | null = null,
+): BacklinkSummaryDto {
   return {
     projectId: row.projectId,
     release: row.release,
@@ -111,7 +183,40 @@ function mapSummaryRow(row: typeof backlinkSummaries.$inferSelect): BacklinkSumm
     top10HostsShare: row.top10HostsShare,
     queriedAt: row.queriedAt,
     source: row.source,
+    domainAuthority,
   }
+}
+
+function parseChangeFilter(value: string | undefined): BacklinkDomainChangeFilter {
+  if (value === undefined || value === '') return BacklinkDomainChangeFilters.all
+  const parsed = backlinkDomainChangeFilterSchema.safeParse(value)
+  if (!parsed.success) {
+    throw validationError(
+      `Invalid change filter "${value}". Expected one of: ${Object.values(BacklinkDomainChangeFilters).join(', ')}.`,
+    )
+  }
+  return parsed.data
+}
+
+function previousReleaseForProject(
+  db: DatabaseClient,
+  projectId: string,
+  source: BacklinkSource,
+  targetRelease: string,
+): string | null {
+  const rows = db
+    .select({ release: backlinkSummaries.release, queriedAt: backlinkSummaries.queriedAt })
+    .from(backlinkSummaries)
+    .where(and(eq(backlinkSummaries.projectId, projectId), eq(backlinkSummaries.source, source)))
+    .all()
+    .sort((a, b) => (
+      isValidReleaseId(a.release) && isValidReleaseId(b.release)
+        ? compareReleaseIds(a.release, b.release)
+        : a.queriedAt.localeCompare(b.queriedAt) || a.release.localeCompare(b.release)
+    ))
+
+  const idx = rows.findIndex((row) => row.release === targetRelease)
+  return idx > 0 ? rows[idx - 1]!.release : null
 }
 
 // Default to Common Crawl when the caller omits `?source` so every existing
@@ -181,6 +286,7 @@ function parseExcludeCrawlers(value: string | undefined): boolean {
 export function computeFilteredSummary(
   db: DatabaseClient,
   base: typeof backlinkSummaries.$inferSelect,
+  domainAuthority?: number | null,
 ): BacklinkSummaryDto {
   const baseDomainCondition = and(
     eq(backlinkDomains.projectId, base.projectId),
@@ -233,6 +339,9 @@ export function computeFilteredSummary(
     source: base.source,
     excludedLinkingDomains: Math.max(0, unfilteredLinkingDomains - totalLinkingDomains),
     excludedHosts: Math.max(0, unfilteredHosts - totalHosts),
+    domainAuthority: domainAuthority !== undefined
+      ? domainAuthority
+      : readDomainAuthority(db, base.targetDomain, base.release, base.source),
   }
 }
 
@@ -530,16 +639,31 @@ export async function backlinksRoutes(app: FastifyInstance, opts: BacklinksRoute
       const row = latestSummaryForProject(app.db, project.id, source, request.query.release)
       if (!row) return reply.send(null)
       const excludeCrawlers = parseExcludeCrawlers(request.query.excludeCrawlers)
-      return reply.send(excludeCrawlers ? computeFilteredSummary(app.db, row) : mapSummaryRow(row))
+      const domainAuthority = readDomainAuthority(app.db, row.targetDomain, row.release, source)
+      return reply.send(
+        excludeCrawlers
+          ? computeFilteredSummary(app.db, row, domainAuthority)
+          : mapSummaryRow(row, domainAuthority),
+      )
     },
   )
 
   app.get<{
     Params: { name: string }
-    Querystring: { limit?: string; offset?: string; release?: string; excludeCrawlers?: string; source?: string }
+    Querystring: {
+      limit?: string
+      offset?: string
+      release?: string
+      excludeCrawlers?: string
+      source?: string
+      q?: string
+      change?: string
+    }
   }>('/projects/:name/backlinks/domains', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
     const source = parseSourceParam(request.query.source)
+    const change = parseChangeFilter(request.query.change)
+    const searchTerm = request.query.q?.trim() ?? ''
 
     const summaryRow = latestSummaryForProject(app.db, project.id, source, request.query.release)
     const targetRelease = request.query.release ?? summaryRow?.release
@@ -553,14 +677,55 @@ export async function backlinksRoutes(app: FastifyInstance, opts: BacklinksRoute
     const offset = Math.max(parseDecimalInteger(request.query.offset) ?? 0, 0)
     const excludeCrawlers = parseExcludeCrawlers(request.query.excludeCrawlers)
 
-    const baseDomainCondition = and(
+    let summary: BacklinkSummaryDto | null = null
+    if (summaryRow) {
+      const domainAuthority = readDomainAuthority(app.db, summaryRow.targetDomain, summaryRow.release, source)
+      summary = excludeCrawlers
+        ? computeFilteredSummary(app.db, summaryRow, domainAuthority)
+        : mapSummaryRow(summaryRow, domainAuthority)
+    }
+
+    const previousRelease = change === BacklinkDomainChangeFilters.all
+      ? null
+      : previousReleaseForProject(app.db, project.id, source, targetRelease)
+
+    if (change !== BacklinkDomainChangeFilters.all && !previousRelease) {
+      const response: BacklinkListResponse = { source, summary, total: 0, rows: [] }
+      return reply.send(response)
+    }
+
+    const sourceRelease = change === BacklinkDomainChangeFilters.gone ? previousRelease! : targetRelease
+    const conditions: SQL[] = [
       eq(backlinkDomains.projectId, project.id),
       eq(backlinkDomains.source, source),
-      eq(backlinkDomains.release, targetRelease),
-    )
-    const domainCondition = excludeCrawlers
-      ? and(baseDomainCondition, backlinkCrawlerExclusionClause())
-      : baseDomainCondition
+      eq(backlinkDomains.release, sourceRelease),
+    ]
+    if (excludeCrawlers) {
+      conditions.push(backlinkCrawlerExclusionClause())
+    }
+    if (searchTerm) {
+      conditions.push(
+        sql`${backlinkDomains.linkingDomain} LIKE ${'%' + escapeLikePattern(searchTerm) + '%'} ESCAPE '\\'`,
+      )
+    }
+    if (change === BacklinkDomainChangeFilters.new) {
+      conditions.push(sql`NOT EXISTS (
+        SELECT 1 FROM ${backlinkDomains} AS other_bd
+        WHERE other_bd.project_id = ${project.id}
+          AND other_bd.source = ${source}
+          AND other_bd.release = ${previousRelease!}
+          AND other_bd.linking_domain COLLATE NOCASE = ${backlinkDomains.linkingDomain} COLLATE NOCASE
+      )`)
+    } else if (change === BacklinkDomainChangeFilters.gone) {
+      conditions.push(sql`NOT EXISTS (
+        SELECT 1 FROM ${backlinkDomains} AS other_bd
+        WHERE other_bd.project_id = ${project.id}
+          AND other_bd.source = ${source}
+          AND other_bd.release = ${targetRelease}
+          AND other_bd.linking_domain COLLATE NOCASE = ${backlinkDomains.linkingDomain} COLLATE NOCASE
+      )`)
+    }
+    const domainCondition = and(...conditions)
 
     const totalRow = app.db
       .select({ count: sql<number>`count(*)` })
@@ -580,11 +745,6 @@ export async function backlinksRoutes(app: FastifyInstance, opts: BacklinksRoute
       .limit(limit)
       .offset(offset)
       .all()
-
-    let summary: BacklinkSummaryDto | null = null
-    if (summaryRow) {
-      summary = excludeCrawlers ? computeFilteredSummary(app.db, summaryRow) : mapSummaryRow(summaryRow)
-    }
 
     const response: BacklinkListResponse = {
       source,
@@ -609,6 +769,9 @@ export async function backlinksRoutes(app: FastifyInstance, opts: BacklinksRoute
         .where(and(eq(backlinkSummaries.projectId, project.id), eq(backlinkSummaries.source, source)))
         .orderBy(asc(backlinkSummaries.queriedAt))
         .all()
+      const domainAuthorityByRelease = source === BacklinkSources.commoncrawl
+        ? readDomainAuthorityForReleases(app.db, rows)
+        : new Map<string, number | null>()
       const response: BacklinkHistoryEntry[] = rows.map((r) => ({
         release: r.release,
         totalLinkingDomains: r.totalLinkingDomains,
@@ -616,6 +779,7 @@ export async function backlinksRoutes(app: FastifyInstance, opts: BacklinksRoute
         top10HostsShare: r.top10HostsShare,
         queriedAt: r.queriedAt,
         source: r.source,
+        domainAuthority: domainAuthorityByRelease.get(r.release) ?? null,
       }))
       return reply.send(response)
     },

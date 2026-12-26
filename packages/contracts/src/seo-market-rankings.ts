@@ -1,10 +1,20 @@
+import { z } from 'zod'
 import { compareNullableAsc } from './seo-research-sort.js'
 import { compareText } from './text-order.js'
 import {
   SeoMarketRankingFilters, SeoMarketRankingGroupKinds, SeoMarketRankingOutcomes, SeoMarketRankingSearchStatuses, SeoMarketRankingSorts,
+  seoMarketRankingFilterSchema,
   type SeoMarketRanking, type SeoMarketRankingCounts, type SeoMarketRankingFilter, type SeoMarketRankingGroup,
   type SeoMarketRankingOutcome, type SeoMarketRankingRow, type SeoMarketRankingSort,
 } from './seo.js'
+
+/** Market-rankings outcome filter matching both `ranks-11-20` and `ranks-21-plus` (position 11 and below). */
+export const SEO_MARKET_RANKING_LOWER_FILTER = 'lower' as const
+export const seoMarketRankingFilterWithLowerSchema = z.union([
+  seoMarketRankingFilterSchema,
+  z.literal(SEO_MARKET_RANKING_LOWER_FILTER),
+])
+export type SeoMarketRankingFilterWithLower = z.infer<typeof seoMarketRankingFilterWithLowerSchema>
 
 export const SEO_MARKET_PAGE_ONE_LAST_RANK = 10
 const CLOSE_LAST_RANK = 20
@@ -52,12 +62,14 @@ export function marketRankingRow(row: SeoMarketRanking): SeoMarketRankingRow {
   }
 }
 
-/** Whether a row passes an outcome filter. */
-export function matchesMarketRankingFilter(row: SeoMarketRankingRow, filter: SeoMarketRankingFilter): boolean {
+/** Whether a row passes an outcome filter (including `'lower'` for ranks 11 and below). */
+export function matchesMarketRankingFilter(row: SeoMarketRankingRow, filter: SeoMarketRankingFilterWithLower): boolean {
   switch (filter) {
     case SeoMarketRankingFilters['needs-work']:
       return row.outcome === SeoMarketRankingOutcomes['ranks-11-20'] || row.outcome === SeoMarketRankingOutcomes['ranks-21-plus']
         || row.outcome === SeoMarketRankingOutcomes['not-ranked'] || row.outcome === SeoMarketRankingOutcomes['partly-checked']
+    case SEO_MARKET_RANKING_LOWER_FILTER:
+      return row.outcome === SeoMarketRankingOutcomes['ranks-11-20'] || row.outcome === SeoMarketRankingOutcomes['ranks-21-plus']
     case SeoMarketRankingFilters['rival-ahead']:
       return row.rivalAhead
     case SeoMarketRankingFilters['page-1']:

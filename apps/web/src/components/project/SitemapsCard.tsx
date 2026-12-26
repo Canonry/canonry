@@ -1,15 +1,22 @@
 import { useState, type ReactNode } from 'react'
 import type { EngineSitemapDto, EngineSitemapsDto, SitemapSource } from '@canonry/canonry-contracts'
 import { Button } from '../ui/button.js'
-import { Card } from '../ui/card.js'
+import { ChoiceMenu } from '../shared/ChoiceMenu.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
+import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
+import { REPORT_ROWS, useReportTable, type ReportColumn } from './GscReportTable.js'
 import { formatTimestamp } from '../../lib/format-helpers.js'
 import { SitemapRowAction, SitemapTable, type SitemapRowView } from './SitemapTable.js'
 
 type Engine = 'Google' | 'Bing'
 
-const PAGE_SIZE = 10
+const sitemapColumns: ReportColumn<SitemapRowView>[] = [
+  { key: 'label', label: 'Sitemap', value: row => row.label },
+  { key: 'status', label: 'Status', width: 'w-[200px]', value: row => row.status.label },
+  { key: 'urls', label: 'URLs', number: true, width: 'w-[100px]', value: row => row.urls },
+  { key: 'submittedAt', label: 'Submitted', first: 'desc', width: 'w-[130px]', value: row => row.submittedAt ? Date.parse(row.submittedAt) : null },
+  { key: 'lastReadAt', label: 'Last read', first: 'desc', width: 'w-[130px]', value: row => row.lastReadAt ? Date.parse(row.lastReadAt) : null },
+]
 
 const TONE: Record<EngineSitemapDto['state'], SitemapRowView['status']['tone']> = {
   ok: 'positive',
@@ -76,7 +83,7 @@ export function SitemapsCard(props: SitemapsCardProps) {
   const [url, setUrl] = useState('')
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set())
-  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState('')
 
   const listed = data?.sitemaps ?? []
   const toView = (row: EngineSitemapDto): SitemapRowView => ({
@@ -105,10 +112,9 @@ export function SitemapsCard(props: SitemapsCardProps) {
   const listedRows: SitemapRowView[] = listed
     .filter((row) => row.parentUrl === null)
     .map((row) => ({ ...toView(row), files: row.isIndex ? listed.filter((file) => file.parentUrl === row.url).map(toView) : undefined }))
-  const table = useClientTable({
-    rows: [...missingRows, ...listedRows],
-    getSearchText: (row) => `${row.url} ${row.files?.map((file) => file.url).join(' ') ?? ''}`,
-    pageSize: PAGE_SIZE,
+  const rows = [...missingRows, ...listedRows]
+  const table = useReportTable(rows.filter(row => !status || row.status.label === status), sitemapColumns, {
+    search: row => `${row.url} ${row.files?.map(file => file.url).join(' ') ?? ''}`,
   })
 
   async function submit(urls: string[]): Promise<readonly string[]> {
@@ -121,11 +127,11 @@ export function SitemapsCard(props: SitemapsCardProps) {
   const indexes = listedRows.filter((row) => row.isIndex).length
 
   return (
-    <Card className="surface-card">
-      <div className="section-head section-head-inline">
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <div className="flex items-center gap-1.5">
-            <h3>Sitemaps</h3>
+            <h2 className="text-heading-18 text-primary">Sitemaps</h2>
             <InfoTooltip text={`Canonry compares the sitemaps your site lists (from the latest Agent Readiness audit scan) with what ${engine} and the other engine have, and shows what ${engine} is missing. Submitting asks ${engine} to read a sitemap; it does not guarantee indexing.`} />
           </div>
           {missingCount > 0 && (
@@ -136,10 +142,11 @@ export function SitemapsCard(props: SitemapsCardProps) {
             />
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {data && <span className="text-label-13 text-secondary">As of {formatTimestamp(data.syncedAt)}</span>}
+        <div className="flex flex-wrap items-center gap-3">
+          {data && <span className="text-copy-14 text-secondary">As of {formatTimestamp(data.syncedAt)}</span>}
+          {props.bulk}
           {!props.readOnly && (props.canSubmit ? (
-            <Button type="button" variant="ghost" size="sm" disabled={formOpen || props.submitting} onClick={() => setFormOpen(true)}>
+            <Button type="button" variant="outline" size="lg" disabled={formOpen || props.submitting} onClick={() => setFormOpen(true)}>
               Add another
             </Button>
           ) : props.submitBlocked)}
@@ -148,7 +155,7 @@ export function SitemapsCard(props: SitemapsCardProps) {
 
       {formOpen && props.canSubmit && !props.readOnly && (
         <form
-          className="mb-3 flex flex-col gap-2 sm:flex-row"
+          className="flex flex-col gap-3 sm:flex-row"
           onSubmit={(event) => {
             event.preventDefault()
             const next = url.trim()
@@ -163,43 +170,44 @@ export function SitemapsCard(props: SitemapsCardProps) {
         >
           <input
             aria-label="Sitemap URL"
-            className="flex-1 rounded border border-strong bg-transparent px-2 py-1.5 font-mono text-label-13 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
+            className="setup-input h-10 flex-1"
             type="url"
             autoFocus
             placeholder="https://example.com/sitemap.xml"
             value={url}
             onChange={(event) => setUrl(event.target.value)}
           />
-          <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={props.submitting || !url.trim()}>
+          <div className="flex gap-3">
+            <Button type="submit" size="lg" disabled={props.submitting || !url.trim()}>
               {props.submitting ? 'Submitting…' : `Submit to ${engine}`}
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => { setFormOpen(false); setUrl('') }}>Cancel</Button>
+            <Button type="button" variant="outline" size="lg" onClick={() => { setFormOpen(false); setUrl('') }}>Cancel</Button>
           </div>
         </form>
       )}
 
       {props.loadError ? (
-        <p className="text-copy-14 text-negative">Could not load sitemaps: {props.loadError}</p>
+        <p role="alert" className="text-copy-14 text-negative">Could not load sitemaps: {props.loadError}</p>
       ) : data === undefined ? (
-        <p className="text-copy-14 text-secondary">Loading sitemaps…</p>
+        <p role="status" className="text-copy-14 text-secondary">Loading sitemaps…</p>
       ) : data === null ? (
         props.notRead
       ) : (
         <>
-          {(listedRows.length > 0 || missingRows.length > 0) && (
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <DataTableSearch className="w-full sm:w-64" value={search} onChange={(value) => { setSearch(value); table.setQuery(value) }} label="Filter sitemaps" placeholder="Filter sitemaps…" />
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-label-13 text-secondary">
-                  {listedRows.length} in {engine}{indexes > 0 ? `, ${indexes} ${indexes === 1 ? 'index' : 'indexes'}` : ''}
-                </span>
-                {props.bulk}
+          {rows.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-copy-14 tabular-nums text-secondary">
+                {listedRows.length} in {engine}{indexes > 0 ? `, ${indexes} ${indexes === 1 ? 'index' : 'indexes'}` : ''}
+              </span>
+              <div className="flex flex-wrap items-center gap-3 max-sm:w-full sm:ml-auto">
+                <ChoiceMenu label="Sitemap status" value={status} onChange={next => { setStatus(next); table.setPage(1) }}
+                  options={[{ value: '', label: 'All statuses' }, ...[...new Set([...rows.map(row => row.status.label), ...(status ? [status] : [])])].map(label => ({ value: label, label }))]} />
+                <DataTableSearch value={table.query} onChange={table.setQuery} label="Find a sitemap" placeholder="Find a sitemap" />
               </div>
             </div>
           )}
           <SitemapTable
-            rows={table.rows}
+            table={table}
             expanded={expanded}
             onToggle={(next) => setExpanded((current) => {
               const copy = new Set(current)
@@ -207,8 +215,7 @@ export function SitemapsCard(props: SitemapsCardProps) {
               else copy.add(next)
               return copy
             })}
-            lastReadLabel="Last read"
-            empty={`${engine} lists no sitemaps for this site, and Canonry found none to add.`}
+            empty={status || table.hasQuery ? 'No matching sitemaps.' : `${engine} lists no sitemaps for this site, and Canonry found none to add.`}
             actions={props.readOnly ? undefined : (row) => row.missing ? (
               <SitemapRowAction disabled={!props.canSubmit || props.submitting || sent.has(row.url)} onClick={() => void submit([row.url])}>
                 {sent.has(row.url) ? 'Sent' : `Add to ${engine}`}
@@ -229,11 +236,10 @@ export function SitemapsCard(props: SitemapsCardProps) {
               </>
             )}
           />
-          {table.totalRows > PAGE_SIZE && (
-            <DataTablePagination page={table.page} pageSize={PAGE_SIZE} visibleRows={table.rows.length} totalRows={table.totalRows} onPageChange={table.setPage} itemLabel="sitemaps" />
-          )}
+          <ShowMoreRows visibleCount={table.rows.length} totalCount={table.totalRows} itemLabel="sitemaps" initialLimit={REPORT_ROWS}
+            buttonRef={table.buttonRef} onShowMore={table.showMore} onShowFewer={table.showFewer} />
         </>
       )}
-    </Card>
+    </section>
   )
 }

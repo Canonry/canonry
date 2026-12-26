@@ -11,6 +11,7 @@ import {
   siteCrawlEventReceipts,
   siteCrawlFindings,
   siteCrawlPages,
+  siteCrawlRunRequests,
   siteCrawlSnapshots,
 } from '@canonry/canonry-db'
 import { runSiteCrawl } from '@canonry/agent-readiness'
@@ -829,6 +830,12 @@ export async function executeSiteAudit(
   try {
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
     if (!project) throw new SiteAuditSetupError(SiteAuditSetupFailureReasons.project_missing, `Project not found: ${projectId}`)
+    const approved = db.select({ options: siteCrawlRunRequests.effectiveOptions }).from(siteCrawlRunRequests)
+      .where(and(eq(siteCrawlRunRequests.projectId, projectId), eq(siteCrawlRunRequests.runId, runId))).get()
+    const mainDomain = approved?.options.mainDomain ?? opts.expectedMainDomain
+    if (mainDomain !== undefined && mainDomain !== project.canonicalDomain) {
+      throw new SiteAuditSetupError(SiteAuditSetupFailureReasons.target_rejected, 'The main domain changed after this scan was queued. Review the scan settings and start again.')
+    }
     canonicalDomain = project.canonicalDomain
 
     const homepageUrl = toHomepageUrl(project.canonicalDomain)

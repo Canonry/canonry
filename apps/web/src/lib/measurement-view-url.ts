@@ -171,7 +171,8 @@ export function visibilityReportFirstPageQuery(selection: VisibilitySelectionSta
     to: selection.to,
     revision: selection.revision,
     runId: selection.measurementRunId,
-    limit: 25,
+    // The cursor counts engine results. A typical three-engine check fits four queries.
+    limit: 12,
   }
 }
 

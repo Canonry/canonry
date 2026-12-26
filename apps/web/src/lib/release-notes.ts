@@ -36,6 +36,25 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '8.0.0',
+    highlights: ({ canWrite }) => [{
+      title: 'Find a project and compare results',
+      text: 'Overview shows project trends and the latest mention and citation rates side by side for non-brand queries.',
+      bullets: [
+        'Open project reports from the sidebar or the menu on your phone.',
+        'Activity has Visitors, Pages and Social reports. When Amplitude is connected too, choose the source at the top. Each keeps its own units.',
+        'In Activity → Social, see the visits each platform sends, ads included.',
+        'In Search engines, choose a Google or Bing report and filter its results.',
+        'In AI Visibility, pick Mentioned, Cited or Share of voice to chart it beside the brands and AI engines. Competitors has its own page.',
+        'Runs shows every project’s latest check, its answers and its schedule. Open a project there for its past checks.',
+        'Backlinks shows a Domain authority score from 0 to 100, worked out from Common Crawl’s public link data.',
+        'In Rankings, compare searches with their ranking pages and filter search gaps. In Agent Readiness, open the score to find fixes and inspect affected pages.',
+        'Where available, open Ask Aero from a project to discuss the report. On wide screens, the report stays beside the conversation.',
+        ...(canWrite ? ['Open Queries → Tracked to edit a query and review changes before confirming.', 'Advanced measurement setup takes four steps: tick your sitemap’s folders, group the Properties, assign queries and publish.', 'Connect Google Analytics 4 or Amplitude in Project settings → Connections.'] : []),
+      ],
+    }],
+  },
+  {
     version: '7.205.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'See when your own site blocks a page from search',

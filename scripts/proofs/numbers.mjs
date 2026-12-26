@@ -17,8 +17,7 @@ function rate(part, total, missing) {
 const score = bands('score', 70, 40)
 const clamp = `(ite (fp.gt value ${one}) ${one} (ite (fp.lt value ${zero}) ${zero} value))`
 const intel = 'packages/intelligence/src/'
-const page = 'apps/web/src/components/project/PageAuditEvidence.tsx'
-const audit = 'apps/web/src/components/project/TechnicalAeoSection.tsx'
+const siteHealth = 'apps/web/src/components/project/SiteHealthSection.tsx'
 const contracts = 'packages/contracts/src/'
 function rule(file, name, expected, constants) {
   return { file, name, expected, constants }
@@ -61,11 +60,8 @@ export const numberRules = [
   rule(intel + 'score-tones.ts', 'scoreTone', score),
   rule(intel + 'mention-share.ts', 'mentionShareTone', bands('score', 50, 25)),
   rule('apps/web/src/lib/tone-helpers.ts', 'mentionShareTone', bands('percent', 50, 25)),
-  rule(page, 'scoreTone', score),
-  rule(page, 'scoreStatus', bands('score', 70, 40, ['pass', 'partial', 'fail'])),
-  rule(audit, 'scoreTone', score),
-  rule(audit, 'scoreTextClass', bands('score', 70, 40, ['text-positive-400', 'text-caution-400', 'text-negative-400'])),
-  rule(audit, 'statusLabel', bands('score', 70, 40, ['Pass', 'Partial', 'Fail'])),
+  rule(siteHealth, 'scoreBandLabel',
+    `(let ((rounded (jsRound score))) (ite (fp.geq rounded ${fp(80)}) "Good" (ite (fp.geq rounded ${fp(60)}) "Needs work" "Poor")))`),
 ]
 
 export function numberClaims() {

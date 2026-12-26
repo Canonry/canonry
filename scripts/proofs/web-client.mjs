@@ -102,6 +102,7 @@ const project = {
   'bing/request-indexing': { POST: 'bingRequestIndexing' },
   'bing/performance': { GET: 'fetchBingPerformance' },
   'ga/status': { GET: 'fetchGaStatus' },
+  'ga/properties': { GET: 'fetchGaProperties' },
   'ga/traffic': { GET: 'fetchGaTraffic' },
   'ga/sync': { POST: 'triggerGaSync' },
   'ga/connect': { POST: 'connectGa' },
@@ -224,7 +225,6 @@ function fields(node, selection = false) {
 // specific query and body fields. '*' denotes the whole selection argument.
 const projected = {
   fetchTimeline: ['query', 'location', 'limit'],
-  setQueries: ['body', 'queries'],
   appendQueries: ['body', 'queries'],
   removeQueries: ['body', 'queries'],
   generateQueries: ['body', 'provider', 'count'],
@@ -241,6 +241,7 @@ const projected = {
   inspectBingUrl: ['body', 'url'],
   bingSubmitSitemap: ['body', 'sitemapUrl'],
   updateBingApiKey: ['body', 'apiKey'],
+  disconnectGa: ['query', 'expectedRevision'],
   fetchInsights: ['query', 'runId'],
   createAgentConversation: ['body', 'id'],
   fetchSentiment: ['query', '*'],
@@ -285,7 +286,22 @@ function origins(fn, operation, options, delegates) {
     assert.equal(path.size, keys.length)
     for (const key of keys) forward(path.get(key), key, true)
   }
-  if (Object.hasOwn(projected, action)) {
+  if (action === 'setQueries') {
+    const choice = unwrap(options.get('body'))
+    assert.ok(ts.isConditionalExpression(choice) && ts.isBinaryExpression(choice.condition)
+      && choice.condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+      && name(choice.condition.right) === 'undefined')
+    const plain = fields(choice.whenTrue)
+    const guarded = fields(choice.whenFalse)
+    assert.deepEqual(new Set(plain.keys()), new Set(['queries']))
+    assert.deepEqual(new Set(guarded.keys()), new Set(['replacement', 'expectedQueries']))
+    forward(plain.get('queries'), 'queries', true)
+    forward(guarded.get('expectedQueries'), 'expectedQueries', false)
+    assert.equal(name(choice.condition.left), name(fn.parameters[2].name))
+    assert.equal(name(guarded.get('replacement')), name(fn.parameters[1].name))
+    allowed.add(choice.condition.left).add(guarded.get('replacement'))
+    assert.equal(position, fn.parameters.length)
+  } else if (Object.hasOwn(projected, action)) {
     const [part, ...slots] = projected[action]
     const record = fields(options.get(part), slots.includes('*'))
     // Even an extra literal after ...selection can replace a caller's scope.

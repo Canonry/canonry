@@ -7,9 +7,11 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
+  backlinkDomainRanks,
   backlinkDomains,
   backlinkSummaries,
   ccReleaseSyncs,
+  competitors,
   projects,
   runs,
   type DatabaseClient,
@@ -26,6 +28,7 @@ function makeDeps(overrides: Partial<BacklinkExtractDeps> = {}): BacklinkExtract
   const now = overrides.now ?? (() => new Date(t++ * 1))
   return {
     queryBacklinks: overrides.queryBacklinks ?? (async () => []),
+    queryDomainRanks: overrides.queryDomainRanks ?? (async () => { throw new Error('unexpected ranks read') }),
     loadDuckdb: overrides.loadDuckdb ?? (() => ({ DuckDBInstance: {} })),
     now,
   }
@@ -156,18 +159,35 @@ describe('executeBacklinkExtract', () => {
   it('is idempotent under re-run: deletes prior (project_id, release) rows before inserting', async () => {
     insertProject('p1', 'roots', 'roots.io')
     await insertReadyReleaseSync('sync-1', 'cc-main-2026-jan-feb-mar')
+    // The sync left its ranks file and had already ranked one of the two competitors.
+    await fs.writeFile(path.join(tmpDir, 'cc-main-2026-jan-feb-mar-domain-ranks.txt.gz'), 'stub')
+    const createdAt = new Date().toISOString()
+    db.insert(competitors).values([
+      { id: 'c1', projectId: 'p1', domain: 'known.example', createdAt },
+      { id: 'c2', projectId: 'p1', domain: 'added.example', createdAt },
+    ]).run()
+    db.insert(backlinkDomainRanks).values({ domain: 'known.example', releaseId: 'cc-main-2026-jan-feb-mar', rank: 1, domainAuthority: 100, fetchedAt: createdAt }).run()
 
     const run1 = crypto.randomUUID()
     insertRun(run1, 'p1')
+    const ranksReads: string[][] = []
     await executeBacklinkExtract(db, run1, 'p1', {
       deps: makeDeps({
         queryBacklinks: async () => [
           { targetDomain: 'roots.io', linkingDomain: 'first.com', numHosts: 1 },
         ],
+        queryDomainRanks: async ({ targets }) => {
+          ranksReads.push([...targets].sort())
+          return { sitesInRelease: 10_000, rows: [{ domain: 'roots.io', rank: 100, harmonicCentrality: 12.5 }] }
+        },
       }),
     })
+    expect(ranksReads).toEqual([['added.example', 'roots.io']])
+    expect(db.select().from(backlinkDomainRanks).orderBy(backlinkDomainRanks.domain).all().map(r => [r.domain, r.domainAuthority]))
+      .toEqual([['added.example', 0], ['known.example', 100], ['roots.io', 50]])
     expect(db.select().from(backlinkDomains).where(eq(backlinkDomains.projectId, 'p1')).all()).toHaveLength(1)
 
+    // Everything is ranked now, so the ranks file is not read again.
     const run2 = crypto.randomUUID()
     insertRun(run2, 'p1')
     await executeBacklinkExtract(db, run2, 'p1', {
@@ -176,8 +196,13 @@ describe('executeBacklinkExtract', () => {
           { targetDomain: 'roots.io', linkingDomain: 'second.com', numHosts: 2 },
           { targetDomain: 'roots.io', linkingDomain: 'third.com', numHosts: 3 },
         ],
+        queryDomainRanks: async ({ targets }) => {
+          ranksReads.push([...targets].sort())
+          return { sitesInRelease: 10_000, rows: [] }
+        },
       }),
     })
+    expect(ranksReads).toHaveLength(1)
     const rows = db.select().from(backlinkDomains).where(eq(backlinkDomains.projectId, 'p1')).all()
     expect(rows).toHaveLength(2)
     expect(rows.map((r) => r.linkingDomain).sort()).toEqual(['second.com', 'third.com'])

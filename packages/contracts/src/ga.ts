@@ -445,6 +445,8 @@ export interface GaConnectResponse {
  *  - connected: same fields populated, plus optional `createdAt`/`updatedAt` from the SA or OAuth connection row
  */
 export const ga4StatusDtoSchema = z.object({
+  /** Opaque approval for the current grant and service account, including absent connections. */
+  revision: z.string().min(1).optional(),
   connected: z.boolean(),
   propertyId: z.string().nullable(),
   clientEmail: z.string().nullable(),
@@ -652,6 +654,22 @@ export const gaSearchLandingSyncResultSchema = z.object({
 })
 export type GaSearchLandingSyncResult = z.infer<typeof gaSearchLandingSyncResultSchema>
 
+/** Outcome of the per-page metrics component of one GA sync. */
+export const gaPageMetricsSyncResultSchema = z.object({
+  status: z.enum(['ready', 'error']),
+  /** Windows written by this sync (including synced-empty windows), empty on error or full reuse. */
+  windows: z.array(z.object({
+    window: z.enum(WINDOW_SETS.gaOverview),
+    rowCount: z.number().int().nonnegative(),
+    reportRowCount: z.number().int().nonnegative(),
+    rowsCapped: z.boolean(),
+  })),
+  /** Page rows written across every window fetched this sync. */
+  rowCount: z.number().int().nonnegative(),
+  error: z.string().optional(),
+})
+export type GaPageMetricsSyncResult = z.infer<typeof gaPageMetricsSyncResultSchema>
+
 /**
  * The `only` values `POST /projects/:name/ga/sync` accepts. Each one keeps the
  * foundation (traffic snapshots and summaries) and adds one slice:
@@ -713,6 +731,12 @@ export const ga4SyncResponseDtoSchema = z.object({
      * fails the sync: the previous snapshot is kept.
      */
     searchLandingPages: gaSearchLandingSyncResultSchema.optional(),
+    /**
+     * Per-page views, active users, sessions, and engaged time across overview
+     * windows. Absent when `only` skips the traffic foundation slice. Its
+     * failure never fails the sync: previous snapshots are kept.
+     */
+    pageMetrics: gaPageMetricsSyncResultSchema.optional(),
   }),
   /**
    * Components that were written this run. Present when `only` is set.
@@ -1001,6 +1025,48 @@ export const GA_OVERVIEW_METRIC_ORDER: readonly GaOverviewMetricKey[] = [
   'totalUsers',
 ]
 
+export const gaTrafficDateRangeBoundsSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+})
+export type GaTrafficDateRangeBounds = z.infer<typeof gaTrafficDateRangeBoundsSchema>
+
+export const gaTrafficListCoverageSliceSchema = z.object({
+  /** Inclusive earliest stored date inside the measured window; null when no rows exist in the window. */
+  from: z.string().nullable(),
+  /** Inclusive latest stored date inside the measured window; null when no rows exist in the window. */
+  to: z.string().nullable(),
+  /** True when no query row limit truncated this list below `totalCount`. Compare `from`/`to` against `windowStart`/`windowEnd` for date coverage. */
+  complete: z.boolean(),
+  /** True when a query row limit truncated this list below `totalCount`. */
+  capped: z.boolean(),
+  /** Distinct rows returned in this response for the list. */
+  returnedCount: z.number().int().nonnegative(),
+  /** Distinct rows available in the measured window before any limit. */
+  totalCount: z.number().int().nonnegative(),
+})
+export type GaTrafficListCoverageSlice = z.infer<typeof gaTrafficListCoverageSliceSchema>
+
+/**
+ * Date bounds and completeness metadata for the lists returned by
+ * `GET /projects/:name/ga/traffic`, clipped to the response's measured window.
+ */
+export const gaTrafficListCoverageSchema = z.object({
+  /** Stored date bounds for `ga_traffic_snapshots` clipped to the measured window. */
+  traffic: gaTrafficDateRangeBoundsSchema.nullable(),
+  /** Stored date bounds for `ga_ai_referrals` clipped to the measured window. */
+  ai: gaTrafficDateRangeBoundsSchema.nullable(),
+  /** Stored date bounds for `ga_social_referrals` clipped to the measured window. */
+  social: gaTrafficDateRangeBoundsSchema.nullable(),
+  /** Channel breakdown list (`channelBreakdown`): always emits all five disjoint buckets. */
+  channels: gaTrafficListCoverageSliceSchema,
+  /** AI assistants list (`aiEngines`). */
+  aiAssistants: gaTrafficListCoverageSliceSchema,
+  /** Landing pages list (`topPages`): `capped: true` when `limit` truncates `totalCount`. */
+  landingPages: gaTrafficListCoverageSliceSchema,
+})
+export type GaTrafficListCoverage = z.infer<typeof gaTrafficListCoverageSchema>
+
 /**
  * Response of `GET /projects/:name/ga/traffic`: the traffic summary plus the
  * one window every figure in it was measured over.
@@ -1027,8 +1093,102 @@ export const gaTrafficResponseSchema = ga4TrafficSummaryDtoSchema.extend({
   periodStart: z.string().nullable(),
   /** Alias of `windowEnd`, retained for callers that predate it. */
   periodEnd: z.string().nullable(),
+  /**
+   * Stored date bounds and completeness/capping flags for channels, AI
+   * assistants, and landing pages inside the measured window. Optional so a
+   * newer client reads an older API response.
+   */
+  listCoverage: gaTrafficListCoverageSchema.optional(),
 })
 export type GaTrafficResponse = z.infer<typeof gaTrafficResponseSchema>
+
+/** Minimum sessions before a page leaves the `lowTraffic` bucket on `/ga/pages`. */
+export const GA_PAGE_LOW_TRAFFIC_THRESHOLD = 10
+
+export const gaPagesSortSchema = z.enum([
+  'views',
+  'visitors',
+  'sessions',
+  'time',
+  'time-asc',
+  'pages-per-session',
+  'page',
+])
+export type GaPagesSort = z.infer<typeof gaPagesSortSchema>
+
+export const gaPageMetricsTotalsSchema = z.object({
+  /** GA4's own TOTAL row for sessions (deduplicated across pages). Never a sum of `pages`. */
+  sessions: z.number().int().nonnegative(),
+  /** GA4's own TOTAL row for active users (deduplicated across pages). Never a sum of `pages`. */
+  activeUsers: z.number().int().nonnegative(),
+  screenPageViews: z.number().int().nonnegative(),
+  userEngagementDuration: z.number().nonnegative(),
+  /** `userEngagementDuration / activeUsers`. Null when `activeUsers` is 0. */
+  averageEngagementSeconds: z.number().nonnegative().nullable(),
+  /** `screenPageViews / sessions`. Null when `sessions` is 0. */
+  pagesPerSession: z.number().nonnegative().nullable(),
+})
+export type GaPageMetricsTotals = z.infer<typeof gaPageMetricsTotalsSchema>
+
+export const gaPageMetricSchema = gaPageMetricsTotalsSchema.extend({
+  /** Raw GA4 `pagePath` as reported (never normalized or merged). */
+  pagePath: z.string(),
+  /**
+   * This page's `screenPageViews` as a 0..1 share of the window's TOTAL
+   * `screenPageViews`. 0 when the page has no views; null when views exist
+   * without a positive total.
+   */
+  viewShare: fraction(z.number().min(0)).nullable(),
+  /** True when `sessions < GA_PAGE_LOW_TRAFFIC_THRESHOLD` (10). */
+  lowTraffic: z.boolean(),
+})
+export type GaPageMetric = z.infer<typeof gaPageMetricSchema>
+
+/**
+ * Response of `GET /projects/:name/ga/pages`: one stored overview window of
+ * GA4 per-page metrics (`pagePath` × views, active users, sessions, engaged time).
+ */
+export const gaPagesResponseSchema = z.object({
+  source: z.literal('ga4-page-metrics'),
+  window: z.enum(WINDOW_SETS.gaOverview),
+  days: z.number().int().positive(),
+  sort: gaPagesSortSchema,
+  /** Optional trimmed substring filter applied to `pagePath`; null when omitted. */
+  q: z.string().nullable(),
+  /**
+   * Scope metadata matching `/ga/acquisition`. GA4 page metrics are synced at
+   * the project property level; `targetKey` is echoed when supplied without
+   * claiming per-Target attribution.
+   */
+  scope: z.object({
+    project: z.string(),
+    targetKey: z.string().nullable(),
+    attribution: z.literal('project-only'),
+    unavailableDimensions: z.array(z.enum(['property', 'target', 'market'])),
+  }),
+  /** Inclusive window period and property time zone. Null before the first snapshot. */
+  period: z.object({
+    startDate: z.iso.date(),
+    endDate: z.iso.date(),
+    timeZone: z.string().nullable(),
+  }).nullable(),
+  /** When the stored window snapshot was written. Null when not yet synced (distinguishes synced-empty from unsynced). */
+  syncedAt: z.string().datetime().nullable(),
+  /** GA4's own TOTAL row for the window. Null before the first snapshot. */
+  total: gaPageMetricsTotalsSchema.nullable(),
+  /** Rows GA4 reported for the window (`rowCount`). Null before the first snapshot. */
+  reportRowCount: z.number().int().nonnegative().nullable(),
+  /** True when GA4 reported more rows than were stored (the per-window row cap). */
+  rowsCapped: z.boolean(),
+  subjectToThresholding: z.boolean(),
+  dataLossFromOtherRow: z.boolean(),
+  /** Number of rows in `pages` after applying `q`. */
+  totalRows: z.number().int().nonnegative(),
+  /** Minimum sessions before a page leaves the low-traffic bucket (`GA_PAGE_LOW_TRAFFIC_THRESHOLD`). */
+  lowTrafficThreshold: z.number().int().positive(),
+  pages: z.array(gaPageMetricSchema),
+})
+export type GaPagesResponse = z.infer<typeof gaPagesResponseSchema>
 
 export interface GaCoverageResponse {
   pages: Array<{ landingPage: string; sessions: number; organicSessions: number; users: number }>
@@ -1112,9 +1272,13 @@ export type GA4AiReferralDailyTrend = z.infer<typeof ga4AiReferralDailyTrendSche
 export const ga4AiReferralMonthSchema = z.object({
   /** `YYYY-MM`, in the property's reporting days. */
   month: z.string(),
-  /** Sessions on the month's days inside the requested range; null when none of those days is measured. */
+  /** Sessions on the month's days inside the requested range; null when it has none and no day of it is measured. */
   sessions: z.number().nullable(),
-  /** Every day of the month is measured, inside the range and no longer filling, so the month can be compared. */
+  /**
+   * Every day of the month is inside the range, no longer filling, and read by
+   * an AI sync (the days `measuredZeroDates` counts, from the first day the AI
+   * sync reached), so the month can be compared.
+   */
   complete: z.boolean(),
   /** The month's sessions by engine, largest first, keyed as `byEngine`. */
   engines: z.array(z.object({ key: z.string(), label: z.string(), sessions: z.number() })),
@@ -1136,6 +1300,16 @@ export type GA4AiReferralMonthlyTrend = z.infer<typeof ga4AiReferralMonthlyTrend
 export const ga4AiReferralDailyDtoSchema = z.object({
   /** Ascending by date. Dates with no AI referrals are absent, not zero-filled. */
   days: z.array(ga4AiReferralDailyEntrySchema),
+  /**
+   * Ascending dates absent from `days` that GA4 measured as zero AI sessions:
+   * GA4 reported the site's daily total for the date, an AI sync fetched it
+   * after it finished filling (it has such an AI coverage receipt, or it
+   * predates the first receipt), it is on or after the project's first stored
+   * AI row, and it is not one of the last two UTC days (still filling). The
+   * same days `trend` counts as zero. Any other absent date was not measured.
+   * Optional so a newer client reads an older API.
+   */
+  measuredZeroDates: z.array(z.string()).optional(),
   /** Sources present in the window, ordered by total sessions descending. */
   sources: z.array(z.string()),
   totalSessions: z.number(),
@@ -1149,11 +1323,12 @@ export const ga4AiReferralDailyDtoSchema = z.object({
   byEngine: stackedDailySeriesSchema,
   /**
    * Fitted over the window's complete GA4 days, server side so every consumer
-   * draws the same line. A day counts once GA4 reported the site's daily total
-   * for it and a sync read its AI referrals, so a date with no AI row is a
-   * measured zero; days before the project's first stored AI row, and the last
-   * two UTC days (still filling), are left out. Null with fewer than two such
-   * days. Optional so a newer client reads an older API.
+   * draws the same line. A day counts on the same rule as `measuredZeroDates`:
+   * GA4 reported the site's daily total for it and a sync read its AI
+   * referrals, so a date with no AI row is a measured zero; days before the
+   * project's first stored AI row, and the last two UTC days (still filling),
+   * are left out. Null with fewer than two such days. Optional so a newer
+   * client reads an older API.
    */
   trend: ga4AiReferralDailyTrendSchema.nullable().optional(),
   /**

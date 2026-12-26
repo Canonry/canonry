@@ -21,9 +21,12 @@ import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 const LOCAL_BLOCK_VERSION = 244
 const NOW = '2026-10-05T00:00:00.000Z'
 
-function tempDb(versions = MIGRATION_VERSIONS): DatabaseClient {
+/** Migrated from nothing, or from a copy of an older database. */
+function tempDb(versions = MIGRATION_VERSIONS, older?: Buffer): DatabaseClient {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-inspection-local-block-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
+  const file = path.join(tmpDir, 'test.db')
+  if (older) fs.writeFileSync(file, older)
+  const db = createClient(file)
   onTestFinished(() => {
     db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
@@ -35,6 +38,11 @@ function tempDb(versions = MIGRATION_VERSIONS): DatabaseClient {
 function columns(db: DatabaseClient, table: string) {
   return (db.all(sql.raw(`PRAGMA table_info('${table}')`)) as Array<{ name: string; notnull: number; dflt_value: string | null }>)
     .filter((entry) => entry.name === 'local_blocked' || entry.name === 'local_block_reason')
+}
+
+/** Every table, index and trigger, with the SQL that made it. */
+function schema(db: DatabaseClient) {
+  return db.all(sql.raw("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"))
 }
 
 describe('inspection local block (v244)', () => {
@@ -93,6 +101,38 @@ describe('inspection local block (v244)', () => {
     expect(db.select({ localBlocked: gscUrlInspections.localBlocked, localBlockReason: gscUrlInspections.localBlockReason })
       .from(gscUrlInspections).where(eq(gscUrlInspections.id, 'old-writer')).get())
       .toEqual({ localBlocked: null, localBlockReason: null })
+  })
+
+  // v8's own three migrations were numbered from 242, 243 and 244 while main
+  // shipped those versions, so a database that opened both a v8 preview and main
+  // skipped some of one or the other, depending on which ran first.
+  it('catches up a database that applied the v8 migrations under their earlier numbers (v248)', () => {
+    const previewNames = ['create-project-notes', 'ga-page-metrics', 'add-backlink-domain-ranks']
+    const current = schema(tempDb())
+    const beforeBoth = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version < 242)).$client.serialize()
+    for (const first of [242, 243, 244]) {
+      for (let main = first - 1; main <= 244; main += 1) {
+        const order = `main to v${main}, then the preview numbered from v${first}`
+        const db = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version <= main), beforeBoth)
+        migrate(db, [
+          ...MIGRATION_VERSIONS.filter((mv) => mv.version < first),
+          ...MIGRATION_VERSIONS.filter((mv) => previewNames.includes(mv.name)).map((mv, index) => ({ ...mv, version: first + index })),
+        ])
+        expect(schema(db), order).not.toEqual(current)
+        const notes = db.all(sql`SELECT 1 FROM sqlite_master WHERE name = 'project_notes'`).map(() => ({ id: 'note-1', body: 'Kept' }))
+        insertLegacyProject(db, { id: 'project-1', createdAt: NOW })
+        for (const note of notes) {
+          insertLegacyRow(db, 'project_notes', {
+            ...note, project_id: 'project-1', occurred_on: '2026-12-21', author_name: 'Sam', created_at: NOW, updated_at: NOW,
+          })
+        }
+
+        migrate(db)
+
+        expect(schema(db), order).toEqual(current)
+        expect(db.all(sql`SELECT id, body FROM project_notes`), order).toEqual(notes)
+      }
+    }
   })
 
   it('is idempotent when the statement runs again', () => {

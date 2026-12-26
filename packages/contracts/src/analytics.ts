@@ -2,6 +2,7 @@ import { integerParameter } from './decimal-integer.js'
 import { WINDOW_SETS, parseWindowIn, windowDays } from './time-window.js'
 import { shareOfVoiceContextFields } from './share-of-voice.js'
 import { z } from 'zod'
+import { calendarDateSchema } from './google-ads.js'
 import { fraction, percent } from './ratio-unit.js'
 import { validationError } from './errors.js'
 import { measurementExecutionIdentitySchema } from './measurement-run.js'
@@ -670,6 +671,19 @@ export type RankedSourceList = z.infer<typeof rankedSourceListSchema>
  */
 export const LATEST_RUN_ID = 'latest'
 
+/**
+ * What `runId` accepts on the source and competitor reads: one stored run,
+ * several separated by commas (a check of several locations is one run each),
+ * or `latest` (`LATEST_RUN_ID`).
+ */
+export const runIdFilterSchema = z.string().trim().min(1)
+  .refine(value => parseRunIdFilter(value).length > 0, '"runId" must name a run')
+
+/** Each run id a `runId` filter names, once, in the order given. */
+export function parseRunIdFilter(value: string): string[] {
+  return [...new Set(value.split(',').map(id => id.trim()).filter(Boolean))]
+}
+
 /** Pooled run ids listed per response, newest first. `runCount` always carries the full count. */
 export const POOLED_RUN_ID_LIMIT = 50
 
@@ -719,10 +733,11 @@ export const sourceBreakdownQuerySchema = z.object({
   /** Paging only. Skip this many rows independently in each ranked list. */
   offset: z.string().regex(/^\d+$/).pipe(z.coerce.number<string>().int().nonnegative()).optional(),
   /**
-   * One stored answer-visibility run, or `latest` (`LATEST_RUN_ID`) for the
-   * project's latest sweep. Omit to pool every run in the window.
+   * One stored answer-visibility run, several separated by commas, or `latest`
+   * (`LATEST_RUN_ID`) for the project's latest sweep. Omit to pool every run in
+   * the window.
    */
-  runId: z.string().trim().min(1).optional(),
+  runId: runIdFilterSchema.optional(),
   /**
    * Branded or non-brand answers only. With an active v2 measurement plan the
    * class comes from each run's frozen plan assignments; otherwise from the
@@ -884,6 +899,10 @@ export type CompetitorLandscapeMode = z.infer<typeof competitorLandscapeModeSche
 /** Route query filters. `groupKey` scopes an Advanced Measurement market. */
 export const competitorLandscapeQuerySchema = z.object({
   window: metricsWindowSchema.optional(),
+  /** Optional inclusive UTC lower bound (`YYYY-MM-DD`). Overrides `window` when supplied. */
+  from: calendarDateSchema.optional(),
+  /** Optional inclusive UTC upper bound (`YYYY-MM-DD`). Includes the whole UTC day. */
+  to: calendarDateSchema.optional(),
   groupKey: z.string().trim().min(1).optional(),
   scope: competitorLandscapeModeSchema.optional(),
   provider: z.string().trim().min(1).optional(),
@@ -893,10 +912,12 @@ export const competitorLandscapeQuerySchema = z.object({
   groupBy: z.literal('model').optional(),
   queryClass: competitorLandscapeQueryClassSchema.optional(),
   location: z.string().trim().min(1).optional(),
-  /** One stored answer-visibility run, or `latest` (`LATEST_RUN_ID`) for the project's latest sweep. Omit to pool every run in the window. */
-  runId: z.string().trim().min(1).optional(),
+  /** One stored answer-visibility run, several separated by commas, or `latest` (`LATEST_RUN_ID`) for the project's latest sweep. Omit to pool every run in the window. */
+  runId: runIdFilterSchema.optional(),
   /** Answer evidence where no frozen target Property (or Simple project brand) was mentioned. */
   answers: z.enum(['all', 'not-mentioned']).optional(),
+  /** A competitor's domain. Adds `namedInstead` to the response and changes no count. */
+  namedInstead: z.string().trim().min(1).optional(),
 }).strict().superRefine((value, context) => {
   if (value.scope === 'all-markets' && value.groupKey !== undefined) {
     context.addIssue({
@@ -910,6 +931,13 @@ export const competitorLandscapeQuerySchema = z.object({
       code: 'custom',
       path: ['provider'],
       message: 'provider is required when filtering by model',
+    })
+  }
+  if (value.from !== undefined && value.to !== undefined && value.from > value.to) {
+    context.addIssue({
+      code: 'custom',
+      path: ['to'],
+      message: 'to must be on or after from',
     })
   }
 })
@@ -942,7 +970,14 @@ export type CompetitorLandscapeRow = z.infer<typeof competitorLandscapeRowSchema
 
 export const competitorLandscapeEvidenceSchema = z.object({
   answeredResults: z.number().int().nonnegative(),
+  /** Results that listed a source. Never the base of a cited rate: an answer that lists none cited nobody. */
   sourceResults: z.number().int().nonnegative(),
+  /**
+   * Results whose engine returns sources, whether or not they listed any: the
+   * base of every cited rate, as in the visibility report. Absent from servers
+   * before it existed.
+   */
+  citationMeasuredResults: z.number().int().nonnegative().optional(),
   missingAnswerTextResults: z.number().int().nonnegative(),
   /** Project plus direct-competitor named credits behind SOV. */
   mentionCredits: z.number().int().nonnegative(),
@@ -971,7 +1006,7 @@ export type CompetitorLandscapeCountUnits = z.infer<typeof competitorLandscapeCo
  * the envelope (and each model group).
  */
 export const COMPETITOR_LANDSCAPE_COUNT_UNITS: CompetitorLandscapeCountUnits = {
-  answers: ['mentionCount', 'citationCount', 'answeredResults', 'evidence.sourceResults', 'observedNames[].answerCount'],
+  answers: ['mentionCount', 'citationCount', 'answeredResults', 'evidence.sourceResults', 'evidence.citationMeasuredResults', 'observedNames[].answerCount'],
   distinctNames: ['observedNamesTotal'],
   runs: ['runCount'],
 }
@@ -1012,6 +1047,34 @@ export const competitorLandscapeModelComparisonSchema = z.object({
   truncated: z.boolean(),
 }).strict()
 export type CompetitorLandscapeModelComparison = z.infer<typeof competitorLandscapeModelComparisonSchema>
+
+/** Ranked historical discovery rows and rival series are bounded. Pinned summary rows stay complete. */
+export const COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT = 100
+
+const competitorLandscapeTrendSchema = z.object({
+  /** Older checks, sibling IDs or additional rivals were omitted. Shares still use the full comparison set. */
+  truncated: z.boolean(),
+  /** Newest whole sweeps in chronological order, using the same competitor set as the window. */
+  points: z.array(z.object({
+    runId: z.string(),
+    /** For a multi-location Simple sweep, contributing run IDs starting with its representative. */
+    runIds: z.array(z.string()).max(POOLED_RUN_ID_LIMIT).optional(),
+    createdAt: z.string(),
+    /** False at the start and across changes or gaps in comparable evidence. */
+    comparableToPrevious: z.boolean(),
+    mentionCredits: z.number().int().nonnegative(),
+    /** Results with answer prose in this check; the valid mention denominator. */
+    answeredResults: z.number().int().nonnegative(),
+    /** Results carrying any source-domain or source-URL evidence in this check. */
+    sourceResults: z.number().int().nonnegative(),
+    /** Results in this check whose engine returns sources: the base of its cited rates. Absent from servers before it existed. */
+    citationMeasuredResults: z.number().int().nonnegative().optional(),
+    /** The project first, then rivals. No credits means all shares are null. */
+    brands: z.array(competitorLandscapeRowSchema.pick({
+      domain: true, mentionCount: true, citationCount: true, shareOfVoice: true,
+    })).max(1 + COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT),
+  }).strict()).max(POOLED_RUN_ID_LIMIT),
+}).strict()
 
 export const competitorLandscapeResponseSchema = z.object({
   ...shareOfVoiceContextFields,
@@ -1055,6 +1118,8 @@ export const competitorLandscapeResponseSchema = z.object({
     provider: z.string().nullable(),
     model: modelIdSchema.optional(),
     groupBy: z.literal('model').optional(),
+    from: calendarDateSchema.optional(),
+    to: calendarDateSchema.optional(),
     queryClass: competitorLandscapeQueryClassSchema,
     location: z.string().nullable(),
     runId: z.string().nullable(),
@@ -1066,6 +1131,21 @@ export const competitorLandscapeResponseSchema = z.object({
   runCount: z.number().int().nonnegative().optional(),
   /** The runs behind `runCount`, newest first, capped at `POOLED_RUN_ID_LIMIT`. */
   runIds: z.array(z.string()).optional(),
+  /**
+   * The newest check counted here, with every run it is made of (one per location). A run of
+   * chosen queries stands in only until a whole check exists. Absent when nothing is counted.
+   */
+  latestCheck: z.object({ createdAt: z.string(), runIds: z.array(z.string()).min(1) }).strict().optional(),
+  /**
+   * For the competitor `namedInstead` asked about: every query with a counted answer that named it
+   * and not the project, and the engines that did. By the same names as `mentionCount`, uncapped.
+   */
+  namedInstead: z.object({
+    domain: z.string(),
+    queries: z.array(z.object({ query: z.string(), providers: z.array(z.string()).min(1) }).strict()),
+  }).strict().optional(),
+  /** Per-check mention share on measured, single-class window reads. */
+  trend: competitorLandscapeTrendSchema.optional(),
   /** What each count counts: answers or distinct names. See `COMPETITOR_LANDSCAPE_COUNT_UNITS`. */
   countUnits: competitorLandscapeCountUnitsSchema.optional(),
   competitorIdentityChangedAt: competitorIdentityChangedAtSchema.optional(),

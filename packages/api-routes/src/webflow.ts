@@ -27,6 +27,7 @@ import {
   webflowMetaDtoSchema,
   webflowMetaRequestSchema,
   webflowWriteScopeSchema,
+  type AuditAction,
   type WebflowConnectionRecord,
   type WebflowStatusDto,
 } from '@canonry/canonry-contracts'
@@ -62,7 +63,7 @@ type ProjectIdentity = { id: string; name: string }
 export function recordWebflowWriteAcknowledgement(
   db: DatabaseClient,
   projectId: string,
-  action: string,
+  action: AuditAction,
   entityType: 'webflow_item' | 'webflow_asset',
   entityId: string,
 ) {

@@ -35,7 +35,7 @@ import { getApiV1ProjectsByNameGbpLocalPosts, getApiV1ProjectsByNameGbpLocalPost
 import type { TrafficSamplesQuery, TrafficSamplesResponse, TrafficUnrecognizedAgentsQuery, TrafficUnrecognizedAgentsResponse } from '@canonry/canonry-contracts'
 import type { SeoOperatorTask, SeoReconcileInput, SeoReconcileResult } from '@canonry/canonry-contracts'
 import { getApiV1SeoOperatorTasksById, postApiV1SeoOperatorTasksByIdReconcile } from '@canonry/canonry-api-client'
-import type { SeoContext, SeoStatus, SeoProfileList, SeoProfile, SeoQuote, SeoRun, SeoRunList, SeoRunDetail, SeoOverview, SeoKeywordMetricsList, SeoDomainIntelligenceList, SeoRankedKeywordList, SeoRankedKeywordQuery, SeoCompetitorList, SeoCompetitorQuery, SeoKeywordGapList, SeoKeywordGapQuery, SeoMarketRankingList, SeoMarketRankingQuery, SeoMarketRankingSummary, SeoMarketRankingSummaryQuery, SeoProfileInput, SeoRefreshIntentInput, SeoSyncInput, SeoEvidenceQuery } from '@canonry/canonry-contracts'
+import type { SeoContext, SeoStatus, SeoProfileList, SeoProfile, SeoQuote, SeoRun, SeoRunList, SeoRunDetail, SeoOverview, SeoKeywordMetricsList, SeoDomainIntelligenceList, SeoRankedKeywordList, SeoRankedKeywordQuery, SeoCompetitorList, SeoCompetitorQuery, SeoKeywordGapList, SeoKeywordGapQuery, SeoMarketRankingList, SeoMarketRankingQuery, SeoMarketRankingSummary, SeoMarketRankingSummaryQuery, SeoProfileWrite, SeoRefreshIntentInput, SeoSyncInput, SeoEvidenceQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSeoContext, getApiV1ProjectsByNameSeoStatus, getApiV1ProjectsByNameSeoProfiles, getApiV1ProjectsByNameSeoProfilesById, putApiV1ProjectsByNameSeoProfilesById, postApiV1ProjectsByNameSeoRefreshIntents, postApiV1ProjectsByNameSeoSync, getApiV1ProjectsByNameSeoRuns, getApiV1ProjectsByNameSeoRunsById, postApiV1ProjectsByNameSeoRunsByIdCancel, getApiV1ProjectsByNameSeoOverview, getApiV1ProjectsByNameSeoKeywordMetrics, getApiV1ProjectsByNameSeoDomainIntelligence, getApiV1ProjectsByNameSeoRankedKeywords, getApiV1ProjectsByNameSeoCompetitors, getApiV1ProjectsByNameSeoKeywordGaps, getApiV1ProjectsByNameSeoMarketRankings, getApiV1ProjectsByNameSeoMarketRankingsSummary } from '@canonry/canonry-api-client'
 import type { SeoTrends, SeoTrendsQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSeoTrends } from '@canonry/canonry-api-client'
@@ -490,6 +490,7 @@ import {
   // Projects
   getApiV1Projects,
   getApiV1ProjectsByName,
+  getApiV1OpenapiJson,
   getApiV1Status,
   putApiV1ProjectsByName,
   patchApiV1ProjectsByName,
@@ -890,6 +891,7 @@ import {
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplySitemapSelection,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsUpsertTarget,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTarget,
+  postApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNames,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsMergeTargets,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsExcludeTarget,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsRebindTarget,
@@ -1186,6 +1188,7 @@ type MeasurementPlanDraftImportSitemapRequest = Parameters<typeof postApiV1Proje
 type MeasurementPlanDraftApplySitemapSelectionRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsApplySitemapSelection>[0]['body']
 type MeasurementPlanDraftUpsertTargetRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsUpsertTarget>[0]['body']
 type MeasurementPlanDraftRenameTargetRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTarget>[0]['body']
+type MeasurementPlanDraftConfirmTargetNamesRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNames>[0]['body']
 type MeasurementPlanDraftMergeTargetsRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsMergeTargets>[0]['body']
 type MeasurementPlanDraftExcludeTargetRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsExcludeTarget>[0]['body']
 type MeasurementPlanDraftRebindTargetRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsRebindTarget>[0]['body']
@@ -1788,9 +1791,9 @@ export class ApiClient {
 
   // ── Queries / keywords / competitors ────────────────────────────────────
 
-  async putQueries(project: string, queries: string[]): Promise<void> {
+  async putQueries(project: string, queries: string[], expectedQueries?: string[]): Promise<void> {
     await this.invoke<unknown>(() =>
-      putApiV1ProjectsByNameQueries({ client: this.heyClient, path: { name: project }, body: { queries } }),
+      putApiV1ProjectsByNameQueries({ client: this.heyClient, path: { name: project }, body: expectedQueries === undefined ? { queries } : { replacement: queries, expectedQueries } }),
     )
   }
 
@@ -2020,7 +2023,22 @@ export class ApiClient {
     return this.invoke<TriggerAllRunsResponse>(() => postApiV1Runs({ client: this.heyClient, body }))
   }
 
+  // Old servers strip unknown POST fields. Never let a reviewed write become an
+  // unguarded one. Match the route suffix because proxies can set a base path.
+  private async requireReviewField(field: 'previewToken' | 'expectedMainDomain'): Promise<void> {
+    const suffix = field === 'previewToken' ? '/projects/{name}/runs' : '/projects/{name}/agent-readiness/runs'
+    type Media = { schema?: { properties?: Record<string, unknown> } }
+    type Route = { post?: { requestBody?: { content?: Record<string, Media> } } }
+    const spec = await this.invoke<{ paths?: Record<string, Route> }>(() => getApiV1OpenapiJson({ client: this.heyClient }))
+    const route = Object.entries(spec.paths ?? {}).find(([path]) => path.endsWith(suffix))?.[1]
+    const properties = route?.post?.requestBody?.content?.['application/json']?.schema?.properties
+    if (!properties?.[field]) {
+      throw new CliError({ code: 'NOT_IMPLEMENTED', message: `Upgrade Canonry before submitting a request with ${field}.` })
+    }
+  }
+
   async triggerRun(project: string, body?: Record<string, unknown>): Promise<RunDto | RunDto[]> {
+    if (body?.previewToken !== undefined) await this.requireReviewField('previewToken')
     return this.invoke<RunDto | RunDto[]>(() =>
       postApiV1ProjectsByNameRuns({
         client: this.heyClient,
@@ -2344,6 +2362,22 @@ export class ApiClient {
   ): Promise<DraftMutationResponse> {
     return this.invoke<DraftMutationResponse>(() =>
       postApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTarget({
+        client: this.heyClient,
+        path: { name: project },
+        body: request,
+        headers: this.measurementDraftMutationHeaders(idempotencyKey, etag) as never,
+      }),
+    )
+  }
+
+  async confirmMeasurementDraftTargetNames(
+    project: string,
+    request: MeasurementPlanDraftConfirmTargetNamesRequest,
+    idempotencyKey: string,
+    etag?: string,
+  ): Promise<DraftMutationResponse> {
+    return this.invoke<DraftMutationResponse>(() =>
+      postApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNames({
         client: this.heyClient,
         path: { name: project },
         body: request,
@@ -2806,13 +2840,13 @@ export class ApiClient {
     )
   }
 
-  async listRuns(project: string, limit?: number, kind?: string, status?: string, excludeKind?: string, excludeKinds?: string[], since?: string, until?: string): Promise<RunDto[]> {
+  async listRuns(project: string, limit?: number, kind?: string, status?: string, excludeKind?: string, excludeKinds?: string[], since?: string, until?: string, includeProbe?: boolean): Promise<RunDto[]> {
     return this.invoke<RunDto[]>(() =>
       getApiV1ProjectsByNameRuns({
         client: this.heyClient,
         path: { name: project },
         // Filters arrive as free CLI strings; the server validates them against the enums.
-        query: { limit, kind, status, excludeKind, excludeKinds, since, until } as GetApiV1ProjectsByNameRunsData['query'],
+        query: { limit, kind, status, excludeKind, excludeKinds, since, until, includeProbe: includeProbe === undefined ? undefined : includeProbe ? '1' : '0' } as GetApiV1ProjectsByNameRunsData['query'],
       }),
     )
   }
@@ -4566,15 +4600,24 @@ export class ApiClient {
 
   // ── Google Analytics 4 ─────────────────────────────────────────────────
 
-  async gaConnect(project: string, body: { propertyId: string; keyJson?: string }): Promise<GaConnectResponse> {
+  private async requireGaRevisionSupport(project: string): Promise<void> {
+    // Older servers silently ignore unknown request fields, including DELETE query parameters.
+    if (!(await this.gaStatus(project)).revision) {
+      throw new CliError({ code: 'NOT_IMPLEMENTED', message: 'Upgrade Canonry to verify the GA4 connection revision before changing it.' })
+    }
+  }
+
+  async gaConnect(project: string, body: { propertyId: string; keyJson?: string; expectedRevision?: string }): Promise<GaConnectResponse> {
+    if (body.expectedRevision !== undefined) await this.requireGaRevisionSupport(project)
     return this.invoke<GaConnectResponse>(() =>
       postApiV1ProjectsByNameGaConnect({ client: this.heyClient, path: { name: project }, body: body as never }),
     )
   }
 
-  async gaDisconnect(project: string): Promise<void> {
+  async gaDisconnect(project: string, expectedRevision?: string): Promise<void> {
+    if (expectedRevision !== undefined) await this.requireGaRevisionSupport(project)
     await this.invoke<unknown>(() =>
-      deleteApiV1ProjectsByNameGaDisconnect({ client: this.heyClient, path: { name: project } }),
+      deleteApiV1ProjectsByNameGaDisconnect({ client: this.heyClient, path: { name: project }, query: { expectedRevision } }),
     )
   }
 
@@ -4648,19 +4691,40 @@ export class ApiClient {
     )
   }
 
-  async webAnalyticsDisconnect(project: string, provider: string, targetKey?: string): Promise<WebAnalyticsDisconnectResponse> {
+  async webAnalyticsDisconnect(project: string, provider: string, targetKey?: string, expectedRevision?: string): Promise<WebAnalyticsDisconnectResponse> {
+    // Older servers ignore unknown DELETE query parameters. Verify support on
+    // the exact binding first. The server still checks the pin at write time.
+    if (expectedRevision !== undefined) {
+      const scope = targetKey ?? null
+      const status = await this.webAnalyticsStatus(project, true)
+      const current = status.connections.find(item => item.provider === provider && item.targetKey === scope)
+      if (!current) {
+        if (expectedRevision === 'absent') return { provider, targetKey: scope, disconnected: false }
+        throw new CliError({
+          code: 'CONFLICT',
+          message: 'This web analytics connection no longer exists. Refresh its status and review it again.',
+          details: { reason: 'web-analytics-connection-changed' },
+        })
+      }
+      if (!current.revision) {
+        throw new CliError({
+          code: 'NOT_IMPLEMENTED',
+          message: 'This server cannot verify a connection revision. Upgrade Canonry before disconnecting.',
+        })
+      }
+    }
     return this.invoke<WebAnalyticsDisconnectResponse>(() =>
       deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider({
         client: this.heyClient,
         path: { name: project, provider },
-        ...(targetKey ? { query: { targetKey } } : {}),
+        query: { targetKey, expectedRevision },
       }),
     )
   }
 
-  async webAnalyticsStatus(project: string): Promise<WebAnalyticsStatusResponse> {
+  async webAnalyticsStatus(project: string, includeConflicts = false): Promise<WebAnalyticsStatusResponse> {
     return this.invoke<WebAnalyticsStatusResponse>(() =>
-      getApiV1ProjectsByNameWebAnalyticsStatus({ client: this.heyClient, path: { name: project } }),
+      getApiV1ProjectsByNameWebAnalyticsStatus({ client: this.heyClient, path: { name: project }, query: includeConflicts ? { includeConflicts } : undefined }),
     )
   }
 
@@ -4940,7 +5004,7 @@ export class ApiClient {
     project: string,
     params?: {
       since?: string; until?: string; kind?: string; limit?: number; sourceId?: string; granularity?: TrafficSeriesGranularity
-      path?: string; agent?: string; cursor?: string; groupBy?: string
+      path?: string; agent?: string; pathClass?: string; status?: string; cursor?: string; groupBy?: string
     },
   ): Promise<TrafficEventsResponse> {
     return this.invoke<TrafficEventsResponse>(() =>
@@ -4956,6 +5020,8 @@ export class ApiClient {
           granularity: params?.granularity,
           path: params?.path,
           agent: params?.agent,
+          pathClass: params?.pathClass,
+          status: params?.status,
           cursor: params?.cursor,
           groupBy: params?.groupBy,
         } as never,
@@ -5097,7 +5163,7 @@ export class ApiClient {
     }))
   }
 
-  async putSeoProfile(project: string, id: string, request: SeoProfileInput): Promise<SeoProfile> {
+  async putSeoProfile(project: string, id: string, request: SeoProfileWrite): Promise<SeoProfile> {
     return this.invoke<SeoProfile>(() => putApiV1ProjectsByNameSeoProfilesById({
       client: this.heyClient, path: { name: project, id }, body: request,
     }))
@@ -5593,6 +5659,7 @@ export class ApiClient {
     project: string,
     body?: Partial<SiteAuditRunRequest>,
   ): Promise<SiteAuditRunResponseDto> {
+    if (body?.expectedMainDomain !== undefined) await this.requireReviewField('expectedMainDomain')
     return this.invoke<SiteAuditRunResponseDto>(() =>
       postApiV1ProjectsByNameAgentReadinessRuns({
         client: this.heyClient,
@@ -6442,7 +6509,7 @@ export class ApiClient {
 
   async backlinksDomains(
     project: string,
-    opts: { limit?: number; offset?: number; release?: string; excludeCrawlers?: boolean; source?: BacklinkSource } = {},
+    opts: { limit?: number; offset?: number; release?: string; excludeCrawlers?: boolean; source?: BacklinkSource; q?: string; change?: 'all' | 'new' | 'gone' } = {},
   ): Promise<BacklinkListResponse> {
     return this.invoke<BacklinkListResponse>(() =>
       getApiV1ProjectsByNameBacklinksDomains({
@@ -6454,6 +6521,8 @@ export class ApiClient {
           release: opts.release,
           excludeCrawlers: opts.excludeCrawlers ? '1' : undefined,
           source: opts.source,
+          q: opts.q,
+          change: opts.change,
         },
       }),
     )

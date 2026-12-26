@@ -3,6 +3,7 @@ import { formatPercent } from '@canonry/canonry-contracts'
 import {
   excludedAnswersFlag,
   buildPreset,
+  cronRepeatLabel,
   parsePreset,
   scheduleLabel,
   formatTimeZoneLabel,
@@ -63,6 +64,12 @@ it('labels midnight, noon and afternoon runs in the schedule timezone', () => {
   expect(scheduleLabel('weekly@mon@13', '', 'America/New_York')).toBe('Every Monday at 1:00 PM · New York')
   expect(scheduleLabel(null, '0 5 * * *', 'UTC')).toBe('Custom: 0 5 * * * · UTC')
   expect(scheduleLabel('something-else', '', 'UTC')).toBe('something-else · UTC')
+})
+
+it('says how often a schedule with one set time runs, and leaves any other pattern alone', () => {
+  const once = { '30 12 * * *': 'Every day', '0 6 * * 1': 'Every week', '30 7 2 * *': 'Every month' }
+  for (const [cron, label] of Object.entries(once)) expect(cronRepeatLabel(cron)).toBe(label)
+  for (const cron of ['0 */6 * * *', '0,30 6 * * *', '0 6 * * 1,3', '0 6 1 * 1', '0 6 1 1 *', '']) expect(cronRepeatLabel(cron)).toBeNull()
 })
 
 it('adds a timezone abbreviation only when it supplies additional information', () => {

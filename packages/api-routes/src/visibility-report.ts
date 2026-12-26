@@ -17,6 +17,7 @@ import {
   answerProseForMentions,
   CitationStates,
   compileBrandAliases,
+  competitorBrandAliases,
   countsAsMention,
   effectiveBrandNames,
   frozenSimpleQueryResolver,
@@ -25,6 +26,7 @@ import {
   matcherMatchesText,
   measurementV2UsageEdgeKey,
   normalizeMeasurementHost,
+  onePerDay,
   parseStoredMeasurementPlanAnyVersion,
   prepareBrandMatchText,
   readCitationState,
@@ -45,7 +47,6 @@ import {
   querySnapshots,
   readerFile,
   runs,
-  simpleMeasurementDefinitions,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 import { isScopedRun, notProbeRun, notScopedRun, resolveProject } from './helpers.js'
@@ -56,6 +57,7 @@ import {
   buildMeasurementPlanV2ReportInput,
   measurementRunExpectedSlots,
 } from './measurement-report-adapter.js'
+import { frozenSimpleDefinitions } from './simple-measurement-definitions.js'
 import { buildMeasurementObservationSignals } from './measurement-report.js'
 import { planScopeOptions, simpleScopeOptions } from './measurement-scope-options.js'
 import { VisibilityReportQueue } from './visibility-report-queue.js'
@@ -177,6 +179,13 @@ function adapterSnapshots(snapshots: readonly VisibilitySnapshot[]): readonly (t
   return snapshots.map(snapshot => ({ ...snapshot, rawResponse: null }) as unknown as typeof querySnapshots.$inferSelect)
 }
 
+/**
+ * By brand's matcher per competitor domain: the identity the run froze (its
+ * label and aliases) through share of voice's builder, `competitorBrandAliases`,
+ * so both tables apply the same rule (the label at the alias floor, the written
+ * host). By brand keeps each run's frozen names, so after a names change an
+ * older run can still differ from share of voice.
+ */
 function frozenCompetitorMatchers(
   competitors: readonly { domain: string; label: string; aliases: readonly string[] }[],
 ): Map<string, ReturnType<typeof compileBrandAliases>> {
@@ -186,7 +195,10 @@ function frozenCompetitorMatchers(
     values.push(competitor.label, ...competitor.aliases)
     aliases.set(competitor.domain, values)
   }
-  return new Map([...aliases].map(([domain, values]) => [domain, compileBrandAliases(values)]))
+  return new Map([...aliases].map(([domain, values]) => [
+    domain,
+    compileBrandAliases(competitorBrandAliases({ domain, aliases: values })),
+  ]))
 }
 
 function exactCompetitorMatchers(plan: MeasurementPlanV2): Map<string, ReturnType<typeof compileBrandAliases>> {
@@ -298,7 +310,12 @@ function v2Definition(
     revision,
     provenance: { kind: 'frozen-advanced', definitionRevision: revision },
     scopeOptions: planScopeOptions(plan, { marketLinks: true }),
-    targets: plan.targets.map(target => ({ id: target.stableKey, label: target.label, mentionEligible: !target.mentionNotApplicable })),
+    targets: plan.targets.map(target => ({
+      id: target.stableKey,
+      label: target.label,
+      mentionEligible: !target.mentionNotApplicable,
+      ...(target.nameUnconfirmed === undefined ? {} : { nameUnconfirmed: target.nameUnconfirmed }),
+    })),
     groups: plan.groups.map(group => ({ id: group.stableKey, label: group.label, targetKeys: group.targetKeys })),
     competitorAvailability: { state: 'available' },
     slots,
@@ -485,6 +502,7 @@ function frozenSimpleRun(
       slotId,
       answerId: snapshot.id,
       model: snapshot.servedModel?.trim() || null,
+      requestedModel: snapshot.model,
       answerText: includeEvidence ? snapshot.answerText : null,
       mentionComplete: snapshot.answerText !== null || snapshot.answerMentioned !== null,
       mentionedTargetKeys: mentioned ? ['project'] : [],
@@ -547,6 +565,7 @@ function legacySimpleRun(
     queryText: querySnapshots.queryText,
     provider: querySnapshots.provider,
     location: querySnapshots.location,
+    model: querySnapshots.model,
     servedModel: querySnapshots.servedModel,
     answerMentioned: querySnapshots.answerMentioned,
     citationState: querySnapshots.citationState,
@@ -594,6 +613,7 @@ function legacySimpleRun(
       slotId: `slot:legacy:${snapshot.id}`,
       answerId: snapshot.id,
       model: snapshot.servedModel?.trim() || null,
+      requestedModel: snapshot.model,
       answerText: snapshot.answerText,
       // A legacy answer body cannot be matched against today's identity. Only
       // the stored boolean is a frozen mention fact; null stays incomplete.
@@ -959,21 +979,6 @@ function advancedReaderInput(
   }
 }
 
-/** Frozen sidecars for exactly these runs; a run without one is legacy history. */
-function frozenSimpleDefinitions(
-  db: DatabaseClient,
-  projectId: string,
-  runIds: readonly string[],
-): Map<string, SimpleMeasurementDefinition> {
-  if (runIds.length === 0) return new Map()
-  return new Map(db.select().from(simpleMeasurementDefinitions)
-    .where(and(
-      eq(simpleMeasurementDefinitions.projectId, projectId),
-      inArray(simpleMeasurementDefinitions.runId, [...runIds]),
-    )).all()
-    .map(row => [row.runId, row.definition] as const))
-}
-
 function simpleRunInput(
   db: DatabaseClient,
   project: { displayName: string; canonicalDomain: string },
@@ -1050,12 +1055,12 @@ export function simpleSweeps<T extends { createdAt: string; location: string | n
 }
 
 /**
- * The eligible Simple sweep before `selected` (the selected sweep's oldest
- * run) that measured `location`, as all of its sibling runs. Like the report's
- * own run list it is bounded, and unlike it, it ignores the date window: a
- * change compares against the sweep that actually came before.
+ * The eligible Simple sweeps before `selected` (the selected sweep's oldest
+ * run) that measured `location`, newest first and each as all of its sibling
+ * runs. Like the report's own run list it is bounded, and unlike it, it ignores
+ * the date window: a change compares against the sweep that actually came before.
  */
-function previousSimpleSweep(
+function earlierSimpleSweeps(
   db: DatabaseClient,
   projectId: string,
   selected: Pick<typeof runs.$inferSelect, 'id' | 'createdAt'>,
@@ -1073,7 +1078,7 @@ function previousSimpleSweep(
       and(eq(runs.createdAt, selected.createdAt), lt(runs.id, selected.id)),
     ),
   )).orderBy(desc(runs.createdAt), desc(runs.id)).limit(VISIBILITY_REPORT_MAX_RUNS).all()
-  return simpleSweeps(earlier.filter(run => locationMatches(run.location, location)))[0] ?? []
+  return simpleSweeps(earlier.filter(run => locationMatches(run.location, location)))
 }
 
 function simpleReaderInput(
@@ -1105,21 +1110,28 @@ function simpleReaderInput(
   if (pinned && !candidates.some(run => run.id === query.runId)) {
     throw validationError(`Measurement run "${query.runId}" is not an eligible simple result.`)
   }
-  const previousInput = (): VisibilityReportPreviousRunInput | null => {
+  const previousInputs = (): Pick<VisibilityReportReaderInput, 'previous' | 'previousDay'> => {
     // A missing or scoped selection is never compared (the reader checks both
     // first), so it needs no predecessor read.
-    if (!includeHistory || selectedRun === undefined || isScopedRun(selectedRun)) return null
-    return readPreviousSweep(() => {
-      // A pinned run compares with its own location in the sweep before it.
-      const location: VisibilityReportQuery['location'] = !pinned ? query.location
-        : selectedRun.location === null ? { kind: 'none' } : { kind: 'exact', value: selectedRun.location }
-      const predecessor = previousSimpleSweep(db, project.id, selectedSweep?.at(-1) ?? selectedRun, location)
-      const representative = predecessor.at(0)
-      if (representative === undefined) return null
+    if (!includeHistory || selectedRun === undefined || isScopedRun(selectedRun)) return { previous: null, previousDay: null }
+    // A pinned run compares with its own location in the sweep before it.
+    const location: VisibilityReportQuery['location'] = !pinned ? query.location
+      : selectedRun.location === null ? { kind: 'none' } : { kind: 'exact', value: selectedRun.location }
+    let earlier: ReturnType<typeof earlierSimpleSweeps> | undefined
+    const earlierSweeps = () => earlier ??= earlierSimpleSweeps(db, project.id, selectedSweep?.at(-1) ?? selectedRun, location)
+    const readEarlier = (sweep: readonly (typeof runs.$inferSelect)[] | undefined): VisibilityReportPreviousRunInput | null => {
+      const representative = sweep?.at(0)
+      if (sweep === undefined || representative === undefined) return null
       const loaded = candidates.find(candidate => candidate.id === representative.id)
-      if (loaded !== undefined) return { run: loaded }
-      return { run: readSweep(predecessor, frozenSimpleDefinitions(db, project.id, predecessor.map(run => run.id)), false) }
+      return { run: loaded ?? readSweep(sweep, frozenSimpleDefinitions(db, project.id, sweep.map(run => run.id)), false) }
+    }
+    const previous = readPreviousSweep(() => readEarlier(earlierSweeps().at(0)))
+    const previousDay = readPreviousSweep(() => {
+      const byDay = onePerDay([...earlierSweeps().map(sweep => ({ createdAt: sweep[0]!.createdAt, sweep })).reverse(), { createdAt: selectedRun.createdAt, sweep: null }])
+      const sweep = byDay.at(-2)?.last.sweep ?? undefined
+      return sweep === earlierSweeps().at(0) ? previous : readEarlier(sweep)
     })
+    return { previous, previousDay }
   }
   return {
     mode: 'simple',
@@ -1128,7 +1140,7 @@ function simpleReaderInput(
     selection: query,
     activeDefinition: simpleActiveDefinition(project),
     runs: candidates,
-    previous: previousInput(),
+    ...previousInputs(),
   }
 }
 

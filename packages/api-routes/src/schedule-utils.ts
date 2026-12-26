@@ -451,6 +451,30 @@ export function nextRunFromSchedule(schedule: ScheduleTiming, from?: Date): stri
     : nextRunFromCron(schedule.cronExpr, schedule.timezone, from)
 }
 
+/**
+ * The saved next run, when it is the first one planned since `lastAt`: nothing fired since then. Moving
+ * the time saves a new one, while the new timing alone would name days before the move.
+ */
+export function savedRunSince(schedule: { lastRunAt: string | null; nextRunAt: string | null }, lastAt: string | null): string | null {
+  const last = Date.parse(lastAt ?? '')
+  const fired = Date.parse(schedule.lastRunAt ?? '') > last
+  return !fired && schedule.nextRunAt && Date.parse(schedule.nextRunAt) > last ? schedule.nextRunAt : null
+}
+
+/**
+ * When the first run planned since `lastAt` was or is due, or since the schedule was switched on when
+ * that came later. Null for a schedule the scheduler cannot run.
+ */
+export function firstDueSince(
+  schedule: ScheduleTiming & { createdAt: string; enabledAt: string | null; lastRunAt: string | null; nextRunAt: string | null },
+  lastAt: string | null,
+): string | null {
+  if (schedulerRefusal(schedule)) return null
+  const saved = savedRunSince(schedule, lastAt)
+  if (saved) return saved
+  const since = [lastAt, schedule.enabledAt, schedule.createdAt].map(at => Date.parse(at ?? '')).filter(Number.isFinite)
+  return nextRunFromSchedule(schedule, since.length > 0 ? new Date(Math.max(...since)) : undefined)
+}
 
 /** One timing resolver for both review and persistence; no scheduling or provider side effects. */
 export function previewScheduleTiming(input: SchedulePreviewRequest, { requireFuture = true, storedCron }: { requireFuture?: boolean; storedCron?: string } = {}): SchedulePreviewDto {

@@ -1,98 +1,66 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
 import { AdvancedMeasurementSetupWizard } from '../src/components/project/advanced-measurement/AdvancedMeasurementSetupWizard.js'
+import type { SetupStepStatuses } from '../src/components/project/advanced-measurement/setup-steps.js'
 
 afterEach(cleanup)
 
-describe('advanced measurement setup shell', () => {
-  it('shows the five customer-facing steps in order', () => {
-    render(
-      <AdvancedMeasurementSetupWizard currentStep="properties" hasDraft canEdit onDiscard={vi.fn()}>
-        <p>Step content</p>
-      </AdvancedMeasurementSetupWizard>,
-    )
+const statuses: SetupStepStatuses = {
+  import: { state: 'done', note: '215 pages' },
+  properties: { state: 'fix', note: '2 to fix' },
+  queries: { state: 'open' },
+  review: { state: 'open', locked: true },
+}
+const headings = { import: 'Add Properties', properties: 'Properties', queries: 'Queries', review: 'Review and publish' }
 
-    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual([
-      'Import',
-      'Properties',
-      'Groups',
-      'Queries',
-      'Review and publish',
-    ])
-    expect(screen.getByText('Properties').getAttribute('aria-current')).toBe('step')
-    expect(screen.getByRole('group', { name: 'Advanced measurement setup progress' })).toBeTruthy()
-    expect(screen.queryByRole('navigation', { name: 'Advanced measurement setup progress' })).toBeNull()
+function renderWizard(overrides: Partial<ComponentProps<typeof AdvancedMeasurementSetupWizard>> = {}) {
+  const element = (next: typeof overrides) => {
+    const props = { currentStep: 'properties' as const, statuses, hasDraft: true, canEdit: true, isBusy: false, onDiscard: vi.fn(), onStepChange: vi.fn(), ...overrides, ...next }
+    return <AdvancedMeasurementSetupWizard {...props}><h2>{headings[props.currentStep]}</h2></AdvancedMeasurementSetupWizard>
+  }
+  const view = render(element({}))
+  return (next: typeof overrides) => view.rerender(element(next))
+}
 
-    const heading = screen.getByRole('heading', { name: 'Advanced measurement setup' })
-    expect(heading.parentElement?.parentElement?.className).toContain('flex-wrap')
-  })
+test('says in words where each step stands, and opens every step that is not locked', () => {
+  const onStepChange = vi.fn()
+  const update = renderWizard({ onStepChange })
+  const steps = within(screen.getByRole('navigation', { name: 'Setup steps' })).getAllByRole('button')
+  expect(steps.map(step => step.textContent)).toEqual(['Import215 pagesDone', '2Properties2 to fix', '3Queries', '4Review'])
+  expect(steps.map(step => step.getAttribute('aria-current'))).toEqual([null, 'step', null, null])
+  for (const step of steps) fireEvent.click(step)
+  expect(onStepChange.mock.calls).toEqual([['import'], ['properties'], ['queries']])
+  // Someone else can empty the setup while Review is open.
+  update({ currentStep: 'review' })
+  expect(steps[3]).toHaveProperty('disabled', false)
+  // A form can still answer that its change was not saved.
+  update({ isBusy: true })
+  for (const button of screen.getAllByRole('button')) expect(button, button.textContent!).toHaveProperty('disabled', true)
+})
 
-  it('moves focus to the new step heading after a step change', async () => {
-    const view = render(
-      <AdvancedMeasurementSetupWizard currentStep="import" hasDraft={false} canEdit>
-        <section><h2>Add Properties</h2><button type="button">Review sitemap</button></section>
-      </AdvancedMeasurementSetupWizard>,
-    )
-    screen.getByRole('button', { name: 'Review sitemap' }).focus()
+test('moves focus to the heading of a step that opens, and leaves it alone on the first one', () => {
+  const update = renderWizard()
+  expect(document.activeElement).toBe(document.body)
+  update({ currentStep: 'queries' })
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Queries' }))
+})
 
-    view.rerender(
-      <AdvancedMeasurementSetupWizard currentStep="properties" hasDraft={false} canEdit>
-        <section><h2>Properties</h2><button type="button">Continue</button></section>
-      </AdvancedMeasurementSetupWizard>,
-    )
+test('discards a draft only once it is confirmed, and never for a viewer', () => {
+  const onDiscard = vi.fn()
+  const update = renderWizard({ onDiscard })
+  const button = (name: string) => screen.getByRole('button', { name })
+  fireEvent.click(button('Discard changes'))
+  expect(document.activeElement).toBe(button('Keep editing'))
+  fireEvent.click(button('Keep editing'))
+  expect(document.activeElement).toBe(button('Discard changes'))
+  expect(onDiscard).not.toHaveBeenCalled()
+  fireEvent.click(button('Discard changes'))
+  fireEvent.click(button('Discard unpublished changes'))
+  expect(onDiscard).toHaveBeenCalledTimes(1)
 
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Properties' })))
-    expect(screen.getByRole('heading', { name: 'Properties' }).getAttribute('tabindex')).toBe('-1')
-  })
-
-  it('makes every step an accessible navigation button when step navigation is supplied', () => {
-    const onStepChange = vi.fn()
-    render(
-      <AdvancedMeasurementSetupWizard currentStep="properties" hasDraft={false} canEdit={false} onStepChange={onStepChange}>
-        <p>Read-only setup</p>
-      </AdvancedMeasurementSetupWizard>,
-    )
-
-    expect(screen.getAllByRole('button')).toHaveLength(5)
-    expect(screen.getByRole('button', { name: 'Properties' }).getAttribute('aria-current')).toBe('step')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Review and publish' }))
-    expect(onStepChange).toHaveBeenCalledWith('review')
-  })
-
-  it('shows draft state and requires a focused explicit discard confirmation', async () => {
-    const onDiscard = vi.fn()
-    render(
-      <AdvancedMeasurementSetupWizard currentStep="import" hasDraft canEdit onDiscard={onDiscard}>
-        <p>Step content</p>
-      </AdvancedMeasurementSetupWizard>,
-    )
-
-    expect(screen.getByText('Draft')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
-    expect(onDiscard).not.toHaveBeenCalled()
-    expect(screen.getByText('Discard all unpublished changes?')).toBeTruthy()
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep editing' })))
-    expect(screen.getByRole('button', { name: 'Keep editing' }).className).toContain('min-h-11')
-    expect(screen.getByRole('button', { name: 'Discard unpublished changes' }).className).toContain('min-h-11')
-    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
-    expect(screen.queryByText('Discard all unpublished changes?')).toBeNull()
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Discard changes' })))
-
-    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Discard unpublished changes' }))
-    expect(onDiscard).toHaveBeenCalledTimes(1)
-  })
-
-  it('keeps the draft visible but removes mutation controls for a viewer', () => {
-    render(
-      <AdvancedMeasurementSetupWizard currentStep="review" hasDraft canEdit={false}>
-        <p>Read-only setup</p>
-      </AdvancedMeasurementSetupWizard>,
-    )
-
-    expect(screen.getByText('Draft')).toBeTruthy()
-    expect(screen.queryByRole('button')).toBeNull()
-  })
+  update({ canEdit: false })
+  expect(screen.getByText('Draft')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /discard/i })).toBeNull()
 })

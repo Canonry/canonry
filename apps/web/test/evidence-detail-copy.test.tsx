@@ -8,12 +8,14 @@ import { createDashboardFixture } from '../src/mock-data.js'
 import type { CitationInsightVm, RunHistoryPoint } from '../src/view-models.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 
+process.env.TZ = 'America/New_York'
+
 afterEach(cleanup)
 
 // Some ICU builds put a narrow no-break space before AM/PM.
 const plain = (text: string | null | undefined) => (text ?? '').replace(/\u202f/g, ' ')
 
-/** A local wall-clock instant this year, so labels read the same in any test time zone. */
+/** A local wall-clock instant this year. */
 const at = (month: number, day: number, hour: number, minute: number) =>
   new Date(new Date().getFullYear(), month - 1, day, hour, minute).toISOString()
 
@@ -62,6 +64,22 @@ function renderDrawer(first: CitationInsightVm) {
   return (row: CitationInsightVm) => page.rerender(drawer(row))
 }
 
+function openEarlierChecksMenu() {
+  const trigger = document.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!
+  expect(trigger).toBeTruthy()
+  fireEvent.click(trigger)
+  return within(screen.getByRole('menu', { name: 'Earlier checks' }))
+}
+
+function selectEarlierCheck(labelPattern: RegExp) {
+  const menu = openEarlierChecksMenu()
+  fireEvent.click(menu.getByRole('menuitemradio', { name: labelPattern }))
+}
+
+function menuTriggerLabel(): string {
+  return plain(document.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.textContent)
+}
+
 test('the drawer drops check history when a refreshed row belongs to another query', async () => {
   const { dashboard } = createDashboardFixture({})
   const project = dashboard.projects[0]!
@@ -71,7 +89,7 @@ test('the drawer drops check history when a refreshed row belongs to another que
     citationState: 'not-cited', answerMentioned: false, citedDomains: [], groundingSources: [], searchQueries: [],
   }] })))
   const refresh = renderDrawer(first)
-  fireEvent.click(screen.getAllByRole('button', { name: /^Check / })[0]!)
+  selectEarlierCheck(/^Nov 5(?!\d)/)
   expect(await screen.findByText(/earlier answer covered/)).toBeTruthy()
   refresh({ ...first, summary: 'Updated project summary' })
   expect(screen.getByText(/earlier answer covered/)).toBeTruthy()
@@ -91,18 +109,19 @@ test('a sliding history window keeps the selected answer with its date until tha
     snapshots: url.endsWith('/runs/run_old') ? [pastAnswer(row, 'Weekdays by appointment only.')] : [],
   })))
   const refresh = renderDrawer(row)
-  fireEvent.click(screen.getByRole('button', { name: /^Check Nov 5/ }))
+  selectEarlierCheck(/^Nov 5(?!\d)/)
   await screen.findByText('Weekdays by appointment only.')
   refresh({ ...row, runHistory: checks.slice(1) })
   expect(screen.getByText('Weekdays by appointment only.')).toBeTruthy()
-  expect(plain(screen.getByText(/^Viewing the check from/).textContent)).toContain('Nov 5, 10:00 AM · Mentioned')
-  expect(screen.getByRole('button', { name: /^Check Nov 5/, pressed: true })).toBeTruthy()
-  expect(screen.getByText(/Gemini · mentioned in this check/)).toBeTruthy()
+  expect(plain(screen.getByText(/^Viewing /).textContent)).toContain('Viewing Nov 5, 10:00 AM')
+  expect(menuTriggerLabel()).toBe('Nov 5')
+  expect(screen.getAllByText('Gemini').length).toBeGreaterThanOrEqual(1)
+  expect(screen.getByText('Mentions you')).toBeTruthy()
 
   refresh({ ...row, runHistory: checks.slice(2) })
   expect(screen.getByText(row.answerSnippet)).toBeTruthy()
-  expect(screen.getByRole('button', { name: /^Check Nov 7/, pressed: true })).toBeTruthy()
-  expect(screen.queryByText(/^Viewing the check from/)).toBeNull()
+  expect(menuTriggerLabel()).toBe('Nov 7')
+  expect(screen.queryByText(/^Viewing /)).toBeNull()
   refresh(row)
   expect(screen.queryByText('Weekdays by appointment only.')).toBeNull()
 })
@@ -119,15 +138,16 @@ test('a rescore updates the open check for the selected engine', async () => {
     { ...answer, answerMentioned: !rescored },
   ] })))
   const refresh = renderDrawer({ ...row, runHistory: [first, old, latest] })
-  fireEvent.click(screen.getByRole('button', { name: /^Check Nov 5/ }))
+  selectEarlierCheck(/^Nov 5(?!\d)/)
   await screen.findByText(answer.answerText)
-  expect(screen.getByText('Your brand or domain is mentioned in this answer')).toBeTruthy()
+  expect(screen.getByText('Mentions you')).toBeTruthy()
 
   rescored = true
   refresh({ ...row, runHistory: [first, { ...old, answerMentioned: false, mentionTransition: 'lost', visibilityTransition: 'lost' }, latest] })
-  await screen.findByText('Your brand no longer appears in this answer')
+  await screen.findByText('Doesn\u2019t mention you')
   expect(screen.getByText(answer.answerText)).toBeTruthy()
-  expect(screen.getByRole('button', { name: /^Check Nov 5: Not mentioned/, pressed: true })).toBeTruthy()
+  const menu = openEarlierChecksMenu()
+  expect(menu.getByRole('menuitemradio', { name: /^Nov 5(?!\d).*Not mentioned/, checked: true })).toBeTruthy()
 })
 
 test.each(['refresh', 'back to latest'])('a late answer cannot overwrite a new selection after %s', async reason => {
@@ -142,7 +162,7 @@ test.each(['refresh', 'back to latest'])('a late answer cannot overwrite a new s
     return delayed.promise
   }))
   const refresh = renderDrawer(row)
-  const openCheck = () => fireEvent.click(screen.getByRole('button', { name: /^Check Nov 5/ }))
+  const openCheck = () => selectEarlierCheck(/^Nov 5(?!\d)/)
   openCheck()
   await started.promise
   expect(screen.getByText(/Loading this check/)).toBeTruthy()
@@ -150,7 +170,7 @@ test.each(['refresh', 'back to latest'])('a late answer cannot overwrite a new s
   else fireEvent.click(screen.getByRole('button', { name: /Back to latest/ }))
   expect(screen.getByText(row.answerSnippet)).toBeTruthy()
   refresh(row)
-  expect(screen.getByRole('button', { name: /^Check Nov 7/, pressed: true })).toBeTruthy()
+  expect(menuTriggerLabel()).toBe('Nov 7')
   openCheck()
   await screen.findByText('Now open every Saturday.')
   await act(async () => delayed.resolve(jsonResponse({ snapshots: [pastAnswer(row, 'Closed on weekends.')] })))
@@ -172,19 +192,21 @@ test('checks from one sweep keep separate answers by location', async () => {
   })))
   const refresh = renderDrawer(row)
   await screen.findByText(/in Brooklyn now requires appointments/)
-  expect(screen.getByText('Matched in answer')).toBeTruthy()
-  expect(screen.getByText(/The answer uses your name/)).toBeTruthy()
+  const differentSubject = screen.getByRole('button', { name: 'Different subject' })
+  fireEvent.click(differentSubject)
+  expect(screen.getByRole('tooltip').textContent).toMatch(/The answer uses your name/)
   // A newer assessment of that same check replaces the fetched explanation.
   refresh({
     ...row, answerSnippet: 'Citypoint in Brooklyn now requires appointments.', answerMentioned: true,
     runHistory: [...row.runHistory.slice(0, -1), { ...latest, location: 'Brooklyn', answerMentioned: true, mentionTransition: 'mentioned', visibilityTransition: 'lost' }],
   })
-  expect(screen.getByText('Your brand or domain is mentioned in this answer')).toBeTruthy()
-  fireEvent.click(screen.getAllByRole('button', { name: /^Check Nov 5/ })[1]!)
+  expect(screen.getByText('Mentions you')).toBeTruthy()
+  selectEarlierCheck(/^Nov 5\b.*· Brooklyn/)
   await screen.findByText('Walk-ins welcome in Brooklyn.')
-  expect(screen.getByRole('button', { name: /Check .*Brooklyn/, pressed: true })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: /Check .*Queens/ }))
+  expect(menuTriggerLabel()).toBe('Nov 5, 10:00 AM EST · Brooklyn')
+  selectEarlierCheck(/^Nov 5\b.*· Queens/)
   await screen.findByText('Walk-ins welcome in Queens.')
+  expect(menuTriggerLabel()).toBe('Nov 5, 10:00 AM EST · Queens')
 })
 
 test('check chips name their day, and add the time when two checks share one', () => {
@@ -197,14 +219,14 @@ test('check chips name their day, and add the time when two checks share one', (
       { runId: 'run_c', createdAt: at(11, 7, 15, 40), citationState: 'cited', answerMentioned: true },
     ],
   })
-  expect(dialog.getByText('Check history')).toBeTruthy()
-  const chips = dialog.getAllByRole('button', { name: /^Check / })
-  expect(chips.map(chip => plain(chip.textContent))).toEqual(['Nov 5', 'Nov 7, 9:15 AM', 'Nov 7, 3:40 PM'])
-  expect(chips.map(chip => plain(chip.getAttribute('aria-label')))).toEqual([
-    'Check Nov 5: Mentioned',
-    'Check Nov 7, 9:15 AM: Not mentioned',
-    'Check Nov 7, 3:40 PM: Mentioned',
+  const menu = openEarlierChecksMenu()
+  const items = menu.getAllByRole('menuitemradio')
+  expect(items.map(item => plain(item.textContent))).toEqual([
+    'Nov 7, 3:40 PM ESTMentioned · Latest',
+    'Nov 7, 9:15 AM ESTNot mentioned',
+    'Nov 5Mentioned',
   ])
+  expect(plain(dialog.getByRole('button', { name: /Nov 7/ }).textContent)).toBe('Nov 7, 3:40 PM EST')
 })
 
 test('a mentioned answer states its verdict once, in mention wording', () => {
@@ -215,15 +237,12 @@ test('a mentioned answer states its verdict once, in mention wording', () => {
     visibilityState: VisibilityStates['not-visible'],
     historyScope: 'provider',
     visibilityChangeLabel: 'Mentioned in the last 2 checks',
-    // The summary the dashboard builds restates the verdict; the hero already says it.
+    // The summary the dashboard builds restates the verdict; the verdict row states it once.
     summary: 'Your brand or domain is mentioned in AI answers for "emergency dentist brooklyn".',
     runHistory: [],
   })
-  expect(dialog.getAllByText(/Your brand or domain is mentioned/).map(node => node.textContent)).toEqual([
-    'Your brand or domain is mentioned in this answer',
-  ])
-  expect(dialog.getByText('Gemini · mentioned in the last 2 checks')).toBeTruthy()
-  expect(dialog.getByText('Why you\'re mentioned')).toBeTruthy()
+  expect(dialog.getAllByText('Mentions you').map(node => node.textContent)).toEqual(['Mentions you'])
+  expect(dialog.getByText('Gemini')).toBeTruthy()
   expect(dialog.queryByText(/visible/i)).toBeNull()
 })
 
@@ -245,7 +264,6 @@ test.each([
   },
 ])('the Sources tab is truthful and readable for $state', ({ overrides, copy }) => {
   const dialog = renderModal({ ...NO_SOURCES, ...overrides })
-  fireEvent.click(dialog.getByRole('button', { name: 'Sources', exact: true }))
   const empty = dialog.getByText(copy)
   expect(empty.className).toContain('text-secondary')
   expect(empty.className).not.toContain('text-faint')
@@ -272,9 +290,10 @@ test.each([
 ])('a past check that $outcome says so in place of its answer', async ({ response, note }) => {
   onTestFinished(mockFetch(response))
   const dialog = renderModal({ answerMentioned: true, visibilityState: VisibilityStates.visible, runHistory: twoChecks() })
-  fireEvent.click(dialog.getAllByRole('button', { name: /^Check / })[0]!)
+  selectEarlierCheck(/^Nov 5(?!\d)/)
   const answer = await dialog.findByText(note)
   expect(answer.className).toContain('text-secondary')
   expect(dialog.queryByText('No answer text recorded for this check')).toBeNull()
-  expect(plain(dialog.getByText(/^Viewing the check from/).textContent)).toContain('Viewing the check from Nov 5, 10:00 AM · Mentioned')
+  expect(plain(dialog.getByText(/^Viewing /).textContent)).toContain('Viewing Nov 5, 10:00 AM')
+  expect(dialog.getByText('Mentions you')).toBeTruthy()
 })

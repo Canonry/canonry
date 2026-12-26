@@ -32,10 +32,13 @@ vi.mock('recharts', () => {
     // A `dot` RENDERER is invoked once per row and its output mounted, so a test
     // can prove an isolated reading is actually drawn. Recharts does this into
     // SVG that jsdom cannot meaningfully assert on; object/false dots stay inert.
-    Line: ({ dataKey, dot }: { dataKey?: string; dot?: unknown }) =>
+    // The plotted values and whether the line joins across a missing one stay
+    // observable too: a trend line never breaks.
+    Line: ({ dataKey, dot, connectNulls }: { dataKey?: string; dot?: unknown; connectNulls?: boolean }) =>
       typeof dot === 'function'
         ? (
-          <div data-testid={`dots-${dataKey}`}>
+          <div data-testid={`dots-${dataKey}`} data-connect-nulls={String(connectNulls === true)}
+            data-values={chartRows.map((row) => String(row[dataKey!] ?? '')).join(',')}>
             {chartRows.map((_, i) =>
               (dot as (p: Record<string, unknown>) => React.ReactNode)({ cx: i, cy: 1, index: i, key: `dot-${i}` }))}
           </div>
@@ -79,25 +82,42 @@ vi.mock('recharts', () => {
   }
 })
 
-import { ACTIVITY_COPY, ActivitySection, ClickThroughActivity, SEARCH_LANDING_COPY } from '../src/components/project/ActivitySection.js'
-import { StackedSeriesChart } from '../src/components/project/ActivityParts.js'
+import { ACTIVITY_COPY, ActivitySection, ClickThroughActivity, Ga4Management, SEARCH_LANDING_COPY } from '../src/components/project/ActivitySection.js'
+import { PlatformColumnsChart } from '../src/components/project/ActivityParts.js'
+import { AccountProvider } from '../src/contexts/account-context.js'
 import { AI_TRAFFIC_HISTORY_COPY, AiTrafficHistoryPanel } from '../src/components/project/AiTrafficHistoryPanel.js'
 
-function renderActivitySection() {
+function renderActivitySection(section = <ActivitySection projectName="test-project" />) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <ActivitySection projectName="test-project" />
-    </QueryClientProvider>,
-  )
+  return render(<QueryClientProvider client={queryClient}>{section}</QueryClientProvider>)
 }
 
 import { mockFetch, jsonResponse } from './mock-fetch.js'
+import { pinClockIn2026 } from './date-display.js'
+
+/** The page around it, which keeps every choice in the address as one more step in the browser's history. */
+function ActivityWithAddress() {
+  const [steps, setSteps] = React.useState<Record<string, string | undefined>[]>([{}])
+  const now = steps.at(-1)!
+  return (
+    <>
+      <button type="button" onClick={() => setSteps(all => all.slice(0, -1))}>Browser back</button>
+      <ActivitySection
+        projectName="test-project"
+        report={now.activityReport}
+        list={now.activityList}
+        pagesBy={now.activityPagesBy}
+        onSelectionChange={patch => setSteps(all => [...all, { ...all.at(-1), ...patch }])}
+      />
+    </>
+  )
+}
 
 const GA_STATUS = {
   connected: true,
+  revision: 'reviewed-version',
   propertyId: '999888',
   clientEmail: 'sa@test.iam.gserviceaccount.com',
   authMethod: 'service-account',
@@ -136,22 +156,29 @@ function gaOverviewResponse(overrides: Record<string, unknown> = {}) {
     previousTotals: overviewValues({ sessions: 4256, activeUsers: 2356, organicSessions: 2578, engagementRate: 0.6106, bounceRate: 0.3994, views: 9439 }),
     changePct: overviewValues({ sessions: 6.390977, activeUsers: 6.112054, organicSessions: 6.982157, engagementRate: -0.476486, bounceRate: -1.752629, views: 5.021718 }),
     days: [
-      { date: '2026-03-29', previousDate: '2026-02-27', values: overviewValues({ sessions: 150, activeUsers: 90 }), previousValues: overviewValues({ sessions: 140, activeUsers: 85 }) },
-      { date: '2026-03-30', previousDate: '2026-02-28', values: overviewValues({ sessions: 160, activeUsers: 95 }), previousValues: overviewValues({ sessions: 130, activeUsers: 80 }) },
+      { date: '2026-03-29', previousDate: '2026-02-27', values: overviewValues({ sessions: 150, activeUsers: 90, organicSessions: 90 }), previousValues: overviewValues({ sessions: 140, activeUsers: 85, organicSessions: 80 }) },
+      { date: '2026-03-30', previousDate: '2026-02-28', values: overviewValues({ sessions: 160, activeUsers: 95, organicSessions: 95 }), previousValues: overviewValues({ sessions: 130, activeUsers: 80, organicSessions: 75 }) },
     ],
     syncedAt: '2026-03-31T04:00:00.000Z',
     ...overrides,
   }
 }
 
-/** A collapsed Activity row, found by the label in its summary. */
-function disclosure(container: HTMLElement, label: string): HTMLDetailsElement {
-  return within(container).getByText(label, { selector: 'summary > span' }).closest('details') as HTMLDetailsElement
-}
-
-async function openDisclosure(row: HTMLDetailsElement) {
-  fireEvent.click(row.querySelector('summary') as HTMLElement)
-  await waitFor(() => expect(row.open).toBe(true))
+function renderActivityWithRouter(
+  element: React.ReactElement,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
+  const rootRoute = createRootRoute({ component: () => element })
+  const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectName/settings' })
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([settingsRoute]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
 }
 
 /**
@@ -219,19 +246,52 @@ function gaTrafficResponse(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** The complete days the overview names for each window, all ending on the last complete day, Mar 30. */
+const OVERVIEW_SPANS = {
+  '7d': { startDate: '2026-03-24', endDate: '2026-03-30' },
+  '30d': { startDate: '2026-03-01', endDate: '2026-03-30' },
+  '90d': { startDate: '2025-12-31', endDate: '2026-03-30' },
+  '180d': { startDate: '2025-10-02', endDate: '2026-03-30' },
+} as const
+
+/** The window a `/ga/traffic` read is for: named, or the overview span it follows. */
+function trafficWindowOf(url: URL): keyof typeof OVERVIEW_SPANS | null {
+  const named = url.searchParams.get('window')
+  if (named) return named as keyof typeof OVERVIEW_SPANS
+  const start = url.searchParams.get('startDate')
+  const match = Object.entries(OVERVIEW_SPANS).find(([, span]) => span.startDate === start)
+  return match ? match[0] as keyof typeof OVERVIEW_SPANS : null
+}
+
 /** Serve one GA4-connected project; `routes` answers the GA reads a test cares about. */
-function mockConnectedGa(routes: Record<string, () => Response>) {
+function mockConnectedGa(routes: Record<string, (url: URL) => Response>) {
   return mockFetch((url) => {
     const urlPath = url.split('?')[0]!
     for (const [suffix, respond] of Object.entries(routes)) {
-      if (urlPath.endsWith(suffix)) return respond()
+      if (urlPath.endsWith(suffix)) return respond(new URL(url))
     }
     if (urlPath.endsWith('/projects/test-project/ga/status')) return jsonResponse(GA_STATUS)
     if (urlPath.endsWith('/projects/test-project/ga/traffic')) return jsonResponse(gaTrafficResponse())
     if (urlPath.endsWith('/projects/test-project/ga/ai-referral-daily')) return jsonResponse(EMPTY_AI_DAILY_RESPONSE)
     if (urlPath.endsWith('/projects/test-project/ga/session-history')) return jsonResponse([])
-    if (urlPath.endsWith('/projects/test-project/ga/overview')) return jsonResponse(gaOverviewResponse())
+    if (urlPath.endsWith('/projects/test-project/ga/overview')) {
+      const window = (new URL(url).searchParams.get('window') ?? '30d') as keyof typeof OVERVIEW_SPANS
+      return jsonResponse(gaOverviewResponse({ window, current: OVERVIEW_SPANS[window] }))
+    }
     if (urlPath.endsWith('/projects/test-project/ga/search-landing-pages')) return jsonResponse(EMPTY_SEARCH_LANDING)
+    if (urlPath.endsWith('/projects/test-project/ga/pages')) {
+      return jsonResponse({
+        source: 'ga4-page-metrics', window: '30d', days: 30, sort: 'views', q: null,
+        scope: { project: 'test-project', targetKey: null, attribution: 'project-only', unavailableDimensions: ['property', 'target', 'market'] },
+        period: { startDate: '2026-03-01', endDate: '2026-03-30', timeZone: 'UTC' },
+        syncedAt: '2026-03-31T04:00:00.000Z',
+        total: { sessions: 0, activeUsers: 0, screenPageViews: 0, userEngagementDuration: 0, averageEngagementSeconds: null, pagesPerSession: null },
+        reportRowCount: 0, rowsCapped: false, subjectToThresholding: false, dataLossFromOtherRow: false,
+        totalRows: 0, lowTrafficThreshold: 10, pages: [],
+      })
+    }
+    if (urlPath.endsWith('/api/v1/status')) return jsonResponse({ projects: [] })
+    if (urlPath.endsWith('/projects/test-project/web-analytics/status')) return jsonResponse({ connections: [] })
     if (urlPath.endsWith('/projects/test-project/traffic/sources')) return jsonResponse({ sources: [] })
     if (urlPath.endsWith('/projects/test-project/traffic/events')) {
       return jsonResponse({
@@ -252,11 +312,6 @@ function mockConnectedGa(routes: Record<string, () => Response>) {
 
 function sectionByHeading(name: string | RegExp): HTMLElement {
   return screen.getByRole('heading', { name }).closest('section') as HTMLElement
-}
-
-function shareCell(row: HTMLElement): string {
-  const cells = within(row).getAllByRole('cell')
-  return cells[cells.length - 1]!.textContent ?? ''
 }
 
 const CHATGPT_ROWS = [
@@ -287,7 +342,7 @@ const AI_TRAFFIC = {
   aiSharePctDisplay: '35%',
 }
 
-test('puts the GA4 overview first, then AI traffic history, and loads GA4 without changing hook order', async () => {
+test('renders the Report switch, period menu, overview figures, and three lists without changing hook order', async () => {
   onTestFinished(mockConnectedGa({
     '/ga/traffic': () => jsonResponse(gaTrafficResponse({
       ...AI_TRAFFIC,
@@ -295,13 +350,8 @@ test('puts the GA4 overview first, then AI traffic history, and loads GA4 withou
     })),
     '/ga/ai-referral-daily': () => jsonResponse({
       ...EMPTY_AI_DAILY_RESPONSE,
-      days: [{ date: '2026-03-31', sessions: 16, paidSessions: 4, organicSessions: 12, bySource: [] }],
+      days: [{ date: '2026-03-30', sessions: 16, paidSessions: 4, organicSessions: 12, bySource: [] }],
       totalSessions: 16,
-      byEngine: {
-        series: [{ key: 'chatgpt', label: 'ChatGPT', sessions: 16 }],
-        otherCount: 0,
-        days: [{ date: '2026-03-31', sessions: 16, values: { chatgpt: 16 } }],
-      },
     }),
   }))
   const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -309,27 +359,24 @@ test('puts the GA4 overview first, then AI traffic history, and loads GA4 withou
 
   renderActivitySection()
 
-  await screen.findByText(ACTIVITY_COPY.aiChartLabel, { selector: 'summary > span' })
-  // One period control, in the sticky period bar above Site traffic and every panel it drives.
-  const periodBar = screen.getByTestId('activity-period-bar')
-  const trafficPeriod = within(periodBar).getByRole('group', { name: 'Traffic time period' })
-  expect(within(trafficPeriod).getByRole('button', { name: '30d' }).getAttribute('aria-pressed')).toBe('true')
+  const tabs = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
+  expect(tabs.getAllByRole('tab').map(tab => tab.getAttribute('aria-label')?.split(' ')[0])).toEqual([
+    'Visits', 'From', 'From', 'Engaged', 'Key',
+  ])
+  const reportSwitch = screen.getByRole('radiogroup', { name: 'Report' })
+  expect(within(reportSwitch).getByRole('radio', { name: 'Visitors' }).getAttribute('aria-checked')).toBe('true')
+  expect(screen.getByRole('button', { name: 'Last 30 days' })).toBeTruthy()
 
-  // The GA4 overview leads the traffic sections; AI history follows it, then Channels,
-  // unified Landing pages (with Google organic search inside its tab), and Social.
-  const order = ['Server activity', 'Site traffic', 'AI traffic history', 'Traffic by channel', 'Landing pages', 'Social']
+  // The three ranked lists sit below the chart; Social and Pages mount on selection.
+  const order = ['Channels', 'AI assistants', 'Pages AI visitors land on']
     .map(name => screen.getByRole('heading', { name, level: 2 }))
   for (let i = 1; i < order.length; i++) {
     expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
   }
-  const historySection = sectionByHeading('AI traffic history')
-  expect(await within(historySection).findByRole('heading', { name: 'Machines reading your site' })).toBeTruthy()
 
-  // The approved layout drops the sentence callouts; their figures live in the tables.
-  expect(screen.queryByText(/Top AI referrer/)).toBeNull()
-  expect(screen.queryByText(/Top social source/)).toBeNull()
-  // Google organic search sits inside the unified Landing pages tab bar and syncs to the sticky window.
-  fireEvent.click(screen.getByRole('tab', { name: 'Google organic search' }))
+  // Clicking Organic search opens the Google organic search landing-page report in place.
+  fireEvent.click(within(sectionByHeading('Channels')).getByRole('button', { name: /Organic search/ }))
+  expect(await screen.findByRole('heading', { name: 'Pages people land on from Organic search' })).toBeTruthy()
   expect(await screen.findByText(SEARCH_LANDING_COPY.neverSynced)).toBeTruthy()
 
   expect(
@@ -340,55 +387,109 @@ test('puts the GA4 overview first, then AI traffic history, and loads GA4 withou
   ).toBe(false)
 })
 
-test('Server activity shows AI hits without likely fakes and names the excluded count only when there is one', async () => {
-  const totals = (aiUserFetchHits: number, aiUserFetchLikelyFakeHits: number) => ({
-    crawlerHits: 40, crawlerContentHits: 30, crawlerInfraHits: 10, crawlerSegments: { content: 30, sitemap: 5, robots: 5, asset: 0, other: 0 },
-    aiUserFetchHits, aiUserFetchLikelyFakeHits, aiReferralHits: 3, aiReferralLandedHits: 2, aiReferralRedirectedHits: 1, sampleCount: 9,
-  })
-  const source = (id: string, displayName: string, totals24h: ReturnType<typeof totals>) => ({
-    id, projectId: 'p1', sourceType: 'cloudflare', displayName, status: 'connected', lastSyncedAt: null, totals24h, latestRun: null,
-  })
+test('channels and landing pages read the same complete days the Site traffic card names', async () => {
+  pinClockIn2026()
+  const trafficReads: Record<string, string>[] = []
+  let measuredZeroDates = ['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-21']
   onTestFinished(mockConnectedGa({
-    '/traffic/status': () => jsonResponse({ sources: [source('edge', 'Website edge', totals(5, 12)), source('logs', 'Server logs', totals(8, 0))] }),
+    '/ga/ai-referral-daily': () => jsonResponse({ ...EMPTY_AI_DAILY_RESPONSE, measuredZeroDates }),
+    '/ga/traffic': (url) => {
+      trafficReads.push(Object.fromEntries(url.searchParams))
+      // The server echoes an explicit range as the span it summed; the rolling
+      // 30-day window runs through today instead.
+      const startDate = url.searchParams.get('startDate') ?? '2026-03-02'
+      const endDate = url.searchParams.get('endDate') ?? '2026-03-31'
+      // The AI table has no row for a day without an AI visit: here the last one came on Mar 20.
+      const slice = { from: startDate, to: endDate, complete: true, capped: false, returnedCount: 0, totalCount: 0 }
+      const lastAiVisit = { from: '2026-03-04', to: '2026-03-20' }
+      return jsonResponse(gaTrafficResponse({
+        windowStart: startDate, windowEnd: endDate, periodStart: startDate, periodEnd: endDate,
+        listCoverage: {
+          traffic: { from: startDate, to: endDate }, ai: lastAiVisit, social: null,
+          channels: slice, aiAssistants: { ...slice, ...lastAiVisit }, landingPages: slice,
+        },
+      }))
+    },
   }))
-  // Source rows link to their detail page, so this render needs a router.
-  const rootRoute = createRootRoute({ component: () => <ActivitySection projectName="test-project" /> })
-  const routeTree = rootRoute.addChildren([
-    createRoute({ getParentRoute: () => rootRoute, path: '/traffic' }),
-    createRoute({ getParentRoute: () => rootRoute, path: '/traffic/$projectName/$sourceId' }),
-  ])
-  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: ['/'] }) })
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>)
-  await screen.findByRole('heading', { name: 'Server activity' })
-  const table = await within(sectionByHeading('Server activity')).findByRole('table')
-  const edge = within(table).getByRole('row', { name: /Website edge/ })
-  const logs = within(table).getByRole('row', { name: /Server logs/ })
-  // The headline is the API's count; likely fakes are never added to it.
-  expect(within(edge).getAllByRole('cell')[3]!.textContent).toBe('5')
-  expect(within(edge).getByRole('button', { name: 'Excludes 12 fake requests from bots posing as an AI assistant.' })).toBeTruthy()
-  expect(within(logs).getAllByRole('cell')[3]!.textContent).toBe('8')
-  expect(within(logs).queryByRole('button', { name: /fake requests/ })).toBeNull()
+
+  renderActivitySection()
+
+  const channels = await waitFor(() => sectionByHeading('Channels'))
+  // One period on the page: the overview's complete days, Mar 1 to Mar 30.
+  expect(trafficReads).toEqual([{ window: '30d', startDate: '2026-03-01', endDate: '2026-03-30' }])
+  const span = 'Mar 1 to Mar 30'
+  expect(screen.getByText(`Google Analytics, ${span}`)).toBeTruthy()
+  expect(within(channels).getByText(`Share of visits, ${span}`)).toBeTruthy()
+  expect(within(sectionByHeading('AI assistants')).getByText(`Visits, ${span}`)).toBeTruthy()
+  expect(within(sectionByHeading('Pages AI visitors land on')).getByText(`Visits, ${span}`)).toBeTruthy()
+  expect(screen.queryByText(/Mar 2 to Mar 31/)).toBeNull()
+
+  // Without days the server names as zero, the list starts at the first AI visit, like the chart.
+  cleanup()
+  measuredZeroDates = []
+  renderActivitySection()
+  expect(within(await waitFor(() => sectionByHeading('AI assistants'))).getByText('Visits, Mar 4 to Mar 30')).toBeTruthy()
 })
 
-test('renders the five disjoint channel figures the API sent, AI share from the channel breakdown', async () => {
+test('the AI figure and AI assistants list count the same complete days', async () => {
+  const reads: Record<string, Record<string, string>[]> = { 'ai-referral-daily': [] }
+  // GA4 is still filling Mar 31, outside the overview's complete days: 5 AI
+  // sessions land there that the AI figure above, read for Mar 1 to Mar 30,
+  // does not count.
+  const aiDays = [{ date: '2026-03-30', sessions: 40 }, { date: '2026-03-31', sessions: 5 }]
+  const between = (url: URL, date: string) =>
+    date >= (url.searchParams.get('startDate') ?? '2026-03-02') && date <= (url.searchParams.get('endDate') ?? '2026-03-31')
+  onTestFinished(mockConnectedGa({
+    '/ga/traffic': () => jsonResponse(gaTrafficResponse(AI_TRAFFIC)),
+    '/ga/ai-referral-daily': (url) => {
+      reads['ai-referral-daily']!.push(Object.fromEntries(url.searchParams))
+      const days = aiDays.filter(day => between(url, day.date))
+      const total = days.reduce((sum, day) => sum + day.sessions, 0)
+      return jsonResponse({
+        ...EMPTY_AI_DAILY_RESPONSE,
+        days: days.map(day => ({ ...day, paidSessions: 0, organicSessions: day.sessions, bySource: [] })),
+        totalSessions: total,
+        totalOrganicSessions: total,
+        byEngine: {
+          series: [{ key: 'chatgpt', label: 'ChatGPT', sessions: total }],
+          otherCount: 0,
+          days: days.map(day => ({ date: day.date, sessions: day.sessions, values: { chatgpt: day.sessions } })),
+        },
+      })
+    },
+  }))
+
+  renderActivitySection()
+
+  const aiTab = await screen.findByRole('tab', { name: /^From AI assistants 40 10% of visits from Mar 30$/ })
+  expect(aiTab).toBeTruthy()
+  const assistants = sectionByHeading('AI assistants')
+  expect(within(assistants).getByText('ChatGPT')).toBeTruthy()
+  expect(within(assistants).getByText('16')).toBeTruthy()
+  expect(within(assistants).getByText('Other')).toBeTruthy()
+  expect(within(assistants).getByText('24')).toBeTruthy()
+  const span = { window: '30d', startDate: '2026-03-01', endDate: '2026-03-30' }
+  expect(reads['ai-referral-daily']).toContainEqual(span)
+})
+
+test('renders the disjoint channel figures the API sent, AI share from the channel breakdown', async () => {
   onTestFinished(mockConnectedGa({ '/ga/traffic': () => jsonResponse(gaTrafficResponse(AI_TRAFFIC)) }))
 
   renderActivitySection()
 
-  const channels = within(await screen.findByLabelText('Sessions by channel'))
-  for (const label of ['Organic search', 'Social', 'Direct', 'AI (at least)', 'Other channels']) {
+  const channels = within(await waitFor(() => sectionByHeading('Channels')))
+  for (const label of ['Organic search', 'Social', 'Direct', 'AI assistants']) {
     expect(channels.getByText(label)).toBeTruthy()
   }
+  expect(channels.queryByText('Other')).toBeNull()
   expect(channels.getByText('25%')).toBeTruthy()
   expect(channels.getByText('10%')).toBeTruthy()
-  expect(channels.getByText('40 sessions · 4 paid')).toBeTruthy()
+  expect(screen.getByRole('tab', { name: /^From AI assistants 40 10% of visits$/ })).toBeTruthy()
   // The cross-cutting share overlaps Organic, Social and Direct; it never fills the AI figure.
-  expect(channels.queryByText('35%')).toBeNull()
-  // The AI figure's tooltip names GA4's AI Assistant channel as a source of its sessions.
-  expect(channels.getByRole('button', { name: /AI Assistant channel/ })).toBeTruthy()
+  expect(screen.queryByText(/35%/)).toBeNull()
 })
 
-test('groups AI sources by engine, keeps unattributed AI last, and shows each share the API sent', async () => {
+test('groups AI assistants, merges unattributed AI into Other last, and lists AI landing pages', async () => {
   onTestFinished(mockConnectedGa({
     '/ga/traffic': () => jsonResponse(gaTrafficResponse({
       ...AI_TRAFFIC,
@@ -398,35 +499,17 @@ test('groups AI sources by engine, keeps unattributed AI last, and shows each sh
 
   renderActivitySection()
 
-  const section = (await screen.findByRole('heading', { name: 'Traffic by channel' })).closest('section') as HTMLElement
-  const row = disclosure(section, 'Where AI visitors came from')
-  // Closed by default; the row itself carries the API's counts.
-  expect(row.open).toBe(false)
-  expect(within(row).getByText('1 engine · 3 sources')).toBeTruthy()
-  expect(within(row).queryByRole('table')).toBeNull()
-  await openDisclosure(row)
-  const table = await within(row).findByRole('table', { name: 'AI referral sessions by engine' })
-  const groupButtons = await within(table).findAllByRole('button', { expanded: false })
-  expect(groupButtons.map(button => button.textContent)).toEqual(['ChatGPT2 sources', 'Unattributed AI1 source'])
+  const assistants = await waitFor(() => sectionByHeading('AI assistants'))
+  const labels = [...assistants.querySelectorAll('li [data-quote]')].map(node => node.textContent)
+  // Unattributed AI merges into Other and stays last even with more sessions than ChatGPT.
+  expect(labels).toEqual(['ChatGPT', 'Other'])
+  expect(within(assistants).getByText('16')).toBeTruthy()
+  expect(within(assistants).getByText('24')).toBeTruthy()
 
-  // Unattributed AI has more sessions, yet stays last: it is pinned under every sort.
-  fireEvent.click(within(table).getByRole('button', { name: /Sessions/ }))
-  expect(within(table).getAllByRole('button', { expanded: false }).map(button => button.textContent))
-    .toEqual(['ChatGPT2 sources', 'Unattributed AI1 source'])
-
-  const chatgpt = within(table).getByRole('button', { name: /ChatGPT/ })
-  expect(shareCell(chatgpt.closest('tr') as HTMLElement)).toBe('40.0%')
-  // Raw source rows stay out of the table until their group is opened.
-  expect(within(table).queryByText('chatgpt.com')).toBeNull()
-  fireEvent.click(chatgpt)
-  expect(chatgpt.getAttribute('aria-expanded')).toBe('true')
-  const sources = within(table).getByRole('table', { name: 'ChatGPT sources' })
-  expect(shareCell(within(sources).getByText('chatgpt.com').closest('tr') as HTMLElement)).toBe('30.0%')
-  expect(shareCell(within(sources).getByText('cpc').closest('tr') as HTMLElement)).toBe('10.0%')
-  expect(within(within(sources).getByText('cpc').closest('tr') as HTMLElement).getByText('Paid')).toBeTruthy()
-
-  const pages = sectionByHeading('Landing pages')
-  expect(shareCell(within(pages).getByText('/pricing').closest('tr') as HTMLElement)).toBe('25.0%')
+  const aiPages = sectionByHeading('Pages AI visitors land on')
+  expect(within(aiPages).getByText('/pricing')).toBeTruthy()
+  expect(within(aiPages).getByText('12')).toBeTruthy()
+  expect(screen.queryByText('25.0%')).toBeNull()
 })
 
 test('social groups sources by platform from the API and opens the raw rows in place', async () => {
@@ -462,29 +545,20 @@ test('social groups sources by platform from the API and opens the raw rows in p
 
   renderActivitySection()
 
-  const section = await waitFor(() => sectionByHeading('Social'))
-  const figures = within(within(section).getByLabelText('Social sessions'))
-  expect(figures.getByText('100')).toBeTruthy()
-  expect(figures.getByText('45.5% of all sessions')).toBeTruthy()
-  // Platforms are the API's groups, not distinct source spellings (there are four here).
-  expect(within(figures.getByText('Platforms').closest('div') as HTMLElement).getByText('2')).toBeTruthy()
-  expect(figures.getByText('50.0% of social')).toBeTruthy()
-  expect(within(figures.getByText('Top platform').closest('div') as HTMLElement).getByText('Instagram')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('radio', { name: 'Social' }))
+  const figures = await screen.findByRole('img', { name: /Social visits per day/ })
+  expect(figures).toBeTruthy()
+  expect(screen.getByText('100')).toBeTruthy()
+  expect(screen.getByText('45.5% of all visits')).toBeTruthy()
+  expect(screen.getByText('50.0% of social visits')).toBeTruthy()
+  expect(screen.getByText('None recorded')).toBeTruthy()
 
-  // Each detail is a closed row whose summary carries the API's figure.
-  const chartRow = disclosure(section, ACTIVITY_COPY.socialChartLabel)
-  expect(within(chartRow).getByText('100 sessions')).toBeTruthy()
-  await openDisclosure(chartRow)
-  // The chart legend toggles each API series; there is no client-side Top-N.
-  const legend = within(await within(chartRow).findByRole('group', { name: 'Social sessions by platform series' }))
-  expect(legend.getAllByRole('checkbox').map(box => (box.closest('label') as HTMLElement).textContent)).toEqual(['Instagram', 'Pinterest'])
+  // The days are the API's, split by platform.
+  const daily = screen.getByRole('table', { name: 'Social visits per day, by platform' })
+  expect(within(daily).getAllByRole('row').slice(-2).map(row => row.textContent)).toEqual(['Mar 30400', 'Mar 311644'])
 
-  const platformsRow = disclosure(section, 'Social platforms')
-  expect(within(platformsRow).getByText('2 platforms · 4 sources')).toBeTruthy()
-  await openDisclosure(platformsRow)
-  const table = await within(platformsRow).findByRole('table', { name: 'Social sessions by platform' })
-  const instagram = within(table).getByRole('button', { name: /Instagram/ })
-  expect(instagram.textContent).toBe('Instagram3 sources')
+  const table = await screen.findByRole('table', { name: 'Platforms' })
+  const instagram = within(table).getByRole('button', { name: 'Instagram' })
   expect(within(table).queryByText('ig')).toBeNull()
   fireEvent.click(instagram)
   const sources = within(table).getByRole('table', { name: 'Instagram sources' })
@@ -492,7 +566,7 @@ test('social groups sources by platform from the API and opens the raw rows in p
   const story = within(sources).getByText('Instagram Story')
   expect(story.getAttribute('title')).toBe('Instagram+Story')
   expect(within(sources).getAllByText('ig')).toHaveLength(2)
-  expect(within(sources).getByText('Paid social')).toBeTruthy()
+  expect(within(sources).getByText('Paid Social')).toBeTruthy()
 })
 
 function socialPlatformRow(row: {
@@ -573,105 +647,211 @@ test('social platforms across every GA4 channel rank by the API conversions per 
 
   renderActivitySection()
 
-  const section = await waitFor(() => sectionByHeading('Social'))
-  const figures = within(within(section).getByLabelText('Social sessions'))
-  expect(figures.getByText('3,220')).toBeTruthy()
-  expect(figures.getByText('32.2% of all sessions')).toBeTruthy()
-  expect(within(figures.getByText('Top platform').closest('div') as HTMLElement).getByText('Facebook')).toBeTruthy()
-  const best = figures.getByText('Best converting').closest('div') as HTMLElement
-  expect(within(best).getByText('Instagram')).toBeTruthy()
-  expect(within(best).getByText('9.9 per 1,000 sessions')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('radio', { name: 'Social' }))
+  expect(await screen.findByText('3.2K')).toBeTruthy()
+  expect(screen.getByText('32.2% of all visits')).toBeTruthy()
+  expect(screen.getByText('1.5K')).toBeTruthy()
+  expect(screen.getByText('46.6% of social visits')).toBeTruthy()
+  expect(screen.getByText('8.1 per 1,000 visits')).toBeTruthy()
 
-  const platformsRow = disclosure(section, 'Social platforms')
-  expect(within(platformsRow).getByText('3 platforms · 2 sources')).toBeTruthy()
-  await openDisclosure(platformsRow)
-  const table = await within(platformsRow).findByRole('table', { name: 'Social and creator platforms by sessions and conversions' })
+  const table = await screen.findByRole('table', { name: 'Platforms' })
   const bodyRows = within(table).getAllByRole('row').slice(1)
-  // The whole-site row is pinned first; platforms follow the server rank, and
-  // the platform with too few sessions comes last whatever its rate.
-  expect(bodyRows[0]!.getAttribute('data-testid')).toBe('social-site-average')
-  expect(within(bodyRows[0]!).getByText('10,000')).toBeTruthy()
-  expect(within(bodyRows[0]!).getByText('5.6')).toBeTruthy()
-  expect(bodyRows.slice(1).map(row => within(row).getAllByRole('cell')[0]!.textContent)).toEqual([
-    'Instagram0 sources',
-    'Facebook2 sources',
-    'ShopMy0 sources',
+  // Platforms follow the API's rank order, with under-threshold platforms last.
+  expect(bodyRows.map(row => within(row).getAllByRole('cell')[0]!.textContent)).toEqual([
+    'Instagram',
+    'Facebook',
+    'ShopMy',
   ])
-  expect(within(bodyRows[1]!).getByText('9.9')).toBeTruthy()
-  expect(within(bodyRows[1]!).getByText('1')).toBeTruthy()
-  expect(within(bodyRows[3]!).getByText('20.0')).toBeTruthy()
-  expect(within(bodyRows[3]!).getByText(ACTIVITY_COPY.notRanked)).toBeTruthy()
+  expect(within(bodyRows[0]!).getByText('9.9')).toBeTruthy()
+  expect(within(bodyRows[1]!).getByText('3.7')).toBeTruthy()
+  expect(within(bodyRows[2]!).getByText('Too few visits')).toBeTruthy()
 
   // An ad GA4 filed under Paid Other reads as Paid, with GA4's channel verbatim.
-  fireEvent.click(within(table).getByRole('button', { name: /Facebook/ }))
+  fireEvent.click(within(table).getByRole('button', { name: 'Facebook' }))
   const sources = within(table).getByRole('table', { name: 'Facebook sources' })
   const adRow = within(sources).getByText('FB_Ads').closest('tr') as HTMLElement
   expect(within(adRow).getByText('Paid Other')).toBeTruthy()
   expect(within(adRow).getByText('Paid')).toBeTruthy()
-  expect(within(adRow).getByText('4.0')).toBeTruthy()
 })
 
-test('social platforms withhold ranks with the API reason, and keep sessions and conversions', async () => {
-  const withheld = socialPlatformPerformance({ conversionRateAvailable: false, conversionRateUnavailableReason: 'sessions-before-leads' })
-  withheld.platforms = withheld.platforms.map(row => ({ ...row, rank: null, conversionsPerThousandSessions: null, conversionsPerThousandSessionsDisplay: '\u2014' }))
-  withheld.site = { ...withheld.site, conversionsPerThousandSessions: null, conversionsPerThousandSessionsDisplay: '\u2014' }
+test.each([
+  { scenario: 'the same 1,500 sessions', totalSessions: 1500, medium: 'paidsocial', matched: true },
+  { scenario: 'the same sessions since a rolling cutoff', totalSessions: 1500, medium: 'paidsocial', matched: true, openEnd: true },
+  { scenario: 'an extra 150 sessions across hosts', totalSessions: 1650, medium: 'paidsocial', matched: false },
+  { scenario: 'the same total for another medium', totalSessions: 1500, medium: 'referral', matched: false },
+])('social landing pages check attribution when acquisition reports $scenario', async ({ totalSessions, medium, matched, openEnd }) => {
+  const reads: URL[] = []
+  const startDate = openEnd ? '2026-03-25' : '2026-03-02'
+  const endDate = openEnd ? null : '2026-03-31'
   onTestFinished(mockConnectedGa({
-    '/ga/traffic': () => jsonResponse(gaTrafficResponse({ socialPlatformPerformance: withheld })),
+    '/ga/traffic': () => jsonResponse(gaTrafficResponse({
+      windowStart: startDate, windowEnd: endDate, periodStart: startDate, periodEnd: endDate, windowDays: openEnd ? null : 30,
+      socialPlatformPerformance: socialPlatformPerformance(),
+    })),
+    '/ga/acquisition': url => {
+      reads.push(url)
+      return jsonResponse({
+        source: 'ga4-acquisition', status: 'ready', error: null, syncedAt: '2026-03-31T12:00:00.000Z',
+        scope: { project: 'test-project', attribution: 'project-only', unavailableDimensions: ['property', 'target', 'market'] },
+        window: { startDate, endDate, window: 'all' },
+        coverage: { earliestDate: '2026-03-02', latestDate: '2026-03-31' },
+        filters: { channel: 'Paid Other', source: 'FB_Ads', medium, hostName: null, landingPage: null, pathPrefix: null },
+        groupBy: ['landingPage'], channelGroups: ['Paid Other'], totalSessions, totalRows: 2, limit: 10, offset: 0,
+        rows: [{ landingPage: '/offers', sessions: 1300 }, { landingPage: '/store', sessions: totalSessions - 1300 }],
+      })
+    },
+  }))
+  renderActivitySection()
+  fireEvent.click(await screen.findByRole('radio', { name: 'Social' }))
+  const table = await screen.findByRole('table', { name: 'Platforms' })
+  fireEvent.click(within(table).getByRole('button', { name: 'Facebook' }))
+  const source = within(table).getByText('FB_Ads').closest('tr') as HTMLElement
+  expect(reads).toHaveLength(0)
+  fireEvent.click(within(source).getByRole('button', { name: 'Landing pages' }))
+  const sheet = within(await screen.findByRole('dialog', { name: 'Landing pages' }))
+  if (matched) {
+    const pages = await sheet.findByRole('table', { name: 'Attributed landing pages' })
+    expect(within(pages).getByRole('row', { name: /\/offers 1,300/ })).toBeTruthy()
+    expect(within(pages).getByRole('row', { name: /\/store 200/ })).toBeTruthy()
+  } else {
+    expect(await sheet.findByText(ACTIVITY_COPY.unmatchedDestinations)).toBeTruthy()
+    expect(sheet.queryByRole('table')).toBeNull()
+  }
+  expect(Object.fromEntries(reads[0]!.searchParams)).toMatchObject({
+    channel: 'Paid Other', source: 'FB_Ads', medium: 'paidsocial', groupBy: 'landingPage',
+    startDate,
+  })
+  expect(reads[0]!.searchParams.get('endDate')).toBe(endDate)
+  expect(reads[0]!.searchParams.has('window')).toBe(false)
+})
+
+test.each(['too few sessions', 'sessions before leads'])('social platforms withhold ranks with the API reason, and keep sessions and conversions (%s)', async reason => {
+  const belowThreshold = reason === 'too few sessions'
+  const withheld = socialPlatformPerformance(belowThreshold
+    ? { minSessions: 2000 }
+    : { conversionRateAvailable: false, conversionRateUnavailableReason: 'sessions-before-leads' })
+  if (belowThreshold) {
+    withheld.platforms = withheld.platforms.map(row => ({ ...row, rank: null, enoughSessions: false }))
+  } else {
+    withheld.platforms = withheld.platforms.map(row => ({ ...row, rank: null, conversionsPerThousandSessions: null, conversionsPerThousandSessionsDisplay: '\u2014' }))
+    withheld.site = { ...withheld.site, conversionsPerThousandSessions: null, conversionsPerThousandSessionsDisplay: '\u2014' }
+  }
+  onTestFinished(mockConnectedGa({
+    '/ga/traffic': url => jsonResponse(gaTrafficResponse({
+      socialPlatformPerformance: trafficWindowOf(url) === '180d' ? withheld : socialPlatformPerformance(),
+    })),
   }))
 
   renderActivitySection()
 
-  const section = await waitFor(() => sectionByHeading('Social'))
-  const best = within(within(section).getByLabelText('Social sessions')).getByText('Best converting').closest('div') as HTMLElement
-  expect(within(best).getByText(ACTIVITY_COPY.notMeasured)).toBeTruthy()
-  const platformsRow = disclosure(section, 'Social platforms')
-  await openDisclosure(platformsRow)
-  expect(within(platformsRow).getByText(ACTIVITY_COPY.rateReasons['sessions-before-leads'])).toBeTruthy()
-  const table = within(platformsRow).getByRole('table', { name: 'Social and creator platforms by sessions and conversions' })
-  // Sessions order when nothing is ranked, and conversions still shown.
+  fireEvent.click(await screen.findByRole('radio', { name: 'Social' }))
+  await screen.findByRole('table', { name: 'Platforms' })
+  fireEvent.click(screen.getByRole('button', { name: 'Last 30 days' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Last 180 days' }))
+
+  const table = await screen.findByRole('table', { name: 'Platforms' })
+  await waitFor(() => {
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows.map(row => within(row).getAllByRole('cell')[0]!.textContent)).toEqual([
+      'Facebook',
+      'Instagram',
+      'ShopMy',
+    ])
+  })
   const bodyRows = within(table).getAllByRole('row').slice(1)
-  expect(bodyRows.slice(1).map(row => within(row).getAllByRole('cell')[0]!.textContent)).toEqual([
-    'Facebook2 sources',
-    'Instagram0 sources',
-    'ShopMy0 sources',
-  ])
-  expect(within(bodyRows[2]!).getByText('12')).toBeTruthy()
-  expect(within(table).queryByText(ACTIVITY_COPY.notRanked)).toBeNull()
+  // Sessions order when nothing is ranked, and conversions still shown.
+  expect(within(bodyRows[1]!).getByText('12')).toBeTruthy()
+  if (belowThreshold) {
+    const label = within(bodyRows[1]!).getByText('Too few visits')
+    expect(label.getAttribute('title')).toBe(ACTIVITY_COPY.tooFewSessions(2000))
+    expect(within(table).queryByText('Not measured')).toBeNull()
+  } else {
+    expect(within(bodyRows[1]!).getByText('Not measured')).toBeTruthy()
+  }
+})
+
+test('the site traffic span names a year wherever it leaves the current one', async () => {
+  pinClockIn2026()
+  // A 90-day window that starts on New Year's Eve, against the 91 days before
+  // it, which all fall in the year before.
+  onTestFinished(mockConnectedGa({
+    '/projects/test-project/ga/overview': () => jsonResponse(gaOverviewResponse({
+      window: '90d', current: OVERVIEW_SPANS['90d'], previous: { startDate: '2025-10-01', endDate: '2025-12-30' },
+    })),
+  }))
+  renderActivitySection()
+  expect(await screen.findByText('Google Analytics, Dec 31, 2025 to Mar 30')).toBeTruthy()
+  expect(screen.getByRole('tab', { name: /Visits .*from Oct 1 to Dec 30, 2025/ })).toBeTruthy()
+})
+
+test('a completed external sync refreshes Amplitude counts on return without a reconnect', async () => {
+  pinClockIn2026()
+  const source = { provider: 'amplitude', displayName: 'Amplitude', countUnit: 'page_views', targetKey: null }
+  const connectedAt = '2026-03-31T09:00:00Z'
+  const date = '2026-03-31'
+  let finished = false
+  onTestFinished(mockConnectedGa({
+    '/web-analytics/status': () => jsonResponse({ connections: [{
+      ...source, connectedAt, updatedAt: connectedAt, settings: { region: 'us' },
+      lastSync: { runId: 'sync-87', status: finished ? 'completed' : 'running', startedAt: '2026-03-31T11:00:00Z',
+        finishedAt: finished ? '2026-03-31T11:01:00Z' : null, error: null },
+      dataFrom: finished ? date : null, dataThrough: finished ? date : null,
+    }] }),
+    '/measurement-plan': () => jsonResponse({ active: null }),
+    '/web-analytics/ai-referrals': () => jsonResponse({
+      ...source, attribution: 'connection', unattributedAiReferrals: null,
+      range: { window: '30d', startDate: '2026-03-02', endDate: date },
+      lastSyncedAt: finished ? '2026-03-31T11:01:00Z' : null, measuredDays: finished ? 1 : 0, incompleteDays: 0,
+      totals: finished ? { aiReferrals: 37, siteTotal: 200, aiShare: 0.185 } : { aiReferrals: 0, siteTotal: null, aiShare: null },
+      engines: finished ? [{ engine: 'chatgpt', label: 'ChatGPT', count: 37, share: 1 }] : [],
+      sources: finished ? [{ signal: 'referrer', source: 'chatgpt.com', engine: 'chatgpt', count: 37 }] : [],
+      landingPages: finished ? [{ host: 'example.com', landingPage: '/rooms', count: 37 }] : [], landingPagesTotal: finished ? 1 : 0,
+      days: Array.from({ length: 30 }, (_, i) => {
+        const measured = finished && i === 29
+        return { date: '2026-03-' + String(i + 2).padStart(2, '0'), measured, complete: measured,
+          aiReferrals: measured ? 37 : null, siteTotal: measured ? 200 : null, byEngine: measured ? { chatgpt: 37 } : {} }
+      }),
+    }),
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
+  render(<QueryClientProvider client={client}><ActivitySection projectName="test-project" /></QueryClientProvider>)
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Analytics source' }), { target: { value: 'amplitude' } })
+  await screen.findByText(/No complete days in this period/)
+  finished = true
+  document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  const label = await screen.findByText('AI-referred page views', { selector: 'dt' })
+  expect(label.nextElementSibling?.textContent).toBe('37')
+  // The period reads in calendar days and the sync as a moment, in the one date style.
+  expect(screen.getByText('Mar 2 to Mar 31 · Last sync Mar 31')).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Site traffic' })).toBeNull()
 })
 
 test('top time picker reloads every GA surface, social included, from the same window', async () => {
   const seen = new Set<string>()
-  const syncDays: number[] = []
-  const serverStarts: string[] = []
   const platforms = {
     '7d': { label: 'LinkedIn', platform: 'linkedin', source: 'linkedin.com', sessions: 7 },
     '30d': { label: 'Facebook', platform: 'facebook', source: 'facebook.com', sessions: 30 },
     '90d': { label: 'X', platform: 'x', source: 'x.com', sessions: 90 },
     '180d': { label: 'Instagram', platform: 'instagram', source: 'instagram.com', sessions: 180 },
   } as const
-  const surfaces = ['traffic', 'ai-referral-daily', 'session-history', 'overview'] as const
+  const surfaces = ['traffic', 'ai-referral-daily', 'overview'] as const
+  let failing = false
 
-  onTestFinished(mockFetch((url, init) => {
+  onTestFinished(mockFetch((url) => {
     const parsed = new URL(url, window.location.origin)
-    if (parsed.pathname.endsWith('/traffic/sources')) return jsonResponse({ sources: [] })
-    if (parsed.pathname.endsWith('/traffic/events')) {
-      serverStarts.push(parsed.searchParams.get('since')!)
-      return jsonResponse({ events: [], totals: {}, series: { points: [] } })
-    }
-    if (parsed.pathname.endsWith('/ga/sync')) {
-      syncDays.push((JSON.parse(String(init?.body)) as { days: number }).days)
-      return jsonResponse({ rowCount: 0, aiReferralCount: 0, socialReferralCount: 0, days: 180 })
-    }
+    if (parsed.pathname.endsWith('/api/v1/status')) return jsonResponse({ projects: [] })
+    if (parsed.pathname.endsWith('/web-analytics/status')) return jsonResponse({ connections: [] })
     if (parsed.pathname.endsWith('/projects/test-project/ga/status')) return jsonResponse(GA_STATUS)
     if (parsed.pathname.endsWith('/projects/test-project/ga/search-landing-pages')) return jsonResponse(EMPTY_SEARCH_LANDING)
     if (parsed.pathname.endsWith('/ga/social-referral-history')) throw new Error('the Social section reads /ga/traffic only')
     const surface = surfaces.find(candidate => parsed.pathname.endsWith(`/ga/${candidate}`))
     if (!surface) throw new Error(`Unexpected fetch: ${url}`)
-    const windowKey = parsed.searchParams.get('window') as keyof typeof platforms
+    // Traffic follows the overview's span for the window, so it is keyed by that span.
+    const windowKey = (surface === 'traffic' ? trafficWindowOf(parsed) : parsed.searchParams.get('window')) as keyof typeof platforms
+    if (failing) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
     seen.add(`${surface}:${windowKey}`)
     if (surface === 'ai-referral-daily') return jsonResponse(EMPTY_AI_DAILY_RESPONSE)
-    if (surface === 'session-history') return jsonResponse([])
-    if (surface === 'overview') return jsonResponse(gaOverviewResponse({ window: windowKey }))
+    if (surface === 'overview') return jsonResponse(gaOverviewResponse({ window: windowKey, current: OVERVIEW_SPANS[windowKey] }))
     const selected = platforms[windowKey]
     const row = { source: selected.source, medium: 'social', channelGroup: 'Organic Social', sessions: selected.sessions, share: 1 }
     return jsonResponse(gaTrafficResponse({
@@ -681,31 +861,46 @@ test('top time picker reloads every GA surface, social included, from the same w
     }))
   }))
 
-  // Social's figures stay in view while its tables are closed rows, so the
-  // top platform figure is what proves the section reloaded for the window.
-  const topPlatform = () => {
-    const figures = within(sectionByHeading('Social')).getByLabelText('Social sessions')
-    return (within(figures).getByText('Top platform').closest('div') as HTMLElement).querySelector('dd')?.textContent
-  }
   const assertWindow = async (windowKey: keyof typeof platforms) => {
     await waitFor(() => {
       for (const surface of surfaces) expect(seen.has(`${surface}:${windowKey}`)).toBe(true)
-      expect(topPlatform()).toBe(platforms[windowKey].label)
+      const table = screen.getByRole('table', { name: 'Platforms' })
+      expect(within(table).getByText(platforms[windowKey].label)).toBeTruthy()
     })
   }
 
   renderActivitySection()
+  await screen.findByRole('tablist', { name: 'Site traffic figures' })
+  fireEvent.click(screen.getByRole('radio', { name: 'Social' }))
   await assertWindow('30d')
-  const picker = screen.getByRole('group', { name: 'Traffic time period' })
-  for (const window of ['7d', '90d', '180d'] as const) {
-    fireEvent.click(within(picker).getByRole('button', { name: window }))
+
+  const menuLabels = {
+    '7d': 'Last 7 days',
+    '90d': 'Last 90 days',
+    '180d': 'Last 180 days',
+  } as const
+  let triggerLabel = 'Last 30 days'
+  const pick = (window: keyof typeof menuLabels) => {
+    fireEvent.click(screen.getByRole('button', { name: triggerLabel }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: menuLabels[window] }))
+    triggerLabel = menuLabels[window]
+  }
+  // A period that did not load never shows the numbers of the one before it.
+  failing = true
+  pick('7d')
+  const alert = (await screen.findByText('Could not load Google Analytics')).closest('[role="alert"]') as HTMLElement
+  expect(screen.queryByText(platforms['30d'].label)).toBeNull()
+  failing = false
+  fireEvent.click(within(alert).getByRole('button', { name: /again|Retry/ }))
+  await assertWindow('7d')
+  for (const window of ['90d', '180d'] as const) {
+    pick(window)
     await assertWindow(window)
   }
-  expect(within(picker).getByRole('button', { name: '180d' }).getAttribute('aria-pressed')).toBe('true')
-  expect(within(sectionByHeading('Site traffic')).getAllByText('vs prior 180 days').length).toBeGreaterThan(0)
-  expect(Math.round((Date.now() - Date.parse(serverStarts.at(-1)!)) / 86_400_000)).toBe(180)
-  fireEvent.click(within(sectionByHeading('Site traffic')).getByRole('button', { name: 'Sync' }))
-  await waitFor(() => expect(syncDays).toEqual([180]))
+  expect(screen.getByRole('button', { name: 'Last 180 days' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Visitors' }))
+  expect(screen.getByRole('checkbox', { name: '180 days before' })).toBeTruthy()
+  expect(screen.getByRole('tab', { name: /^Visits .*from Jan 30 to Feb 28/ })).toBeTruthy()
 })
 
 /**
@@ -750,7 +945,7 @@ test('AI traffic history renders server data even when the GA4 overlay fails', a
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByText('AI crawlers')).toBeTruthy()
+  expect(await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)).toBeTruthy()
 
   // The tiles must read the HONEST fields: content crawls (12), not the 30 that
   // counts robots and sitemaps; landed visits (4), not the 5 that counts
@@ -758,7 +953,12 @@ test('AI traffic history renders server data even when the GA4 overlay fails', a
   // same figures for the newest day and an unscoped query is ambiguous.
   const tileFor = (label: string) =>
     screen.getByText(label).closest('div') as HTMLElement
-  expect(within(tileFor('AI crawlers')).getByText('12')).toBeTruthy()
+  expect(within(tileFor(AI_TRAFFIC_HISTORY_COPY.crawlers)).getByText('12')).toBeTruthy()
+  // That total counts search engine crawlers too, so its name never claims AI alone.
+  expect(screen.queryByText('AI crawlers')).toBeNull()
+  // Its help says the crawled-paths list is not the same requests: that list
+  // keeps the robots.txt and sitemap fetches this total leaves out.
+  expect(screen.getByRole('button', { name: /Landing pages, All crawlers, lists the paths they fetched most, robots\.txt and sitemaps included\.$/ })).toBeTruthy()
   expect(within(tileFor('AI page fetches')).getByText('7')).toBeTruthy()
   expect(within(tileFor('AI visitors')).getByText('4')).toBeTruthy()
   // The inflated figures must appear nowhere: not in a tile, not in the strip.
@@ -833,27 +1033,130 @@ test('AI traffic history reports a measured-empty window as measured, not unconn
   expect(screen.queryByText(/Could not load/i)).toBeNull()
 })
 
+test.each([true, false])('viewer access removes GA4 management from the same report (connected: %s)', async connected => {
+  onTestFinished(mockConnectedGa({
+    '/ga/status': () => jsonResponse(connected
+      ? { ...GA_STATUS, lastSyncedAt: null }
+      : { connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null, revision: 'disconnected' }),
+    '/ga/overview': () => jsonResponse(gaOverviewResponse({ totals: overviewValues(), previousTotals: overviewValues(), changePct: overviewValues(), syncedAt: null })),
+    '/ga/traffic': () => jsonResponse(gaTrafficResponse({ totalSessions: 0, lastSyncedAt: null })),
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const rootRoute = createRootRoute({ component: () => <ClickThroughActivity projectName="test-project" /> })
+  const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects/$projectName/settings' })
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([settingsRoute]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  const view = (role: 'admin' | 'viewer') => (
+    <QueryClientProvider client={client}>
+      <AccountProvider account={{ name: 'Analyst', role }}>
+        <RouterProvider router={router} />
+      </AccountProvider>
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view('admin'))
+  if (connected) {
+    expect(await screen.findByRole('button', { name: 'Sync from GA4' })).toBeTruthy()
+    rerender(view('viewer'))
+    expect(screen.getByText('No Google Analytics data yet')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Sync from GA4' })).toBeNull()
+  } else {
+    expect(await screen.findByRole('link', { name: 'Connect Google Analytics' })).toBeTruthy()
+    rerender(view('viewer'))
+    expect(screen.getByText('Google Analytics is not connected')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Connect Google Analytics' })).toBeNull()
+  }
+})
+
+test('the Google picker sends its original review and refreshes the property after a conflict without syncing', async () => {
+  let changed = false
+  const writes: unknown[] = []
+  onTestFinished(mockFetch((url, init) => {
+    const path = new URL(url).pathname
+    if (path.endsWith('/ga/status')) return jsonResponse(changed ? GA_STATUS : {
+      connected: false, propertyId: null, authMethod: null, clientEmail: null, lastSyncedAt: null, revision: 'empty-selection',
+    })
+    if (path.endsWith('/google/connections')) return jsonResponse([{ connectionType: 'ga4', propertyId: null }])
+    if (init?.method === 'POST') {
+      writes.push(JSON.parse(String(init.body)))
+      return jsonResponse({ error: { code: 'CONFLICT', message: 'The GA4 connection changed.', details: { reason: 'ga4-connection-changed' } } }, 409)
+    }
+    throw new Error(`Unexpected analytics request: ${url}`)
+  }))
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <Ga4Management projectName="test-project" />
+  </QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect with Google' }))
+  fireEvent.change(await screen.findByLabelText('GA4 Property ID'), { target: { value: '123456' } })
+  changed = true
+  fireEvent.click(screen.getByRole('button', { name: 'Connect GA4' }))
+  await waitFor(() => expect(writes).toEqual([{ propertyId: '123456', expectedRevision: 'empty-selection' }]))
+  expect(await screen.findByText(GA_STATUS.propertyId)).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('The GA4 connection changed')
+  expect(writes).toHaveLength(1)
+})
+
+test('GA4 disconnect reviews the active property again before removing it', async () => {
+  let current = GA_STATUS
+  const deletes: string[] = []
+  onTestFinished(mockFetch((url, init) => {
+    if (url.endsWith('/ga/status')) return jsonResponse(current)
+    if (new URL(url).pathname.endsWith('/ga/disconnect') && init?.method === 'DELETE') {
+      deletes.push(new URL(url).searchParams.get('expectedRevision') ?? 'missing')
+      return new Response(null, { status: 204 })
+    }
+    throw new Error(`Unexpected analytics setup request: ${url}`)
+  }))
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <AccountProvider account={{ name: 'Operator', role: 'admin' }}>
+      <Ga4Management projectName="test-project" />
+    </AccountProvider>
+  </QueryClientProvider>)
+  const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
+  const confirm = async () => fireEvent.click(await screen.findByRole('button', { name: 'Disconnect GA4' }))
+  await open()
+  expect(screen.getByRole('dialog').textContent).toContain(GA_STATUS.propertyId)
+  current = { ...GA_STATUS, propertyId: '733121', revision: 'new-version' }
+  await confirm()
+  await screen.findByText(/The GA4 connection changed/)
+  expect(deletes).toEqual([])
+  await open()
+  expect(screen.getByRole('dialog').textContent).toContain('733121')
+  await confirm()
+  await waitFor(() => expect(deletes).toEqual(['new-version']))
+})
+
 test('the traffic range picker survives a disconnected GA4', async () => {
   const restoreFetch = mockFetch((url) => {
     const urlPath = url.split('?')[0]!
     if (urlPath.endsWith('/ga/status')) {
-      return jsonResponse({ connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null })
+      return jsonResponse({ connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null, revision: 'disconnected' })
     }
+    if (urlPath.endsWith('/web-analytics/status')) return jsonResponse({ connections: [] })
     return jsonResponse({})
   })
   onTestFinished(restoreFetch)
 
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={queryClient}>
-      <ClickThroughActivity projectName="test-project" window="30d" />
-    </QueryClientProvider>,
-  )
+  renderActivityWithRouter(<ActivitySection projectName="test-project" window="30d" />)
 
-  // The picker now lives in ActivitySection, so the GA panel must NOT own one.
-  // Its disappearance on disconnect was the defect.
-  await screen.findByText(/Connect Google Analytics 4/i)
-  expect(screen.queryByRole('group', { name: /Traffic time period/i })).toBeNull()
+  await screen.findByText('Google Analytics is not connected')
+  expect(screen.getByRole('button', { name: 'Last 30 days' })).toBeTruthy()
+})
+
+test('Back closes a full list that a click had opened', async () => {
+  onTestFinished(mockConnectedGa({
+    '/ga/traffic': () => jsonResponse(gaTrafficResponse({
+      ...AI_TRAFFIC,
+      aiReferralLandingPages: Array.from({ length: 6 }, (_, index) => ({ ...AI_TRAFFIC.aiReferralLandingPages[0]!, landingPage: `/page-${index}` })),
+    })),
+  }))
+  renderActivitySection(<ActivityWithAddress />)
+  fireEvent.click(await screen.findByRole('button', { name: 'All 6 pages' }))
+  expect(await screen.findByRole('button', { name: 'Back to Activity' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Browser back' }))
+  expect(await screen.findByRole('tablist', { name: 'Site traffic figures' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Back to Activity' })).toBeNull()
 })
 
 /**
@@ -943,7 +1246,7 @@ test('AI traffic charts name their series and keep every y label whole', async (
     </QueryClientProvider>,
   )
 
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
   // The machines chart carries a legend; each visits panel names its count.
   expect(screen.getAllByTestId('chart-legend').length).toBe(1)
   expect(within(screen.getByRole('group', { name: 'Visits, server' })).getByText('Visits, server')).toBeTruthy()
@@ -1209,7 +1512,7 @@ test('AI traffic history shows visits by month', async () => {
       <AiTrafficHistoryPanel projectName="test-project" sinceMinutes={43200} />
     </QueryClientProvider>,
   )
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
 
   fireEvent.click(screen.getByRole('button', { name: 'Months' }))
   const strip = (await screen.findByText('October 2026')).parentElement as HTMLElement
@@ -1304,7 +1607,7 @@ test('monthly history draws adjacent partial months for both sources', async () 
       { month: '2026-11', sessions: 7, complete: false, engines: [] },
     ] }),
   })
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
   fireEvent.click(screen.getByRole('button', { name: 'Months' }))
   await waitFor(() => {
     expect(screen.getByTestId('dots-serverPartial').querySelectorAll('circle[fill="none"]')).toHaveLength(2)
@@ -1324,7 +1627,7 @@ test('monthly summary follows the selected source when GA4 history ends earlier'
     ] } }),
     ga: () => jsonResponse({ months: [{ month: '2026-09', sessions: 23, complete: true, engines: [] }] }),
   })
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
   fireEvent.click(screen.getByRole('button', { name: 'Months' }))
   await screen.findByText('September 2026')
   fireEvent.click(screen.getByRole('button', { name: 'Server' }))
@@ -1345,7 +1648,7 @@ test.each(['server', 'ga', 'status'] as const)('monthly history reports and retr
     return lane === 'server' ? server() : ga()
   }
   renderMonthlyHistory({ server: () => read('server'), ga: () => read('ga'), gaStatus: () => read('status') })
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
   fireEvent.click(screen.getByRole('button', { name: 'Months' }))
   const loading = source === 'status' ? 'Checking the GA4 connection…' : source === 'server' ? 'Loading monthly server visits…' : 'Loading monthly GA4 visits…'
   expect(await screen.findByText(loading)).toBeTruthy()
@@ -1487,7 +1790,7 @@ test('monthly history keeps the older server count apart from the newer one', as
     } }),
     ga: () => jsonResponse({ months: [] }),
   })
-  await screen.findByText('AI crawlers')
+  await screen.findByText(AI_TRAFFIC_HISTORY_COPY.crawlers)
   fireEvent.click(screen.getByRole('button', { name: 'Months' }))
   const serverPanel = await screen.findByRole('group', { name: 'Visits, server' })
   const circles = (dataKey: string) => [...within(serverPanel).getByTestId(`dots-${dataKey}`).querySelectorAll('circle')]
@@ -1564,6 +1867,63 @@ test('AI traffic history draws isolated GA4 readings without speckling runs', as
 })
 
 /**
+ * GA4 lists only days with AI referrals. A day the API names in
+ * `measuredZeroDates` was measured as zero and plots 0, so the line runs
+ * through it instead of breaking around the next reading. A day absent from
+ * both was not measured: it gets no point, and the line joins across it.
+ */
+test('AI traffic history draws GA4 measured zero days as 0 on an unbroken line', async () => {
+  const days = ['2026-08-01', '2026-08-02', '2026-08-03', '2026-08-04', '2026-08-05', '2026-08-06', '2026-08-07']
+  const restoreFetch = mockFetch((url) => {
+    const path = url.split('?')[0]!
+    if (path.endsWith('/ga/status')) return jsonResponse({ connected: true, propertyId: 'p', clientEmail: null, lastSyncedAt: null })
+    if (path.endsWith('/ga/ai-referral-daily')) {
+      // 08-04 measured zero; 08-06 not measured at all (GA4 reported no site total).
+      return jsonResponse({
+        days: [
+          { date: '2026-08-01', sessions: 4 },
+          { date: '2026-08-02', sessions: 4 },
+          { date: '2026-08-03', sessions: 4 },
+          { date: '2026-08-05', sessions: 9 },
+          { date: '2026-08-07', sessions: 2 },
+        ],
+        measuredZeroDates: ['2026-08-04'],
+      })
+    }
+    if (path.endsWith('/projects/test-project/traffic/events')) {
+      return jsonResponse({
+        events: [], eventRows: { total: 0, returned: 0, truncated: false },
+        totals: { crawlerHits: 35, crawlerContentHits: 35, aiUserFetchHits: 7, aiReferralHits: 7, aiReferralLandedHits: 7 },
+        series: {
+          granularity: 'day', coverageStart: '2026-07-01T00:00:00.000Z',
+          trends: { crawlerContentHits: null, aiUserFetchHits: null, aiReferralLandedHits: null },
+          points: days.map((bucket) => ({
+            bucket, crawlerHits: 5, crawlerContentHits: 5, aiUserFetchHits: 1,
+            aiReferralHits: 1, aiReferralLandedHits: 1, measured: true,
+          })),
+        },
+      })
+    }
+    return jsonResponse({ sources: [{ id: 's1', status: 'connected' }] })
+  })
+  onTestFinished(restoreFetch)
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AiTrafficHistoryPanel projectName="test-project" sinceMinutes={43200} />
+    </QueryClientProvider>,
+  )
+
+  await waitFor(() => expect(screen.getByTestId('dots-ga4Visits').getAttribute('data-values')).toBe('4,4,4,0,9,,2'))
+  const line = screen.getByTestId('dots-ga4Visits')
+  expect(line.getAttribute('data-connect-nulls')).toBe('true')
+  // 9 sits beside the measured zero, so it is on the line, not a lone dot. 2
+  // stands alone beside the unmeasured day and keeps its dot.
+  expect(line.querySelectorAll('circle')).toHaveLength(1)
+})
+
+/**
  * Review finding: "nothing recorded" was rendered as "nothing connected".
  * `coverageStart === null` is equally true of a source connected an hour ago
  * that has not reported yet, so a CONNECTED source was told to connect one,
@@ -1637,122 +1997,170 @@ test('AI traffic history still reports a genuinely unconnected project', async (
   expect(screen.getByRole('button', { name: /Connect a traffic source/i })).toBeTruthy()
 })
 
-test('a hidden chart series stays hidden when a new range reorders the series', () => {
-  // The API ranks series by sessions, so the range decides which comes first.
-  const ranked = (first: [string, string], second: [string, string]) => ({
-    series: [{ key: first[0], label: first[1], sessions: 20 }, { key: second[0], label: second[1], sessions: 10 }],
-    days: [{ date: '2026-03-31', sessions: 30, values: { [first[0]]: 20, [second[0]]: 10 } }],
+test('a hidden platform stays hidden and keeps its color when a new range reorders the platforms', () => {
+  // The API ranks platforms by sessions, so the range decides which comes first.
+  const ranked = (...platforms: [string, string][]) => ({
+    series: platforms.map(([key, label], index) => ({ key, label, sessions: 20 - index })),
+    days: [{ date: '2026-03-31', sessions: 57, values: Object.fromEntries(platforms.map(([key], index) => [key, 20 - index])) }],
   })
-  const chatgpt: [string, string] = ['chatgpt', 'ChatGPT']
-  const perplexity: [string, string] = ['perplexity', 'Perplexity']
-  const { rerender } = render(<StackedSeriesChart input={ranked(chatgpt, perplexity)} label="AI sessions by engine" />)
-  const checked = () => Object.fromEntries(
-    within(screen.getByRole('group', { name: 'AI sessions by engine series' })).getAllByRole('checkbox')
-      .map(box => [(box.closest('label') as HTMLElement).textContent, (box as HTMLInputElement).checked]),
-  )
+  const facebook: [string, string] = ['facebook', 'Facebook']
+  const shopmy: [string, string] = ['shopmy', 'ShopMy']
+  const other: [string, string] = ['other', 'Other']
+  const chart = (...platforms: [string, string][]) => <PlatformColumnsChart input={ranked(...platforms)} dates={['2026-03-30', '2026-03-31']} label="Social visits per day, by platform" />
+  const { rerender } = render(chart(facebook, shopmy, other))
+  const read = () => screen.getAllByRole('checkbox').map(box => [box.getAttribute('aria-label'), (box as HTMLInputElement).checked, box.style.accentColor])
+  const before = read()
+  expect(before.map(([label, checked]) => [label, checked])).toEqual([['Facebook', true], ['ShopMy', true], ['Other', true]])
+  expect(new Set(before.map(([, , color]) => color)).size).toBe(3)
 
-  fireEvent.click(screen.getByRole('checkbox', { name: 'ChatGPT' }))
-  expect(checked()).toEqual({ ChatGPT: false, Perplexity: true })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Facebook' }))
+  rerender(chart(shopmy, facebook, other))
+  expect(read()).toEqual([before[1], ['Facebook', false, before[0]![2]], before[2]])
+  // A day without social visits keeps its place, and a hidden platform leaves the readings too.
+  expect(screen.getAllByRole('row').map(row => row.textContent)).toEqual(['DateShopMyOther', 'Mar 3000', 'Mar 312018'])
 
-  rerender(<StackedSeriesChart input={ranked(perplexity, chatgpt)} label="AI sessions by engine" />)
-  expect(checked()).toEqual({ Perplexity: true, ChatGPT: false })
+  // The last platform on the chart cannot be hidden.
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Other' }))
+  expect((screen.getByRole('checkbox', { name: 'ShopMy' }) as HTMLInputElement).disabled).toBe(true)
 })
 
 /**
  * The GA4 overview card. Every figure, change and day is the API's; the card
  * decides only which figure is charted and how a change is coloured.
  */
-test('Site traffic distinguishes falling engagement from improving bounce rate and missing prior data', async () => {
-  window.localStorage.clear()
-  onTestFinished(() => window.localStorage.clear())
-  onTestFinished(mockConnectedGa({}))
-
-  renderActivitySection()
-
-  const tabs = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
-  expect(tabs.getAllByRole('tab').map(tab => tab.getAttribute('aria-label'))).toEqual([
-    'Sessions 4.5K, up 6.4% vs prior 30 days, an improvement',
-    'Users 2.5K, up 6.1% vs prior 30 days, an improvement',
-    'Organic sessions 2.8K, up 7.0% vs prior 30 days, an improvement',
-    // Whether a change is good news is said in words, never by colour alone.
-    'Engagement rate 60.8%, down 0.5% vs prior 30 days, a decline',
-    // The server sent no change: it reads as missing, never as 0%.
-    'Key events 146, no earlier data',
-  ])
-  // The first figure is charted until another is picked.
-  expect(tabs.getAllByRole('tab')[0]!.getAttribute('aria-selected')).toBe('true')
-  expect(within(sectionByHeading('Site traffic')).getByRole('img', { name: 'Sessions per day, last 30 days and the previous period' })).toBeTruthy()
-  // A fall in engagement is bad news; a rise in sessions is good news.
-  expect(within(tabs.getByRole('tab', { name: /^Sessions/ })).getByText('6.4%').className).toContain('text-positive')
-  expect(within(tabs.getByRole('tab', { name: /^Engagement rate/ })).getByText('0.5%').className).toContain('text-negative')
-
-  // Put Bounce rate in the fifth slot through its picker.
-  fireEvent.change(screen.getByRole('combobox', { name: 'Figure 5' }), { target: { value: 'bounceRate' } })
-  const bounce = await tabs.findByRole('tab', { name: 'Bounce rate 39.2%, down 1.8% vs prior 30 days, an improvement' })
-  expect(within(bounce).getByText('1.8%').className).toContain('text-positive')
-})
-
-test('picking a figure charts it, and a picker swaps a figure already shown', async () => {
-  window.localStorage.clear()
-  onTestFinished(() => window.localStorage.clear())
-  onTestFinished(mockConnectedGa({}))
-
-  const { unmount } = renderActivitySection()
-
-  const tabs = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
-  fireEvent.click(tabs.getByRole('tab', { name: /^Users/ }))
-  expect(tabs.getByRole('tab', { name: /^Users/ }).getAttribute('aria-selected')).toBe('true')
-  expect(screen.getByRole('img', { name: 'Users per day, last 30 days and the previous period' })).toBeTruthy()
-
-  // Users is already in slot 2: choosing it for slot 1 swaps the two.
-  fireEvent.change(screen.getByRole('combobox', { name: 'Figure 1' }), { target: { value: 'activeUsers' } })
-  expect(tabs.getAllByRole('tab').slice(0, 2).map(tab => tab.getAttribute('aria-label')?.split(' ')[0])).toEqual(['Users', 'Sessions'])
-
-  // The choice is this viewer's and outlasts the visit.
-  unmount()
-  renderActivitySection()
-  const reopened = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
-  expect(reopened.getAllByRole('tab').slice(0, 2).map(tab => tab.getAttribute('aria-label')?.split(' ')[0])).toEqual(['Users', 'Sessions'])
-})
-
-test('a picker keeps keyboard focus when a figure is picked, swaps included', async () => {
-  window.localStorage.clear()
-  onTestFinished(() => window.localStorage.clear())
-  onTestFinished(mockConnectedGa({}))
-
-  renderActivitySection()
-
-  await screen.findByRole('tablist', { name: 'Site traffic figures' })
-  const picker = screen.getByRole('combobox', { name: 'Figure 3' })
-  picker.focus()
-  fireEvent.change(picker, { target: { value: 'views' } })
-  // The same select, still mounted and focused: not handed back to the page.
-  expect(picker.isConnected).toBe(true)
-  expect(document.activeElement).toBe(picker)
-
-  // Sessions is in slot 1, so this swaps the two; focus still stays here.
-  fireEvent.change(picker, { target: { value: 'sessions' } })
-  expect(document.activeElement).toBe(picker)
-  expect(screen.getByRole('combobox', { name: 'Figure 1' })).toHaveProperty('value', 'views')
-})
-
-test('a project synced before the overview existed is told the figures come with the next sync', async () => {
-  window.localStorage.clear()
-  onTestFinished(() => window.localStorage.clear())
+test('Visitors figures distinguish real gains from calm noise, missing prior data, and Engaged visits drops', async () => {
   onTestFinished(mockConnectedGa({
     '/ga/overview': () => jsonResponse(gaOverviewResponse({
-      totals: overviewValues(),
-      previousTotals: overviewValues(),
-      changePct: overviewValues(),
-      syncedAt: null,
+      totals: overviewValues({ sessions: 4528, activeUsers: 2500, organicSessions: 3000, engagementRate: 0.55, keyEvents: 146 }),
+      previousTotals: overviewValues({ sessions: 4256, activeUsers: 2356, organicSessions: 2500, engagementRate: 0.62, keyEvents: null }),
     })),
   }))
 
   renderActivitySection()
 
-  const site = await waitFor(() => sectionByHeading('Site traffic'))
-  expect(await within(site).findByText('These figures fill in after the next GA4 sync.')).toBeTruthy()
-  expect(within(site).getByRole('tab', { name: 'Sessions —, no earlier data' })).toBeTruthy()
+  const tabs = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
+  expect(tabs.getAllByRole('tab').map(tab => tab.getAttribute('aria-label'))).toEqual([
+    // +6.4% is under 10%, so Visits stays calm (no improvement verdict).
+    'Visits 4.5K, up 6.4% from Jan 30 to Feb 28',
+    // +20.0% with >= 100 prior is a real improvement.
+    'From search 3.0K, up 20.0% from Jan 30 to Feb 28, an improvement',
+    'From AI assistants 0 0% of visits',
+    // Engaged visits fell 7.0 percentage points (>= 5 pts with >= 100 prior sessions): a decline.
+    'Engaged visits 55.0%, down 7.0 pts from Jan 30 to Feb 28, a decline',
+    // The server sent no prior Key events: it reads as missing, never as 0%.
+    'Key events 146, no earlier data',
+  ])
+  expect(tabs.getAllByRole('tab')[0]!.getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('img', { name: 'Visits per day, this period and the previous period' })).toBeTruthy()
+  expect(within(tabs.getByRole('tab', { name: /^Visits/ })).getByText('6.4%').closest('.delta')?.className).toContain('text-secondary')
+  expect(within(tabs.getByRole('tab', { name: /^From search/ })).getByText('20.0%').closest('.delta')?.className).toContain('text-positive')
+  expect(within(tabs.getByRole('tab', { name: /^Engaged visits/ })).getByText('7.0 pts').closest('.delta')?.className).toContain('text-negative')
+})
+
+test('picking a figure charts it', async () => {
+  onTestFinished(mockConnectedGa({}))
+
+  renderActivitySection()
+
+  const tabs = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
+  fireEvent.click(tabs.getByRole('tab', { name: /^From search/ }))
+  expect(tabs.getByRole('tab', { name: /^From search/ }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('img', { name: 'From search per day, this period and the previous period' })).toBeTruthy()
+})
+
+test('a project synced before the overview existed is told the figures come with the next sync', async () => {
+  let traffic = gaTrafficResponse()
+  let syncedAt: string | null = null
+  let state = 'healthy'
+  onTestFinished(mockConnectedGa({
+    '/api/v1/status': () => jsonResponse({ projects: [{ project: 'test-project', integrations: [{ integration: 'ga', state, lastSuccessAt: '2026-01-14T12:00:00.000Z' }] }] }),
+    '/ga/traffic': () => jsonResponse(traffic),
+    '/ga/overview': () => jsonResponse(gaOverviewResponse({
+      totals: overviewValues(),
+      previousTotals: overviewValues(),
+      changePct: overviewValues(),
+      days: [],
+      syncedAt,
+    })),
+  }))
+
+  const { unmount } = renderActivitySection()
+
+  const tabs = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
+  expect(await screen.findByText('These figures fill in after the next GA4 sync.')).toBeTruthy()
+  expect(tabs.getByRole('tab', { name: 'Visits 120, no earlier data' })).toBeTruthy()
+  expect(tabs.getByRole('tab', { name: 'From search 70, no earlier data' })).toBeTruthy()
+  expect(tabs.getByRole('tab', { name: 'Engaged visits Not recorded, no earlier data' })).toBeTruthy()
+  expect(tabs.getByRole('tab', { name: 'Key events Not recorded, no earlier data' })).toBeTruthy()
+
+  // Its syncs stopped before these days, so nobody knows how many visits there were.
+  unmount()
+  const slice = { from: null, to: null, complete: true, capped: false, returnedCount: 0, totalCount: 0 }
+  traffic = gaTrafficResponse({
+    totalSessions: 0, totalOrganicSessions: 0,
+    listCoverage: { traffic: null, ai: null, social: null, channels: slice, aiAssistants: slice, landingPages: slice },
+  })
+  renderActivitySection()
+  const unread = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
+  expect(unread.getAllByRole('tab').map(tab => tab.getAttribute('aria-label'))).toEqual([
+    'Visits Not read yet, no earlier data', 'From search Not read yet, no earlier data', 'From AI assistants Not read yet',
+    'Engaged visits Not read yet, no earlier data', 'Key events Not read yet, no earlier data',
+  ])
+  expect(screen.getByText('No daily readings in these days.')).toBeTruthy()
+  fireEvent.click(unread.getByRole('tab', { name: /^From AI assistants/ }))
+  expect(screen.getByText('No daily readings in these days.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Social' }))
+  expect(await screen.findByText('Social visits not read yet')).toBeTruthy()
+
+  // A sync that found nothing in these days did read them.
+  cleanup()
+  syncedAt = '2026-03-31T04:00:00.000Z'
+  renderActivitySection()
+  const read = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
+  fireEvent.click(read.getByRole('tab', { name: /^From AI assistants 0 / }))
+  expect(screen.getByText('No daily AI assistant visits in these days.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Social' }))
+  expect(await screen.findByText('No visits from social platforms')).toBeTruthy()
+
+  // The mark beside the source says when it stopped, and that its last figures are not these.
+  state = 'stale'
+  for (const [readAt, days] of [[null, 'these days are not read yet'], [syncedAt, 'these are its last 30 days']] as const) {
+    cleanup()
+    syncedAt = readAt
+    renderActivitySection()
+    expect(await screen.findByRole('button', { name: `Google Analytics last synced Jan 14, so ${days}` })).toBeTruthy()
+    expect(screen.getAllByRole('tab', { name: /^(Visits|From search|From AI assistants|Engaged visits|Key events) / })).toHaveLength(5)
+  }
+})
+
+// The totals come from another read, so they still show; only the daily line is missing.
+test.each(['/ga/overview', '/ga/ai-referral-daily'])('a failed %s read is an error with a retry, never a chart with no readings yet', async failed => {
+  let failing = true
+  const daily = { '/ga/overview': gaOverviewResponse(), '/ga/ai-referral-daily': EMPTY_AI_DAILY_RESPONSE }[failed]
+  onTestFinished(mockConnectedGa({
+    [failed]: () => failing
+      ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
+      : jsonResponse(daily),
+  }))
+
+  renderActivitySection()
+
+  const alert = await screen.findByText('Could not load every daily reading: Database is busy')
+  expect(screen.getByRole('tab', { name: /^Visits/ })).toBeTruthy()
+  expect(screen.queryByText('No daily readings in these days.')).toBeNull()
+  // Only the overview knows whether engaged visits and key events were recorded.
+  expect(screen.queryAllByRole('tab', { name: /^(Engaged visits|Key events) Could not load/ })).toHaveLength(failed === '/ga/overview' ? 2 : 0)
+  expect(screen.queryByRole('tab', { name: /Not recorded/ })).toBeNull()
+  // The Pages report takes its totals from the same overview read. This site's average time was never recorded.
+  fireEvent.click(screen.getByRole('radio', { name: 'Pages' }))
+  expect(await screen.findByRole('heading', { name: 'Pages' })).toBeTruthy()
+  expect(screen.queryByText('Could not load the page totals') !== null).toBe(failed === '/ga/overview')
+  expect(screen.queryAllByText('Not recorded').length > 0).toBe(failed !== '/ga/overview')
+  fireEvent.click(screen.getByRole('radio', { name: 'Visitors' }))
+  failing = false
+  fireEvent.click(within((await screen.findByText(alert.textContent!)).closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(screen.queryByText(/Could not load every daily reading/)).toBeNull())
+  expect(screen.getByRole('img', { name: 'Visits per day, this period and the previous period' })).toBeTruthy()
 })
 
 /**
@@ -1760,133 +2168,113 @@ test('a project synced before the overview existed is told the figures come with
  * chart, because the only daily sessions chart lived inside the AI chart.
  */
 test('Site traffic charts sessions per day when the site has no AI sessions at all', async () => {
-  window.localStorage.clear()
-  onTestFinished(() => window.localStorage.clear())
   onTestFinished(mockConnectedGa({}))
 
   renderActivitySection()
 
-  const site = await waitFor(() => sectionByHeading('Site traffic'))
-  expect(await within(site).findByRole('img', { name: 'Sessions per day, last 30 days and the previous period' })).toBeTruthy()
-  const channels = sectionByHeading('Traffic by channel')
-  for (const label of [ACTIVITY_COPY.aiChartLabel, 'Where AI visitors came from', 'Pages AI visitors landed on']) {
-    const row = disclosure(channels, label)
-    expect(row.open).toBe(false)
-    expect(within(row).getByText(ACTIVITY_COPY.noneInPeriod)).toBeTruthy()
-  }
+  expect(await screen.findByRole('img', { name: 'Visits per day, this period and the previous period' })).toBeTruthy()
+  expect(within(sectionByHeading('AI assistants')).getByText('Nothing yet')).toBeTruthy()
+  expect(within(sectionByHeading('Pages AI visitors land on')).getByText('Nothing yet')).toBeTruthy()
 })
 
-test('a disconnected GA4 keeps the range picker and the AI traffic history on the tab', async () => {
-  onTestFinished(mockConnectedGa({
-    '/ga/status': () => jsonResponse({ connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null }),
-  }))
-
-  renderActivitySection()
-
-  await screen.findByText(/Connect Google Analytics 4/i)
-  expect(within(screen.getByTestId('activity-period-bar')).getByRole('group', { name: 'Traffic time period' })).toBeTruthy()
-  expect(screen.getByRole('heading', { name: 'AI traffic history', level: 2 })).toBeTruthy()
-  expect(screen.queryByRole('heading', { name: 'Traffic by channel' })).toBeNull()
-})
-
-test('channel clicks drill into Landing pages, row expansion loads GA4 acquisition sources, and AI crawlers follows the sticky period', async () => {
+test('channel clicks drill into full channel pages and load GA4 acquisition sources', async () => {
   const acquisitionReads: URL[] = []
-  const analyticsPeriods: string[] = []
-  Element.prototype.scrollIntoView = vi.fn()
-  onTestFinished(mockFetch((url) => {
-    const parsed = new URL(url, window.location.origin)
-    if (parsed.pathname.endsWith('/ga/status')) return jsonResponse(GA_STATUS)
-    if (parsed.pathname.endsWith('/ga/overview')) return jsonResponse(gaOverviewResponse())
-    if (parsed.pathname.endsWith('/ga/ai-referral-daily')) return jsonResponse(EMPTY_AI_DAILY_RESPONSE)
-    if (parsed.pathname.endsWith('/ga/session-history')) return jsonResponse([])
-    if (parsed.pathname.endsWith('/traffic/sources')) return jsonResponse({ sources: [] })
-    if (parsed.pathname.endsWith('/traffic/events')) {
-      return jsonResponse({
-        events: [],
-        totals: { crawlerHits: 1, crawlerContentHits: 1, aiUserFetchHits: 1, aiReferralHits: 1, aiReferralLandedHits: 1 },
-        series: { granularity: 'day', coverageStart: '2026-03-31T00:00:00.000Z', trends: {}, points: [{ bucket: '2026-03-31', measured: true, crawlerHits: 1, crawlerContentHits: 1, aiUserFetchHits: 1, aiReferralHits: 1, aiReferralLandedHits: 1 }] },
-      })
-    }
-    if (parsed.pathname.endsWith('/ga/traffic')) {
-      return jsonResponse(gaTrafficResponse({
-        ...AI_TRAFFIC,
-        topPages: [
-          { landingPage: '/pricing', sessions: 80, organicSessions: 50, directSessions: 20, users: 60, organicShare: 0.625 },
-          { landingPage: '/direct-only', sessions: 15, organicSessions: 0, directSessions: 15, users: 12, organicShare: 0 },
-        ],
-      }))
-    }
-    if (parsed.pathname.endsWith('/ga/acquisition')) {
-      acquisitionReads.push(parsed)
+  onTestFinished(mockConnectedGa({
+    '/ga/traffic': () => jsonResponse(gaTrafficResponse({
+      ...AI_TRAFFIC,
+      topPages: [
+        { landingPage: '/pricing', sessions: 80, organicSessions: 50, directSessions: 20, users: 60, organicShare: 0.625 },
+        { landingPage: '/direct-only', sessions: 15, organicSessions: 0, directSessions: 15, users: 12, organicShare: 0 },
+      ],
+    })),
+    '/ga/acquisition': (url) => {
+      acquisitionReads.push(url)
       return jsonResponse({
         source: 'ga4-acquisition', status: 'ready', error: null, syncedAt: '2026-03-31T12:00:00.000Z',
         scope: { project: 'test-project', attribution: 'project-only', unavailableDimensions: ['property', 'target', 'market'] },
         window: { startDate: '2026-03-02', endDate: '2026-03-31', window: 'all' },
         coverage: { earliestDate: '2026-03-02', latestDate: '2026-03-31' },
-        filters: { channel: null, source: null, medium: null, hostName: null, landingPage: '/pricing', pathPrefix: null },
-        groupBy: ['channelGroup', 'source', 'medium'], channelGroups: ['Organic Search', 'Direct'],
-        totalSessions: 70, totalRows: 2, limit: 20, offset: 0,
-        rows: [
-          { channelGroup: 'Organic Search', source: 'google', medium: 'organic', sessions: 50 },
-          { channelGroup: 'Direct', source: '(direct)', medium: '(none)', sessions: 20 },
-        ],
+        filters: { channel: 'Direct', source: null, medium: null, hostName: null, landingPage: null, pathPrefix: null },
+        groupBy: ['landingPage'], channelGroups: ['Direct'],
+        totalSessions: 15, totalRows: 1, limit: 1000, offset: 0,
+        rows: [{ landingPage: '/direct-only', sessions: 15 }],
       })
-    }
-    if (parsed.pathname.endsWith('/traffic/analytics')) {
-      analyticsPeriods.push(parsed.searchParams.get('period') ?? '')
-      return jsonResponse({
-        activity: {
-          windowStart: '2026-03-01T00:00:00.000Z', windowEnd: '2026-03-31T00:00:00.000Z',
-          coverageStart: '2026-01-01T00:00:00.000Z', priorWindowComplete: true, hasData: true,
-          verifiedCrawlerHits: { current: 42, prior: 30, deltaPct: 40 },
-          unverifiedCrawlerHits: { current: 3, prior: 2, deltaPct: 50 },
-          aiUserFetchHits: { current: 5, prior: 4, deltaPct: 25 },
-          referralArrivals: { current: 8, prior: 4, deltaPct: 100 },
-          referralRedirects: 0,
-          referralArrivalsByClass: { paid: { current: 0, prior: 0, deltaPct: 0 }, organic: { current: 8, prior: 4, deltaPct: 100 }, unclassified: { current: 0, prior: 0, deltaPct: 0 } },
-          referralArrivalsClassSummary: 'Organic 8',
-          byOperator: [], dailyTrend: [], referralProducts: [],
-          topCrawledPaths: [{ path: '/docs/aeo', verifiedHits: 42, unverifiedHits: 3, distinctOperators: 4 }],
-          topReferralLandingPaths: [{ path: '/pricing', arrivals: 8, distinctProducts: 2 }],
-        },
-      })
-    }
-    throw new Error(`Unexpected fetch: ${url}`)
+    },
   }))
 
   renderActivitySection()
 
-  const landing = await waitFor(() => sectionByHeading('Landing pages'))
-  // Direct column is surfaced directly from `/ga/traffic`, and no acquisition fetch happens until a row expands.
-  const allTable = within(landing).getByRole('table', { name: 'All traffic landing pages' })
-  expect(within(allTable).getByText('/direct-only')).toBeTruthy()
+  const channels = await waitFor(() => sectionByHeading('Channels'))
   expect(acquisitionReads).toHaveLength(0)
 
-  // Clicking Organic search in Traffic by channel filters Landing pages to pages with organic sessions.
-  const channels = within(sectionByHeading('Traffic by channel')).getByLabelText('Sessions by channel')
-  fireEvent.click(within(channels).getByRole('button', { name: /58%.*70 sessions/ }))
-  expect(within(allTable).queryByText('/direct-only')).toBeNull()
-  expect(within(allTable).getByText('/pricing')).toBeTruthy()
-  fireEvent.click(within(landing).getByRole('button', { name: 'Clear channel' }))
-  expect(within(allTable).getByText('/direct-only')).toBeTruthy()
-
-  // Expanding a landing page queries /ga/acquisition on demand for that exact page and date span.
-  fireEvent.click(within(allTable).getByRole('button', { name: '/pricing' }))
-  const sourcesTable = await within(landing).findByRole('table', { name: 'Traffic sources for /pricing' })
-  expect(within(sourcesTable).getByText('Organic Search')).toBeTruthy()
-  expect(within(sourcesTable).getByText('google')).toBeTruthy()
+  fireEvent.click(within(channels).getByRole('button', { name: /Direct/ }))
+  expect(await screen.findByRole('heading', { name: 'Pages people land on from Direct' })).toBeTruthy()
+  expect(await screen.findByText('/direct-only')).toBeTruthy()
   expect(acquisitionReads).toHaveLength(1)
   expect(Object.fromEntries(acquisitionReads[0]!.searchParams)).toMatchObject({
-    groupBy: 'channelGroup,source,medium', landingPage: '/pricing', startDate: '2026-03-02', endDate: '2026-03-31',
+    groupBy: 'landingPage', channel: 'Direct', startDate: '2026-03-02', endDate: '2026-03-31',
   })
 
-  // Switching to AI crawlers reads /traffic/analytics with the sticky period (30, then 180).
-  fireEvent.click(within(landing).getByRole('tab', { name: 'AI crawlers' }))
-  const crawlersTable = await within(landing).findByRole('table', { name: 'Most crawled pages by AI bots' })
-  expect(within(crawlersTable).getByText('/docs/aeo')).toBeTruthy()
-  expect(analyticsPeriods).toEqual(['30'])
-  fireEvent.click(within(screen.getByTestId('activity-period-bar')).getByRole('button', { name: '180d' }))
-  await waitFor(() => expect(analyticsPeriods).toEqual(['30', '180']))
+  fireEvent.click(screen.getByRole('button', { name: 'Back to Activity' }))
+  expect(await screen.findByRole('heading', { name: 'Channels' })).toBeTruthy()
+})
+
+test('Pages report keeps low-traffic pages ("Too few visitors") last under both time sorts', async () => {
+  const pageRow = (pagePath: string, views: number, visitors: number, sessions: number, avgSeconds: number | null, lowTraffic: boolean) => ({
+    pagePath,
+    screenPageViews: views,
+    activeUsers: visitors,
+    sessions,
+    userEngagementDuration: (avgSeconds ?? 0) * visitors,
+    averageEngagementSeconds: avgSeconds,
+    pagesPerSession: sessions > 0 ? views / sessions : null,
+    viewShare: 0.25,
+    lowTraffic,
+  })
+  onTestFinished(mockConnectedGa({
+    '/ga/pages': () => jsonResponse({
+      source: 'ga4-page-metrics',
+      window: '30d',
+      days: 30,
+      sort: 'views',
+      q: null,
+      scope: { project: 'test-project', targetKey: null, attribution: 'project-only', unavailableDimensions: ['property', 'target', 'market'] },
+      period: { startDate: '2026-03-01', endDate: '2026-03-30', timeZone: 'UTC' },
+      syncedAt: '2026-03-31T04:00:00.000Z',
+      total: { sessions: 200, activeUsers: 150, screenPageViews: 500, userEngagementDuration: 3000, averageEngagementSeconds: 20, pagesPerSession: 2.5 },
+      reportRowCount: 4,
+      rowsCapped: false,
+      subjectToThresholding: false,
+      dataLossFromOtherRow: false,
+      totalRows: 4,
+      lowTrafficThreshold: 10,
+      pages: [
+        pageRow('/low-most-viewed', 300, 5, 5, 500, true),
+        pageRow('/quick', 200, 40, 40, 15, false),
+        pageRow('/deep', 150, 30, 30, 95, false),
+        pageRow('/low-fewer-views', 50, 3, 3, 400, true),
+      ],
+    }),
+  }))
+
+  renderActivitySection(<ActivityWithAddress />)
+
+  fireEvent.click(await screen.findByRole('radio', { name: 'Pages' }))
+  const table = await screen.findByRole('table', { name: 'Pages' })
+  await within(table).findByText('/deep')
+  expect(within(table).getAllByText('Too few visitors')).toHaveLength(2)
+
+  const pageOrder = () => within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0]!.textContent)
+  fireEvent.click(within(table).getByRole('button', { name: 'Average time' }))
+  expect(pageOrder()).toEqual(['/deep', '/quick', '/low-most-viewed', '/low-fewer-views'])
+
+  fireEvent.click(within(table).getByRole('button', { name: 'Average time' }))
+  expect(pageOrder()).toEqual(['/quick', '/deep', '/low-most-viewed', '/low-fewer-views'])
+
+  for (const order of [['/deep', '/quick', '/low-most-viewed', '/low-fewer-views'], ['/low-most-viewed', '/quick', '/deep', '/low-fewer-views']]) {
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }))
+    expect(pageOrder()).toEqual(order)
+  }
 })
 
 /**
@@ -1897,6 +2285,7 @@ test('channel clicks drill into Landing pages, row expansion loads GA4 acquisiti
  * recording began, and the latest-day strip says so instead of reading 0.
  */
 test('AI traffic history bands the days after the last sync as not measured', async () => {
+  pinClockIn2026()
   const days = ['2026-11-12', '2026-11-13', '2026-11-14', '2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20']
   // Two unmeasured edges: recording began on Nov 14, and the last sync was Nov 17.
   const measured = (i: number) => i >= 2 && i <= 5
@@ -1930,7 +2319,7 @@ test('AI traffic history bands the days after the last sync as not measured', as
     </QueryClientProvider>,
   )
 
-  const stopped = new Date(Date.UTC(2026, 10, 17)).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })
+  const stopped = 'Nov 17'
   expect(await screen.findByText(`No new data since ${stopped}.`, { exact: false })).toBeTruthy()
   expect(screen.getByText('Not measured.')).toBeTruthy()
   // The strip no longer reads the unmeasured day as zero crawls.
@@ -1952,6 +2341,7 @@ test('AI traffic history bands the days after the last sync as not measured', as
 })
 
 test('AI traffic history says recording stopped when the whole window is past the last sync', async () => {
+  pinClockIn2026()
   const days = ['2026-11-18', '2026-11-19', '2026-11-20']
   const restoreFetch = mockFetch((url) => {
     const path = url.split('?')[0]!
@@ -1978,7 +2368,7 @@ test('AI traffic history says recording stopped when the whole window is past th
     </QueryClientProvider>,
   )
 
-  const stopped = new Date(Date.UTC(2026, 10, 17)).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })
+  const stopped = 'Nov 17'
   expect(await screen.findByText(`No AI activity recorded, and no new data since ${stopped}.`)).toBeTruthy()
   // Not the measured-empty message, which would claim the window was measured.
   expect(screen.queryByText('No AI activity recorded in this period.')).toBeNull()

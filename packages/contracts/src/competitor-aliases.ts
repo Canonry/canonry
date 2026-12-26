@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
-import { brandKeyFromText, brandKeyLength, textContainsAnyBrandAlias, textContainsBrandAlias } from './brand-matching.js'
+import { brandKeyFromText, brandKeyLength, brandWords, textContainsAnyBrandAliasInAnyCase } from './brand-matching.js'
 import { validationError } from './errors.js'
 import { asRecord } from './record.js'
 import { brandLabelFromDomain, hostMatchesDomain, hostOf, normalizeCompetitorDomain, registrableDomain } from './url-normalize.js'
@@ -10,16 +10,17 @@ import { brandLabelFromDomain, hostMatchesDomain, hostOf, normalizeCompetitorDom
  *
  * A competitor is stored as a registrable domain. Answers name it by brand, and
  * the brand is often not the domain label: a firm at `spoketuneworks.example`
- * is "TuneSpoke" in prose, and a 3-letter brand at `qvx.example` never passes
- * the domain-label floor. Curated aliases close that gap. They are matched as
+ * is "TuneSpoke" in prose. Curated aliases close that gap. They are matched as
  * exact brand identities (complete adjacent words, never fuzzy) and take the
- * operator-approved alias floor (`MIN_BRAND_ALIAS_KEY_LENGTH`), not the
- * stricter floor a label DERIVED from a domain takes.
+ * operator-approved alias floor (`MIN_BRAND_ALIAS_KEY_LENGTH`), the floor the
+ * competitor's own domain label takes too.
  *
  * Every write surface (REST, CLI, MCP, config-as-code apply) runs the same
- * rules through `planCompetitorAliases`, and every read-time matcher builds its
- * identity through `competitorNameAliases` / `competitorBrandAliases`, so the
- * same answer counts the same way on every surface.
+ * rules through `planCompetitorAliases`, and the read-time matchers build their
+ * identity through `competitorNameAliases` / `competitorBrandAliases`, so an
+ * answer counts by the same names on those surfaces. Known exceptions: the
+ * Advanced report kernel matches those names with its own word-sequence
+ * matcher, and content opportunities read curated aliases only.
  */
 
 /** Most curated aliases one competitor may carry. */
@@ -102,29 +103,47 @@ export function competitorAutoAliasNames(competitor: CompetitorIdentityInput): s
 }
 
 /**
- * The names a competitor goes by in answer prose: its aliases
- * (`competitorIdentityAliases`, alias floor) plus its domain label when that
- * label passes the domain floor. Used by matchers that check the written host
- * separately.
+ * The names a tracked competitor goes by in answer prose: its domain label and
+ * its aliases (`competitorIdentityAliases`), all at the alias floor. Adding the
+ * domain as a competitor approved its label, so a 3-letter brand at
+ * `qvx.example` counts as `QVX` with no alias, in share of voice and By brand
+ * alike. An alias that restates the label (`QVX`) is the same name in the
+ * operator's spelling, so it replaces the label rather than doubling it. Used
+ * by matchers that check the written host separately.
  */
 export function competitorNameAliases(competitor: CompetitorIdentityInput): string[] {
+  const aliases = competitorIdentityAliases(competitor)
   const label = brandLabelFromDomain(competitor.domain)
-  return usableBrandAliases([
-    ...(brandKeyLength(brandKeyFromText(label)) >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [label] : []),
-    ...competitorIdentityAliases(competitor),
-  ])
+  const labelKey = brandKeyFromText(label)
+  const restated = aliases.some(alias => brandKeyFromText(alias) === labelKey)
+  return usableBrandAliases([...(restated ? [] : [label]), ...aliases])
 }
 
 /**
  * Every brand token a competitor is matched by in answer prose: its names
- * (`competitorNameAliases`) plus the full written host. A short registrable
- * label is too noisy by itself (`AI`), but the written domain (`ai.com`) is
- * operator-approved identity.
+ * (`competitorNameAliases`) plus the full written host. A label under the
+ * alias floor is too noisy by itself (`AI`), but the written domain (`ai.com`)
+ * is operator-approved identity.
  */
 export function competitorBrandAliases(competitor: CompetitorIdentityInput): string[] {
   const host = hostOf(competitor.domain)
   return usableBrandAliases([
     ...competitorNameAliases(competitor),
+    ...(host?.includes('.') ? [host] : []),
+  ])
+}
+
+/**
+ * The brand tokens of a domain no one added as a competitor (a cited or
+ * suggested domain): its written host, and its label only at the stricter
+ * domain floor, because no one approved a short label there (`one.com` would
+ * count every "one").
+ */
+export function untrackedDomainBrandAliases(domain: string): string[] {
+  const label = brandLabelFromDomain(domain)
+  const host = hostOf(domain)
+  return usableBrandAliases([
+    ...(brandKeyLength(brandKeyFromText(label)) >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [label] : []),
     ...(host?.includes('.') ? [host] : []),
   ])
 }
@@ -137,6 +156,12 @@ export function competitorBrandAliases(competitor: CompetitorIdentityInput): str
 interface IdentityName {
   name: string
   key: string
+  /**
+   * Found in another name only where that name's whole written words spell
+   * it (`foundIn`): a tracked domain's label shorter than the domain floor
+   * (`cos` for `cos.example`).
+   */
+  wordsOnly?: boolean
 }
 
 function identityName(name: string): IdentityName {
@@ -144,19 +169,57 @@ function identityName(name: string): IdentityName {
 }
 
 /**
+ * A domain's own names as the readers match them (`competitorBrandAliases`):
+ * its label at the alias floor and its written host. A label shorter than the
+ * domain floor is `wordsOnly`. Nobody chose it, and containment would let
+ * `cos.example` claim "Costa Coffee" or `art.example` claim "Walmart" from
+ * every other competitor, names no answer splits to write the label.
+ */
+function domainIdentityNames(domain: string): IdentityName[] {
+  const labelKey = brandKeyFromText(brandLabelFromDomain(domain))
+  return competitorBrandAliases({ domain }).map((alias) => {
+    const name = identityName(alias)
+    return name.key === labelKey && brandKeyLength(labelKey) < MIN_DOMAIN_BRAND_KEY_LENGTH ? { ...name, wordsOnly: true } : name
+  })
+}
+
+/**
+ * Whether consecutive whole words of `name`, as written (split at spaces and
+ * punctuation, `brandWords`), spell `key` however an answer joins them.
+ * "AT & T Fiber" spells `att`, because an answer may write it "AT&T Fiber",
+ * where both names match; "Costa Coffee" never spells `cos`. A case change
+ * is not a word break: "eBay", "YouTube" and "OpenAI" are one word each, as
+ * answers write them.
+ */
+function writtenWordsSpell(name: string, key: string): boolean {
+  const words = brandWords(name)
+  for (let start = 0; start < words.length; start++) {
+    let joined = ''
+    for (let end = start; end < words.length && joined.length < key.length; end++) {
+      joined += words[end]
+      if (joined === key) return true
+    }
+  }
+  return false
+}
+
+/**
  * `inner` is found in some spelling of `outer`: its key sits inside `outer`'s
  * key (equal keys included). A key shorter than the alias floor (a project
  * named "AI") would sit inside nearly every name, so such a name only counts
- * when `outer` writes it as complete words.
+ * when `outer`'s whole written words spell it (`writtenWordsSpell`), and so
+ * does a `wordsOnly` name (a short domain label): "COS Partners" and
+ * "AT & T Fiber" name `cos` and `att`; "Costa Coffee" does not name `cos`.
  */
 function foundIn(inner: IdentityName, outer: IdentityName): boolean {
   if (!inner.key) return false
-  if (inner.key.length < MIN_BRAND_ALIAS_KEY_LENGTH) return textContainsBrandAlias(outer.name, inner.name)
+  if (inner.key.length < MIN_BRAND_ALIAS_KEY_LENGTH || inner.wordsOnly) return writtenWordsSpell(outer.name, inner.key)
   return outer.key.includes(inner.key)
 }
 
 /**
- * Two names overlap when either brand key contains the other.
+ * Two names overlap when either is found in some spelling of the other
+ * (`foundIn`).
  *
  * The readers match a key against complete adjacent words however an answer
  * splits them (`TuneSpoke`, `Tune Spoke` and `Tune-Spoke` are one name), so a
@@ -166,7 +229,12 @@ function foundIn(inner: IdentityName, outer: IdentityName): boolean {
  * because an answer is free to break the words elsewhere. Containment is the
  * only rule that holds for every spelling, so it deliberately also rejects
  * joined-word lookalikes no answer would split ("Tune" and "Tuner",
- * "Acme" and `acmeology`); the operator picks a longer alias instead.
+ * "Acme" and `acmeology`); the operator picks a longer alias instead. A short
+ * name is the exception: containment would claim nearly every name, so it
+ * conflicts only where the other name's whole written words spell it. A known
+ * limit: a short name written inside one word of another name ("COSPartners",
+ * "AceHardware", "HBOmax") does not conflict, although an answer that writes
+ * that name with a space ("Ace Hardware") counts both.
  */
 function namesOverlap(a: IdentityName, b: IdentityName): boolean {
   return foundIn(a, b) || foundIn(b, a)
@@ -321,7 +389,7 @@ function pinFields(pin: Pick<CompetitorAliasMarketPin, 'markets' | 'supersededRe
  * aliases, its domain label and its written host.
  */
 function marketPinNames(pin: CompetitorAliasMarketPin): IdentityName[] {
-  return usableBrandAliases([...pin.names, ...competitorBrandAliases({ domain: pin.domain })]).map(identityName)
+  return [...usableBrandAliases(pin.names).map(identityName), ...domainIdentityNames(pin.domain)]
 }
 
 /**
@@ -352,7 +420,10 @@ function conflictingNameField(alias: IdentityName, other: IdentityName): { confl
  * names the shorter one": "Tune" overlaps "Tune Spoke", "TuneSpoke" and the
  * domain label `tunespoke`. It deliberately also rejects joined-word
  * lookalikes ("Tune" and "Tuner"); the operator picks a longer alias. A project
- * name shorter than the alias floor is checked as complete words instead.
+ * name shorter than the alias floor, and a tracked domain label of exactly 3
+ * letters or digits, conflict instead where the other name's whole written
+ * words spell them, however joined (`foundIn`). A shorter label never
+ * conflicts: no reader counts it, only its written host.
  *
  * Rules per alias (after `normalizeCompetitorAliases`): at most
  * `COMPETITOR_ALIAS_MAX_LENGTH` characters; a brand key of at least
@@ -361,8 +432,10 @@ function conflictingNameField(alias: IdentityName, other: IdentityName): { confl
  * so neither `Acme`, `Cycles`, `acmecycles.example`, `shop.acmecycles.example`
  * nor `Acme Cycles Outlet` can be a competitor alias of the project
  * "AcmeCycles" at `acmecycles.example`; no overlap with any identity name of
- * another competitor: its curated aliases, its domain label when that passes
- * the domain floor, and its written host (`competitorBrandAliases`); no
+ * another competitor: its curated aliases, its domain label when that has 3
+ * or more letters or digits (a label under the domain floor only where the
+ * other name's whole written words spell it, `domainIdentityNames`), and its
+ * written host; no
  * overlap with any name of a competitor an Advanced market pins (`marketPins`:
  * its label, curated aliases, domain label and host), because an Advanced read
  * counts tracked competitors and market pins together ('market-competitor').
@@ -413,7 +486,7 @@ export function planCompetitorAliases(
       added: entry.added === true,
       aliases,
       aliasNames: usableBrandAliases(aliases).map(identityName),
-      domainNames: competitorBrandAliases({ domain: entry.domain }).map(identityName),
+      domainNames: domainIdentityNames(entry.domain),
     }
   })
   const pins = marketPins.map(pin => ({
@@ -582,7 +655,7 @@ export function marketPinAliasClaims(
           ...conflictingNameField(name, overlap),
         })
       }
-      const domainNames = competitorBrandAliases({ domain: competitor.domain }).map(identityName)
+      const domainNames = domainIdentityNames(competitor.domain)
       for (const name of curatedNames) {
         if (claimedNames.has(name.key)) continue
         const overlap = overlappingName(name, domainNames)
@@ -773,14 +846,14 @@ export interface CompetitorAutoAliasPlan {
  *
  * 1. Curated identity wins. An auto name is dropped when its brand key is
  *    shorter than the domain-label floor (`MIN_DOMAIN_BRAND_KEY_LENGTH`: a
- *    derived name, like a derived domain label, needs an operator's approval
- *    to count at 3 letters), when its brand key is blocked for that
- *    competitor, when the competitor's own identity already matches it as
- *    complete words (its domain label at the domain floor, a curated alias,
- *    a kept auto name it contains, or, for a NEW name only, a name of its own
- *    active or draft Advanced plan pin: 'already-matched'), when it overlaps
- *    a project name or host ('project-brand'), or when it overlaps another
- *    competitor's domain identity or curated alias, or any name of a market
+ *    detected name needs an operator's approval to count at 3 letters), when
+ *    its brand key is blocked for that competitor, when the competitor's own
+ *    identity already matches it as complete words (its domain label, a
+ *    curated alias, a kept auto name it contains, or, for a NEW name only, a
+ *    name of its own active or draft Advanced plan pin: 'already-matched'),
+ *    when it overlaps a project name or host ('project-brand'), or when it
+ *    overlaps another competitor's domain identity or curated alias, or any
+ *    name of a market
  *    pin of another registrable domain (`marketPins`, the pins the curated
  *    rules take: its label, curated aliases, domain label and host;
  *    'other-competitor', `conflictsWith` the pin). The competitor's own pins
@@ -841,7 +914,7 @@ export function planCompetitorAutoAliases(
     return {
       domain: entry.domain,
       competitorKey,
-      domainNames: competitorBrandAliases({ domain: entry.domain }).map(identityName),
+      domainNames: domainIdentityNames(entry.domain),
       curatedNames: usableBrandAliases(normalizeCompetitorAliases(entry.aliases)).map(identityName),
       ownNames: competitorNameAliases({ domain: entry.domain, aliases: entry.aliases }),
       ownPinNames: pins.filter(pin => pin.current && pin.competitorKey === competitorKey).flatMap(pin => pin.curatedNames),
@@ -867,8 +940,8 @@ export function planCompetitorAutoAliases(
     if (alias.length > COMPETITOR_ALIAS_MAX_LENGTH) return drop('too-long')
     if (brandKeyLength(name.key) < minKeyLength) return drop('too-short')
     if (entry.blocked.has(name.key)) return drop('blocked')
-    if (textContainsAnyBrandAlias(alias, entry.ownNames)) return drop('already-matched')
-    if (!stored && textContainsAnyBrandAlias(alias, entry.ownPinNames)) return drop('already-matched')
+    if (textContainsAnyBrandAliasInAnyCase(alias, entry.ownNames)) return drop('already-matched')
+    if (!stored && textContainsAnyBrandAliasInAnyCase(alias, entry.ownPinNames)) return drop('already-matched')
     const claim = overlappingName(name, projectNames)
     if (claim) return drop('project-brand', conflictingNameField(name, claim))
     for (let other = 0; other < prepared.length; other++) {
@@ -939,11 +1012,11 @@ export function planCompetitorAutoAliases(
       if (storedKeys.has(name.key)) continue
       const rejection = baseRejection(index, alias, false)
       if (rejection) { drops.push({ order, drop: rejection }); continue }
-      if (textContainsAnyBrandAlias(alias, keptByEntry[index]!)) {
+      if (textContainsAnyBrandAliasInAnyCase(alias, keptByEntry[index]!)) {
         drops.push({ order, drop: { domain: entry.domain, alias, reason: 'already-matched', stored: false } })
         continue
       }
-      if (textContainsAnyBrandAlias(alias, acceptedHere)) {
+      if (textContainsAnyBrandAliasInAnyCase(alias, acceptedHere)) {
         drops.push({ order, drop: { domain: entry.domain, alias, reason: 'subsumed', stored: false } })
         continue
       }
@@ -992,7 +1065,7 @@ export function planCompetitorAutoAliases(
     const names: string[] = []
     const placed = new Set<string>()
     for (const alias of keptByEntry[index]!) {
-      const covering = acceptedHere.find(candidate => textContainsAnyBrandAlias(alias, [candidate]))
+      const covering = acceptedHere.find(candidate => textContainsAnyBrandAliasInAnyCase(alias, [candidate]))
       if (!covering) {
         names.push(alias)
         continue
@@ -1011,7 +1084,7 @@ export function planCompetitorAutoAliases(
   const reviewDropped: CompetitorAutoAliasDrop[] = []
   const review = prepared.map((entry, index) => entry.review.filter((alias) => {
     const rejection = baseRejection(index, alias, false, MIN_BRAND_ALIAS_KEY_LENGTH)
-      ?? (textContainsAnyBrandAlias(alias, competitors[index]!.autoAliases)
+      ?? (textContainsAnyBrandAliasInAnyCase(alias, competitors[index]!.autoAliases)
         ? { domain: entry.domain, alias, reason: 'already-matched' as const, stored: false }
         : null)
     if (rejection) reviewDropped.push(rejection)

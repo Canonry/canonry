@@ -1,11 +1,13 @@
 import { formatPercent } from '@canonry/canonry-contracts'
+import { useState } from 'react'
+import { DataTablePagination, DataTableSearch, useClientTable } from '../components/shared/DataTableControls.js'
 import { Plus } from 'lucide-react'
 import { Link, useNavigate } from '@tanstack/react-router'
 
 import { Button } from '../components/ui/button.js'
+import { EmptyState } from '../components/shared/EmptyState.js'
 import { isEmbed } from '../api.js'
 import { shouldNavigateFromRowClick } from '../lib/row-navigation.js'
-import { Card } from '../components/ui/card.js'
 import { StatusBadge } from '../components/shared/StatusBadge.js'
 import { YamlApplyPanel } from '../components/project/YamlApplyPanel.js'
 import { useAccount } from '../contexts/account-context.js'
@@ -19,6 +21,19 @@ export function ProjectsPage() {
   // OverviewPage: React counts them by call order, so a return placed between
   // two of them changes the count between renders and throws.
   const navigate = useNavigate()
+  const [order, setOrder] = useState('default')
+  const projects = dashboard?.projects ?? []
+  const sorted = order === 'default' ? projects : [...projects].sort(({ project: a }, { project: b }) => {
+    const byName = (a.displayName || a.name).localeCompare(b.displayName || b.name)
+    if (order === 'domain') return a.canonicalDomain.localeCompare(b.canonicalDomain) || byName
+    if (order === 'country') return a.country.localeCompare(b.country) || byName
+    return byName
+  })
+  const table = useClientTable({
+    rows: sorted,
+    pageSize: 10,
+    getSearchText: ({ project }) => [project.name, project.displayName, project.canonicalDomain, project.country].join(' '),
+  })
 
   if (!dashboard || isLoading) {
     return (
@@ -50,7 +65,6 @@ export function ProjectsPage() {
     )
   }
 
-  const projects = dashboard.projects
 
   return (
     <div className="page-container">
@@ -75,8 +89,24 @@ export function ProjectsPage() {
         </div> : null}
       </div>
 
+      {canWrite && <details className="mb-5 border-y border-default py-3" open={!isAdmin && projects.length === 0}>
+        <summary className="w-fit cursor-pointer text-label-14-strong text-secondary hover:text-heading">Import configuration</summary>
+        <div className="mt-4"><YamlApplyPanel onApplied={() => { void refetch() }} /></div>
+      </details>}
+
       {projects.length > 0 ? (
-        <div className="data-table-wrapper">
+        <>
+        <div className="mb-3 flex flex-wrap gap-2">
+          <DataTableSearch label="Filter project list" placeholder="Find a project, domain or country" value={table.query} onChange={table.setQuery} className="min-w-0 grow max-sm:basis-full sm:max-w-sm" />
+          <select aria-label="Sort projects" className="h-9 rounded-md border border-default bg-bg px-2 text-label-14 text-primary pointer-coarse:min-h-11"
+            value={order} onChange={e => { setOrder(e.currentTarget.value); table.setPage(1) }}>
+            <option value="default">Sort by</option>
+            <option value="name">Project name</option>
+            <option value="domain">Domain</option>
+            <option value="country">Country</option>
+          </select>
+        </div>
+        <div className="data-table-wrapper relative">
           <table className="data-table">
             <thead>
               <tr>
@@ -88,7 +118,8 @@ export function ProjectsPage() {
               </tr>
             </thead>
             <tbody>
-              {projects.map((p) => {
+              {table.totalRows === 0 && <tr><td colSpan={5}><p role="status">No projects match your search.</p></td></tr>}
+              {table.rows.map((p) => {
                 const latestRun = p.recentRuns[0]
                 const population = p.mentionCoverage?.populations.find(item => item.queryClass === 'non-brand')
                 const branded = p.mentionCoverage?.populations.find(item => item.queryClass === 'branded')
@@ -115,8 +146,8 @@ export function ProjectsPage() {
                     <td className="text-secondary">{p.project.canonicalDomain}</td>
                     {!isEmbed() && <td>
                       {pendingProjectIds.has(p.project.id) ? <div className="skeleton-text w-16" aria-busy="true" /> : <>
-                        <span className="tabular-nums text-strong">{coverage?.rate == null ? '—' : formatPercent(coverage.rate, 'fraction')}<span className="sr-only"> · non-brand queries</span></span>
-                        <p className="mt-1 text-label-12 text-muted">{coverage?.numerator != null && coverage.denominator != null ? `${coverage.numerator} of ${coverage.denominator} answers` : 'Not measured'}</p>
+                        <span className="tabular-nums text-strong">{coverage?.rate == null ? <span className="text-label-13 text-muted">Not measured</span> : formatPercent(coverage.rate, 'fraction')}<span className="sr-only"> · non-brand queries</span></span>
+                        {coverage?.rate != null && coverage.numerator != null && coverage.denominator != null && <p className="mt-1 text-label-12 text-muted">{`${coverage.numerator} of ${coverage.denominator} answers`}</p>}
                         {branded && branded.answerCount > 0 && <details className="mt-1 text-label-12 text-muted"><summary className="cursor-pointer">Branded queries</summary><p className="mt-1">{branded.mentionCoverage.rate == null ? 'Not measured' : formatPercent(branded.mentionCoverage.rate, 'fraction')}{branded.mentionCoverage.numerator != null && branded.mentionCoverage.denominator != null ? ` · ${branded.mentionCoverage.numerator} of ${branded.mentionCoverage.denominator} answers` : ''}</p></details>}
                       </>}
                     </td>}
@@ -134,13 +165,16 @@ export function ProjectsPage() {
             </tbody>
           </table>
         </div>
+        {table.totalPages > 1 && <DataTablePagination page={table.page} pageSize={table.pageSize} visibleRows={table.rows.length}
+          totalRows={table.totalRows} onPageChange={table.setPage} itemLabel="projects" />}
+        </>
       ) : (
-        <Card className="surface-card empty-card">
-          <h3>No projects yet</h3>
-          <p className="supporting-copy">Add your site to track how AI answers mention and cite your brand.</p>
-          {isAdmin ? (
+        <EmptyState
+          title="No projects yet"
+          action={isAdmin && (
             <Button
               type="button"
+              size="lg"
               onClick={() => {
                 void navigate({
                   to: '/setup',
@@ -148,18 +182,15 @@ export function ProjectsPage() {
                 })
               }}
             >
-              <Plus className="size-4 mr-1.5" />
+              <Plus className="size-4" aria-hidden="true" />
               Add a project
             </Button>
-          ) : null}
-        </Card>
+          )}
+        >
+          Add your site to track how AI answers mention and cite your brand.
+        </EmptyState>
       )}
 
-      {/* Not gated on having projects: a FRESH install is exactly where pasting
-          an existing canonry.yaml matters, and it is also where the inline
-          create form is gone and "Add a project" is admin-only, so gating this
-          left a non-admin writer with no way to create a project at all. */}
-      {canWrite ? <details className="border-t border-default pt-4" open={!isAdmin && projects.length === 0}><summary className="cursor-pointer text-label-14 text-secondary">Import configuration</summary><div className="mt-4"><YamlApplyPanel onApplied={() => { void refetch() }} /></div></details> : null}
     </div>
   )
 }

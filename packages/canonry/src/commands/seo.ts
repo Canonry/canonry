@@ -76,13 +76,16 @@ export async function showSeoProfile(project: string, id: string, format: CliFor
   for (const keyword of value.keywords) console.log(`Keyword: ${keyword}`)
 }
 
-export async function setSeoProfile(project: string, id: string, source: string, format: CliFormat): Promise<void> {
+export async function setSeoProfile(project: string, id: string, source: string, format: CliFormat, revision?: string): Promise<void> {
+  if (revision !== undefined && (!/^\d+$/.test(revision) || !Number.isSafeInteger(Number(revision)))) {
+    throw usageError('--expect-revision must be a non-negative integer')
+  }
   let input: unknown
   try { input = JSON.parse(readFileSync(source === '-' ? 0 : source, 'utf8')) }
   catch { throw usageError('SEO profile input must be a readable JSON file (or - for stdin).') }
   const parsed = seoProfileInputSchema.safeParse(input)
   if (!parsed.success) throw usageError(`Invalid SEO profile: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`)
-  const value = await createApiClient().putSeoProfile(project, id, parsed.data)
+  const value = await createApiClient().putSeoProfile(project, id, revision === undefined ? parsed.data : { profile: parsed.data, expectedRevision: Number(revision) })
   if (!printSeoJson(value, format)) console.log(`Saved ${value.name} (${value.id}) · revision ${value.revision}. No refresh started.`)
 }
 
@@ -90,6 +93,7 @@ export async function prepareSeoRefresh(project: string, profileId: string, form
   const value = await createApiClient().createSeoRefreshIntent(project, { profileId })
   if (printSeoJson(value, format)) return
   console.log(`Refresh: ${value.availability} · ${value.taskCount} tasks · profile ${value.profileId} revision ${value.profileRevision}`)
+  if (value.marketLocations?.length) console.log(`Search locations: ${value.marketLocations.map(item => `${item.label} (${item.code})`).join(', ')}`)
   if (value.reason) console.log(value.reason)
   console.log(`Expires: ${value.expiresAt}`)
   console.log(`Intent token: ${value.token}`)

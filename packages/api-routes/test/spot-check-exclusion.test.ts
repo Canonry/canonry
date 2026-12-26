@@ -8,13 +8,14 @@ import {
   RunKinds,
   RunStatuses,
   RunTriggers,
+  type CompetitorLandscapeResponse,
   type HealthSnapshotDto,
   type ProjectOverviewDto,
   type TrafficPagesResponse,
   type VisibilityReportResponse,
 } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { createClient, healthSnapshots, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { competitors, createClient, healthSnapshots, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 /**
@@ -241,6 +242,27 @@ describe('spot checks stay out of sweep series and latest-sweep picks', () => {
     )
     // Sweeps: 3 cited of 4 answers. With the spot checks it would be 4 of 6.
     expect(body.overall).toMatchObject({ cited: 3, total: 4, citationRate: 0.75 })
+  })
+
+  it('keeps spot evidence in landscape totals but charts only whole sweeps', async () => {
+    const projectId = ctx.db.select({ id: projects.id }).from(projects).get()!.id
+    ctx.db.insert(competitors).values({
+      id: 'peer', projectId, domain: 'peer.example', provenance: 'manual', createdAt: ctx.previousSweep.createdAt,
+    }).run()
+    ctx.db.update(runs).set({
+      queries: null, measurementScope: { groups: ['west'], targets: [], queries: [], resolvedTargets: ['west-office'] },
+    }).where(eq(runs.id, ctx.spotAfter)).run()
+    const url = '/api/v1/projects/spot/analytics/competitors?window=all&queryClass=non-brand'
+    const { status, body } = await get<CompetitorLandscapeResponse>(url)
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ runCount: 4, evidence: { answeredResults: 6, mentionCredits: 4 } })
+    expect(body.trend).toMatchObject({ truncated: false, points: [
+      { runId: ctx.previousSweep.id, mentionCredits: 1 }, { runId: ctx.latestSweep.id, mentionCredits: 2 },
+    ] })
+    ctx.db.update(runs).set({ queries: [A, B] }).run()
+    const scoped = await get<CompetitorLandscapeResponse>(url)
+    expect(scoped.body).toMatchObject({ availability: 'measured', runCount: 4 })
+    expect(scoped.body.trend).toBeUndefined()
   })
 
   it('analytics gaps and the competitor landscape read the latest sweep', async () => {

@@ -6,6 +6,7 @@ import {
   MEASUREMENT_GROUP_MEMBERSHIP_CSV_MAX_BYTES,
   canonicalMeasurementPlanV2,
   canonicalMeasurementPlanV2Json,
+  measurementDiscoveryIdentity,
   measurementPlanV2ChecksumJson,
   measurementPlanV2Schema,
   measurementDraftApplyGroupMembershipResponseSchema,
@@ -22,6 +23,8 @@ import {
   RunKinds,
   RunStatuses,
   RunTriggers,
+  type MeasurementDraftAuthoring,
+  type VisibilityReportResponse,
 } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
@@ -134,6 +137,19 @@ const GADGETS_TARGET = {
   aliases: ['Northwind Gadgets'],
   urlMatchers: ['https://shop.northwind.example/gadgets/*'],
   source: 'manual' as const,
+}
+
+/** A page as a sitemap import leaves it when its name does not count as a mention yet. */
+function importedPage(slug: string, label: string) {
+  return {
+    stableKey: slug,
+    label,
+    status: 'included' as const,
+    aliases: [],
+    urlMatchers: [`https://northwind.example/services/${slug}`],
+    source: 'sitemap' as const,
+    discoveryIdentity: measurementDiscoveryIdentity({ host: 'northwind.example', pathTemplate: '/services/{slug}', slug }),
+  }
 }
 
 function queryId(text: string): string {
@@ -276,9 +292,9 @@ describe('measurement draft Property names', () => {
     expect(response.json()).toMatchObject({
       changed: true,
       warnings: [
-        { code: 'target-name-without-brand', path: ['target', 'aliases', 1], message: '"Elm Court" does not include your brand name, so answers about other places with this name can count for this property.' },
+        { code: 'target-name-without-brand', path: ['target', 'aliases', 1], message: '"Elm Court" does not include your brand name, so answers about other places with this name can count for this Property.' },
         { code: 'target-name-short', path: ['target', 'aliases', 2], message: '"NW" is too short to match safely. A name needs at least 4 letters or numbers, or it can match unrelated words in an answer.' },
-        { code: 'target-qualified-name-without-name', path: ['target', 'identityAliases', 1], message: '"Larkfield Commons" must include one of this property\'s names plus more words, such as a street or city. Publishing is refused until it does.' },
+        { code: 'target-qualified-name-without-name', path: ['target', 'identityAliases', 1], message: '"Larkfield Commons" must include one of this Property\'s names plus more words, such as a street or city. Publishing is refused until it does.' },
       ],
     })
     const authoring = JSON.parse(db.select().from(measurementPlanDrafts).get()!.authoringJson)
@@ -289,6 +305,88 @@ describe('measurement draft Property names', () => {
     const etag = await createDraft()
     const response = await action('upsert-target', { payload: { target: WIDGETS_TARGET }, ifMatch: etag })
     expect(response.json()).toMatchObject({ changed: true, warnings: [] })
+  })
+
+  it('counts the own names someone confirms, for a mention and for the class the rule gives a query', async () => {
+    const session = await DraftSession.start()
+    for (const target of [importedPage('delivery', 'Widget Delivery'), importedPage('supplier', 'Best Widget Supplier'), importedPage('inn', 'Inn'), WIDGETS_TARGET]) {
+      await session.run('upsert-target', { target })
+    }
+    const queryIds = [queryId('widget delivery times'), queryId('best widget supplier')]
+    await session.run('apply-assignments', { targetKeys: ['delivery', 'supplier'], queryIds })
+    await session.run('classify-assignments', { queryClass: 'non-brand', assignments: [{ targetKey: 'supplier', queryId: queryIds[1] }] })
+
+    const saved = async () => {
+      const { authoring } = (await request('GET', '/measurement-plan/draft')).json().draft as { authoring: MeasurementDraftAuthoring }
+      return {
+        names: Object.fromEntries(authoring.targets.map(target => [target.stableKey, target.aliases])),
+        classes: authoring.assignments.map(assignment => `${assignment.targetKey}: ${assignment.queryClass} by ${assignment.classificationSource}`),
+      }
+    }
+    // "widget delivery times" says nothing about Northwind while "Widget Delivery" is only what the page address says.
+    expect((await saved()).classes).toEqual([
+      'delivery: non-brand by rule', 'delivery: non-brand by rule', 'supplier: non-brand by rule', 'supplier: non-brand by operator',
+    ])
+
+    const confirmed = await session.run('confirm-target-names', { targetKeys: ['delivery', 'supplier', 'inn', 'delivery'] })
+    expect(confirmed.json()).toMatchObject({
+      changed: true,
+      warnings: [{ code: 'target-name-short', path: ['targets', 'inn', 'aliases'] }],
+    })
+    expect(await saved()).toEqual({
+      names: { delivery: ['Widget Delivery'], supplier: ['Best Widget Supplier'], inn: [], widgets: ['Northwind Widgets'] },
+      classes: ['delivery: branded by rule', 'delivery: non-brand by rule', 'supplier: non-brand by rule', 'supplier: non-brand by operator'],
+    })
+    const checks = (await action('compile-preview')).json().checks as Array<{ ruleId: string; path: unknown[] }>
+    expect(checks.filter(check => check.path[2] === 'aliases').map(check => check.ruleId)).toEqual(['target-without-aliases'])
+
+    // Its own name joins the names a Property has, and once is enough.
+    await session.run('confirm-target-names', { targetKeys: ['widgets'] })
+    expect((await saved()).names.widgets).toEqual(['Northwind Widgets', 'Widgets'])
+    expect((await session.run('confirm-target-names', { targetKeys: ['widgets', 'delivery'] })).json()).toMatchObject({ changed: false, warnings: [] })
+
+    // Without its name again, "widget delivery times" is about any delivery, whatever other name the page has.
+    for (const aliases of [['Northwind Express'], []]) {
+      await session.run('upsert-target', { target: { ...importedPage('delivery', 'Widget Delivery'), aliases } })
+      expect((await saved()).classes[0]).toBe('delivery: non-brand by rule')
+    }
+
+    const unknown = await action('confirm-target-names', { payload: { targetKeys: ['delivery', 'gone'] }, ifMatch: session.etag })
+    expect(unknown.statusCode).toBe(404)
+    expect((await saved()).names.delivery).toEqual([])
+  })
+
+  it('counts a new name with the brand at once for a Property that waits for one, as an import does', async () => {
+    const session = await DraftSession.start()
+    await session.run('upsert-target', { target: importedPage('delivery', 'Widget Delivery') })
+    await session.run('upsert-target', { target: GADGETS_TARGET })
+    const rename = async (targetKey: string, label: string) => {
+      await session.run('rename-target', { targetKey, label })
+      const { authoring } = (await request('GET', '/measurement-plan/draft')).json().draft as { authoring: MeasurementDraftAuthoring }
+      const target = authoring.targets.find(candidate => candidate.stableKey === targetKey)!
+      return [target.label, ...target.aliases]
+    }
+    expect(await rename('delivery', 'Express Delivery')).toEqual(['Express Delivery'])
+    expect(await rename('delivery', 'Northwind Delivery')).toEqual(['Northwind Delivery', 'Northwind Delivery'])
+    // From here on the new name is a display name only, as for any Property with names.
+    expect(await rename('delivery', 'Delivery')).toEqual(['Delivery', 'Northwind Delivery'])
+    expect(await rename('gadgets', 'Northwind Tools')).toEqual(['Northwind Tools', 'Northwind Gadgets'])
+  })
+
+  // "n w" alone is no brand in a query. Only the Property's whole name makes this one branded.
+  it('asks the class rule again when a new name begins to count', async () => {
+    db.update(projects).set({ displayName: 'N&W' }).where(eq(projects.id, 'prj_northwind')).run()
+    db.insert(queries).values({ id: 'qry_hours', projectId: 'prj_northwind', query: 'n w widget delivery hours', createdAt: NOW }).run()
+    const session = await DraftSession.start()
+    await session.run('upsert-target', { target: importedPage('delivery', 'Widget Delivery') })
+    await session.run('apply-assignments', { targetKey: 'delivery', queryIds: ['qry_hours'] })
+    const classes = async () => {
+      const { authoring } = (await request('GET', '/measurement-plan/draft')).json().draft as { authoring: MeasurementDraftAuthoring }
+      return authoring.assignments.map(assignment => assignment.queryClass)
+    }
+    expect(await classes()).toEqual(['non-brand'])
+    await session.run('rename-target', { targetKey: 'delivery', label: 'N W Widget Delivery' })
+    expect(await classes()).toEqual(['branded'])
   })
 })
 
@@ -1098,7 +1196,81 @@ async function publish(session: DraftSession, expectedActiveRevision: number | n
   })
 }
 
+/** Saves one completed check of a published revision, with this text as every answer. */
+function saveCheck(revision: number, answerText: string): string {
+  const version = db.select().from(measurementPlanVersions).where(eq(measurementPlanVersions.revision, revision)).get()!
+  const { expectedSlots } = buildMeasurementPlanV2Manifest(measurementPlanV2Schema.parse(JSON.parse(version.canonicalJson)))
+  const runId = `run_revision_${revision}`
+  db.insert(runs).values({
+    id: runId,
+    projectId: 'prj_northwind',
+    kind: RunKinds['answer-visibility'],
+    status: RunStatuses.completed,
+    trigger: RunTriggers.manual,
+    measurementPlanVersionId: version.id,
+    measurementManifest: { schemaVersion: 1, expectedSlots },
+    measurementExecutionIdentity: { schemaVersion: 1, providers: ['gemini', 'openai'], models: { gemini: 'gemini-test', openai: 'gpt-test' }, checksum: 'test-check' },
+    finishedAt: NOW,
+    createdAt: NOW,
+  }).run()
+  for (const slot of expectedSlots) {
+    db.insert(querySnapshots).values({
+      id: crypto.randomUUID(),
+      runId,
+      queryId: null,
+      queryText: slot.queryText,
+      provider: slot.provider,
+      model: slot.requestedModel ?? null,
+      servedModel: `${slot.provider}-served`,
+      citationState: 'cited',
+      answerMentioned: true,
+      answerText,
+      citedDomains: [],
+      citedUrls: ['https://northwind.example/widgets/'],
+      captureStatus: 'complete',
+      recommendedCompetitors: [],
+      location: slot.context?.label ?? null,
+      measurementExecutionId: slot.executionId,
+      requestedContext: slot.context,
+      supportedContext: slot.context === null ? null : { status: 'applied', resolved: slot.context },
+      createdAt: NOW,
+    }).run()
+  }
+  return runId
+}
+
 describe('measurement draft publish', () => {
+  it('reads a site without the Properties that have no name yet, until one is renamed to a name that counts', async () => {
+    const siteMentions = async () => {
+      const report = await request('GET', '/visibility-report?queryClass=non-brand')
+      const overview = await request('GET', '/measurement-overview?scope=all&queryClass=non-brand')
+      expect([report.statusCode, overview.statusCode], report.body).toEqual([200, 200])
+      const { mentionCoverage, notMeasuredUnconfirmed } = (report.json() as VisibilityReportResponse).populations[0]!.summary
+      return { report: mentionCoverage, overview: overview.json().metrics.mentionCoverage, waiting: notMeasuredUnconfirmed }
+    }
+    const first = await readyDraft()
+    // One name lacks the brand, and the other is too short for anyone to confirm.
+    for (const page of [importedPage('delivery', 'Widget Delivery'), importedPage('inn', 'Inn')]) await first.run('upsert-target', { target: page })
+    await first.run('apply-assignments', { targetKeys: ['delivery', 'inn'], queryIds: [queryId('widget delivery times')] })
+    expect((await publish(first, null)).statusCode).toBe(200)
+    saveCheck(1, 'Northwind Widgets is a measured result.')
+    expect(await siteMentions()).toEqual({
+      report: { numerator: 2, denominator: 2, rate: 1, unattributed: 2 },
+      overview: { state: 'available', value: 1, numerator: 2, denominator: 2, unattributed: 2 },
+      waiting: 2,
+    })
+
+    const second = await DraftSession.start(1)
+    await second.run('rename-target', { targetKey: 'delivery', label: 'Northwind Widget Delivery' })
+    expect((await publish(second, 1)).statusCode).toBe(200)
+    saveCheck(2, 'Northwind Widgets is a measured result.')
+    expect(await siteMentions()).toEqual({
+      report: { numerator: 2, denominator: 4, rate: 0.5 },
+      overview: { state: 'available', value: 0.5, numerator: 2, denominator: 4 },
+      waiting: 1,
+    })
+  })
+
   it.each(['apply-assignments', 'apply-paired-assignments', 'route-markets'] as const)(
     'keeps reports readable when %s returns to another Property’s frozen engine',
     async (routeAction) => {
@@ -1251,14 +1423,24 @@ describe('measurement draft publish', () => {
     expect(explicit.statusCode, explicit.body).toBe(200)
     expect(explicit.json().competitor.aliases).toEqual(['Other Rival'])
 
-    const published = await publish(new DraftSession(explicit.json().etag as string), 1)
+    // Names added to a pin join the ones it has, and its label stays. A new pin takes the first as its label.
+    const add = (domain: string, body: object) => action('pin-competitor', { payload: { expectedActiveRevision: 1, groupKey: 'catalog', domain, ...body } })
+    expect((await add('rival.example', { addAliases: ['Rival Goods', 'Rivalo'] })).json().competitor).toMatchObject({ label: 'rival', aliases: ['RVL Widgets', 'Rivalo', 'Rival Goods'] })
+    const added = await add('bayside.example', { addAliases: ['Bayside Goods', 'Bayside'] })
+    expect(added.json().competitor).toMatchObject({ label: 'Bayside Goods', aliases: ['Bayside Goods', 'Bayside'] })
+    const both = await add('bayside.example', { aliases: ['Bayside'], addAliases: ['Bay'] })
+    expect(both.statusCode, both.body).toBe(400)
+    expect(both.json().error).toMatchObject({ code: 'VALIDATION_ERROR' })
+
+    const published = await publish(new DraftSession(added.json().etag as string), 1)
     expect(published.statusCode, published.body).toBe(200)
     const revision = db.select().from(measurementPlanVersions).all().find(version => version.revision === 2)!
     const frozen = JSON.parse(revision.canonicalJson) as { groups: Array<{ competitors: Array<{ domain: string; aliases: string[] }> }> }
-    // The canonical revision orders competitors by domain.
+    // The canonical revision orders competitors by domain, and each one's names A to Z.
     expect(frozen.groups[0]!.competitors.map(competitor => [competitor.domain, competitor.aliases])).toEqual([
+      ['bayside.example', ['Bayside', 'Bayside Goods']],
       ['other-rival.example', ['Other Rival']],
-      ['rival.example', ['RVL Widgets', 'Rivalo']],
+      ['rival.example', ['RVL Widgets', 'Rival Goods', 'Rivalo']],
       ['vexlo.example', ['Vexlo Widgets']],
     ])
   })
@@ -1737,43 +1919,7 @@ describe('measurement draft publish', () => {
     expect((await publish(initial, null)).statusCode).toBe(200)
     const originalVersion = db.select().from(measurementPlanVersions).where(eq(measurementPlanVersions.revision, 1)).get()!
     const originalPlan = measurementPlanV2Schema.parse(JSON.parse(originalVersion.canonicalJson))
-    const manifest = buildMeasurementPlanV2Manifest(originalPlan)
-    const runId = 'run_market_baseline'
-    db.insert(runs).values({
-      id: runId,
-      projectId: 'prj_northwind',
-      kind: RunKinds['answer-visibility'],
-      status: RunStatuses.completed,
-      trigger: RunTriggers.manual,
-      measurementPlanVersionId: originalVersion.id,
-      measurementManifest: { schemaVersion: 1, expectedSlots: manifest.expectedSlots },
-      measurementExecutionIdentity: { schemaVersion: 1, providers: ['gemini', 'openai'], models: { gemini: 'gemini-test', openai: 'gpt-test' }, checksum: 'test-market-baseline' },
-      finishedAt: NOW,
-      createdAt: NOW,
-    }).run()
-    for (const slot of manifest.expectedSlots) {
-      db.insert(querySnapshots).values({
-        id: crypto.randomUUID(),
-        runId,
-        queryId: null,
-        queryText: slot.queryText,
-        provider: slot.provider,
-        model: slot.requestedModel ?? null,
-        servedModel: `${slot.provider}-served`,
-        citationState: 'cited',
-        answerMentioned: true,
-        answerText: 'Northwind Widgets is a measured result.',
-        citedDomains: [],
-        citedUrls: ['https://northwind.example/widgets/'],
-        captureStatus: 'complete',
-        recommendedCompetitors: [],
-        location: slot.context?.label ?? null,
-        measurementExecutionId: slot.executionId,
-        requestedContext: slot.context,
-        supportedContext: slot.context === null ? null : { status: 'applied', resolved: slot.context },
-        createdAt: NOW,
-      }).run()
-    }
+    const runId = saveCheck(1, 'Northwind Widgets is a measured result.')
     const beforeRuns = db.select().from(runs).all()
     const beforeSnapshots = db.select().from(querySnapshots).all()
 

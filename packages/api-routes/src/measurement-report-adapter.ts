@@ -8,10 +8,9 @@
 
 import { and, desc, eq, getTableColumns, gte, inArray, isNull, lt, lte, ne, sql } from 'drizzle-orm'
 import {
-  brandLabelFromDomain,
-  brandKeyFromText,
   buildMeasurementRunManifestV1,
   CitedUrlCaptureStatuses,
+  competitorBrandAliases,
   deriveCitedUrlCandidates,
   filterCapturedCitedUrls,
   isCitationStateMeasured,
@@ -371,10 +370,7 @@ function reportInput(
       id: group.stableKey,
       label: group.label,
       targetIds: group.targetKeys,
-      competitors: (group.competitors ?? []).map(domain => {
-        const alias = brandLabelFromDomain(domain)
-        return { domain, aliases: brandKeyFromText(alias).length >= 4 ? [alias] : [] }
-      }),
+      competitors: (group.competitors ?? []).map(domain => ({ domain, aliases: competitorBrandAliases({ domain }) })),
     })),
     expectedSlots: slots,
     usageEdges,
@@ -404,6 +400,7 @@ export function measurementPlanV2ReportTargets(plan: MeasurementPlanV2): Measure
     id: target.stableKey,
     label: target.label,
     aliases: target.mentionNotApplicable ? [] : target.aliases,
+    ...(target.nameUnconfirmed === undefined ? {} : { nameUnconfirmed: target.nameUnconfirmed }),
     ...(target.identityAliases === undefined ? {} : { identityAliases: target.identityAliases }),
     urls: target.urlMatchers.map((matcher, index) => matcherInput(target.stableKey, matcher, index)),
   }))
@@ -443,10 +440,13 @@ export function buildMeasurementPlanV2ReportInput(
         label: group.label,
         targetIds: group.targetKeys,
         // The frozen label is an identity name too, so a competitor published
-        // without extra aliases is still matchable in an answer.
+        // without extra aliases is still matchable in an answer. Built as By
+        // brand and named share of voice build it (`competitorBrandAliases`:
+        // the domain label at the alias floor and the written host), so the
+        // group share counts the same names.
         competitors: group.competitors.map(competitor => ({
           domain: competitor.domain,
-          aliases: [...new Set([competitor.label, ...competitor.aliases])],
+          aliases: competitorBrandAliases({ domain: competitor.domain, aliases: [competitor.label, ...competitor.aliases] }),
         })),
       })),
       expectedSlots: expectedSlotInputs(manifest),

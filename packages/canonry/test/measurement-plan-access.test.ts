@@ -42,6 +42,7 @@ const CLIENT_CALLS: Readonly<Record<AdvancedMeasurementOperation, readonly strin
     'classifyMeasurementDraftAssignments',
     'clearMeasurementDraftAssignments',
     'compileMeasurementDraftPreview',
+    'confirmMeasurementDraftTargetNames',
     'createMeasurementPlanDraft',
     'diffMeasurementDraftPreview',
     'discardMeasurementDraft',

@@ -39,13 +39,13 @@ export function SentimentOverviewMetric({ value }: { value?: SentimentOverview }
   const judged = headline.coverage.judged
   const interval = sentimentIntervalText(headline.score)
   const detail = `${SENTIMENT_OVERVIEW_COPY.overall} ${judged} of ${headline.coverage.selected} judged${interval ? `, 95% interval ${interval}` : ''}. ${headline.provisional ? 'Provisional. ' : ''}${SENTIMENT_OVERVIEW_COPY.states[headline.state]}${headline.reason ? ` ${headline.reason}` : ''}`
-  return <div className="project-row-stat" data-sentiment-score>
-    <div className="metric-inline-block">
-      <div className="flex items-center gap-1"><p className="metric-inline-label">Sentiment</p><span className="relative z-10"><InfoTooltip text={detail} placement="bottom" /></span></div>
+  return <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-label-13 text-secondary" data-sentiment-score>
+    <span>Branded sentiment</span>
+    <span className="inline-flex items-center gap-x-1">
       {showsFavorableShare(judged)
-        ? <p className="metric-inline-value">{headline.score.favorableDisplay}<span className="sr-only"> favorable judgments, branded queries</span></p>
-        : <p className="metric-inline-value text-secondary">{SENTIMENT_OVERVIEW_COPY.tooFew}<span className="sr-only"> ratings for a favorable share, {judged} of {SENTIMENT_MIN_RATED} needed, branded queries</span></p>}
-      <p className="metric-inline-caption" aria-hidden="true"></p>
-    </div>
+        ? <span className="tabular-nums text-primary">{headline.score.favorableDisplay} favorable<span className="sr-only"> judgments, branded queries</span></span>
+        : <span>{SENTIMENT_OVERVIEW_COPY.tooFew} ratings<span className="sr-only"> for a favorable share, {judged} of {SENTIMENT_MIN_RATED} needed, branded queries</span></span>}
+      <span className="relative z-10"><InfoTooltip text={detail} placement="bottom" /></span>
+    </span>
   </div>
 }

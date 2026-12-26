@@ -1,5 +1,7 @@
 import type { InsightActionGroup, McpHealth, MentionIdentity, ProjectDto, ProjectOverviewDto, QueryClass, RunDto, RunStatus, GroundingSource, MentionShareDto, MovementComparisonDto, ProjectOverviewProviderScoreDto, SuggestedQueriesSummaryDto, SentimentOverview, ProviderConnectionLastTestDto } from '@canonry/canonry-contracts'
 
+import type { NamedCompetitor } from './lib/companies-named.js'
+
 export type MetricTone = 'positive' | 'caution' | 'negative' | 'neutral'
 /** `disabled` is a service switched off on purpose, such as the public demo's worker. */
 export type HealthState = 'checking' | 'ok' | 'disabled' | 'error'
@@ -81,6 +83,10 @@ export interface RunListItemVm extends RunDto {
 }
 
 export interface PortfolioProjectVm {
+  /** The summary has no matching response. The page owns the in-flight state. */
+  missingOverview?: boolean
+  /** The server's latest completed check and per-query changes, independent of live jobs. */
+  whatChanged?: ProjectOverviewDto['whatChanged']
   sentiment?: SentimentOverview
   project: ProjectDto
   /** False when saved mention evidence is unavailable; zero is a measured result. */
@@ -122,6 +128,8 @@ export interface RunHistoryPoint {
   visibilityTransition?: string
   mentionState?: MentionState
   mentionTransition?: string
+  /** This answer came from a run that is no check of the whole project, or that a check soon after replaced. */
+  outsideCheck?: true
 }
 
 export type EvidenceHistoryScope = 'query' | 'model' | 'provider'
@@ -139,6 +147,13 @@ export interface MergedAnswerSources {
   domains: string[]
   links: { uri: string; title?: string | null }[]
 }
+
+/**
+ * Why a saved query has no answer to show: no check has run yet, the query was
+ * added after the latest check finished, or the latest check has no answer for
+ * it (it may have asked and got none, or left out a query answered before).
+ */
+export type PendingReason = 'no-check-yet' | 'not-asked-yet' | 'not-in-latest-check'
 
 export interface CitationInsightVm {
   mergedSources?: MergedAnswerSources[]
@@ -159,6 +174,8 @@ export interface CitationInsightVm {
   visibilityState?: VisibilityState
   visibilityChangeLabel?: string
   changeLabel: string
+  /** Set only on a saved query with no answer to show. */
+  pendingReason?: PendingReason
   answerSnippet: string
   citedDomains: string[]
   evidenceUrls: string[]
@@ -209,7 +226,10 @@ export interface ProjectInsightVm {
   tone: MetricTone
   title: string
   detail: string
+  /** The kind of signal in one or two words: Gap, Gain, Regression. */
   actionLabel: string
+  /** What to do about it, when the server recommends something. */
+  nextStep?: string
   actionGroup: InsightActionGroup
   evidenceId?: string
   affectedPhrases: AffectedPhrase[]
@@ -268,6 +288,8 @@ export interface ProjectCommandCenterVm {
   insights: ProjectInsightVm[]
   visibilityEvidence: CitationInsightVm[]
   competitors: CompetitorVm[]
+  /** What every page calls each competitor, those that only an Advanced market tracks included. */
+  competitorNames: NamedCompetitor[]
   /** The newest five runs of any status: a presentation slice for Past sweeps and the running state. */
   recentRuns: RunListItemVm[]
   /**

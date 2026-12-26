@@ -1,4 +1,4 @@
-import { isProviderAvailable, isSweepProvider } from '@canonry/canonry-contracts'
+import { conflict, isProviderAvailable, isSweepProvider } from '@canonry/canonry-contracts'
 import { assertOpenRouterRouteScope } from './provider-models.js'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
@@ -100,13 +100,21 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
   // PUT /projects/:name/queries — replace all (declarative)
   app.put<{
     Params: { name: string }
-    Body: { queries: string[] }
+    Body: { queries?: string[]; replacement?: string[]; expectedQueries?: string[] }
   }>('/projects/:name/queries', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
-    const body = request.body
-    if (!body || !Array.isArray(body.queries)) {
-      throw validationError('Body must contain a "queries" array')
+    // Only legacy, unconditional requests carry "queries". Older servers
+    // must reject a guarded write instead of silently ignoring its condition.
+    const { queries: legacy, replacement, expectedQueries } = request.body ?? {}
+    const guarded = replacement !== undefined || expectedQueries !== undefined
+    if (guarded && (legacy !== undefined || !Array.isArray(replacement) || !Array.isArray(expectedQueries)
+      || expectedQueries.some(text => typeof text !== 'string'))) {
+      throw validationError('Send replacement and expectedQueries together as arrays of query texts, without queries.')
+    }
+    const proposed = guarded ? replacement : legacy
+    if (!Array.isArray(proposed) || proposed.some(text => typeof text !== 'string')) {
+      throw validationError('Body must contain an array of query texts')
     }
 
     const now = new Date().toISOString()
@@ -118,15 +126,24 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     // `cnry backfill snapshot-attribution` for the recovery path when
     // this safety net wasn't yet in place.
     app.db.transaction((tx) => {
-      assertQueryReplacementAllowed(tx, { projectId: project.id, projectName: project.name }, body.queries)
-      replaceProjectQueries(tx, project.id, body.queries, now)
+      // A write precondition, checked under the same lock as the replacement.
+      // Compare exact spellings because a replace can also change casing in place.
+      if (expectedQueries !== undefined) {
+        const expected = new Set(expectedQueries)
+        const saved = tx.select({ query: queries.query }).from(queries).where(eq(queries.projectId, project.id)).all()
+        if (saved.length !== expected.size || saved.some(row => !expected.has(row.query))) {
+          throw conflict('Tracked queries changed. Review the latest saved queries before replacing them.')
+        }
+      }
+      assertQueryReplacementAllowed(tx, { projectId: project.id, projectName: project.name }, proposed)
+      replaceProjectQueries(tx, project.id, proposed, now)
 
       writeAuditLog(tx, auditFromRequest(request, {
         projectId: project.id,
         actor: 'api',
         action: 'queries.replaced',
         entityType: 'query',
-        diff: { queries: body.queries },
+        diff: { queries: proposed },
       }))
     }, { behavior: 'immediate' })
 

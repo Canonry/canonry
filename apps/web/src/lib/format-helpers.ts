@@ -1,4 +1,15 @@
-import { citationNotMeasuredLabel, formatRunErrorOneLine, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState, type RunErrorDto } from '@canonry/canonry-contracts'
+import {
+  CITATION_NOT_MEASURED_REASON,
+  NAME_UNCONFIRMED_REASON,
+  VISIBILITY_DISPLAY_COPY,
+  citationNotMeasuredLabel,
+  formatIsoDateInTimeZone,
+  formatRunErrorOneLine,
+  unattributedAnswersLabel,
+  uncheckedSourcesLabel,
+  type CitationState as AnswerCitationState,
+  type VisibilityReportRate,
+} from '@canonry/canonry-contracts'
 import { CITATION_NOT_MEASURED } from './citation-not-measured-copy.js'
 
 /** Common search-analytics metrics shared across GSC, Bing, etc. */
@@ -80,27 +91,21 @@ export function excludedAnswersFlag(value: ExcludedAnswerCounts, signal: Coverag
   return { label, text: `${label}. ${sentence}, so this rate leaves ${count === 1 ? 'it' : 'them'} out.` }
 }
 
+/** What stands in place of a rate the report withheld. */
+export function withheldRateLabel(value: Pick<VisibilityReportRate, 'reason'>): string {
+  return value.reason === 'identity-ambiguous' ? VISIBILITY_DISPLAY_COPY.ambiguous : value.reason === 'not-applicable' ? 'Not applicable' : 'Not measured'
+}
+
+/** Why the report withheld a rate, where the label alone would leave a reader guessing. */
+export function withheldRateReason(value: Pick<VisibilityReportRate, 'reason'>): string | null {
+  return value.reason === 'citation-not-measured' ? CITATION_NOT_MEASURED_REASON : value.reason === 'name-unconfirmed' ? NAME_UNCONFIRMED_REASON : null
+}
+
 /** One stored answer's citation state as a plain label, such as a run's activity log. */
 export const ANSWER_CITATION_LABEL: Record<AnswerCitationState, string> = {
   cited: 'Cited',
   'not-cited': 'Not cited',
   'not-measured': CITATION_NOT_MEASURED.label,
-}
-
-export function formatErrorLog(error: RunErrorDto): string {
-  const sections: string[] = []
-  if (error.message) sections.push(error.message)
-  if (error.providers) {
-    for (const [provider, detail] of Object.entries(error.providers)) {
-      const head = `[${provider}] ${detail.message}`
-      if (detail.raw !== undefined) {
-        sections.push(`${head}\n\n${JSON.stringify(detail.raw, null, 2)}`)
-      } else {
-        sections.push(head)
-      }
-    }
-  }
-  return sections.length > 0 ? sections.join('\n\n') : 'Run failed.'
 }
 
 export function toTitleCase(value: string): string {
@@ -117,17 +122,48 @@ export function observedInstant(iso: string): ObservedInstant {
   return iso as ObservedInstant
 }
 
+/** The zone every day and clock time of the app is in: the viewer's own. */
+export function viewerTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+}
+
+/** The viewer's day a moment falls on, as `YYYY-MM-DD`: a key, not a label. */
+export function viewerIsoDay(iso: string): string {
+  return formatIsoDateInTimeZone(iso, viewerTimeZone())
+}
+
 /**
- * A sweep's time in the viewer's zone: "Sep 29, 5:41 AM", the time alone when
- * it falls on the same day as `sameDayAs` (the sentence already names that
- * day), and the year only outside the current one ("Sep 29, 2025, 5:41 AM").
+ * A clock time in the viewer's zone, which it names: "5:41 AM EST". People in
+ * different zones read the same page and send each other its times. An hour
+ * bucket leaves out the minutes ("5 AM EST"), unless the zone puts it on the
+ * half hour ("10:30 AM GMT+5:30").
+ */
+export function formatClock(iso: string, precision: 'hour' | 'minute' | 'second' = 'minute'): string {
+  const date = new Date(iso)
+  return date.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    ...(precision === 'hour' && date.getMinutes() === 0 ? {} : { minute: '2-digit' }),
+    ...(precision === 'second' ? { second: '2-digit' } : {}),
+    timeZoneName: 'short',
+  })
+}
+
+/**
+ * A sweep's time in the viewer's zone: "Sep 29, 5:41 AM EST", the time alone
+ * when it falls on the same day as `sameDayAs` (the sentence already names that
+ * day), and the year only outside the current one ("Sep 29, 2025, 5:41 AM EST").
  */
 export function formatSweepInstant(iso: string, sameDayAs?: string | null, now: Date = new Date()): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
-  const time = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const time = formatClock(iso)
   if (sameDayAs && new Date(sameDayAs).toDateString() === date.toDateString()) return time
   return `${formatSweepDay(iso, now)}, ${time}`
+}
+
+/** An hour's bucket in the viewer's zone: "Sep 29, 5 AM EST". */
+export function formatSweepHour(iso: string): string {
+  return Number.isNaN(Date.parse(iso)) ? iso : `${formatSweepDay(iso)}, ${formatClock(iso, 'hour')}`
 }
 
 /**
@@ -151,13 +187,10 @@ export function formatMonthDay(iso: string): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
+/** A stored time in the house style ("Dec 14, 6:01 AM EST", the year only outside the current one), or "Not recorded" when absent. */
 export function formatTimestamp(value: string | null | undefined): string {
-  if (!value) return '—'
-  try {
-    return new Date(value).toLocaleString()
-  } catch {
-    return value
-  }
+  if (!value) return 'Not recorded'
+  return formatSweepInstant(value)
 }
 
 export function formatBooleanState(value: boolean | null): string {
@@ -186,6 +219,15 @@ export function parsePreset(preset: string | null, cronExpr: string): { freq: st
   const weeklyMatch = preset.match(/^(weekly@(?:mon|tue|wed|thu|fri|sat|sun))(?:@(\d+))?$/)
   if (weeklyMatch) return { freq: weeklyMatch[1], hour: weeklyMatch[2] ? parseInt(weeklyMatch[2]) : 6, customCron: '' }
   return { freq: 'custom', hour: 6, customCron: cronExpr }
+}
+
+/** How often a cron line with one set time runs, or null when it does something else. */
+export function cronRepeatLabel(cronExpr: string): string | null {
+  const [minute = '', hour = '', day, month, weekday = ''] = cronExpr.trim().split(/\s+/)
+  const one = /^\d{1,2}$/
+  if (!one.test(minute) || !one.test(hour) || !day || month !== '*') return null
+  if (weekday === '*') return day === '*' ? 'Every day' : one.test(day) ? 'Every month' : null
+  return day === '*' && /^[0-7]$/.test(weekday) ? 'Every week' : null
 }
 
 export function scheduleLabel(preset: string | null, cronExpr: string, timezone: string): string {
@@ -221,7 +263,7 @@ export function formatTimeZoneLabel(zone: string, abbrev: string | undefined): s
  * settings — a presentation concern, not server data.
  */
 export function localTimeZoneLabel(): string {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const zone = viewerTimeZone()
   const abbrev = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
     .formatToParts()
     .find((part) => part.type === 'timeZoneName')?.value

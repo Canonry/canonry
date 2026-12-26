@@ -67,3 +67,11 @@ it('filters release notes by title, bullets, command, and version only when allo
   expect(filterReleaseNotes(all, '7.126').map(item => item.version)).toEqual(['7.126.0'])
   expect(filterReleaseNotes(all, '7.126', { includeVersion: false })).toEqual([])
 })
+
+it('keeps report navigation visible to everyone and query edits for writers', () => {
+  const version = '8.0.0'
+  const highlights = (canWrite: boolean) => availableReleaseNotes(version, { ...operator, canWrite })[0]?.highlights[0]?.bullets
+  expect(highlights(false)).toContainEqual(expect.stringContaining('Activity → Social'))
+  expect(highlights(false)).not.toContainEqual(expect.stringContaining('edit a query'))
+  expect(highlights(true)).toContainEqual(expect.stringContaining('edit a query'))
+})

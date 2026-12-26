@@ -22,6 +22,7 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
+import { pinClockIn2026 } from './date-display.js'
 
 const TARGET_KEY = 'harbor-house'
 const RUN_ID = 'run-synthetic'
@@ -657,9 +658,10 @@ describe('Property page', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load more evidence.')
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     expect(within(evidence).getByText(NEARBY_QUESTION)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Retry more evidence' })).toBeTruthy()
+    const retryMore = screen.getByRole('button', { name: 'Show 50 more' })
+    expect(retryMore).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry more evidence' }))
+    fireEvent.click(retryMore)
     await waitFor(() => expect(within(evidence).getByText('harbour restaurants with rooms above')).toBeTruthy())
     expect(within(evidence).getByText(NEARBY_QUESTION)).toBeTruthy()
     expect(nextPageAttempts).toBe(2)
@@ -843,22 +845,22 @@ describe('Property page', () => {
       }),
     })
 
-    const flag = '9 unattributed. 9 of 10 answers could not be tied to one property, so this rate leaves them out.'
+    const flag = '9 unattributed. 9 of 10 answers could not be tied to one property by name, so this rate leaves them out.'
     const contrast = await screen.findByRole('table', { name: 'Mention and citation coverage for this Property, split by query class' })
     const nonBrand = within(contrast).getByText('Non-brand queries').closest('tr')!
     const [, mentioned, cited] = [...nonBrand.querySelectorAll('td')]
-    expect(mentioned!.textContent).toBe('100% · non-brand queries1 of 19 unattributed')
+    expect(mentioned!.textContent).toBe('Mentioned100% · non-brand queries1 of 19 unattributed')
     expect(within(mentioned!).getByRole('button', { name: flag })).toBeTruthy()
     expect(cited!.textContent).not.toContain('unattributed')
     // Every answer ambiguous: the reason is named instead of a bare "Not measured".
     const branded = within(contrast).getByText('Branded queries').closest('tr')!
-    expect(within(branded).getByText('No answer could be tied to one property')).toBeTruthy()
+    expect(within(branded).getByText('No answer could be tied to one property by name')).toBeTruthy()
 
     const providers = screen.getByRole('table', { name: 'Per-engine mention and citation coverage' })
     const gemini = within(providers).getByText('Gemini').closest('tr')!
-    expect(within(gemini).getByRole('button', { name: '4 unattributed. 4 of 5 answers could not be tied to one property, so this rate leaves them out.' })).toBeTruthy()
+    expect(within(gemini).getByRole('button', { name: '4 unattributed. 4 of 5 answers could not be tied to one property by name, so this rate leaves them out.' })).toBeTruthy()
     const openai = within(providers).getByText('OpenAI').closest('tr')!
-    expect(within(openai).getByText('No answer could be tied to one property')).toBeTruthy()
+    expect(within(openai).getByText('No answer could be tied to one property by name')).toBeTruthy()
   })
 
   it('discloses the answers a citation rate could not check wherever that rate is shown, and never under Mentioned', async () => {
@@ -885,14 +887,14 @@ describe('Property page', () => {
     const contrast = await screen.findByRole('table', { name: 'Mention and citation coverage for this Property, split by query class' })
     const nonBrand = within(contrast).getByText('Non-brand queries').closest('tr')!
     const [, mentioned, cited] = [...nonBrand.querySelectorAll('td')]
-    expect(cited!.textContent).toBe('25.0% · non-brand queries2 of 82 unchecked')
+    expect(cited!.textContent).toBe('Cited25.0% · non-brand queries2 of 82 unchecked')
     expect(within(cited!).getByRole('button', { name: flag })).toBeTruthy()
     expect(within(mentioned!).getByText('50.0%')).toBeTruthy()
     expect(within(mentioned!).getByText('5 of 10')).toBeTruthy()
     expect(mentioned!.textContent).not.toContain('unchecked')
     // Every branded answer unchecked: unavailable, with its reason and no count line.
     const branded = within(contrast).getByText('Branded queries').closest('tr')!
-    expect(branded.querySelectorAll('td')[2]!.textContent).toBe('Not measured · branded queriesSource evidence is incomplete')
+    expect(branded.querySelectorAll('td')[2]!.textContent).toBe('CitedNot measured · branded queriesSource evidence is incomplete')
 
     const providers = screen.getByRole('table', { name: 'Per-engine mention and citation coverage' })
     const gemini = within(providers).getByText('Gemini').closest('tr')!
@@ -1015,7 +1017,8 @@ describe('Property answer evidence', () => {
     const local = answerFor(evidence, 'hotels near the pier')
     for (const row of [incomplete, local]) {
       expect(within(row).queryByText('Not cited')).toBeNull()
-      expect(within(row).getByText('Not measured')).toBeTruthy()
+      // Both the Cited badge and the Sources count cell report "Not measured" when cited is null.
+      expect(within(row).getAllByText('Not measured')).toHaveLength(2)
     }
     expect(within(incomplete).getByText('Sources were not fully captured')).toBeTruthy()
     expect(within(incomplete).queryByText('The engine returns no sources')).toBeNull()
@@ -1168,6 +1171,7 @@ describe('Property coverage comparison', () => {
 
 describe('Property facts and market link', () => {
   it('states each count once, in the section that owns it, not also in a card above it', async () => {
+    pinClockIn2026()
     await renderPropertyPage({
       branded: overviewResponse('branded', {
         mentionCoverage: available(4, 4),
@@ -1193,7 +1197,8 @@ describe('Property facts and market link', () => {
     expect(document.querySelectorAll('.metric-card')).toHaveLength(0)
 
     // Provenance is the one fact no section states, so it survives as a line.
-    expect(screen.getByText(/Measured Aug 2, 2026/)).toBeTruthy()
+    // Anchored on what follows the date: "Measured Aug 2" is also the start of "Measured Aug 2, 2026".
+    expect(screen.getByText(/^Measured Aug 2 · /)).toBeTruthy()
     expect(screen.queryByText(/No completed sweep yet/)).toBeNull()
   })
 

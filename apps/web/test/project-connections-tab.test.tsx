@@ -1,0 +1,203 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, expect, onTestFinished, test } from 'vitest'
+
+import type { ApiProject } from '../src/api.js'
+import { ProjectConnectionsTab } from '../src/components/project/ProjectConnectionsTab.js'
+import { ProjectSettingsTabs } from '../src/components/project/ProjectSettingsTabs.js'
+import { AccountProvider, type SignedInAccount } from '../src/contexts/account-context.js'
+import { jsonResponse, mockFetch } from './mock-fetch.js'
+
+afterEach(cleanup)
+
+const viewer: SignedInAccount = { name: 'Viewer', role: 'viewer' }
+const google = (connectionType: 'gsc' | 'gbp', propertyId: string | null) => ({ id: connectionType, domain: 'harborline.example', connectionType, propertyId, scopes: [] })
+const place = (id: string, displayName: string) => ({ id, locationName: `locations/${id}`, accountName: 'accounts/1', displayName, selected: true, websiteMatchesProject: true, storefrontAddress: null })
+const refusal = (message: string, details?: unknown, status = 400) => jsonResponse({ error: { code: 'VALIDATION_ERROR', message, details } }, status)
+
+/** Every source answers "not connected" unless a test says otherwise. Writes must be named by the test. */
+const EMPTY: Record<string, unknown> = {
+  '/settings': { google: { configured: true } },
+  '/google/connections': [],
+  '/google/properties': { sites: [] },
+  '/ga/status': { connected: false },
+  '/ga/properties': { properties: [] },
+  '/bing/status': { connected: false },
+  '/google-ads/status': { status: 'not-connected' },
+  '/gtm/status': { status: 'not-connected' },
+  '/web-analytics/providers': { providers: [] },
+  '/web-analytics/status': { connections: [] },
+  '/traffic/sources': { sources: [] },
+  '/seo/context': { connections: [] },
+  '/seo/profiles': { profiles: [] },
+  '/gbp/accounts': { accounts: [] },
+  '/runs': [],
+}
+
+const project = { id: 'p1', name: 'harborline', country: 'US', language: 'en', configRevision: 1 }
+
+/** With a `link`, Project settings opens from an address such as `#analytics`. */
+function open(answers: Record<string, unknown>, account: SignedInAccount | null = null, link?: string) {
+  const sent: string[] = []
+  const restore = mockFetch((url, init) => {
+    const { pathname, search } = new URL(url, 'http://localhost')
+    const path = pathname.replace(/^\/api\/v1(\/projects\/harborline)?/, '')
+    const method = init?.method ?? 'GET'
+    sent.push(method === 'GET' ? path : `${method} ${path}${search}${typeof init?.body === 'string' ? ` ${init.body}` : ''}`)
+    const key = method === 'GET' ? path : `${method} ${path}`
+    const answer = key in answers ? answers[key] : EMPTY[key]
+    if (answer === undefined) throw new Error(`Unexpected request: ${key}`)
+    const body = typeof answer === 'function' ? (answer as (query: string) => unknown)(search) : answer
+    return body instanceof Response ? body : jsonResponse(body)
+  })
+  onTestFinished(restore)
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
+  if (link) {
+    window.location.hash = link
+    onTestFinished(() => window.history.replaceState(null, '', window.location.pathname))
+  }
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AccountProvider account={account}>
+        {link
+          ? <ProjectSettingsTabs project={{ ...project, canonicalDomain: 'harborline.example' } as ApiProject} onUpdateProject={async () => {}} />
+          : <ProjectConnectionsTab project={project} />}
+      </AccountProvider>
+    </QueryClientProvider>,
+  )
+  return { sent, writes: () => sent.filter(request => request.includes(' ')) }
+}
+
+const connected = () => within(screen.getByRole('region', { name: 'Connected' }))
+const notConnected = () => within(screen.getByRole('region', { name: 'Not connected' }))
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
+
+test('a source whose status cannot be read is named and retried, never offered as Connect', async () => {
+  let down = true
+  open({
+    '/google/connections': () => down ? refusal('The database is busy.', undefined, 500) : [google('gsc', 'sc-domain:harborline.example')],
+    // Without this list no web analytics service could be offered, and nothing would say why.
+    '/web-analytics/providers': () => down ? refusal('The database is busy.', undefined, 500) : { providers: [] },
+  })
+
+  const alert = await screen.findByRole('alert')
+  await waitFor(() => expect(alert.textContent).toContain('Could not load Google Search Console, Google Business Profile, Web analytics providers: The database is busy.'))
+  // Bing answered, so it is still offered.
+  expect(await notConnected().findByRole('button', { name: /Bing Webmaster Tools/ })).toBeTruthy()
+  expect(notConnected().queryByRole('button', { name: /Google Search Console|Google Business Profile/ })).toBeNull()
+
+  down = false
+  fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+  expect((await screen.findByRole('button', { name: /Google Search Console/ })).textContent).toContain('sc-domain:harborline.example')
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(notConnected().getByRole('button', { name: /Google Business Profile/ })).toBeTruthy()
+})
+
+test('a viewer sees what is connected without controls or administrator reads', async () => {
+  const answers = {
+    '/google/connections': [google('gsc', null)],
+    '/web-analytics/providers': { providers: [{ id: 'amplitude', displayName: 'Amplitude', credentials: [], settings: [] }] },
+    '/web-analytics/status': { connections: [{ provider: 'amplitude', displayName: 'Amplitude', settings: {}, conflicts: [], revision: 'a1', lastSync: { runId: 'sync-1', status: 'cancelled', startedAt: null, finishedAt: null, error: '{"message":"Cancelled by user"}' } }] },
+  }
+  const asViewer = open(answers, viewer)
+  await waitFor(() => fireEvent.click(connected().getByRole('button', { name: /Amplitude/ })))
+  expect((await screen.findByRole('alert')).textContent).toBe('Cancelled by user')
+  fireEvent.click(connected().getByRole('button', { name: /Google Search Console/ }))
+  expect(within(screen.getByRole('region', { name: /Google Search Console/ })).queryByRole('button')).toBeNull()
+  expect(asViewer.sent).not.toEqual(expect.arrayContaining(['/settings']))
+  expect(asViewer.sent).not.toEqual(expect.arrayContaining(['/google/properties']))
+  cleanup()
+
+  const asAdmin = open(answers)
+  fireEvent.click(await screen.findByRole('button', { name: /Google Search Console/ }))
+  expect(button('Disconnect')).toBeTruthy()
+  await waitFor(() => expect(asAdmin.sent).toEqual(expect.arrayContaining(['/settings', '/google/properties'])))
+})
+
+test('disconnecting Google Analytics asks first and names the connection it showed', async () => {
+  const statuses = [
+    { connected: true, propertyId: '123456789', revision: 'rev-7' },
+    { connected: true, propertyId: '987654321', revision: 'rev-8' },
+    { connected: false, revision: 'rev-9' },
+  ]
+  const { writes } = open({
+    '/ga/status': () => statuses[writes().length],
+    'DELETE /ga/disconnect': () => new Response(null, { status: 204 }),
+  }, null, '#analytics')
+  // The link on Activity opens this row, not just the list of connections.
+  expect((await screen.findByRole('button', { name: /Google Analytics/ })).getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(button('Disconnect'))
+  expect(screen.getByText(/serves every project on its domain, so those are disconnected too\. The saved reports are kept, and return when you connect the same property again/)).toBeTruthy()
+  fireEvent.click(button('Keep it'))
+  expect(writes()).toEqual([])
+
+  fireEvent.click(button('Disconnect'))
+  fireEvent.click(button('Disconnect'))
+  await waitFor(() => expect(writes()).toHaveLength(1))
+  expect(writes()[0]).toContain('DELETE /ga/disconnect')
+  expect(writes()[0]).toContain('rev-7')
+  // A sign-in that another project made stays, so the row must not just look unchanged.
+  await waitFor(() => expect(screen.getByRole('status').textContent).toContain('still reads property 987654321'))
+
+  fireEvent.click(button('Disconnect'))
+  fireEvent.click(button('Disconnect'))
+  await waitFor(() => expect(screen.queryByText(/still reads property/)).toBeNull())
+  expect(writes()[1]).toContain('rev-8')
+  expect(notConnected().getByRole('button', { name: /Google Analytics/ })).toBeTruthy()
+})
+
+test('disconnecting a shared Business Profile names every project and waits for a second yes', async () => {
+  let asked = 0
+  const { writes } = open({
+    '/google/connections': [google('gbp', null)],
+    '/gbp/locations': { locations: [place('1', 'Harborline Bayside')], totalDiscovered: 1, totalSelected: 1 },
+    'DELETE /gbp/connection': () => ++asked === 1
+      ? refusal('Shared removal needs confirmation.', { reason: 'gbp-shared-disconnect-unconfirmed', affectedProjects: ['sibling', 'harborline'], confirmShared: 'reviewed' })
+      : new Response(null, { status: 204 }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Google Business Profile/ }))
+  fireEvent.click(button('Disconnect'))
+  fireEvent.click(button('Disconnect'))
+  expect((await screen.findByRole('alert')).textContent).toContain('for sibling, harborline')
+  expect(writes()).toEqual(['DELETE /gbp/connection'])
+  fireEvent.click(button('Disconnect all listed projects'))
+  await waitFor(() => expect(writes()).toEqual(['DELETE /gbp/connection', 'DELETE /gbp/connection?confirmShared=reviewed']))
+})
+
+test('leaving out a place sends only that place, after Save, and a refusal reads as plain words', async () => {
+  const { writes } = open({
+    '/google/connections': [google('gbp', null)],
+    '/gbp/locations': { locations: [place('1', 'Harborline Bayside'), place('2', 'Harborline Uptown')], totalDiscovered: 2, totalSelected: 2 },
+    'PUT /gbp/locations/locations%2F2/selection': () => refusal('A Business Profile sync is running.', undefined, 409),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Google Business Profile/ }))
+  fireEvent.click(await screen.findByRole('checkbox', { name: /Harborline Uptown/ }))
+  expect(screen.getByText(/Leaving one out deletes its saved reviews/)).toBeTruthy()
+  expect(writes()).toEqual([])
+  fireEvent.click(button('Save'))
+  expect((await screen.findByRole('alert')).textContent).toBe('A Business Profile sync is running.')
+  expect(writes()).toEqual(['PUT /gbp/locations/locations%2F2/selection {"selected":false}'])
+})
+
+test('an account list that cannot be read says why instead of opening empty', async () => {
+  open({
+    '/google/connections': [google('gsc', null)],
+    '/google/properties': () => refusal('Google sign-in has expired. Connect again.'),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Google Search Console/ }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Google sign-in has expired. Connect again.')
+})
+
+test('an update of the search data starts on Rankings, the one place that buys it', async () => {
+  const { sent, writes } = open({
+    '/seo/context': { connections: [{ id: 'managed', label: 'Managed', locations: [{ code: 2250, label: 'France' }] }] },
+    '/seo/profiles': { profiles: [{ id: 'rankings', connectionId: 'managed', locationCode: 2250 }] },
+    '/seo/overview': { evidenceRun: null },
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Search data.*Google, France/ }))
+  expect(within(screen.getByRole('region', { name: /Search data/ })).queryByRole('button')).toBeNull()
+  expect(screen.getByRole('link', { name: 'Update in Rankings' }).getAttribute('href')).toBe('/projects/harborline/seo-data')
+  await waitFor(() => expect(sent).toContain('/seo/overview'))
+  expect(writes()).toEqual([])
+})

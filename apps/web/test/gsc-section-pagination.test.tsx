@@ -1,7 +1,7 @@
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
@@ -17,12 +17,23 @@ vi.mock('recharts', () => {
 })
 
 import { GscSection } from '../src/components/project/GscSection.js'
+import { invalidateProjectQueryDomain } from '../src/queries/query-invalidation.js'
 import type { ApiGscPerformanceRow } from '../src/api.js'
+import { choose } from './menu.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 afterEach(() => {
   cleanup()
 })
+
+/** Reads the reports also make, which have nothing saved in these tests. */
+function emptyRead(path: string): Response | undefined {
+  if (path.includes('/google/gsc/query-totals')) return jsonResponse({ rows: [], totalMatching: 0, truncated: false, window: { startDate: null, endDate: null } })
+  if (path.includes('/google/gsc/top-pages')) return jsonResponse({ rows: [], totals: null, totalsSource: 'property-daily', rankedFrom: null, rankedThrough: null })
+  if (path.split('?')[0]?.endsWith('/trends')) return jsonResponse({ project: 'test-project', surface: 'index-coverage', window: '30d', startDate: null, endDate: null, groups: [] })
+  if (path.endsWith('/test-project/sitemaps')) return jsonResponse({ site: { scannedAt: null, runId: null, sitemaps: [] }, google: null, bing: null })
+  return undefined
+}
 
 function performanceRows(count: number, start = 0): ApiGscPerformanceRow[] {
   return Array.from({ length: count }, (_, index) => {
@@ -40,8 +51,11 @@ function performanceRows(count: number, start = 0): ApiGscPerformanceRow[] {
 }
 
 function renderSection() {
-  const expandedRows = performanceRows(60)
-  const pagedRows = performanceRows(31)
+  const stored = performanceRows(531).map((row, index) => {
+    if (index < 503) return row
+    if (index < 520) return { ...row, query: 'unrelated term' }
+    return { ...row, page: 'https://example.com/about' }
+  })
   const restoreFetch = mockFetch((url) => {
     const path = pathOf(url)
     if (path.split('?')[0]?.endsWith('/runs')) return jsonResponse([])
@@ -82,14 +96,7 @@ function renderSection() {
       const query = new URL(url).searchParams
       // The route returns a page envelope: `totalMatching` is the COUNT over
       // the same WHERE, which is what drives "has next page" now.
-      if (query.get('limit') === '500') {
-        return jsonResponse({
-          rows: expandedRows,
-          totalMatching: expandedRows.length,
-          truncated: false,
-          latestAvailableDate: '2026-07-25',
-        })
-      }
+      const pagedRows = stored.filter(row => row.query.includes(query.get('query') ?? '') && row.page.includes(query.get('page') ?? ''))
       const offset = Number(query.get('offset') ?? 0)
       // Honour the requested limit. Hardcoding a page size here let the mock
       // return more rows than the component asked for, which is exactly the
@@ -103,62 +110,91 @@ function renderSection() {
         latestAvailableDate: '2026-07-25',
       })
     }
-    if (path.includes('/google/gsc/sitemaps')) {
-      return jsonResponse({
-        sitemaps: [],
-        summary: { total: 0, indexes: 0, files: 0 },
-        preferredSubmissionUrls: [],
-      })
-    }
     if (path.includes('/google/gsc/inspections')) return jsonResponse([])
     if (path.includes('/google/gsc/deindexed')) return jsonResponse([])
     if (path.includes('/google/gsc/coverage/history')) return jsonResponse([])
     if (path.includes('/google/gsc/coverage')) return jsonResponse(null)
+    const empty = emptyRead(path)
+    if (empty) return empty
     throw new Error(`Unexpected fetch: ${path}`)
   })
   onTestFinished(restoreFetch)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <GscSection projectName="test-project" refreshNonce={0} />
     </QueryClientProvider>,
   )
+  return { stored, queryClient }
 }
 
-test('uses server pagination when unfiltered and client pagination for expanded results', async () => {
-  renderSection()
+/** The list that keeps a row for each query, page and day, read page by page from the server. */
+async function openByDay() {
+  fireEvent.click(await screen.findByRole('tab', { name: 'By day 531' }))
+  await screen.findByText('1 to 10 of 531 rows')
+}
 
-  await waitFor(() => expect(screen.getByText('1 to 25+ rows')).not.toBeNull())
-  expect(screen.getByText('search query 000')).not.toBeNull()
-  expect(screen.queryByText('search query 025')).toBeNull()
+/** Presses Next and waits for the rows of that page, of which `from` is the first. */
+async function nextPage(from: number, to: number, total: number) {
+  fireEvent.click(screen.getByText('Next', { selector: 'button' }))
+  await screen.findByText(`search query ${String(from - 1).padStart(3, '0')}`)
+  expect(screen.getByText(`${from} to ${to} of ${total} rows`)).toBeTruthy()
+}
 
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-  await waitFor(() => expect(screen.getByText('26 to 31 rows')).not.toBeNull())
-  expect(screen.getByText('search query 025')).not.toBeNull()
+test('a sync that shrinks stored performance moves the report to the last available page', async () => {
+  const { stored, queryClient } = renderSection()
+  const refresh = () => act(async () => { await invalidateProjectQueryDomain(queryClient, 'gsc') })
+
+  await openByDay()
+  for (const from of [11, 21, 31]) await nextPage(from, from + 9, 531)
+
+  stored.splice(17)
+  await refresh()
+  await screen.findByText('11 to 17 of 17 rows')
+  expect(screen.getByText('search query 016')).toBeTruthy()
   expect((screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(true)
 
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Filter search queries' }), {
-    target: { value: 'search' },
-  })
-  fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
+  stored.splice(0)
+  await refresh()
+  await screen.findByText('No rows in this period.')
+  stored.push(...performanceRows(22))
+  await refresh()
+  await screen.findByText('1 to 10 of 22 rows')
+})
 
-  await waitFor(() => expect(screen.getByText('1 to 25 of 60 matches')).not.toBeNull())
-  expect(screen.getByText('search query 024')).not.toBeNull()
-  expect(screen.queryByText('search query 025')).toBeNull()
-
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-  await waitFor(() => expect(screen.getByText('26 to 50 of 60 matches')).not.toBeNull())
-  expect(screen.getByText('search query 025')).not.toBeNull()
-  expect(screen.queryByText('search query 024')).toBeNull()
-
-  const performancePeriod = screen.getByRole('group', { name: 'Search Console time period' })
-  expect(within(performancePeriod).getByRole('button', { name: '30d' }).getAttribute('aria-pressed')).toBe('true')
-  fireEvent.click(within(performancePeriod).getByRole('button', { name: '7d' }))
-  expect(within(performancePeriod).getByRole('button', { name: '7d' }).getAttribute('aria-pressed')).toBe('true')
-  await waitFor(() => expect(screen.getByText('1 to 25 of 60 matches')).not.toBeNull())
+test('pages beyond 500 query and URL matches on the server and bounds only the local position filter', async () => {
+  renderSection()
+  await openByDay()
   expect(screen.getByText('search query 000')).not.toBeNull()
-  expect(screen.queryByText('search query 025')).toBeNull()
+  expect(screen.queryByText('search query 010')).toBeNull()
+
+  await nextPage(11, 20, 531)
+
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a query' }), { target: { value: 'search' } })
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a page' }), { target: { value: '/page-' } })
+
+  // Every match stays reachable, also past the 500 rows one read may load.
+  await screen.findByText('1 to 10 of 503 rows')
+  for (let from = 11; from <= 503; from += 10) await nextPage(from, Math.min(from + 9, 503), 503)
+  expect(screen.getByText('search query 502')).toBeTruthy()
+  expect((screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(true)
+
+  choose('Any position', 'Top 3')
+  await screen.findByText('1 to 10 of 500 rows')
+  expect(screen.getByText(/cover 500 loaded rows of 503\. Search for a query or a page to reach the others\./)).toBeTruthy()
+  expect(screen.getByText('search query 009')).not.toBeNull()
+  expect(screen.queryByText('search query 010')).toBeNull()
+
+  await nextPage(11, 20, 500)
+  expect(screen.queryByText('search query 009')).toBeNull()
+
+  // Another period starts at the first page again and keeps the filters.
+  choose('Last 30 days', 'Last 7 days')
+  expect(screen.getByRole('button', { name: 'Last 7 days' })).not.toBeNull()
+  await screen.findByText('1 to 10 of 500 rows')
+  expect(screen.getByText('search query 000')).not.toBeNull()
+  expect(screen.queryByText('search query 010')).toBeNull()
 })
 
 /** Google's stored sitemap list (GET /sitemaps) built from the old live-list fixture shape. */
@@ -205,6 +241,8 @@ function renderSitemapSection({
       return onSubmit(urls, submitAttempt)
     }
     if (path.endsWith('/test-project/sitemaps')) return jsonResponse(storedCoverage(sitemaps, childrenByIndex, missing))
+    const empty = emptyRead(path)
+    if (empty) return empty
     throw new Error(`Unexpected fetch: ${path}`)
   })
   onTestFinished(restoreFetch)
@@ -224,6 +262,7 @@ test('reports completed batches and stops after a later sitemap submission trans
     },
   })
 
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Resubmit all' }))
   fireEvent.click(screen.getByRole('menuitem', { name: /^Resubmit all sitemaps/ }))
   await waitFor(() => expect(screen.getByText(/50 accepted, 0 failed, 50 unconfirmed, 0 not attempted/i)).not.toBeNull())
@@ -245,6 +284,7 @@ test('resubmit all files excludes a parent index and includes standalone and chi
     },
   })
 
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Resubmit all' }))
   fireEvent.click(screen.getByRole('menuitem', { name: /^Resubmit all files/ }))
   await waitFor(() => expect(submitted).toHaveLength(1))
@@ -267,6 +307,7 @@ test('a missing sitemap Google reports an error for stays missing; an accepted o
     },
   })
 
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const refusedRow = (await screen.findByTitle(refused)).closest('tr') as HTMLElement
   const takenRow = screen.getByTitle(taken).closest('tr') as HTMLElement
   fireEvent.click(within(refusedRow).getByRole('button', { name: 'Add to Google' }))
@@ -276,7 +317,14 @@ test('a missing sitemap Google reports an error for stays missing; an accepted o
 
   fireEvent.click(within(takenRow).getByRole('button', { name: 'Add to Google' }))
   expect(await within(takenRow).findByRole('button', { name: 'Sent' })).not.toBeNull()
-  expect(within(refusedRow).getByText('Missing')).not.toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'Performance' }))
+  expect(screen.queryByRole('button', { name: 'Sent' })).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'Sitemaps' }))
+  const accepted = within(screen.getByTitle(taken).closest('tr') as HTMLElement)
+  const rejected = within(screen.getByTitle(refused).closest('tr') as HTMLElement)
+  expect(accepted.getByRole('button', { name: 'Sent' }).hasAttribute('disabled')).toBe(true)
+  expect(rejected.getByText('Missing')).not.toBeNull()
+  expect(rejected.getByRole('button', { name: 'Add to Google' }).hasAttribute('disabled')).toBe(false)
 })
 
 test('refreshes the cached OAuth connection immediately after popup authorization', async () => {
@@ -318,6 +366,8 @@ test('refreshes the cached OAuth connection immediately after popup authorizatio
     if (path.includes('/google/gsc/inspections') || path.includes('/google/gsc/deindexed') || path.includes('/google/gsc/coverage/history')) return jsonResponse([])
     if (path.includes('/google/gsc/coverage')) return jsonResponse(null)
     if (path.endsWith('/test-project/sitemaps')) return jsonResponse(storedCoverage([{ path: sitemapUrl, isSitemapsIndex: false }]))
+    const empty = emptyRead(path)
+    if (empty) return empty
     throw new Error(`Unexpected fetch: ${path}`)
   })
   onTestFinished(restoreFetch)
@@ -325,6 +375,7 @@ test('refreshes the cached OAuth connection immediately after popup authorizatio
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={queryClient}><GscSection projectName="test-project" refreshNonce={0} /></QueryClientProvider>)
 
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   await waitFor(() => expect(screen.getByText('Read-only access')).not.toBeNull())
   expect(screen.getByRole('button', { name: /can read Search Console but not submit sitemaps/ })).not.toBeNull()
   await screen.findByText('Default')
@@ -381,7 +432,8 @@ test('manual GSC refresh actions bypass the one-minute query cache', async () =>
       coverageReads += 1
       return jsonResponse(null)
     }
-    if (path.includes('/google/gsc/sitemaps')) return jsonResponse({ sitemaps: [], summary: { total: 0, indexes: 0, files: 0 }, preferredSubmissionUrls: [] })
+    const empty = emptyRead(path)
+    if (empty) return empty
     throw new Error(`Unexpected fetch: ${path}`)
   })
   onTestFinished(restoreFetch)
@@ -395,15 +447,17 @@ test('manual GSC refresh actions bypass the one-minute query cache', async () =>
     expect(coverageReads).toBe(1)
   })
 
-  fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Property/ }))
   await waitFor(() => expect(propertyReads).toBe(1))
   await waitFor(() => expect((screen.getByRole('button', { name: 'Refresh properties' }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'Refresh properties' }))
   await waitFor(() => expect(propertyReads).toBe(2))
 
+  fireEvent.click(screen.getByRole('tab', { name: 'Inspections' }))
   fireEvent.click(screen.getByRole('button', { name: 'Refresh history' }))
   await waitFor(() => expect(inspectionReads).toBe(2))
 
+  fireEvent.click(screen.getByRole('tab', { name: 'Index coverage' }))
   fireEvent.click(screen.getByRole('button', { name: 'Reload saved coverage' }))
   await waitFor(() => expect(coverageReads).toBe(2))
 })
@@ -440,6 +494,8 @@ test('connection-owned sitemap changes stay fresh after a remount', async () => 
     if (path.includes('/google/gsc/inspections') || path.includes('/google/gsc/deindexed') || path.includes('/google/gsc/coverage/history')) return jsonResponse([])
     if (path.includes('/google/gsc/coverage')) return jsonResponse(null)
     if (path.endsWith('/test-project/sitemaps')) return jsonResponse(storedCoverage([{ path: oldSitemap, isSitemapsIndex: false }, { path: newSitemap, isSitemapsIndex: false }]))
+    const empty = emptyRead(path)
+    if (empty) return empty
     throw new Error(`Unexpected fetch: ${path}`)
   })
   onTestFinished(restoreFetch)
@@ -447,6 +503,7 @@ test('connection-owned sitemap changes stay fresh after a remount', async () => 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const firstRender = render(<QueryClientProvider client={queryClient}><GscSection projectName="test-project" refreshNonce={0} /></QueryClientProvider>)
 
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const newSitemapRow = await screen.findByTitle(newSitemap).then((cell) => cell.closest('tr'))
   if (!newSitemapRow) throw new Error('New sitemap row was not rendered')
   fireEvent.click(within(newSitemapRow).getByRole('button', { name: 'Set as default' }))
@@ -456,6 +513,7 @@ test('connection-owned sitemap changes stay fresh after a remount', async () => 
   render(<QueryClientProvider client={queryClient}><GscSection projectName="test-project" refreshNonce={0} /></QueryClientProvider>)
 
   await waitFor(() => expect(connectionReads).toBeGreaterThanOrEqual(2))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   const remountedRow = await screen.findByTitle(newSitemap).then((cell) => cell.closest('tr'))
   if (!remountedRow) throw new Error('New sitemap row was not rendered after remount')
   expect(within(remountedRow).getByText('Default')).not.toBeNull()

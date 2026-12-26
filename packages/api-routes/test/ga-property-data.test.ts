@@ -112,7 +112,7 @@ function connectServiceAccount(ctx: Context, project: string, propertyId: string
 }
 
 /** The domain's OAuth `ga4` connection, live (unexpired) and on `propertyId`. */
-function connectOAuth(ctx: Context, propertyId: string): void {
+function connectOAuth(ctx: Context, propertyId: string | null): void {
   const now = new Date().toISOString()
   ctx.googleConnections.set(`${DOMAIN}:ga4`, {
     domain: DOMAIN,
@@ -191,6 +191,20 @@ async function mockGa4() {
       timeZone: 'America/New_York',
       total: { clicks: 9, impressions: 300, ctr: 0.03, averagePosition: 4.2, activeUsers: 7 },
       rows: [{ landingPage: '/', clicks: 9, impressions: 300, ctr: 0.03, averagePosition: 4.2, activeUsers: 7 }],
+      reportRowCount: 1,
+      rowsCapped: false,
+      subjectToThresholding: false,
+      dataLossFromOtherRow: false,
+    }],
+  })
+  vi.spyOn(ga, 'fetchPageMetrics').mockResolvedValue({
+    windows: [{
+      window: '30d',
+      periodStart: daysAgo(30),
+      periodEnd: daysAgo(1),
+      timeZone: 'America/New_York',
+      total: { sessions: 12, activeUsers: 9, views: 20, engagementSeconds: 300 },
+      rows: [{ pagePath: '/', sessions: 12, activeUsers: 9, views: 20, engagementSeconds: 300 }],
       reportRowCount: 1,
       rowsCapped: false,
       subjectToThresholding: false,
@@ -445,6 +459,93 @@ describe('GA4 data belongs to one property', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  async function review() {
+    const status = await ctx.app.inject(`/api/v1/projects/${PROJECT}/ga/status`)
+    expect(status.statusCode).toBe(200)
+    const { revision } = ga4StatusDtoSchema.parse(status.json())
+    return revision
+  }
+
+  it('protects newly synced sibling reports from a stale OAuth picker and disconnect behind a service account', async () => {
+    const sibling = await createProject(ctx.app, 'sibling')
+    connectOAuth(ctx, null)
+    const expectedRevision = await review()
+    expect(await gaConnect(ctx, 'sibling', { propertyId: OLD_PROPERTY })).toBe(200)
+    await sync(ctx, 'sibling')
+    const before = syncedRowCounts(ctx, sibling)
+    const select = await ctx.app.inject({
+      method: 'POST', url: `/api/v1/projects/${PROJECT}/ga/connect`, payload: { propertyId: NEW_PROPERTY, expectedRevision },
+    })
+    expect(select.statusCode).toBe(409)
+    expect(select.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'ga4-connection-changed' } })
+    expect(gaRowCounts(ctx, sibling)).toEqual(before)
+    expect(historyMovedAudits(ctx, sibling)).toEqual([])
+    connectServiceAccount(ctx, PROJECT, '333333')
+    const covered = await review()
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, expectedRevision: covered })).toBe(200)
+    expect(gaRowCounts(ctx, sibling)).toEqual(emptied(before))
+
+    const remove = (revision: string | undefined) => ctx.app.inject({
+      method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect?expectedRevision=${revision}`,
+    })
+    const stale = await remove(covered)
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'ga4-connection-changed' } })
+    expect(ctx.credentials.get(PROJECT)?.propertyId).toBe('333333')
+    expect(ctx.googleConnections.get(DOMAIN + ':ga4')?.propertyId).toBe(NEW_PROPERTY)
+    expect((await remove(await review())).statusCode).toBe(204)
+    expect(ctx.credentials.has(PROJECT)).toBe(false)
+    expect(ctx.googleConnections.has(DOMAIN + ':ga4')).toBe(false)
+  })
+
+  it('preserves rotated credentials with identical public metadata until the replacement is reviewed', async () => {
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    connectOAuth(ctx, OLD_PROPERTY)
+    const remove = (revision: string | undefined) => ctx.app.inject({
+      method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect?expectedRevision=${revision}`,
+    })
+    const account = ctx.credentials.get(PROJECT)!
+    const grant = ctx.googleConnections.get(DOMAIN + ':ga4')!
+    const beforeKeyRotation = await review()
+    ctx.credentials.set(PROJECT, { ...account, privateKey: 'rotated-private-key' })
+    const beforeGrantRotation = await review()
+    ctx.googleConnections.set(DOMAIN + ':ga4', { ...grant, refreshToken: 'rotated-refresh-token' })
+    const current = await ctx.app.inject(`/api/v1/projects/${PROJECT}/ga/status`)
+    expect(current.body).not.toMatch(/rotated-private-key|rotated-refresh-token|fake-access-token/)
+    expect(beforeKeyRotation).not.toBe(beforeGrantRotation)
+    for (const old of [beforeKeyRotation, beforeGrantRotation]) {
+      const stale = await remove(old)
+      expect(stale.statusCode).toBe(409)
+      expect(stale.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'ga4-connection-changed' } })
+    }
+    expect(ctx.credentials.get(PROJECT)?.privateKey).toBe('rotated-private-key')
+    expect(ctx.googleConnections.get(DOMAIN + ':ga4')?.refreshToken).toBe('rotated-refresh-token')
+    expect((await remove(ga4StatusDtoSchema.parse(current.json()).revision)).statusCode).toBe(204)
+  })
+
+  it.each(['service account', 'OAuth'])('rechecks %s approval after provider verification yields to a replacement', async method => {
+    const ga = await import('@canonry/canonry-integration-google-analytics')
+    const service = method === 'service account'
+    if (!service) connectOAuth(ctx, null)
+    const replace = async () => {
+      connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+      return true
+    }
+    if (service) vi.mocked(ga.verifyConnection).mockImplementationOnce(replace)
+    else vi.mocked(ga.verifyConnectionWithToken).mockImplementationOnce(replace)
+    const save = async () => ctx.app.inject({
+      method: 'POST', url: `/api/v1/projects/${PROJECT}/ga/connect`,
+      payload: { propertyId: NEW_PROPERTY, ...(service && { keyJson: serviceAccountKey() }), expectedRevision: await review() },
+    })
+    const stale = await save()
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'ga4-connection-changed' } })
+    expect(ctx.credentials.get(PROJECT)?.propertyId).toBe(OLD_PROPERTY)
+    if (!service) expect(ctx.googleConnections.get(DOMAIN + ':ga4')?.propertyId).toBeNull()
+    expect((await save()).statusCode).toBe(200)
+    expect((service ? ctx.credentials.get(PROJECT) : ctx.googleConnections.get(DOMAIN + ':ga4'))?.propertyId).toBe(NEW_PROPERTY)
   })
 
   it.each([

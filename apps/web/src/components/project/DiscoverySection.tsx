@@ -1,9 +1,10 @@
-import { formatModelName, normalizeQueryText, openRouterRouteModel, QUERY_TOPIC_NAME_MAX_LENGTH, UNASSIGNED_TOPIC_NAME } from '@canonry/canonry-contracts'
+import { CitedUrlCaptureStatuses, formatModelName, hostOf, normalizeQueryText, openRouterRouteModel, parseVisibilityReportScopeErrorDetails, QUERY_TOPIC_NAME_MAX_LENGTH, RunKinds, RunStatuses, RunTriggers, UNASSIGNED_TOPIC_NAME, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
+import * as Dialog from '@radix-ui/react-dialog'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FolderInput, FolderPlus, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { AlertTriangle, Bot, ChevronRight, CircleCheck, CircleMinus, FolderInput, FolderPlus, Pencil, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import type {
   DiscoveryBucket,
   DiscoverySessionDto,
@@ -14,15 +15,19 @@ import type {
   QueryTrackingTrackedRow,
   QueryTrackingWorkspaceResponse,
   MeasurementQueryTemplate,
+  VisibilityReportEvidenceRow,
+  VisibilityReportResponse,
   VisibilityReportScopeOption,
   ResearchRunScope,
 } from '@canonry/canonry-contracts'
 
 import {
+  apiErrorDetails,
   getViewerResearchConfig,
   triggerDiscoveryRun,
   heyClient,
   isEmbed,
+  isPublicDemo,
 } from '../../api.js'
 import type { ViewerResearchConfig } from '../../api.js'
 import type { QueryTopicListDto } from '@canonry/canonry-api-client'
@@ -32,8 +37,10 @@ import {
   getApiV1ProjectsByNameMeasurementQueryTemplatesOptions,
   getApiV1ProjectsByNameQueryTrackingOptions,
   getApiV1ProjectsByNameQueryTrackingQueryKey,
+  getApiV1ProjectsByNameRunsOptions,
   getApiV1ProjectsByNameTopicsOptions,
   getApiV1ProjectsByNameTopicsQueryKey,
+  getApiV1ProjectsByNameVisibilityReportOptions,
   getApiV1RunsQueryKey,
   deleteApiV1ProjectsByNameTopicsByTopicMutation,
   patchApiV1ProjectsByNameTopicsByTopicMutation,
@@ -45,18 +52,32 @@ import {
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
-import { formatSweepDay, formatTimestamp } from '../../lib/format-helpers.js'
+import { formatSweepDay, formatSweepInstant, formatTimestamp } from '../../lib/format-helpers.js'
+import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
+import { RUNS_STALE_MS } from '../../queries/query-client.js'
+import { useRunDetail } from '../../queries/use-run-detail.js'
 import { invalidateProjectQueryDomain, invalidateQueryTrackingPublication } from '../../queries/query-invalidation.js'
 import { Button } from '../ui/button.js'
 import { WriteButton } from '../shared/AccessControls.js'
+import { ConnectionMark } from '../settings/ConnectionMark.js'
+import { AnswerMarkdown, ANSWER_SOURCES_LABEL } from '../shared/AnswerMarkdown.js'
+import { SourceLink } from '../shared/SourceLink.js'
 import { Card } from '../ui/card.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { ChoiceMenu } from '../shared/ChoiceMenu.js'
+import { Fold } from '../shared/Fold.js'
+import { Field, Fields, Tick } from '../shared/SettingRows.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
+import { TickPicker } from './advanced-measurement/AssignmentChoices.js'
+import { ACTION, PANEL } from './advanced-measurement/setup-parts.js'
+import { counted, countedProperties } from './advanced-measurement/setup-text.js'
 import { ResearchQueriesSection, type ResearchTemplateOption } from './ResearchQueriesSection.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { canUseResearchWorkspace, effectiveQueryWorkspace, unavailableTrackingScope, type QueryWorkspace } from '../../lib/project-scope.js'
 import { useAccount } from '../../contexts/account-context.js'
+import { usePublishAeroView } from '../../contexts/aero-view-context.js'
+import { trackedQueriesAeroView } from '../../lib/aero-view.js'
 
 const ACTIVE_DISCOVERY_STATUSES = new Set<DiscoverySessionDto['status']>(['queued', 'seeding', 'probing'])
 
@@ -142,20 +163,16 @@ export function QueriesSection({
   }
 
   return (
-    <section className="page-section-divider" aria-labelledby="queries-heading">
+    <section className="mt-4" aria-labelledby="queries-heading">
       <h2 id="queries-heading" className="sr-only">Queries</h2>
       <WorkspaceTabs
         id={tabsId}
         label="Query workspace"
         value={queryWorkspace}
         onChange={selectWorkspace}
-        className="flex border-b border-default"
-        tabClassName={UNDERLINE_TAB_CLASS}
-        activeTabClassName={UNDERLINE_TAB_ACTIVE_CLASS}
-        inactiveTabClassName={UNDERLINE_TAB_INACTIVE_CLASS}
         options={showResearchWorkspace ? [['tracked', 'Tracked'], ['research', 'Research']] : [['tracked', 'Tracked']]}
       />
-      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${queryWorkspace}`} tabIndex={0} className="mt-4">
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${queryWorkspace}`} tabIndex={0} className={queryWorkspace === 'tracked' ? 'mt-4' : 'mt-6'}>
         {queryWorkspace === 'tracked' ? (
           <TrackedQueriesSection
             projectName={projectName}
@@ -182,11 +199,6 @@ export function QueriesSection({
     </section>
   )
 }
-
-// The Query and Research workspaces share one underline tab style.
-const UNDERLINE_TAB_CLASS = '-mb-px border-b-2 px-3 py-2 text-button-14 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500 focus-visible:ring-inset'
-const UNDERLINE_TAB_ACTIVE_CLASS = 'border-mono-400 text-heading'
-const UNDERLINE_TAB_INACTIVE_CLASS = 'border-transparent text-muted hover:border-strong hover:text-strong'
 
 function QueryResearchWorkspace({
   projectName,
@@ -276,16 +288,12 @@ function QueryResearchWorkspace({
         label="Research workspace"
         value={mode}
         onChange={onModeChange}
-        className="flex border-b border-default"
-        tabClassName={UNDERLINE_TAB_CLASS}
-        activeTabClassName={UNDERLINE_TAB_ACTIVE_CLASS}
-        inactiveTabClassName={UNDERLINE_TAB_INACTIVE_CLASS}
         options={[
           ['find', 'Find queries'],
           ['test', 'Test queries'],
         ]}
       />
-      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${mode}`} tabIndex={0} className="mt-4">
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${mode}`} tabIndex={0} className="mt-8">
         {mode === 'find' ? (
           <FindQueriesSection
             projectName={projectName}
@@ -342,18 +350,29 @@ function TrackedQueriesWorkspace({
   publishGuard?: TrackingPublishGuard
 }) {
   const [action, setAction] = useState<TrackingAction | null>(null)
+  const [history, setHistory] = useState<{ queryId: string; trigger: HTMLButtonElement } | null>(null)
   const [draft, setDraft] = useState<TrackingDraft>(() => defaultTrackingDraft(selection))
   const [reviewedMutation, setReviewedMutation] = useState<QueryTrackingMutation | null>(null)
+  const [refused, setRefused] = useState<{ action: TrackingAction; times: number } | null>(null)
   const editorHeadingRef = useRef<HTMLHeadingElement>(null)
+  const editingFrom = useRef<HTMLButtonElement | null>(null)
+  const [collapsedTopics, setCollapsedTopics] = useState<Set<string | null>>(new Set())
+  function setTopicCollapsed(id: string | null, collapse: boolean) {
+    setCollapsedTopics(previous => {
+      const next = new Set(previous)
+      if (collapse) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
   const addQueryRef = useRef<HTMLDivElement>(null)
   const returnFocusRef = useRef(false)
   const handledRouteAction = useRef<string | null>(null)
   const unavailableScope = unavailableTrackingScope(workspace, selection)
   const rowsInScope = useMemo(() => filterTrackedRows(workspace.tracked, selection, workspace.mode), [selection, workspace.mode, workspace.tracked])
-  // Queries saved before sources were recorded have none. When no query in view
-  // has one, a Source column would read "Not recorded" on every row, so it is left out.
-  const showSource = rowsInScope.some(row => row.provenance !== null)
+  const historyRow = history && rowsInScope.find(row => row.queryId === history.queryId)
   const { canWrite } = useAccount()
+  const editable = canWrite && !isEmbed() && !isPublicDemo()
   // Topics group a Simple project's queries. Advanced portfolios and embeds show none.
   const topicsEnabled = workspace.mode === 'simple' && !isEmbed()
   const topicsQuery = useQuery({
@@ -370,18 +389,35 @@ function TrackedQueriesWorkspace({
   const newTopicRef = useRef<HTMLButtonElement>(null)
   const topicSelects = useRef(new Map<string, HTMLSelectElement>())
   const refocusTopicSelect = useRef<string | null>(null)
+  const trackedTable = useRef<HTMLTableElement>(null)
+  const labels = useMemo(() => assignmentLabels(workspace), [workspace])
   const table = useClientTable({
     rows: rowsInScope,
+    pageSize: 12,
     getSearchText: (row) => {
       const topicId = topicOf(row)
-      return `${row.queryText} ${row.provenance?.source ?? ''} ${row.assignments.map(assignment => assignment.queryClass ?? 'unknown').join(' ')} ${topicId ? topicNames.get(topicId) ?? '' : ''}`
+      const scope = workspace.mode === 'advanced' ? assignmentRelationships(row, labels, selection).join(' ') : ''
+      return `${row.queryText} ${scope} ${row.provenance?.source ?? ''} ${assignmentClasses(row, selection)} ${topicId ? topicNames.get(topicId) ?? '' : ''}`
     },
   })
   const topicGroups = topics.length > 0 ? groupRowsByTopic(table.filteredRows, topics, topicOf, table.hasQuery) : null
-  // Grouped rows show a state every query shares once, beside the count, instead of on each row.
-  const sharedState = topicGroups ? sharedMeasurementState(table.filteredRows) : null
+  // Suppress a column only when its meaning is identical for every match.
+  const matches = table.filteredRows
+  const sharedState = (topicGroups || matches.length > 1) && !(workspace.mode === 'advanced' && matches.some(row => !row.assignments.length))
+    ? sharedMeasurementState(matches) : null
   const showMeasurement = sharedState === null
-  const columnCount = 2 + (workspace.mode === 'advanced' ? 2 : 0) + (showSource ? 1 : 0) + (showMeasurement ? 1 : 0)
+  const sharedSource = matches.length > 1 && matches[0].provenance && matches.every(row => row.provenance?.source === matches[0].provenance?.source)
+    ? provenanceLabel(matches[0]) : null
+  const showSource = !sharedSource && matches.some(row => row.provenance !== null)
+  const firstClass = workspace.mode === 'advanced' && matches.length > 1 ? assignmentClasses(matches[0], selection) : null
+  const sharedClass = firstClass && matches.every(row => assignmentClasses(row, selection) === firstClass) ? firstClass : null
+  const showClass = workspace.mode === 'advanced' && !sharedClass
+  const advanced = workspace.mode === 'advanced'
+  // A property or class filter can leave no assigned markets. Keep the
+  // columns stable while searching or paging through the selected scope.
+  const showMarket = advanced && rowsInScope.some(row => row.assignments.some(assignment =>
+    assignment.marketKeys.length > 0 && assignmentMatchesSelection(assignment, selection)))
+  const columnCount = 1 + Number(editable) + Number(advanced) + Number(showMarket) + Number(showClass) + Number(showSource) + Number(showMeasurement)
 
   // Moving a query regroups its row, which remounts its Move menu: keep focus on it.
   useEffect(() => {
@@ -393,6 +429,7 @@ function TrackedQueriesWorkspace({
 
   async function assignTopic(row: QueryTrackingTrackedRow, topicId: string | null) {
     refocusTopicSelect.current = row.queryId
+    setTopicCollapsed(topicId, false)
     try {
       await topicWrites.assign.mutateAsync({ client: heyClient, path: { name: projectName }, body: { topic: topicId, queries: [row.queryText] } })
       addToast({
@@ -465,6 +502,7 @@ function TrackedQueriesWorkspace({
     if (unavailableScope) return
     if (!pendingTrackingSource) return
     const next = defaultTrackingDraft(pendingTrackingSource.trackingSelection ?? selection)
+    editingFrom.current = null
     setAction({ kind: 'add' })
     setDraft(pendingTrackingSource.source === 'research'
       ? { ...next, source: 'research', researchRunQueryId: pendingTrackingSource.researchRunQueryId }
@@ -481,27 +519,33 @@ function TrackedQueriesWorkspace({
   }, [onTrackingQueryIdChange, trackingQueryId, unavailableScope])
 
   useEffect(() => {
-    if (!action || action.kind === 'remove') return
-    const heading = editorHeadingRef.current
-    if (!heading) return
-    heading.scrollIntoView?.({ block: 'start' })
-    heading.focus({ preventScroll: true })
+    if (action) goToHeading(editorHeadingRef.current)
   }, [action])
 
   useEffect(() => {
     if (!returnFocusRef.current || action !== null || isCommitting) return
-    addQueryRef.current?.querySelector('button')?.focus()
+    const target = editingFrom.current
+    if (target?.isConnected && !target.disabled) target.focus()
+    else addQueryRef.current?.querySelector('button')?.focus()
+    editingFrom.current = null
     returnFocusRef.current = false
   }, [action, isCommitting])
 
   function openAdd(source: TrackingDraft['source'] = 'manual') {
+    // The form is already open, so keep what is typed in it.
+    if (action?.kind === 'add') {
+      goToHeading(editorHeadingRef.current)
+      return
+    }
+    editingFrom.current = null
     setAction({ kind: 'add' })
     setDraft({ ...defaultTrackingDraft(selection), source })
     setReviewedMutation(null)
     onTrackingQueryIdChange?.(undefined)
   }
 
-  function openEdit(row: QueryTrackingTrackedRow) {
+  function openEdit(row: QueryTrackingTrackedRow, trigger: HTMLButtonElement) {
+    editingFrom.current = trigger
     handledRouteAction.current = `${row.queryId}:${scopeValue(selection)}`
     setAction({ kind: 'edit', row, audience: workspace.mode === 'advanced' ? audienceForSelection(selection) : undefined, scopeLabel: selectionScopeLabel(selection, workspace) })
     setDraft(draftForRow(row, selection))
@@ -509,7 +553,8 @@ function TrackedQueriesWorkspace({
     onTrackingQueryIdChange?.(row.queryId)
   }
 
-  function openRemoval(row: QueryTrackingTrackedRow) {
+  function openRemoval(row: QueryTrackingTrackedRow, trigger: HTMLButtonElement) {
+    editingFrom.current = trigger
     handledRouteAction.current = `${row.queryId}:${scopeValue(selection)}`
     setAction({ kind: 'remove', row, audience: workspace.mode === 'advanced' ? audienceForSelection(selection) : undefined, scopeLabel: selectionScopeLabel(selection, workspace) })
     setReviewedMutation(null)
@@ -524,64 +569,70 @@ function TrackedQueriesWorkspace({
     onTrackingQueryIdChange?.(undefined)
   }
 
-  const mutation = action ? mutationForAction(action, draft, workspace) : null
-  const needsExplicitContext = action !== null
-    && action.kind === 'add'
-    && workspace.mode === 'advanced'
-    && !hasMarketOnlyAudience(draft)
-  const canReview = mutation !== null && (!needsExplicitContext || draft.contexts.length > 0) && !isPreviewing && !isCommitting
+  const missing = action ? missingInput(action, draft, workspace) : {}
+  const mutation = action && Object.keys(missing).length === 0 ? mutationForAction(action, draft, workspace) : null
+  // How often Review found something missing in the form that is open now.
+  const refusals = refused?.action === action ? refused.times : 0
+
+  const assignmentScope = JSON.stringify([workspace.workspaceVersion, scopeValue(selection), selection.queryClass])
 
   function renderRow(row: QueryTrackingTrackedRow) {
     const topicId = topicOf(row)
     const grouped = topicGroups !== null
-    return (
-      <tr key={row.queryId}>
-        <td className={`tracking-query-cell break-words ${grouped ? 'text-label-14 text-primary' : 'text-label-14-strong text-heading'}`}>{row.queryText}</td>
-        {workspace.mode === 'advanced' ? <td className="tracking-scope-cell text-secondary"><AssignmentScopeDisclosure row={row} workspace={workspace} selection={selection} /></td> : null}
-        {workspace.mode === 'advanced' ? <td className="whitespace-nowrap"><AssignmentClassBadge row={row} /></td> : null}
-        {showSource ? <td className="whitespace-nowrap text-secondary">{provenanceLabel(row)}</td> : null}
+    const queryCell = (
+      <td className="tracking-query-cell text-copy-14-strong text-primary">
+        {isEmbed() ? row.queryText : <button
+          type="button" aria-haspopup="dialog" aria-label={`View history for ${row.queryText}`} title="View query history and sources"
+          className="flex min-h-8 w-full items-center justify-between gap-1 rounded text-left hover:underline focus-visible:outline-2 focus-visible:outline-mono-400 pointer-coarse:min-h-11"
+          onClick={event => setHistory({ queryId: row.queryId, trigger: event.currentTarget })}
+        >
+          <span className="min-w-0 wrap-anywhere">{row.queryText}</span>
+          <ChevronRight aria-hidden="true" size={15} className="shrink-0 text-secondary" />
+        </button>}
+      </td>
+    )
+    const metadata = (
+      <>
+        {showClass ? <td className="whitespace-nowrap text-copy-13 text-secondary" data-label="Class">{assignmentClasses(row, selection)}</td> : null}
+        {showSource ? <td className="whitespace-nowrap text-copy-13 text-secondary" data-label="Source">{provenanceLabel(row)}</td> : null}
         {showMeasurement ? <td className="whitespace-nowrap"><MeasurementStateBadge row={row} outsidePlan={workspace.mode === 'advanced' && row.assignments.length === 0} dateOnly={grouped} /></td> : null}
-        <td className="measurement-table-actions whitespace-nowrap text-right">
-          {isEmbed() ? null : grouped ? (
-            // Under topics, a row's actions are icons that show on pointing or focus.
-            <div className="tracking-row-icons">
-              <WriteButton type="button" variant="ghost" size="icon" className="size-8" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} title="Edit" onClick={() => openEdit(row)}>
-                <Pencil aria-hidden="true" size={16} />
-              </WriteButton>
-              {canWrite ? (
-                <span className="tracking-move" title="Move to topic">
-                  <FolderInput aria-hidden="true" size={16} />
-                  <select
-                    ref={element => {
-                      if (element) topicSelects.current.set(row.queryId, element)
-                      else topicSelects.current.delete(row.queryId)
-                    }}
-                    aria-label={`Move ${row.queryText} to a topic`}
-                    className="tracking-move-select"
-                    value={topicId ?? ''}
-                    onChange={event => { void assignTopic(row, event.target.value || null) }}
-                  >
-                    {topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
-                    <option value="">{UNASSIGNED_TOPIC_NAME}</option>
-                  </select>
-                </span>
-              ) : null}
-              <WriteButton type="button" variant="ghost" size="icon" className="size-8" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} title="Remove" onClick={() => openRemoval(row)}>
-                <Trash2 aria-hidden="true" size={16} />
-              </WriteButton>
-            </div>
-          ) : (
-            <div className="tracking-row-actions flex min-w-max justify-end gap-2">
-              <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} onClick={() => openEdit(row)}>
-                <Pencil aria-hidden="true" size={13} /> Edit
-              </WriteButton>
-              <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} onClick={() => openRemoval(row)}>
-                <Trash2 aria-hidden="true" size={13} /> Remove
-              </WriteButton>
-            </div>
-          )}
-        </td>
-      </tr>
+        {editable && <td className="measurement-table-actions whitespace-nowrap text-right">
+          <div className="tracking-row-actions flex min-w-max items-center justify-end gap-0.5 max-sm:min-w-0">
+            <WriteButton type="button" variant="ghost" size="sm" className="px-2" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} title="Edit" onClick={event => openEdit(row, event.currentTarget)}>
+              <Pencil aria-hidden="true" size={14} /> Edit
+            </WriteButton>
+            {grouped ? (
+              <span className="tracking-move tracking-secondary-action" title="Move to topic">
+                <FolderInput aria-hidden="true" size={16} />
+                <select
+                  ref={element => {
+                    if (element) topicSelects.current.set(row.queryId, element)
+                    else topicSelects.current.delete(row.queryId)
+                  }}
+                  aria-label={`Move ${row.queryText} to a topic`}
+                  className="tracking-move-select"
+                  value={topicId ?? ''}
+                  onChange={event => { void assignTopic(row, event.target.value || null) }}
+                >
+                  {topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
+                  <option value="">{UNASSIGNED_TOPIC_NAME}</option>
+                </select>
+              </span>
+            ) : null}
+            <WriteButton type="button" variant="ghost" size="icon" className="tracking-secondary-action size-8" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} title="Remove" onClick={event => openRemoval(row, event.currentTarget)}>
+              <Trash2 aria-hidden="true" size={14} />
+            </WriteButton>
+          </div>
+        </td>}
+      </>
+    )
+    if (!advanced) return <tr key={row.queryId}>{queryCell}{metadata}</tr>
+    return (
+      <AssignedQueryRow
+        key={row.queryId} assignmentScope={assignmentScope}
+        row={row} labels={labels} selection={selection} columnCount={columnCount} showMarket={showMarket}
+        queryCell={queryCell} metadata={metadata}
+      />
     )
   }
 
@@ -593,26 +644,69 @@ function TrackedQueriesWorkspace({
   }
 
   return (
-    <div className="query-tracking-workspace space-y-4">
+    <div className="query-tracking-workspace space-y-6">
+      {action && editable && (
+        <fieldset disabled={isCommitting} aria-busy={isCommitting} className="min-w-0">
+        <TrackingComposer
+          workspace={workspace}
+          templates={templates}
+          action={action}
+          draft={draft}
+          onDraftChange={(next) => { setDraft(next); setReviewedMutation(null) }}
+          onClose={closeAction}
+          missing={refusals > 0 ? missing : {}}
+          refusals={refusals}
+          isPreviewing={isPreviewing}
+          editorHeadingRef={editorHeadingRef}
+          onReview={() => {
+            if (!mutation) {
+              setRefused({ action, times: refusals + 1 })
+              return
+            }
+            setReviewedMutation(mutation)
+            onPreview(mutation)
+          }}
+        />
+        </fieldset>
+      )}
+
+      {editable && preview && reviewedMutation && action && (
+        <TrackingPreview
+          preview={preview}
+          workspace={workspace}
+          isCommitting={isCommitting}
+          sweepActive={publishGuard?.sweepActive ?? false}
+          onConfirm={asyncHandler(async () => {
+            const saved = await onCommit({
+              ...reviewedMutation,
+              expectedWorkspaceVersion: preview.workspaceVersion,
+              previewToken: preview.previewToken,
+              reviewedAt: preview.reviewedAt,
+            })
+            if (saved) closeAction()
+          })}
+        />
+      )}
+
       <section aria-label="Tracked queries">
-        <div className="flex flex-wrap items-end gap-3">
-          {workspace.mode === 'advanced' ? <TrackingQueryTypeFilter selection={selection} onSelectionChange={onSelectionChange} /> : null}
+        <div className="flex flex-wrap items-center gap-2">
           <DataTableSearch
             value={table.query}
             onChange={table.setQuery}
             label="Filter tracked queries"
-            placeholder="Search tracked queries"
-            className="min-w-64 flex-[2]"
+            placeholder={topicGroups ? 'Find a query or topic' : workspace.mode === 'advanced' ? 'Find a query, property or market' : 'Find a query'}
+            className="min-w-0 basis-full sm:max-w-sm sm:flex-1 sm:basis-56"
           />
-          {!isEmbed() && (
-            <div ref={addQueryRef}><WriteButton type="button" size="sm" disabled={isCommitting} onClick={() => openAdd()}>
-              <Plus aria-hidden="true" size={14} />
+          {workspace.mode === 'advanced' ? <TrackingQueryTypeFilter selection={selection} onSelectionChange={onSelectionChange} /> : null}
+          {editable && (
+            <div className="ml-auto" ref={addQueryRef}><WriteButton type="button" size="lg" disabled={isCommitting} onClick={() => openAdd()}>
+              <Plus aria-hidden="true" size={16} />
               Add query
             </WriteButton></div>
           )}
           {topicsEnabled && canWrite && topicList ? (
-            <Button ref={newTopicRef} type="button" size="sm" variant="outline" aria-expanded={creatingTopic} onClick={() => setCreatingTopic(true)}>
-              <FolderPlus aria-hidden="true" size={14} />
+            <Button ref={newTopicRef} type="button" size="lg" variant="outline" aria-expanded={creatingTopic} onClick={() => setCreatingTopic(true)}>
+              <FolderPlus aria-hidden="true" size={16} />
               New topic
             </Button>
           ) : null}
@@ -632,10 +726,14 @@ function TrackedQueriesWorkspace({
             <Button type="button" size="sm" variant="outline" onClick={() => { void topicsQuery.refetch() }}>Retry</Button>
           </div>
         ) : null}
-        <p className="tracking-count-line">
-          <span>{table.totalRows.toLocaleString('en-US')} {table.totalRows === 1 ? 'query' : 'queries'}</span>
-          {sharedState ? <><span className="sr-only">, all</span> <MeasurementStateBadge row={sharedState} /></> : null}
-        </p>
+        <div className="tracking-count-line">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span>{table.totalRows.toLocaleString('en-US')} {table.totalRows === 1 ? 'query' : 'queries'}</span>
+            {sharedState ? <><span className="sr-only">, all</span> <MeasurementStateBadge row={sharedState} /></> : null}
+          </div>
+          {sharedClass && <span>· {sharedClass}</span>}
+          {sharedSource && <span>· {sharedSource}</span>}
+        </div>
         {selection.measurementScope === 'group' ? <p className="mt-1 text-copy-13 text-secondary">Queries belong to properties, so a shared query can also cover other groups.</p> : null}
 
         {workspace.mode === 'advanced' && !workspace.active ? <p className="mt-3 text-copy-14 text-caution">Publish your measurement setup before running a sweep.</p> : null}
@@ -645,22 +743,34 @@ function TrackedQueriesWorkspace({
             {table.hasQuery ? 'No tracked queries match that search.' : 'No tracked queries in this scope yet.'}
           </p>
         ) : (
-          <div className="mt-5 overflow-x-auto">
-            <table className={`evidence-table measurement-responsive-table table-auto ${workspace.mode === 'advanced' ? 'tracking-table-advanced min-w-[760px]' : topicGroups && !showMeasurement ? '' : 'min-w-[520px]'}${topicGroups ? ' tracking-table-grouped' : ''}`}>
-              <thead>
-                <tr><th>Query</th>{workspace.mode === 'advanced' ? <><th>Scope</th><th className="tracking-fit-cell">Class</th></> : null}{showSource ? <th className="tracking-fit-cell">Source</th> : null}{showMeasurement ? <th className="tracking-fit-cell">Measurement</th> : null}<th className="measurement-table-actions"><span className="sr-only">Actions</span></th></tr>
+          <div className="mt-3 overflow-x-auto">
+            <table ref={trackedTable} tabIndex={-1} className={`scroll-mt-24 evidence-table measurement-responsive-table tracking-table table-auto${workspace.mode === 'advanced' ? ' tracking-table-advanced' : ''}${topicGroups ? ' tracking-table-grouped' : ''}`}>
+              <thead className={topicGroups && !showSource && !showMeasurement ? 'sr-only' : undefined}>
+                <tr>
+                  <th>Query</th>
+                  {advanced && <th scope="col" className="tracking-property-column">Property</th>}
+                  {showMarket && <th scope="col" className="tracking-market-column">Market</th>}
+                  {showClass && <th className="tracking-fit-cell">Class</th>}
+                  {showSource && <th className="tracking-fit-cell">Source</th>}
+                  {showMeasurement && <th className="tracking-fit-cell">Measurement</th>}
+                  {editable && <th className="measurement-table-actions"><span className="sr-only">Actions</span></th>}
+                </tr>
               </thead>
-              {topicGroups ? topicGroups.map(group => (
-                <tbody key={group.topic?.id ?? 'unassigned'}>
+              {topicGroups ? topicGroups.map(group => {
+                const id = group.topic?.id ?? null
+                const collapsed = !table.hasQuery && collapsedTopics.has(id)
+                return <tbody key={group.topic?.id ?? 'unassigned'}>
                   <TopicGroupHeading
                     topic={group.topic}
+                    collapsed={collapsed}
+                    onToggle={table.hasQuery || !group.rows.length ? undefined : () => setTopicCollapsed(id, !collapsed)}
                     queryCount={group.topic ? group.topic.queries.length : topicList?.unassigned.length ?? group.rows.length}
                     colSpan={columnCount}
                     canWrite={canWrite}
                     onRename={renameTopic}
                     onDelete={deleteTopic}
                   />
-                  {group.rows.length === 0 ? (
+                  {collapsed ? null : group.rows.length === 0 ? (
                     <tr>
                       <td colSpan={columnCount} className="text-copy-13 text-secondary">
                         <span className="tracking-topic-sticky block">
@@ -670,7 +780,7 @@ function TrackedQueriesWorkspace({
                     </tr>
                   ) : group.rows.map(row => renderRow(row))}
                 </tbody>
-              )) : (
+              }) : (
                 <tbody>{table.rows.map(row => renderRow(row))}</tbody>
               )}
             </table>
@@ -683,51 +793,371 @@ function TrackedQueriesWorkspace({
             visibleRows={table.rows.length}
             totalRows={table.totalRows}
             itemLabel="queries"
-            onPageChange={table.setPage}
+            onPageChange={page => {
+              table.setPage(page)
+              trackedTable.current?.focus({ preventScroll: true })
+              if (typeof trackedTable.current?.scrollIntoView === 'function') trackedTable.current.scrollIntoView({ block: 'start' })
+            }}
           />
         )}
       </section>
-
-      {action && !isEmbed() && (
-        <fieldset disabled={isCommitting} aria-busy={isCommitting} className="m-0 min-w-0 border-0 p-0">
-        <TrackingComposer
-          workspace={workspace}
-          templates={templates}
-          action={action}
-          draft={draft}
-          onDraftChange={(next) => { setDraft(next); setReviewedMutation(null) }}
-          onClose={closeAction}
-          canReview={canReview}
-          isPreviewing={isPreviewing}
-          editorHeadingRef={editorHeadingRef}
-          onReview={() => {
-            if (!mutation) return
-            setReviewedMutation(mutation)
-            onPreview(mutation)
-          }}
-        />
-        </fieldset>
-      )}
-
-      {preview && reviewedMutation && action && (
-        <TrackingPreview
-          preview={preview}
-          workspace={workspace}
-          isCommitting={isCommitting}
-          sweepActive={publishGuard?.sweepActive ?? false}
-          onConfirm={asyncHandler(async () => {
-            const saved = await onCommit({
-              ...reviewedMutation,
-              expectedWorkspaceVersion: preview.workspaceVersion,
-              previewToken: preview.previewToken,
-              reviewedAt: preview.reviewedAt,
-            })
-            if (saved) closeAction()
-          })}
-        />
-      )}
+      {history && historyRow && !isEmbed() ? <TrackedQueryHistory
+        key={JSON.stringify([projectName, workspace.workspaceVersion, scopeValue(selection), selection.queryClass, historyRow.queryId])}
+        projectName={projectName} row={historyRow} mode={workspace.mode} selection={selection}
+        scopeLabel={[topicNames.get(topicOf(historyRow) ?? ''), selectionScopeLabel(selection, workspace)].filter(Boolean).join(' · ')}
+        onClose={() => setHistory(null)}
+        onClosed={() => history.trigger.focus({ preventScroll: true })}
+      /> : null}
     </div>
   )
+}
+
+const HISTORY_BATCH = 4
+const TRACKED_CLASS = { branded: 'Branded', 'non-brand': 'Non-brand', unknown: 'Unclassified' }
+const QUERY_PICKER = 'h-9 max-w-full rounded-md border border-default bg-surface px-2 text-label-14 text-primary hover:border-strong focus-visible:ring-2 focus-visible:ring-mono-400 pointer-coarse:min-h-11'
+
+interface SavedObservation {
+  key: string
+  answer: VisibilityReportEvidenceRow
+  projectId: string
+  context: string
+  contextKey: string
+  revision: number | null
+  modelChoice: string
+  comparisonScope: string | null
+  partial: boolean
+}
+
+/** The location is only a label. Advanced comparisons also require the
+ * same execution key within the exact frozen plan revision. */
+export function savedComparisonScope(
+  query: { queryId: string | null; marketKeys?: string[] } | undefined,
+  answer: Pick<VisibilityReportEvidenceRow, 'queryKey' | 'query' | 'model' | 'provider' | 'location' | 'targetKeys'>,
+  queryClass: VisibilityReportResponse['populations'][number]['queryClass'],
+  revision: number | null,
+  advanced: boolean,
+) {
+  return query?.queryId && answer.model && (!advanced || (revision && answer.targetKeys.length))
+    ? JSON.stringify([query.queryId, answer.queryKey, revision, answer.query, queryClass, answer.provider, answer.location, [...answer.targetKeys].sort(), [...(query.marketKeys ?? [])].sort()])
+    : null
+}
+
+/** A single snapshot can have independent verdicts in two different frozen classes. */
+export function savedObservations(report: VisibilityReportResponse, projectId: string): SavedObservation[] {
+  const advanced = report.selection.mode === 'advanced'
+  const label = (kind: 'property' | 'market', key: string) => report.scopeOptions.find(option => option.kind === kind && option.id === key)?.label ?? key
+  return report.populations.flatMap(population => population.evidence.items.map(answer => {
+    const query = population.queries.items.find(item => item.queryKey === answer.queryKey && Array.isArray(item.sourceSnapshotIds) && item.sourceSnapshotIds.includes(answer.answerId))
+    const revision = report.selection.measurement.measuredRevision
+    const properties = answer.targetKeys.map(key => label('property', key))
+    const markets = query?.marketKeys ?? []
+    const context = [
+      TRACKED_CLASS[population.queryClass],
+      advanced && properties.length ? `${properties.length > 1 ? 'Any of ' : ''}${properties.join(', ')}` : null,
+      advanced ? !query ? 'Market unavailable' : markets.length ? `Market · ${markets.map(key => label('market', key)).join(', ')}` : 'No market' : null,
+      answer.location ? `Requested location · ${answer.location}` : 'No location requested',
+    ].filter(Boolean).join(' · ')
+    const comparisonScope = savedComparisonScope(query, answer, population.queryClass, revision, advanced)
+    return {
+      key: JSON.stringify([answer.runId, answer.answerId, population.queryClass, answer.queryKey]),
+      answer, projectId, context, comparisonScope, revision,
+      contextKey: JSON.stringify([population.queryClass, [...answer.targetKeys].sort(), [...markets].sort(), answer.location, context]),
+      modelChoice: JSON.stringify([answer.provider, answer.model]),
+      partial: report.selection.measurement.state === 'partial',
+    }
+  }))
+}
+
+function HistorySignalCell({ signal, answer }: { signal: 'mentioned' | 'cited'; answer: VisibilityReportEvidenceRow }) {
+  const value = answer[signal]
+  const unavailable = signal === 'mentioned'
+    ? answer.mentionUnavailableReason === 'identity-ambiguous' ? VISIBILITY_DISPLAY_COPY.ambiguous : 'Not checked'
+    : answer.citationUnavailableReason === 'citation-not-measured' ? CITATION_NOT_MEASURED.label : 'Not checked'
+  return <td className="px-1 text-center text-copy-13 text-secondary max-md:px-0 max-md:text-left">
+    <span className="mr-1 md:hidden">{signal === 'mentioned' ? 'Mentioned' : 'Cited'}</span>
+    {value === null ? unavailable : value
+      ? <span className="inline-flex items-center gap-1 align-middle text-positive"><CircleCheck aria-hidden="true" size={14} />Yes</span>
+      : <span className="inline-flex items-center gap-1 align-middle"><CircleMinus aria-hidden="true" size={14} />No</span>}
+  </td>
+}
+
+function HistorySignals({ answer }: { answer: VisibilityReportEvidenceRow }) {
+  return <div className="flex flex-wrap gap-1.5">
+    <ToneBadge tone={answer.mentioned ? 'positive' : 'neutral'}>{answer.mentioned === null
+      ? answer.mentionUnavailableReason === 'identity-ambiguous' ? VISIBILITY_DISPLAY_COPY.ambiguous : 'Mention not checked'
+      : answer.mentioned ? 'Mentioned' : 'Not mentioned'}</ToneBadge>
+    <ToneBadge tone={answer.cited ? 'positive' : 'neutral'}>{answer.cited === null
+      ? answer.citationUnavailableReason === 'citation-not-measured' ? CITATION_NOT_MEASURED.signal : 'Citation not checked'
+      : answer.cited ? 'Cited' : 'Not cited'}</ToneBadge>
+  </div>
+}
+
+export function HistoryAnswer({ observation }: { observation: SavedObservation }) {
+  const { answer, projectId } = observation
+  // Only the opened observation needs a full run. That run supplies the exact
+  // text and requested model, never the project-wide verdicts for a Property.
+  const run = useRunDetail(answer.runId)
+  const snapshot = run.data?.projectId === projectId && run.data.id === answer.runId
+    ? run.data.snapshots?.find(item => item.id === answer.answerId && item.runId === answer.runId && item.provider === answer.provider)
+    : undefined
+  const grounding = snapshot?.groundingSources ?? []
+  const urls = answer.sources.length ? answer.sources : snapshot?.citedUrls ?? []
+  const sources = urls.length ? urls.map(uri => ({ uri, title: grounding.find(source => source.uri === uri)?.title })) : grounding
+  const domains = snapshot?.citedDomains ?? []
+  const partial = snapshot?.captureStatus === CitedUrlCaptureStatuses.partial
+  const linkedHosts = new Set(urls.map(hostOf))
+  const remaining = partial && urls.length ? new Set([
+    ...domains.filter(domain => !linkedHosts.has(hostOf(domain))),
+    ...grounding.flatMap(source => source.title && !urls.includes(source.uri) ? [source.title] : []),
+  ]) : null
+  return <article className="min-w-0 space-y-3 [overflow-wrap:anywhere]" aria-label={formatSweepInstant(answer.createdAt)}>
+    <div>
+      <time dateTime={answer.createdAt} className="text-copy-13 text-secondary">{formatSweepInstant(answer.createdAt)}</time>
+      <h3 className="text-heading-16 text-heading">{providerDisplayName(answer.provider)}</h3>
+      <p className="mt-1 text-copy-13 text-secondary">{observation.context}{observation.revision && ` · Revision ${observation.revision}`}</p>
+      <p className="text-copy-13 text-primary">Served model · {answer.model ?? 'Not disclosed'}</p>
+      {snapshot && <p className="text-copy-13 text-secondary">Requested model · {snapshot.model ?? 'Not recorded'}</p>}
+      {snapshot?.supportedContext && <p className="text-copy-13 text-secondary">Provider location · {snapshot.supportedContext.status}{snapshot.supportedContext.resolved ? ` · ${snapshot.supportedContext.resolved.label}` : ''}</p>}
+      {observation.partial && <p className="text-copy-13 text-caution">Partial check</p>}
+    </div>
+    <HistorySignals answer={answer} />
+    {run.isPending ? <p role="status">Loading saved answer…</p>
+      : !snapshot || run.isError ? <div role="alert" className="text-copy-14 text-secondary">
+        Saved answer unavailable. <Button variant="outline" size="sm" onClick={() => { void run.refetch() }}>Retry answer</Button>
+      </div> : snapshot.answerText ? <AnswerMarkdown headingLevel={4} copyable>{snapshot.answerText}</AnswerMarkdown>
+        : <p className="text-copy-14 text-secondary">Answer text unavailable.</p>}
+    {sources.length || domains.length ? <details open className="border-t border-default pt-2">
+      <summary className="cursor-pointer py-1 text-label-14-strong text-heading">{urls.length ? ANSWER_SOURCES_LABEL : sources.length ? 'Grounding sources' : 'Cited domains'} ({sources.length || domains.length})</summary>
+      {partial && <p className="text-copy-13 text-caution">
+        {snapshot.resolvedCount != null && snapshot.sourceCount != null
+          ? `${snapshot.resolvedCount} of ${snapshot.sourceCount} source links resolved`
+          : 'Some source links could not be resolved.'}
+      </p>}
+      <ul className="mt-2 space-y-2 text-copy-14 text-secondary">
+        {sources.length ? sources.map(({ uri, title }, index) => <li key={index}><SourceLink url={uri} title={title} /></li>)
+          : domains.map(domain => <li key={domain}>{domain}</li>)}
+        {remaining && Array.from(remaining, label => <li key={label}>{label}</li>)}
+      </ul>
+    </details> : !run.isPending && <p className="text-copy-13 text-secondary">{answer.citationUnavailableReason === 'citation-not-measured' ? CITATION_NOT_MEASURED.sources : 'No source links saved.'}</p>}
+  </article>
+}
+
+function TrackedQueryHistory({ projectName, row, mode, selection, scopeLabel, onClose, onClosed }: {
+  projectName: string
+  row: QueryTrackingTrackedRow
+  mode: QueryTrackingWorkspaceResponse['mode']
+  selection: NonNullable<QueriesSectionProps['selection']>
+  scopeLabel: string
+  onClose: () => void
+  onClosed: () => void
+}) {
+  const [limit, setLimit] = useState(HISTORY_BATCH)
+  const [model, setModel] = useState('')
+  const [context, setContext] = useState('')
+  const [selectedKey, setSelectedKey] = useState('')
+  const [earlierKey, setEarlierKey] = useState('')
+  const back = useRef<HTMLButtonElement>(null)
+  const opener = useRef<HTMLButtonElement | null>(null)
+  // Reuse the project dashboard's run list. Simple multi-location sweeps
+  // have one distinct run ID per location, even at identical timestamps.
+  const runsQuery = useQuery({
+    ...getApiV1ProjectsByNameRunsOptions({ client: heyClient, path: { name: projectName }, query: { kind: RunKinds['answer-visibility'] } }),
+    staleTime: RUNS_STALE_MS,
+  })
+  const runs = (runsQuery.data ?? []).filter(run => run.trigger !== RunTriggers.probe
+    && (run.status === RunStatuses.completed || run.status === RunStatuses.partial)
+    && Boolean(run.measurementPlanVersionId) === (mode === 'advanced')).reverse()
+  const loaded = runs.slice(0, limit)
+  function reportOptions(runId: string, identity: { queryId: string } | { queryKey: string }) {
+    return {
+      ...getApiV1ProjectsByNameVisibilityReportOptions({
+        client: heyClient, path: { name: projectName },
+        query: {
+          mode, runId, ...identity, limit: 100,
+          scope: selection.measurementScope, scopeKey: selection.measurementScopeKey,
+          queryClass: mode === 'advanced' ? selection.queryClass : 'all',
+        },
+      }),
+      retry: false,
+      staleTime: RUNS_STALE_MS,
+    }
+  }
+  // Simple executions use the tracked ID as their report key. Advanced
+  // executions have separate frozen keys which only the report can supply.
+  const reports = useQueries({ queries: loaded.map(run => reportOptions(run.id,
+    mode === 'simple' ? { queryKey: row.queryId } : { queryId: row.queryId })) })
+  const observations = reports.flatMap(({ data }, index) => data && data.selection.run.id === loaded[index].id
+    ? savedObservations(data, loaded[index].projectId).filter(item => item.answer.runId === loaded[index].id) : [])
+    .sort((a, b) => b.answer.createdAt.localeCompare(a.answer.createdAt) || a.key.localeCompare(b.key))
+  const models = new Map(observations.map(({ modelChoice, answer }) => [modelChoice,
+    [providerDisplayName(answer.provider), answer.model && answer.model === openRouterRouteModel(answer.provider) ? null : answer.model ?? 'Model not disclosed'].filter(Boolean).join(' · ')]))
+  const contexts = new Map(observations.map(item => [item.contextKey, item.context]))
+  const visible = observations.filter(item => (!model || item.modelChoice === model) && (!context || item.contextKey === context))
+  const sharedContext = visible.length > 0 && visible.every(item => item.contextKey === visible[0].contextKey) ? visible[0].context : null
+
+  // Query-ID reports omit bodies. Ask for one execution at most per check,
+  // never a request per row. Ambiguous checks wait for a narrower filter.
+  const previewRequests = mode === 'simple' ? [] : loaded.flatMap(run => {
+    const rows = visible.filter(item => item.answer.runId === run.id)
+    const first = rows.at(0)
+    if (!first?.revision || rows.every(item => item.answer.answerText)
+      || rows.some(item => item.answer.queryKey !== first.answer.queryKey)) return []
+    return [{ run, queryKey: first.answer.queryKey }]
+  })
+  const previews = useQueries({ queries: previewRequests.map(({ run, queryKey }) => ({
+    ...reportOptions(run.id, { queryKey }), enabled: !selectedKey,
+  })) })
+  const excerpts = new Map<string, SavedObservation>()
+  const loadingPreviews = new Set<string>()
+  previews.forEach(({ data, isPending }, index) => {
+    const { run, queryKey } = previewRequests[index]
+    if (isPending) loadingPreviews.add(run.id)
+    if (!data || data.selection.run.id !== run.id) return
+    for (const item of savedObservations(data, run.projectId)) {
+      if (item.answer.runId === run.id && item.answer.queryKey === queryKey) excerpts.set(item.key, item)
+    }
+  })
+  function excerpt(item: SavedObservation) {
+    if (item.answer.answerText) return item.answer.answerText
+    const candidate = excerpts.get(item.key)
+    if (candidate && candidate.revision === item.revision && candidate.answer.provider === item.answer.provider
+      && candidate.contextKey === item.contextKey && candidate.answer.model === item.answer.model) return candidate.answer.answerText
+    return null
+  }
+  const selected = observations.find(item => item.key === selectedKey)
+  const previous = selected?.comparisonScope ? observations.filter(item => item.comparisonScope === selected.comparisonScope
+    && item.answer.runId !== selected.answer.runId && item.answer.createdAt < selected.answer.createdAt) : []
+  const earlier = previous.find(item => item.key === earlierKey)
+  const pending = reports.some(report => report.isPending)
+  const more = runs.length > loaded.length && <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => setLimit(value => value + HISTORY_BATCH)}>Load older checks</Button>
+  const progress = <>
+    {runsQuery.isError && <p role="alert">Could not load checks. <Button variant="outline" size="sm" onClick={() => { void runsQuery.refetch() }}>Retry</Button></p>}
+    {reports.map((report, index) => {
+      const run = loaded[index]
+      const unavailable = parseVisibilityReportScopeErrorDetails(apiErrorDetails(report.error))
+      const capped = report.data?.populations.some(population => population.evidence.nextCursor || population.queries.nextCursor)
+      const reason = unavailable ? 'Scope unavailable for this check' : report.isError ? 'Check unavailable'
+        : report.data?.selection.availability.state === 'unsupported' ? 'Saved plan unsupported'
+          : capped ? 'First 100 observations per class' : null
+      return reason && <p key={run.id} className="mt-2 text-copy-13 text-secondary" role="status">
+        {formatSweepInstant(run.createdAt)} · {reason} {report.isError && !unavailable && <Button variant="outline" size="sm" onClick={() => { void report.refetch() }}>Retry</Button>}
+      </p>
+    })}
+    {(runsQuery.isPending || pending) && <p role="status" className="py-3 text-copy-14 text-secondary">Loading saved checks…</p>}
+  </>
+  function showList() {
+    setSelectedKey('')
+    setEarlierKey('')
+  }
+  useEffect(() => {
+    if (selectedKey) back.current?.focus()
+    else opener.current?.focus()
+  }, [selectedKey])
+
+  return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay-scrim/80 backdrop-blur-sm" />
+      <Dialog.Content className="evidence-modal max-w-[62rem]" onCloseAutoFocus={event => { event.preventDefault(); onClosed() }}
+        onEscapeKeyDown={event => { if (selectedKey) { event.preventDefault(); showList() } }}>
+        <div className="evidence-modal-header">
+          <div className="min-w-0 flex-1">
+            <Dialog.Title className="text-heading-16 text-heading">Query history</Dialog.Title>
+            <Dialog.Description className="mt-5 max-h-[18dvh] overflow-y-auto [overflow-wrap:anywhere]">
+              <span className="block text-heading-16 text-heading">{row.queryText}</span>
+              <span className="mt-1 block text-copy-13 text-secondary">{scopeLabel}{!selectedKey && sharedContext && ` · ${sharedContext}`}</span>
+            </Dialog.Description>
+          </div>
+          <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="Close query history"><X size={16} /></Button></Dialog.Close>
+        </div>
+        <div hidden={Boolean(selectedKey)} className="min-h-0 overflow-y-auto px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center gap-2">
+            {(contexts.size > 1 || context) && <select className={`${QUERY_PICKER} min-w-0 md:max-w-xs`} aria-label="Filter by saved scope and location" value={context} onChange={event => setContext(event.target.value)}>
+              <option value="">All scopes and locations</option>
+              {[...contexts].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>}
+            {(models.size > 1 || model) && <select className={QUERY_PICKER} aria-label="Filter by engine and served model" value={model} onChange={event => setModel(event.target.value)}>
+              <option value="">All engines and models</option>
+              {[...models].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>}
+            {runsQuery.data && <span className="text-copy-13 text-secondary sm:ml-auto">Saved checks · {loaded.length} of {runs.length}</span>}
+          </div>
+          {!selectedKey && progress}
+          {visible.length ? <table aria-label="Saved observations" className="mt-3 w-full text-left text-copy-14 max-md:block">
+            <thead className="text-label-13 text-secondary max-md:sr-only"><tr>
+              <th className="w-24 py-2 pr-2">Saved</th>
+              <th className="w-44 pr-3">Engine and model</th>
+              <th>Answer</th>
+              <th className="w-24 px-1 text-center">Mentioned</th>
+              <th className="w-20 px-1 text-center">Cited</th>
+              <th className="w-9"><span className="sr-only">Open</span></th>
+            </tr></thead>
+            <tbody className="max-md:block">{visible.map(item => {
+              const text = excerpt(item)
+              return <tr key={item.key} className="relative border-t border-default hover:bg-surface-subtle focus-within:bg-surface-subtle max-md:grid max-md:grid-cols-[1fr_1fr_auto] max-md:items-center max-md:gap-2 max-md:py-3">
+                <td className="pr-3 text-copy-13 text-secondary md:py-3">
+                  <time dateTime={item.answer.createdAt} title={formatTimestamp(item.answer.createdAt)}>{formatSweepDay(item.answer.createdAt)}
+                    <span className="block">{formatSweepInstant(item.answer.createdAt, item.answer.createdAt)}</span>
+                  </time>
+                  {item.partial && <span className="block text-copy-13 text-caution">Partial</span>}
+                </td>
+                <td className="pr-3 text-primary [overflow-wrap:anywhere]">
+                  <div className="flex items-start gap-2">
+                    <ConnectionMark id={`provider-${item.answer.provider}`} fallback={Bot} />
+                    <div className="min-w-0">
+                      {providerDisplayName(item.answer.provider)}
+                      {item.answer.model !== openRouterRouteModel(item.answer.provider) || !item.answer.model ? <span className="block text-copy-13 text-secondary">{item.answer.model ?? 'Model not disclosed'}</span> : null}
+                    </div>
+                  </div>
+                </td>
+                <td className="pr-3 text-copy-13 text-secondary [overflow-wrap:anywhere] max-md:col-span-full md:py-3">
+                  {item.answer.query !== row.queryText && <span className="block text-primary">{item.answer.query}</span>}
+                  {!sharedContext && <span className="mb-1 block">{item.context}</span>}
+                  {text ? <div inert className="line-clamp-2 [&_.answer-markdown]:text-copy-13 [&_.answer-markdown]:text-primary [&_a]:text-primary [&_a]:no-underline"><AnswerMarkdown previewLength={140}>{text}</AnswerMarkdown></div>
+                    : <span>{loadingPreviews.has(item.answer.runId) ? 'Loading preview…' : 'Preview unavailable'}</span>}
+                </td>
+                <HistorySignalCell signal="mentioned" answer={item.answer} />
+                <HistorySignalCell signal="cited" answer={item.answer} />
+                <td className="max-md:col-start-3 max-md:row-start-1">
+                  <Button type="button" size="icon" variant="ghost" aria-label="View answer" title="View answer and sources"
+                    className="cursor-pointer after:absolute after:inset-0" onClick={event => {
+                      opener.current = event.currentTarget
+                      setSelectedKey(item.key)
+                    }}><ChevronRight size={16} aria-hidden="true" /></Button>
+                </td>
+              </tr>
+            })}</tbody>
+          </table> : !runsQuery.isPending && !pending && !runsQuery.isError && !reports.some(report => report.isError) && <p className="py-4 text-copy-14 text-secondary">
+            {model || context ? 'No matching observations in the loaded checks.' : 'No saved observations for this query in the loaded checks.'}
+          </p>}
+          {more && <div className="mt-3">{more}</div>}
+        </div>
+        {selectedKey && <div className="min-h-0 space-y-4 overflow-y-auto p-4 sm:p-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button ref={back} variant="outline" size="sm" onClick={showList}>Back to history</Button>
+            {previous.length > 0 && <label className="flex min-w-0 flex-wrap items-center gap-2 text-label-14">
+              Compare models
+              <select className={QUERY_PICKER} value={earlier?.key ?? ''} onChange={event => setEarlierKey(event.target.value)}>
+                <option value="">Choose an earlier answer</option>
+                {previous.map(item => <option key={item.key} value={item.key}>{formatSweepInstant(item.answer.createdAt)} · {item.answer.model}</option>)}
+              </select>
+            </label>}
+            {more}
+          </div>
+          {progress}
+          {!selected ? <p role="status">This observation is no longer available in the loaded checks.</p> : <>
+            {selected.answer.query !== row.queryText && <p className="text-copy-14-strong [overflow-wrap:anywhere]">{selected.answer.query}</p>}
+            {earlier && <p className="text-copy-13 text-secondary">{earlier.answer.model === selected.answer.model
+              ? 'Both answers report the same model ID. Provider changes may still affect results.'
+              : 'The reported models differ. Other factors may also affect the answers.'}</p>}
+            <div className={earlier ? 'grid gap-6 md:grid-cols-2' : 'max-w-prose'}>
+              {earlier && <HistoryAnswer key={earlier.key} observation={earlier} />}
+              <HistoryAnswer key={selected.key} observation={selected} />
+            </div>
+          </>}
+        </div>}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
 }
 
 type QueryTopic = QueryTopicListDto['topics'][number]
@@ -883,7 +1313,9 @@ function TopicCreateForm({ onCreate, onCancel }: {
  * people who can change topics, Rename and Delete in place. Unassigned is not
  * a topic, so it has neither.
  */
-function TopicGroupHeading({ topic, queryCount, colSpan, canWrite, onRename, onDelete }: {
+function TopicGroupHeading({ topic, queryCount, colSpan, canWrite, onRename, onDelete, collapsed, onToggle }: {
+  collapsed: boolean
+  onToggle?: () => void
   topic: QueryTopic | null
   queryCount: number
   colSpan: number
@@ -985,8 +1417,14 @@ function TopicGroupHeading({ topic, queryCount, colSpan, canWrite, onRename, onD
   } else {
     content = (
       <div className="tracking-topic-heading-row">
-        <span className="min-w-0 break-words text-label-14-strong text-heading">{name}</span>
-        <span className="text-label-13 text-secondary">{count}</span>
+        {onToggle ? (
+          <button type="button" aria-expanded={!collapsed} onClick={onToggle}
+            className="flex min-h-8 min-w-0 items-center gap-2 rounded text-left text-label-14-strong text-heading hover:underline focus-visible:outline-2 focus-visible:outline-mono-400 pointer-coarse:min-h-11">
+            <ChevronRight aria-hidden="true" size={16} className={collapsed ? 'shrink-0' : 'shrink-0 rotate-90'} />
+            <span className="wrap-anywhere">{name}</span>
+          </button>
+        ) : <span className="min-w-0 break-words text-label-14-strong text-heading">{name}</span>}
+        <span className="order-last ml-auto text-label-13 text-secondary">{count}</span>
         {topic && canWrite ? (
           <span className="tracking-topic-actions">
             <Button ref={renameRef} type="button" variant="ghost" size="icon" className="size-8" aria-label={`Rename ${name}`} title="Rename" onClick={() => { setDraft(name); setError(null); setMode('rename') }}>
@@ -1073,7 +1511,7 @@ function mutationForAction(
     }
   }
   const input = sourceInputForDraft(draft)
-  if (!input || needsTemplateMarket(draft) || (advanced && !draft.wholeSite && draft.targetKeys.length + draft.groupKeys.length + draft.marketKeys.length === 0)) return null
+  if (!input) return null
   // Simple projects take no audience. Advanced ones always name it, because
   // the server reads an omitted addition audience as every location.
   const audience = advanced ? audienceForDraft(draft, workspace) : undefined
@@ -1105,6 +1543,47 @@ function audienceForDraft(draft: TrackingDraft, workspace: QueryTrackingWorkspac
     ...(draft.marketKeys.length > 0 ? { marketKeys: draft.marketKeys } : {}),
   }
   return Object.keys(audience).length > 0 ? audience : undefined
+}
+
+/** What a form still needs before the server can review it. The words stand at the field they name. */
+type MissingInput = Partial<Record<'query' | 'destination' | 'context', string>>
+
+const NO_MARKET_FOR_TEMPLATE = 'This template needs a market, and this project has no markets. Write a query instead.'
+const SOURCE_MISSING: Record<TrackingDraft['source'], string> = {
+  manual: 'Write a query.',
+  template: 'Choose a template.',
+  research: 'Choose a saved query.',
+  discovery: 'Choose a saved query.',
+}
+
+function missingInput(action: TrackingAction, draft: TrackingDraft, workspace: QueryTrackingWorkspaceResponse): MissingInput {
+  if (action.kind === 'remove') return {}
+  if (action.kind === 'edit') return draft.text.trim() ? {} : { query: SOURCE_MISSING.manual }
+  const missing: MissingInput = {}
+  if (!sourceInputForDraft(draft)) missing.query = SOURCE_MISSING[draft.source]
+  const needsMarket = needsTemplateMarket(draft)
+  if (needsMarket && !workspaceHasMarkets(workspace)) missing.query = NO_MARKET_FOR_TEMPLATE
+  if (workspace.mode === 'simple') return missing
+  if (!draft.wholeSite && draft.targetKeys.length + draft.groupKeys.length + draft.marketKeys.length === 0) {
+    missing.destination = `Tick at least one ${destinationKinds(workspace)}.`
+  } else if (needsMarket && workspaceHasMarkets(workspace)) {
+    missing.destination = draft.wholeSite
+      ? 'Untick Every Property, then tick a market for this template.'
+      : 'Tick a market for this template.'
+  }
+  if (!hasMarketOnlyAudience(draft) && draft.contexts.length === 0) missing.context = 'Choose a location and engines.'
+  return missing
+}
+
+/** What a query can be checked for in this project: "Property", or "Property, group or market". */
+function destinationKinds({ groups, markets }: QueryTrackingWorkspaceResponse): string {
+  const others = [...(groups.length > 0 ? ['group'] : []), ...(markets.length > 0 ? ['market'] : [])]
+  return others.length === 0 ? 'Property' : `${['Property', ...others.slice(0, -1)].join(', ')} or ${others.at(-1)}`
+}
+
+/** Only an Advanced project can name a market in a query. */
+function workspaceHasMarkets({ mode, markets }: QueryTrackingWorkspaceResponse): boolean {
+  return mode === 'advanced' && markets.length > 0
 }
 
 function hasMarketOnlyAudience(draft: TrackingDraft): boolean {
@@ -1167,20 +1646,17 @@ function TrackingQueryTypeFilter({
   onSelectionChange?: QueriesSectionProps['onSelectionChange']
 }) {
   return (
-    <label className="min-w-40 flex-1">
-      <span className="mb-1 block text-label-12-strong text-secondary">Query type</span>
-      <select
-        aria-label="Query type"
-        className="h-11 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-        value={selection.queryClass}
-        onChange={event => onSelectionChange?.({ queryClass: event.target.value })}
-      >
-        <option value="all">All query types</option>
-        <option value="non-brand">Non-brand</option>
-        <option value="branded">Branded</option>
-        <option value="unknown">Unclassified</option>
-      </select>
-    </label>
+    <ChoiceMenu
+      label="Query type"
+      options={[
+        { value: 'all', label: 'All query types' },
+        { value: 'non-brand', label: 'Non-brand' },
+        { value: 'branded', label: 'Branded' },
+        { value: 'unknown', label: 'Unclassified' },
+      ]}
+      value={selection.queryClass}
+      onChange={queryClass => onSelectionChange?.({ queryClass })}
+    />
   )
 }
 
@@ -1190,95 +1666,100 @@ function scopeValue(selection: NonNullable<QueriesSectionProps['selection']>): s
     : 'project'
 }
 
+/** Where a query came from. */
 function provenanceLabel(row: QueryTrackingTrackedRow): string {
   switch (row.provenance?.source) {
-    case 'manual': return 'Manual'
-    case 'template': return 'Template'
-    case 'research': return 'Saved research'
-    case 'discovery': return 'Discovery'
+    case 'manual': return 'Added by hand'
+    case 'template': return 'From a template'
+    case 'research': return 'From research'
+    case 'discovery': return 'From discovery'
     default: return 'Not recorded'
   }
 }
 
-function assignmentScopeLabel(
-  row: QueryTrackingTrackedRow,
-  workspace: QueryTrackingWorkspaceResponse,
-  selection?: NonNullable<QueriesSectionProps['selection']>,
-): string {
+function assignmentLabels(workspace: QueryTrackingWorkspaceResponse) {
   const targetLabels = new Map(workspace.targets.map(target => [target.stableKey, target.label]))
   const groupLabels = new Map(workspace.groups.map(group => [group.stableKey, group.label]))
   const marketLabels = new Map(workspace.markets.map(market => [market.stableKey, market.label]))
-  const allTargetKeys = new Set(row.assignments.map(assignment => assignment.targetKey))
-  if (allTargetKeys.size === 0) return 'Whole site'
-  const relevantAssignments = selection
-    ? row.assignments.filter(assignment => assignmentMatchesSelection(assignment, selection))
-    : row.assignments
-  const relevantTargetKeys = new Set(relevantAssignments.map(assignment => assignment.targetKey))
-
-  if (selection?.measurementScope === 'group') {
-    const inGroup = relevantTargetKeys.size
-    const shared = Math.max(0, allTargetKeys.size - inGroup)
-    return [
-      `${inGroup} ${inGroup === 1 ? 'property' : 'properties'} in this group`,
-      ...(shared ? [`Shared with ${shared} other ${shared === 1 ? 'property' : 'properties'}`] : []),
-    ].join(' · ')
-  }
-
-  const groupKeys = new Set<string>()
-  const marketKeys = new Set<string>()
-  for (const assignment of relevantAssignments) {
-    assignment.groupKeys.forEach(key => groupKeys.add(key))
-    assignment.marketKeys.forEach(key => marketKeys.add(key))
-  }
-  const propertyScope = selection?.measurementScope === 'property' && allTargetKeys.has(selection.measurementScopeKey ?? '')
-  const parts = propertyScope
-    ? allTargetKeys.size === 1 ? ['This property only'] : ['This property', `Shared with ${allTargetKeys.size - 1} other ${allTargetKeys.size === 2 ? 'property' : 'properties'}`]
-    : relevantTargetKeys.size === 1 ? [targetLabels.get([...relevantTargetKeys][0]!) ?? [...relevantTargetKeys][0]!] : [`${relevantTargetKeys.size} properties`]
-  const group = groupKeys.size === 1 ? groupLabels.get([...groupKeys][0]!) ?? [...groupKeys][0]! : null
-  const market = marketKeys.size === 1 ? marketLabels.get([...marketKeys][0]!) ?? [...marketKeys][0]! : null
-  if (group && market && group === market) parts.push(`${group} (group and market)`)
-  else {
-    if (group) parts.push(`Group: ${group}`)
-    else if (groupKeys.size > 1) parts.push(`${groupKeys.size} groups`)
-    if (market) parts.push(`Market: ${market}`)
-    else if (marketKeys.size > 1) parts.push(`${marketKeys.size} markets`)
-  }
-  return parts.join(' · ')
+  return { targetLabels, groupLabels, marketLabels }
 }
 
-function AssignmentScopeDisclosure({
-  row,
-  workspace,
-  selection,
-}: {
+function assignmentSummary(
+  row: QueryTrackingTrackedRow,
+  labels: ReturnType<typeof assignmentLabels>,
+  selection?: NonNullable<QueriesSectionProps['selection']>,
+) {
+  const { targetLabels, marketLabels } = labels
+  const assignments = selection
+    ? row.assignments.filter(assignment => assignmentMatchesSelection(assignment, selection))
+    : row.assignments
+  const targets = new Set(assignments.map(assignment => assignment.targetKey))
+  const groups = new Set(assignments.flatMap(assignment => assignment.groupKeys))
+  const markets = new Set(assignments.flatMap(assignment => assignment.marketKeys))
+  const selectedMarket = selection?.measurementScope === 'market' ? selection.measurementScopeKey : undefined
+  const marketKey = selectedMarket ?? (markets.size === 1 ? [...markets][0] : undefined)
+  const market = marketKey ? marketLabels.get(marketKey) ?? marketKey : markets.size ? `${markets.size} markets` : null
+  const target = [...targets][0]
+  let property = !target ? 'Whole site' : targets.size === 1 ? targetLabels.get(target) ?? target : `${targets.size} properties`
+  if (selection?.measurementScope === 'group' || selection?.measurementScope === 'property') {
+    const allTargetKeys = new Set(row.assignments.map(assignment => assignment.targetKey))
+    const shared = allTargetKeys.size - targets.size
+    property = selection.measurementScope === 'group'
+      ? `${targets.size} ${targets.size === 1 ? 'property' : 'properties'} in this group`
+      : shared ? 'This property' : 'This property only'
+    if (shared) property += ` · Shared with ${shared} other ${shared === 1 ? 'property' : 'properties'}`
+  }
+  return { property, groups, markets, market }
+}
+
+function AssignedQueryRow({ row, labels, selection, columnCount, showMarket, queryCell, metadata, assignmentScope }: {
+  assignmentScope: string
   row: QueryTrackingTrackedRow
-  workspace: QueryTrackingWorkspaceResponse
+  labels: ReturnType<typeof assignmentLabels>
   selection: NonNullable<QueriesSectionProps['selection']>
+  columnCount: number
+  showMarket: boolean
+  queryCell: ReactNode
+  metadata: ReactNode
 }) {
-  const relationships = assignmentRelationships(row, workspace, selection)
-  return (
-    <details className="group min-w-48">
-      <summary className="cursor-pointer rounded px-1 py-1 text-secondary hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500">
-        {assignmentScopeLabel(row, workspace, selection)}
-      </summary>
-      <div className="mt-2 material-base p-2 text-label-12 text-secondary">
+  // Reset details on refresh without remounting the history and editor triggers.
+  const [open, setOpen] = useState(false)
+  useEffect(() => setOpen(false), [assignmentScope])
+  const id = useId()
+  const { property, market } = assignmentSummary(row, labels, selection)
+  const value = showMarket ? market ?? 'None' : property
+  const disclosure = row.assignments.length ? (
+    <button type="button" aria-expanded={open} aria-controls={open ? id : undefined}
+      aria-label={`${value} · Assigned relationships for ${row.queryText}`} title="View assigned relationships"
+      className="tracking-assignment" onClick={() => setOpen(previous => !previous)}>
+      <span>{value}</span>
+      <ChevronRight aria-hidden="true" size={14} />
+    </button>
+  ) : value
+  return <>
+    <tr>
+      {queryCell}
+      <td className="tracking-scope-cell text-copy-13" data-label="Property">{showMarket ? property : disclosure}</td>
+      {showMarket && <td className="tracking-scope-cell text-copy-13" data-label="Market">{disclosure}</td>}
+      {metadata}
+    </tr>
+    {open && <tr id={id} className="tracking-relationships">
+      <td colSpan={columnCount}>
         <p className="text-copy-13-strong text-strong">Assigned relationships</p>
-        <ul className="mt-1 list-disc space-y-1 pl-4">
-          {relationships.map(relationship => <li key={relationship}>{relationship}</li>)}
+        <ul className="mt-1 space-y-1 text-copy-13 text-secondary">
+          {assignmentRelationships(row, labels, selection).map(relationship => <li key={relationship}>{relationship}</li>)}
         </ul>
-      </div>
-    </details>
-  )
+      </td>
+    </tr>}
+  </>
 }
 
 function assignmentRelationships(
   row: QueryTrackingTrackedRow,
-  workspace: QueryTrackingWorkspaceResponse,
+  labels: ReturnType<typeof assignmentLabels>,
   selection: NonNullable<QueriesSectionProps['selection']>,
 ): string[] {
-  const targetLabels = new Map(workspace.targets.map(target => [target.stableKey, target.label]))
-  const groupLabels = new Map(workspace.groups.map(group => [group.stableKey, group.label]))
-  const marketLabels = new Map(workspace.markets.map(market => [market.stableKey, market.label]))
+  const { targetLabels, groupLabels, marketLabels } = labels
   const relevantAssignments = row.assignments.filter(assignment => assignmentMatchesSelection(assignment, selection))
   const relationships = relevantAssignments.map(assignment => {
     const target = targetLabels.get(assignment.targetKey) ?? assignment.targetKey ?? 'Whole site'
@@ -1297,10 +1778,11 @@ function assignmentRelationships(
   return [...new Set(relationships)].length ? [...new Set(relationships)] : ['Whole site']
 }
 
-function AssignmentClassBadge({ row }: { row: QueryTrackingTrackedRow }) {
-  const classes = [...new Set(row.assignments.map(assignment => assignment.queryClass ?? 'unknown'))]
-  const value = classes.join(', ')
-  return <ToneBadge tone={classes.includes('unknown') ? 'caution' : 'neutral'}>{value || 'Unknown'}</ToneBadge>
+function assignmentClasses(row: QueryTrackingTrackedRow, selection: NonNullable<QueriesSectionProps['selection']>): string {
+  const classes = new Set(row.assignments
+    .filter(assignment => assignmentMatchesSelection(assignment, selection))
+    .map(assignment => TRACKED_CLASS[assignment.queryClass ?? 'unknown']))
+  return [...classes].join(', ') || TRACKED_CLASS.unknown
 }
 
 /**
@@ -1309,7 +1791,7 @@ function AssignmentClassBadge({ row }: { row: QueryTrackingTrackedRow }) {
  */
 function MeasurementStateBadge({ row, outsidePlan = false, dateOnly = false }: { row: QueryTrackingTrackedRow; outsidePlan?: boolean; dateOnly?: boolean }) {
   if (outsidePlan) return <ToneBadge tone="neutral">Not in current plan</ToneBadge>
-  if (row.state !== 'tracked') return <ToneBadge tone="caution">Awaiting check</ToneBadge>
+  if (row.state !== 'tracked') return <ToneBadge tone="caution">Awaiting check for current setup</ToneBadge>
   const day = row.lastMeasuredAt
     ? <time className="text-copy-13 text-secondary" dateTime={row.lastMeasuredAt} title={formatTimestamp(row.lastMeasuredAt)}>{formatSweepDay(row.lastMeasuredAt)}</time>
     : null
@@ -1329,6 +1811,13 @@ function sharedMeasurementState(rows: readonly QueryTrackingTrackedRow[]): Query
   return rows.reduce((latest, row) => (row.lastMeasuredAt ?? '') > (latest.lastMeasuredAt ?? '') ? row : latest)
 }
 
+/** Moves the window and the focus to the title of a form that opened. */
+function goToHeading(heading: HTMLHeadingElement | null) {
+  heading?.scrollIntoView?.({ block: 'start' })
+  heading?.focus({ preventScroll: true })
+}
+
+/** The form above the tracked queries: a new query, or a change to one. */
 function TrackingComposer({
   workspace,
   templates,
@@ -1336,7 +1825,8 @@ function TrackingComposer({
   draft,
   onDraftChange,
   onClose,
-  canReview,
+  missing,
+  refusals,
   isPreviewing,
   editorHeadingRef,
   onReview,
@@ -1347,189 +1837,175 @@ function TrackingComposer({
   draft: TrackingDraft
   onDraftChange: (draft: TrackingDraft) => void
   onClose: () => void
-  canReview: boolean
+  /** Empty until someone asks for a review that cannot be made yet. */
+  missing: MissingInput
+  refusals: number
   isPreviewing: boolean
   editorHeadingRef: RefObject<HTMLHeadingElement | null>
   onReview: () => void
 }) {
-  const hasSavedTemplates = templates.length > 0
-  const hasSavedSources = hasSavedTemplates || workspace.savedSources.research.length > 0 || workspace.savedSources.discovery.length > 0
-  if (action.kind === 'remove') {
-    return (
-      <Card className="surface-card">
-        <div className="section-head">
-          <div>
-            <h3>Remove query</h3>
-            <p className="mt-1 text-copy-14 text-secondary">Remove “{action.row.queryText}” from future tracking?</p>
-            <p className="mt-1 text-copy-14 text-secondary">{workspace.mode === 'advanced' ? `${action.audience ? `Only assignments in ${action.scopeLabel} will be removed.` : 'All assignments will be removed.'} ` : ''}Earlier results stay unchanged.</p>
-          </div>
-        </div>
-        <ComposerActions canReview={canReview} isPreviewing={isPreviewing} onCancel={onClose} onReview={onReview} />
-      </Card>
-    )
-  }
-
-  if (action.kind === 'edit') {
-    return (
-      <Card className="surface-card">
-        <div className="section-head section-head-inline gap-4">
-          <h3 ref={editorHeadingRef} tabIndex={-1}>Edit query</h3>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-        </div>
-        <p className="mt-3 text-copy-14 text-secondary">
-          {workspace.mode === 'advanced' ? `${action.audience ? `Changes apply only to assignments in ${action.scopeLabel}.` : 'Changes apply to every assignment of this query.'} ` : ''}Earlier results stay unchanged.
-        </p>
-        <div className="mt-4 max-w-2xl space-y-4">
-          <label className="block" htmlFor="tracking-query-text">
-            <span className="text-label-12-strong text-secondary">Query text</span>
-            <textarea
-              id="tracking-query-text"
-              className="mt-1 min-h-28 w-full rounded-md border border-default bg-surface px-3 py-2 text-copy-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-              value={draft.text}
-              onChange={event => onDraftChange({ ...draft, text: event.target.value })}
-            />
-          </label>
-          {workspace.mode === 'advanced' && (
-            <label className="block" htmlFor="tracking-query-class">
-              <span className="text-label-12-strong text-secondary">Classification</span>
-              <select
-                id="tracking-query-class"
-                className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-                value={draft.queryClass}
-                onChange={event => onDraftChange({ ...draft, queryClass: event.target.value as TrackingDraft['queryClass'] })}
-              >
-                <option value="keep">Keep existing classifications</option>
-                <option value="auto">Automatic</option>
-                <option value="branded">Branded</option>
-                <option value="non-brand">Non-brand</option>
-              </select>
-            </label>
-          )}
-          {workspace.mode === 'advanced' ? <p className="text-copy-14 text-secondary">Locations and engines stay unchanged.</p> : null}
-        </div>
-        <ComposerActions canReview={canReview} isPreviewing={isPreviewing} onCancel={onClose} onReview={onReview} />
-      </Card>
-    )
-  }
+  const formRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (refusals > 0) formRef.current?.querySelector<HTMLElement>('[data-missing] :is(textarea, select, input)')?.focus()
+  }, [refusals])
+  const advanced = workspace.mode === 'advanced'
+  const title = action.kind === 'add' ? 'Add query' : action.kind === 'edit' ? 'Edit query' : 'Remove query'
 
   return (
-    <Card className="surface-card">
-      <div className="section-head section-head-inline gap-4">
-        <h3 ref={editorHeadingRef} tabIndex={-1}>Add query</h3>
-        <Button type="button" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-      </div>
-
-      <div className={`mt-4 grid gap-4 ${workspace.mode === 'advanced' ? 'lg:grid-cols-[minmax(250px,0.8fr)_minmax(0,1.2fr)]' : 'max-w-2xl'}`}>
-        <div className="space-y-4">
-          {draft.source === 'manual' ? (
-            <label className="block" htmlFor="tracking-query-text">
-              <span className="text-label-14-strong text-secondary">Query</span>
-              <textarea
-                id="tracking-query-text"
-                className="mt-1 min-h-28 w-full rounded-md border border-default bg-surface px-3 py-2 text-copy-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-                placeholder="e.g. How do teams compare AEO platforms?"
-                value={draft.text}
-                onChange={(event) => onDraftChange({ ...draft, text: event.target.value })}
-              />
-            </label>
-          ) : null}
-
-          {draft.source === 'template' ? (
-            <TemplateSourceField templates={templates} advanced={workspace.mode === 'advanced'} draft={draft} onDraftChange={onDraftChange} />
-          ) : null}
-
-          {draft.source === 'research' ? (
-            <SavedSourceField
-              id="tracking-research-source"
-              label="Saved research query"
-              value={draft.researchRunQueryId}
-              options={workspace.savedSources.research.map(candidate => ({ id: candidate.researchRunQueryId, label: candidate.queryText, detail: candidate.researchRunId }))}
-              onChange={(researchRunQueryId) => onDraftChange({ ...draft, researchRunQueryId })}
-            />
-          ) : null}
-
-          {draft.source === 'discovery' ? (
-            <SavedSourceField
-              id="tracking-discovery-source"
-              label="Discovery query"
-              value={draft.discoveryProbeId}
-              options={workspace.savedSources.discovery.map(candidate => ({ id: candidate.discoveryProbeId, label: candidate.queryText, detail: candidate.discoverySessionId }))}
-              onChange={(discoveryProbeId) => onDraftChange({ ...draft, discoveryProbeId })}
-            />
-          ) : null}
-
-          {hasSavedSources ? <label className="block" htmlFor="tracking-query-source">
-            <span className="text-label-14-strong text-secondary">Query source</span>
-            <select
-              id="tracking-query-source"
-              className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-              value={draft.source}
-              onChange={(event) => onDraftChange({ ...draft, source: event.target.value as TrackingDraft['source'] })}
-            >
-              <option value="manual">Write a query</option>
-              {hasSavedTemplates ? <option value="template">Saved template</option> : null}
-              {workspace.savedSources.research.length > 0 ? <option value="research">Saved research</option> : null}
-              {workspace.savedSources.discovery.length > 0 ? <option value="discovery">Discovery result</option> : null}
-            </select>
-          </label> : null}
-        </div>
-
-        {workspace.mode === 'advanced' ? <AssignmentSelector workspace={workspace} draft={draft} onDraftChange={onDraftChange} /> : null}
-      </div>
-
-      {workspace.mode === 'advanced' && !hasMarketOnlyAudience(draft) ? (
-        <div className="mt-4">
-          <TrackingContextSelector workspace={workspace} draft={draft} onDraftChange={onDraftChange} />
-        </div>
-      ) : null}
-      {workspace.mode === 'advanced' ? <details className="mt-4 border-t border-default text-label-14 text-secondary">
-        <summary className="min-h-11 cursor-pointer py-3">Measurement options</summary>
-        <div className="grid gap-4 pb-3 sm:grid-cols-2">
-            <div className="block">
-              <label className="text-label-12-strong text-secondary" htmlFor="tracking-query-class">Classification</label>
-              <select
-                id="tracking-query-class"
-                className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-                value={draft.queryClass}
-                onChange={(event) => onDraftChange({ ...draft, queryClass: event.target.value as TrackingDraft['queryClass'] })}
-              >
-                <option value="auto">Automatic</option>
-                <option value="branded">Branded</option>
-                <option value="non-brand">Non-brand</option>
-              </select>
-            </div>
-        </div>
-      </details> : null}
-
-      {draft.source === 'research' && (
-        <p className="mt-4 material-base px-3 py-2 text-copy-14 text-secondary">
-          Only the saved query is added.
-        </p>
+    <div ref={formRef} className={PANEL}>
+      <h3 ref={editorHeadingRef} tabIndex={-1} className="scroll-mt-24 text-heading-18 text-primary outline-none">{title}</h3>
+      {action.kind === 'remove' ? (
+        <>
+          <p className="mt-2 text-copy-15 text-primary">Remove “{action.row.queryText}” from future tracking?</p>
+          <p className="mt-1 text-copy-15 text-secondary">{advanced ? `${action.audience ? `Only assignments in ${action.scopeLabel} will be removed.` : 'All assignments will be removed.'} ` : ''}Earlier results stay unchanged.</p>
+        </>
+      ) : action.kind === 'edit' ? (
+        <>
+          <p className="mt-2 max-w-[664px] text-copy-15 text-secondary">
+            {advanced ? `${action.audience ? `Changes apply only to assignments in ${action.scopeLabel}.` : 'Changes apply to every assignment of this query.'} ` : ''}Earlier results stay unchanged.
+          </p>
+          <div className="mt-5 space-y-5">
+            <QueryTextField label="Query text" draft={draft} missing={missing.query} onDraftChange={onDraftChange} />
+            {advanced ? <ClassificationField draft={draft} canKeep help="Locations and engines stay unchanged." onDraftChange={onDraftChange} /> : null}
+          </div>
+        </>
+      ) : (
+        <NewQueryFields workspace={workspace} templates={templates} draft={draft} missing={missing} onDraftChange={onDraftChange} />
       )}
-      <ComposerActions canReview={canReview} isPreviewing={isPreviewing} onCancel={onClose} onReview={onReview} />
-    </Card>
+      <ComposerActions isPreviewing={isPreviewing} onCancel={onClose} onReview={onReview} />
+    </div>
   )
 }
 
-function TemplateSourceField({
-  templates,
-  advanced,
-  draft,
-  onDraftChange,
-}: {
-  templates: readonly MeasurementQueryTemplate[]
-  advanced: boolean
+interface DraftFieldProps {
   draft: TrackingDraft
   onDraftChange: (draft: TrackingDraft) => void
+}
+
+function NewQueryFields({ workspace, templates, draft, missing, onDraftChange }: DraftFieldProps & {
+  workspace: QueryTrackingWorkspaceResponse
+  templates: readonly MeasurementQueryTemplate[]
+  missing: MissingInput
 }) {
+  const { research, discovery } = workspace.savedSources
+  const advanced = workspace.mode === 'advanced'
+
   return (
-    <div>
-      <label className="block" htmlFor="tracking-template-source">
-        <span className="text-label-12-strong text-secondary">Saved template</span>
+    <div className="mt-5 space-y-5">
+      {draft.source === 'manual' ? <QueryTextField label="Query" draft={draft} missing={missing.query} onDraftChange={onDraftChange} /> : null}
+
+      {draft.source === 'template' ? (
+        <TemplateSourceField templates={templates} hasMarkets={workspaceHasMarkets(workspace)} draft={draft} missing={missing.query} onDraftChange={onDraftChange} />
+      ) : null}
+
+      {draft.source === 'research' ? (
+        <SavedSourceField
+          id="tracking-research-source"
+          label="Saved research query"
+          value={draft.researchRunQueryId}
+          options={research.map(candidate => ({ id: candidate.researchRunQueryId, label: candidate.queryText, detail: candidate.researchRunId }))}
+          missing={missing.query}
+          onChange={(researchRunQueryId) => onDraftChange({ ...draft, researchRunQueryId })}
+        />
+      ) : null}
+
+      {draft.source === 'discovery' ? (
+        <SavedSourceField
+          id="tracking-discovery-source"
+          label="Discovery query"
+          value={draft.discoveryProbeId}
+          options={discovery.map(candidate => ({ id: candidate.discoveryProbeId, label: candidate.queryText, detail: candidate.discoverySessionId }))}
+          missing={missing.query}
+          onChange={(discoveryProbeId) => onDraftChange({ ...draft, discoveryProbeId })}
+        />
+      ) : null}
+
+      {templates.length + research.length + discovery.length > 0 ? (
+        <Field label="Query source" htmlFor="tracking-query-source">
+          <select
+            id="tracking-query-source"
+            value={draft.source}
+            onChange={(event) => onDraftChange({ ...draft, source: event.target.value as TrackingDraft['source'] })}
+          >
+            <option value="manual">Write a query</option>
+            {templates.length > 0 ? <option value="template">Saved template</option> : null}
+            {research.length > 0 ? <option value="research">Saved research</option> : null}
+            {discovery.length > 0 ? <option value="discovery">Discovery result</option> : null}
+          </select>
+        </Field>
+      ) : null}
+
+      {advanced ? <>
+        <DestinationField workspace={workspace} draft={draft} missing={missing.destination} onDraftChange={onDraftChange} />
+        {hasMarketOnlyAudience(draft) ? null : <ContextField workspace={workspace} draft={draft} missing={missing.context} onDraftChange={onDraftChange} />}
+        <Fold strong summary="Measurement options">
+          <ClassificationField draft={draft} onDraftChange={onDraftChange} />
+        </Fold>
+      </> : null}
+    </div>
+  )
+}
+
+function QueryTextField({ label, draft, missing, onDraftChange }: DraftFieldProps & { label: string; missing?: string }) {
+  return (
+    <MissingMark missing={missing}>
+      <Field size="wide" label={label} htmlFor="tracking-query-text" error={missing}>
+        <textarea
+          id="tracking-query-text"
+          rows={2}
+          aria-invalid={missing ? true : undefined}
+          placeholder="How do teams compare AEO platforms?"
+          value={draft.text}
+          onChange={(event) => onDraftChange({ ...draft, text: event.target.value })}
+        />
+      </Field>
+    </MissingMark>
+  )
+}
+
+/** Marks a field that Review found empty, so the form can put the cursor in the first one. */
+function MissingMark({ missing, children }: { missing?: string; children: ReactNode }) {
+  return <div data-missing={missing ? '' : undefined}>{children}</div>
+}
+
+function ClassificationField({ draft, canKeep = false, help, onDraftChange }: DraftFieldProps & { canKeep?: boolean; help?: string }) {
+  return (
+    <Field label="Classification" htmlFor="tracking-query-class" help={help}>
+      <select
+        id="tracking-query-class"
+        value={draft.queryClass}
+        onChange={(event) => onDraftChange({ ...draft, queryClass: event.target.value as TrackingDraft['queryClass'] })}
+      >
+        {canKeep ? <option value="keep">Keep existing classifications</option> : null}
+        <option value="auto">Automatic</option>
+        <option value="branded">Branded</option>
+        <option value="non-brand">Non-brand</option>
+      </select>
+    </Field>
+  )
+}
+
+function TemplateSourceField({ templates, hasMarkets, draft, missing, onDraftChange }: DraftFieldProps & {
+  templates: readonly MeasurementQueryTemplate[]
+  hasMarkets: boolean
+  missing?: string
+}) {
+  const needsMarket = needsTemplateMarket(draft)
+  // Without markets nothing else in the form can help, so this does not wait for Review.
+  const error = missing ?? (needsMarket && !hasMarkets ? NO_MARKET_FOR_TEMPLATE : undefined)
+  const where = draft.wholeSite ? 'Untick Every Property under Check for, then tick one.' : 'Tick one under Check for.'
+  return (
+    <MissingMark missing={missing}>
+      <Field
+        size="wide"
+        label="Saved template"
+        htmlFor="tracking-template-source"
+        error={error}
+        help={draft.template ? <>{draft.template}{needsMarket && hasMarkets ? <><br />This template also needs a market. {where}</> : null}</> : undefined}
+      >
         <select
           id="tracking-template-source"
-          aria-describedby={needsTemplateMarket(draft) ? 'tracking-template-market-required' : undefined}
-          className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
+          aria-invalid={error ? true : undefined}
           value={draft.templateId}
           onChange={(event) => {
             const template = templates.find(candidate => candidate.id === event.target.value)
@@ -1544,45 +2020,28 @@ function TemplateSourceField({
           <option value="">Choose a template</option>
           {templates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}
         </select>
-        {draft.template ? <span className="mt-1 block text-label-12 text-muted">{draft.template}</span> : null}
-      </label>
-      {needsTemplateMarket(draft) ? (
-        <p id="tracking-template-market-required" role="status" className="mt-2 text-copy-14 text-caution">
-          {advanced
-            ? 'Choose a Market under Apply to for this template. A Property alone does not select a market.'
-            : 'This template needs a market, and this project has no markets. Write a query instead.'}
-        </p>
-      ) : null}
-    </div>
+      </Field>
+    </MissingMark>
   )
 }
 
-function SavedSourceField({
-  id,
-  label,
-  value,
-  options,
-  onChange,
-}: {
+function SavedSourceField({ id, label, value, options, missing, onChange }: {
   id: string
   label: string
   value: string
   options: readonly { id: string; label: string; detail: string }[]
+  missing?: string
   onChange: (value: string) => void
 }) {
   return (
-    <label className="block" htmlFor={id}>
-      <span className="text-label-12-strong text-secondary">{label}</span>
-      <select
-        id={id}
-        className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">Choose a saved query</option>
-        {options.map(option => <option key={option.id} value={option.id}>{option.label} · {option.detail}</option>)}
-      </select>
-    </label>
+    <MissingMark missing={missing}>
+      <Field size="wide" label={label} htmlFor={id} error={missing} help="Only the query is added, not its answer.">
+        <select id={id} aria-invalid={missing ? true : undefined} value={value} onChange={(event) => onChange(event.target.value)}>
+          <option value="">Choose a saved query</option>
+          {options.map(option => <option key={option.id} value={option.id}>{option.label} · {option.detail}</option>)}
+        </select>
+      </Field>
+    </MissingMark>
   )
 }
 
@@ -1614,147 +2073,123 @@ function contextLabel(context: QueryTrackingContextInput): string {
   return `${context.location ?? 'No location'} · ${engines}`
 }
 
-function TrackingContextSelector({
-  workspace,
-  draft,
-  onDraftChange,
-}: {
-  workspace: QueryTrackingWorkspaceResponse
-  draft: TrackingDraft
-  onDraftChange: (draft: TrackingDraft) => void
-}) {
+function ContextField({ workspace, draft, missing, onDraftChange }: DraftFieldProps & { workspace: QueryTrackingWorkspaceResponse; missing?: string }) {
   const options = useMemo(
     () => uniqueContextInputs([...workspace.defaultContexts.map(contextInput), ...draft.contexts]),
     [draft.contexts, workspace.defaultContexts],
   )
-  const selected = draft.contexts.length === 1 ? contextKey(draft.contexts[0]!) : draft.contexts.length > 1 ? '__existing__' : ''
 
   return (
-    <label className="block" htmlFor="tracking-query-context">
-      <span className="text-label-12-strong text-secondary">Location and engines</span>
-      <select
-        id="tracking-query-context"
-        aria-label="Location and engines"
-        className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-        value={selected}
-        onChange={event => {
-          const selectedContext = options.find(context => contextKey(context) === event.target.value)
-          const next = event.target.value === '__existing__'
-            ? draft.contexts
-            : selectedContext ? [selectedContext] : []
-          onDraftChange({ ...draft, contexts: next })
-        }}
+    <MissingMark missing={missing}>
+      <Field
+        size="wide"
+        label="Location and engines"
+        htmlFor="tracking-query-context"
+        error={missing}
+        help={options.length === 0 ? 'This project has no answer engine yet. Connect one in Project settings.' : 'Where the query is asked from, and which engines answer it.'}
       >
-        <option value="">Choose a location and engines</option>
-        {draft.contexts.length > 1 ? <option value="__existing__">Keep {draft.contexts.length} existing contexts</option> : null}
-        {options.map(context => <option key={contextKey(context)} value={contextKey(context)}>{contextLabel(context)}</option>)}
-      </select>
-      <span className="mt-1 block text-label-12 text-secondary">
-        {options.length === 0 ? 'No configured measurement context is available.' : 'Choose where this query will be measured.'}
-      </span>
-    </label>
+        <select
+          id="tracking-query-context"
+          aria-invalid={missing ? true : undefined}
+          value={draft.contexts[0] ? contextKey(draft.contexts[0]) : ''}
+          onChange={event => {
+            const chosen = options.find(context => contextKey(context) === event.target.value)
+            onDraftChange({ ...draft, contexts: chosen ? [chosen] : [] })
+          }}
+        >
+          <option value="">Choose a location and engines</option>
+          {options.map(context => <option key={contextKey(context)} value={contextKey(context)}>{contextLabel(context)}</option>)}
+        </select>
+      </Field>
+    </MissingMark>
   )
 }
 
-function AssignmentSelector({
-  workspace,
-  draft,
-  onDraftChange,
-}: {
-  workspace: QueryTrackingWorkspaceResponse
-  draft: TrackingDraft
-  onDraftChange: (draft: TrackingDraft) => void
-}) {
-  const { canWrite } = useAccount()
-  const [filter, setFilter] = useState('')
-  const [changingDestination, setChangingDestination] = useState(() => draft.wholeSite || draft.targetKeys.length !== 1 || draft.groupKeys.length > 0 || draft.marketKeys.length > 0)
-  const options = useMemo(() => [
-    ...workspace.targets.map(target => ({ kind: 'target' as const, key: target.stableKey, label: target.label, detail: 'Property' })),
-    ...workspace.groups.map(group => ({ kind: 'group' as const, key: group.stableKey, label: group.label, detail: 'Group' })),
-    ...workspace.markets.map(market => ({ kind: 'market' as const, key: market.stableKey, label: market.label, detail: 'Market' })),
-  ], [workspace.groups, workspace.markets, workspace.targets])
-  const normalizedFilter = filter.trim().toLocaleLowerCase()
-  const visible = normalizedFilter ? options.filter(option => `${option.label} ${option.detail}`.toLocaleLowerCase().includes(normalizedFilter)) : options
-  const hasAudience = draft.targetKeys.length + draft.groupKeys.length + draft.marketKeys.length > 0
+/** Which Properties a new query is checked for: all of them, or ticked groups, markets and single ones. */
+function DestinationField({ workspace, draft, missing, onDraftChange }: DraftFieldProps & { workspace: QueryTrackingWorkspaceResponse; missing?: string }) {
+  // A form opened from a Property's view starts with that Property, and shows the others on request.
+  const [picking, setPicking] = useState(() => draft.wholeSite || draft.targetKeys.length !== 1 || draft.groupKeys.length > 0 || draft.marketKeys.length > 0)
+  const fieldRef = useRef<HTMLFieldSetElement>(null)
+  const focusChoices = useRef(false)
+  useEffect(() => {
+    if (picking && focusChoices.current) fieldRef.current?.querySelector('input')?.focus()
+    focusChoices.current = false
+  }, [picking])
 
-  function toggle(kind: 'target' | 'group' | 'market', key: string, checked: boolean) {
-    const field = kind === 'target' ? 'targetKeys' : kind === 'group' ? 'groupKeys' : 'marketKeys'
-    const values = draft[field]
-    onDraftChange({ ...draft, wholeSite: false, [field]: checked ? [...values, key] : values.filter(value => value !== key) })
-  }
-
-  function isChecked(kind: 'target' | 'group' | 'market', key: string): boolean {
-    return (kind === 'target' ? draft.targetKeys : kind === 'group' ? draft.groupKeys : draft.marketKeys).includes(key)
-  }
-
-  if (!changingDestination) {
-    const target = workspace.targets.find(candidate => candidate.stableKey === draft.targetKeys[0])
-    return (
-      <fieldset className="self-start material-base p-3">
-        <legend className="px-1 text-label-12-strong text-secondary">Apply to</legend>
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-copy-14 text-strong">Property: {target?.label ?? draft.targetKeys[0]}</p>
-          <Button type="button" variant="ghost" size="sm" aria-label="Change tracking destination" onClick={() => setChangingDestination(true)}>Change</Button>
-        </div>
-      </fieldset>
-    )
-  }
+  const { targets, groups, markets } = workspace
+  const several = groups.length + markets.length > 0
+  const ticked = [
+    ...(draft.groupKeys.length > 0 ? [counted(draft.groupKeys.length, 'group')] : []),
+    ...(draft.marketKeys.length > 0 ? [counted(draft.marketKeys.length, 'market')] : []),
+    ...(draft.targetKeys.length > 0 ? [countedProperties(draft.targetKeys.length)] : []),
+  ]
 
   return (
-    <fieldset className="material-base p-3">
-      <legend className="px-1 text-label-12-strong text-secondary">Apply to</legend>
-      <p className="text-copy-14 text-secondary">Choose where this query should be tracked.</p>
-      {canWrite ? (
-        <label className="mt-3 flex min-h-9 items-center gap-2 rounded px-1 text-label-14 text-strong">
-          <input
-            type="checkbox"
-            checked={draft.wholeSite}
-            onChange={(event) => {
-              onDraftChange({ ...draft, wholeSite: event.target.checked, targetKeys: [], groupKeys: [], marketKeys: [] })
-            }}
+    <fieldset ref={fieldRef} data-missing={missing ? '' : undefined} className="min-w-0 max-w-[664px]">
+      <legend className="mb-1.5 text-copy-15-strong text-primary">Check for</legend>
+      {picking ? <>
+        <Tick
+          className="pl-0.5"
+          label={`Every Property (${targets.length.toLocaleString('en-US')})`}
+          checked={draft.wholeSite}
+          onChange={checked => onDraftChange({ ...draft, wholeSite: checked, targetKeys: [], groupKeys: [], marketKeys: [] })}
+        />
+        {draft.wholeSite ? null : (
+          <TickPicker
+            className="mt-1.5"
+            label={several ? 'Groups, markets and Properties' : 'Properties'}
+            searchLabel={several ? 'Find by name' : 'Find a Property'}
+            noMatch="Nothing matches this search."
+            summary={ticked.length > 0 ? `${ticked.join(', ')} ticked` : 'Nothing ticked'}
+            lists={[
+              {
+                id: 'groups',
+                heading: 'Groups',
+                options: groups.map(group => ({ id: group.stableKey, name: `${group.label} (${group.targetKeys.length})` })),
+                value: draft.groupKeys,
+                onChange: groupKeys => onDraftChange({ ...draft, groupKeys }),
+              },
+              {
+                id: 'markets',
+                heading: 'Markets',
+                note: 'with their own location and engines',
+                options: markets.map(market => ({ id: market.stableKey, name: `${market.label} (${new Set(market.usageEdges.map(edge => edge.targetKey)).size})` })),
+                value: draft.marketKeys,
+                onChange: marketKeys => onDraftChange({ ...draft, marketKeys }),
+              },
+              {
+                id: 'properties',
+                heading: several ? 'Properties' : undefined,
+                options: targets.map(target => ({ id: target.stableKey, name: target.label })),
+                value: draft.targetKeys,
+                onChange: targetKeys => onDraftChange({ ...draft, targetKeys }),
+              },
+            ]}
           />
-          Every Property ({workspace.targets.length})
-        </label>
-      ) : null}
-      {!draft.wholeSite && !hasAudience ? <p role="status" className="mt-2 text-copy-14 text-caution">Choose at least one Property, group, or market.</p> : null}
-      <p className="mt-2 text-copy-14 text-secondary">Group: properties grouped together. Market: search context.</p>
-      <DataTableSearch value={filter} onChange={setFilter} label="Filter assignments" placeholder="Search Properties, Groups, Markets" className="mt-3" />
-      <div className="mt-3 max-h-64 space-y-1 overflow-y-auto pr-1">
-        {visible.length === 0 ? <p className="px-1 py-2 text-copy-14 text-muted">No assignment matches that search.</p> : visible.map(option => (
-          <label key={`${option.kind}:${option.key}`} className="flex min-h-9 items-center gap-2 rounded px-1 py-1 text-label-14 text-strong hover:bg-surface-hover">
-            <input
-              type="checkbox"
-              aria-label={`${option.label}, ${option.detail}`}
-              checked={isChecked(option.kind, option.key)}
-              onChange={(event) => toggle(option.kind, option.key, event.target.checked)}
-            />
-            <span className="min-w-0 flex-1 truncate">{option.label}</span>
-            <span className="text-label-12 text-muted">{option.detail}</span>
-          </label>
-        ))}
-      </div>
+        )}
+      </> : (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span className="text-copy-15 text-primary">{targets.find(target => target.stableKey === draft.targetKeys[0])?.label ?? draft.targetKeys[0]}</span>
+          <Button type="button" variant="outline" size="sm" aria-label="Change what this query is checked for" onClick={() => { focusChoices.current = true; setPicking(true) }}>Change</Button>
+        </div>
+      )}
+      {missing ? <small role="alert" className="mt-1.5 block text-copy-14 text-negative">{missing}</small> : null}
     </fieldset>
   )
 }
 
-function ComposerActions({
-  canReview,
-  isPreviewing,
-  onCancel,
-  onReview,
-}: {
-  canReview: boolean
+function ComposerActions({ isPreviewing, onCancel, onReview }: {
   isPreviewing: boolean
   onCancel: () => void
   onReview: () => void
 }) {
   return (
-    <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-default pt-4">
-      <WriteButton type="button" size="sm" disabled={!canReview} onClick={onReview}>
+    <div className="mt-6 flex flex-wrap items-center gap-3">
+      <WriteButton type="button" className={ACTION} disabled={isPreviewing} onClick={onReview}>
         {isPreviewing ? 'Reviewing…' : 'Review changes'}
       </WriteButton>
-      <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
-      <p className="text-copy-14 text-secondary">Publishing does not run a check.</p>
+      <Button type="button" variant="outline" className={ACTION} onClick={onCancel}>Cancel</Button>
+      <p className="text-copy-14 text-secondary">This does not start a check.</p>
     </div>
   )
 }
@@ -1773,12 +2208,7 @@ function TrackingPreview({
   onConfirm: () => void
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
-    const heading = headingRef.current
-    if (!heading) return
-    if (typeof heading.scrollIntoView === 'function') heading.scrollIntoView({ block: 'start' })
-    heading.focus({ preventScroll: true })
-  }, [preview])
+  useEffect(() => goToHeading(headingRef.current), [preview])
   const hasChanges = !preview.diff.noOp
   // An advanced commit writes a new revision with no continuity link, so
   // location and competitor reads blank while AI Visibility falls back.
@@ -1793,29 +2223,25 @@ function TrackingPreview({
     { label: 'Reused', rows: preview.diff.reused },
   ].filter(group => group.rows.length > 0)
   return (
-    <Card className="surface-card">
-      <div className="section-head section-head-inline gap-4">
-        <div>
-          <h3 ref={headingRef} tabIndex={-1}>{hasChanges ? 'Confirm tracked query changes' : 'No tracking changes'}</h3>
-          <p className="mt-1 text-copy-14-strong text-strong">{previewWorkloadLine(preview)}</p>
-          <p className="mt-1 text-copy-14 text-secondary">{subcopy}</p>
-        </div>
-        <ToneBadge tone={hasChanges ? 'caution' : 'neutral'}>{hasChanges ? 'Ready to confirm' : 'No-op'}</ToneBadge>
-      </div>
-      {changed.length > 0 ? <div className="mt-4 space-y-4">
+    <div className={PANEL}>
+      <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-24 text-heading-18 text-primary outline-none">{hasChanges ? 'Confirm tracked query changes' : 'No tracking changes'}</h3>
+      <p className="mt-2 text-copy-15-strong text-primary">{previewWorkloadLine(preview)}</p>
+      <p className="mt-1 max-w-[664px] text-copy-15 text-secondary">{subcopy}</p>
+      {changed.length > 0 ? <div className="mt-5 space-y-5">
         {changed.map(group => <PreviewChangeList key={group.label} label={group.label} rows={group.rows} workspace={workspace} tracked={preview.tracked} />)}
       </div> : null}
-      {preview.diff.unchanged.length > 0 ? <details className="mt-4 border-t border-default pt-2 text-label-14 text-secondary">
-        <summary className="min-h-11 cursor-pointer py-3">{preview.diff.unchanged.length} unchanged {preview.diff.unchanged.length === 1 ? 'query' : 'queries'}</summary>
-        <PreviewChangeList label="Unchanged" rows={preview.diff.unchanged} workspace={workspace} tracked={preview.tracked} />
-      </details> : null}
-      <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-default pt-4">
-        <WriteButton type="button" size="sm" disabled={!hasChanges || isCommitting || sweepActive} onClick={onConfirm}>
+      {preview.diff.unchanged.length > 0 ? (
+        <Fold className="mt-4" summary={`${preview.diff.unchanged.length} unchanged ${preview.diff.unchanged.length === 1 ? 'query' : 'queries'}`}>
+          <PreviewChangeList label="Unchanged" rows={preview.diff.unchanged} workspace={workspace} tracked={preview.tracked} />
+        </Fold>
+      ) : null}
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <WriteButton type="button" className={ACTION} disabled={!hasChanges || isCommitting || sweepActive} onClick={onConfirm}>
           {isCommitting ? 'Confirming…' : 'Confirm changes'}
         </WriteButton>
         {hasChanges && sweepActive ? <p role="status" className="text-copy-14 text-caution">A check is queued or running. Publish after it finishes.</p> : null}
       </div>
-    </Card>
+    </div>
   )
 }
 
@@ -1847,16 +2273,17 @@ function PreviewChangeList({
   workspace: QueryTrackingWorkspaceResponse
   tracked: readonly QueryTrackingTrackedRow[]
 }) {
+  const labels = useMemo(() => assignmentLabels(workspace), [workspace])
   return (
     <section aria-label={`${label} queries`}>
-      <p className="text-copy-13-strong text-secondary">{rows.length} {label.toLocaleLowerCase()}{rows.length === 1 ? '' : 's'}</p>
-      <ul className="mt-2 divide-y divide-default">
-        {rows.map(row => <li key={`${label}:${row.queryId}`} className="py-2 text-label-14">
-          <p className="text-copy-14-strong text-strong">{row.queryText}</p>
-          <p className="mt-1 text-secondary">{label === 'Removed'
+      <p className="text-copy-14 text-secondary">{rows.length} {label.toLocaleLowerCase()}</p>
+      <ul className="mt-1 divide-y divide-(--line-row)">
+        {rows.map(row => <li key={`${label}:${row.queryId}`} className="py-2">
+          <p className="text-copy-15-strong text-primary">{row.queryText}</p>
+          <p className="text-copy-14 text-secondary">{label === 'Removed'
             // `tracked` is the post-change state, so its scopes describe what survives.
             ? `${row.assignmentCount} ${row.assignmentCount === 1 ? 'assignment' : 'assignments'} removed`
-            : previewRowDetail(row, tracked, workspace)}</p>
+            : previewRowDetail(row, tracked, labels)}</p>
           {label === 'Added' || label === 'Reused' ? <PreviewClassifications row={tracked.find(candidate => candidate.queryId === row.queryId)} workspace={workspace} /> : null}
         </li>)}
       </ul>
@@ -1868,9 +2295,8 @@ function PreviewClassifications({ row, workspace }: { row?: QueryTrackingTracked
   if (!row?.assignments.length) return null
   const propertyCount = new Set(row.assignments.map(assignment => assignment.targetKey)).size
   return (
-    <details className="mt-2 text-secondary">
-      <summary className="min-h-11 cursor-pointer py-3 text-label-14-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500">Classifications · {propertyCount} {propertyCount === 1 ? 'property' : 'properties'}</summary>
-      <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+    <Fold className="mt-1" summary={`Classifications · ${propertyCount} ${propertyCount === 1 ? 'property' : 'properties'}`}>
+      <ul className="max-h-40 space-y-1 overflow-y-auto">
         {row.assignments.map((assignment, index) => {
           const target = workspace.targets.find(candidate => candidate.stableKey === assignment.targetKey)?.label ?? assignment.targetKey
           const queryClass = assignment.queryClass === 'branded' ? 'Branded' : assignment.queryClass === 'non-brand' ? 'Non-brand' : 'Unknown'
@@ -1878,14 +2304,14 @@ function PreviewClassifications({ row, workspace }: { row?: QueryTrackingTracked
           return <li key={`${assignment.targetKey}:${index}`}>{[target, queryClass, contexts].filter(Boolean).join(' · ')}</li>
         })}
       </ul>
-    </details>
+    </Fold>
   )
 }
 
 function previewRowDetail(
   row: QueryTrackingPreviewResponse['diff']['added'][number],
   tracked: readonly QueryTrackingTrackedRow[],
-  workspace: QueryTrackingWorkspaceResponse,
+  labels: ReturnType<typeof assignmentLabels>,
 ): string {
   const resolved = tracked.find(candidate => candidate.queryId === row.queryId)
   if (!resolved) return `${row.assignmentCount} ${row.assignmentCount === 1 ? 'assignment' : 'assignments'}`
@@ -1893,7 +2319,18 @@ function previewRowDetail(
   const context = contexts.length === 1
     ? contextLabel(contexts[0]!)
     : contexts.length > 1 ? `${contexts.length} contexts` : null
-  return [assignmentScopeLabel(resolved, workspace), context].filter((value): value is string => value !== null).join(' · ')
+  const { property, groups, markets, market } = assignmentSummary(resolved, labels)
+  const groupKey = groups.size === 1 ? [...groups][0] : undefined
+  const group = groupKey ? labels.groupLabels.get(groupKey) ?? groupKey : null
+  const parts = [property]
+  if (group && markets.size === 1 && group === market) parts.push(`${group} (group and market)`)
+  else {
+    if (group) parts.push(`Group: ${group}`)
+    else if (groups.size > 1) parts.push(`${groups.size} groups`)
+    if (market) parts.push(markets.size === 1 ? `Market: ${market}` : market)
+  }
+  if (context) parts.push(context)
+  return parts.join(' · ')
 }
 
 function TrackedQueriesSection({
@@ -1914,6 +2351,14 @@ function TrackedQueriesSection({
   const workspaceQuery = useQuery({
     ...getApiV1ProjectsByNameQueryTrackingOptions({ client: heyClient, path: { name: projectName } }),
   })
+  // Report filters can stay in the URL for the return trip. Simple
+  // tracking has no class or market assignments to filter on.
+  const tracking = workspaceQuery.data
+  usePublishAeroView(projectName, workspaceQuery.isError || !tracking
+    ? { view: 'queries', unavailableReason: 'The tracked query list is unavailable.' }
+    : unavailableTrackingScope(tracking, selection)
+      ? { view: 'queries', unavailableReason: 'The selected scope is unavailable for these queries.' }
+      : trackedQueriesAeroView(tracking.mode === 'simple' ? { measurementScope: 'project', queryClass: 'all' } : selection))
   const templatesQuery = useQuery({
     ...getApiV1ProjectsByNameMeasurementQueryTemplatesOptions({ client: heyClient, path: { name: projectName } }),
     staleTime: 60_000,
@@ -2026,10 +2471,6 @@ export function DiscoverySection({ projectName }: { projectName: string }) {
         label="Query discovery workflow"
         value={workflow}
         onChange={setWorkflow}
-        className="inline-flex material-base p-1"
-        tabClassName="rounded px-3 py-1.5 text-button-14 transition-colors"
-        activeTabClassName="bg-bg-elevated text-heading shadow-sm"
-        inactiveTabClassName="text-muted hover:text-strong"
         options={[
           ['find', 'Find queries'],
           ['research', 'Research queries'],
@@ -2144,100 +2585,97 @@ function FindQueriesSection({
   }
 
   return (
-    <>
-      <div className="section-head section-head-inline">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2>Describe your customer</h2>
-          <InfoTooltip text="Generate questions your customers might ask, check current visibility, then choose which queries to track." />
-          <ToneBadge tone="neutral">Runs on Gemini</ToneBadge>
+    <div className="@container min-w-0">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="flex items-center gap-1">
+            <h2 className="text-heading-18 text-primary">Describe your customer</h2>
+            <InfoTooltip text="Generate questions your customers might ask, check current visibility, then choose which queries to track." />
+          </span>
+          <span className="text-copy-14 text-secondary">Runs on Gemini</span>
         </div>
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          className="h-10 rounded-lg px-4 text-copy-15-strong"
           disabled={sessionsQuery.isFetching}
           onClick={() => void handleRefreshSessions()}
         >
-          <RefreshCw className={`size-3.5 ${sessionsQuery.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw className={`size-4 ${sessionsQuery.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
           Refresh
         </Button>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
-        <div className="space-y-4">
-          <Card className="surface-card">
-            <div className="space-y-3">
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor="discovery-customer-profile" className="text-label-14 text-secondary">Who is your ideal customer?</label>
-                  <InfoTooltip text="Leave blank to use the customer profile saved on this project." />
-                </div>
-                <textarea
-                  id="discovery-customer-profile"
-                  className="mt-1 min-h-24 w-full rounded border border-strong bg-transparent px-3 py-2 text-copy-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                  placeholder="e.g. Small e-commerce stores that want AI-powered customer support."
-                  value={icpDescription}
-                  onChange={(event) => setIcpDescription(event.target.value)}
-                />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor="discovery-probe-limit" className="text-label-14 text-secondary">Questions to test</label>
-                  <InfoTooltip text="More questions means broader coverage but a longer run. The default is 100." />
-                </div>
-                <input
-                  id="discovery-probe-limit"
-                  className="mt-1 w-full rounded border border-strong bg-transparent px-3 py-2 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                  inputMode="numeric"
-                  value={maxProbes}
-                  onChange={(event) => setMaxProbes(event.target.value)}
-                />
-              </div>
-              {!isEmbed() && (
-                <WriteButton
-                  type="button"
-                  size="sm"
-                  disabled={startMutation.isPending}
-                  onClick={() => startMutation.mutate()}
-                >
-                  <Play size={14} />
-                  {startMutation.isPending ? 'Starting…' : 'Find queries'}
-                </WriteButton>
-              )}
-            </div>
-          </Card>
+      <div className="grid grid-cols-1 gap-12 @min-[920px]:grid-cols-[344px_minmax(0,1fr)] @min-[920px]:gap-16">
+        <div className="min-w-0">
+          <Fields one>
+            <Field
+              htmlFor="discovery-customer-profile"
+              label="Who is your ideal customer?"
+              help="Leave blank to use the customer profile saved on this project"
+            >
+              <textarea
+                id="discovery-customer-profile"
+                rows={4}
+                placeholder="e.g. Small e-commerce stores that want AI-powered customer support."
+                value={icpDescription}
+                onChange={(event) => setIcpDescription(event.target.value)}
+              />
+            </Field>
+            <Field
+              htmlFor="discovery-probe-limit"
+              label="Questions to test"
+              help="More questions cover more but take longer. The default is 100."
+            >
+              <input
+                id="discovery-probe-limit"
+                inputMode="numeric"
+                value={maxProbes}
+                onChange={(event) => setMaxProbes(event.target.value)}
+              />
+            </Field>
+          </Fields>
+          {!isEmbed() && (
+            <WriteButton
+              type="button"
+              className="mt-5 h-10 rounded-lg px-4 text-copy-15-strong"
+              disabled={startMutation.isPending}
+              onClick={() => startMutation.mutate()}
+            >
+              <Play size={16} aria-hidden="true" />
+              {startMutation.isPending ? 'Starting…' : 'Find queries'}
+            </WriteButton>
+          )}
 
-          {(sessions.length > 0 || sessionsQuery.isPending || sessionsQuery.isError) && <section>
-            <div className="section-head section-head-inline">
-              <h3>Recent runs</h3>
-              {sessionsQuery.isFetching && <ToneBadge tone="neutral">Loading</ToneBadge>}
+          {(sessions.length > 0 || sessionsQuery.isPending || sessionsQuery.isError) && <section className="mt-12">
+            <div className="mb-2 flex items-center gap-3">
+              <h3 className="text-heading-18 text-primary">Recent runs</h3>
+              {sessionsQuery.isFetching && <span className="text-copy-14 text-secondary">Loading</span>}
             </div>
             {sessionsQuery.isError ? (
-              <p role="alert" className="text-copy-14 text-negative">Could not load discovery runs. Refresh to try again.</p>
+              <p role="alert" className="text-copy-15 text-negative">Could not load discovery runs. Refresh to try again.</p>
             ) : sessions.length === 0 ? (
-              <p role="status" className="text-copy-14 text-muted">Loading discovery runs…</p>
+              <p role="status" className="text-copy-15 text-secondary">Loading discovery runs…</p>
             ) : (
-              <div className="space-y-2">
+              // Pulled out by its own padding, so the names stay on the column's edge.
+              <div className="-mx-3 grid gap-0.5">
                 {sessions.map(session => (
                   <button
                     key={session.id}
                     type="button"
-                    className={`w-full rounded-md border px-3 py-2 text-left transition-colors ${
-                      selectedSessionId === session.id
-                        ? 'border-mono-600 bg-bg-elevated/70'
-                        : 'border-default bg-bg/40 hover:border-strong hover:bg-bg-elevated/40'
-                    }`}
+                    aria-pressed={selectedSessionId === session.id}
+                    className="grid w-full gap-1 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-(--picked) aria-pressed:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-(--you)"
                     onClick={() => setSelectedSessionId(session.id)}
                   >
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-label-14-strong text-heading">{shortId(session.id)}</span>
-                      <ToneBadge tone={toneForSession(session.status)}>{session.status}</ToneBadge>
-                    </div>
-                    <div className="mt-2 grid grid-cols-3 gap-2 text-label-14 text-secondary">
+                    <span className="flex items-center justify-between gap-3">
+                      <span className="text-copy-15 font-medium text-primary">{shortId(session.id)}</span>
+                      <ToneBadge tone={toneForSession(session.status)}>{sessionStatusLabel(session.status)}</ToneBadge>
+                    </span>
+                    <span className="flex flex-wrap gap-x-4 text-copy-14 tabular-nums text-secondary">
                       <span>Cited queries {session.citedCount ?? 0}</span>
                       <span>Worth tracking {session.aspirationalCount ?? 0}</span>
                       <span>Skip {session.wastedCount ?? 0}</span>
-                    </div>
+                    </span>
                   </button>
                 ))}
               </div>
@@ -2245,96 +2683,96 @@ function FindQueriesSection({
           </section>}
         </div>
 
-        <div className="space-y-4">
+        <div className="min-w-0">
           {!activeSession ? (
-            <div className="px-4 py-8 text-center">
-              <h3 className="text-heading-16 text-heading">Results will appear here</h3>
-              <p className="mt-2 text-copy-14 text-secondary">Find queries to review their answers and choose what to track.</p>
+            <div className="grid place-items-center gap-3 py-16 text-center">
+              <h3 className="text-heading-18 text-primary">Results will appear here</h3>
+              <p className="max-w-[480px] text-copy-15 text-secondary">Find queries to review their answers and choose what to track.</p>
             </div>
           ) : (
             <>
               <section>
-                <div className="section-head section-head-inline">
-                  <h3>Run {shortId(activeSession.id)}</h3>
-                  <ToneBadge tone={toneForSession(activeSession.status)}>{activeSession.status}</ToneBadge>
+                <div className="flex flex-wrap items-center gap-3">
+                  <h3 className="text-heading-18 text-primary">Run {shortId(activeSession.id)}</h3>
+                  <ToneBadge tone={toneForSession(activeSession.status)}>{sessionStatusLabel(activeSession.status)}</ToneBadge>
                 </div>
 
-                  <div className="space-y-4">
-                    <div className="grid gap-3 sm:grid-cols-4">
-                      <DiscoveryMetric label="Questions tested" value={activeSession.probeCount ?? 0} />
-                      <DiscoveryMetric label="Cited queries" value={activeSession.citedCount ?? 0} tone="positive" />
-                      <DiscoveryMetric label="Worth tracking" value={activeSession.aspirationalCount ?? 0} tone="caution" />
-                      <DiscoveryMetric label="Skip" value={activeSession.wastedCount ?? 0} tone="negative" />
+                <dl className="mt-5 flex flex-wrap gap-x-10 gap-y-6 border-b border-(--line-row) pb-7">
+                  <DiscoveryMetric label="Questions tested" value={activeSession.probeCount ?? 0} />
+                  <DiscoveryMetric label="Cited queries" value={activeSession.citedCount ?? 0} />
+                  <DiscoveryMetric label="Worth tracking" value={activeSession.aspirationalCount ?? 0} />
+                  <DiscoveryMetric label="Skip" value={activeSession.wastedCount ?? 0} />
+                </dl>
+
+                <div className="mt-6 grid gap-5 empty:hidden">
+                  {activeSession.error && (
+                    <p className="flex items-start gap-2 text-copy-14 text-negative">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{activeSession.error}
+                    </p>
+                  )}
+
+                  {activeSession.warning && (
+                    <p className="flex items-start gap-2 text-copy-14 text-primary">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-caution" aria-hidden="true" />{activeSession.warning}
+                    </p>
+                  )}
+
+                  {activeSession.icpDescription && (
+                    <div>
+                      <p className="text-copy-14 text-secondary">Customer profile</p>
+                      <p className="mt-1 max-w-[640px] text-copy-15 text-primary">{activeSession.icpDescription}</p>
                     </div>
+                  )}
 
-                    {activeSession.error && (
-                      <div className="rounded-md border border-negative-800/40 bg-negative-950/20 px-3 py-2 text-label-14 text-negative">
-                        {activeSession.error}
+                  {activeSession.competitorMap.length > 0 && (
+                    <div>
+                      <p className="text-copy-14 text-secondary">Sites that keep getting cited</p>
+                      <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-copy-15 text-primary">
+                        {activeSession.competitorMap.slice(0, 8).map(entry => (
+                          <span key={entry.domain} className="wrap-anywhere">
+                            {entry.domain} <span className="tabular-nums text-secondary">{entry.hits}</span>
+                          </span>
+                        ))}
                       </div>
-                    )}
-
-                    {activeSession.warning && (
-                      <div className="rounded-md border border-caution-800/40 bg-caution-950/20 px-3 py-2 text-label-14 text-caution">
-                        {activeSession.warning}
-                      </div>
-                    )}
-
-                    {activeSession.icpDescription && (
-                      <div className="material-base px-3 py-2">
-                        <p className="text-label-12 normal-case text-muted">Customer profile</p>
-                        <p className="mt-1 text-copy-14 text-neutral">{activeSession.icpDescription}</p>
-                      </div>
-                    )}
-
-                    {activeSession.competitorMap.length > 0 && (
-                      <div>
-                        <p className="mb-2 text-copy-14-strong text-secondary">Sites that keep getting cited</p>
-                        <div className="flex flex-wrap gap-2">
-                          {activeSession.competitorMap.slice(0, 8).map(entry => (
-                            <span key={entry.domain} className="rounded-md border border-default bg-bg px-2 py-1 text-label-12 text-neutral">
-                              {entry.domain} <span className="text-muted">{entry.hits}</span>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                    </div>
+                  )}
+                </div>
               </section>
 
-              <section className="border-t border-default pt-4">
-                <div className="section-head section-head-inline">
-                  <div className="flex items-center gap-1.5">
-                    <h3>Results</h3>
+              <section className="mt-12">
+                <div className="mb-3 flex items-center gap-3">
+                  <span className="flex items-center gap-1">
+                    <h3 className="text-heading-18 text-primary">Results</h3>
                     <InfoTooltip text="Choose a Cited query or Worth tracking result to review for tracking. The review keeps its saved discovery source and lets you choose scope before confirming. Research does not add competitors or start a check." />
-                  </div>
-                  {detailQuery.isFetching && <ToneBadge tone="neutral">Loading</ToneBadge>}
+                  </span>
+                  {detailQuery.isFetching && <span className="text-copy-14 text-secondary">Loading</span>}
                 </div>
                 {probeRows.length === 0 ? (
-                  <p className="text-copy-14 text-muted">Results show up here once the run starts testing questions.</p>
+                  <p className="border-t border-(--line-control) py-10 text-copy-15 text-secondary">Results show up here once the run starts testing questions.</p>
                 ) : (
-                  <div className="evidence-table-wrap">
-                    <table className="evidence-table">
+                  <div className="stack-table overflow-x-auto">
+                    <table className="w-full table-fixed border-collapse">
                       <thead>
-                        <tr>
-                          <th>Question</th>
-                          <th>Result</th>
-                          <th>Sites cited</th>
-                          <th><span className="sr-only">Tracking review</span></th>
+                        <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
+                          <th scope="col" className="h-11 pr-4 font-normal">Question</th>
+                          <th scope="col" className="h-11 w-[150px] pr-4 font-normal">Result</th>
+                          <th scope="col" className="h-11 w-[200px] pr-4 font-normal">Sites cited</th>
+                          <th scope="col" className="h-11 w-[170px]"><span className="sr-only">Tracking review</span></th>
                         </tr>
                       </thead>
                       <tbody>
                         {probeRows.map(probe => (
-                          <tr key={probe.id}>
-                            <td className="text-label-14-strong text-heading">{probe.query}</td>
-                            <td>
+                          <tr key={probe.id} className="h-15 border-b border-(--line-row) text-copy-15 text-primary">
+                            <td className="py-2 pr-4 font-medium wrap-anywhere">{probe.query}</td>
+                            <td data-label="Result" className="py-2 pr-4">
                               <ToneBadge tone={toneForBucket(probe.bucket)}>{bucketLabel(probe.bucket)}</ToneBadge>
                             </td>
-                            <td className="text-secondary">
-                              {probe.citedDomains.length > 0 ? probe.citedDomains.slice(0, 3).join(', ') : '-'}
+                            <td data-label="Sites cited" className="py-2 pr-4 text-secondary wrap-anywhere">
+                              {probe.citedDomains.length > 0 ? probe.citedDomains.slice(0, 3).join(', ') : 'None'}
                             </td>
-                            <td className="whitespace-nowrap text-right">
+                            <td data-label="Tracking" className="py-2 text-right whitespace-nowrap">
                               {!isEmbed() && onReviewDiscoveryProbe && (probe.bucket === 'cited' || probe.bucket === 'aspirational') && (
-                                <WriteButton type="button" variant="ghost" size="sm" onClick={() => onReviewDiscoveryProbe(probe.id)}>
+                                <WriteButton type="button" variant="outline" size="sm" onClick={() => onReviewDiscoveryProbe(probe.id)}>
                                   Review for tracking
                                 </WriteButton>
                               )}
@@ -2350,27 +2788,21 @@ function FindQueriesSection({
           )}
         </div>
       </div>
-    </>
+    </div>
   )
 }
 
-function DiscoveryMetric({
-  label,
-  value,
-  tone = 'neutral',
-}: {
-  label: string
-  value: number
-  tone?: 'positive' | 'caution' | 'negative' | 'neutral'
-}) {
-  const valueClass =
-    tone === 'positive' ? 'text-positive' : tone === 'caution' ? 'text-caution' : tone === 'negative' ? 'text-negative' : 'text-heading'
+function DiscoveryMetric({ label, value }: { label: string; value: number }) {
   return (
-    <div className="material-base px-4 py-3">
-      <p className="text-label-12 normal-case text-muted">{label}</p>
-      <p className={`mt-1 text-copy-24-strong tabular-nums ${valueClass}`}>{value}</p>
+    <div className="min-w-[110px]">
+      <dt className="text-copy-15 font-medium text-secondary">{label}</dt>
+      <dd className="mt-1.5 text-heading-32 tabular-nums text-primary">{value.toLocaleString('en-US')}</dd>
     </div>
   )
+}
+
+function sessionStatusLabel(status: DiscoverySessionDto['status']): string {
+  return status.charAt(0).toUpperCase() + status.slice(1)
 }
 
 function toneForSession(status: DiscoverySessionDto['status']) {

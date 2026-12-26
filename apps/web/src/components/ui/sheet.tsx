@@ -22,13 +22,26 @@ SheetOverlay.displayName = Dialog.Overlay.displayName
 
 const MIN_WIDTH = 400
 const MAX_WIDTH = 1200
-const DEFAULT_WIDTH = 720
+const DEFAULT_WIDTH = 680
+const BESIDE_WIDTH = 480
+
+type SheetVariant = 'default' | 'read' | 'beside'
+
+interface SheetContentProps extends React.ComponentPropsWithoutRef<typeof Dialog.Content> {
+  variant?: SheetVariant
+  defaultWidth?: number
+  hideOverlay?: boolean
+}
 
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof Dialog.Content>,
-  React.ComponentPropsWithoutRef<typeof Dialog.Content>
->(({ className, children, ...props }, ref) => {
-  const [width, setWidth] = React.useState(DEFAULT_WIDTH)
+  SheetContentProps
+>(({ className, children, variant = 'default', defaultWidth, hideOverlay, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+  const opener = React.useRef<Element | null>(null)
+  const initialWidth = defaultWidth ?? (variant === 'beside' ? BESIDE_WIDTH : DEFAULT_WIDTH)
+  const [width, setWidth] = React.useState(initialWidth)
+  const isBeside = variant === 'beside'
+  const showOverlay = !(hideOverlay ?? isBeside)
   const isDragging = React.useRef(false)
   const startX = React.useRef(0)
   const startWidth = React.useRef(0)
@@ -54,17 +67,29 @@ const SheetContent = React.forwardRef<
 
   return (
     <SheetPortal>
-      <SheetOverlay />
+      {showOverlay ? <SheetOverlay /> : null}
       <Dialog.Content
         ref={ref}
         className={cn(
           'material-modal fixed z-50 flex flex-col px-5 py-4 overflow-hidden',
           'max-md:inset-x-0 max-md:bottom-0 max-md:top-auto max-md:max-h-[88vh] max-md:rounded-b-none',
           'md:inset-y-0 md:right-0 md:h-full md:rounded-none',
+          isBeside && 'sheet beside',
           className,
         )}
         style={{ width: `min(${width}px, 100vw)` }}
         {...props}
+        onOpenAutoFocus={event => {
+          opener.current = document.activeElement
+          onOpenAutoFocus?.(event)
+        }}
+        // Radix gives the focus back to its own trigger. A page opens these from state, so there is none, and the focus would be lost.
+        onCloseAutoFocus={event => {
+          onCloseAutoFocus?.(event)
+          if (event.defaultPrevented || !(opener.current instanceof HTMLElement) || !opener.current.isConnected) return
+          event.preventDefault()
+          opener.current.focus()
+        }}
       >
         {/* Resize handle */}
         <div

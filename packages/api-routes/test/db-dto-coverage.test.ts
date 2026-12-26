@@ -1426,6 +1426,22 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Administrator-only projected search document table backing agent_search_fts; /projects/:name/agent/memory and /projects/:name/agent/conversations hydrate Aero memory and conversation summaries.',
   },
+  projectNotes: {
+    kind: 'internal-only',
+    reason: 'Team notes anchored to a calendar date; exposed via /projects/:name/notes with server-side clientVisible filtering for embed surfaces.',
+  },
+  gaPageWindows: {
+    kind: 'internal-only',
+    reason: 'Per-window GA4 page metrics snapshot totals; surfaced via /projects/:name/ga/pages.',
+  },
+  gaPageMetrics: {
+    kind: 'internal-only',
+    reason: 'Raw GA4 pagePath metrics rows per overview window; surfaced via /projects/:name/ga/pages.',
+  },
+  backlinkDomainRanks: {
+    kind: 'internal-only',
+    reason: 'Lookup table storing Common Crawl domain ranks and derived 0..100 authority scores; surfaced as domainAuthority on BacklinkSummaryDto, BacklinkHistoryEntry, and trends surface=backlinks.',
+  },
 }
 
 function dtoFieldNames(schema: z.ZodType): string[] {

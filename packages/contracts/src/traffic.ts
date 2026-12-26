@@ -884,7 +884,7 @@ export function parseTrafficEventKindFilter(value: string): TrafficEventKind[] |
  * bot ID on crawler and AI user-fetch rows and the AI product on AI-referral
  * rows; `path` is the fetched path, or the landing path on AI-referral rows.
  */
-export const trafficEventGroupFieldSchema = z.enum(['agent', 'path', 'status', 'source'])
+export const trafficEventGroupFieldSchema = z.enum(['agent', 'operator', 'path', 'status', 'source'])
 export type TrafficEventGroupField = z.infer<typeof trafficEventGroupFieldSchema>
 export const TrafficEventGroupFields = trafficEventGroupFieldSchema.enum
 
@@ -906,11 +906,37 @@ export function parseTrafficEventGroupBy(value: string): TrafficEventGroupField[
   return fields.length > 0 ? fields : null
 }
 
+/** What the events and pages reads' `status` filter accepts, for error messages. */
+export const TRAFFIC_EVENT_STATUS_FILTER_HINT = 'one or more (comma-separated) HTTP status codes (integers 0-599, where 0 is unobserved)'
+
+const HTTP_STATUS_TOKEN = /^(?:0|[1-9]\d{0,2})$/
+
+/**
+ * Reads a comma-separated list of HTTP status codes (0-599, where 0 means the
+ * source did not report a status). Returns each code once, in the order given,
+ * or null when the list is empty, has an empty member, or names a value outside
+ * 0-599. Routes, CLI and MCP tools share it.
+ */
+export function parseTrafficEventStatusFilter(value: string): number[] | null {
+  const statuses: number[] = []
+  const parts = value.split(',').map((part) => part.trim())
+  if (parts.length === 0 || parts.some((part) => part.length === 0)) return null
+  for (const part of parts) {
+    if (!HTTP_STATUS_TOKEN.test(part)) return null
+    const code = Number(part)
+    if (!Number.isInteger(code) || code < 0 || code > 599) return null
+    if (!statuses.includes(code)) statuses.push(code)
+  }
+  return statuses.length > 0 ? statuses : null
+}
+
 /** One total from the events read's `groupBy`, over the whole filtered window. */
 export const trafficEventGroupSchema = z.object({
   kind: trafficEventKindSchema,
   /** Present when grouped by agent: bot ID, or the AI product on AI-referral rows. */
   agent: z.string().optional(),
+  /** Present when grouped by operator: operator/company name, or social platform label on social-referral rows. */
+  operator: z.string().optional(),
   /** Present when grouped by path: fetched path, or the landing path on AI-referral rows. */
   path: z.string().optional(),
   /** Present when grouped by status. */
@@ -919,6 +945,19 @@ export const trafficEventGroupSchema = z.object({
   sourceId: z.string().optional(),
   /** Sum of `hits` over the group's rows, the same count the detail rows carry. */
   hits: z.number().int().nonnegative(),
+  /**
+   * Countable landed arrivals for `ai-referral` and `social-referral` groups:
+   * excludes proven Location redirect hops and static subresource fetches,
+   * matching `totals.aiReferralLandedHits` and `totals.socialReferralLandedHits`.
+   * Present on referral groups only; `landedHits + redirectedHits <= hits`.
+   */
+  landedHits: z.number().int().nonnegative().optional(),
+  /**
+   * Referral hits answered with a Location redirect (hops, not arrivals),
+   * matching `totals.aiReferralRedirectedHits` and `totals.socialReferralRedirectedHits`.
+   * Present on referral groups only.
+   */
+  redirectedHits: z.number().int().nonnegative().optional(),
   /** Hourly detail rows in the group. */
   rows: z.number().int().nonnegative(),
   firstHour: z.string(),
@@ -1144,6 +1183,15 @@ export const trafficEventsResponseSchema = z.object({
     crawlerSegments: trafficCrawlerSegmentsSchema,
     aiUserFetchHits: z.number().int().nonnegative(),
     /**
+     * Requests in the window that claimed a user-triggered AI agent but were
+     * judged likely fake (secret or admin paths, or a user agent unlike the
+     * operator's published string). Read from `ai_user_fetch_likely_fake_hourly`;
+     * never included in `aiUserFetchHits`. Omitted when `path`, `pathClass` or
+     * `status` filters are active because the rollup stores no path or status
+     * column, and optional so a newer client reads an older API.
+     */
+    aiUserFetchLikelyFakeHits: z.number().int().nonnegative().optional(),
+    /**
      * Every AI-referral request in the window, whatever the server answered.
      * NOT a session count: use `aiReferralLandedHits` for anything presented
      * as sessions or visits. The three class buckets sum to the LANDED figure,
@@ -1188,6 +1236,10 @@ export const trafficEventsResponseSchema = z.object({
     path: z.string().nullable(),
     /** Bot ID, or AI product on AI-referral rows. */
     agent: z.string().nullable(),
+    /** Path classes kept when `pathClass` was passed (empty for `all`). Omitted when `pathClass` was not passed. */
+    pathClasses: z.array(trafficPathClassSchema).optional(),
+    /** HTTP status codes kept when `status` was passed. Omitted when `status` was not passed. */
+    statuses: z.array(z.number().int().min(0).max(599)).optional(),
   }).optional(),
   eventRows: z.object({
     /** Total detail rows matching every filter, across all pages. */

@@ -3,6 +3,7 @@
 // Browser fetch, JSON parsing and class identity are runtime assumptions.
 import assert from 'node:assert/strict'
 import * as ts from 'typescript/ast'
+import { isUnanswered } from '../../apps/web/src/lib/extract-error-message.ts'
 import { asRecord as exported } from '../../packages/contracts/src/index.ts'
 import { asRecord } from '../../packages/contracts/src/record.ts'
 import { errorFields, errorMethods } from './error-fields.mjs'
@@ -116,13 +117,15 @@ function bind(fn, ctor) {
     ['API ', 'response.status', ': ', 'response.statusText', ''])
   const error = returned(end)
   assert.ok(ts.isNewExpression(error) && name(error.expression) === 'ApiError')
-  assert.deepEqual(error.arguments.map(n => unwrap(n).getText()), [info + '.message', 'response.status', info + '.code', info + '.details'])
+  assert.deepEqual(error.arguments.map(n => unwrap(n).getText()), [info + '.message', 'response.status', info + '.code', info + '.details',
+    "response.headers.get('retry-after') ?? undefined"])
   assert.ok(ts.isConstructorDeclaration(ctor))
-  params(ctor, ['message', 'statusCode', 'code', 'details'])
+  params(ctor, ['message', 'statusCode', 'code', 'details', 'retryAfter'])
   const message = Symbol('message')
   const statusCode = Symbol('status')
-  for (const details of [undefined, Symbol('details')]) for (const code of [undefined, Symbol('code')]) {
-    const args = { message, statusCode, details, code }
+  const maybe = label => [undefined, Symbol(label)]
+  for (const details of maybe('details')) for (const code of maybe('code')) for (const retryAfter of maybe('retry after')) {
+    const args = { message, statusCode, details, code, retryAfter }
     function read(n) {
       if (ts.isStringLiteral(n)) return n.text
       if (ts.isBinaryExpression(n) && n.operatorToken.getText() === '??') return read(n.left) ?? read(n.right)
@@ -132,6 +135,9 @@ function bind(fn, ctor) {
     assert.deepEqual(errorFields(ctor, read), { ...args, name: 'ApiError', code: code ?? 'UNKNOWN' })
   }
 }
+
+// What Chrome, Firefox and Safari call a request without an answer.
+const UNANSWERED = ['Failed to fetch', 'Failed to fetch (canonry.example)', 'NetworkError when attempting to fetch resource.', 'Load failed']
 
 // Symbolic JSON projections. The only observable distinctions are string,
 // record, array, other primitive, nullish, and native Error. String contents
@@ -185,6 +191,8 @@ function interpret(fn, error, fallback) {
     return result
   }
   function test(n) {
+    // The browsers' own words are strings of the runtime, so the production predicate reads them.
+    if (ts.isCallExpression(n)) return isUnanswered(read(call(n, 'isUnanswered', 1)[0]))
     if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken) {
       if (n.operand.getText() === 'Array.isArray(error)') return !Array.isArray(error)
       assert.equal(name(n.operand), 'body')
@@ -235,6 +243,11 @@ function decode(fn) {
     check({ error: legacy, ...conflict }, { message: legacy })
     for (const value of [undefined, null, false, 1]) check(value, { message: fallback ?? ['stringify', value] })
     check([], { message: missing, code: undefined, details: undefined })
+    // No answer is said in Canonry's words. Every other error of the runtime, and the same words from a server, stay as they are.
+    for (const words of UNANSWERED) check(new TypeError(words), { message: 'Canonry did not answer.' })
+    for (const error of [new TypeError('Failed to fetch dynamically imported module: page.js'), new TypeError('x is not iterable'), new Error(UNANSWERED[0]), { message: UNANSWERED[0] }]) {
+      check(error, { message: error.message, code: undefined, details: undefined })
+    }
     for (const message of messages) for (const code of codes) for (const details of detailsValues) {
       const payload = { message, code, details }
       const expected = {
@@ -269,7 +282,7 @@ function extract() {
   for (const { tree, rule } of proofSources([{ file: decoder }, { file: api }])) {
     const { file } = rule
     const ids = declarations(tree)
-    for (const key of ['undefined', 'String', 'Array', 'Error']) assert.ok(!ids.has(key), key)
+    for (const key of ['undefined', 'String', 'Array', 'Error', 'TypeError']) assert.ok(!ids.has(key), key)
     function add(node) {
       sites.push({ file, start: node.getStart() })
       return node

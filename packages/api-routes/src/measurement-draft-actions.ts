@@ -7,6 +7,7 @@ import {
   measurementDraftApplyPairedAssignmentsRequestSchema,
   measurementDraftClassifyAssignmentsRequestSchema,
   measurementDraftClearAssignmentsRequestSchema,
+  measurementDraftConfirmTargetNamesRequestSchema,
   measurementDraftExcludeTargetRequestSchema,
   measurementDraftMergeTargetsRequestSchema,
   measurementDraftRebindTargetRequestSchema,
@@ -21,9 +22,12 @@ import {
   measurementDraftUpsertMarketRequestSchema,
   measurementV2UsageEdgeKey,
   measurementDraftUpsertTargetRequestSchema,
+  measurementNameKey,
   measurementTargetNameIssueMessage,
   measurementTargetNameIssues,
+  measurementTargetQueryNames,
   notFound,
+  renamedMeasurementTarget,
   validationError,
   type MeasurementDraftAssignment,
   type MeasurementDraftAssignmentAudienceRequest,
@@ -46,6 +50,7 @@ import type { ZodType } from 'zod'
 export const MEASUREMENT_DRAFT_ACTIONS = [
   'upsert-target',
   'rename-target',
+  'confirm-target-names',
   'merge-targets',
   'exclude-target',
   'rebind-target',
@@ -217,11 +222,11 @@ function assertAssignmentActionLimit(
     : ''
   throw validationError(
     `This would create ${pairCount.toLocaleString('en-US')} assignments `
-    + `(${queryIds.length} questions across ${audience.targetKeys.length} unique Properties), `
+    + `(${queryIds.length} queries across ${audience.targetKeys.length} unique Properties), `
     + `over the ${MAX_ASSIGNMENTS_PER_ACTION.toLocaleString('en-US')} limit for one action.`
     + groupDetail
-    + ' Apply a question to the Properties it is about, or use "apply-paired-assignments" '
-    + 'when each question names its own Property.',
+    + ' Apply a query to the Properties it is about, or use "apply-paired-assignments" '
+    + 'when each query names its own Property.',
     { displayToOperator: true, pairCount, maximum: MAX_ASSIGNMENTS_PER_ACTION },
   )
 }
@@ -531,34 +536,78 @@ function withRequestedContext(
 }
 
 /**
+ * Puts changed Targets into the draft. Only an imported Target's mention names
+ * make a query branded for it, so when those change the rule proposes the
+ * classes of its queries again. A class an operator chose stays.
+ */
+function withTargets(
+  authoring: MeasurementDraftAuthoring,
+  changed: readonly MeasurementDraftTarget[],
+  context: DraftActionContext,
+): MeasurementDraftAuthoring {
+  const importedNames = (target: MeasurementDraftTarget) => target.discoveryIdentity
+    ? measurementTargetQueryNames(target).map(measurementNameKey).sort().join('\n') : ''
+  const targets = [...authoring.targets]
+  const reproposed = new Map<string, MeasurementDraftTarget>()
+  for (const target of changed) {
+    const index = targets.findIndex(candidate => candidate.stableKey === target.stableKey)
+    if (index === -1) {
+      targets.push(target)
+      continue
+    }
+    if (importedNames(targets[index]!) !== importedNames(target)) reproposed.set(target.stableKey, target)
+    targets[index] = target
+  }
+  return {
+    ...authoring,
+    targets,
+    assignments: authoring.assignments.map(assignment => {
+      const target = reproposed.get(assignment.targetKey)
+      const queryText = context.queriesById.get(assignment.queryId)
+      if (!target || queryText === undefined || assignment.classificationSource === 'operator') return assignment
+      return { ...assignment, queryClass: proposeQueryClassForTarget(queryText, context.brandNames, target) }
+    }),
+  }
+}
+
+/**
  * Name advice rides on the response rather than refusing the write: a short or
  * brand-less name is sometimes the operator's deliberate choice, and the publish
  * review still refuses a qualified name with no stored name inside it.
  */
 function upsertTarget(authoring: MeasurementDraftAuthoring, body: unknown, context: DraftActionContext): DraftActionResult {
   const { target } = parseBody(measurementDraftUpsertTargetRequestSchema, body, 'upsert-target')
-  const index = authoring.targets.findIndex(candidate => candidate.stableKey === target.stableKey)
-  const targets = [...authoring.targets]
-  if (index === -1) targets.push(target)
-  else targets[index] = target
   const warnings = measurementTargetNameIssues({
     aliases: target.aliases,
     ...(target.identityAliases === undefined ? {} : { identityAliases: target.identityAliases }),
     brandNames: context.brandNames,
   }).map(issue => warn(issue.code, measurementTargetNameIssueMessage(issue), ['target', issue.field, issue.index]))
-  return { authoring: { ...authoring, targets }, warnings }
+  return { authoring: withTargets(authoring, [target], context), warnings }
 }
 
-function renameTarget(authoring: MeasurementDraftAuthoring, body: unknown): DraftActionResult {
+/**
+ * Someone says that a Target's own name counts as a mention. The sitemap import
+ * leaves out a name without the brand until then. A name under the length floor
+ * stays out here too, because it matches unrelated words whoever confirms it.
+ */
+function confirmTargetNames(authoring: MeasurementDraftAuthoring, body: unknown, context: DraftActionContext): DraftActionResult {
+  const { targetKeys } = parseBody(measurementDraftConfirmTargetNamesRequestSchema, body, 'confirm-target-names')
+  const warnings: MeasurementDraftWarning[] = []
+  const confirmed = unique(targetKeys).map(key => requireTarget(authoring, key)).flatMap(target => {
+    const { label, aliases } = target
+    if (aliases.some(alias => measurementNameKey(alias) === measurementNameKey(label))) return []
+    // Without brand names only the length is checked: the missing brand is what the caller confirms.
+    const issues = measurementTargetNameIssues({ aliases: [label], brandNames: [] })
+    warnings.push(...issues.map(issue => warn(issue.code, measurementTargetNameIssueMessage(issue), ['targets', target.stableKey, 'aliases'])))
+    return issues.length > 0 ? [] : [{ ...target, aliases: [...aliases, label] }]
+  })
+  return { authoring: withTargets(authoring, confirmed, context), warnings }
+}
+
+function renameTarget(authoring: MeasurementDraftAuthoring, body: unknown, context: DraftActionContext): DraftActionResult {
   const { targetKey, label } = parseBody(measurementDraftRenameTargetRequestSchema, body, 'rename-target')
-  requireTarget(authoring, targetKey)
-  return {
-    authoring: {
-      ...authoring,
-      targets: authoring.targets.map(target => (target.stableKey === targetKey ? { ...target, label } : target)),
-    },
-    warnings: [],
-  }
+  const renamed = renamedMeasurementTarget(requireTarget(authoring, targetKey), label, context.brandNames)
+  return { authoring: withTargets(authoring, [renamed], context), warnings: [] }
 }
 
 /**
@@ -1252,7 +1301,8 @@ export function applyDraftAction(
   const result = (() => {
     switch (action) {
       case 'upsert-target': return upsertTarget(authoring, body, context)
-      case 'rename-target': return renameTarget(authoring, body)
+      case 'rename-target': return renameTarget(authoring, body, context)
+      case 'confirm-target-names': return confirmTargetNames(authoring, body, context)
       case 'merge-targets': return mergeTargets(authoring, body)
       case 'exclude-target': return excludeTarget(authoring, body)
       case 'rebind-target': return rebindTarget(authoring, body)

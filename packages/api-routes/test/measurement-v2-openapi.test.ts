@@ -58,6 +58,7 @@ describe('advanced measurement v2 openapi surface', () => {
       ['apply-sitemap-selection', 'MeasurementDraftApplySitemapSelectionRequest'],
       ['upsert-target', 'MeasurementDraftUpsertTargetRequest'],
       ['rename-target', 'MeasurementDraftRenameTargetRequest'],
+      ['confirm-target-names', 'MeasurementDraftConfirmTargetNamesRequest'],
       ['merge-targets', 'MeasurementDraftMergeTargetsRequest'],
       ['exclude-target', 'MeasurementDraftExcludeTargetRequest'],
       ['rebind-target', 'MeasurementDraftRebindTargetRequest'],

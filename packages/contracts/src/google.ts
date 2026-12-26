@@ -561,6 +561,8 @@ export const gscCoverageSummaryDtoSchema = z.object({
   lastSyncedAt: z.string().nullable(),
   indexed: z.array(gscUrlInspectionDtoSchema).default([]),
   notIndexed: z.array(gscUrlInspectionDtoSchema).default([]),
+  /** Project-wide bulk indexing selection, limited to the canonical host. */
+  indexingUrls: z.array(z.string()).optional(),
   deindexed: z.array(gscDeindexedRowSchema).default([]),
   reasonGroups: z.array(gscReasonGroupSchema).default([]),
 })

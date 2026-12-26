@@ -106,7 +106,8 @@ describe('GET /projects/:name/trends', () => {
           series: [{ date: '2026-08-01', observedAt: '2026-08-01T10:00:00.000Z', label: null, value: 61 }, { date: '2026-10-01', observedAt: '2026-10-01T10:00:00.000Z', label: null, value: 70 }],
           change: expect.objectContaining({ difference: 9, tone: 'better' }),
         }),
-        expect.objectContaining({ key: 'pages-checked', better: 'neither', value: 80, change: expect.objectContaining({ difference: -40, tone: 'neutral' }) }),
+        // The scored pages, named as the Score view names them: "Pages checked" is the scan's loaded pages.
+        expect.objectContaining({ key: 'pages-checked', label: 'Pages scored', better: 'neither', value: 80, change: expect.objectContaining({ difference: -40, tone: 'neutral' }) }),
       ],
     }])
   })

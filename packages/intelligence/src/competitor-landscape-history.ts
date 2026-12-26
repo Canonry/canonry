@@ -3,6 +3,7 @@ import {
   brandKeyFromText,
   brandLabelFromDomain,
   compileBrandAliases,
+  competitorNameAliases,
   externalCitedDomains,
   findOwnedUrlPrefix,
   hostMatchesAnyDomain,
@@ -27,6 +28,8 @@ export type CompetitorLandscapeSurfaceClass =
 
 export interface CompetitorLandscapeHistorySnapshot {
   id: string
+  /** Supply only for checks retained in a per-run trend. */
+  trendRunId?: string
   createdAt: string
   /** Null/empty means this result cannot contribute to a mention denominator. */
   answerText: string | null
@@ -121,6 +124,8 @@ export interface CompetitorLandscapeHistoryEvidence {
 }
 
 export interface CompetitorLandscapeHistoryResult extends ShareOfVoiceContext {
+  /** Sparse counts from the same prose matches as the window, before the publication floor. */
+  mentionsByRun?: ReadonlyMap<string, ReadonlyMap<string, number>>
   comparison: Array<{ domain: string; mentions: number }>
   project: CompetitorLandscapeHistoryRow
   pinned: CompetitorLandscapeHistoryRow[]
@@ -147,6 +152,8 @@ interface Candidate {
   aliases: readonly string[]
   surfaceClass: CompetitorLandscapeSurfaceClass
   pinned: boolean
+  /** Someone added this competitor (a pin, or a run's frozen competitor), not only seen in sources. */
+  tracked: boolean
   matcher: BrandAliasMatcher
 }
 
@@ -175,6 +182,7 @@ export function buildCompetitorLandscapeHistory(
       labelSource: identity.labelSource,
       aliases: identity.aliases,
       pinned: true,
+      tracked: true,
       surfaceClass: 'direct-competitor',
     }))
   }
@@ -191,9 +199,10 @@ export function buildCompetitorLandscapeHistory(
     if (surfaceClass !== 'direct-competitor' || hostMatchesAnyDomain(domain, projectDomains) || pinned.has(domain)) continue
     putCandidate(classifiedDirect, candidateFor({
       domain,
-      label: brandLabelFromDomain(domain) || domain,
+      label: domain,
       labelSource: 'domain',
       pinned: false,
+      tracked: false,
       surfaceClass,
     }))
   }
@@ -212,6 +221,7 @@ export function buildCompetitorLandscapeHistory(
         labelSource: identity.labelSource,
         aliases: identity.aliases,
         pinned: false,
+        tracked: true,
         surfaceClass: 'direct-competitor',
       })
       putCandidate(frozen, candidate)
@@ -229,9 +239,10 @@ export function buildCompetitorLandscapeHistory(
       const surfaceClass = surfaceClassForSource(source, domain, options.classifications, groupedClassifications)
       const candidate = candidateFor({
         domain,
-        label: brandLabelFromDomain(domain) || domain,
+        label: domain,
         labelSource: 'domain',
         pinned: false,
+        tracked: false,
         surfaceClass,
       })
       if (surfaceClass === 'direct-competitor') {
@@ -270,6 +281,20 @@ export function buildCompetitorLandscapeHistory(
     else candidateRowsByHost.set(host, [[domain, row]])
   }
 
+  const mentionsByRun = new Map<string, Map<string, number>>()
+  function recordMention(row: MutableRow, snapshot: CompetitorLandscapeHistorySnapshot): void {
+    row.mentionCount++
+    seen(row, snapshot.createdAt)
+    if (!snapshot.trendRunId) return
+    let counts = mentionsByRun.get(snapshot.trendRunId)
+    if (!counts) {
+      counts = new Map()
+      mentionsByRun.set(snapshot.trendRunId, counts)
+    }
+    const domain = row.identity.domain
+    counts.set(domain, (counts.get(domain) ?? 0) + 1)
+  }
+
   for (const snapshot of options.snapshots) {
     const text = snapshot.answerText?.trim() ?? ''
     const sources = sourcesOf(snapshot, prefixes)
@@ -278,7 +303,7 @@ export function buildCompetitorLandscapeHistory(
 
     if (text !== '') {
       answeredResults++
-      if (snapshot.projectMentioned) recordMention(projectRow, snapshot.createdAt)
+      if (snapshot.projectMentioned) recordMention(projectRow, snapshot)
       // One segmentation of the answer for the whole eligible set, then a key
       // lookup per candidate. Matching each candidate separately re-normalized
       // the full answer once per competitor per snapshot.
@@ -296,7 +321,7 @@ export function buildCompetitorLandscapeHistory(
         for (const candidate of eligibleCandidates.values()) {
           for (const key of candidate.matcher.keys) {
             if (!matchedKeys.has(key)) continue
-            recordMention(candidateRows.get(candidate.domain)!, snapshot.createdAt)
+            recordMention(candidateRows.get(candidate.domain)!, snapshot)
             break
           }
         }
@@ -355,6 +380,7 @@ export function buildCompetitorLandscapeHistory(
   const competitive = frame.availability === 'measured'
   const comparisonDomains = new Set(frame.domains)
   return {
+    ...(mentionsByRun.size ? { mentionsByRun } : {}),
     basis: frame.basis, availability: frame.availability, reason: frame.reason,
     comparison: frame.comparison,
     project: finalizeRow(projectRow, answeredResults, mentionCredits, competitive),
@@ -411,15 +437,22 @@ function candidateFor(input: {
   aliases?: readonly string[]
   surfaceClass: CompetitorLandscapeSurfaceClass
   pinned: boolean
+  tracked: boolean
 }): Candidate {
   const host = hostOf(input.domain)
   const labelSource = input.labelSource ?? 'curated'
   const domainLabel = brandLabelFromDomain(input.domain)
   const identityAliases = [...new Set(input.aliases ?? [])]
+  // A competitor someone added takes share of voice's and By brand's label
+  // rule (`competitorNameAliases`: 3 letters count); a domain only seen in
+  // sources keeps the stricter domain floor, so `one.com` never counts "one".
+  const domainLabels = input.tracked
+    ? competitorNameAliases({ domain: input.domain })
+    : brandKeyFromText(domainLabel).length >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [domainLabel] : []
   const matcherAliases = [
     ...(labelSource === 'curated' ? [input.label] : []),
     ...identityAliases,
-    ...(brandKeyFromText(domainLabel).length >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [domainLabel] : []),
+    ...domainLabels,
     host,
   ].filter((value): value is string => (
     typeof value === 'string' && brandKeyFromText(value).length >= MIN_BRAND_ALIAS_KEY_LENGTH
@@ -444,6 +477,7 @@ function mergeCandidates(primary: Candidate, additional: Candidate): Candidate {
     ])],
     surfaceClass: preferredSurfaceClass(primary.surfaceClass, additional.surfaceClass),
     pinned: primary.pinned || additional.pinned,
+    tracked: primary.tracked || additional.tracked,
   })
 }
 
@@ -507,11 +541,6 @@ function emptyRow(
     lastSeenAt: null,
     sampleUrls: new Set(),
   }
-}
-
-function recordMention(row: MutableRow, at: string): void {
-  row.mentionCount++
-  seen(row, at)
 }
 
 function recordCitation(row: MutableRow, at: string, source: string, sampleUrlLimit: number): void {

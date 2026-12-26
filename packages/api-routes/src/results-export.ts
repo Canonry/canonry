@@ -3,19 +3,26 @@ import type { FastifyInstance } from 'fastify'
 import { queries, querySnapshots, runs } from '@canonry/canonry-db'
 import {
   citationStateToCited,
+  compileQueryClassifier,
+  effectiveBrandNames,
   OutcomeStatuses,
   parseInclusiveEndMs,
+  QueryClasses,
+  queryClassFilterSchema,
   readCitationState,
   RunKinds,
   runStatusSchema,
   runTriggerSchema,
   validationError,
+  type QueryClassFilter,
   type ResultsExportDto,
   type ResultsExportFormat,
   type ResultsExportRecord,
 } from '@canonry/canonry-contracts'
+import { planQueryClassesByRun } from './competitor-landscape.js'
 import { notProbeRun, resolveProject } from './helpers.js'
 import { withFeatureOutcome } from './feature-outcome.js'
+import { activeMeasurementPlan } from './measurement-overview.js'
 import { readStoredEvidence } from './stored-evidence.js'
 
 const CSV_COLUMNS = [
@@ -73,6 +80,15 @@ function parseIncludeProbes(value: string | undefined): boolean | null {
   if (value === 'true' || value === '1') return true
   if (value === 'false' || value === '0') return false
   return null
+}
+
+function parseQueryClass(value: string | undefined): QueryClassFilter | undefined {
+  if (value === undefined || value === '') return undefined
+  const parsed = queryClassFilterSchema.safeParse(value)
+  if (!parsed.success) {
+    throw validationError('"queryClass" must be "all", "branded", or "non-brand"')
+  }
+  return parsed.data
 }
 
 function parseDateBounds(since: string | undefined, until: string | undefined): {
@@ -165,14 +181,27 @@ function filenameFor(projectName: string, format: ResultsExportFormat): string {
 export async function resultsExportRoutes(app: FastifyInstance) {
   app.get<{
     Params: { name: string }
-    Querystring: { format?: string; since?: string; until?: string; includeProbes?: string }
+    Querystring: { format?: string; since?: string; until?: string; includeProbes?: string; queryClass?: string }
   }>('/projects/:name/results/export', async (request, reply) => withFeatureOutcome(app, { feature: 'exports', operation: 'export' }, async (settle) => {
     const project = resolveProject(app.db, request.params.name)
     const format = parseFormat(request.query.format)
     if (format === null) throw validationError('"format" must be "json" or "csv"')
     const includeProbes = parseIncludeProbes(request.query.includeProbes)
     if (includeProbes === null) throw validationError('"includeProbes" must be "true" or "false"')
+    const queryClass = parseQueryClass(request.query.queryClass)
     const { sinceIso, untilIso } = parseDateBounds(request.query.since, request.query.until)
+    const filterByClass = queryClass === QueryClasses.branded || queryClass === QueryClasses['non-brand']
+    const isAdvancedV2 = filterByClass
+      ? activeMeasurementPlan(app.db, project.id)?.plan.schemaVersion === 2
+      : false
+    const queryClassifier = filterByClass && !isAdvancedV2
+      ? compileQueryClassifier(effectiveBrandNames(project))
+      : null
+    if (filterByClass && !isAdvancedV2 && !queryClassifier) {
+      throw validationError(
+        `Query class "${queryClass}" needs a brand name or alias on this project. Add one, or omit queryClass to export all saved answers.`,
+      )
+    }
 
     const conditions = [
       eq(runs.projectId, project.id),
@@ -188,6 +217,7 @@ export async function resultsExportRoutes(app: FastifyInstance) {
     const rows = app.db
       .select({
         runId: runs.id,
+        runMeasurementPlanVersionId: runs.measurementPlanVersionId,
         runStatus: runs.status,
         runTrigger: runs.trigger,
         runCreatedAt: runs.createdAt,
@@ -195,6 +225,7 @@ export async function resultsExportRoutes(app: FastifyInstance) {
         runFinishedAt: runs.finishedAt,
         snapshotId: querySnapshots.id,
         snapshotCreatedAt: querySnapshots.createdAt,
+        measurementExecutionId: querySnapshots.measurementExecutionId,
         queryId: querySnapshots.queryId,
         queryText: querySnapshots.queryText,
         currentQuery: queries.query,
@@ -225,7 +256,29 @@ export async function resultsExportRoutes(app: FastifyInstance) {
       .orderBy(asc(runs.createdAt), asc(runs.id), asc(querySnapshots.createdAt), asc(querySnapshots.id))
       .all()
 
-    const records: ResultsExportRecord[] = rows.map(row => {
+    const filteredRows = !filterByClass
+      ? rows
+      : isAdvancedV2
+        ? (() => {
+          const runById = new Map<string, { id: string; measurementPlanVersionId: string | null }>()
+          for (const row of rows) {
+            if (!runById.has(row.runId)) {
+              runById.set(row.runId, { id: row.runId, measurementPlanVersionId: row.runMeasurementPlanVersionId })
+            }
+          }
+          const planClasses = planQueryClassesByRun(app.db, project.id, [...runById.values()])
+          return rows.filter(row => (
+            row.measurementExecutionId !== null
+            && planClasses.get(row.runId)?.get(row.measurementExecutionId)?.has(queryClass) === true
+          ))
+        })()
+        : rows.filter(row => {
+          const queryText = (row.queryId ? row.currentQuery : null) ?? row.queryText
+          if (!queryText?.trim()) return false
+          return queryClassifier!.classify(queryText) === queryClass
+        })
+
+    const records: ResultsExportRecord[] = filteredRows.map(row => {
       const evidence = readStoredEvidence(row.rawResponse)
       const citationState = readCitationState(row)
       return {
@@ -282,6 +335,7 @@ export async function resultsExportRoutes(app: FastifyInstance) {
         since: request.query.since || null,
         until: request.query.until || null,
         includeProbes,
+        ...(queryClass !== undefined ? { queryClass } : {}),
       },
       recordCount: records.length,
       records,

@@ -165,6 +165,12 @@ describe('showCompetitorLandscape', () => {
     expect(output).toContain('rival.example')
     expect(output).toContain('excluded: 1 probe, 2 non-completed')
     expect(output).not.toContain('Model comparison')
+    expect(output).not.toContain('and not you')
+
+    mockGetCompetitorLandscape.mockResolvedValue({ ...fixture(), namedInstead: { domain: 'rival.example', queries: [{ query: 'best homes', providers: ['gemini', 'openai'] }] } })
+    expect(await captureLog(() => showCompetitorLandscape('acme', { namedInstead: 'rival.example' }))).toMatch(/Queries that named rival\.example and not you: 1\n {2}best homes · gemini, openai/)
+    mockGetCompetitorLandscape.mockResolvedValue({ ...fixture(), namedInstead: { domain: 'rival.example', queries: [] } })
+    expect(await captureLog(() => showCompetitorLandscape('acme', { namedInstead: 'rival.example' }))).toContain('Queries that named rival.example and not you: none')
   })
 
   it('says when observed names are the top slice of a longer list', async () => {
@@ -233,12 +239,12 @@ describe('competitor landscape CLI model filters', () => {
   ])('preserves portfolio scope with model comparison: $expected', async ({ flags, expected }) => {
     await captureLog(() => dispatchRegisteredCommand([
       'competitor', 'landscape', 'acme', ...flags, '--by-model', '--provider', 'openai', '--model', 'gpt-test',
-      '--query-class', 'non-brand', '--location', 'nyc', '--window', '30d', '--run-id', 'run-1',
+      '--query-class', 'non-brand', '--location', 'nyc', '--window', '30d', '--run-id', 'run-1', '--named-instead', 'rival.example',
     ], 'json', COMPETITOR_CLI_COMMANDS).then(() => {}))
 
     expect(mockGetCompetitorLandscape).toHaveBeenCalledWith('acme', expect.objectContaining({
       ...expected, groupBy: 'model', provider: 'openai', model: 'gpt-test',
-      queryClass: 'non-brand', location: 'nyc', window: '30d', runId: 'run-1',
+      queryClass: 'non-brand', location: 'nyc', window: '30d', runId: 'run-1', namedInstead: 'rival.example',
     }))
   })
 

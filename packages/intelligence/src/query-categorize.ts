@@ -7,13 +7,16 @@
  *
  * Brand matching uses the shared exact identity matcher: approved aliases
  * tolerate case, spacing, and punctuation presentation variants, but never
- * suffix stripping, substring guesses, or edit-distance matches.
+ * suffix stripping, substring guesses, or edit-distance matches. A query is
+ * read case-free (`prepareQueryMatchText`), as the query classifier reads it.
  */
 
 import {
   brandKeyFromText,
   brandLabelFromDomain,
-  textContainsAnyBrandAlias,
+  compileBrandAliases,
+  matcherMatchesText,
+  prepareQueryMatchText,
 } from '@canonry/canonry-contracts'
 
 export type QueryCategory = 'brand' | 'lead-gen' | 'industry' | 'other'
@@ -48,7 +51,7 @@ export function buildBrandTokens(canonicalDomain: string, brandNames: readonly s
 }
 
 export function categorizeQueryByIntent(query: string, brandTokens: string[]): QueryCategory {
-  if (textContainsAnyBrandAlias(query, brandTokens)) {
+  if (matcherMatchesText(compileBrandAliases(brandTokens), prepareQueryMatchText(query))) {
     return 'brand'
   }
   if (TRANSACTIONAL_RE.test(query)) return 'lead-gen'

@@ -206,7 +206,7 @@ import { defineTool, readAnnotations, writeAnnotations, type CanonryMcpTool } fr
 export type { CanonryMcpTool, McpToolAccess } from './tool-definition.js'
 import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchema } from '@canonry/canonry-contracts'
 import { seoTrendsQuerySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
-import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
+import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileWriteSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
 
 import {
   WEBFLOW_WRITE_SCOPE,
@@ -397,6 +397,7 @@ const measurementDraftActionOpenApiOperations = [
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/apply-sitemap-selection',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/upsert-target',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/rename-target',
+  'POST /api/v1/projects/{name}/measurement-plan/draft/actions/confirm-target-names',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/merge-targets',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/exclude-target',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/rebind-target',
@@ -432,6 +433,7 @@ const runsListInputSchema = z.object({
   excludeKind: runListFilterQuerySchema.shape.excludeKind.describe('Exclude one run kind before applying the limit (e.g. "bing-inspect" omits single-URL inspections). Combines with kind and status.'),
   excludeKinds: runListFilterQuerySchema.shape.excludeKinds.describe('Exclude multiple run kinds before applying the limit (e.g. ["bing-inspect", "traffic-sync"] keeps meaningful Activity jobs). Combines with excludeKind, kind, and status.'),
   status: runListFilterQuerySchema.shape.status.describe('Restrict to a single run status (e.g. "running" for in-flight work, "failed" to triage). Unknown values are rejected.'),
+  includeProbe: z.boolean().optional().describe('Include probe runs (trigger="probe") in the returned list.'),
 })
 
 const runGetInputSchema = z.object({
@@ -1084,7 +1086,7 @@ const competitorAliasBlockInputSchema = competitorAliasBlockRequestSchema.safeEx
   project: projectNameSchema,
   domain: competitorDomainInputSchema,
 })
-const latestSweepRunIdDescription = 'A run id, or latest for the latest sweep (the run the measurement reads display). Omit to pool all sweeps in the selected window, including when filtering by query class.'
+const latestSweepRunIdDescription = 'A run id, several separated by commas (one per location of a check), or latest for the latest sweep (the run the measurement reads display). Omit to pool all sweeps in the selected window, including when filtering by query class.'
 const competitorLandscapeInputSchema = competitorLandscapeQuerySchema.safeExtend({
   project: projectNameSchema,
   runId: z.string().trim().min(1).optional().describe(latestSweepRunIdDescription),
@@ -1177,6 +1179,8 @@ const backlinksDomainsInputSchema = z.object({
   excludeCrawlers: z.boolean().optional(),
   release: z.string().optional().describe('Common Crawl release id, e.g. cc-main-2026-jan-feb-mar. Omit for the most recent release with data.'),
   source: backlinkSourceSchema.optional().describe('Stored source. Common Crawl is active; bing-webmaster is historical-only.'),
+  q: z.string().optional().describe('Case-insensitive substring filter on linkingDomain.'),
+  change: z.enum(['all', 'new', 'gone']).optional().describe('Diff against the previous release of the same source (returns empty when no previous release exists).'),
 })
 
 const backlinksSourcesInputSchema = backlinksDomainsInputSchema.pick({ project: true, excludeCrawlers: true })
@@ -1267,6 +1271,8 @@ const trafficEventsInputSchema = z.object({
   granularity: trafficSeriesGranularitySchema.optional().describe('Full-window chart series bucket size: hour (default), day, or month (UTC calendar months).'),
   path: z.string().min(1).optional().describe('A page and the pages under it: "/faq" matches "/faq" and "/faq/x", never "/faqs"; "/products/" matches everything under /products. Case counts. Matches the landing path on AI-referral and social-referral rows. Totals, series, rows and groups all honor it.'),
   agent: z.string().min(1).optional().describe('Exact bot ID such as "openai-searchbot" or "openai-chatgpt-user", the AI product on AI-referral rows, or the social platform ID (e.g. "facebook", "linkedin", "instagram") on social-referral rows. Totals, series, rows and groups all honor it.'),
+  pathClass: z.string().min(1).optional().describe('`all` or a comma-separated list of path classes: content, sitemap, robots, asset, other. Totals, series, rows and groups all honor it.'),
+  status: z.string().min(1).optional().describe('Comma-separated HTTP status codes (integers 0-599, where 0 is unobserved), for example `404,410`. Totals, series, rows and groups all honor it.'),
   cursor: z.string().min(1).optional().describe('eventRows.nextCursor from the previous page. Repeat the same kind, sourceId, path and agent; the cursor keeps the first page\'s window.'),
   groupBy: z.string()
     .refine((value) => parseTrafficEventGroupBy(value) !== null, { message: `groupBy must be ${TRAFFIC_EVENT_GROUP_BY_HINT}` })
@@ -1537,6 +1543,7 @@ const technicalAeoDeadLinksInputSchema = z.object({
 })
 
 const technicalAeoRunInputSchema = z.object({
+  expectedMainDomain: siteAuditRunRequestSchema.shape.expectedMainDomain.describe('Require the exact canonicalDomain from the project reviewed before this scan.'),
   project: projectNameSchema,
   sitemapUrl: z.string().url().optional().describe('Override the sitemap URL. Defaults to https://<canonicalDomain>/sitemap.xml.'),
   limit: z.number().int().positive().max(2000).optional().describe('Deprecated compatibility alias for maxPages.'),
@@ -1650,9 +1657,9 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_profile_set', title: 'SEO profile set',
-    description: "Create or replace a complete project-scoped SEO profile. Requires seo.write. Pins exact scope and Advanced plan revision, source, targets, locale, capabilities, keyword basket and row limit. Never starts provider work. Credentials and financial controls remain host configuration.",
+    description: "Create or replace a complete project-scoped SEO profile. Pass profile as {profile, expectedRevision} for a checked edit (0 for creation). A bare profile replaces unconditionally. Requires seo.write. Pins exact scope and Advanced plan revision, source, targets, locale, capabilities, keyword basket and row limit. Never starts provider work. Credentials and financial controls remain host configuration.",
     access: 'write', tier: 'seo', requiredScope: SEO_WRITE_SCOPE,
-    inputSchema: projectInputSchema.extend({ id: z.string().min(1), profile: seoProfileInputSchema }), outputSchema: seoProfileSchema,
+    inputSchema: projectInputSchema.extend({ id: z.string().min(1), profile: seoProfileWriteSchema }).strict(), outputSchema: seoProfileSchema,
     annotations: writeAnnotations({ idempotentHint: true }),
     openApiOperations: ['PUT /api/v1/projects/{name}/seo/profiles/{id}'],
     handler: (client, input) => client.putSeoProfile(input.project, input.id, input.profile),
@@ -1850,7 +1857,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_visibility_report',
     title: 'Read scoped AI visibility',
-    description: 'Read stored visibility for a site, group, market or property. Branded, non-brand and unclassified answers remain separate populations. The response owns rates, trends, query performance, answers and competitors under one frozen measured definition. Each population carries `comparison`, the change versus the previous eligible whole-project sweep when both are complete and comparable; it is absent when that sweep cannot be read. Material plan changes retain the prior measured revision; pending assignments are explicit. Search filters the query list only. Reuse cursors with identical selection. On an Advanced project use mode advanced, or omit mode: mode simple reads only pre-plan sweeps, so it is refused there unless runId names one. Never starts a sweep.',
+    description: 'Read stored visibility for a site, group, market or property. Branded, non-brand and unclassified answers remain separate populations. The response owns rates, trends, query performance, answers and competitors under one frozen measured definition. Each population carries `comparison`, the change versus the previous eligible whole-project sweep when both are complete and comparable; it is absent when that sweep cannot be read. When available it counts `queriesLost` and `queriesGained`, and change=lost or change=gained lists those queries, each row with its `changes`. Material plan changes retain the prior measured revision; pending assignments are explicit. Search and change filter the query list only. Reuse cursors with identical selection. On an Advanced project use mode advanced, or omit mode: mode simple reads only pre-plan sweeps, so it is refused there unless runId names one. Never starts a sweep.',
     access: 'read', tier: 'monitoring',
     inputSchema: visibilityReportRequestSchema.safeExtend({ project: projectNameSchema }),
     annotations: readAnnotations(),
@@ -1975,7 +1982,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_project_overview',
     title: 'Get project overview (composite)',
-    description: 'One-call project summary with latest run, health, insights and movement. whatChanged is the dashboard\'s "What changed": queries that lost a mention, lost a citation, gained a mention or gained a citation in the latest check (lostMentions, lostCitations, gainedMentions, gainedCitations; each query once per direction, mentions and citations counted apart, with engines, locations and Advanced Properties; a query can lose on one engine and gain on another), runs in progress, and the rows the dashboard lists, red for losses, positive for gains, toned by the larger count when both; comparison says when nothing could be compared. Servers before 7.123.0 send no gained fields. mentionCoverage preserves independent branded, non-brand and unknown answer populations with frozen Simple or Advanced selection; default headlines use non-brand. queryClassScope names legacy pooled fields, including scores.mention: never use those as class-specific coverage or as a fallback. Sentiment headline is sentiment.branded; non-brand exceptions remain separate. Read canonry_visibility_report for Property, group and market detail, canonry_run_preview for the next full manual sweep workload and admission, and canonry_run_completeness or canonry_measurement_data_quality for saved-run completeness. Run status and health are not a completeness check; canonry_doctor checks configuration and integrations, not sweeps. When the system prompt has no Project shape line, call canonry_measurement_plan_get before inferring the absence of an Advanced plan or Properties. Cited figures leave out answers whose engine returns no sources: `citationNotMeasured` / `queryCounts.citationNotMeasuredQueries` count them, and a cited rate with none measured is null, never 0. Filterable by location and time window.',
+    description: 'One-call project summary with latest run, health, insights and movement. whatChanged is the dashboard\'s "What changed": queries that lost a mention, lost a citation, gained a mention or gained a citation in the latest check (lostMentions, lostCitations, gainedMentions, gainedCitations; each query once per direction, mentions and citations counted apart, with engines, locations and Advanced Properties; a query can lose on one engine and gain on another), runs in progress, and the rows the dashboard lists, red for losses, positive for gains, toned by the larger count when both; comparison says when nothing could be compared. Servers before 7.123.0 send no gained fields. mentionCoverage preserves independent branded, non-brand and unknown answer populations with frozen Simple or Advanced selection; default headlines use non-brand. queryClassScope names legacy pooled fields, including scores.mention: never use those as class-specific coverage or as a fallback. Sentiment headline is sentiment.branded; non-brand exceptions remain separate. Read canonry_visibility_report for Property, group and market detail, canonry_run_preview for the next full manual sweep workload and admission, and canonry_run_completeness or canonry_measurement_data_quality for saved-run completeness. Run status and health are not a completeness check; canonry_doctor checks configuration and integrations, not sweeps. When the system prompt has no Project shape line, call canonry_measurement_plan_get before inferring the absence of an Advanced plan or Properties. Cited figures leave out answers whose engine returns no sources: `citationNotMeasured` / `queryCounts.citationNotMeasuredQueries` count them, and a cited rate with none measured is null, never 0. Call each competitor by its name in competitorNames, as the dashboard does. Filterable by location and time window.',
     access: 'read',
     tier: 'core',
     inputSchema: projectInputSchema.extend({
@@ -2083,7 +2090,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_competitor_landscape',
     title: 'Get historical competitor landscape',
-    description: 'answers=not-mentioned selects only answers where none of their targeted subjects was named, with answerSelection reporting population and selected counts. Returns pinned competitors first, then observed direct competitors and other cited sources from stored answer/source evidence only. Mention share is percentage points (0..100) from answer text; citations are independent. The response carries basis (tracked or observed), availability, and reason. Pins exclusively define the comparison set when present. Otherwise at least 3 stored direct competitors must each be mentioned in 3 answers in the selected scope; raw names and platforms never enter that denominator. Without a comparison set the ratio is null, never 100%. The full comparison array is uncapped. Share of voice needs ONE query class: `queryClass=all`, and omitting it, pool branded and non-brand, so every `shareOfVoice` comes back null and only the counts are published. Pass `queryClass=non-brand` (or `branded`) for a ratio, exactly as visibility-stats does. A project with no brand name or alias cannot be split by class, so a class-scoped read on one is refused rather than answered empty. Optional groupBy: model adds provider/requested-model groups with separate served-model evidence and sample counts. Optional model filters one exact requested model ID and requires provider. Unknown historical models remain explicit. Groups are not a matched-query or equal-weight comparison. Advanced reads support one market group or explicit scope: all-markets. On a project with an active v2 measurement plan, queryClass=branded or non-brand with no scope or groupKey defaults to scope=all-markets, so classes come from the plan; pass scope=project to force the text classifier. No provider, discovery, or classifier work runs. Ranked lists are capped at 100 observed/other-source rows per group; pins remain complete. `observedNames` are names written in answer text, not cited sources, capped at the top 50 by answer count; `observedNamesTotal` counts distinct names, never answers (`countUnits` says what each count counts). Model groups are capped at 50 and disclose truncation. For which names answers give instead across a portfolio, read this with queryClass and runId latest: per-Property named-instead lists are samples of weak Properties. A class filter keeps all history by default. Pass runId latest for the current sweep, or window for a time range. answers=not-mentioned publishes names and mention/citation counts only; all competitive shares are null with reason answer-selection because the population is selected by the measured mention outcome. `runCount` and `runIds` name the runs counted; above 1 the counts pool several runs.',
+    description: 'answers=not-mentioned selects only answers where none of their targeted subjects was named, with answerSelection reporting population and selected counts. Returns pinned competitors first, then observed direct competitors and other cited sources from stored answer/source evidence only. Mention share is percentage points (0..100) from answer text; citations are independent. The response carries basis (tracked or observed), availability, and reason. Pins exclusively define the comparison set when present. Otherwise at least 3 stored direct competitors must each be mentioned in 3 answers in the selected scope; raw names and platforms never enter that denominator. Without a comparison set the ratio is null, never 100%. The full comparison array is uncapped. Share of voice needs ONE query class: `queryClass=all`, and omitting it, pool branded and non-brand, so every `shareOfVoice` comes back null and only the counts are published. Pass `queryClass=non-brand` (or `branded`) for a ratio, exactly as visibility-stats does. A project with no brand name or alias cannot be split by class, so a class-scoped read on one is refused rather than answered empty. Optional groupBy: model adds provider/requested-model groups with separate served-model evidence and sample counts. Optional model filters one exact requested model ID and requires provider. Unknown historical models remain explicit. Groups are not a matched-query or equal-weight comparison. Advanced reads support one market group or explicit scope: all-markets. On a project with an active v2 measurement plan, queryClass=branded or non-brand with no scope or groupKey defaults to scope=all-markets, so classes come from the plan; pass scope=project to force the text classifier. No provider, discovery, or classifier work runs. Ranked lists are capped at 100 observed/other-source rows per group; pins remain complete. `observedNames` are names written in answer text, not cited sources, capped at the top 50 by answer count; `observedNamesTotal` counts distinct names, never answers (`countUnits` says what each count counts). Model groups are capped at 50 and disclose truncation. For which names answers give instead across a portfolio, read this with queryClass and runId latest: per-Property named-instead lists are samples of weak Properties. A class filter keeps all history by default. Pass runId latest for the current sweep, or window for a time range. answers=not-mentioned publishes names and mention/citation counts only; all competitive shares are null with reason answer-selection because the population is selected by the measured mention outcome. `runCount` and `runIds` name the runs counted; above 1 the counts pool several runs. `latestCheck` names the newest check among them. namedInstead=<competitor domain> adds the queries whose answers named that competitor and not the project, with their engines; a domain that is no competitor in this scope returns NOT_FOUND.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: competitorLandscapeInputSchema,
@@ -2242,6 +2249,7 @@ const rawCanonryMcpTools = [
       entityId: input.entityId,
       action: input.action,
       actor: input.actor,
+      actorClass: input.actorClass,
       entityType: input.entityType,
     }),
   }),
@@ -2280,7 +2288,7 @@ const rawCanonryMcpTools = [
     inputSchema: runsListInputSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/runs'],
-    handler: (client, input) => client.listRuns(input.project, input.limit, input.kind, input.status, input.excludeKind, input.excludeKinds, input.since, input.until),
+    handler: (client, input) => client.listRuns(input.project, input.limit, input.kind, input.status, input.excludeKind, input.excludeKinds, input.since, input.until, input.includeProbe),
   }),
   defineTool({
     name: 'canonry_activity',
@@ -2298,7 +2306,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_run_preview',
     title: 'Preview the next manual sweep',
-    description: 'Preview the default full manual sweep without spending or writing. Returns frozen Advanced revision or Simple saved defaults, separate query-class and assignment counts, engines/models, locations, planned answers, runnable requests, and provider holds. requestCount excludes unavailable and held engines; expectedRequestCount includes their planned slots. Does not preview scoped, forced, or all-location launch overrides and does not reserve work. Use before canonry_run_trigger with the default request.',
+    description: 'Preview the default full manual sweep without spending or writing. Returns frozen Advanced revision or Simple saved defaults, separate query-class and assignment counts, engines/models, locations, planned answers, runnable requests, and provider holds. requestCount excludes unavailable and held engines; expectedRequestCount includes their planned slots. Does not preview scoped, forced, or all-location launch overrides and does not reserve work. Pass previewToken as request.previewToken to canonry_run_trigger to require the reviewed workload.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: projectInputSchema,
@@ -2967,6 +2975,8 @@ const rawCanonryMcpTools = [
       excludeCrawlers: input.excludeCrawlers,
       release: input.release,
       source: input.source,
+      q: input.q,
+      change: input.change,
     }),
   }),
   defineTool({
@@ -3877,7 +3887,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_web_analytics_providers',
     title: 'List web analytics providers',
-    description: 'List available web analytics providers, count units, credential fields and default settings without calling a provider. Connect through the CLI or API to keep credentials out of MCP. For options, run `canonry web-analytics connect --help`.',
+    description: 'List available web analytics providers, count units, credential fields and default settings without calling a provider. Ask the operator to connect in Project settings → Analytics or use the CLI or API. Keep credentials out of chat and MCP. For options, run `canonry web-analytics connect --help`.',
     access: 'read',
     tier: 'web-analytics',
     inputSchema: emptyInputSchema,
@@ -3892,11 +3902,13 @@ const rawCanonryMcpTools = [
     description: 'Read a project\'s web analytics connections: one per provider, or per Property (targetKey) in an Advanced portfolio, each with its settings (event and property names, region), last sync run, and the first and last day its stored counts cover. Secrets are never returned. Stored data only.',
     access: 'read',
     tier: 'web-analytics',
-    inputSchema: projectInputSchema,
+    inputSchema: projectInputSchema.extend({
+      includeConflicts: z.boolean().optional().describe('Include changed sources marked reconnectRequired for recovery.'),
+    }),
     outputSchema: webAnalyticsStatusResponseSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/web-analytics/status'],
-    handler: (client, input) => client.webAnalyticsStatus(input.project),
+    handler: (client, input) => client.webAnalyticsStatus(input.project, input.includeConflicts),
   }),
   defineTool({
     name: 'canonry_web_analytics_sync',
@@ -3979,10 +3991,13 @@ const rawCanonryMcpTools = [
     description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties archives stored GA4 data for projects using the previous property on this shared connection; it returns when that property is selected again. Check canonry_ga_status for the effective property.',
     access: 'write',
     tier: 'ga',
-    inputSchema: projectInputSchema.extend({ propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.') }).strict(),
+    inputSchema: projectInputSchema.extend({
+      propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.'),
+      expectedRevision: z.string().min(1).optional().describe('Require the shared connection revision returned by canonry_ga_status.'),
+    }).strict(),
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
     openApiOperations: ['POST /api/v1/projects/{name}/ga/connect'],
-    handler: (client, input) => client.gaConnect(input.project, { propertyId: input.propertyId }),
+    handler: (client, input) => client.gaConnect(input.project, { propertyId: input.propertyId, ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}) }),
   }),
   defineTool({
     name: 'canonry_ga_acquisition',
@@ -4478,6 +4493,8 @@ const rawCanonryMcpTools = [
       if (input.granularity) params.granularity = input.granularity
       if (input.path) params.path = input.path
       if (input.agent) params.agent = input.agent
+      if (input.pathClass) params.pathClass = input.pathClass
+      if (input.status) params.status = input.status
       if (input.cursor) params.cursor = input.cursor
       if (input.groupBy) params.groupBy = input.groupBy
       return client.trafficListEvents(input.project, params)
@@ -4697,14 +4714,25 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_queries_replace',
     title: 'Replace queries',
-    description: 'Replace the tracked query set for a Canonry project.',
+    description: 'Replace tracked queries. Send request.replacement with request.expectedQueries from your preview to refuse a stale replacement. Sending request.queries alone replaces unconditionally.',
     access: 'write',
     tier: 'setup',
-    inputSchema: queriesInputSchema,
+    inputSchema: queriesInputSchema.extend({
+      // An older adapter must reject guarded input for lack of "queries".
+      request: z.union([
+        queryBatchRequestSchema.strict(),
+        z.object({ replacement: queryBatchRequestSchema.shape.queries, expectedQueries: z.array(z.string()) }).strict(),
+      ]),
+    }).strict(),
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
     openApiOperations: ['PUT /api/v1/projects/{name}/queries'],
     handler: async (client, input) => {
-      await client.putQueries(input.project, uniqueStrings(input.request.queries))
+      const { request } = input
+      if ('replacement' in request) {
+        await client.putQueries(input.project, uniqueStrings(request.replacement), request.expectedQueries)
+      } else {
+        await client.putQueries(input.project, uniqueStrings(request.queries))
+      }
     },
   }),
   defineTool({
@@ -4734,7 +4762,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_discovery',
     title: 'Discover measurement Targets',
-    description: 'Fetch a public sitemap under bounded network policy and deterministically classify project-owned URLs into Target proposals, aliases, shared paths, unmatched paths, and exclusions. Does not publish a plan.',
+    description: 'Fetch a public sitemap under bounded network policy, list its folders of project-owned pages, and deterministically classify those pages into Target proposals, aliases, shared paths, unmatched paths, and exclusions. Omit rule on the first call to choose one from the folders. Does not publish a plan.',
     access: 'write',
     tier: 'setup',
     inputSchema: measurementDiscoveryInputSchema,
@@ -4742,7 +4770,7 @@ const rawCanonryMcpTools = [
     openApiOperations: ['POST /api/v1/projects/{name}/measurement-discovery'],
     handler: (client, input) => client.discoverMeasurementTargets(input.project, {
       sitemapUrl: input.sitemapUrl,
-      rule: input.rule,
+      ...(input.rule === undefined ? {} : { rule: input.rule }),
       ...(input.maxUrls === undefined ? {} : { maxUrls: input.maxUrls }),
     }),
   }),
@@ -4858,7 +4886,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_property_competitors',
     title: 'List a Property’s stored replacements',
-    description: 'For one Property: the names answers wrote in their text instead of it, and the domains its own answers cited. Defaults to non-brand queries; pass queryClass branded or all to change it, and state the returned queryClass. competitors[] are names written in the answer text of this Property\'s answers that did not name it, never citations: occurrences counts answers, and questions lists at most 5 of questionTotal, so never read those 5 as all. citedDomains (top 10), citedDomainsTotal (distinct domains) and citedDomainsAnswers (the answers counted) are the domains cited in this Property\'s own answers, counted by answer: sources, never names written instead. Use them, not the portfolio-wide weakestAnswerSources, for one Property\'s sources. Reads stored data only; it never starts provider work.',
+    description: 'For one Property: the names answers wrote in their text instead of it, and the domains its own answers cited. Defaults to non-brand queries; pass queryClass branded or all to change it, and state the returned queryClass. competitors[] are names written in the answer text of this Property\'s answers that did not name it, never citations; a tracked competitor has one row, under the name the dashboard gives it: occurrences counts answers, and questions lists at most 5 of questionTotal, so never read those 5 as all. citedDomains (top 10), citedDomainsTotal (distinct domains) and citedDomainsAnswers (the answers counted) are the domains cited in this Property\'s own answers, counted by answer: sources, never names written instead. Use them, not the portfolio-wide weakestAnswerSources, for one Property\'s sources. Reads stored data only; it never starts provider work.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: measurementPropertyCompetitorsInputSchema,
@@ -4888,7 +4916,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_data_quality',
     title: 'Inspect stored measurement data quality',
-    description: 'Is the sweep complete, and is anything unreliable? For the displayed run (run.displayedRunId, or runId): completeness (expected, executed, answered and missing answers), capture, retrieval, population (expected, answered and missing questions), comparison (comparability with the previous run), unattributedByClass (per class, the answers every mention rate leaves out because they name the Property ambiguously; report per class, never pooled) and latestFill (the newest in-place fill: status, expected, filled; its answers already count in completeness). Quote expected, executed and missing. A Healthy run status is not a completeness check. For missing answers per engine and whether a fill would be admitted, pass run.displayedRunId to canonry_run_completeness. Reads stored data only; it never starts provider work.',
+    description: 'Is the sweep complete, and is anything unreliable? For the displayed run (run.displayedRunId, or runId): completeness (expected, executed, answered and missing answers), capture, retrieval, population (expected, answered and missing questions), comparison (comparability with the previous run), unattributedByClass (per class, the answers every mention rate leaves out because they name the Property ambiguously or nobody confirmed its name yet; report per class, never pooled) and latestFill (the newest in-place fill: status, expected, filled; its answers already count in completeness). Quote expected, executed and missing. A Healthy run status is not a completeness check. For missing answers per engine and whether a fill would be admitted, pass run.displayedRunId to canonry_run_completeness. Reads stored data only; it never starts provider work.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: measurementDataQualityInputSchema,
@@ -4988,7 +5016,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_draft_action',
     title: 'Act on an Advanced Measurement draft',
-    description: 'Create, edit, inspect, publish, or discard one v2 draft. Pass project plus exactly one typed operation branch; each operation correlates its action with the required request, ETag, and idempotency key so the live schema is self-describing. Requires measurement-plan write authority. Every mutating action needs idempotencyKey: reuse it only for an identical retry; a changed request with the same key is refused. Create has no ETag. Draft edits, publish, and discard should pass the latest ETag from canonry_measurement_draft_get; a missing ETag reaches the API as actionable 428, while a stale ETag returns 412. Compile-preview and diff-preview never mutate or start provider work and require neither header. Import-sitemap performs a bounded public sitemap fetch but does not publish or run measurement; publish replaces the active plan after validation, and discard permanently removes the draft.',
+    description: 'Create, edit, inspect, publish, or discard one v2 draft. Pass project plus exactly one typed operation branch; each operation correlates its action with the required request, ETag, and idempotency key so the live schema is self-describing. Requires measurement-plan write authority. Every mutating action needs idempotencyKey: reuse it only for an identical retry; a changed request with the same key is refused. Create has no ETag. Draft edits, publish, and discard should pass the latest ETag from canonry_measurement_draft_get; a missing ETag reaches the API as actionable 428, while a stale ETag returns 412. Compile-preview and diff-preview never mutate or start provider work and require neither header. Import-sitemap performs a bounded public sitemap fetch but does not publish or run measurement; a page name without the brand counts as a mention only after confirm-target-names, so ask the operator which names mean only their business; publish replaces the active plan after validation, and discard permanently removes the draft.',
     access: 'write',
     tier: 'setup',
     inputSchema: measurementDraftActionInputSchema,
@@ -5172,7 +5200,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_competitors_add',
     title: 'Add competitors',
-    description: 'Use canonry_competitors_change_preview to inspect the stored share impact before this separate write. Measured projects require `acknowledgeBulkAdd: true` when new domains plus recent additions exceed the shared five-domain, 24-hour guard. Review with canonry_competitors_suggest or canonry_competitors_change_preview first; the built-in agent cannot acknowledge bulk growth. Add tracked competitor domains to a Canonry project. Each entry is a domain, or `{ domain, aliases }` to also add curated answer-text names to that competitor (tracked already or not; existing aliases are kept, the same rules as canonry_competitors_aliases_set apply). A new domain whose name overlaps another competitor\'s curated alias, or the label or a curated alias of a competitor an Advanced market pins (one brand key contains the other, so the alias "Tune" claims tunespoke.example), is rejected until that name is removed, and so is the project\'s own site. Already tracked domains (any spelling) are skipped.',
+    description: 'Use canonry_competitors_change_preview to inspect the stored share impact before this separate write. Measured projects require `acknowledgeBulkAdd: true` when new domains plus recent additions exceed the shared five-domain, 24-hour guard. Review with canonry_competitors_suggest or canonry_competitors_change_preview first; the built-in agent cannot acknowledge bulk growth. Add tracked competitor domains to a Canonry project. Each entry is a domain, or `{ domain, aliases }` to also add curated answer-text names to that competitor (tracked already or not; existing aliases are kept, the same rules as canonry_competitors_aliases_set apply). A new domain whose name overlaps another competitor\'s curated alias, or the label or a curated alias of a competitor an Advanced market pins (one brand key contains the other, so the alias "Tune" claims tunespoke.example; a label shorter than 4 letters or digits is claimed only by an alias whose written words spell it, so "COS Partners" claims cos.example and "Costa Coffee" does not), is rejected until that name is removed, and so is the project\'s own site. Already tracked domains (any spelling) are skipped.',
     access: 'write',
     tier: 'setup',
     inputSchema: competitorsAddInputSchema,
@@ -5183,7 +5211,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_competitors_aliases_set',
     title: 'Set competitor aliases',
-    description: 'Use canonry_competitors_change_preview to inspect the stored share impact before this separate write. Set one tracked competitor\'s operator-curated aliases exactly (`[]` clears): the brand names it goes by in answer text when they differ from its domain, e.g. "TuneSpoke" for spoketuneworks.example or a 3-letter brand the domain label floor drops. Every competitor mention matcher (mention share, competitor landscape, mention gaps, run and history signals) uses them on stored answers at read time. Rejected: aliases under 3 letters or digits, over 80 characters, more than 10, or whose brand key contains, or sits inside, one of the project\'s own names or hosts or a name another tracked competitor answers to (its aliases, domain label or written host), because answers may split or join the words: "Tune" cannot belong to one competitor while another answers to "Tune Spoke", "TuneSpoke" or tunespoke.example, and joined-word lookalikes ("Tune" and "Tuner") are refused too. A competitor an Advanced market pins (active revision, pending draft, or a superseded revision the project\'s runs were measured under) counts as another competitor. Names detected automatically from stored answers (`autoAliases`) are matched the same way; a curated alias always wins, so an auto name the new list overlaps is dropped. Idempotent; returns the competitor.',
+    description: 'Use canonry_competitors_change_preview to inspect the stored share impact before this separate write. Set one tracked competitor\'s operator-curated aliases exactly (`[]` clears): the brand names it goes by in answer text when they differ from its domain, e.g. "TuneSpoke" for spoketuneworks.example. Every competitor mention matcher (mention share, competitor landscape, mention gaps, run and history signals) uses them on stored answers at read time. Rejected: aliases under 3 letters or digits, over 80 characters, more than 10, or whose brand key contains, or sits inside, one of the project\'s own names or hosts or a name another tracked competitor answers to (its aliases, domain label or written host), because answers may split or join the words: "Tune" cannot belong to one competitor while another answers to "Tune Spoke", "TuneSpoke" or tunespoke.example, and joined-word lookalikes ("Tune" and "Tuner") are refused too. The exception: a domain label shorter than 4 letters or digits, or a project name shorter than 3, conflicts only where the alias\'s whole written words (split at spaces and punctuation) spell it however an answer joins them, so cos.example refuses "COS Partners" and att.example refuses "AT & T Fiber", while "Costa Coffee" passes and so does one written word such as "COSPartners". A competitor an Advanced market pins (active revision, pending draft, or a superseded revision the project\'s runs were measured under) counts as another competitor. Names detected automatically from stored answers (`autoAliases`) are matched the same way; a curated alias always wins, so an auto name the new list overlaps is dropped. Idempotent; returns the competitor.',
     access: 'write',
     tier: 'setup',
     inputSchema: competitorAliasesInputSchema,
@@ -5216,7 +5244,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_competitors_aliases_block',
     title: 'Block competitor auto-aliases',
-    description: 'Block names from automatic, answer-derived alias detection for one competitor, by domain: a tracked competitor, else a competitor the active Advanced plan pins without tracking it, else a domain with stored market competitor names and no active pin (names learned for a pin a later revision dropped, or the blocks a removed competitor left). A blocked name is never auto-applied again until unblocked, and a stored auto name among them is removed now. Blocks survive removing and re-adding the competitor. Names compare by brand key (case, spacing and punctuation variants are one name). A curated alias cannot be blocked; remove it with canonry_competitors_aliases_set. A name the measurement plan\'s own pin of that competitor carries (active revision or pending draft) cannot be blocked either, because the pin keeps counting it; change the pin\'s names in a measurement draft. Idempotent; returns the competitor.',
+    description: 'Block names from automatic, answer-derived alias detection for one competitor, by domain: a tracked competitor, else a competitor the active Advanced plan pins without tracking it, else a domain with stored market competitor names and no active pin (names learned for a pin a later revision dropped, or the blocks a removed competitor left). A blocked name is never auto-applied again until unblocked, and a stored auto name among them is removed now. Blocks survive removing and re-adding the competitor. Names compare by brand key (case, spacing and punctuation variants are one name). A curated alias cannot be blocked; remove it with canonry_competitors_aliases_set. A name the measurement plan\'s own pin of that competitor carries (active revision or pending draft) cannot be blocked either, because the pin keeps counting it; change the pin\'s names in a measurement draft. Nor can the competitor\'s own domain name (its domain label, e.g. QVX for qvx.example, or its written host), which an answer still names it by. Idempotent; returns the competitor.',
     access: 'write',
     tier: 'setup',
     inputSchema: competitorAliasBlockInputSchema,
@@ -5904,6 +5932,7 @@ const rawCanonryMcpTools = [
       checkDeadLinks: input.checkDeadLinks,
       includeGeo: input.includeGeo,
       includeAgentSkills: input.includeAgentSkills,
+      ...(input.expectedMainDomain !== undefined ? { expectedMainDomain: input.expectedMainDomain } : {}),
       ...(input.sites !== undefined ? { sites: input.sites } : {}),
     }),
   }),

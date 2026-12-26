@@ -4,11 +4,12 @@ import type { SchedulePreviewRequest, SchedulePreviewDto } from '@canonry/canonr
 import type { GscReportDto, GscReportParams, GscSiteDto } from '@canonry/canonry-contracts'
 import type { AgentConversation, AgentConversationList, AgentConversationDelete, ProviderCatalogEntryDto, ProviderConnectionSettingsDto, ProviderConnectionTestResultDto, ProviderConnectionsUnavailableDto, ProviderSettingsUpdateRequest, ProviderReloadResponseDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
-import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, INTEGRATION_SCHEDULES_HEADER, RunKinds } from '@canonry/canonry-contracts'
+import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, INTEGRATION_SCHEDULES_HEADER, RunKinds, isRetryableHttpError } from '@canonry/canonry-contracts'
 import { extractApiErrorInfo } from './lib/extract-error-message.js'
 import type { InstalledBuild } from './lib/installed-update.js'
 import type { ProjectOverviewSummaryDto } from '@canonry/canonry-contracts'
 import { recordUiApiResult, trackUiAction } from './lib/ui-telemetry.js'
+import type { GA4StatusDto, GA4SyncResponseDto, GA4PropertiesDto, GaConnectResponse } from '@canonry/canonry-contracts'
 import type { ApiKeyDto, CalendarRecurrence, SchedulableRunKind, EmbedClientConfig, ErrorCode, GroundingSource, ProjectOverviewDto, ScheduleDto, NotificationDto, GscCoverageSummaryDto, GscCoverageSnapshotDto, GscPerformanceDailyDto, IndexingRequestResultDto, MetricsWindow, BrandMetricsDto, GA4AiReferralDailyDto, GA4AiReferralHistoryEntry, GA4ChannelBreakdownDto, GA4ChannelBucketDto, GA4SessionHistoryEntry, GA4SocialReferralHistoryEntry, GaTrafficResponse, InsightDto, ResultsExportFormat, CitationVisibilityResponse, BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto, TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse, DiscoveryRunRequest, DiscoverySessionDto, DiscoverySessionDetailDto, DiscoveryPromotePreview, DiscoveryPromoteRequest, DiscoveryPromoteResult, ProjectDto, ProjectCreateRequest, ProjectUpsertRequest, QueryDto, CompetitorDto, LocationContext, GoogleConnectionDto, GoogleOAuthStartResponse, GscUrlInspectionDto, GscDeindexedRowDto, BingUrlInspectionDto, BingCoverageSummaryDto, BingKeywordStatsDto, BingStatusDto, BingConnectResponseDto, BingSetSiteResponseDto, BingSitesResponseDto, BingSubmitSitemapResponseDto, GscSearchDataDto, GscPerformanceResponseDto, GscPerformanceOrderBy, SiteAuditRunRequest, SiteAuditRunResponseDto, GscSitemapDto, GscSitemapListResponseDto, GscSubmitSitemapsResponseDto, GscDiscoverSitemapsResponseDto, OnboardingTelemetryEvent, TelemetryEventAcceptedDto, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import {
   createClient as createHeyClient,
@@ -107,6 +108,7 @@ import {
   getApiV1ProjectsByNameBingPerformance,
   // GA4
   getApiV1ProjectsByNameGaStatus,
+  getApiV1ProjectsByNameGaProperties,
   postApiV1ProjectsByNameGaConnect,
   deleteApiV1ProjectsByNameGaDisconnect,
   postApiV1ProjectsByNameGaSync,
@@ -172,13 +174,16 @@ export class ApiError extends Error {
    * raw message.
    */
   readonly details?: Record<string, unknown>
+  /** The answer's `Retry-After`, which `retryAfterDelayMs` turns into a wait. */
+  readonly retryAfter?: string
 
-  constructor(message: string, statusCode: number, code?: ErrorCode, details?: Record<string, unknown>) {
+  constructor(message: string, statusCode: number, code?: ErrorCode, details?: Record<string, unknown>, retryAfter?: string) {
     super(message)
     this.name = 'ApiError'
     this.code = code ?? 'UNKNOWN'
     this.statusCode = statusCode
     this.details = details
+    this.retryAfter = retryAfter
   }
 }
 
@@ -194,7 +199,19 @@ export function apiErrorDetails(error: unknown): Record<string, unknown> | undef
 
 function responseError(response: Response, body: unknown): ApiError {
   const info = extractApiErrorInfo(body, `API ${response.status}: ${response.statusText}`)
-  return new ApiError(info.message, response.status, info.code as ErrorCode | undefined, info.details)
+  return new ApiError(info.message, response.status, info.code as ErrorCode | undefined, info.details, response.headers.get('retry-after') ?? undefined)
+}
+
+/**
+ * The error for a web page where JSON was due, else null: a network sign-in, a proxy's error page, or
+ * this app itself under a wrong base path. Taken for an answer it would break the dashboard, and its
+ * source is no message. Only a page for a server that is busy or down keeps its status.
+ */
+function webPageError(response: Response): Error | null {
+  if (!response.headers.get('content-type')?.toLowerCase().startsWith('text/html')) return null
+  return !response.ok && isRetryableHttpError({ status: response.status })
+    ? responseError(response, undefined)
+    : new SyntaxError('Another page answered in place of Canonry.')
 }
 
 declare global {
@@ -610,6 +627,8 @@ heyClient.interceptors.response.use((res, req) => {
   if (res.status === 401 && !req.url.includes('/api/v1/session')) {
     handleAuthExpired()
   }
+  const page = webPageError(res)
+  if (page) throw page
   return res
 })
 
@@ -691,8 +710,10 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     if (res.status === 401 && !path.startsWith('/session') && !path.startsWith('/auth/')) {
       handleAuthExpired()
     }
-    throw responseError(res, body)
+    throw webPageError(res) ?? responseError(res, body)
   }
+  const page = webPageError(res)
+  if (page) throw page
   if (res.status === 204) {
     return undefined as T
   }
@@ -868,9 +889,9 @@ export function createOnboardingProject(body: OnboardingProjectCreateRequest): P
   )
 }
 
-export function setQueries(projectName: string, queries: string[]): Promise<ApiQuery[]> {
+export function setQueries(projectName: string, queries: string[], expectedQueries?: string[]): Promise<ApiQuery[]> {
   return invokeWeb<ApiQuery[]>(() =>
-    putApiV1ProjectsByNameQueries({ client: heyClient, path: { name: projectName }, body: { queries } }),
+    putApiV1ProjectsByNameQueries({ client: heyClient, path: { name: projectName }, body: expectedQueries === undefined ? { queries } : { replacement: queries, expectedQueries } }),
   )
 }
 
@@ -1008,8 +1029,9 @@ export async function updateProject(projectName: string, updates: ProjectSetting
   })
 }
 
-export function triggerRun(name: string, opts?: { location?: string; allLocations?: boolean; noLocation?: boolean }): Promise<ApiRun> {
+export function triggerRun(name: string, opts?: { previewToken?: string; location?: string; allLocations?: boolean; noLocation?: boolean }): Promise<ApiRun> {
   const body: Record<string, unknown> = {}
+  if (opts?.previewToken) body.previewToken = opts.previewToken
   if (opts?.location) body.location = opts.location
   if (opts?.allLocations) body.allLocations = true
   if (opts?.noLocation) body.noLocation = true
@@ -1946,14 +1968,7 @@ export async function downloadResultsExport(project: string, format: ResultsExpo
 
 // ── GA4 Traffic ─────────────────────────────────────────────────────────────
 
-export interface ApiGaStatus {
-  connected: boolean
-  propertyId: string | null
-  clientEmail: string | null
-  lastSyncedAt: string | null
-  createdAt: string | null
-  updatedAt: string | null
-}
+export type ApiGaStatus = GA4StatusDto
 
 /**
  * `/ga/traffic` and its rows, typed from the response's registered schema.
@@ -1972,13 +1987,13 @@ export type ApiGaSocialPlatformSource = ApiGaSocialPlatformRow['sources'][number
 export type ApiGaChannelBucket = GA4ChannelBucketDto
 export type ApiGaChannelBreakdown = GA4ChannelBreakdownDto
 
-export interface ApiGaSyncResult {
-  synced: boolean
-  rowCount: number
-  aiReferralCount: number
-  socialReferralCount: number
-  days: number
-  syncedAt: string
+// A dashboard connecting to an older server may receive the sync counts without per-report outcomes.
+export type ApiGaSyncResult = Omit<GA4SyncResponseDto, 'measurement'> & { measurement?: GA4SyncResponseDto['measurement'] }
+
+export function fetchGaProperties(project: string): Promise<GA4PropertiesDto> {
+  return invokeWeb<GA4PropertiesDto>(() =>
+    getApiV1ProjectsByNameGaProperties({ client: heyClient, path: { name: project } }),
+  )
 }
 
 export function fetchGaStatus(project: string): Promise<ApiGaStatus> {
@@ -2010,8 +2025,8 @@ export function triggerGaSync(project: string, days?: number): Promise<ApiGaSync
   )
 }
 
-export function connectGa(project: string, body: { propertyId: string; keyJson: string }): Promise<{ connected: boolean; propertyId: string; clientEmail: string }> {
-  return invokeWeb<{ connected: boolean; propertyId: string; clientEmail: string }>(() =>
+export function connectGa(project: string, body: { propertyId: string; keyJson?: string; expectedRevision?: string }): Promise<GaConnectResponse> {
+  return invokeWeb<GaConnectResponse>(() =>
     postApiV1ProjectsByNameGaConnect({
       client: heyClient,
       path: { name: project },
@@ -2058,9 +2073,9 @@ export function fetchGaSessionHistory(project: string, window?: MetricsWindow): 
   )
 }
 
-export function disconnectGa(project: string): Promise<void> {
+export function disconnectGa(project: string, expectedRevision: string): Promise<void> {
   return invokeWeb<void>(() =>
-    deleteApiV1ProjectsByNameGaDisconnect({ client: heyClient, path: { name: project } }),
+    deleteApiV1ProjectsByNameGaDisconnect({ client: heyClient, path: { name: project }, query: { expectedRevision } }),
   )
 }
 

@@ -60,10 +60,10 @@ export type MentionShareCompetitorInput = CompetitorIdentityInput
  * Competitor brand tokens for answer-prose matching.
  *
  * The domain label derived from the registrable domain (`offers.quotebird.test`
- * → `quotebird`, kept only above the domain floor), the full written host, and
- * the competitor's operator-curated aliases (alias floor, so a curated `QVX`
- * counts while a derived `qvx` does not). `competitorBrandAliases` is the one
- * builder, shared with the other competitor matchers.
+ * → `quotebird`), the full written host, and the competitor's operator-curated
+ * aliases, all at the alias floor, so `qvx.example` counts as `QVX` with or
+ * without an alias. `competitorBrandAliases` is the one builder, shared with
+ * By brand and the other read-time competitor matchers.
  */
 export function mentionShareCompetitors(competitors: readonly MentionShareCompetitorInput[]): MentionShareCompetitor[] {
   return competitors.map(competitor => ({

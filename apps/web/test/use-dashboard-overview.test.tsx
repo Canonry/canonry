@@ -85,7 +85,7 @@ describe('useDashboardOverview', () => {
     expect(overviewReads).toBe(1)
   })
 
-  test('shows the server\'s Activity for the projects it lists, named and with its window, apart from the sweep history', async () => {
+  test('shows the server\'s Activity even when a new project has not reached the project list', async () => {
     const beta = { ...metadataProject, id: 'beta-id', name: 'beta', displayName: 'Beta' }
     const run = (id: string, kind: RunDto['kind'], day: number, projectId = metadataProject.id): RunDto => ({
       id, projectId, kind, status: RunStatuses.completed, trigger: RunTriggers.manual,
@@ -103,8 +103,8 @@ describe('useDashboardOverview', () => {
       items: [
         { project: { id: metadataProject.id, name: metadataProject.name, displayName: 'Alpha' }, run: sweeps[0]! },
         { project: { id: beta.id, name: beta.name, displayName: 'Beta' }, run: { ...run('ads', RunKinds['google-ads-sync'], 8, beta.id), status: RunStatuses.running } },
-        // A project this dashboard does not list is left out.
-        { project: { id: 'gone-id', name: 'gone', displayName: 'Gone' }, run: { ...run('gone-audit', RunKinds['site-audit'], 7, 'gone-id'), status: RunStatuses.failed } },
+        // The attention feed can see a new project before the slower project poll.
+        { project: { id: 'new-id', name: 'new', displayName: 'New project' }, run: { ...run('new-audit', RunKinds['site-audit'], 7, 'new-id'), status: RunStatuses.failed } },
       ],
     }
     const restoreFetch = mockFetch((path) => {
@@ -124,6 +124,7 @@ describe('useDashboardOverview', () => {
     ])).toEqual([
       ['failed-sweep', 'Alpha', RunStatuses.failed],
       ['ads', 'Beta', RunStatuses.running],
+      ['new-audit', 'New project', RunStatuses.failed],
     ]))
     expect(result.current.dashboard?.portfolioOverview.activitySince).toBe('2026-01-23T00:00:00.000Z')
     expect(result.current.dashboard?.projects.map(project => [

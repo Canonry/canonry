@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
 import { CITATION_NOT_MEASURED_REASON, formatModelName, formatPercent, MeasurementEvidenceShapes, UNATTRIBUTED_MENTION_REASON } from '@canonry/canonry-contracts'
+import { ShowMoreRows } from '../components/shared/DataTableControls.js'
 import type {
   MeasurementOverviewResponse,
   MeasurementPlanResponse,
@@ -28,7 +29,7 @@ import { DIFFERENT_SUBJECT_COPY } from '../lib/mention-identity-copy.js'
 import { AnswerMarkdown, ANSWER_SOURCES_LABEL } from '../components/shared/AnswerMarkdown.js'
 import { AnswerEngineLabel } from '../components/shared/AnswerEngineLabel.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
-import { excludedAnswersFlag, type CoverageSignal } from '../lib/format-helpers.js'
+import { excludedAnswersFlag, formatSweepInstant, type CoverageSignal } from '../lib/format-helpers.js'
 import { SourceLink } from '../components/shared/SourceLink.js'
 import { carryVisibilitySearch, parseVisibilitySelection, patchVisibilitySelection, visibilityReportFirstPageQuery } from '../lib/measurement-view-url.js'
 import type { VisibilitySelectionState } from '../lib/measurement-view-url.js'
@@ -145,9 +146,6 @@ function MentionSignal({ row }: { row: AnswerRow }) {
   }
   return <ToneBadge tone={row.mentioned ? 'positive' : 'neutral'}>{row.mentioned ? 'Mentioned' : 'Not mentioned'}</ToneBadge>
 }
-
-/** Rendered where a source count would be, when there is no count to state. */
-const EM_DASH = '\u2014'
 
 /**
  * Citation is three states for the same reason mention is. Null means the
@@ -383,10 +381,10 @@ function MarketLink({
         <div>
           <div className="flex items-center gap-1">
             <h2 id="property-market" className="text-heading-16 text-heading">Measured at the market level</h2>
-            <InfoTooltip text="Competitors are attached to groups. Share of voice and competitor pressure use the group or market that includes this Property." />
+            <InfoTooltip text="Competitors are attached to groups. Share of voice and competitors cited use the group or market that includes this Property." />
           </div>
         </div>
-        <Button asChild type="button" size="sm" variant="outline">
+        <Button asChild type="button" size="sm" variant="outline" className="h-auto max-w-full whitespace-normal py-2 text-center">
           <Link to="/projects/$projectName" params={{ projectName: project }} search={previous => patchVisibilitySelection(carryVisibilitySearch(previous), { measurementScope: 'project' })}>Open measurement overview</Link>
         </Button>
       </div>
@@ -403,6 +401,7 @@ function MarketLink({
     </section>
   )
 }
+
 
 /**
  * The comparison the product is an argument about: the same Property, measured
@@ -426,21 +425,21 @@ function BrandContrast({
     { queryClass: 'branded', row: branded, isError: brandedError },
   ]
   return (
-    <section aria-labelledby="property-brand-contrast">
-      <div className="section-head section-head-inline">
-        <div className="flex items-center gap-1">
-          <h2 id="property-brand-contrast" className="text-heading-16 text-heading">Coverage for this Property</h2>
+    <section aria-labelledby="property-brand-contrast" className="border-t border-(--line-row) pt-6">
+      <div className="section-head section-head-inline mb-3">
+        <div className="flex items-center gap-2">
+          <h2 id="property-brand-contrast" className="text-heading-18 text-primary">Coverage for this Property</h2>
           <InfoTooltip text="Non-brand queries do not name this Property. Branded queries name it. Each rate uses only the measured answers for that query type. Mentioned means the Property was named in the answer; cited means its URL appeared in the sources. Unchecked sources are not counted as a citation miss." />
         </div>
       </div>
-      <div className="overflow-x-auto rounded-md border border-default">
-        <table className="evidence-table min-w-[560px]">
+      <div className="overflow-x-auto border-t border-(--line-row)">
+        <table data-property-coverage className="evidence-table w-full border-collapse">
           <caption className="sr-only">Mention and citation coverage for this Property, split by query class</caption>
           <thead>
-            <tr>
-              <th>Query type</th>
-              <th>Mentioned in the answer</th>
-              <th>Cited as a source</th>
+            <tr className="h-11 border-b border-(--line-row) text-copy-14 text-secondary">
+              <th className="font-normal">Query type</th>
+              <th className="font-normal">Mentioned in the answer</th>
+              <th className="font-normal">Cited as a source</th>
             </tr>
           </thead>
           <tbody>
@@ -465,8 +464,8 @@ function BrandContrast({
                 </td>
                 {row ? (
                   <>
-                    <td><MetricCell metric={row.mentionCoverage} signal="mentioned" queryClass={queryClass} emphasis /></td>
-                    <td><MetricCell metric={row.citationCoverage} signal="cited" queryClass={queryClass} emphasis /></td>
+                    <td><span aria-hidden="true" className="mb-1 block text-label-13 text-secondary sm:hidden">Mentioned</span><MetricCell metric={row.mentionCoverage} signal="mentioned" queryClass={queryClass} emphasis /></td>
+                    <td><span aria-hidden="true" className="mb-1 block text-label-13 text-secondary sm:hidden">Cited</span><MetricCell metric={row.citationCoverage} signal="cited" queryClass={queryClass} emphasis /></td>
                   </>
                 ) : isError ? (
                   <td colSpan={2}>
@@ -519,8 +518,8 @@ function ProviderBreakdown({ row, queryClass, isError }: { row: PropertyRow | un
           {row.mentionCoverage.state === 'unavailable' ? ` ${reasonText(row.mentionCoverage)}.` : ''}
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="engine-comparison">
+        <div className="relative overflow-x-auto">
+          <table data-property-engines className="engine-comparison">
             <caption className="sr-only">Per-engine mention and citation coverage</caption>
             <thead><tr><th scope="col">Engine</th><th scope="col">Mentioned</th><th scope="col">Cited</th></tr></thead>
             <tbody>
@@ -1050,12 +1049,32 @@ export function MeasurementPropertyPage() {
     && (evidenceQuery.data?.pages ?? []).every(page => page.answers === undefined)
   const evidenceState = evidenceQuery.data?.pages[0]?.measurement.state
 
+  const totalAssignedAcrossClasses = useMemo(() => {
+    if (!planV2) return 0
+    return new Set(
+      planV2.assignments
+        .filter(assignment => assignment.targetKey === property)
+        .map(assignment => assignment.queryId),
+    ).size
+  }, [planV2, property])
+
+  const marketHeaderLabel = memberGroups.length > 0
+    ? memberGroups.map(group => group.label).join(', ')
+    : `Property in ${project}`
+  const classNoun = queryClass === 'branded' ? 'branded' : 'non-brand'
+  const classCountLabel = `${questions.length} ${classNoun} ${questions.length === 1 ? 'query' : 'queries'}${totalAssignedAcrossClasses > questions.length ? `, ${totalAssignedAcrossClasses} in all` : ''}`
+  const checkedHeaderLabel = measuredAt === undefined
+    ? null
+    : measuredAt === null
+      ? 'No completed check yet'
+      : `Checked ${formatSweepInstant(measuredAt)}`
+
   const backLink = (
     <Link
       to="/projects/$projectName"
       params={{ projectName: project }}
       search={carryVisibilitySearch}
-      className="inline-flex items-center gap-1 text-label-12 text-muted hover:text-strong"
+      className="link inline-flex items-center gap-1.5 text-copy-14"
     >
       <ArrowLeft className="size-3.5" aria-hidden="true" />
       Back to AI Visibility
@@ -1119,7 +1138,7 @@ export function MeasurementPropertyPage() {
         <p role="status" className="text-copy-14 text-secondary">
           {planV2
             ? 'This Property is not in the published setup. It may have been renamed or removed.'
-            : 'A Property page needs a published advanced measurement setup. Republish setup from the project Portfolio tab.'}
+            : 'A Property page needs a published advanced measurement setup.'}
         </p>
         <Button asChild type="button" variant="outline" className="h-11 px-4 text-button-14 md:h-11">
           <Link to="/projects/$projectName/portfolio" params={{ projectName: project }}>
@@ -1131,18 +1150,20 @@ export function MeasurementPropertyPage() {
   }
 
   return (
-    <div className="page-container space-y-8">
-      <div className="page-header">
+    <div className="page-container page-room space-y-8">
+      <div className="page-header border-0 pb-0">
         <div className="page-header-left">
           {backLink}
-          <h1 className="page-title mt-2">{target.label}</h1>
-          <p className="page-subtitle">
-            Property in {project}
+          <h1 className="page-title mt-3 text-heading-30 text-primary">{target.label}</h1>
+          <p className="sub page-subtitle mt-1.5 flex flex-wrap items-center gap-x-2 text-copy-14 text-secondary">
+            <span>
+              {[marketHeaderLabel, classCountLabel, checkedHeaderLabel].filter(Boolean).join(' · ')}
+            </span>
             {filterHelp ? (
-              <>
-                {' · Filters not applied '}
-                <InfoTooltip text={filterHelp} />
-              </>
+              <span className="inline-flex items-center gap-1">
+                <span>·</span>
+                <InfoTooltip text={filterHelp}>Filters not applied</InfoTooltip>
+              </span>
             ) : null}
           </p>
         </div>
@@ -1169,13 +1190,13 @@ export function MeasurementPropertyPage() {
       />
 
       {needsMeasurement ? (
-        <section className="flex flex-wrap items-center justify-between gap-3 py-4" aria-label="Measurement next step">
+        <section className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line-row) py-4" aria-label="Measurement next step">
           <p className="text-copy-14 text-secondary">
             {isDashboardManagedSweeps() ? MANAGED_SWEEPS_COPY : canWrite
               ? `Run a measurement from the project overview to collect this Property’s coverage and source evidence.${hasLastResults ? ' AI Visibility still shows the last results.' : ''}`
               : 'This Property needs a new measurement before coverage and source evidence are available.'}
           </p>
-          <Button asChild type="button" className="h-11 px-4 text-button-14 md:h-11">
+          <Button asChild type="button" className="h-10 rounded-lg px-4 text-copy-15-strong">
             <Link to="/projects/$projectName" params={{ projectName: project }} search={hasLastResults ? lastResultsSearch : carryVisibilitySearch}>
               {hasLastResults ? 'See the last results' : canWrite ? 'Go to AI Visibility' : 'View AI Visibility'}
             </Link>
@@ -1183,9 +1204,9 @@ export function MeasurementPropertyPage() {
         </section>
       ) : null}
 
-      <div className="flex flex-wrap items-end gap-4 py-4">
-        <div className="space-y-1">
-          <label htmlFor="property-query-class" className="block text-label-14-strong text-heading">Query type</label>
+      <div className="flex flex-wrap items-end gap-4 border-t border-(--line-row) pt-6">
+        <div className="space-y-1.5">
+          <label htmlFor="property-query-class" className="block text-copy-14 font-medium text-primary">Query type</label>
           <select
             id="property-query-class"
             value={queryClass}
@@ -1193,7 +1214,7 @@ export function MeasurementPropertyPage() {
               const next: QueryClass = event.target.value === 'branded' ? 'branded' : 'non-brand'
               void navigate({ to: '.', search: previous => patchVisibilitySelection(previous, { queryClass: next }) })
             }}
-            className="h-11 rounded-md border border-default bg-surface px-3 text-label-14 text-primary focus:outline-none focus:ring-2 focus:ring-mono-400"
+            className="h-11 rounded-lg border border-(--line-control) bg-bg px-3 text-copy-15 text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
           >
             <option value="non-brand">{CLASS_LABELS['non-brand'].technical}</option>
             <option value="branded">{CLASS_LABELS.branded.technical}</option>
@@ -1284,7 +1305,7 @@ export function MeasurementPropertyPage() {
                           </td>
                           <td><span className="property-evidence-mobile-label" aria-hidden="true">Mentioned</span><MentionSignal row={item} /></td>
                           <td><span className="property-evidence-mobile-label" aria-hidden="true">Cited</span><CitationSignal row={item} /></td>
-                          <td className="tabular-nums text-secondary"><span className="property-evidence-mobile-label" aria-hidden="true">{ANSWER_SOURCES_LABEL}</span>{item.cited === null ? EM_DASH : item.sources.length}</td>
+                          <td className="tabular-nums text-secondary"><span className="property-evidence-mobile-label" aria-hidden="true">{ANSWER_SOURCES_LABEL}</span>{item.cited === null ? 'Not measured' : item.sources.length}</td>
                           <td className="text-right">
                             <Button
                               type="button"
@@ -1322,23 +1343,17 @@ export function MeasurementPropertyPage() {
               </table>
             </div>
             {evidenceQuery.hasNextPage ? (
-              <div className="mt-2 flex flex-wrap items-center gap-3 text-label-14 text-secondary">
-                <span>Showing {evidenceRows.length} of {evidenceTotal}</span>
-                {evidenceQuery.isFetchNextPageError ? <span role="alert">Could not load more evidence.</span> : null}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-11 px-4 text-button-14 md:h-11"
-                  disabled={evidenceQuery.isFetchingNextPage}
-                  onClick={() => { void evidenceQuery.fetchNextPage() }}
-                >
-                  {evidenceQuery.isFetchingNextPage
-                    ? 'Loading…'
-                    : evidenceQuery.isFetchNextPageError
-                      ? 'Retry more evidence'
-                      : `Show ${EVIDENCE_PAGE_SIZE} more`}
-                </Button>
-              </div>
+              <ShowMoreRows
+                visibleCount={evidenceRows.length}
+                totalCount={evidenceTotal}
+                itemLabel="answers"
+                step={EVIDENCE_PAGE_SIZE}
+                initialLimit={EVIDENCE_PAGE_SIZE}
+                hasMore={evidenceQuery.hasNextPage}
+                disabled={evidenceQuery.isFetchingNextPage}
+                onShowMore={() => { void evidenceQuery.fetchNextPage() }}
+                note={evidenceQuery.isFetchNextPageError ? <span role="alert" className="text-negative">Could not load more evidence.</span> : undefined}
+              />
             ) : null}
           </>
         )}
