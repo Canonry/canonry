@@ -8,14 +8,14 @@ Canonry is MIT-licensed and stores project data in SQLite on a host you control.
 
 ## Marketing harness for AI agents
 
-Canonry gives agents a persistent marketing workspace, not just another mention tracker or a generic agent SDK. Project evidence and state live in shared SQLite storage on your host. Agents and operators use the same saved measurements through the CLI, REST API and MCP, with connected providers and credentials configured by the operator.
+Canonry gives agents and operators a persistent marketing workspace. Connect [Google Ads and Google Tag Manager](/google-marketing) and [ChatGPT Ads](/cli/ads) alongside AI visibility, organic search, [server-side traffic](/server-traffic) and [website analytics](/features#website-analytics-and-conversions). This gives you a holistic view of organic and paid performance in one project, from AI research and search impressions to website visits and conversion evidence. Agents can work across the same SQLite-backed data through the CLI, REST API and MCP.
 
-- **Observe:** collect AI answers, search data, server-side traffic, analytics and other connected evidence.
-- **Diagnose:** find missed brand mentions, competitor wins, weak markets and the pages or sources behind them.
-- **Act:** prepare a content brief or campaign change and use connected publishing and marketing tools, subject to access, approval and spending controls.
-- **Measure:** schedule a recheck and compare what changed, without treating a crawler fetch or referral as proof of a sale.
+- **Observe:** collect AI answers, organic search performance, AI traffic, website analytics and paid campaign evidence.
+- **Diagnose:** find missed brand mentions, competitor wins, weak markets and gaps across organic and paid channels.
+- **Act:** prepare content briefs and campaign recommendations, publish approved changes through [WordPress](/wordpress) or [Webflow](/webflow-setup), and manage eligible ChatGPT Ads campaigns.
+- **Measure:** compare organic and paid performance over time and [audit conversion tracking](/ads-workflows).
 
-For example, read [saved non-brand mentions](/guides/ai-visibility-json), compare the gaps with [search and traffic evidence](/guides/crawlers-citations-referrals), then draft a page improvement through [WordPress](/wordpress) or [Webflow](/webflow-setup). With approval, release the change and repeat the same measurements. Plug that workflow into a broader SEO, AEO, content, local or paid-marketing pipeline.
+For example, an agent can identify a market where your brand is missing from AI answers, compare organic search demand and actual AI traffic with Google Ads and ChatGPT Ads performance, then recommend where to invest in content or paid campaigns. After an approved change, repeat the measurements and compare results. Conversion tracking can be audited against Google Ads goals and the live Tag Manager configuration. Google Ads and Tag Manager integrations are read-only; ChatGPT Ads campaign changes use guarded operations.
 
 See [agent workflows](/agents), the [operations guide](/operations) and [architecture](/architecture) to build on the harness.
 
