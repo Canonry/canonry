@@ -65,6 +65,12 @@ curl -fsSL https://docs.canonry.ai/llms.txt
 
 Browse the [docs directory](/directory) or fetch [all page URLs as JSON](/directory.json). See the [REST API](/api), [MCP tool catalog](/tools) or [complete Markdown collection](/llms-full.txt).
 
+## Get help on Discord
+
+Join the [Canonry Discord](https://discord.gg/8K9yY7GywJ) for help with setup, providers, integrations and agent workflows. Include your Canonry version (`cnry --version`), the command you ran and the error you saw. Remove API keys, tokens and client data before you post.
+
+To report a bug or request a feature, [open a GitHub issue](https://github.com/Canonry/canonry/issues). Run `cnry support` to print these links in your terminal.
+
 ## About this edition
 
 These docs cover the [MIT-licensed Canonry project](https://github.com/Canonry/canonry). You provide the host and choose which providers to connect. Some providers charge for usage. For managed marketing services, visit [Canonry.ai](https://canonry.ai/).
