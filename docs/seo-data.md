@@ -28,7 +28,9 @@ Amounts are integer microUSD: 1,000,000 equals one US dollar. These are example 
 
 The dashboard and Aero name a source by its connection `label`, never by the vendor behind it. Provider ids and vendor dataset prefixes stay in API, CLI and MCP provenance for operators; choose the label you want clients to read.
 
-The results are on the project's **SEO** page. Its views and Aero name the datasets the same way: **Your rankings** (`ranked-keywords` and `domain-intelligence`), **Tracked queries** (`market-rankings`), **Search demand** (`keyword-metrics`), **Gaps** (`keyword-gaps`) and **Search competitors** (`competitor-discovery`). A term people type into Google is a search there, never a keyword, so it does not read as one of the project's tracked queries. Wire names stay as they are.
+The results are on the project's **SEO** page. **Overview** opens it: the site's totals over time and short lists, each opening the report it comes from. The other tabs hold one dataset each: **Searches** and **Pages** (`ranked-keywords`), **Tracked** (`market-rankings`), **Demand** (`keyword-metrics`), **Gaps** (`keyword-gaps`) and **Competitors** (`competitor-discovery`, `domain-intelligence`). In a sentence, the page and Aero call the datasets Your rankings, Tracked queries, Search demand, Gaps and Search competitors. A term people type into Google is a search there, never a keyword, so it does not read as one of the project's tracked queries. Wire names stay as they are.
+
+`seo overview` also returns `aiAnswers`: tracked non-brand searches with a Google position, beside how many answers of the latest AI Visibility check mention the project. Google is strong at positions 1 to 10. AI answers are strong when at least half of the measured ones mention the project. The two are read side by side and never combined into one score. A query checked in several markets has no single position, so it is left out.
 
 ## Profile and refresh
 

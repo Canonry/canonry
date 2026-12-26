@@ -1711,7 +1711,7 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_overview', title: 'SEO overview',
-    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. Keep runId fixed while paging evidence.",
+    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. aiAnswers lists tracked non-brand searches: the Google position beside how many answers of the latest AI Visibility check mention the project. Read the two side by side, never as one score. Keep runId fixed while paging evidence.",
     access: 'read', tier: 'seo',
     inputSchema: seoEvidenceInputSchema, outputSchema: seoOverviewSchema,
     annotations: readAnnotations(),

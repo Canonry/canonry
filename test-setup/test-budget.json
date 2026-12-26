@@ -4,7 +4,7 @@
     "api": {"files": 3, "tests": 14, "isolatedFiles": 0, "cpuSeconds": 3.99},
     "api-client-generated": {"files": 1, "tests": 9, "isolatedFiles": 0, "cpuSeconds": 0.06},
     "api-routes:isolated": {"files": 1, "tests": 21, "isolatedFiles": 1, "cpuSeconds": 4.39},
-    "api-routes:shared": {"files": 367, "tests": 6052, "isolatedFiles": 0, "cpuSeconds": 128.32},
+    "api-routes:shared": {"files": 368, "tests": 6057, "isolatedFiles": 0, "cpuSeconds": 128.32},
     "canonry (isolated)": {"files": 1, "tests": 63, "isolatedFiles": 1, "cpuSeconds": 1.35},
     "canonry (runtime)": {"files": 154, "tests": 1695, "isolatedFiles": 0, "cpuSeconds": 103.15},
     "canonry (sandbox)": {"files": 31, "tests": 310, "isolatedFiles": 31, "cpuSeconds": 33.52},

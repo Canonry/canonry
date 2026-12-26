@@ -550,7 +550,7 @@ describe('SEO durable API', () => {
       { keyword: 'aeo guide', url: 'https://alpha.com/platform', rankOrganic: 12, searchVolume: 500, estimatedTraffic: 25, trackedInAiVisibility: false },
     ])
     if (mode === 'simple') {
-      expect(overview.summary).toMatchObject({ organicKeywords: 50, inTop10: 15, top1: 3, top2To3: 4, top4To10: 8, top11To20: 10, beyond20: 25 })
+      expect(overview.summary).toMatchObject({ organicKeywords: 50, inTop10: 15, top1: 3, top2To3: 4, top4To10: 8, top11To20: 10, beyond20: 25, estimatedOrganicTrafficValueUsd: 90 })
     }
 
     // bandCounts runs after text search (`q`) and before band filtering so dropdown counts match what selecting each band returns.
