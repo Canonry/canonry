@@ -1149,16 +1149,30 @@ export function OverviewPage() {
             // `relative` keeps the visually hidden labels inside the box that scrolls. Without it they widen the page.
             <div className="@container relative overflow-x-auto">
               {/* The project column takes what the others leave, so the least width leaves room for a name. */}
-              <table className="w-full min-w-[916px] border-collapse table-fixed @max-[920px]:min-w-[720px] max-sm:min-w-[650px]">
-                <colgroup>
-                  <col />
-                  <col className="w-[136px] @max-[920px]:w-[98px]" />
-                  <col className="w-[128px] @max-[920px]:w-[98px]" />
-                  {showFavorable && <col className="w-[128px] @max-[920px]:w-[98px]" />}
-                  {!embedded && <col className="w-[184px] @max-[920px]:w-[130px]" />}
-                  <col className="w-[224px] @max-[920px]:w-[150px]" />
-                  <col className="w-11" />
-                </colgroup>
+              <table className={cn(
+                'w-full border-collapse table-fixed',
+                showFavorable ? 'min-w-[820px]' : 'min-w-[916px] @max-[920px]:min-w-[720px] max-sm:min-w-[650px]',
+              )}>
+                {showFavorable ? (
+                  <colgroup>
+                    <col />
+                    <col className="w-[98px] @min-[1180px]:w-[112px]" />
+                    <col className="w-[90px] @min-[1180px]:w-[104px]" />
+                    <col className="w-[98px] @min-[1180px]:w-[112px]" />
+                    <col className="w-[126px] @min-[1180px]:w-[150px]" />
+                    <col className="w-[156px] @min-[1180px]:w-[196px]" />
+                    <col className="w-11" />
+                  </colgroup>
+                ) : (
+                  <colgroup>
+                    <col />
+                    <col className="w-[136px] @max-[920px]:w-[98px]" />
+                    <col className="w-[128px] @max-[920px]:w-[98px]" />
+                    {!embedded && <col className="w-[184px] @max-[920px]:w-[130px]" />}
+                    <col className="w-[224px] @max-[920px]:w-[150px]" />
+                    <col className="w-11" />
+                  </colgroup>
+                )}
                 <thead>
                   <tr className="border-b border-(--line-control)">
                     <SortableHeader label="Project" dir={prefs.order === 'name' ? 'asc' : null}
