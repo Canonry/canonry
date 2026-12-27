@@ -22,7 +22,7 @@ import {
   isNegativeReviewRating,
   resolveNegativeReviewMaxStars,
   gscSubmitSitemapsRequestDtoSchema,
-  gscPerformanceOrderBySchema, reportMonthSchema,
+  gscPerformanceOrderBySchema, gscPositionBandSchema, GscPositionBands, reportMonthSchema,
   GSC_AI_START_DATE, GSC_DASHBOARD_MAX_DAYS, GscReportScopes, GscReportTypes, GscReportDimensions,
   gscReportTextParamsSchema, gscReportValidationError, isGscPlatformProperty, type GscReportDto,
   formatIsoDateInTimeZone,
@@ -1663,6 +1663,66 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       // The floor beside the frontier, so a caller can tell a window the store
       // does not reach from one with little traffic.
       window: { ...window, earliestDataDate: readEarliestGscQueryDataDate(app.db, project.id) },
+    }
+  })
+
+  // GET /projects/:name/google/gsc/query-pages
+  //
+  // One row per query and page over the window. Only the page-dimensioned table knows which page was
+  // shown, so the rows are never added up into a query or property total.
+  app.get<{
+    Params: { name: string }
+    Querystring: { startDate?: string; endDate?: string; window?: string; query?: string; page?: string; position?: string; limit?: string; offset?: string }
+  }>('/projects/:name/google/gsc/query-pages', async (request) => {
+    const project = resolveProject(app.db, request.params.name)
+    const { startDate, endDate, query, page, limit, offset } = request.query
+    assertForwardRange(startDate, endDate)
+    const band = request.query.position === undefined ? null : gscPositionBandSchema.safeParse(request.query.position)
+    if (band && !band.success) {
+      throw validationError(`position must be one of: ${gscPositionBandSchema.options.join(', ')}`)
+    }
+    const window = resolveGscRequestWindow(
+      parseWindow(request.query.window), readLatestGscDataDate(app.db, project.id), gscToday(), startDate, endDate,
+    )
+
+    const conditions = [eq(gscSearchData.projectId, project.id)]
+    if (window.startDate) conditions.push(sql`${gscSearchData.date} >= ${window.startDate}`)
+    if (window.endDate) conditions.push(sql`${gscSearchData.date} <= ${window.endDate}`)
+    if (query) conditions.push(sql`${gscSearchData.query} LIKE ${'%' + escapeLikePattern(query) + '%'} ESCAPE '\\'`)
+    if (page) conditions.push(sql`${gscSearchData.page} LIKE ${'%' + escapeLikePattern(page) + '%'} ESCAPE '\\'`)
+
+    const limitVal = Math.max(gscPageInteger(limit, 'limit', 500), 1)
+    const offsetVal = Math.max(gscPageInteger(offset, 'offset', 0), 0)
+    const place = sql<number>`CASE WHEN SUM(${gscSearchData.impressions}) > 0
+      THEN SUM(CAST(${gscSearchData.position} AS REAL) * ${gscSearchData.impressions}) / SUM(${gscSearchData.impressions})
+      ELSE AVG(CAST(${gscSearchData.position} AS REAL)) END`
+    const inBand = !band ? undefined
+      : band.data === GscPositionBands['beyond-10'] ? sql`${place} > 10`
+        : sql`${place} <= ${band.data === GscPositionBands['top-3'] ? 3 : 10}`
+    const pairs = app.db
+      .select({
+        query: gscSearchData.query,
+        page: gscSearchData.page,
+        clicks: sql<number>`COALESCE(SUM(${gscSearchData.clicks}), 0)`.as('clicks_sum'),
+        impressions: sql<number>`COALESCE(SUM(${gscSearchData.impressions}), 0)`.as('impressions_sum'),
+        position: place.as('place'),
+        days: sql<number>`COUNT(DISTINCT ${gscSearchData.date})`.as('days_seen'),
+      })
+      .from(gscSearchData)
+      .where(and(...conditions))
+      .groupBy(gscSearchData.query, gscSearchData.page)
+      .having(inBand)
+      .as('pairs')
+    const rows = app.db.select().from(pairs)
+      .orderBy(desc(pairs.clicks), desc(pairs.impressions), pairs.query, pairs.page)
+      .limit(limitVal).offset(offsetVal).all()
+    const totalMatching = app.db.select({ total: sql<number>`COUNT(*)` }).from(pairs).get()?.total ?? 0
+
+    return {
+      rows: rows.map(row => ({ ...row, ctr: row.impressions > 0 ? row.clicks / row.impressions : 0 })),
+      totalMatching,
+      truncated: offsetVal + rows.length < totalMatching,
+      window,
     }
   })
 

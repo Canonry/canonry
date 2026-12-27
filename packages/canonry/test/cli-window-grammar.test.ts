@@ -13,7 +13,7 @@ const selections: Array<[string[], string[]]> = [
   [['ga', 'measurement-analysis'], ['30d', '60d', '90d']],
   [['ga', 'search-landing-pages'], ['7d', '28d', '90d', '180d']],
   [['analytics'], metrics], [['sources'], metrics], [['competitor', 'landscape'], metrics],
-  ...['performance', 'performance-daily', 'top-pages', 'query-totals'].map(name => [['google', name], metrics] as [string[], string[]]),
+  ...['performance', 'performance-daily', 'top-pages', 'query-totals', 'query-pages'].map(name => [['google', name], metrics] as [string[], string[]]),
   [['google-ads', 'performance'], ['7d', '14d', '30d']],
   [['traffic', 'analytics'], ['7d', '14d', '30d', '90d', '180d']],
   [['organic-evidence'], ['60d', '90d']],
@@ -72,7 +72,7 @@ it('shows canonical calendar flags and retained aliases in contextual help', asy
   expect(createApiClient).not.toHaveBeenCalled()
 })
 
-it.each([['ga', 'acquisition'], ['google', 'performance'], ['google', 'performance-daily'], ['google', 'top-pages'], ['google', 'query-totals']])('refuses a rolling window together with explicit dates for %j', async (...command) => {
+it.each([['ga', 'acquisition'], ['google', 'performance'], ['google', 'performance-daily'], ['google', 'top-pages'], ['google', 'query-totals'], ['google', 'query-pages']])('refuses a rolling window together with explicit dates for %j', async (...command) => {
   const result = await invokeCli([...command, 'example', '--window', '7d', '--start', '2026-09-01', '--end', '2026-09-30', '--format', 'json'])
   expect(result.exitCode).toBe(1)
   expect(JSON.parse(result.stderr).error.message).toMatch(/--window.*--start|--start.*--window/)

@@ -106,6 +106,13 @@ export const OPERATIONS_GUIDE = {
           "google indexing",
           "indexed"
         ],
+        "canonry_gsc_query_pages": [
+          "query and page",
+          "queries and pages",
+          "page per query",
+          "pages per query",
+          "queries behind"
+        ],
         "canonry_gsc_query_totals": [
           "query",
           "queries",

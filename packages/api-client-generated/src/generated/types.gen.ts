@@ -11502,6 +11502,26 @@ export type GscQueryTotalsDto = {
     };
 };
 
+export type GscQueryPagesDto = {
+    rows: Array<{
+        query: string;
+        page: string;
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number;
+        days: number;
+    }>;
+    totalMatching: number;
+    truncated: boolean;
+    window: {
+        startDate: string | null;
+        endDate: string | null;
+        latestDataDate: string | null;
+        daysSinceLatestData: number | null;
+    };
+};
+
 export type GscDiscoverSitemapsResponseDto = {
     sitemaps: Array<{
         path: string;
@@ -39567,6 +39587,73 @@ export type GetApiV1ProjectsByNameGoogleGscQueryTotalsResponses = {
 };
 
 export type GetApiV1ProjectsByNameGoogleGscQueryTotalsResponse = GetApiV1ProjectsByNameGoogleGscQueryTotalsResponses[keyof GetApiV1ProjectsByNameGoogleGscQueryTotalsResponses];
+
+export type GetApiV1ProjectsByNameGoogleGscQueryPagesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Inclusive start date (YYYY-MM-DD). Replaces the window's lower bound.
+         */
+        startDate?: string;
+        /**
+         * Inclusive end date (YYYY-MM-DD). With a window and no startDate, the window's span ends on this date.
+         */
+        endDate?: string;
+        /**
+         * Only queries containing this text.
+         */
+        query?: string;
+        /**
+         * Only page addresses containing this text.
+         */
+        page?: string;
+        /**
+         * Only pairs whose average position is up to 3, up to 10, or past 10.
+         */
+        position?: 'top-3' | 'top-10' | 'beyond-10';
+        /**
+         * Maximum number of records to return.
+         */
+        limit?: number;
+        /**
+         * Number of records to skip.
+         */
+        offset?: number;
+        /**
+         * Time window for analytics queries. An unrecognised value is rejected with 400; it is never widened to the full history.
+         */
+        window?: '7d' | '30d' | '90d' | 'all';
+    };
+    url: '/api/v1/projects/{name}/google/gsc/query-pages';
+};
+
+export type GetApiV1ProjectsByNameGoogleGscQueryPagesErrors = {
+    /**
+     * Invalid date, range, window or position.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscQueryPagesError = GetApiV1ProjectsByNameGoogleGscQueryPagesErrors[keyof GetApiV1ProjectsByNameGoogleGscQueryPagesErrors];
+
+export type GetApiV1ProjectsByNameGoogleGscQueryPagesResponses = {
+    /**
+     * Search Console totals per query and page for the window.
+     */
+    200: GscQueryPagesDto;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscQueryPagesResponse = GetApiV1ProjectsByNameGoogleGscQueryPagesResponses[keyof GetApiV1ProjectsByNameGoogleGscQueryPagesResponses];
 
 export type PostApiV1ProjectsByNameGoogleGscInspectData = {
     body: {

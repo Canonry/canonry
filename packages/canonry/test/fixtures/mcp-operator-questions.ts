@@ -7,6 +7,7 @@ export const operatorQuestions = [
   ['Which YouTube links were cited?', 'canonry_citation_social'],
   ['GSC clicks by query', 'canonry_gsc_query_totals'],
   ['Which search terms drove the most impressions in Search Console?', 'canonry_gsc_query_totals'],
+  ['Show GSC queries and pages together.', 'canonry_gsc_query_pages'],
   ['What was our total CTR in GSC?', 'canonry_gsc_performance_daily'],
   ['Show daily Search Console impressions.', 'canonry_gsc_performance_daily'],
   ['Which GSC URLs were de-indexed?', 'canonry_gsc_deindexed'],

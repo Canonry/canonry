@@ -247,6 +247,7 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/projects/{name}/google/gsc/performance/daily',
   'GET /api/v1/projects/{name}/google/gsc/top-pages',
   'GET /api/v1/projects/{name}/google/gsc/query-totals',
+  'GET /api/v1/projects/{name}/google/gsc/query-pages',
   'GET /api/v1/projects/{name}/google/gsc/inspections',
   'GET /api/v1/projects/{name}/google/gsc/deindexed',
   'GET /api/v1/projects/{name}/google/gsc/coverage',

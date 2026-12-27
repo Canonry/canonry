@@ -491,6 +491,41 @@ export const gscQueryTotalsDtoSchema = z.object({
 })
 export type GscQueryTotalsDto = z.infer<typeof gscQueryTotalsDtoSchema>
 
+/** Average position over the window: up to 3, up to 10, or past 10. */
+export const gscPositionBandSchema = z.enum(['top-3', 'top-10', 'beyond-10'])
+export type GscPositionBand = z.infer<typeof gscPositionBandSchema>
+export const GscPositionBands = gscPositionBandSchema.enum
+
+export const gscQueryPageRowSchema = z.object({
+  query: z.string(),
+  page: z.string(),
+  clicks: z.number(),
+  impressions: z.number(),
+  /** clicks / impressions as a 0..1 fraction, 0 when impressions are 0. */
+  ctr: fraction(),
+  /** Impression-weighted average position of this page for this query. The plain mean when nothing was shown. */
+  position: z.number(),
+  /** Distinct dates the page appeared for the query. */
+  days: z.number(),
+})
+export type GscQueryPageRow = z.infer<typeof gscQueryPageRowSchema>
+
+/**
+ * Which page Google showed for which query over a window, one row per pair, from stored sync data.
+ *
+ * A search that showed two pages is in both rows, and Google leaves rare queries out, so the rows are
+ * never a query's total (`GET /google/gsc/query-totals`) or the property's
+ * (`GET /google/gsc/performance/daily`). Ordered clicks desc, impressions desc, query, page.
+ */
+export const gscQueryPagesDtoSchema = z.object({
+  rows: z.array(gscQueryPageRowSchema),
+  /** Every pair that matches the filters, not only this page of them. */
+  totalMatching: z.number(),
+  truncated: z.boolean(),
+  window: gscWindowRangeSchema,
+})
+export type GscQueryPagesDto = z.infer<typeof gscQueryPagesDtoSchema>
+
 export const gscUrlInspectionDtoSchema = z.object({
   id: z.string(),
   url: z.string(),

@@ -17,6 +17,8 @@ const GOOGLE_REPORT_USAGE =
 const GOOGLE_PERFORMANCE_USAGE =
   'canonry google performance <project> [--window 7d|30d|90d|all] [--days <n> | --start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--keyword <kw>] [--page <url>] [--limit <n>] [--offset <n>] [--order-by clicks|impressions|date] [--format json]'
 
+const GOOGLE_QUERY_PAGES_USAGE =
+  'canonry google query-pages <project> [--keyword <text>] [--page <text>] [--position top-3|top-10|beyond-10] [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--window 7d|30d|90d|all] [--limit <n>] [--offset <n>] [--format json]'
 const GOOGLE_QUERY_TOTALS_USAGE =
   'canonry google query-totals <project> [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--window 7d|30d|90d|all] [--limit <n>] [--offset <n>] [--format json]'
 
@@ -330,6 +332,44 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['google', 'query-pages'],
+    windows: WINDOW_SETS.metrics,
+    usage: GOOGLE_QUERY_PAGES_USAGE,
+    options: {
+      window: stringOption(),
+      start: stringOption(),
+      end: stringOption(),
+      keyword: stringOption(),
+      page: stringOption(),
+      position: stringOption(),
+      limit: stringOption(),
+      offset: stringOption(),
+    },
+    run: async (input) => {
+      const { googleQueryPages } = await import('../commands/google.js')
+      const project = requireProject(input, 'google.query-pages', GOOGLE_QUERY_PAGES_USAGE)
+      await googleQueryPages(project, {
+        window: getString(input.values, 'window'),
+        startDate: getString(input.values, 'start'),
+        endDate: getString(input.values, 'end'),
+        keyword: getString(input.values, 'keyword'),
+        page: getString(input.values, 'page'),
+        position: getString(input.values, 'position'),
+        limit: parseIntegerOption(input, 'limit', {
+          command: 'google.query-pages',
+          usage: GOOGLE_QUERY_PAGES_USAGE,
+          message: '--limit must be an integer',
+        }),
+        offset: parseIntegerOption(input, 'offset', {
+          command: 'google.query-pages',
+          usage: GOOGLE_QUERY_PAGES_USAGE,
+          message: '--offset must be an integer',
+        }),
+        format: input.format,
+      })
+    },
+  },
+  {
     path: ['google', 'inspect'],
     usage: 'canonry google inspect <project> <url> [--format json]',
     run: async (input) => {
@@ -467,12 +507,12 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['google'],
-    usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|deindexed|request-indexing|refresh> <project> [args]',
+    usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|query-pages|inspect|inspect-sitemap|coverage|coverage-history|inspections|deindexed|request-indexing|refresh> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'google',
-        usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|deindexed|request-indexing|refresh> <project> [args]',
-        available: ['connect', 'disconnect', 'status', 'properties', 'set-property', 'set-sitemap', 'list-sitemaps', 'submit-sitemap', 'discover-sitemaps', 'sync', 'report', 'performance', 'performance-daily', 'top-pages', 'query-totals', 'inspect', 'inspect-sitemap', 'coverage', 'coverage-history', 'inspections', 'deindexed', 'request-indexing', 'refresh'],
+        usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|query-pages|inspect|inspect-sitemap|coverage|coverage-history|inspections|deindexed|request-indexing|refresh> <project> [args]',
+        available: ['connect', 'disconnect', 'status', 'properties', 'set-property', 'set-sitemap', 'list-sitemaps', 'submit-sitemap', 'discover-sitemaps', 'sync', 'report', 'performance', 'performance-daily', 'top-pages', 'query-totals', 'query-pages', 'inspect', 'inspect-sitemap', 'coverage', 'coverage-history', 'inspections', 'deindexed', 'request-indexing', 'refresh'],
       })
     },
   },

@@ -694,7 +694,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
             >
               {tab => <>
                 {tab !== 'ai' && <PageHead line={[gscConn?.domain, engine, !gscConn && 'Not connected', ...(tab === 'performance' ? gscPerformanceLine(performance) : [coverageLine])]} />}
-                {tab === 'performance' && <GscPerformance report={performance} />}
+                {tab === 'performance' && <GscPerformance projectName={projectName} report={performance} />}
 
                 {tab === 'coverage' && <div className="space-y-10">
                   <h2 className="sr-only">Index coverage</h2>

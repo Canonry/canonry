@@ -300,6 +300,10 @@ canonry google top-pages <project> --start 2026-06-01 --end 2026-06-30 --limit 2
 canonry google query-totals <project> --start 2026-06-01 --end 2026-06-30
 canonry google query-totals <project> --window 90d --limit 500 --offset 500
 
+# Which page Google showed for which search, one row per query and page.
+# A search that showed two pages is in both rows, so never add them up.
+canonry google query-pages <project> --page /pricing --position beyond-10
+
 # Index coverage summary
 canonry google coverage <project>
 canonry google coverage-history <project>

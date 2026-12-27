@@ -195,7 +195,7 @@ import {
   measurementDraftOperationSchema as sharedMeasurementDraftOperationSchema,
   runMeasurementDraftAction as runSharedMeasurementDraftAction,
 } from '../measurement-draft-actions.js'
-import { gscPerformanceOrderBySchema } from '@canonry/canonry-contracts'
+import { gscPerformanceOrderBySchema, gscPositionBandSchema } from '@canonry/canonry-contracts'
 import {
   analyticsWindowSchema,
   compactStringParams,
@@ -608,6 +608,12 @@ const gscQueryTotalsInputSchema = z.object({
   limit: z.number().int().positive().max(5000).optional(),
   offset: z.number().int().nonnegative().optional(),
   window: analyticsWindowSchema.optional(),
+})
+
+const gscQueryPagesInputSchema = gscQueryTotalsInputSchema.extend({
+  query: z.string().optional().describe('Only queries containing this text.'),
+  page: z.string().optional().describe('Only page addresses containing this text.'),
+  position: gscPositionBandSchema.optional().describe('Average position up to 3, up to 10, or past 10.'),
 })
 
 const gscInspectionsInputSchema = z.object({
@@ -3545,6 +3551,17 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/google/gsc/top-pages'],
     handler: (client, input) => client.gscTopPages(input.project, compactStringParams(input, ['startDate', 'endDate', 'limit', 'window'])),
+  }),
+  defineTool({
+    name: 'canonry_gsc_query_pages',
+    title: 'Get GSC pages per query',
+    description: 'Get which page Google showed for which search over a date window, one row per query and page, from stored Search Console data (no call to Google): clicks, impressions, CTR, impression-weighted average position and days seen. Filter by text in the query or the page address and by average position. Use it to find a query two pages compete for, or the queries behind one page. A search that showed two pages is in both rows, so never sum them: use canonry_gsc_query_totals for a query and canonry_gsc_performance_daily for the property.',
+    access: 'read',
+    tier: 'gsc',
+    inputSchema: gscQueryPagesInputSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/google/gsc/query-pages'],
+    handler: (client, input) => client.gscQueryPages(input.project, compactStringParams(input, ['startDate', 'endDate', 'query', 'page', 'position', 'limit', 'offset', 'window'])),
   }),
   defineTool({
     name: 'canonry_gsc_query_totals',

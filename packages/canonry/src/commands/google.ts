@@ -1,6 +1,7 @@
 import type {
   GscPerformanceDailyDto,
   GscReportParams,
+  GscQueryPagesDto,
   GscQueryTotalsDto,
   GscSubmitSitemapsResponseDto,
   GscUrlInspectionDto,
@@ -589,6 +590,53 @@ export async function googleQueryTotals(project: string, opts: {
   }
   console.log('  These are the queries Google names. Google leaves rare queries out, so the rows do not add up')
   console.log(`  to the property total. Use "canonry google performance-daily ${shellQuote(project)}" for that.`)
+}
+
+export async function googleQueryPages(project: string, opts: {
+  window?: string
+  startDate?: string
+  endDate?: string
+  keyword?: string
+  page?: string
+  position?: string
+  limit?: number
+  offset?: number
+  format?: string
+}): Promise<void> {
+  const params: Record<string, string> = {}
+  if (opts.startDate) params.startDate = opts.startDate
+  if (opts.endDate) params.endDate = opts.endDate
+  if (opts.window) params.window = opts.window
+  if (opts.keyword) params.query = opts.keyword
+  if (opts.page) params.page = opts.page
+  if (opts.position) params.position = opts.position
+  if (opts.limit !== undefined) params.limit = String(opts.limit)
+  if (opts.offset !== undefined) params.offset = String(opts.offset)
+
+  const data: GscQueryPagesDto = await getClient().gscQueryPages(project, params)
+  const { rows, totalMatching, truncated, window } = data
+  if (opts.format === 'json') {
+    printJson(data)
+    return
+  } else if (opts.format === 'jsonl') {
+    emitJsonl(rows.map((row) => ({ project, window, ...row })))
+    return
+  }
+
+  if (rows.length === 0) {
+    console.log(totalMatching > 0
+      ? `Offset ${opts.offset ?? 0} is past the end of the result set (${totalMatching.toLocaleString()} rows). Lower --offset to page through them.`
+      : 'No query and page matches in this window.')
+    return
+  }
+  console.log(`GSC queries and pages (${rows.length.toLocaleString()} of ${totalMatching.toLocaleString()}, ${window.startDate ?? 'earliest'} to ${window.endDate ?? 'latest'}):\n`)
+  console.log(`  ${'CLICKS'.padStart(8)}${'IMPR'.padStart(10)}${'CTR'.padStart(8)}${'POS'.padStart(7)}  QUERY / PAGE`)
+  for (const row of rows.slice(0, 50)) {
+    console.log(`  ${row.clicks.toLocaleString().padStart(8)}${row.impressions.toLocaleString().padStart(10)}${formatPercent(row.ctr).padStart(8)}${row.position.toFixed(1).padStart(7)}  ${row.query}\n${' '.repeat(37)}${row.page}`)
+  }
+  if (rows.length > 50) console.log(`\n  ... and ${rows.length - 50} more rows on this page (use --format json for full output)`)
+  if (truncated) console.log(`\n  This is one page. Use --offset ${(opts.offset ?? 0) + rows.length} (with the same --limit) to read the next.`)
+  console.log(`\n  A search that showed two of your pages is in both rows. Use "canonry google query-totals ${shellQuote(project)}" for a query's total.`)
 }
 
 export async function googlePerformance(project: string, opts: {

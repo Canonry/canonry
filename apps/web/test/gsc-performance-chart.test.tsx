@@ -130,6 +130,7 @@ function renderSection(
     onRows?: (query: URLSearchParams) => void
     queries?: Partial<GscQueryTotalsDto>
     pages?: GscTopPageRow[]
+    onPairs?: (query: URLSearchParams) => unknown
   } = {},
 ) {
   const restoreFetch = mockFetch((url) => {
@@ -163,6 +164,7 @@ function renderSection(
       opts.onRows?.(new URLSearchParams(path.split('?')[1] ?? ''))
       return jsonResponse({ rows: [], totalMatching: 0, truncated: false, latestAvailableDate: '2026-07-04' })
     }
+    if (opts.onPairs && path.includes('/google/gsc/query-pages')) return jsonResponse(opts.onPairs(new URLSearchParams(path.split('?')[1] ?? '')))
     if (path.includes('/google/gsc/query-totals')) {
       const rows = opts.queries?.rows ?? []
       return jsonResponse({ rows, totalMatching: rows.length, truncated: false, window: { startDate: null, endDate: null, earliestDataDate: '2026-07-01' }, ...opts.queries })
@@ -682,4 +684,32 @@ test('the tooltip explains a split window instead of leaving the halved length u
   // Then the part the dates alone cannot say: this is half a window, and why.
   expect(label).toMatch(/trailing half of the selected window against its own earlier half/)
   expect(label).toMatch(/no equal-length period before the window with synced data/)
+})
+
+test('Query and page reads its own list, filters on the server, and clicks can stand beside times shown', async () => {
+  window.localStorage.clear()
+  const asked: Record<string, string>[] = []
+  renderSection(performanceDaily(), { onPairs: query => {
+    asked.push(Object.fromEntries(query))
+    return { rows: [{ query: 'metal roofs', page: 'https://example.com/roofs', clicks: 4, impressions: 80, ctr: 0.05, position: 3.4, days: 6 }], totalMatching: 700, truncated: true, window: { startDate: null, endDate: null, latestDataDate: null, daysSinceLatestData: null } }
+  } })
+  const tab = await screen.findByRole('tab', { name: 'Query and page' })
+  expect(asked).toEqual([])
+  fireEvent.click(tab)
+  const table = await screen.findByRole('table', { name: 'Queries and their pages' })
+  expect(within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').map(cell => cell.textContent)))
+    .toEqual([['metal roofs', expect.stringMatching(/\/roofs$/), '4', '80', '5.0%', '3.4']])
+  expect(screen.getByText(/The 500 with the most clicks of 700/)).toBeTruthy()
+  choose('Any position', 'Beyond 10')
+  await waitFor(() => expect(asked.at(-1)).toMatchObject({ position: 'beyond-10', limit: '500' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Columns 6 of 7' }))
+  fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Days shown' }))
+  expect(within(screen.getByRole('table', { name: 'Queries and their pages' })).getByRole('columnheader', { name: /Days shown/ })).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Clicks beside times shown' }))
+  expect(screen.getByRole('region', { name: 'Clicks per day' })).toBeTruthy()
+  expect(screen.getByRole('region', { name: 'Times shown per day' })).toBeTruthy()
+  // Picking a figure goes back to the one chart.
+  fireEvent.click(tile('Avg position 10'))
+  expect(screen.queryByRole('region', { name: 'Clicks per day' })).toBeNull()
 })

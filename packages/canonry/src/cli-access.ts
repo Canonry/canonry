@@ -248,6 +248,7 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'google.performance-daily': 'stored',
   'google.properties': 'live',
   'google.query-totals': 'stored',
+  'google.query-pages': 'stored',
   'google.refresh': 'write',
   'google.report': 'live',
   'google.request-indexing': 'write',

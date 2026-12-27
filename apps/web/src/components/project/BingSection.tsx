@@ -54,6 +54,8 @@ import { TrendCard, levelTrendChange, sharedLevelBasis, trendSpanLabel, type Tre
 import { PageHead } from './page-head.js'
 import { SitemapsCard } from './SitemapsCard.js'
 import { ReportRows, ReportUrl, RowFacts, RowSheet, TrendToggle, useReportTable, type ReportColumn, type ReportOrder } from './GscReportTable.js'
+import { ColumnsMenu, ExportRows, useReportColumns } from './ReportTools.js'
+import { SideBySideCharts, SideBySideSwitch } from './SearchChartPair.js'
 import { useDebouncedValue } from '../../hooks/use-debounced-value.js'
 import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
@@ -646,6 +648,7 @@ function BingPerformanceCard({ projectName, siteUrl, range }: { projectName: str
   // One figure at a time, so the chart keeps one scale.
   const [shown, setShown] = usePageChoice<BingChartKey>('bingShow', 'clicks', BING_CHART_KEYS)
   const [showTrend, setShowTrend] = useState(true)
+  const [pair, setPair] = usePageChoice<'one' | 'both'>('bingPair', 'one', ['one', 'both'])
   const [chartOpen, setChartOpen] = useState(true)
 
   const data = traffic.data
@@ -758,10 +761,12 @@ function BingPerformanceCard({ projectName, siteUrl, range }: { projectName: str
         name="Bing search figures"
         mode="compare"
         groups={indexedGroup ? [performanceGroup, indexedGroup] : [performanceGroup]}
-        selected={[shown]}
+        selected={pair === 'both' ? ['clicks', 'impressions'] : [shown]}
         refreshing={traffic.isFetching && traffic.isPlaceholderData}
-        onSelect={key => setShown(key as BingChartKey)}
-        chart={!chartOpen ? null : chartRows.length > 0 ? (
+        onSelect={key => { setShown(key as BingChartKey); setPair('one') }}
+        chart={!chartOpen ? null : chartRows.length > 0 ? pair === 'both' ? (
+          <SideBySideCharts engine="Bing" data={chartRows} trends={showTrend ? data.trends : undefined} />
+        ) : (
           <MultiAxisTrendChart
             height={336}
             data={chartRows}
@@ -772,8 +777,9 @@ function BingPerformanceCard({ projectName, siteUrl, range }: { projectName: str
             ariaLabel="Daily Bing search figures"
           />
         ) : <p className="grid min-h-[280px] place-items-center text-center text-copy-15 text-secondary">Bing reported no search traffic in this period.</p>}
-        legendExtra={chartOpen && metric && metric.key !== 'position' ? (
-          <label className="flex min-h-9 cursor-pointer items-center gap-2 text-copy-14 pointer-coarse:min-h-11">
+        legendExtra={chartOpen ? <>
+          <SideBySideSwitch on={pair === 'both'} onChange={on => setPair(on ? 'both' : 'one')} />
+          {(pair === 'both' || (metric && metric.key !== 'position')) && <label className="flex min-h-9 cursor-pointer items-center gap-2 text-copy-14 pointer-coarse:min-h-11">
             <input
               type="checkbox"
               className="size-4 accent-(--you) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
@@ -781,8 +787,8 @@ function BingPerformanceCard({ projectName, siteUrl, range }: { projectName: str
               onChange={(e) => setShowTrend(e.target.checked)}
             />
             Trend line
-          </label>
-        ) : undefined}
+          </label>}
+        </> : undefined}
         controls={<TrendToggle expanded={chartOpen} onChange={setChartOpen} />}
       />
       <BingSearchTable projectName={projectName} siteUrl={siteUrl} range={range} />
@@ -792,7 +798,7 @@ function BingPerformanceCard({ projectName, siteUrl, range }: { projectName: str
 
 type SearchTab = 'queries' | 'pages'
 
-type BingSearchRow = { key: string; clicks: number; impressions: number; ctr: number; avgImpressionPosition: number | null }
+type BingSearchRow = { key: string; clicks: number; impressions: number; ctr: number; avgImpressionPosition: number | null; avgClickPosition: number | null; weeks: number }
 
 function BingSearchTable({ projectName, siteUrl, range }: { projectName: string; siteUrl: string; range: MetricsWindow }) {
   const [tab, setTab] = usePageChoice<SearchTab>('bingList', 'queries', ['queries', 'pages'])
@@ -833,8 +839,12 @@ function BingSearchTable({ projectName, siteUrl, range }: { projectName: string;
         value, render: row => { const reading = value(row); return reading === null ? 'Not reported' : metric.format(reading) },
       }
     }),
+    { key: 'clickPosition', label: 'Click position', title: 'Average position when someone clicked', number: true, first: 'asc', width: 'w-[136px]', more: true,
+      value: row => row.avgClickPosition, render: row => formatPosition(row.avgClickPosition) },
+    { key: 'weeks', label: 'Weeks shown', title: 'Weeks Bing named it in this period', number: true, first: 'desc', width: 'w-[136px]', more: true, value: row => row.weeks },
   ]
-  const table = useReportTable(rows, columns, { initialOrder: MOST_CLICKS })
+  const view = useReportColumns('bing-search', columns)
+  const table = useReportTable(rows, view.shown, { initialOrder: MOST_CLICKS })
 
   return (
     <section aria-label="Queries and pages on Bing" className="space-y-4">
@@ -857,6 +867,8 @@ function BingSearchTable({ projectName, siteUrl, range }: { projectName: string;
             label={tab === 'queries' ? 'Find a Bing query' : 'Find a Bing page'}
             placeholder={tab === 'queries' ? 'Find a query' : 'Find a page'}
           />
+          <ColumnsMenu columns={view} />
+          <ExportRows key={tab} project={projectName} name={`bing-${tab}`} columns={columns} rows={rows} />
         </div>
       </div>
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className={cn('transition-opacity', read.isPlaceholderData && 'opacity-60')}>
