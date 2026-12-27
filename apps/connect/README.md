@@ -1,0 +1,68 @@
+# Canonry sign-in service
+
+Canonry installs without a Google app of their own can sign in to Search Console,
+read-only, with Canonry's. Google's terms forbid that app's secret in open source
+code, so it stays in this service, at `https://connect.canonry.ai`. This source
+does not establish that the address is live.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /google/start` | The install sends the browser here with its return address, state and PKCE challenge. A loopback address continues to Google; any other https address is first named on a page. |
+| `GET /google/callback` | Google returns here. The browser goes back to the install with a sealed code, valid for five minutes. |
+| `POST /google/token` | The install trades the code and its PKCE verifier for Google's tokens, and later refreshes them. |
+| `GET /health` | Liveness probe. |
+
+The service stores nothing. Search Console data goes from Google to the install,
+not through here. If the service is down, new sign-ins and token refreshes wait
+until it is back. Installs keep their connections.
+
+## Settings
+
+| Setting | Value |
+| --- | --- |
+| `CANONRY_CONNECT_ORIGIN` | `https://connect.canonry.ai`, without a trailing slash. |
+| `CANONRY_CONNECT_GOOGLE_CLIENT_ID`, `CANONRY_CONNECT_GOOGLE_CLIENT_SECRET` | From the secret manager. An OAuth client of type **Web application** with the redirect URI `https://connect.canonry.ai/google/callback`. |
+| `CANONRY_CONNECT_TRUSTED_PROXIES` | How many proxies in front each add an address to `X-Forwarded-For`. `1` for Cloud Run on its own, `2` behind a Google load balancer, `0` for none. Too low counts all visitors as one; too high lets a visitor choose their own address. |
+| `PORT`, `HOST` | Default `4102` and `0.0.0.0`. Cloud Run sets `PORT`. |
+
+A visitor gets 120 requests a minute. Each copy of the service counts on its own.
+
+## Deploy on Cloud Run
+
+Any host that runs a container behind HTTPS works. On Cloud Run, from the
+repository root, with your own project, region and image name:
+
+```sh
+docker build --platform linux/amd64 -f apps/connect/Dockerfile -t "$IMAGE" .
+docker push "$IMAGE"
+gcloud iam service-accounts create canonry-connect --project "$PROJECT"
+# Repeat for the secret that holds the client secret.
+gcloud secrets add-iam-policy-binding "$CLIENT_ID_SECRET" --project "$PROJECT" \
+  --member "serviceAccount:canonry-connect@$PROJECT.iam.gserviceaccount.com" \
+  --role roles/secretmanager.secretAccessor
+gcloud run deploy canonry-connect --project "$PROJECT" --region "$REGION" --image "$IMAGE" \
+  --service-account "canonry-connect@$PROJECT.iam.gserviceaccount.com" \
+  --allow-unauthenticated --min-instances 1 --max-instances 5 \
+  --set-env-vars CANONRY_CONNECT_ORIGIN=https://connect.canonry.ai,CANONRY_CONNECT_TRUSTED_PROXIES=1 \
+  --set-secrets "CANONRY_CONNECT_GOOGLE_CLIENT_ID=$CLIENT_ID_SECRET:latest,CANONRY_CONNECT_GOOGLE_CLIENT_SECRET=$CLIENT_SECRET_SECRET:latest"
+```
+
+The separate service account can read these two secrets and nothing else. Give it
+no access to the MCP gateway's.
+
+Then point `connect.canonry.ai` at the service, and check it:
+
+```sh
+curl https://connect.canonry.ai/health
+```
+
+Sign in from an install on localhost and from one at an https address. Do this
+before a Canonry release that offers the sign-in.
+
+In the logs, `"problem":"google_refused_app"` means that the ID or secret is wrong.
+
+## Try it locally
+
+Set `CANONRY_CONNECT_ORIGIN=http://localhost:4102` and
+`CANONRY_CONNECT_TRUSTED_PROXIES=0`, run `pnpm --filter @canonry/canonry-connect dev`,
+and start Canonry with `CANONRY_GOOGLE_SIGN_IN_SERVICE=http://localhost:4102`.

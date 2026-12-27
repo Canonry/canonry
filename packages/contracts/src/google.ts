@@ -19,8 +19,8 @@ export type GoogleApp = z.infer<typeof googleAppSchema>
 /** The sources that Google lets Canonry's own app read. Analytics joins once Google approves it. */
 export const CANONRY_GOOGLE_APP_SOURCES: readonly GoogleConnectionType[] = ['gsc']
 
-/** The public service that holds the secret of Canonry's own Google app (`apps/mcp-gateway/src/google-sign-in.ts`). */
-export const CANONRY_GOOGLE_SIGN_IN_SERVICE = 'https://mcp.canonry.ai'
+/** The public service that holds the secret of Canonry's own Google app (`apps/connect`). */
+export const CANONRY_GOOGLE_SIGN_IN_SERVICE = 'https://connect.canonry.ai'
 
 /**
  * The app a new sign-in uses, or why there is none. The saved app always

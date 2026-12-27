@@ -1,0 +1,26 @@
+{
+  "name": "@canonry/canonry-connect",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsup",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "typecheck": "node ../../scripts/typecheck.mjs --noEmit -p tsconfig.json",
+    "test": "vitest run --config ../../vitest.package.config.ts",
+    "lint": "oxlint -c ../../.oxlintrc.json --type-aware src/ test/"
+  },
+  "dependencies": {
+    "@canonry/canonry-config": "workspace:*",
+    "@canonry/canonry-contracts": "workspace:*",
+    "@canonry/canonry-integration-google": "workspace:*",
+    "@fontsource-variable/geist": "5.3.0",
+    "escape-html": "^1.0.3"
+  },
+  "devDependencies": {
+    "@types/escape-html": "^1.0.4",
+    "tsup": "^8.5.0"
+  }
+}

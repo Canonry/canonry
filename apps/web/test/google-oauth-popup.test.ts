@@ -76,7 +76,7 @@ test("falls back to the page's own origin when the server sends no redirect URI"
 })
 
 test("opens Canonry's own sign-in service", async () => {
-  const authUrl = 'https://mcp.canonry.ai/google/start?source=gsc'
+  const authUrl = 'https://connect.canonry.ai/google/start?source=gsc'
   mockConnect({ authUrl, redirectUri: `${CALLBACK_ORIGIN}/cb` })
   const popup = { closed: false }
   const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
@@ -87,8 +87,8 @@ test("opens Canonry's own sign-in service", async () => {
 
 test.each([
   'https://accounts.google.com.evil.example/o/oauth2/v2/auth',
-  'https://mcp.canonry.ai.evil.example/google/start?source=gsc',
-  'https://mcp.canonry.ai/interaction/other',
+  'https://connect.canonry.ai.evil.example/google/start?source=gsc',
+  'https://connect.canonry.ai/interaction/other',
 ])('refuses %s and opens nothing', async authUrl => {
   mockConnect({ authUrl, redirectUri: `${CALLBACK_ORIGIN}/cb` })
   const open = vi.spyOn(window, 'open')

@@ -6,7 +6,6 @@ import { ProtocolError, SdkHttpError } from '@modelcontextprotocol/server'
 import type { GatewayConfig, GatewayTenant } from '@canonry/canonry-config'
 import { GatewayStore } from './store.js'
 import { GatewayProxy } from './proxy.js'
-import { createGoogleSignIn } from './google-sign-in.js'
 import { consentFont, consentFontPath, renderConsentPage, renderWorkspaceHandoff } from './consent.js'
 import { discoverTenant, exchangeUpstream, readProfile, revokeUpstream, UpstreamError, TenantHttpPool, type Discovery, type UpstreamTokens, type UpstreamErrorCode } from './upstream.js'
 
@@ -68,7 +67,7 @@ function cookie(req: IncomingMessage, name: string): string | undefined {
 }
 
 /** One process owns a persistent volume. Instances retain identity and business authority. */
-export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer; cookieKeys: string[]; google?: { clientId: string; clientSecret: string } }, audit: (event: GatewayAuditEvent) => void = () => {}) {
+export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer; cookieKeys: string[] }, audit: (event: GatewayAuditEvent) => void = () => {}) {
   const store = new GatewayStore(config.databasePath, secrets.vaultKey)
   const network = new TenantHttpPool()
   const proxy = new GatewayProxy(config.requestTimeoutMs, network, (error, tenantId) => reportBackgroundError(error, Date.now(), tenantId))
@@ -89,7 +88,6 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     const single: unknown = Array.isArray(asked) && asked.length === 1 ? (asked as unknown[])[0] : asked
     return typeof single === 'string' ? addressedWorkspace(single) : undefined
   }
-  const googleSignIn = secrets.google && createGoogleSignIn(config, secrets.google)
   const activeRefresh = new Map<string, Promise<Connection>>()
   const activeAuthorizations = new Set<string>()
   // A workspace check still running for an interaction. Resolves to the error status the
@@ -379,10 +377,6 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     const metadataFor = /^\/\.well-known\/oauth-protected-resource\/mcp\/([^/]+)$/.exec(url.pathname)?.[1]
     if (metadataFor !== undefined && workspaceId.test(metadataFor)) {
       json(res, 200, { resource: `${resource}/${metadataFor}`, authorization_servers: [config.issuer], scopes_supported: ['read', 'offline_access'], bearer_methods_supported: ['header'], resource_name: 'Canonry' }); return
-    }
-    if (googleSignIn && url.pathname.startsWith('/google/')) {
-      await googleSignIn(req, res, url, () => readBody(req, config.maxBodyBytes), error => recordRequestError(req, error))
-      return
     }
     if (url.pathname === '/disconnect') {
       if (req.method !== 'POST') throw new UpstreamError(405)

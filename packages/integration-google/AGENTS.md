@@ -24,7 +24,7 @@ Shared Google OAuth 2.0 helpers and a Google Search Console (GSC) client. The cl
 
 ## Common Mistakes
 
-- **Committing Canonry's Google client ID or secret**: Google forbids it in a public repository. Both live only in the gateway's environment (`apps/mcp-gateway/src/google-sign-in.ts`).
+- **Committing Canonry's Google client ID or secret**: Google forbids it in a public repository. Both live only in the sign-in service's environment (`apps/connect`).
 - **Storing OAuth tokens in the database** — credentials belong in `~/.canonry/config.yaml`.
 - **Not handling token expiry** — always use the refresh flow for long-lived integrations.
 

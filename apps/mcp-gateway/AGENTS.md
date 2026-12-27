@@ -37,12 +37,6 @@ Instances remain authoritative for user identity, roles, permissions and data.
   bodies, tokens, cookies, authorization codes, PKCE verifiers or full URLs.
 - SQLite deployment is one active replica with a durable volume. A rolling
   multi-replica deployment requires a different tested persistence/lease model.
-- Google sign-in for installs (`src/google-sign-in.ts`) is separate from MCP
-  authorization. It holds the secret of Canonry's Google app and passes tokens
-  through: never store, log or return anything more. Bind each sign-in to the
-  browser that started it and each code to the install's PKCE challenge. Name
-  the return address on a page unless it is loopback. Report a problem of this
-  service as 503, never as `invalid_grant`: installs drop a connection on that.
 - Keep environment parsing in `packages/config`. Never read the operator's
   `~/.canonry` config from this app or its tests.
 - Consent presentation follows `DESIGN.md` without the dashboard runtime. Keep

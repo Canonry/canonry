@@ -12,7 +12,7 @@ Canonry has its own Google app, so you need no Google Cloud project. Choose **Si
 
 It works where Canonry is open at an `https` address, or at `http://localhost` on the computer that runs it. At an `https` address, a page first names your server, so you can check that it is yours.
 
-The sign-in passes through `mcp.canonry.ai`, which holds the secret of Canonry's Google app. It hands Google's tokens to your server and keeps nothing. Your server asks it for a new token about once an hour of use. Your Search Console data goes from Google straight to your server. To turn this off, set `CANONRY_GOOGLE_SIGN_IN_SERVICE=off` in the server's environment.
+The sign-in passes through `connect.canonry.ai`, which holds the secret of Canonry's Google app. It hands Google's tokens to your server and keeps nothing. Your server asks it for a new token about once an hour of use. Your Search Console data goes from Google straight to your server. To turn this off, set `CANONRY_GOOGLE_SIGN_IN_SERVICE=off` in the server's environment.
 
 This sign-in can only read Search Console. Use your own Google app, set up in the steps below, when you want to:
 

@@ -64,9 +64,5 @@ describe('gateway host configuration', () => {
     expect(() => readGatewayEnv({ ...env, CANONRY_GATEWAY_COOKIE_KEYS: '["short"]' })).toThrow()
     expect(() => readGatewayEnv({ ...env, CANONRY_GATEWAY_VAULT_KEY: Buffer.alloc(16).toString('base64') })).toThrow()
     expect(() => readGatewayEnv({ ...env, CANONRY_GATEWAY_COOKIE_KEYS: 'unquoted-secret-value' })).toThrow('must be a JSON array')
-    expect(readGatewayEnv(env).google).toBeUndefined()
-    const google = { CANONRY_GATEWAY_GOOGLE_CLIENT_ID: 'id', CANONRY_GATEWAY_GOOGLE_CLIENT_SECRET: 'secret' }
-    expect(readGatewayEnv({ ...env, ...google }).google).toEqual({ clientId: 'id', clientSecret: 'secret' })
-    expect(() => readGatewayEnv({ ...env, ...google, CANONRY_GATEWAY_GOOGLE_CLIENT_SECRET: ' ' })).toThrow('must be set together')
   })
 })

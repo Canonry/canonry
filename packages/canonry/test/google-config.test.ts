@@ -66,12 +66,12 @@ test('a sync refreshes through the Google app that made the connection', () => {
   // Connections made before the built-in sign-in existed used the saved app.
   expect(connectionGoogleClient(config, connection)).toEqual(own)
   const builtIn = { ...connection, googleApp: 'canonry' as const }
-  expect(connectionGoogleClient(config, builtIn)).toEqual({ signInService: 'https://mcp.canonry.ai' })
+  expect(connectionGoogleClient(config, builtIn)).toEqual({ signInService: 'https://connect.canonry.ai' })
   // Turned off, it cannot borrow the saved app: Google would refuse its tokens.
   vi.stubEnv('CANONRY_GOOGLE_SIGN_IN_SERVICE', 'off')
   expect(connectionGoogleClient(config, builtIn)).toBeNull()
-  vi.stubEnv('CANONRY_GOOGLE_SIGN_IN_SERVICE', 'http://localhost:4101/')
-  expect(connectionGoogleClient(config, builtIn)).toEqual({ signInService: 'http://localhost:4101' })
+  vi.stubEnv('CANONRY_GOOGLE_SIGN_IN_SERVICE', 'http://localhost:4102/')
+  expect(connectionGoogleClient(config, builtIn)).toEqual({ signInService: 'http://localhost:4102' })
   // Google tokens go to this address, so a mistake must stop the server.
   vi.stubEnv('CANONRY_GOOGLE_SIGN_IN_SERVICE', 'https://mcp.canonry.example')
   expect(() => connectionGoogleClient(config, builtIn)).toThrow(/must be "off" or an http:\/\/localhost address/)

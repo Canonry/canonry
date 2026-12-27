@@ -50,6 +50,12 @@ Bundled via `packages/canonry/build-web.ts` → `packages/canonry/assets/`. Lowe
 
 `src/app.ts` mounts the shared REST routes. `src/index.ts` starts the server.
 
+### `apps/connect/` — Google sign-in service
+
+Serves `connect.canonry.ai`, for installs without a Google app of their own. It is stateless.
+`src/sign-in.ts` has the flow, `src/http.ts` the rate limit. See its
+[guide](../apps/connect/README.md).
+
 ### `apps/mcp-gateway/` — Remote read-only MCP gateway
 
 `src/index.ts` starts the gateway. `src/server.ts` wires OAuth and routes each

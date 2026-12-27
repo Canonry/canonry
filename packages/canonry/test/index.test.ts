@@ -927,7 +927,7 @@ describe('canonry', () => {
       const call = (method: 'GET' | 'PUT' | 'POST', url: string, payload?: object) => app.inject({ method, url: `/api/v1${url}`, headers: { authorization: `Bearer ${rawKey}` }, payload })
       await call('PUT', '/projects/demo', { displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en' })
       const connect = async () => new URL((await call('POST', '/projects/demo/google/connect', { type: 'gsc' })).json<{ authUrl: string }>().authUrl).origin
-      expect(await connect()).toBe('https://mcp.canonry.ai')
+      expect(await connect()).toBe('https://connect.canonry.ai')
       const checks = (await call('GET', '/projects/demo/doctor?check=google.auth.redirect-uri')).json<{ checks: { code: string }[] }>().checks
       expect(checks).toMatchObject([{ code: 'google.auth.redirect-uri-built-in' }])
 

@@ -3,7 +3,7 @@ import { CANONRY_GOOGLE_SIGN_IN_SERVICE, isLoopbackHttpUrl } from '@canonry/cano
 /**
  * The service that signs in with Canonry's own Google app, or undefined when
  * `CANONRY_GOOGLE_SIGN_IN_SERVICE=off`. The only other value is an address on
- * this computer, to test the service itself (`apps/mcp-gateway`).
+ * this computer, to test the service itself (`apps/connect`).
  */
 export function googleSignInService(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const value = env.CANONRY_GOOGLE_SIGN_IN_SERVICE?.trim()
