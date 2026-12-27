@@ -115,6 +115,27 @@ test('a viewer sees what is connected without controls or administrator reads', 
   await waitFor(() => expect(asAdmin.sent).toEqual(expect.arrayContaining(['/settings', '/google/properties'])))
 })
 
+// Overview links here. Both sources connect through one block, so a way to sign in is added to both at once.
+test.each([
+  { source: 'Google Search Console', type: 'gsc', link: '#search-console', other: [] },
+  { source: 'Google Analytics', type: 'ga4', link: '#analytics', other: ['Use a service account'] },
+])('$source signs in with your own Google app, and says where to set one up when it is missing', async ({ source, type, link, other }) => {
+  const row = async () => within(await screen.findByRole('region', { name: new RegExp(source) }))
+  const offered = async () => (await row()).getAllByRole('button').map(each => each.textContent).filter(name => name !== 'Copy prompt')
+  const ready = open({ 'POST /google/connect': refusal('Stop here.') }, null, link)
+  const connect = await (await row()).findByRole('button', { name: 'Connect' })
+  expect(await offered()).toEqual(['Connect', ...other])
+  fireEvent.click(connect)
+  await waitFor(() => expect(ready.writes()).toEqual([expect.stringContaining(`"type":"${type}"`)]))
+  cleanup()
+
+  open({ '/settings': { google: { configured: false } } }, null, link)
+  const missing = await row()
+  expect((await missing.findByText(/^Configure the shared Google sign-in app in/)).textContent).toBe('Configure the shared Google sign-in app in Settings first.')
+  expect(missing.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings#google')
+  expect(await offered()).toEqual(other)
+})
+
 test('disconnecting Google Analytics asks first and names the connection it showed', async () => {
   const statuses = [
     { connected: true, propertyId: '123456789', revision: 'rev-7' },

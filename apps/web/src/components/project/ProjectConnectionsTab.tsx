@@ -91,6 +91,7 @@ import { useServerTrafficSources } from '../../queries/server-traffic.js'
 import { ConnectSourceDrawer } from '../server-traffic/ConnectSourceDrawer.js'
 import { ConnectionMark } from '../settings/ConnectionMark.js'
 import { Field, Fields, Saves, SettingRow, SettingSection, Tick, Ticks } from '../shared/SettingRows.js'
+import { GoogleSignIn } from './GoogleSignIn.js'
 import { SeoReportSources } from './SeoReportSources.js'
 
 const OUTLINE_BTN_CLASS =
@@ -208,7 +209,8 @@ export function ProjectConnectionsTab({
     enabled: isAdmin && !embed,
     retry: false,
   })
-  const googleConfigured = Boolean(settingsQuery.data?.google?.configured)
+  // Only administrators may read the settings. For the others the server says what is missing.
+  const googleAppMissing = settingsQuery.data !== undefined && !settingsQuery.data.google?.configured
 
   const googleConnectionsQuery = useQuery({
     ...getApiV1ProjectsByNameGoogleConnectionsOptions({ client: heyClient, path: { name: projectName } }),
@@ -842,6 +844,11 @@ export function ProjectConnectionsTab({
   const rankingsLink = (label: string, className: string) => hasRouter
     ? <Link to="/projects/$projectName/seo-data" params={{ projectName }} className={className}>{label}</Link>
     : <a href={`/projects/${encodeURIComponent(projectName)}/seo-data`} className={className}>{label}</a>
+  const serviceAccountButton = (
+    <button type="button" onClick={() => setGaServiceMode(true)} className="text-copy-15-strong text-link hover:underline">
+      Use a service account
+    </button>
+  )
 
   return (
     <>
@@ -1910,24 +1917,7 @@ export function ProjectConnectionsTab({
               {actionNotice ? <p role="status" className="text-copy-14 text-secondary">{actionNotice}</p> : null}
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
               {editable ? (
-                isAdmin && settingsQuery.data && !googleConfigured ? (
-                  <p className="text-copy-14 text-secondary">
-                    Configure the shared Google sign-in app in{' '}
-                    {hasRouter ? (
-                      <Link to="/settings" hash="google" className="text-link hover:underline">Settings</Link>
-                    ) : (
-                      <a href="/settings#google" className="text-link hover:underline">Settings</a>
-                    )}{' '}
-                    first.
-                  </p>
-                ) : (
-                  <Saves
-                    cancel={false}
-                    primaryLabel="Connect"
-                    disabled={!isAdmin}
-                    onSave={() => void handleStartGooglePopup('gsc')}
-                  />
-                )
+                <GoogleSignIn appMissing={googleAppMissing} disabled={!isAdmin} onConnect={() => void handleStartGooglePopup('gsc')} />
               ) : null}
             </SettingRow>
           ) : null}
@@ -1947,8 +1937,8 @@ export function ProjectConnectionsTab({
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
 
               {editable && !gaServiceMode ? (
-                <>
-                  {gaGrantExists ? (
+                gaGrantExists ? (
+                  <>
                     <Fields>
                       {(gaPropertiesQuery.data?.properties.length ?? 0) > 0 ? (
                         <Field label="Google Analytics property" htmlFor={`${fieldId}-ga-connect-prop`}>
@@ -1978,11 +1968,9 @@ export function ProjectConnectionsTab({
                         />
                       </Field>
                     </Fields>
-                  ) : null}
-                  <Saves
-                    cancel={false}
-                    primary={
-                      gaGrantExists ? (
+                    <Saves
+                      cancel={false}
+                      primary={
                         <button
                           type="button"
                           disabled={gaBusy || !/^\d+$/.test(gaPropertyInput.trim())}
@@ -1991,28 +1979,18 @@ export function ProjectConnectionsTab({
                         >
                           {gaBusy ? 'Connecting…' : 'Connect'}
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={!isAdmin}
-                          onClick={() => void handleStartGooglePopup('ga4')}
-                          className={PRIMARY_BTN_CLASS}
-                        >
-                          Connect
-                        </button>
-                      )
-                    }
-                    extras={
-                      <button
-                        type="button"
-                        onClick={() => setGaServiceMode(true)}
-                        className="text-copy-15-strong text-link hover:underline"
-                      >
-                        Use a service account
-                      </button>
-                    }
+                      }
+                      extras={serviceAccountButton}
+                    />
+                  </>
+                ) : (
+                  <GoogleSignIn
+                    appMissing={googleAppMissing}
+                    disabled={!isAdmin}
+                    onConnect={() => void handleStartGooglePopup('ga4')}
+                    other={serviceAccountButton}
                   />
-                </>
+                )
               ) : editable ? (
                 <>
                   <Fields>
