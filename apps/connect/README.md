@@ -13,8 +13,11 @@ does not establish that the address is live.
 | `POST /google/token` | The install trades the code and its PKCE verifier for Google's tokens, and later refreshes them. |
 | `GET /health` | Liveness probe. |
 
-The service stores nothing. Search data goes from Google to the install,
-not through here. If the service is down, new sign-ins and token refreshes wait
+The service saves no tokens and has no database. It writes one log line for each
+request: the route, status, duration and any problem. The host may keep more, such as
+Cloud Run's request logs and traces, whose addresses can contain a sealed or one-time
+sign-in code. Turn those off where you can, and keep https://canonry.ai/privacy true.
+Reports go from Google to the install, not through here. If the service is down, new sign-ins and token refreshes wait
 until it is back. Installs keep their connections.
 
 ## Settings

@@ -12,6 +12,16 @@ export function GoogleAppSettingsLink({ children }: { children: ReactNode }) {
     : <a href="/settings#google" className="text-link hover:underline">{children}</a>
 }
 
+/** What Canonry's sign-in service does with a sign-in. Keep it in step with canonry.ai/privacy. */
+export function SignInServiceNote() {
+  return (
+    <>
+      The sign-in passes through connect.canonry.ai, which does not save your Google access or receive your reports.{' '}
+      <a href="https://canonry.ai/privacy" target="_blank" rel="noreferrer" className="text-link hover:underline">Privacy</a>.
+    </>
+  )
+}
+
 /**
  * How a Google source connects, one block for Search Console and Google Analytics: with the Google app
  * of this instance, with the one built into Canonry, or with what `other` offers. The built-in one only
@@ -31,7 +41,7 @@ export function GoogleSignIn({ type, app, disabled, onConnect, other }: {
       <>
         <Saves cancel={false} primaryLabel="Sign in with Google" disabled={disabled} onSave={onConnect} extras={other} />
         <p className="text-copy-14 text-secondary">
-          Canonry can only read your data this way. The sign-in passes through connect.canonry.ai, which keeps nothing.
+          Canonry can only read your data this way. <SignInServiceNote />
           {type === 'gsc' ? <> To submit sitemaps or request indexing, <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>.</> : null}
         </p>
       </>

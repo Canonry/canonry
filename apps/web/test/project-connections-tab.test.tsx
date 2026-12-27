@@ -146,7 +146,8 @@ test.each([
     fireEvent.click(await (await row()).findByRole('button', { name: 'Sign in with Google' }))
     await waitFor(() => expect(preview.writes()).toEqual([expect.stringContaining('"type":"ga4"')]))
     expect(await offered()).toEqual(['Sign in with Google', ...other])
-    expect((await row()).getByText(/keeps nothing\.$/)).toBeTruthy()
+    expect((await row()).getByRole('link', { name: 'Privacy' }).getAttribute('href')).toBe('https://canonry.ai/privacy')
+    expect((await row()).queryByRole('link', { name: 'use your own Google app' })).toBeNull()
     return
   }
   fireEvent.click(await (await row()).findByRole('button', { name: 'Sign in with Google' }))

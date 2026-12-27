@@ -10,6 +10,8 @@ have no Google app of their own. It is public, and every such install depends on
   Google's code is sealed inside the install's. A restart or a second copy of the
   service must not break a sign-in.
 - Never store or log a token, code, state or URL. The audit event has a fixed route name.
+  The host still keeps some request records, so never write that the service "keeps nothing".
+  Text about it must match https://canonry.ai/privacy.
 - Only the browser that started a sign-in finishes it, and only the install that holds
   the PKCE verifier gets the tokens. Name the return address on a page unless it is loopback.
 - Report a problem of this service as 503, never as `invalid_grant`: installs drop a

@@ -64,7 +64,7 @@ import { GSC_STALE_MS } from '../../queries/query-client.js'
 import { invalidateProjectQueryDomain, PROJECT_QUERY_DOMAINS } from '../../queries/query-invalidation.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { googleSignInApp } from '../../lib/google-sign-in.js'
-import { GoogleAppSettingsLink } from './GoogleSignIn.js'
+import { GoogleAppSettingsLink, SignInServiceNote } from './GoogleSignIn.js'
 
 export const GSC_MANAGED_EMPTY_COPY = 'Search Console is not connected yet. Your Canonry team can set this up.'
 
@@ -684,7 +684,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
               {!canQueryGoogle ? GSC_MANAGED_EMPTY_COPY
                 : googleApp ? <>
                   It brings the queries people search before they reach your site, your position in Google, and which pages Google has indexed. Sign in with a Google account that can open the site there.
-                  {googleApp === GoogleApps.canonry && <> The sign-in passes through connect.canonry.ai, which keeps nothing. To submit sitemaps or request indexing too, <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>.</>}
+                  {googleApp === GoogleApps.canonry && <> <SignInServiceNote /> To submit sitemaps or request indexing too, <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>.</>}
                 </>
                   : 'Canonry needs the ID and secret of your Google app first. One app serves every project.'}
             </EmptyState>
