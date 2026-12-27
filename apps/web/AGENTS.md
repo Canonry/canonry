@@ -137,6 +137,8 @@ for free (`expectedRevision: 0`) and opens the priced panel. Everyone else reads
 can set it up, and an install without an account gets the link to the guide in
 `lib/docs-links.ts`. Other reports, sites and settings stay with the API, CLI and MCP.
 
+**No rankings.** Without rankings there is no Overview, and `SeoMissingRankings.tsx` stands in its place: it says why, and offers Add rankings when the account, the scope and the reader allow it. Adding saves the settings with the newest revision, keeps every report they had, and opens the priced panel. The Demand chart draws the server's `monthlyDemand`; never add up months in the browser.
+
 **Updates.** Every paid update starts in `UpdateRankingsSheet`; Project settings only links
 here. The panel shows the number of searches for one revision of the saved settings, so a
 new country, a failed save or an edit made elsewhere can never sell one size for another.

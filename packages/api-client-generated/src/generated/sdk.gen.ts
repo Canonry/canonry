@@ -150,7 +150,7 @@ export const getApiV1ProjectsByNameSeoTrends = <ThrowOnError extends boolean = f
 /**
  * Read stored keyword metrics
  *
- * Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.
+ * Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope. `monthlyDemand` adds up the monthly volume of every saved search that has a figure for each charted month, over the whole update and not only this page. It is absent when the source supplied no comparable months.
  */
 export const getApiV1ProjectsByNameSeoKeywordMetrics = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameSeoKeywordMetricsData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameSeoKeywordMetricsResponses, GetApiV1ProjectsByNameSeoKeywordMetricsErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameSeoKeywordMetricsResponses, GetApiV1ProjectsByNameSeoKeywordMetricsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

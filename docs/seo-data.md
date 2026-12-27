@@ -249,7 +249,7 @@ A project without saved settings shows **No search data yet**. An administrator 
 
 **Update**, at the top right, reads the results again. Its panel shows the site, the country, the language and the number of searches, and says that charges may apply. Changing the country or the language saves it and counts the searches again. **Cancel** leaves the source untouched. Credentials and spending limits stay in the host's configuration file.
 
-The browser sets up one kind of settings: your own rankings in one country, with search competitors if you want them. Other reports, other sites and later changes to saved settings go through the CLI, API or MCP (see "Profile and refresh"). With settings for several sites, a menu beside the views chooses the site.
+The browser sets up one kind of settings: your own rankings in one country, with search competitors if you want them. Rankings can be added to settings that lack them. Other reports, other sites and later changes to saved settings go through the CLI, API or MCP (see "Profile and refresh"). With settings for several sites, a menu beside the views chooses the site.
 
 The page shows a tab for each kind of saved result, and one menu in their place on a phone:
 
@@ -258,9 +258,11 @@ The page shows a tab for each kind of saved result, and one menu in their place 
 | **Overview** | **Searches you rank for**, **On the first page** and **Estimated visits a month**, each with its trend, and **Worth in ads** when the source prices the visits. **Where you rank** splits the searches into Top 3, 4 to 10, 11 to 20, and 21 and lower. Below are lists of five: **On Google and in AI answers**, **Almost on the first page**, **Competitors ahead of you**, **Searches you're missing** and **Your best pages**. |
 | **Searches**, **Pages** | Every saved search with its position, and the pages they lead to. A menu narrows the searches to a range of positions. |
 | **Tracked** | The Google position of each tracked non-brand query, place by place, with the queries where a competitor ranks ahead. |
-| **Demand** | Searches a month, the price of a click, how hard it is to rank and what people want. |
+| **Demand** | **Monthly volume** charted month by month, and each search with its Volume, CPC, Difficulty (0 to 100) and Intent. The chart adds up only the searches with a figure for every month shown, and says how many that is. |
 | **Gaps** | Searches where a competitor ranks and you do not, where they rank higher, and where you rank higher. |
 | **Competitors** | The sites that rank for the same searches, beside the competitors you track. |
+
+When an update saved other results but no rankings, the page has no **Overview**. A note says why. If the account can read rankings, an administrator can press **Add rankings**: it adds them to the saved settings for free, then shows the size of the update before anything is paid. Every later update, scheduled ones included, reads them too.
 
 The line under the title names the site, the country and the day of the last update. If the newest update failed or missed some searches, a note there says so and the results from before it stay. The period menu covers 30, 90 or 180 days. A reading without a value gets no point, and one reading has no change to report. “Not supplied” means the source did not return a page address. The view and the period stay in the address.
 

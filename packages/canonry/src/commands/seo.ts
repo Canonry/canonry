@@ -216,6 +216,11 @@ export async function showSeoKeywordMetrics(project: string, query: SeoEvidenceQ
   // Keep paging and the selected run even for an empty JSONL page.
   if (printSeoJson(value, format)) return
   console.log(`Keyword metrics · run ${value.runId ?? 'none'} · ${value.items.length} of ${value.total} rows · offset ${value.offset}`)
+  if (value.monthlyDemand) {
+    const { points, searchCount, totalSearchCount } = value.monthlyDemand
+    console.log(`Volume by month · ${searchCount} of ${totalSearchCount} searches have every month`)
+    for (const point of points) console.log(`${point.year}-${String(point.month).padStart(2, '0')}\t${formatNumber(point.searchVolume)}`)
+  }
   for (const row of value.items) console.log(`${row.keyword}\tVolume ${row.searchVolume === null ? 'Not available' : formatNumber(row.searchVolume)}\tDifficulty ${row.keywordDifficulty === null ? 'Not available' : `${row.keywordDifficulty}/100`}\t${row.provenance.provider} · ${row.provenance.locationCode}/${row.provenance.languageCode} · ${row.provenance.collectedAt}`)
 }
 

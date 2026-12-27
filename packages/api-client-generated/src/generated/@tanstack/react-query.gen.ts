@@ -323,7 +323,7 @@ export const getApiV1ProjectsByNameSeoKeywordMetricsQueryKey = (options: Options
 /**
  * Read stored keyword metrics
  *
- * Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.
+ * Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope. `monthlyDemand` adds up the monthly volume of every saved search that has a figure for each charted month, over the whole update and not only this page. It is absent when the source supplied no comparable months.
  */
 export const getApiV1ProjectsByNameSeoKeywordMetricsOptions = (options: Options<GetApiV1ProjectsByNameSeoKeywordMetricsData>) => queryOptions<GetApiV1ProjectsByNameSeoKeywordMetricsResponse, GetApiV1ProjectsByNameSeoKeywordMetricsError, GetApiV1ProjectsByNameSeoKeywordMetricsResponse, ReturnType<typeof getApiV1ProjectsByNameSeoKeywordMetricsQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
@@ -343,7 +343,7 @@ export const getApiV1ProjectsByNameSeoKeywordMetricsInfiniteQueryKey = (options:
 /**
  * Read stored keyword metrics
  *
- * Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.
+ * Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope. `monthlyDemand` adds up the monthly volume of every saved search that has a figure for each charted month, over the whole update and not only this page. It is absent when the source supplied no comparable months.
  */
 export const getApiV1ProjectsByNameSeoKeywordMetricsInfiniteOptions = (options: Options<GetApiV1ProjectsByNameSeoKeywordMetricsData>) => {
     const opts = infiniteQueryOptions<GetApiV1ProjectsByNameSeoKeywordMetricsResponse, GetApiV1ProjectsByNameSeoKeywordMetricsError, InfiniteData<GetApiV1ProjectsByNameSeoKeywordMetricsResponse>, QueryKey<Options<GetApiV1ProjectsByNameSeoKeywordMetricsData>>, number | Pick<QueryKey<Options<GetApiV1ProjectsByNameSeoKeywordMetricsData>>[0], 'body' | 'headers' | 'path' | 'query'>>(

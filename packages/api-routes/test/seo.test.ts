@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { SeoRepository, auditLog, emptySeoResults, measurementPlans, measurementPlanVersions, projects, queries, runs, seoBudgets, seoJobs, seoTasks } from '@canonry/canonry-db'
-import { canonicalMeasurementPlanV2Json, compareText, seoCompetitorListSchema, seoKeywordGapListSchema, seoOverviewSchema, seoRankedKeywordListSchema, SeoCapabilities, SeoRunStatuses, validationError, type MeasurementPlanV2, type SeoContext, type SeoDomainIntelligence, type SeoProfileInput, type SeoQuote, type SeoRun, type SeoRunDetail } from '@canonry/canonry-contracts'
-import { createSeoHarness, seedSeoKey, seoProfileFixture } from './seo-fixture.js'
+import { canonicalMeasurementPlanV2Json, compareText, seoCompetitorListSchema, seoKeywordGapListSchema, seoKeywordMetricsListSchema, seoOverviewSchema, seoRankedKeywordListSchema, SeoCapabilities, SeoRunStatuses, validationError, type MeasurementPlanV2, type SeoContext, type SeoDomainIntelligence, type SeoProfileInput, type SeoQuote, type SeoRun, type SeoRunDetail } from '@canonry/canonry-contracts'
+import { createSeoHarness, seedSeoEvidence, seedSeoKey, seoProfileFixture } from './seo-fixture.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 import { featureOutcomes } from './feature-outcome-capture.js'
 import type { OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
@@ -97,6 +97,29 @@ describe('SEO durable API', () => {
       expect(response.body).not.toMatch(/reservedMicros|actualMicros|accountKey|password|login|catalogRevision/)
     }
     expect(h.state.executions).toBe(0)
+  })
+
+  it('adds up monthly demand over the whole update, not only the page that was asked for', async () => {
+    const h = harness(); await save(h)
+    const provenance = { provider: 'dataforseo' as const, dataset: 'keyword_overview', engine: 'google' as const, locationCode: 2840, languageCode: 'en', device: 'unspecified' as const, collectedAt: '2026-10-22T12:00:00.000Z', sourceUpdatedAt: null }
+    const months = (...volumes: (number | null)[]) => volumes.map((searchVolume, index) => ({ year: 2026, month: 8 + index, searchVolume }))
+    const metrics = (keyword: string, monthlySearches: ReturnType<typeof months>) => ({ keyword, searchVolume: 10, cpcUsd: null, adCompetition: null, keywordDifficulty: null, searchIntent: null, coreKeyword: null, monthlySearches, provenance })
+    const request = { capability: SeoCapabilities['keyword-metrics'], target: null, keywords: ['solar installer'], locationCode: 2840, languageCode: 'en', limit: 100, tag: 'demand' }
+    const seed = (id: string, day: string, tasks: ReturnType<typeof metrics>[][]) => seedSeoEvidence(h.db, {
+      id, projectId: 'alpha', profileId: 'main', profile: seoProfileFixture, status: 'completed', createdAt: `${day}T12:00:00.000Z`, finishedAt: `${day}T12:01:00.000Z`,
+      tasks: tasks.map(keywordMetrics => ({ request, results: { ...emptySeoResults(), keywordMetrics } })),
+    })
+    seed('no-months', '2026-10-20', [[metrics('solar installer', [])]])
+    seed('two-batches', '2026-10-21', [[metrics('solar installer', months(100, 0)), metrics('solar quote', months(5, null))], [metrics('solar panels', months(20, 70))]])
+    const read = async (query: string) => seoKeywordMetricsListSchema.parse((await h.app.inject({ url: `${base}/keyword-metrics?profileId=main&${query}` })).json())
+
+    const page = await read('limit=1&offset=2')
+    expect([page.items.map(item => item.keyword), page.total]).toEqual([['solar panels'], 3])
+    expect(page.monthlyDemand).toEqual({
+      points: [{ year: 2026, month: 8, searchVolume: 120 }, { year: 2026, month: 9, searchVolume: 70 }], searchCount: 2, totalSearchCount: 3,
+      latest: { year: 2026, month: 9, searchVolume: 70 }, busiest: { year: 2026, month: 8, searchVolume: 120 },
+    })
+    expect((await read('runId=no-months')).monthlyDemand).toBeUndefined()
   })
 
   it('keeps an unchanged profile PUT idempotent and hides deleted run sidecars without releasing liabilities', async () => {

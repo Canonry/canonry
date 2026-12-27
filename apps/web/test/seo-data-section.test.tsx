@@ -400,8 +400,8 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
   const table = await screen.findByRole('table', { name: '27 searches' })
   expect(await within(table).findByText('example keyword')).toBeTruthy()
   expect((await within(table).findAllByText('$1.50')).length).toBeGreaterThanOrEqual(1)
-  expect(within(table).getAllByText('32 of 100').length).toBeGreaterThanOrEqual(1)
-  expect(within(table).getAllByText('To learn').length).toBeGreaterThanOrEqual(1)
+  expect(within(table).getAllByText('32').length).toBeGreaterThanOrEqual(1)
+  expect(within(table).getAllByText('Informational').length).toBeGreaterThanOrEqual(1)
 
   const read = reads.find(url => url.pathname.endsWith('/keyword-metrics'))!
   expect(Object.fromEntries(read.searchParams)).toMatchObject({ profileId: 'simple', runId: 'saved-simple' })
@@ -418,6 +418,80 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
   selectReport('Searches')
   await screen.findByRole('table', { name: 'Searches you rank for' })
   expect(router.state.location.search.seoRunId).toBe(saved.id)
+})
+
+test('a project with only search demand charts it by month, says why it has no rankings, and adds them in one free step', async () => {
+  pinClockIn2026()
+  let profile: SeoProfile = { ...simple, capabilities: ['keyword-metrics'], targets: [] }
+  let mayWrite = false
+  let mayRead = true
+  const writes: { path: string; body: unknown }[] = []
+  const row = (keyword: string, searchVolume: number | null, keywordDifficulty: number | null): SeoKeywordMetrics => ({
+    keyword, searchVolume, cpcUsd: null, adCompetition: null, keywordDifficulty, searchIntent: 'commercial', coreKeyword: null, monthlySearches: [], provenance: source,
+  })
+  const month = (number: number, searchVolume: number) => ({ year: 2026, month: number, searchVolume })
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    if (request.method !== 'GET') {
+      const body = await request.json() as { profile: SeoProfile }
+      writes.push({ path: url.pathname, body })
+      if (request.method === 'PUT') {
+        profile = { ...profile, ...body.profile, revision: 2 }
+        return json(profile)
+      }
+      return json({ token: 'size', profileRevision: profile.revision, profileId: profile.id, taskCount: 3, capabilities: profile.capabilities, availability: 'ready', reason: null, expiresAt: '2026-12-31T00:00:00Z' })
+    }
+    if (url.pathname.endsWith('/context')) return json({
+      ...context, access: { canRun: mayWrite, canWrite: mayWrite },
+      connections: context.connections.map(item => ({ ...item, capabilities: mayRead ? item.capabilities : ['keyword-metrics'] })),
+    })
+    if (url.pathname.endsWith('/profiles')) return json({ profiles: [profile] })
+    if (url.pathname.endsWith('/profiles/simple')) return json(profile)
+    if (url.pathname.endsWith('/overview')) return json({ ...overview({ ...profile, capabilities: ['keyword-metrics'] }), keywordMetricsCount: 3 })
+    if (url.pathname.endsWith('/keyword-metrics')) return json({
+      runId: saved.id, total: 3, limit: 100, offset: 0,
+      items: [row('quiet search', 10, 60), row('unknown search', null, null), row('busy search', 900, 5)],
+      monthlyDemand: { points: [month(7, 1200), month(8, 400), month(9, 910)], searchCount: 2, totalSearchCount: 3, latest: month(9, 910), busiest: month(7, 1200) },
+    })
+    throw new Error(`Unexpected demand-only request ${request.method} ${url.pathname}`)
+  })
+
+  await mount()
+  await screen.findByText('They are not part of this report yet. An administrator can add them.')
+  expect(screen.queryByRole('button', { name: 'Add rankings' })).toBeNull()
+  // The server's months and totals, with the searches they cover.
+  expect(await screen.findByRole('img', { name: 'Monthly volume per month' })).toBeTruthy()
+  expect(screen.getByText('in Sep 2026, 2 of 3 searches')).toBeTruthy()
+  expect(screen.getByText('1,200 searches')).toBeTruthy()
+  // Strongest first, a missing value last in either direction.
+  const names = () => within(screen.getByRole('table', { name: '3 searches' })).getAllByRole('row').slice(1).map(item => within(item).getAllByRole('cell')[0]!.textContent)
+  expect(names()).toEqual(['busy search', 'quiet search', 'unknown search'])
+  fireEvent.click(screen.getByRole('button', { name: 'Volume' }))
+  expect(names()).toEqual(['quiet search', 'busy search', 'unknown search'])
+  fireEvent.click(screen.getByRole('button', { name: 'Difficulty' }))
+  expect(names()).toEqual(['quiet search', 'busy search', 'unknown search'])
+  cleanup()
+
+  mayWrite = true
+  mayRead = false
+  await mount()
+  await screen.findByText('The search data account this report uses does not supply them.')
+  expect(screen.queryByRole('button', { name: 'Add rankings' })).toBeNull()
+  cleanup()
+
+  mayRead = true
+  await mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Add rankings' }))
+  expect(writes).toEqual([])
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'Add rankings' })).getByRole('button', { name: 'Continue' }))
+  // Saved for free with the demand report kept, and the priced panel follows. Nothing has started.
+  await screen.findByText('Search demand, Your rankings')
+  expect(writes[0]).toMatchObject({
+    path: '/api/v1/projects/example/seo/profiles/simple',
+    body: { expectedRevision: 1, profile: { capabilities: ['keyword-metrics', 'ranked-keywords', 'domain-intelligence'], targets: [{ kind: 'domain', value: 'example.com', includeSubdomains: true }] } },
+  })
+  expect(writes.map(write => write.path.split('/').at(-1))).toEqual(['simple', 'refresh-intents'])
+  expect(screen.getByText('They come with the next update.')).toBeTruthy()
 })
 
 test('organic research reads Search competitors and Gaps without write controls or mutations', async () => {

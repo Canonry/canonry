@@ -813,6 +813,37 @@ export type SeoKeywordMetricsList = {
             sourceUpdatedAt: string | null;
         };
     }>;
+    monthlyDemand?: {
+        /**
+         * Oldest month first. Every month adds up the same searches, so the months compare.
+         */
+        points: Array<{
+            year: number;
+            month: number;
+            searchVolume: number;
+        }>;
+        /**
+         * Saved searches with a figure for every month in points. Only these are added up.
+         */
+        searchCount: number;
+        /**
+         * All saved searches in the update, with or without monthly figures.
+         */
+        totalSearchCount: number;
+        latest: {
+            year: number;
+            month: number;
+            searchVolume: number;
+        };
+        /**
+         * The month with the highest total, the latest one on a tie.
+         */
+        busiest: {
+            year: number;
+            month: number;
+            searchVolume: number;
+        };
+    };
 };
 
 export type SeoCompetitorList = {

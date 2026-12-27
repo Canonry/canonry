@@ -56,7 +56,7 @@ export function languageChoices(current: string): { code: string; label: string 
 }
 
 /** Your rankings: the searches with their positions, and the site's totals over time. */
-const RANKINGS: readonly SeoCapability[] = [SeoCapabilities['ranked-keywords'], SeoCapabilities['domain-intelligence']]
+export const SITE_RANKINGS: readonly SeoCapability[] = [SeoCapabilities['ranked-keywords'], SeoCapabilities['domain-intelligence']]
 const RIVALS = SeoCapabilities['competitor-discovery']
 
 /** The accounts that can read where a whole site ranks, each with the reports it can save for it. */
@@ -64,7 +64,7 @@ function siteSources(context: SeoContext) {
   const scope = context.scopes.find(item => item.kind === SeoScopeKinds.project)
   return context.connections
     .map(connection => ({ connection, scope, reports: supportedReports(connection, scope) }))
-    .filter(source => RANKINGS.some(report => source.reports.includes(report)))
+    .filter(source => SITE_RANKINGS.some(report => source.reports.includes(report)))
 }
 
 /** What the empty page offers: the first step, the way to an account that can read the site, or whom to ask. */
@@ -145,7 +145,7 @@ function RankingsStartSheet({ open, onOpenChange, projectName, site, sources, on
           profile: {
             name: 'Google rankings',
             connectionId: source.connection.id,
-            capabilities: [...RANKINGS, ...(withRivals ? [RIVALS] : [])].filter(report => source.reports.includes(report)),
+            capabilities: [...SITE_RANKINGS, ...(withRivals ? [RIVALS] : [])].filter(report => source.reports.includes(report)),
             targets: [{ kind: SeoTargetKinds.domain, value: site, includeSubdomains: true }],
             keywords: [],
             locationCode: Number(locationCode),
