@@ -52,6 +52,22 @@ export const dashboardRules = [
     'embedded || publicDemo ==> !outcome',
     'isAdmin && canRun && !embedded && !publicDemo ==> outcome',
   ]),
+  // Overview offers to add a project and to connect a source only to people the server lets do it.
+  rule('pages/OverviewPage.tsx', 'mayChange(needsAdmin, isAdmin, canWrite, embedded, publicDemo)', [
+    'outcome ==> canWrite && !embedded && !publicDemo',
+    'outcome && needsAdmin ==> isAdmin',
+    'canWrite && !embedded && !publicDemo && (isAdmin || !needsAdmin) ==> outcome',
+  ]),
+  // Overview prints a number only for days Search Console gave, and never says a source is missing
+  // or empty while that is still being read.
+  rule('pages/OverviewPage.tsx', 'impressionsState(loading, connected, failed, hasDays, synced)', [
+    '(outcome === "loading") === loading',
+    '(outcome === "not-connected") === (!loading && connected === false)',
+    '(outcome === "failed") === (!loading && connected !== false && failed)',
+    '(outcome === "shown") === (!loading && connected !== false && !failed && hasDays)',
+    '(outcome === "not-synced") === (!loading && connected === true && !failed && !hasDays && !synced)',
+    '(outcome === "no-data") === (!loading && connected !== false && !failed && !hasDays && (connected === null || synced))',
+  ], { strings: ['ImpressionsState'] }),
   rule('components/project/RankingsSetup.tsx', 'rankingsStart(mayUpdate, canWrite, hasSite, hasSource)', [
     '(outcome === "start") === (mayUpdate && canWrite && hasSite && hasSource)',
     '(outcome === "add-account") === (mayUpdate && canWrite && !(hasSite && hasSource))',

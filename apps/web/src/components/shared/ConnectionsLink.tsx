@@ -7,7 +7,7 @@ import { Link, useRouter } from '@tanstack/react-router'
  */
 export function ConnectionsLink({ projectName, source = 'connections', children, ...link }: {
   projectName: string
-  source?: 'connections' | 'analytics'
+  source?: 'connections' | 'analytics' | 'search-console'
   className?: string
   'aria-label'?: string
   children: ReactNode

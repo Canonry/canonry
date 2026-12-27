@@ -2,8 +2,9 @@ import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
-import { getApiV1ProjectsQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
+import { getApiV1ProjectsQueryKey, getApiV1RunsQueryKey, getApiV1StatusQueryKey } from '@canonry/canonry-api-client/react-query'
 import {
+  gscPerformanceDailyDtoSchema,
   IntegrationScheduleStates,
   IntegrationStates,
   projectDtoSchema,
@@ -16,7 +17,7 @@ import {
 } from '@canonry/canonry-contracts'
 
 import { heyClient } from '../src/api.js'
-import { AccountProvider, type SignedInAccount } from '../src/contexts/account-context.js'
+import { AccountProvider, type ApiKeyAccess, type SignedInAccount } from '../src/contexts/account-context.js'
 import { createAppRouter } from '../src/router/router.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 import { pinClockIn2026 } from './date-display.js'
@@ -31,6 +32,39 @@ const projectsKey = getApiV1ProjectsQueryKey({ client: heyClient })
 
 /** How Google Analytics' own read answers for a project that never connected it. */
 const NO_ANALYTICS = () => jsonResponse({ error: { code: 'VALIDATION_ERROR', message: 'Google Analytics is not connected.', details: { reason: 'integration-not-connected' } } }, 400)
+
+/**
+ * Search Console's read: 30 days to Dec 17, or to the day `ago` days ago, with each day as given. `before` is
+ * the 30 days before them, or with `split-window` the first half of a month that has nothing before it.
+ */
+function searchDays(
+  daily: [date: string, impressions: number, clicks: number][],
+  before?: { impressions: number; clicks: number },
+  { ago = 3, basis = 'prior-window' }: { ago?: number; basis?: 'prior-window' | 'split-window' } = {},
+) {
+  const sum = (index: 1 | 2) => daily.reduce((total, day) => total + day[index], 0)
+  const totals = { impressions: sum(1), clicks: sum(2), ctr: 0, position: null }
+  const period = { ...totals, source: 'property-daily' } as const
+  const day = (back: number) => new Date(Date.parse('2026-12-20') - back * 86_400_000).toISOString().slice(0, 10)
+  const [start, end] = [day(ago + 29), daily.length > 0 ? day(ago) : null]
+  return jsonResponse(gscPerformanceDailyDtoSchema.parse({
+    totals: { ...totals, positionDays: 0, days: daily.length },
+    daily: daily.map(([date, impressions, clicks]) => ({ date, impressions, clicks, ctr: 0, position: null })),
+    window: { startDate: start, endDate: end, latestDataDate: end, daysSinceLatestData: end && ago },
+    periodComparison: before ? {
+      days: basis === 'prior-window' ? 30 : 15, basis, comparable: true,
+      prior: { ...period, ...before, startDate: day(ago + 59), endDate: day(ago + 30) },
+      trailing: { ...period, startDate: start, endDate: day(ago) },
+      change: { impressions: totals.impressions / before.impressions - 1, clicks: totals.clicks / before.clicks - 1, ctr: null, position: null },
+    } : null,
+  }))
+}
+
+/** A project's row for Search Console in the status, read this morning unless said otherwise. */
+const searchConsole = (row: object = {}) => ({
+  integration: 'gsc', label: 'Search Console', runKind: 'gsc-sync', sourceId: null, state: IntegrationStates.ok, schedule: IntegrationScheduleStates.on,
+  lastSuccessAt: '2026-12-20T06:00:00.000Z', dataThrough: '2026-12-17', dataAgeDays: 3, consecutiveFailures: 0, latestError: null, ...row,
+})
 
 /** Activity's read when no job needs attention. */
 const NO_ACTIVITY = { since: '2026-08-10T00:00:00.000Z', items: [] }
@@ -130,6 +164,7 @@ function whatChanged(project: ProjectDto, counts: { mentions?: number; citations
 async function renderOverviewOf(read: {
   projects?: ProjectDto[]
   account?: SignedInAccount | null
+  apiKey?: ApiKeyAccess
   withTrends?: boolean
   /** The latest rates of a project's report, for each query class: mentioned and cited of ten answers, and mentioned before. */
   tenths?: Record<string, Partial<Record<'non-brand' | 'branded', [mentioned: number, cited: number, before: number]>>>
@@ -138,6 +173,8 @@ async function renderOverviewOf(read: {
   statusResponse?: () => unknown
   /** Google Analytics' own read, for each project whose status lists it. */
   visits?: (project: ProjectDto) => Response
+  /** Search Console's own read, for each project whose status lists it. */
+  searches?: (project: ProjectDto) => Response
   responseProject?: (project: ProjectDto) => ProjectDto
   runs: () => unknown[]
   whatChanged: (project: ProjectDto) => ProjectOverviewWhatChangedDto | null
@@ -148,6 +185,7 @@ async function renderOverviewOf(read: {
   let heldProject = read.holdProject
   const held: Array<() => void> = []
   const scheduleWrites: Array<{ projectName: string; body: unknown }> = []
+  const searchReads: string[] = []
 
   const restore = mockFetch((url, init) => {
     const path = pathOf(url).split('?')[0]
@@ -165,6 +203,11 @@ async function renderOverviewOf(read: {
     }
     const visited = projects.find(candidate => path === `/api/v1/projects/${candidate.name}/ga/overview`)
     if (visited && read.visits) return read.visits(visited)
+    const searched = projects.find(candidate => path === `/api/v1/projects/${candidate.name}/google/gsc/performance/daily`)
+    if (searched) {
+      searchReads.push(searched.name)
+      return read.searches?.(searched) ?? searchDays([])
+    }
     const project = projects.find(candidate => path === `/api/v1/projects/${candidate.name}/overview-summary`)
     if (project) {
       overviewReads += 1
@@ -254,7 +297,7 @@ async function renderOverviewOf(read: {
   await router.load()
   render(
     <QueryClientProvider client={queryClient}>
-      <AccountProvider account={read.account ?? null}>
+      <AccountProvider account={read.account ?? null} apiKey={read.apiKey}>
         <RouterProvider router={router} />
       </AccountProvider>
     </QueryClientProvider>,
@@ -263,11 +306,16 @@ async function renderOverviewOf(read: {
   const refetchRuns = () => act(async () => {
     await queryClient.refetchQueries({ queryKey: getApiV1RunsQueryKey({ client: heyClient, query: { kind: 'answer-visibility' } }) })
   })
+  const refetchStatus = () => act(async () => {
+    await queryClient.refetchQueries({ queryKey: getApiV1StatusQueryKey({ client: heyClient }) })
+  })
   return {
     router,
     cards,
     refetchRuns,
+    refetchStatus,
     scheduleWrites,
+    searchReads,
     overviewReads: () => overviewReads,
     holdOverviewReads: () => { holding = true; heldProject = undefined },
     heldOverviewReads: () => held.length,
@@ -608,12 +656,12 @@ test('Biggest gain first starts with the largest gain in visits, also where it r
   await waitFor(() => expect(cards().map(card => card.textContent)).toEqual([expect.stringMatching(/Beta Roofing.*Was 100/), expect.stringMatching(/Acme Coatings.*Up50/)]))
 })
 
-// The server refuses the visits to an embed, so its Overview offers none, whatever was last picked in this browser.
-test('a client embed has no visits, also for a project without AI checks', async () => {
+// The server refuses both to an embed, so its Overview offers neither, whatever was last picked in this browser.
+test('a client embed has no visits and no impressions, also for a project without AI checks', async () => {
   window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
   window.localStorage.setItem('canonry:overview', JSON.stringify({ metric: 'visits' }))
   const visits = vi.fn(NO_ANALYTICS)
-  const { cards } = await renderOverviewOf({
+  const { cards, searchReads } = await renderOverviewOf({
     projects: [ACME, BETA],
     visits,
     runs: () => [],
@@ -628,8 +676,122 @@ test('a client embed has no visits, also for a project without AI checks', async
   const table = await screen.findByRole('table')
   expect([...table.querySelectorAll('th')].map(th => th.textContent)).toEqual(['Project', 'Mentioned', 'Cited', 'Latest check', 'Open'])
   expect([...table.querySelectorAll('tbody tr')].map(row => row.querySelectorAll('td').length)).toEqual([5, 5])
-  expect(document.body.textContent).not.toMatch(/visits/i)
+  expect(document.body.textContent).not.toMatch(/visits|impressions/i)
   expect(visits).not.toHaveBeenCalled()
+  expect(searchReads).toEqual([])
+})
+
+test('Impressions shows how often Google showed each site, with its clicks and the last day Google has, the biggest drop first', async () => {
+  pinClockIn2026()
+  const { cards, searchReads } = await renderOverviewOf({
+    projects: [ACME, BETA],
+    statusResponse: () => ({ projects: [ACME, BETA].map(project => ({ project: project.name, displayName: project.displayName, integrations: [searchConsole()] })) }),
+    searches: project => project.id === ACME.id
+      ? searchDays([['2026-11-18', 900, 20], ['2026-12-10', 700, 22]], { impressions: 2000, clicks: 40 })
+      : searchDays([['2026-12-16', 12_000, 1]], { impressions: 10_000, clicks: 1 }),
+    runs: () => [],
+    whatChanged: project => whatChanged(project),
+  })
+  const names = () => cards().map(card => ['Acme Coatings', 'Beta Roofing'].find(name => card.textContent!.includes(name)))
+  // Nothing on the other cards needs this read.
+  await waitFor(() => expect(cards().map(card => card.textContent)).toEqual([expect.stringContaining('25.0%'), expect.stringContaining('25.0%')]))
+  expect(searchReads).toEqual([])
+  fireEvent.click(screen.getByRole('radio', { name: 'Impressions' }))
+
+  await waitFor(() => expect(names()).toEqual(['Acme Coatings', 'Beta Roofing']))
+  await waitFor(() => expect(cards()[0]!.textContent).toMatch(/30 days to Dec 17.*1\.6K.*impressions.*Down.*20\.0%.*42 clicks.*Up.*5\.0%/))
+  // Impressions rose here while clicks did not, and one click is not "1 clicks".
+  expect(cards()[1]!.textContent).toMatch(/30 days to Dec 17.*12\.0K.*impressions.*Up.*20\.0%.*1 click(?!s).*No change/)
+  expect(within(cards()[0] as HTMLElement).getByTitle('1,600 times shown in Google Search')).toBeTruthy()
+  // Search Console leaves out the days without a search. The line has all 30 days, those as zeros.
+  expect(cards().map(card => card.querySelector('path[stroke]')!.getAttribute('d')!.match(/[ML]/g)!.length)).toEqual([30, 30])
+  expect(screen.queryByRole('radiogroup', { name: 'Query type' })).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Biggest drop first' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Biggest gain first' }))
+  await waitFor(() => expect(names()).toEqual(['Beta Roofing', 'Acme Coatings']))
+})
+
+// Beta has no Google Analytics either. Impressions never stand in for visits.
+test.each([
+  { state: 'is not connected', status: null, says: 'Search Console is not connected', offered: '/projects/beta/settings#search-console' },
+  { state: 'is not connected, and whose own key cannot sign in for it,', apiKey: { id: 'key', projectId: BETA.id, scopes: ['*'], readOnly: false }, status: null, says: 'Search Console is not connected' },
+  { state: 'was never read', status: { state: IntegrationStates['never-synced'], lastSuccessAt: null, dataThrough: null }, says: 'Impressions are not synced yet' },
+  { state: 'cannot be read', status: {}, answer: () => jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500), says: 'Impressions could not load' },
+  // As after another property was picked: the last sync was of the one before.
+  { state: 'was read but has no days', status: {}, says: /^Beta RoofingNo Search Console data$/ },
+  { state: 'has only its first month', status: {}, answer: () => searchDays([['2026-12-17', 300, 6]], { impressions: 200, clicks: 3 }, { basis: 'split-window' }), says: /30 days to Dec 17300.*impressions6 clicks$/ },
+  { state: 'had its last search in October', status: {}, answer: () => searchDays([['2026-10-06', 36_000, 900]], { impressions: 30_000, clicks: 800 }, { ago: 75 }), says: /30 days to Oct 636\.0K.*impressions900 clicksNo newer data$/ },
+  { state: 'stopped updating', status: { state: IntegrationStates.failing, lastSuccessAt: '2026-12-19T06:00:00.000Z' }, answer: () => searchDays([['2026-12-17', 300, 6]], { impressions: 200, clicks: 3 }), says: /30 days to Dec 17300.*impressions6 clicksStopped Dec 19$/ },
+  { state: 'may be connected, which the public demo cannot say', config: { demo: { enabled: true, readOnly: true, sampleData: true } }, says: 'No Search Console data' },
+])('a project whose Search Console $state says so', async ({ apiKey, status, answer, config, says, offered }) => {
+  pinClockIn2026()
+  window.__CANONRY_CONFIG__ = config
+  const { cards, searchReads } = await renderOverviewOf({
+    projects: [BETA],
+    apiKey,
+    statusResponse: () => ({ projects: [{ project: BETA.name, displayName: BETA.displayName, integrations: status ? [searchConsole(status)] : [] }] }),
+    visits: NO_ANALYTICS,
+    searches: answer,
+    runs: () => [],
+    whatChanged: project => whatChanged(project),
+  })
+  const card = () => cards()[0]!.textContent
+  fireEvent.click(await screen.findByRole('radio', { name: 'Impressions' }))
+  await waitFor(() => expect(card()).toMatch(says))
+  expect(screen.queryByRole('link', { name: 'Connect Search Console for Beta Roofing' })?.getAttribute('href')).toBe(offered)
+  // Nothing is asked of a source that is known to be missing.
+  expect(searchReads).toEqual(status === null ? [] : ['beta'])
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Visits' }))
+  await waitFor(() => expect(card()).toContain('Visits are not connected'))
+})
+
+// Beta has no AI checks and no Google Analytics, so Search Console is all there is to open.
+test('the table has a column for impressions while a project has Search Console', async () => {
+  pinClockIn2026()
+  window.localStorage.setItem('canonry:overview', JSON.stringify({ metric: 'impressions' }))
+  const visits = vi.fn(NO_ANALYTICS)
+  let connected = [searchConsole()]
+  let down = true
+  const { cards, refetchStatus } = await renderOverviewOf({
+    projects: [ACME, BETA],
+    statusResponse: () => ({ projects: [ACME, BETA].map(project => ({
+      project: project.name, displayName: project.displayName, integrations: [searchConsole({ integration: 'ga' }), ...(project.id === BETA.id ? connected : [])],
+    })) }),
+    searches: () => down ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500) : searchDays([['2026-12-17', 1234, 56]], { impressions: 1000, clicks: 50 }),
+    visits,
+    runs: () => [],
+    whatChanged: project => project.id === ACME.id ? whatChanged(project)
+      : { ...whatChanged(project), latestCheck: null, comparison: { state: 'unavailable', reason: 'not-measured' } },
+  })
+  await waitFor(() => expect(cards().map(card => card.textContent)).toEqual([expect.stringContaining('Impressions could not load'), expect.stringContaining('Search Console is not connected')]))
+  expect(cards()[0]!.getAttribute('href')).toBe('/projects/beta/search-console')
+  expect(visits).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  const row = (project: ProjectDto) => within(screen.getByRole('link', { name: project.displayName! }).closest('tr')!)
+  await waitFor(() => expect(row(BETA).getByText('Not connected')).toBeTruthy())
+  down = false
+  fireEvent.click(row(BETA).getByRole('button', { name: 'Retry impressions for Beta Roofing' }))
+  expect((await row(BETA).findByTitle('1,234 times shown in Google Search and 56 clicks, 30 days to Dec 17')).textContent).toMatch(/1\.2K.*Up.*23\.4%/)
+  expect(row(BETA).getByRole('link', { name: 'Beta Roofing' }).getAttribute('href')).toBe('/projects/beta/search-console')
+  expect(row(ACME).getByRole('link', { name: 'Connect Search Console for Acme Coatings' }).textContent).toBe('Connect')
+  expect(screen.getByRole('cell', { name: 'No AI checks' }).getAttribute('colspan')).toBe(String(screen.getAllByRole('columnheader').length))
+  const names = () => [...document.querySelectorAll('tbody a[title]')].map(link => link.textContent)
+  expect(names()).toEqual(['Acme Coatings', 'Beta Roofing'])
+  fireEvent.click(screen.getByRole('button', { name: 'Impressions, 30 days' }))
+  await waitFor(() => expect(names()).toEqual(['Beta Roofing', 'Acme Coatings']))
+
+  // Once it is disconnected its numbers go too, and the table orders by one it has.
+  connected = []
+  await refetchStatus()
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Impressions, 30 days' })).toBeNull())
+  expect(screen.getByRole('columnheader', { name: 'Mentioned' }).getAttribute('aria-sort')).toBe('descending')
+  expect(names()).toEqual(['Acme Coatings', 'Beta Roofing'])
+  fireEvent.click(screen.getByRole('radio', { name: 'Charts' }))
+  expect(cards().map(card => card.textContent)).toEqual(['Acme CoatingsSearch Console is not connected', 'Beta RoofingSearch Console is not connected'])
+  expect(document.querySelector('[data-card] path')).toBeNull()
 })
 
 test('an initial pending summary cannot turn missing evidence into unmeasured metrics', async () => {

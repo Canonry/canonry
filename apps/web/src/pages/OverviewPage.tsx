@@ -5,10 +5,13 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameVisibilityReport } from '@canonry/canonry-api-client'
 import {
   getApiV1ProjectsByNameGaOverviewOptions,
+  getApiV1ProjectsByNameGoogleGscPerformanceDailyOptions,
   getApiV1ProjectsByNameVisibilityReportQueryKey,
   getApiV1StatusOptions,
 } from '@canonry/canonry-api-client/react-query'
 import {
+  calendarDateRange,
+  formatCalendarDay,
   formatNumber,
   formatPercent,
   formatPointDelta,
@@ -21,6 +24,7 @@ import {
   StatusIntegrations,
   windowCutoff,
   type GaOverviewResponse,
+  type GscPerformanceDailyDto,
   type IntegrationStatusRow,
   type QueryClass,
   type VisibilityReportPopulation,
@@ -54,19 +58,20 @@ const OVERVIEW_PREFS_KEY = 'canonry:overview'
 const VIEW_VALUES = ['charts', 'table'] as const
 type OverviewView = typeof VIEW_VALUES[number]
 
-const METRIC_VALUES = ['mentioned', 'cited', 'visits'] as const
+const METRIC_VALUES = ['mentioned', 'cited', 'visits', 'impressions'] as const
 type OverviewMetric = typeof METRIC_VALUES[number]
 
-/** The server refuses the visits to a client embed. */
+/** The server refuses a client embed the visits and the impressions. */
 const metricsHere = (): readonly OverviewMetric[] => isEmbed() ? ['mentioned', 'cited'] : METRIC_VALUES
 
-const METRIC_LABELS: Record<OverviewMetric, string> = { mentioned: 'Mentioned', cited: 'Cited', visits: 'Visits' }
+const METRIC_LABELS: Record<OverviewMetric, string> = { mentioned: 'Mentioned', cited: 'Cited', visits: 'Visits', impressions: 'Impressions' }
 
 /** The table's columns that hold a number, each one a metric of the cards. */
 const OVERVIEW_COLUMNS: readonly { metric: OverviewMetric; label: string }[] = [
   { metric: 'mentioned', label: 'Mentioned' },
   { metric: 'cited', label: 'Cited' },
   { metric: 'visits', label: 'Visits, 30 days' },
+  { metric: 'impressions', label: 'Impressions, 30 days' },
 ]
 
 const QUERY_CLASS_VALUES = [QueryClasses['non-brand'], QueryClasses.branded] as const
@@ -329,6 +334,25 @@ interface VisitsVm {
   dailyPoints: SparkPoint[]
 }
 
+type ImpressionsState = 'loading' | 'not-connected' | 'failed' | 'not-synced' | 'no-data' | 'shown'
+
+/** How often Google showed a project's site, from Search Console. It never stands in for visits. */
+type ImpressionsVm = {
+  retry: () => void
+  clicks: number
+  change: CountChange | null
+  clicksChange: CountChange | null
+  /** The last day with a search is longer ago than Google takes to publish one. */
+  quiet: boolean
+  updates: SourceUpdates
+  syncedAt: string | null
+  dailyPoints: SparkPoint[]
+} & (
+  | { state: Exclude<ImpressionsState, 'shown'>; total: null; through: null }
+  /** `through` is the last of the 30 days: the last one with a search. */
+  | { state: 'shown'; total: number; through: string }
+)
+
 interface ProjectRowVm {
   item: PortfolioProjectVm
   index: number
@@ -352,6 +376,7 @@ interface ProjectRowVm {
   anyPositiveMove: number | null
   trendPoints: Record<'mentioned' | 'cited', SparkPoint[]>
   visits: VisitsVm
+  impressions: ImpressionsVm
 }
 
 const CLASS_WORD: Record<VisibilityReportPopulationClass, string> = {
@@ -595,13 +620,13 @@ function hasProjectChecks(item: PortfolioProjectVm): boolean {
 }
 
 /** Whether a project's visits are not the last 30 days any more. Those of updates switched off today still are. */
-function visitsEnded({ updates }: VisitsVm): boolean {
+function visitsEnded({ updates }: Pick<VisitsVm, 'updates'>): boolean {
   return updates.last !== null && (updates.state === 'stopped' || updates.old)
 }
 
 /** The day the visits end at: amber when a person has to look, gray when there is nothing to fix. */
-function VisitsEnded({ visits: { updates, syncedAt } }: { visits: VisitsVm }) {
-  const synced = syncedAt ? `Google Analytics last synced ${formatSweepInstant(syncedAt)}` : undefined
+function VisitsEnded({ visits: { updates, syncedAt }, source = 'Google Analytics' }: { visits: Pick<VisitsVm, 'updates' | 'syncedAt'>; source?: string }) {
+  const synced = syncedAt ? `${source} last synced ${formatSweepInstant(syncedAt)}` : undefined
   if (updates.state === 'paused') {
     return <span title={['Updates are switched off', synced].filter(Boolean).join('. ')}>Paused since {updates.last}</span>
   }
@@ -614,38 +639,113 @@ function VisitsEnded({ visits: { updates, syncedAt } }: { visits: VisitsVm }) {
   )
 }
 
-function visitsChangeDelta(visits: VisitsVm): {
+interface CountChange {
   kind: 'none' | 'was' | 'delta'
   text: string
   direction: 'up' | 'down' | 'none'
   real: boolean
   title?: string
-} | null {
-  if (!visits.connected || visitsEnded(visits) || visits.sessions === null || visits.changePct === null) return null
-  const prev = visits.previousSessions
-  const prevTitle = prev !== null ? `${formatNumber(prev)} in the 30 days before` : undefined
-  const real = prev !== null ? isRealDailyChange(prev, visits.sessions) : false
-  if (Math.abs(visits.changePct) > 999 && prev !== null) {
-    return { kind: 'was', text: `Was ${prev.toLocaleString('en-US')}`, direction: 'none', real, title: prevTitle }
+  /** In percent, for the order. */
+  pct: number
+}
+
+/** A count of 30 days against the 30 days before. */
+function countChange(prev: number | null, current: number, pct: number): CountChange {
+  const title = prev !== null ? `${formatNumber(prev)} in the 30 days before` : undefined
+  const real = prev !== null ? isRealDailyChange(prev, current) : false
+  if (Math.abs(pct) > 999 && prev !== null) {
+    return { kind: 'was', text: `Was ${prev.toLocaleString('en-US')}`, direction: 'none', real, title, pct }
   }
-  if (visits.changePct === 0) {
-    return { kind: 'none', text: 'No change', direction: 'none', real: false, title: prevTitle }
-  }
+  if (pct === 0) return { kind: 'none', text: 'No change', direction: 'none', real: false, title, pct }
   return {
     kind: 'delta',
-    text: formatPercent(Math.abs(visits.changePct), RatioUnits.percent),
-    direction: visits.changePct > 0 ? 'up' : 'down',
+    text: formatPercent(Math.abs(pct), RatioUnits.percent),
+    direction: pct > 0 ? 'up' : 'down',
     real,
-    title: prevTitle,
+    title,
+    pct,
   }
+}
+
+function visitsChangeDelta(visits: VisitsVm): CountChange | null {
+  if (!visits.connected || visitsEnded(visits) || visits.sessions === null || visits.changePct === null) return null
+  return countChange(visits.previousSessions, visits.sessions, visits.changePct)
+}
+
+/**
+ * What there is to say about a project's impressions. `connected` is null where nothing says it: the
+ * public demo and a failed status know no connections. Google names no day without a search, so an
+ * answer without days is not a measured zero.
+ */
+function impressionsState(loading: boolean, connected: boolean | null, failed: boolean, hasDays: boolean, synced: boolean): ImpressionsState {
+  if (loading) return 'loading'
+  if (connected === false) return 'not-connected'
+  if (failed) return 'failed'
+  if (hasDays) return 'shown'
+  return connected && !synced ? 'not-synced' : 'no-data'
+}
+
+/** Google publishes a day within three. A site with no search for this long may not be shown any more. */
+const QUIET_AFTER_DAYS = 7
+
+/** Search Console's last 30 days up to the last search. `status` is null where nothing says whether it is connected. */
+function impressionsOf(
+  read: { data?: GscPerformanceDailyDto; isPending: boolean; isEnabled: boolean; isError: boolean; refetch: () => unknown },
+  status: IntegrationStatusRow | undefined | null,
+  statusReading: boolean,
+): ImpressionsVm {
+  const { data } = read
+  const daily = data?.daily ?? []
+  const updates = sourceUpdates(status ?? { integration: StatusIntegrations.gsc, state: IntegrationStates.ok, lastSuccessAt: null, dataThrough: null })
+  const state = impressionsState(
+    statusReading || (read.isPending && read.isEnabled),
+    status === null ? null : status !== undefined,
+    read.isError && !data,
+    daily.length > 0,
+    Boolean(status?.lastSuccessAt),
+  )
+  const common = { retry: () => { void read.refetch() }, updates, syncedAt: status?.lastSuccessAt ?? null }
+  // An answer from before the source was disconnected may still be at hand. It counts no longer.
+  if (state !== 'shown') {
+    return { ...common, state, total: null, clicks: 0, change: null, clicksChange: null, through: null, quiet: false, dailyPoints: [] }
+  }
+  const { window: range, totals, periodComparison: comparison } = data!
+  const through = range?.endDate ?? daily.at(-1)!.date
+  const quiet = (range?.daysSinceLatestData ?? 0) > QUIET_AFTER_DAYS
+  // Only the 30 days before are a fair comparison. A first month has none, and the server then halves it.
+  const wholeWindow = comparison?.basis === 'prior-window'
+  const change = (count: 'impressions' | 'clicks') => {
+    const ratio = comparison?.comparable && wholeWindow && !quiet && !visitsEnded({ updates }) ? comparison.change[count] : null
+    return ratio === null || !comparison ? null : countChange(comparison.prior[count], comparison.trailing[count], ratio * 100)
+  }
+  // Google leaves out the days without a search, so a missing one is a zero. Before a first month nothing is known.
+  const byDay = new Map(daily.map(day => [day.date, day.impressions]))
+  const from = (wholeWindow && range?.startDate) || daily[0]!.date
+  return {
+    ...common,
+    state,
+    total: totals.impressions,
+    clicks: totals.clicks,
+    change: change('impressions'),
+    clicksChange: change('clicks'),
+    through,
+    quiet,
+    dailyPoints: calendarDateRange(from, through).map(day => ({ time: Date.parse(day), value: byDay.get(day) ?? 0 })),
+  }
+}
+
+/** Whether this reader may change projects from here. Some changes the server keeps for administrators. */
+function mayChange(needsAdmin: boolean, isAdmin: boolean, canWrite: boolean, embedded: boolean, publicDemo: boolean): boolean {
+  return canWrite && (isAdmin || !needsAdmin) && !embedded && !publicDemo
 }
 
 export function OverviewPage() {
   const { isAdmin, canWrite } = useAccount()
   const embedded = isEmbed()
   const demo = isPublicDemo()
-  const canConnect = canWrite && !embedded && !demo
-  const canCreate = isAdmin && canConnect
+  const canConnect = mayChange(false, isAdmin, canWrite, embedded, demo)
+  // To add a project or sign in to Search Console, which has no other way in.
+  const canAdminister = mayChange(true, isAdmin, canWrite, embedded, demo)
   const navigate = useNavigate()
   const location = useLocation({ select: loc => loc.searchStr })
 
@@ -692,6 +792,9 @@ export function OverviewPage() {
     }
     return map
   }, [statusQuery.data])
+  const searchByProject = useMemo(() => new Map((statusQuery.data?.projects ?? []).map(entry => [
+    entry.project, entry.integrations.find(row => row.integration === StatusIntegrations.gsc),
+  ])), [statusQuery.data])
 
   const reportQueries = useQueries({
     queries: projects.map(item => {
@@ -730,7 +833,8 @@ export function OverviewPage() {
   const gaQueries = useQueries({
     queries: projects.map(item => {
       const measured = hasProjectChecks(item)
-      const wantsGa = needAllGa || !measured
+      // A project without checks shows its visits in their place, but not in place of impressions.
+      const wantsGa = needAllGa || (!measured && prefs.metric !== 'impressions')
       const gaRow = statusByProject.get(item.project.name)
       const statusKnownDisconnected = statusLoaded && !gaRow
       const options = getApiV1ProjectsByNameGaOverviewOptions({
@@ -744,6 +848,20 @@ export function OverviewPage() {
         retry: false,
       }
     }),
+  })
+
+  const needSearch = !embedded && (prefs.view === 'table' || prefs.metric === 'impressions')
+  const searchQueries = useQueries({
+    queries: projects.map(item => ({
+      ...getApiV1ProjectsByNameGoogleGscPerformanceDailyOptions({
+        client: heyClient,
+        path: { name: item.project.name },
+        query: { window: '30d' },
+      }),
+      // This read answers without a connection too, so the status decides whether to ask.
+      enabled: Boolean(safeDashboard) && needSearch && !statusReading && (!statusLoaded || Boolean(searchByProject.get(item.project.name))),
+      retry: false,
+    })),
   })
 
   const [loadFailed, setLoadFailed] = useState(false)
@@ -879,9 +997,10 @@ export function OverviewPage() {
           syncedAt: gaData?.syncedAt ?? gaRow?.lastSuccessAt ?? null,
           dailyPoints,
         },
+        impressions: impressionsOf(searchQueries[index]!, statusLoaded ? searchByProject.get(name) : null, statusReading),
       }
     })
-  }, [projects, reportQueries, gaQueries, prefs.queryClass, prefs.view, prefs.metric, statusByProject, statusLoaded, statusReading])
+  }, [projects, reportQueries, gaQueries, searchQueries, prefs.queryClass, prefs.view, prefs.metric, statusByProject, searchByProject, statusLoaded, statusReading])
 
   const filteredRows = useMemo(() => {
     const tokens = searchQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
@@ -892,6 +1011,11 @@ export function OverviewPage() {
     })
   }, [rowVms, searchQuery])
 
+  // Without Search Console anywhere, the column would only say so in every row.
+  const showImpressions = [...searchByProject.values()].some(Boolean) || rowVms.some(row => row.impressions.total !== null)
+  // The table without that column has nothing to order by it.
+  const orderMetric = prefs.view === 'table' && prefs.metric === 'impressions' && !showImpressions ? DEFAULT_PREFS.metric : prefs.metric
+
   const sortedRows = useMemo(() => {
     const byName = (a: ProjectRowVm, b: ProjectRowVm) => a.displayName.localeCompare(b.displayName)
     const byLatest = (a: ProjectRowVm, b: ProjectRowVm) => {
@@ -901,22 +1025,24 @@ export function OverviewPage() {
       return b.latestCheckAt.localeCompare(a.latestCheckAt)
     }
     const metricValue = (row: ProjectRowVm): number | null => {
-      if (prefs.metric === 'visits') return row.visits.sessions
-      return (prefs.metric === 'cited' ? row.selectedCitation : row.selectedMention).rate
+      if (orderMetric === 'visits') return row.visits.sessions
+      if (orderMetric === 'impressions') return row.impressions.total
+      return (orderMetric === 'cited' ? row.selectedCitation : row.selectedMention).rate
     }
 
-    // Visits order by their own change: real moves first, then small ones, then projects whose visits have none.
-    const byVisits = prefs.view === 'charts' && prefs.metric === 'visits'
-    const visitsMove = (row: ProjectRowVm, sign: 1 | -1): { real: boolean; size: number } | null => {
-      const change = visitsChangeDelta(row.visits)
-      const size = sign * (row.visits.changePct ?? 0)
+    // Visits and impressions order by their own change: real moves first, then small ones, then projects that have none.
+    const byCount = prefs.view === 'charts' && (prefs.metric === 'visits' || prefs.metric === 'impressions')
+    const countMove = (row: ProjectRowVm, sign: 1 | -1): { real: boolean; size: number } | null => {
+      const change = prefs.metric === 'impressions' ? row.impressions.change : visitsChangeDelta(row.visits)
+      const size = sign * (change?.pct ?? 0)
       return change && size > 0 ? { real: change.real, size } : null
     }
-    const byVisitsMove = (sign: 1 | -1) => (a: ProjectRowVm, b: ProjectRowVm) => {
-      const [am, bm] = [visitsMove(a, sign), visitsMove(b, sign)]
+    const connected = (row: ProjectRowVm) => Number(prefs.metric === 'impressions' ? row.impressions.state !== 'not-connected' : row.visits.connected)
+    const byCountMove = (sign: 1 | -1) => (a: ProjectRowVm, b: ProjectRowVm) => {
+      const [am, bm] = [countMove(a, sign), countMove(b, sign)]
       if (am && bm) return Number(bm.real) - Number(am.real) || bm.size - am.size || byName(a, b)
       if (am || bm) return am ? -1 : 1
-      return Number(b.visits.connected) - Number(a.visits.connected) || (b.visits.sessions ?? -1) - (a.visits.sessions ?? -1) || byName(a, b)
+      return connected(b) - connected(a) || (metricValue(b) ?? -1) - (metricValue(a) ?? -1) || byName(a, b)
     }
 
     return [...filteredRows].sort((a, b) => {
@@ -930,7 +1056,7 @@ export function OverviewPage() {
         if (av !== bv) return prefs.order === 'lowest' ? av - bv : bv - av
         return byName(a, b)
       }
-      if (byVisits) return byVisitsMove(prefs.order === 'biggest-gain' ? 1 : -1)(a, b)
+      if (byCount) return byCountMove(prefs.order === 'biggest-gain' ? 1 : -1)(a, b)
       if (prefs.order === 'biggest-gain') {
         const ag = a.biggestRealGain
         const bg = b.biggestRealGain
@@ -959,7 +1085,7 @@ export function OverviewPage() {
       if (a.isMeasured !== b.isMeasured) return a.isMeasured ? -1 : 1
       return byLatest(a, b) || byName(a, b)
     })
-  }, [filteredRows, prefs.order, prefs.view, prefs.metric])
+  }, [filteredRows, prefs.order, prefs.view, prefs.metric, orderMetric])
 
   if ((isError || loadFailed) && !safeDashboard) {
     return (
@@ -1005,18 +1131,20 @@ export function OverviewPage() {
     onSelect: () => updatePrefs({ order: value }),
   }))
 
-  const measuredCards = prefs.metric === 'visits' ? sortedRows : sortedRows.filter(hasOrMayHaveChecks)
-  const visitsOnlyCards = prefs.metric === 'visits' ? [] : sortedRows.filter(row => !hasOrMayHaveChecks(row))
+  // Visits and impressions need no AI checks, so there every project gets a card of its own.
+  const countsAnswers = prefs.metric === 'mentioned' || prefs.metric === 'cited'
+  const measuredCards = countsAnswers ? sortedRows.filter(hasOrMayHaveChecks) : sortedRows
+  const visitsOnlyCards = countsAnswers ? sortedRows.filter(row => !hasOrMayHaveChecks(row)) : []
 
   const tableMeasuredRows = prefs.order === 'biggest-drop' ? sortedRows.filter(hasOrMayHaveChecks) : sortedRows
   const tableVisitsOnlyRows = prefs.order === 'biggest-drop' ? sortedRows.filter(row => !hasOrMayHaveChecks(row)) : []
 
   const showFavorable = sortedRows.some(row => showsSentimentOverview(row.item.sentiment))
-  const columnCount = 5 + Number(showFavorable) + Number(!embedded)
+  const columnCount = 5 + Number(showFavorable) + Number(!embedded) + Number(showImpressions)
 
   // A column's own order: highest first, then lowest first. The menu's other orders belong to no column.
   const columnDir = (metric: OverviewMetric): SortDir | null =>
-    prefs.metric !== metric ? null : prefs.order === 'highest' ? 'desc' : prefs.order === 'lowest' ? 'asc' : null
+    orderMetric !== metric ? null : prefs.order === 'highest' ? 'desc' : prefs.order === 'lowest' ? 'asc' : null
   const sortByColumn = (metric: OverviewMetric) => updatePrefs({ metric, order: columnDir(metric) === 'desc' ? 'lowest' : 'highest' })
 
   return (
@@ -1046,7 +1174,7 @@ export function OverviewPage() {
                 { value: 'table', label: 'Table' },
               ]}
             />
-            {canCreate && (
+            {canAdminister && (
               <Button asChild size="lg">
                 <Link to="/setup" search={{ experience: 'platform' }}>
                   <Plus className="size-4" aria-hidden="true" />
@@ -1061,7 +1189,7 @@ export function OverviewPage() {
       {projects.length === 0 ? (
         <EmptyState
           title={model.emptyState?.title ?? 'No projects yet'}
-          action={canCreate && (
+          action={canAdminister && (
             <Button asChild size="lg">
               <Link
                 to={model.emptyState?.ctaHref === '/setup' || !model.emptyState?.ctaHref ? '/setup' : '/'}
@@ -1082,10 +1210,14 @@ export function OverviewPage() {
                 label="Show"
                 value={prefs.metric}
                 onChange={metric => updatePrefs({ metric })}
-                options={metricsHere().map(value => ({ value, label: METRIC_LABELS[value] }))}
+                options={metricsHere().map(value => ({
+                  value,
+                  label: METRIC_LABELS[value],
+                  ...(value === 'impressions' && { description: 'Times shown in Google Search' }),
+                }))}
               />
             )}
-            {(prefs.view === 'table' || prefs.metric !== 'visits') && (
+            {(prefs.view === 'table' || countsAnswers) && (
               <SegmentedRadioGroup<OverviewQueryClass>
                 label="Query type"
                 value={prefs.queryClass}
@@ -1127,7 +1259,7 @@ export function OverviewPage() {
                         row={row}
                         metric={prefs.metric}
                         queryClass={prefs.queryClass}
-                        canConnect={canConnect}
+                        canConnect={prefs.metric === 'impressions' ? canAdminister : canConnect}
                         pendingSummary={pendingProjectIds.has(row.item.project.id)}
                       />
                     ))}
@@ -1160,15 +1292,17 @@ export function OverviewPage() {
               {/* The project column takes what the others leave, so the least width leaves room for a name. */}
               <table className={cn(
                 'w-full border-collapse table-fixed',
-                showFavorable ? 'min-w-[820px]' : 'min-w-[916px] @max-[920px]:min-w-[720px] max-sm:min-w-[650px]',
+                !showFavorable && !showImpressions ? 'min-w-[916px] @max-[920px]:min-w-[720px] max-sm:min-w-[650px]'
+                  : !showImpressions ? 'min-w-[820px]' : showFavorable ? 'min-w-[970px]' : 'min-w-[870px]',
               )}>
-                {showFavorable ? (
+                {showFavorable || showImpressions ? (
                   <colgroup>
                     <col />
                     <col className="w-[98px] @min-[1180px]:w-[112px]" />
                     <col className="w-[90px] @min-[1180px]:w-[104px]" />
-                    <col className="w-[98px] @min-[1180px]:w-[112px]" />
+                    {showFavorable && <col className="w-[98px] @min-[1180px]:w-[112px]" />}
                     <col className="w-[126px] @min-[1180px]:w-[150px]" />
+                    {showImpressions && <col className="w-[158px] @min-[1180px]:w-[176px]" />}
                     <col className="w-[156px] @min-[1180px]:w-[196px]" />
                     <col className="w-11" />
                   </colgroup>
@@ -1186,7 +1320,7 @@ export function OverviewPage() {
                   <tr className="border-b border-(--line-control)">
                     <SortableHeader label="Project" dir={prefs.order === 'name' ? 'asc' : null}
                       onClick={() => updatePrefs({ order: prefs.order === 'name' ? 'biggest-drop' : 'name' })} />
-                    {OVERVIEW_COLUMNS.filter(({ metric }) => metricsHere().includes(metric)).map(({ metric, label }) => (
+                    {OVERVIEW_COLUMNS.filter(({ metric }) => metricsHere().includes(metric) && (metric !== 'impressions' || showImpressions)).map(({ metric, label }) => (
                       <Fragment key={metric}>
                         <SortableHeader label={label} dir={columnDir(metric)} onClick={() => sortByColumn(metric)} />
                         {metric === 'cited' && showFavorable && (
@@ -1219,6 +1353,8 @@ export function OverviewPage() {
                           canConnect={canConnect}
                           pendingSummary={pendingProjectIds.has(row.item.project.id)}
                           showFavorable={showFavorable}
+                          showImpressions={showImpressions}
+                          canConnectSearch={canAdminister}
                           onNavigate={to => { void navigate(to) }}
                         />
                       ))}
@@ -1227,7 +1363,7 @@ export function OverviewPage() {
                           {tableMeasuredRows.length > 0 && (
                             <tr className="border-b border-(--line-control)">
                               <td colSpan={columnCount} className="h-[72px] pt-6 align-middle text-copy-14 text-secondary">
-                                Visits only
+                                {showImpressions ? 'No AI checks' : 'Visits only'}
                               </td>
                             </tr>
                           )}
@@ -1239,6 +1375,8 @@ export function OverviewPage() {
                               canConnect={canConnect}
                               pendingSummary={pendingProjectIds.has(row.item.project.id)}
                               showFavorable={showFavorable}
+                              showImpressions={showImpressions}
+                              canConnectSearch={canAdminister}
                               onNavigate={to => { void navigate(to) }}
                             />
                           ))}
@@ -1262,16 +1400,76 @@ function lacksVisits({ visits }: ProjectRowVm): boolean {
 }
 
 /** To the setup of the source a project lacks. A table cell has room for the first word only. */
-function ConnectLink({ row, short = false }: { row: ProjectRowVm; short?: boolean }) {
+function ConnectLink({ row, source = 'analytics', short = false }: { row: ProjectRowVm; source?: 'analytics' | 'search-console'; short?: boolean }) {
+  const words = source === 'analytics' ? 'Connect Google Analytics' : 'Connect Search Console'
   return (
     <ConnectionsLink
       projectName={row.name}
-      source="analytics"
-      aria-label={`Connect Google Analytics for ${row.displayName}`}
+      source={source}
+      aria-label={`${words} for ${row.displayName}`}
       className="link pointer-events-auto inline-flex items-center rounded-sm text-copy-14 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
     >
-      {short ? 'Connect' : 'Connect Google Analytics'}
+      {short ? 'Connect' : words}
     </ConnectionsLink>
+  )
+}
+
+/** Why a project has no impressions to show. A table cell stands under the column's name, so it says less. */
+const MISSING_IMPRESSIONS: Record<Exclude<ImpressionsState, 'loading' | 'shown'>, { card: string; cell: string }> = {
+  'not-connected': { card: 'Search Console is not connected', cell: 'Not connected' },
+  failed: { card: 'Impressions could not load', cell: 'Could not load' },
+  'not-synced': { card: 'Impressions are not synced yet', cell: 'Not synced yet' },
+  'no-data': { card: 'No Search Console data', cell: 'No data' },
+}
+
+const countOf = (count: number, one: string) => `${count.toLocaleString('en-US')} ${count === 1 ? one : `${one}s`}`
+const timesShown = (total: number) => `${countOf(total, 'time')} shown in Google Search`
+
+/** The impressions of a card, with the clicks under them: more impressions often bring no more clicks. */
+function ImpressionsFigure({ impressions }: { impressions: ImpressionsVm }) {
+  const { state, total, clicks, change, clicksChange, quiet } = impressions
+  if (state === 'loading') return <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+  if (state !== 'shown') {
+    return <span className={cn('col-span-2 py-2 text-copy-15', state === 'failed' ? 'text-caution' : 'text-secondary')}>{MISSING_IMPRESSIONS[state].card}</span>
+  }
+  return (
+    <div className="col-span-2 flex flex-wrap items-baseline gap-x-3">
+      <span className="flex items-baseline gap-2 whitespace-nowrap text-heading-36 text-primary tabular-nums" title={timesShown(total)}>
+        {formatNumber(total)}
+        <span className="text-copy-15 font-normal tracking-normal text-secondary">{total === 1 ? 'impression' : 'impressions'}</span>
+      </span>
+      {change && <span className="ml-auto"><DeltaBadge {...change} /></span>}
+      <span className="mt-1 flex w-full items-center justify-between gap-x-3 text-copy-14 text-secondary tabular-nums">
+        {countOf(clicks, 'click')}
+        {visitsEnded(impressions) ? <VisitsEnded visits={impressions} source="Search Console" />
+          // Not "no searches": Google leaves such days out, so they look like days it has not published.
+          : quiet ? <span>No newer data</span>
+            : clicksChange && <DeltaBadge {...clicksChange} />}
+      </span>
+    </div>
+  )
+}
+
+function ImpressionsCell({ row, canConnect }: { row: ProjectRowVm; canConnect: boolean }) {
+  const { state, retry, total, clicks, change, through, quiet } = row.impressions
+  if (state === 'loading') return <div className="h-4 w-16 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+  if (state !== 'shown') {
+    return (
+      <div className="flex flex-col items-start gap-0.5">
+        <span className={cn('text-copy-14', state === 'failed' ? 'text-caution' : 'text-secondary')}>{MISSING_IMPRESSIONS[state].cell}</span>
+        {state === 'not-connected' && canConnect && <ConnectLink row={row} source="search-console" short />}
+        {state === 'failed' && <RetryButton label={`Retry impressions for ${row.displayName}`} onRetry={retry} />}
+      </div>
+    )
+  }
+  const period = `30 days to ${formatCalendarDay(through)}`
+  return (
+    <div className="flex flex-col gap-0.5 tabular-nums" title={`${timesShown(total)} and ${countOf(clicks, 'click')}, ${period}`}>
+      <span className="text-copy-15 font-medium text-primary">{formatNumber(total)}</span>
+      {visitsEnded(row.impressions) ? <span className="text-copy-14 text-secondary"><VisitsEnded visits={row.impressions} source="Search Console" /></span>
+        : quiet ? <span className="text-copy-14 text-secondary">{period}</span>
+          : change && <DeltaBadge {...change} />}
+    </div>
   )
 }
 
@@ -1290,11 +1488,13 @@ function OverviewProjectCard({
   small?: boolean
   pendingSummary: boolean
 }) {
-  // Visits come from their own read, so they can still show when the summary did not load.
-  const waiting = metric !== 'visits' && pendingSummary
-  const unavailable = metric !== 'visits' && !pendingSummary && row.item.missingOverview
-  const isVisits = metric === 'visits' || (!row.isMeasured && !isEmbed())
-  const showOtherDrop = !isVisits
+  // Visits and impressions come from their own reads, so they can still show when the summary did not load.
+  const isImpressions = metric === 'impressions'
+  const waiting = metric !== 'visits' && !isImpressions && pendingSummary
+  const unavailable = metric !== 'visits' && !isImpressions && !pendingSummary && row.item.missingOverview
+  const isVisits = !isImpressions && (metric === 'visits' || (!row.isMeasured && !isEmbed()))
+  const isRate = !isVisits && !isImpressions
+  const showOtherDrop = isRate
     && row.otherRealDrop !== null
     && ((metric === 'mentioned' ? row.selectedMentionDelta : row.selectedCitationDelta)?.real !== true)
   const otherDrop = showOtherDrop ? row.otherRealDrop : null
@@ -1302,7 +1502,7 @@ function OverviewProjectCard({
   const rate = metric === 'cited' ? row.selectedCitation : row.selectedMention
   const delta = metric === 'cited' ? row.selectedCitationDelta : row.selectedMentionDelta
   const visitsDelta = visitsChangeDelta(row.visits)
-  const favorable = !waiting && !unavailable && !isVisits && showsSentimentOverview(row.item.sentiment)
+  const favorable = !waiting && !unavailable && isRate && showsSentimentOverview(row.item.sentiment)
 
   const rateTitle = isVisits
     ? (row.visits.sessions !== null ? `${row.visits.sessions.toLocaleString('en-US')} visits` : undefined)
@@ -1310,13 +1510,15 @@ function OverviewProjectCard({
 
   const sparkPoints = waiting || unavailable
     ? []
+    : isImpressions
+    ? row.impressions.dailyPoints
     : isVisits
     ? row.visits.dailyPoints
     : row.trendPoints[metric === 'cited' ? 'cited' : 'mentioned']
 
   const sparkHeight = small ? 60 : 84
 
-  const linkSearch = !isVisits && row.hasBrandAlias && targetQueryClass === QueryClasses.branded
+  const linkSearch = isRate && row.hasBrandAlias && targetQueryClass === QueryClasses.branded
     ? { queryClass: QueryClasses.branded }
     : undefined
 
@@ -1324,7 +1526,7 @@ function OverviewProjectCard({
     <div className="relative grid min-w-0">
       <Link
         data-card=""
-        to={row.isMeasured || unavailable || isEmbed() ? '/projects/$projectName' : '/projects/$projectName/activity'}
+        to={row.isMeasured || unavailable || isEmbed() ? '/projects/$projectName' : isImpressions ? '/projects/$projectName/search-console' : '/projects/$projectName/activity'}
         params={{ projectName: row.name }}
         search={linkSearch}
         className="group flex min-w-0 flex-col overflow-hidden rounded-2xl bg-(--card) transition-colors hover:bg-(--card-on) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
@@ -1340,7 +1542,11 @@ function OverviewProjectCard({
             </span>
 
             <span className="whitespace-nowrap text-copy-14 text-secondary">
-              {waiting || unavailable ? null : isVisits ? (
+              {waiting || unavailable ? null : isImpressions ? (
+                row.impressions.through && (
+                  <span title={row.impressions.quiet ? undefined : 'Google publishes a day’s searches two or three days later'}>30 days to {formatCalendarDay(row.impressions.through)}</span>
+                )
+              ) : isVisits ? (
                 row.visits.sessions === null ? null
                   : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Last 30 days'
               ) : row.latestCheckAt ? (
@@ -1357,6 +1563,8 @@ function OverviewProjectCard({
             <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
           ) : unavailable ? (
             <span className="col-span-2 text-copy-15 text-caution">Could not load</span>
+          ) : isImpressions ? (
+            <ImpressionsFigure impressions={row.impressions} />
           ) : isVisits ? (
             row.visits.isPending ? (
               <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
@@ -1442,21 +1650,27 @@ function OverviewProjectCard({
             height={sparkHeight}
             // Teal counts citations, here as in the project's own reports.
             color={!isVisits && metric === 'cited' ? 'var(--cited)' : 'var(--you)'}
-            isPending={waiting || (!unavailable && (isVisits ? row.visits.isPending : row.reportPending))}
-            isError={isVisits ? row.visits.failed : row.reportError}
-            retryLabel={`Retry ${isVisits ? 'visits' : 'trend'} for ${row.displayName}`}
-            onRetry={isVisits ? row.visits.retry : row.retryReport}
+            isPending={waiting || (!unavailable && (isImpressions ? row.impressions.state === 'loading' : isVisits ? row.visits.isPending : row.reportPending))}
+            isError={isImpressions ? row.impressions.state === 'failed' : isVisits ? row.visits.failed : row.reportError}
+            retryLabel={`Retry ${isImpressions ? 'impressions' : isVisits ? 'visits' : 'trend'} for ${row.displayName}`}
+            onRetry={isImpressions ? row.impressions.retry : isVisits ? row.visits.retry : row.retryReport}
           />
         </div>
       </Link>
       {/* Beside the card, not in it: the card is a link itself. It stands where the line would. */}
-      {canConnect && isVisits && lacksVisits(row) && (
+      {canConnect && (isImpressions ? row.impressions.state === 'not-connected' : isVisits && lacksVisits(row)) && (
         <div className={cn('pointer-events-none absolute bottom-0 left-0', small ? 'px-5' : 'px-6')} style={{ height: sparkHeight }}>
-          <ConnectLink row={row} />
+          <ConnectLink row={row} source={isImpressions ? 'search-console' : 'analytics'} />
         </div>
       )}
     </div>
   )
+}
+
+interface RowDestination {
+  to: '/projects/$projectName' | '/projects/$projectName/activity' | '/projects/$projectName/search-console'
+  params: { projectName: string }
+  search?: { queryClass: 'branded' }
 }
 
 function OverviewTableRow({
@@ -1465,32 +1679,33 @@ function OverviewTableRow({
   canConnect,
   pendingSummary,
   showFavorable,
+  showImpressions,
+  canConnectSearch,
   onNavigate,
 }: {
   row: ProjectRowVm
   /** Some project in the list has a branded sentiment figure. */
   showFavorable: boolean
+  /** Some project in the list has Search Console. */
+  showImpressions: boolean
+  canConnectSearch: boolean
   queryClass: OverviewQueryClass
   canConnect: boolean
   pendingSummary: boolean
-  onNavigate: (target: { to: '/projects/$projectName' | '/projects/$projectName/activity'; params: { projectName: string }; search?: { queryClass: 'branded' } }) => void
+  onNavigate: (target: RowDestination) => void
 }) {
   const unavailable = !pendingSummary && row.item.missingOverview
   const shownHeld = row.selectedMentionDelta?.real !== true && row.selectedCitationDelta?.real !== true
   const useOtherDropClass = row.isMeasured && shownHeld && row.otherRealDrop !== null
   const linkClass = useOtherDropClass && row.otherRealDrop ? row.otherRealDrop.queryClass : queryClass
-  const destination: {
-    to: '/projects/$projectName' | '/projects/$projectName/activity'
-    params: { projectName: string }
-    search?: { queryClass: 'branded' }
-  } = row.isMeasured || unavailable || isEmbed()
+  const destination: RowDestination = row.isMeasured || unavailable || isEmbed()
     ? {
         to: '/projects/$projectName',
         params: { projectName: row.name },
         search: row.hasBrandAlias && linkClass === QueryClasses.branded ? { queryClass: QueryClasses.branded } : undefined,
       }
     : {
-        to: '/projects/$projectName/activity',
+        to: !row.visits.connected && row.impressions.state !== 'not-connected' ? '/projects/$projectName/search-console' : '/projects/$projectName/activity',
         params: { projectName: row.name },
       }
 
@@ -1632,6 +1847,12 @@ function OverviewTableRow({
               ) : null}
             </div>
           )}
+        </td>
+      )}
+
+      {showImpressions && (
+        <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
+          <ImpressionsCell row={row} canConnect={canConnectSearch} />
         </td>
       )}
 
