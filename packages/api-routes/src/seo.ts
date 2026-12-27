@@ -15,7 +15,7 @@ import { planScopeOptions } from './measurement-scope-options.js'
 import { createPlanPinLookup } from './plan-competitors.js'
 import { readQueryClasses } from './query-class-read.js'
 import { readQueryMentionCounts } from './visibility-report.js'
-import { domainTop10, primaryDomainIntelligence, readPreviousRanks, readSeoTrends, type PreviousRanks } from './seo-trends.js'
+import { checkedTraffic, domainTop10, primaryDomainIntelligence, readPreviousRanks, readSeoTrends, type PreviousRanks } from './seo-trends.js'
 import { readCompetitorNames } from './competitor-names.js'
 import { readGscQueryTotalsPage, readLatestGscDataDate, resolveGscRequestWindow } from './gsc-totals.js'
 import { withFeatureOutcome } from './feature-outcome.js'
@@ -857,7 +857,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     return {
       status: status(project.id), profiles: profiles(project.id), latestRun: latest ? runSummary(latest) : null, evidenceRunId: row?.id ?? null, evidenceRun: row ? runDto(row, rows.map(task => ({ status: task.status, count: 1 }))) : null,
       keywordMetricsCount: results.keywordMetrics.length, domainIntelligenceCount: results.domainIntelligence.length, rankedKeywordCount: results.rankedKeywords.length, marketRankingCount: results.marketRankings.length, competitorCount: results.competitors.length, keywordGapCount: results.keywordGaps.length,
-      summary: domain ? { target: domain.target, organicKeywords: domain.organicKeywords, inTop10: domainTop10(domain), estimatedOrganicTraffic: domain.estimatedOrganicTraffic, top1: domain.top1, top2To3: domain.top2To3, top4To10: domain.top4To10, top11To20: domain.top11To20, beyond20: domainBeyond20(domain), estimatedOrganicTrafficValueUsd: domain.estimatedOrganicTrafficValueUsd, provenance: domain.provenance } : null,
+      summary: domain ? { target: domain.target, organicKeywords: domain.organicKeywords, inTop10: domainTop10(domain), top1: domain.top1, top2To3: domain.top2To3, top4To10: domain.top4To10, top11To20: domain.top11To20, beyond20: domainBeyond20(domain), ...checkedTraffic(domain, results.rankedKeywords), provenance: domain.provenance } : null,
       rankedKeywordBands: countSeoRankedKeywordBands(results.rankedKeywords),
       keywordGapCounts: countSeoKeywordGaps(results.keywordGaps),
       topRankedKeywords: rankedKeywordPreview(results.rankedKeywords, tracked, previous, item => item.rankOrganic !== null && item.rankOrganic >= 1 && item.rankOrganic <= 10),

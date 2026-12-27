@@ -14,7 +14,7 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 import { heyClient, isEmbed } from '../../api.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
-import { dailyReadings, sourceChangeNote, type DomainTrendMetricKey } from '../../lib/seo-trend-series.js'
+import { dailyReadings, disagreementNote, sourceChangeNote, type DomainTrendMetricKey } from '../../lib/seo-trend-series.js'
 import { cn } from '../../lib/utils.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { FailedReads } from '../shared/FailedReads.js'
@@ -251,9 +251,9 @@ export function SeoOverviewView({ projectName, projectDomain, profile, runId, ov
   const readings = useMemo(() => dailyReadings(trends?.points ?? []).filter(({ pt }) => pt.organicKeywords != null || pt.inTop10 != null || pt.estimatedOrganicTraffic != null), [trends?.points])
   const earlier = trends?.earlierSources?.[0]
   const was = (metric: DomainTrendMetricKey): string | undefined => {
-    const first = readings[0]
+    const first = readings.slice(0, -1).find(({ pt }) => pt[metric] != null)
     const value = first?.pt[metric]
-    return first && value != null && readings.length > 1 ? `was ${INTEGER.format(value)} on ${formatCalendarDay(first.day)}` : undefined
+    return first && value != null ? `was ${INTEGER.format(value)} on ${formatCalendarDay(first.day)}` : undefined
   }
 
   const linkFigures = today.links.data?.groups.find(group => group.key === 'backlinks')?.figures
@@ -271,7 +271,7 @@ export function SeoOverviewView({ projectName, projectDomain, profile, runId, ov
       label: 'Sites linking to you', value: INTEGER.format(linking.value),
       detail: linksChange?.kind === 'delta' && (linksChange.direction === 'flat' ? `same ${linksChange.basis}` : <><span aria-hidden="true">{linksChange.direction === 'up' ? '↑' : '↓'}</span><span className="sr-only">{linksChange.direction}</span> {linksChange.amount} {linksChange.basis}</>),
     },
-    visits: summary?.estimatedOrganicTraffic != null && { label: 'Estimated visits', value: INTEGER.format(summary.estimatedOrganicTraffic), detail: was('estimatedOrganicTraffic') ?? 'a month' },
+    visits: summary?.estimatedTrafficDisagrees ? { label: 'Estimated visits', value: 'Left out', detail: "the provider's numbers didn't agree" } : summary?.estimatedOrganicTraffic != null && { label: 'Estimated visits', value: INTEGER.format(summary.estimatedOrganicTraffic), detail: was('estimatedOrganicTraffic') ?? 'a month' },
     ranked: (summary?.organicKeywords != null || rankedKeywordCount > 0) && { label: 'Ranked searches', value: INTEGER.format(summary?.organicKeywords ?? rankedKeywordCount), detail: was('organicKeywords') },
     firstPage: summary?.inTop10 != null && { label: 'On the first page', value: INTEGER.format(summary.inTop10), detail: was('inTop10') },
     worth: summary?.estimatedOrganicTrafficValueUsd != null && { label: 'Worth in ads', value: WHOLE_USD.format(summary.estimatedOrganicTrafficValueUsd), detail: 'a month' },
@@ -301,11 +301,12 @@ export function SeoOverviewView({ projectName, projectDomain, profile, runId, ov
   const bandsChart = hasRankings && bands.length > 1
   const totalChart = hasRankings && trends && !bandsChart && chartable('organicKeywords')
   const sourceNote = trends && sourceChangeNote(trends)
+  const visitsLeftOut = hasRankings && readings.length > 1 && trends ? disagreementNote(trends) : null
   const months = !hasRankings && demand?.monthly && demand.monthly.points.length > 1 ? demand.monthly.points : undefined
   const clicksChart = !hasRankings && clicks && clicks.daily.length > 1 ? clicks.daily : undefined
   const noTrend = hasRankings && !visitsChart && !bandsChart && !totalChart
   const side = hasRankings ? where !== null || features.length > 0 : difficulty !== undefined
-  const charts = Boolean(visitsChart || bandsChart || totalChart || months || clicksChart || noTrend)
+  const charts = Boolean(visitsChart || visitsLeftOut || bandsChart || totalChart || months || clicksChart || noTrend)
 
   return (
     <div className="@container space-y-14">
@@ -350,7 +351,11 @@ export function SeoOverviewView({ projectName, projectDomain, profile, runId, ov
           )}
           {charts && (
             <div className="min-w-0 space-y-12">
-              {visitsChart && <ChartSection title="Estimated visits a month" note={sourceNote}><SiteTotalChart label="Estimated visits a month over time" trends={trends} metric="estimatedOrganicTraffic" /></ChartSection>}
+              {(visitsChart || visitsLeftOut) && (
+                <ChartSection title="Estimated visits a month" note={[visitsChart && sourceNote, visitsLeftOut].filter(Boolean).join(' ')}>
+                  {visitsChart && <SiteTotalChart label="Estimated visits a month over time" trends={trends} metric="estimatedOrganicTraffic" />}
+                </ChartSection>
+              )}
               {bandsChart && <ChartSection title="Searches by position"><PositionsChart label="Searches by position" readings={bands} /></ChartSection>}
               {totalChart && <ChartSection title="Searches you rank for" note={visitsChart ? undefined : sourceNote}><SiteTotalChart label="Searches you rank for over time" trends={trends} metric="organicKeywords" /></ChartSection>}
               {clicksChart && <ChartSection title="Clicks from Google each day"><OneLineChart label="Clicks from Google each day" first="Day" data={clicksChart.map(day => ({ day: day.date, value: day.clicks }))} /></ChartSection>}

@@ -747,6 +747,8 @@ export const seoOverviewSchema = z.object({
     organicKeywords: z.number().int().nonnegative().nullable(),
     inTop10: z.number().int().nonnegative().nullable(),
     estimatedOrganicTraffic: z.number().nonnegative().nullable(),
+    /** See `estimatedTrafficDisagrees` on a trend point. The value in ads comes from the same estimate, so it is null too. */
+    estimatedTrafficDisagrees: z.literal(true).optional(),
     top1: z.number().int().nonnegative().nullable().optional(),
     top2To3: z.number().int().nonnegative().nullable().optional(),
     top4To10: z.number().int().nonnegative().nullable().optional(),
@@ -821,6 +823,11 @@ const seoTrendPointSchema = z.object({
   organicKeywords: z.number().int().nonnegative().nullable(),
   inTop10: z.number().int().nonnegative().nullable(),
   estimatedOrganicTraffic: z.number().nonnegative().nullable(),
+  /**
+   * The provider's site total was below the sum of its own listed searches, so one of the two is wrong and
+   * nothing says which. `estimatedOrganicTraffic` is then null, and the sum never stands in for it.
+   */
+  estimatedTrafficDisagrees: z.literal(true).optional(),
   page1: z.number().int().nonnegative().nullable(),
   /** The chosen search's organic rank for this saved refresh, if recorded. */
   rankOrganic: z.number().int().positive().nullable().optional(),

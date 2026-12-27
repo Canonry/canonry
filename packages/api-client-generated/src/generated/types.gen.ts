@@ -596,6 +596,7 @@ export type SeoOverview = {
         organicKeywords: number | null;
         inTop10: number | null;
         estimatedOrganicTraffic: number | null;
+        estimatedTrafficDisagrees?: true;
         top1?: number | null;
         top2To3?: number | null;
         top4To10?: number | null;
@@ -766,6 +767,7 @@ export type SeoTrends = {
         organicKeywords: number | null;
         inTop10: number | null;
         estimatedOrganicTraffic: number | null;
+        estimatedTrafficDisagrees?: true;
         page1: number | null;
         rankOrganic?: number | null;
         positionBands?: {
@@ -788,6 +790,7 @@ export type SeoTrends = {
             organicKeywords: number | null;
             inTop10: number | null;
             estimatedOrganicTraffic: number | null;
+            estimatedTrafficDisagrees?: true;
             page1: number | null;
             rankOrganic?: number | null;
             positionBands?: {

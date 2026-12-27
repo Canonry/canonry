@@ -12,6 +12,8 @@ import { notProbeRun } from './helpers.js'
 const EMPTY_POINT = { organicKeywords: null, inTop10: null, estimatedOrganicTraffic: null, page1: null }
 const NON_BRAND = queryClassSchema.enum['non-brand']
 const RANKED_KEYWORD_SUGGESTIONS = 100
+/** Rounding, and the moments between the provider's two answers, can put a full list slightly above its total. */
+const TRAFFIC_ROUNDING = 1.01
 const CAPABILITY = {
   [SeoTrendKinds.market]: SeoCapabilities['market-rankings'],
   [SeoTrendKinds.domain]: SeoCapabilities['domain-intelligence'],
@@ -52,6 +54,25 @@ function domainPositionBands(row: SeoDomainIntelligence): SeoPositionBands | nul
   const beyond20 = domainBeyond20(row)
   if (top1 === null || top2To3 === null || top4To10 === null || top11To20 === null || beyond20 === null) return null
   return { top3: top1 + top2To3, pos4To10: top4To10, pos11To20: top11To20, pos21Plus: beyond20 }
+}
+
+/**
+ * The site's estimated visits, checked against the searches the provider listed in the same update. A list is
+ * part of the site, so it can never add up to more than the site total. When it does, either answer can be the
+ * wrong one, and neither the total nor the sum is reported.
+ */
+export function checkedTraffic(domain: SeoDomainIntelligence, ranked: readonly SeoRankedKeyword[]): Pick<SeoDomainIntelligence, 'estimatedOrganicTraffic' | 'estimatedOrganicTrafficValueUsd'> & { estimatedTrafficDisagrees?: true } {
+  const { estimatedOrganicTraffic, estimatedOrganicTrafficValueUsd, provenance } = domain
+  const listed = new Map<string, number>()
+  for (const row of ranked) {
+    if (row.estimatedTraffic === null || !sameTarget(row.target, domain.target) || row.provenance.provider !== provenance.provider
+      || row.provenance.locationCode !== provenance.locationCode || row.provenance.languageCode !== provenance.languageCode) continue
+    listed.set(JSON.stringify([normalizeQueryText(row.keyword), row.url]), row.estimatedTraffic)
+  }
+  const sum = [...listed.values()].reduce((total, visits) => total + visits, 0)
+  return estimatedOrganicTraffic !== null && sum > estimatedOrganicTraffic * TRAFFIC_ROUNDING + 1
+    ? { estimatedOrganicTraffic: null, estimatedOrganicTrafficValueUsd: null, estimatedTrafficDisagrees: true }
+    : { estimatedOrganicTraffic, estimatedOrganicTrafficValueUsd }
 }
 
 function trendKind(profile: SeoProfileInput): SeoTrendKind | null {
@@ -115,14 +136,16 @@ function settledTask(task: SeoTaskRow): boolean {
 
 function domainObservation(job: TrendJob, tasks: SeoTaskRow[], target: SeoTarget): Observation {
   const reading = observation(job)
-  const rows = tasks.filter(settledTask).flatMap(task => task.results.domainIntelligence)
+  const settled = tasks.filter(settledTask)
+  const rows = settled.flatMap(task => task.results.domainIntelligence)
   const evidence = primaryDomainIntelligence(rows, target)
   if (!evidence) return reading
   const { provenance } = evidence
   const observedAt = normalizeInstant(provenance.collectedAt)
   if (!observedAt || provenance.locationCode !== job.profile.locationCode || provenance.languageCode !== job.profile.languageCode) return reading
   reading.source = JSON.stringify([sourceIdentity(provenance), provenance.locationCode])
-  reading.point = { ...reading.point, observedAt, organicKeywords: evidence.organicKeywords, inTop10: domainTop10(evidence), estimatedOrganicTraffic: evidence.estimatedOrganicTraffic, positionBands: domainPositionBands(evidence) }
+  const { estimatedOrganicTraffic, estimatedTrafficDisagrees } = checkedTraffic(evidence, settled.flatMap(task => task.results.rankedKeywords))
+  reading.point = { ...reading.point, observedAt, organicKeywords: evidence.organicKeywords, inTop10: domainTop10(evidence), estimatedOrganicTraffic, ...(estimatedTrafficDisagrees ? { estimatedTrafficDisagrees } : {}), positionBands: domainPositionBands(evidence) }
   return reading
 }
 
@@ -239,9 +262,11 @@ function rankedKeywords(observations: Observation[], requested?: string): { rank
 }
 
 function loadTrendCohort(db: DatabaseClient, anchor: TrendJob, projectId: string, profileId: string, target: SeoTarget, kind: SeoTrendKind, rowsForTask: (task: SeoTaskRow) => SeoMarketRanking[]) {
+  // A domain reading checks its visits against the searches listed in the same update.
+  const capabilities = kind === SeoTrendKinds.domain ? [CAPABILITY.domain, CAPABILITY.ranked] : [CAPABILITY[kind]]
   const read = (job: TrendJob): Observation => {
     const tasks = currentSeoTasks(db.select().from(seoTasks)
-      .where(and(eq(seoTasks.jobId, job.id), sql`json_extract(${seoTasks.request}, '$.capability') = ${CAPABILITY[kind]}`))
+      .where(and(eq(seoTasks.jobId, job.id), inArray(sql<string>`json_extract(${seoTasks.request}, '$.capability')`, capabilities)))
       .orderBy(seoTasks.id).all())
     switch (kind) {
       case SeoTrendKinds.market: return marketObservation(job, tasks, target, rowsForTask)

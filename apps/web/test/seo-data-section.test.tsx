@@ -2087,3 +2087,24 @@ test('after a change of source the earlier readings are a line of their own and 
   expect(within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').map(cell => cell.textContent))).toEqual([['Not recorded', '488'], ['721', 'Not recorded']])
   expect(screen.queryByText(/^was /)).toBeNull()
 })
+
+test.each([
+  ['an older update', false],
+  ['the latest update', true],
+])('visits whose numbers disagree in %s stay off the chart, and the page says why', async (_name, latest) => {
+  pinClockIn2026()
+  const api = savedSettings()
+  const leftOut = { estimatedOrganicTraffic: null, estimatedTrafficDisagrees: true as const }
+  const middle = { ...firstTrendPoint, runId: 'middle', observedAt: '2026-09-20T12:00:00Z', organicKeywords: 600, estimatedOrganicTraffic: 80 }
+  if (latest) api.once['GET /overview'] = () => json({ ...overview(simple), summary: { ...overview(simple).summary!, ...leftOut } } satisfies SeoOverview)
+  api.once['GET /trends'] = () => trendEvidence(new URL('http://localhost/trends'), {
+    points: latest ? [firstTrendPoint, middle, { ...lastTrendPoint, ...leftOut }] : [firstTrendPoint, { ...middle, ...leftOut }, lastTrendPoint],
+  })
+  await mount()
+  expect(await screen.findByText(`${latest ? 'Oct 20' : 'Sep 20'} is left out because the provider's numbers didn't agree.`)).toBeTruthy()
+  const values = (name: string) => within(screen.getByRole('table', { name })).getAllByRole('cell').map(cell => cell.textContent)
+  expect(values('Estimated visits a month over time')).toEqual(latest ? ['62', '80'] : ['62', '98'])
+  expect(values('Searches you rank for over time')).toEqual(['488', '600', '721'])
+  const figure = screen.getByText('Estimated visits').closest('div')!
+  expect(figure.textContent).toBe(latest ? "Estimated visitsLeft outthe provider's numbers didn't agree" : 'Estimated visits98was 62 on Jul 20')
+})

@@ -258,6 +258,35 @@ describe('SEO public transport parity', () => {
     expect(h.state.executions).toBe(0)
   })
 
+  it('says in the CLI that visits are left out when the provider contradicts itself', async () => {
+    const h = await fixture()
+    const target = { kind: 'domain', value: 'alpha.com', includeSubdomains: true } as const
+    const capabilities = [SeoCapabilities['domain-intelligence'], SeoCapabilities['ranked-keywords']]
+    const profile = { ...seoProfileFixture, capabilities, targets: [target], keywords: [] }
+    await h.api(h.root).putSeoProfile('alpha', 'site', profile)
+    const observedAt = new Date(Date.now() - 86_400_000).toISOString()
+    const provenance = { provider: SeoProviders.dataforseo, dataset: 'google-labs', engine: 'google' as const, locationCode: profile.locationCode, languageCode: profile.languageCode, device: 'unspecified' as const, collectedAt: observedAt, sourceUpdatedAt: null }
+    seedSeoEvidence(h.db, {
+      id: 'disagrees', projectId: 'alpha', profileId: 'site', profile, createdAt: observedAt, finishedAt: observedAt, status: 'completed',
+      tasks: capabilities.map(capability => ({
+        request: { capability, target, keywords: [], locationCode: profile.locationCode, languageCode: profile.languageCode, limit: profile.limit, tag: capability },
+        results: capability === SeoCapabilities['ranked-keywords']
+          ? { ...emptySeoResults(), rankedKeywords: [{ target, keyword: 'solar panels', url: null, rankOrganic: 2, rankAbsolute: null, searchVolume: null, estimatedTraffic: 90, cpcUsd: null, keywordDifficulty: null, serpFeatures: [], provenance }] }
+          : { ...emptySeoResults(), domainIntelligence: [{ target, organicKeywords: 8, estimatedOrganicTraffic: 30, estimatedOrganicTrafficValueUsd: 12, top1: 0, top2To3: 1, top4To10: 0, top11To20: 0, provenance }] },
+      })),
+    })
+    const output = configureCli(h.url, h.reader)
+    const reason = "Estimated traffic is left out where the provider's site total is below the sum of its own listed searches."
+    for (const [view, line] of [
+      ['trends', `${observedAt}\tdisagrees\t8\t1\tLeft out\t1\t0\t0\t7`],
+      ['overview', 'alpha.com: 8 organic keywords · 1 in top 10 · Unavailable estimated monthly traffic · Unavailable a month as ads'],
+    ]) {
+      output.mockClear()
+      await dispatchRegisteredCommand(['seo', view!, 'alpha', '--profile-id', 'site'], 'text', SEO_CLI_COMMANDS)
+      expect(output.mock.calls.map(([text]) => text)).toEqual(expect.arrayContaining([line, reason]))
+    }
+  })
+
   it('selects the same saved search through ranked trend HTTP, CLI and MCP reads', async () => {
     const h = await fixture()
     const profileId = 'default-ranks'

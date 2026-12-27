@@ -257,7 +257,7 @@ The page shows a tab for each kind of saved result, and one menu in their place 
 
 | View | What it shows |
 |---|---|
-| **Overview** | **Searches you rank for**, **On the first page** and **Estimated visits a month**, each with its trend, and **Worth in ads** when the source prices the visits. **Where you rank** splits the searches into Top 3, 4 to 10, 11 to 20, and 21 and lower. Below are lists of five: **On Google and in AI answers**, **Almost on the first page**, **Competitors ahead of you**, **Searches you're missing** and **Your best pages**. |
+| **Overview** | **Searches you rank for**, **On the first page** and **Estimated visits a month**, each with its trend, and **Worth in ads** when the source prices the visits. An update whose visits contradict the provider's own list of searches is left off that chart, with its date named. **Where you rank** splits the searches into Top 3, 4 to 10, 11 to 20, and 21 and lower. Below are lists of five: **On Google and in AI answers**, **Almost on the first page**, **Competitors ahead of you**, **Searches you're missing** and **Your best pages**. |
 | **Searches**, **Pages** | Every saved search with its position, and the pages they lead to. A menu narrows the searches to a range of positions. |
 | **Tracked** | The Google position of each tracked non-brand query, place by place, with the queries where a competitor ranks ahead. |
 | **Demand** | **Monthly volume** charted month by month, and each search with its Volume, CPC, Difficulty (0 to 100) and Intent. The chart adds up only the searches with a figure for every month shown, and says how many that is. |
@@ -276,7 +276,12 @@ canonry seo trends example --profile-id us-organic --keyword "solar installer" -
 ```
 
 The stored read is `GET /projects/:name/seo/trends` and MCP
-`canonry_seo_trends`. Observations share the measurement scope, primary target,
+`canonry_seo_trends`. When the provider's
+site total for visits is below the sum of the searches it listed in the same
+update, one of the two is wrong and nothing says which. That reading has
+`estimatedTrafficDisagrees: true` and a null `estimatedOrganicTraffic`; the sum
+never replaces it, and changes skip it. The overview's `summary` does the same,
+with no value in ads. Its other figures stay. Observations share the measurement scope, primary target,
 and relevant source settings. Renaming a profile preserves comparable history.
 Market observations also share the query and market basket and search settings.
 A trend change compares the first and latest reported value in the range.

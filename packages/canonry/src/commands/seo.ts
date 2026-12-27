@@ -144,6 +144,8 @@ export async function cancelSeoRun(project: string, id: string, format: CliForma
   if (!printSeoJson(value, format)) printSeoRun(value)
 }
 
+const TRAFFIC_LEFT_OUT = 'Estimated traffic is left out where the provider\'s site total is below the sum of its own listed searches.'
+
 export async function showSeoOverview(project: string, query: SeoEvidenceQuery, format: CliFormat): Promise<void> {
   const value = await createApiClient().getSeoOverview(project, query)
   if (printSeoJson(value, format)) return
@@ -152,6 +154,7 @@ export async function showSeoOverview(project: string, query: SeoEvidenceQuery, 
   if (value.latestRun) printSeoRun(value.latestRun)
   console.log(`Saved rows: ${value.keywordMetricsCount} keyword metrics · ${value.rankedKeywordCount} ranked keywords · ${value.domainIntelligenceCount} domain summaries · ${value.marketRankingCount} market rankings · ${value.competitorCount} competitors · ${value.keywordGapCount} keyword gaps`)
   if (value.summary) console.log(`${value.summary.target.value}: ${value.summary.organicKeywords ?? 'Unavailable'} organic keywords · ${value.summary.inTop10 ?? 'Unavailable'} in top 10 · ${value.summary.estimatedOrganicTraffic ?? 'Unavailable'} estimated monthly traffic · ${value.summary.estimatedOrganicTrafficValueUsd == null ? 'Unavailable' : `$${Math.round(value.summary.estimatedOrganicTrafficValueUsd).toLocaleString('en-US')}`} a month as ads`)
+  if (value.summary?.estimatedTrafficDisagrees) console.log(TRAFFIC_LEFT_OUT)
   if (value.aiAnswers && value.aiAnswers.total > 0) {
     console.log(`On Google and in AI answers: ${value.aiAnswers.total} tracked non-brand searches`)
     console.log('Search\tGoogle position\tAI answers that mention you\tStanding')
@@ -212,9 +215,10 @@ export async function showSeoTrends(project: string, query: SeoTrendsQuery, form
   printChange('Change in top-10 rankings', value.changes.inTop10)
   printChange('Change in estimated organic traffic', value.changes.estimatedOrganicTraffic)
   console.log('Observed at\tRefresh ID\tRanked searches\tIn the top 10\tEstimated organic traffic\tTop 3\t4-10\t11-20\t21+')
-  const reading = (point: SeoTrendPoint) => `${display(point.organicKeywords)}\t${display(point.inTop10)}\t${display(point.estimatedOrganicTraffic)}\t${display(point.positionBands?.top3 ?? null)}\t${display(point.positionBands?.pos4To10 ?? null)}\t${display(point.positionBands?.pos11To20 ?? null)}\t${display(point.positionBands?.pos21Plus ?? null)}`
+  const reading = (point: SeoTrendPoint) => `${display(point.organicKeywords)}\t${display(point.inTop10)}\t${point.estimatedTrafficDisagrees ? 'Left out' : display(point.estimatedOrganicTraffic)}\t${display(point.positionBands?.top3 ?? null)}\t${display(point.positionBands?.pos4To10 ?? null)}\t${display(point.positionBands?.pos11To20 ?? null)}\t${display(point.positionBands?.pos21Plus ?? null)}`
   for (const point of value.points) console.log(`${point.observedAt}\t${point.runId}\t${reading(point)}`)
   printEarlierSources(value, reading)
+  if ([...value.points, ...(value.earlierSources ?? []).flatMap(source => source.points)].some(point => point.estimatedTrafficDisagrees)) console.log(TRAFFIC_LEFT_OUT)
 }
 
 export async function showSeoKeywordMetrics(project: string, query: SeoEvidenceQuery, format: CliFormat): Promise<void> {

@@ -1,4 +1,4 @@
-import type { SeoTrends } from '@canonry/canonry-contracts'
+import { formatCalendarDay, type SeoTrends } from '@canonry/canonry-contracts'
 import type { TrendCardPoint } from '../components/shared/TrendCard.js'
 import { viewerIsoDay } from './format-helpers.js'
 
@@ -22,6 +22,17 @@ export function seoTrendSeries(points: readonly Reading[], earlier: readonly Rea
     if (pt[key] != null) days.set(day, { ...days.get(day), date: day, current: pt[key] })
   }
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** The updates left off the visits chart because the provider's own numbers contradict each other. */
+export function disagreementNote(trends: SeoTrends): string | null {
+  const points = [trends.points, trends.earlierSources?.[0]?.points ?? []]
+  const days = [...new Set(points.flatMap(series => dailyReadings(series).flatMap(({ day, pt }) => pt.estimatedTrafficDisagrees ? [day] : [])))].sort((a, b) => a.localeCompare(b))
+  if (days.length === 0) return null
+  if (days.length > 3) return `${days.length} updates are left out because the provider's numbers didn't agree.`
+  const names = days.map(day => formatCalendarDay(day))
+  const listed = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)} are` : `${names[0]} is`
+  return `${listed} left out because the provider's numbers didn't agree.`
 }
 
 /** Why the chart has two lines. Every earlier source is named, although only the newest of them is drawn. */

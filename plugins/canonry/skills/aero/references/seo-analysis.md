@@ -52,7 +52,7 @@ Analysis never requires a refresh intent. Keep credentials and hosted financial 
 
 ## Read trends
 
-Use `canonry_seo_trends` with the selected `profileId` and a 30-, 90- or 180-day window.
+Use `canonry_seo_trends` with the selected `profileId` and a 30-, 90- or 180-day window. `estimatedTrafficDisagrees: true` means the provider's site total was below the sum of its own listed searches: say the visits are unknown for that update, and do not add up the list instead.
 The first target's domain readings cover ranked searches, the top 10 and estimated
 organic traffic. Market readings count tracked non-brand query assignments on page
 one across comparable refreshes. For ranked-keyword profiles, select one search

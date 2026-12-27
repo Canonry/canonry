@@ -2,7 +2,7 @@ import { afterEach, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { gscSearchData, seoJobs, seoProfiles } from '@canonry/canonry-db'
 import {
-  SeoCapabilities, SeoMarketRankingSearchStatuses, SeoProviders, SeoRunStatuses, emptySeoResults, queryClassSchema, seoRankedKeywordListSchema, seoTrendsSchema,
+  SeoCapabilities, SeoMarketRankingSearchStatuses, SeoProviders, SeoRunStatuses, emptySeoResults, queryClassSchema, seoRankedKeywordListSchema, seoOverviewSchema, seoTrendsSchema,
   type SeoAdapterRequest, type SeoDomainIntelligence, type SeoMarketRanking, type SeoProfileInput, type SeoRankedKeyword,
 } from '@canonry/canonry-contracts'
 import { createSeoHarness, seedSeoEvidence, seedSeoKey, seoProfileFixture } from './seo-fixture.js'
@@ -276,4 +276,42 @@ it('counts known page-one memberships in a fixed market basket and keeps unverif
   expect(readings(back.points)).toEqual([...readings(result.points), ['switched-back', 2]])
   expect(back.changes.page1).toMatchObject({ difference: 2, basis: { observedAt: instant('2026-08-01') } })
   expect(back.earlierSources?.map(source => [source.connectionId, readings(source.points)])).toEqual([['rankings', [['after-switch', 0]]]])
+})
+
+it.each([
+  ['the total too low', 40, [90, 30]],
+  ['the list too high', 100, [900, 300]],
+])('leaves visits out of an update with %s, and never uses the sum', async (_name, total, listed) => {
+  const h = harness()
+  const profile = { ...domainProfile, targets: [target], capabilities: [SeoCapabilities['domain-intelligence'], SeoCapabilities['ranked-keywords']] }
+  h.db.insert(seoProfiles).values({ id: 'main', projectId: 'alpha', revision: 1, input: profile, createdAt: instant('2026-08-01'), updatedAt: instant('2026-08-01') }).run()
+  const seed = (id: string, date: string, visits: number, list: number[]) => {
+    const domain = domainRow(instant(date), { organicKeywords: 30, estimatedOrganicTraffic: visits, estimatedOrganicTrafficValueUsd: 55 })
+    const task = { target, keywords: [], locationCode: 2840, languageCode: 'en', limit: 100, tag: id }
+    const row = (estimatedTraffic: number, index: number, url = '/page') => ({
+      target, keyword: `search ${index}`, url, rankOrganic: 3, rankAbsolute: 3, searchVolume: 100, estimatedTraffic,
+      cpcUsd: null, keywordDifficulty: null, serpFeatures: [], provenance: domain.provenance,
+    })
+    seedSeoEvidence(h.db, { id, projectId: 'alpha', profileId: 'main', profile, createdAt: instant(date), finishedAt: `${date}T15:00:00.000Z`, status: 'completed', tasks: [
+      { request: { ...task, capability: SeoCapabilities['domain-intelligence'] }, results: { ...emptySeoResults(), domainIntelligence: [domain] } },
+      // The provider can repeat a row, which is one search and not two.
+      { request: { ...task, capability: SeoCapabilities['ranked-keywords'] }, results: { ...emptySeoResults(), rankedKeywords: [...list.map((visits, index) => row(visits, index)), row(list[0]!, 0)] } },
+    ] })
+  }
+  seed('agrees', '2026-08-01', 120, [90, 30])
+  seed('rounded', '2026-08-10', 119.6, [90, 30])
+  seed('disagrees', '2026-08-20', total, listed)
+  const read = async () => seoTrendsSchema.parse((await h.app.inject({ url: `${base}?profileId=main` })).json())
+  const trends = await read()
+  expect(trends.points.map(point => [point.runId, point.organicKeywords, point.estimatedOrganicTraffic, point.estimatedTrafficDisagrees])).toEqual([
+    ['agrees', 30, 120, undefined], ['rounded', 30, 119.6, undefined], ['disagrees', 30, null, true],
+  ])
+  const overview = async () => seoOverviewSchema.parse((await h.app.inject({ url: `${base.replace('trends', 'overview')}?profileId=main` })).json())
+  expect((await overview()).summary).toMatchObject({ organicKeywords: 30, estimatedOrganicTraffic: null, estimatedOrganicTrafficValueUsd: null, estimatedTrafficDisagrees: true })
+
+  seed('agrees-again', '2026-08-30', 150, [90, 30])
+  expect((await read()).changes.estimatedOrganicTraffic).toMatchObject({ difference: 30 })
+  const { summary } = await overview()
+  expect(summary).toMatchObject({ estimatedOrganicTraffic: 150, estimatedOrganicTrafficValueUsd: 55 })
+  expect(summary).not.toHaveProperty('estimatedTrafficDisagrees')
 })
