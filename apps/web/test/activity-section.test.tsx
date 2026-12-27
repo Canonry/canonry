@@ -2373,3 +2373,42 @@ test('AI traffic history says recording stopped when the whole window is past th
   // Not the measured-empty message, which would claim the window was measured.
   expect(screen.queryByText('No AI activity recorded in this period.')).toBeNull()
 })
+
+test('more figures, landing pages by source and the server count each wait one click away', async () => {
+  window.localStorage.clear()
+  const events: string[] = []
+  onTestFinished(mockConnectedGa({
+    '/ga/traffic': () => jsonResponse(gaTrafficResponse({ ...AI_TRAFFIC, topPages: [
+      { landingPage: '/pricing', sessions: 80, organicSessions: 50, directSessions: 20, users: 60, organicShare: 0.625 },
+      { landingPage: '/', sessions: 30, organicSessions: 0, directSessions: 30, users: 20, organicShare: 0 },
+    ] })),
+    '/traffic/events': (url) => {
+      events.push(`${url.searchParams.get('kind')} ${url.searchParams.get('since')} ${url.searchParams.get('until')}`)
+      return jsonResponse({
+        events: [], eventRows: { total: 0, returned: 0, truncated: false }, totals: { aiReferralLandedHits: 57 },
+        series: { granularity: 'day', coverageStart: '2026-03-10T00:00:00.000Z', trends: {}, points: [{ bucket: '2026-03-30', measured: true, aiReferralLandedHits: 57 }] },
+      })
+    },
+  }))
+  renderActivityWithRouter(<ActivitySection projectName="test-project" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'More figures' }))
+  expect(screen.getAllByRole('tab').map(tab => tab.getAttribute('aria-label')?.split(' ')[0])).toEqual(expect.arrayContaining(['Visitors', 'New', 'Page', 'Time', 'Left']))
+  fireEvent.click(screen.getByRole('button', { name: 'Back to visits' }))
+  expect(screen.getByRole('tab', { name: /^Visits/ }).getAttribute('aria-selected')).toBe('true')
+
+  const open = (title: string) => {
+    const fold = screen.getByText(title).closest('details')!
+    fold.open = true
+    fireEvent(fold, new Event('toggle'))
+  }
+  open('Landing pages by source')
+  const table = await screen.findByRole('table', { name: 'Landing pages by source' })
+  expect(within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').slice(1).map(cell => cell.textContent)))
+    .toEqual([['80', '50', '20', '12'], ['30', '0', '30', '0']])
+
+  expect(events).toEqual([])
+  open('AI visits, counted two ways')
+  expect(await screen.findByText('57')).toBeTruthy()
+  expect(screen.getByText(/never added up\. Server visits start Mar 10/)).toBeTruthy()
+  expect(events).toEqual(['ai-referral 2026-03-01T00:00:00.000Z 2026-03-31T00:00:00.000Z'])
+})

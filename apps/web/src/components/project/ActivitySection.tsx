@@ -20,12 +20,14 @@ import {
   ActivityLoadingState,
   activityPageLabel,
   activityPointDeltaChange,
+  activityRelativeRatioChange,
   formatDateSpan,
   platformColors,
   PlatformColumnsChart,
   SectionHeading,
   SortHeader,
 } from './ActivityParts.js'
+import { AiVisitsTwoWays, LandingPagesBySource } from './ActivityDepth.js'
 import { ActivityPagesReport, type ActivityPagesSortKey } from './ActivityPagesReport.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import type { SortDir } from '../shared/SortableHeader.js'
@@ -36,6 +38,7 @@ import { FailedReads } from '../shared/FailedReads.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { ExportRows } from './ReportTools.js'
 import { PageHead } from './page-head.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import {
@@ -166,7 +169,19 @@ export const ACTIVITY_COPY = {
 export type ActivityReport = 'visitors' | 'pages' | 'social'
 export type ActivityChannelKey = 'organic' | 'social' | 'direct' | 'ai' | 'other'
 export type ActivityFullList = 'assistants' | 'pages' | `channel:${ActivityChannelKey}`
-type VisitorMetricKey = 'sessions' | 'organicSessions' | 'ai' | 'engagementRate' | 'keyEvents'
+const VISITOR_METRICS = ['sessions', 'organicSessions', 'ai', 'engagementRate', 'keyEvents'] as const
+/** One click further: who the visitors are and how they read. */
+const MORE_VISITOR_METRICS = ['activeUsers', 'newUsers', 'views', 'averageEngagementTimeSeconds', 'bounceRate'] as const
+type MoreVisitorMetric = (typeof MORE_VISITOR_METRICS)[number]
+type VisitorMetricKey = (typeof VISITOR_METRICS)[number] | MoreVisitorMetric
+const isMoreMetric = (key: VisitorMetricKey): key is MoreVisitorMetric => (MORE_VISITOR_METRICS as readonly string[]).includes(key)
+const MORE_METRIC_WORDS: Record<MoreVisitorMetric, { label: string; help?: string }> = {
+  activeUsers: { label: 'Visitors', help: 'Active users in Google Analytics: people who engaged with the site at least once' },
+  newUsers: { label: 'New visitors', help: 'People Google Analytics had not seen on this site before' },
+  views: { label: 'Page views' },
+  averageEngagementTimeSeconds: { label: 'Time per visitor', help: 'Average engagement time: how long pages were open and in view, for each active user' },
+  bounceRate: { label: 'Left at once', help: 'Bounce rate: visits under 10 seconds with one page and no key event' },
+}
 
 type ActivitySelection = SourceSelection & {
   activityReport?: ActivityReport
@@ -814,6 +829,7 @@ export function ClickThroughActivity({
   } else {
     body = (
       <ActivityVisitorsReport
+        projectName={projectName}
         window={activeWindow}
         overview={ga.overview}
         traffic={ga.traffic}
@@ -903,6 +919,7 @@ function aggregateAiLandingPages(pages: ApiGaTraffic['aiReferralLandingPages']) 
 }
 
 function ActivityVisitorsReport({
+  projectName,
   window,
   overview,
   traffic,
@@ -915,6 +932,7 @@ function ActivityVisitorsReport({
   onOpenList,
   syncPrompt,
 }: {
+  projectName: string
   window: GaOverviewWindow
   overview: GaOverviewResponse | null
   traffic: ApiGaTraffic | null
@@ -927,7 +945,8 @@ function ActivityVisitorsReport({
   onOpenList: (list: ActivityFullList) => void
   syncPrompt?: ReactNode
 }) {
-  const [selectedMetric, setSelectedMetric] = usePageChoice<VisitorMetricKey>('activityShow', 'sessions', ['sessions', 'organicSessions', 'ai', 'engagementRate', 'keyEvents'])
+  const [selectedMetric, setSelectedMetric] = usePageChoice<VisitorMetricKey>('activityShow', 'sessions', [...VISITOR_METRICS, ...MORE_VISITOR_METRICS])
+  const showsMore = isMoreMetric(selectedMetric)
 
   const windowDays = GA_OVERVIEW_WINDOW_DAYS[window]
   const totals = overview?.totals
@@ -1079,6 +1098,33 @@ function ActivityVisitorsReport({
     },
   ]
 
+  const moreFigures = MORE_VISITOR_METRICS.map((key): TrendCardFigure => {
+    const { label, help } = MORE_METRIC_WORDS[key]
+    const current = totals?.[key] ?? null
+    const previous = previousTotals?.[key] ?? null
+    const seconds = key === 'averageEngagementTimeSeconds'
+    const exact = (value: number) => formatGaOverviewValue(key, value)
+    // A day without a visit has no rate, and one bounce fewer is good news.
+    const change = seconds
+      ? activityRelativeRatioChange(current, previous, previousTotals?.activeUsers ?? null, changeBasis, exact)
+      : key === 'bounceRate'
+        ? activityPointDeltaChange(current, previous, previousTotals?.sessions ?? null, changeBasis)
+        : activityDailyCountChange(current, previous, changeBasis)
+    return {
+      key, label, help,
+      value: current === null ? missingText : formatGaOverviewValue(key, current, { compact: true }),
+      exactValue: current === null ? undefined : exact(current),
+      soft: current === null,
+      interactive: true,
+      change: key === 'bounceRate' && change.kind === 'delta' && change.tone !== 'neutral'
+        ? { ...change, tone: change.tone === 'better' ? 'worse' : 'better' } : change,
+      series: days.map(day => ({ date: day.date, previousDate: day.previousDate, current: day.values[key], previous: day.previousValues[key] })),
+      formatValue: value => formatGaOverviewValue(key, value, { compact: true }),
+      formatExact: exact,
+      allowDecimals: key === 'bounceRate',
+    }
+  })
+
   const coverage = traffic?.listCoverage
   const defaultSpan = traffic ? formatWindow(traffic.windowStart, traffic.windowEnd) : null
   const channelsDateLabel = coverage?.channels.from && coverage.channels.to
@@ -1181,13 +1227,14 @@ function ActivityVisitorsReport({
         frame="none"
         mode="single"
         showChartData={false}
-        groups={[{ key: 'visitors', figures }]}
+        groups={[{ key: showsMore ? 'more' : 'visitors', figures: showsMore ? moreFigures : figures }]}
         selected={[selectedMetric]}
-        onSelect={key => {
-          if (key === 'sessions' || key === 'organicSessions' || key === 'ai' || key === 'engagementRate' || key === 'keyEvents') {
-            setSelectedMetric(key)
-          }
-        }}
+        onSelect={key => setSelectedMetric(key as VisitorMetricKey)}
+        controls={overview && (
+          <Button type="button" variant="ghost" size="lg" onClick={() => setSelectedMetric(showsMore ? 'sessions' : 'activeUsers')}>
+            {showsMore ? 'Back to visits' : 'More figures'}
+          </Button>
+        )}
         aside={selectedMetric !== 'ai' && hasPreviousData ? `Compared with the ${windowDays} days before` : undefined}
         currentLabel="This period"
         previous={selectedMetric === 'ai' ? undefined : { label: `${windowDays} days before`, available: true }}
@@ -1266,6 +1313,13 @@ function ActivityVisitorsReport({
             ) : undefined}
           />
         </section>
+      </div>
+
+      <div className="mt-14 space-y-4">
+        {traffic && <LandingPagesBySource projectName={projectName} traffic={traffic} dates={pagesDateLabel} />}
+        {overview?.current.startDate && overview.current.endDate && !unread && (
+          <AiVisitsTwoWays projectName={projectName} start={overview.current.startDate} end={overview.current.endDate} google={aiSeries} googleVisits={aiSessions} />
+        )}
       </div>
     </div>
   )
@@ -1440,6 +1494,12 @@ function ActivityFullListView({
                 }}
               />
             ) : null}
+            <div className={showSearch ? undefined : 'ml-auto'}>
+              <ExportRows project={projectName} name={isAssistants ? 'ai-assistants' : 'landing-pages'} rows={filteredRows} columns={[
+                { key: 'name', label: isAssistants ? 'Assistant' : 'Page', value: (row: FullListRow) => row.rawLabel },
+                { key: 'visits', label: 'Visits', value: (row: FullListRow) => row.sessions },
+              ]} />
+            </div>
           </div>
 
           {filteredRows.length === 0 ? (

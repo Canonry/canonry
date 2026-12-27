@@ -6,6 +6,8 @@ import {
   formatDurationSeconds,
   formatGaOverviewValue,
   formatNumber,
+  formatPercent,
+  RatioUnits,
   GA_OVERVIEW_WINDOW_DAYS,
   GA_PAGE_LOW_TRAFFIC_THRESHOLD,
   type GaOverviewResponse,
@@ -18,6 +20,8 @@ import { DataTableSearch, MiddleTruncatedText, ShowMoreRows, urlSearchText } fro
 import { EmptyState } from '../shared/EmptyState.js'
 import { SortableHeader } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
+import type { ReportColumn } from './GscReportTable.js'
+import { ColumnsMenu, ExportRows, useReportColumns } from './ReportTools.js'
 import {
   activityDailyCountChange,
   ActivityErrorState,
@@ -71,6 +75,15 @@ function sortGaPages(rows: readonly GaPageMetric[], sort: ActivityPagesSortKey, 
   })
 }
 
+const PAGE_COLUMNS: readonly ReportColumn<GaPageMetric>[] = [
+  { key: 'page', label: 'Page', value: row => row.pagePath },
+  { key: 'views', label: 'Views', value: row => row.screenPageViews },
+  { key: 'visitors', label: 'Visitors', value: row => row.activeUsers },
+  { key: 'time', label: 'Average time', value: row => row.averageEngagementSeconds, csv: row => row.averageEngagementSeconds === null ? '' : Math.round(row.averageEngagementSeconds) },
+  { key: 'visits', label: 'Visits', more: true, value: row => row.sessions, render: row => row.sessions.toLocaleString('en-US') },
+  { key: 'share', label: 'Share of views', more: true, value: row => row.viewShare, render: row => row.viewShare === null ? '' : formatPercent(row.viewShare, RatioUnits.fraction) },
+]
+
 const INITIAL_PAGE_ROWS = 10
 const SHOW_MORE_PAGE_STEP = 100
 
@@ -122,6 +135,9 @@ export function ActivityPagesReport({
     staleTime: TRAFFIC_STALE_MS,
     placeholderData: keepPreviousData,
   })
+
+  const columns = useReportColumns('activity-pages', PAGE_COLUMNS)
+  const picked = columns.shown.filter(column => column.more)
 
   const windowDays = GA_OVERVIEW_WINDOW_DAYS[window]
   const totals = overview?.totals
@@ -305,6 +321,10 @@ export function ActivityPagesReport({
               }}
             />
           ) : null}
+          <div className={`flex flex-wrap items-center gap-3 ${showSearch ? '' : 'ml-auto'}`}>
+            <ColumnsMenu columns={columns} />
+            <ExportRows project={projectName} name="pages" columns={PAGE_COLUMNS} rows={filteredPages} />
+          </div>
         </div>
 
         {pagesQuery.isPending ? (
@@ -332,6 +352,7 @@ export function ActivityPagesReport({
                   <col className="w-[140px]" />
                   <col className="w-[140px]" />
                   <col className="w-[160px]" />
+                  {picked.map(column => <col key={column.key} className="w-[140px]" />)}
                 </colgroup>
                 <thead>
                   <tr>
@@ -362,6 +383,7 @@ export function ActivityPagesReport({
                       align="right"
                       title={activeSort === 'time' ? 'Sort by time, shortest first' : 'Sort by time, longest first'}
                     />
+                    {picked.map(column => <th key={column.key} scope="col" className="h-11 pl-4 text-right text-copy-14 font-normal text-secondary">{column.label}</th>)}
                   </tr>
                 </thead>
                 <tbody>
@@ -391,6 +413,9 @@ export function ActivityPagesReport({
                             formatDurationSeconds(row.averageEngagementSeconds!)
                           )}
                         </td>
+                        {picked.map(column => (
+                          <td key={column.key} className="h-15 pl-4 text-right text-copy-15 tabular-nums text-secondary">{column.render?.(row)}</td>
+                        ))}
                       </tr>
                     )
                   })}
