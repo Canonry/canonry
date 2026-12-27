@@ -275,7 +275,7 @@ function compile(fn) {
     const published = eq('surface', atom('advanced-overview'))
     const report = and('(not embed)', published, eq(tab, atom('overview')))
     const tracked = and('(not embed)', oneOf(tab, ['queries', 'discovery']), eq('workspace', atom('tracked')), eq('state', atom('ready')), eq('mode', atom('advanced')))
-    const wide = and('(not embed)', published, 'scoped', oneOf(tab, ['activity', 'traffic', 'agent-readiness', 'conversions', 'search-console', 'backlinks', 'history', 'local']))
+    const wide = and('(not embed)', published, 'scoped', oneOf(tab, ['activity', 'traffic', 'agent-readiness', 'conversions', 'search-console', 'backlinks', 'history', 'local', 'opportunities']))
     const picker = choose('unavailable', atom('scope-unavailable'), atom('tracking-picker'))
     return prove([context], map({ kind: choose(tracked, picker, choose(wide, atom('project-wide'), choose(report, atom('report-picker'), atom('none')))) }))
   }
