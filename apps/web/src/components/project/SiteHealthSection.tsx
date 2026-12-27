@@ -73,6 +73,8 @@ import { PageHead } from './page-head.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { Field, Fields, Saves, Tick, Ticks } from '../shared/SettingRows.js'
 import { CountTabs } from '../shared/CountTabs.js'
+import { readinessFixes } from '../../lib/opportunities.js'
+import { ReadinessFixesTable } from './ReadinessFixes.js'
 import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { MANAGED_SCANS_COPY, ManagedSweepStatus } from './ManagedSweepStatus.js'
@@ -110,6 +112,7 @@ type PrimaryView = 'score' | 'pages'
 type ListTabId = 'fix' | 'look' | 'fixed' | 'checks' | 'pages' | 'out' | 'dead'
 
 const INITIAL_LIST_ROWS = 10
+const FIRST_FIXES = 5
 const INITIAL_OPENED_PAGES = 8
 const INITIAL_DEAD_LINK_SOURCES = 4
 const MAX_CURSOR_PAGES = 60
@@ -1620,6 +1623,7 @@ export function SiteHealthSection({
   const listTabsId = useId()
   const metricTabsId = useId()
   const budgetFieldId = useId()
+  const firstFixesId = useId()
   const listHeadingRef = useRef<HTMLDivElement>(null)
   const pinnedPageButtonRef = useRef<HTMLButtonElement>(null)
   const showMoreRef = useRef<HTMLButtonElement>(null)
@@ -2058,10 +2062,13 @@ export function SiteHealthSection({
     return map
   }, [factorPages, graphPages, scoredPages])
 
-  const factorsWeakestFirst = useMemo<SiteAuditFactorSummaryDto[]>(
-    () => [...(score?.factors ?? [])].sort((left, right) => left.avgScore - right.avgScore),
+  // The same order as "Fix these first". Scans without points fall back to the weakest score.
+  const factorsByPoints = useMemo<SiteAuditFactorSummaryDto[]>(
+    () => [...(score?.factors ?? [])].sort((left, right) => (right.potentialPoints ?? -1) - (left.potentialPoints ?? -1) || left.avgScore - right.avgScore),
     [score?.factors],
   )
+  const hasPoints = factorsByPoints.some(factor => factor.potentialPoints != null)
+  const firstFixes = useMemo(() => score && hasPoints ? readinessFixes(score).slice(0, FIRST_FIXES) : [], [hasPoints, score])
 
   const factorNameMap = useMemo(() => {
     const map = new Map<string, string>()
@@ -2083,8 +2090,8 @@ export function SiteHealthSection({
     if (fixedIssues.length > 0) {
       tabs.push(['fixed', 'Fixed', fixedIssues.length])
     }
-    if (factorsWeakestFirst.length > 0) {
-      tabs.push(['checks', 'Checks', factorsWeakestFirst.length])
+    if (factorsByPoints.length > 0) {
+      tabs.push(['checks', 'Checks', factorsByPoints.length])
     }
     if (detailsEnabled && scoredPagesTotal > 0) {
       tabs.push(['pages', 'Pages', scoredPagesTotal])
@@ -2100,7 +2107,7 @@ export function SiteHealthSection({
     actionableIssues.length,
     deadLinkDetailsEnabled,
     detailsEnabled,
-    factorsWeakestFirst.length,
+    factorsByPoints.length,
     fixedIssues.length,
     groupedDeadLinks.length,
     issuesUsable,
@@ -2151,6 +2158,16 @@ export function SiteHealthSection({
       listHeadingRef.current?.scrollIntoView?.({ block: 'nearest' })
     })
   }, [rootHost])
+
+  const showChecks = useCallback((factorId: string | null) => {
+    setRequestedTab('checks')
+    setSearchByTab(prev => ({ ...prev, checks: '' }))
+    setOpenRowKey(factorId)
+    setPinnedPageUrl(null)
+    queueMicrotask(() => {
+      listHeadingRef.current?.scrollIntoView?.({ block: 'start' })
+    })
+  }, [setRequestedTab])
 
   const openFindingsFromCheck = useCallback((targetTab: 'fix' | 'look', searchLabel: string) => {
     setRequestedTab(targetTab)
@@ -2698,10 +2715,10 @@ export function SiteHealthSection({
 
   const renderChecksRows = () => {
     const filtered = normalizedSearch
-      ? factorsWeakestFirst.filter(factor =>
+      ? factorsByPoints.filter(factor =>
           `${plainFactorName(factor.id, factor.name)} ${factor.name}`.toLocaleLowerCase().includes(normalizedSearch),
         )
-      : factorsWeakestFirst
+      : factorsByPoints
     const visible = filtered.slice(0, currentVisibleLimit)
 
     return (
@@ -2718,6 +2735,7 @@ export function SiteHealthSection({
                   <th scope="col" className="w-[160px] pr-4 text-right font-medium">Pages that pass</th>
                   <th scope="col" className="w-[130px] pr-4 text-right font-medium">Partly pass</th>
                   <th scope="col" className="w-[120px] pr-4 text-right font-medium">Fail</th>
+                  {hasPoints && <th scope="col" className="w-[150px] pr-4 text-right font-medium">Points to gain</th>}
                   <th scope="col" className="w-12"><span className="sr-only">Details</span></th>
                 </tr>
               </thead>
@@ -2767,6 +2785,12 @@ export function SiteHealthSection({
                           {factor.pagesFailing.toLocaleString('en-US')}
                           <span className="md:hidden"> fail</span>
                         </td>
+                        {hasPoints && (
+                          <td className={cn('w-[150px] py-4 pr-4 text-right text-copy-14 tabular-nums text-primary', PHONE_ROW_FACT)}>
+                            {factor.potentialPoints == null ? <span className="text-secondary">Not known</span> : factor.potentialPoints.toFixed(1)}
+                            <span className="md:hidden text-secondary"> points to gain</span>
+                          </td>
+                        )}
                         <td className={cn('py-4 text-right', PHONE_ROW_ARROW)}>
                           <button
                             type="button"
@@ -2781,7 +2805,7 @@ export function SiteHealthSection({
                       </tr>
                       {isOpen && (
                         <tr data-opened="" className="border-b border-(--line-row) max-md:block">
-                          <td colSpan={6} className="pb-5 pt-2 max-md:block">
+                          <td colSpan={hasPoints ? 7 : 6} className="pb-5 pt-2 max-md:block">
                             <CheckDetailPanel
                               factor={factor}
                               recommendations={crossCutting?.topRecommendations ?? []}
@@ -3444,6 +3468,7 @@ export function SiteHealthSection({
               runId={resolvedRunId}
               score={score}
               onOpenChecksTab={() => selectListTab('checks')}
+              showWeakest={firstFixes.length === 0}
               integrated
             />
           ) : (
@@ -3451,6 +3476,25 @@ export function SiteHealthSection({
           )}
         </div>
       </div>
+
+      {firstFixes.length > 0 && (
+        <section aria-labelledby={firstFixesId}>
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
+            <div>
+              <h2 id={firstFixesId} className="text-heading-18 text-primary">Fix these first</h2>
+              <p className="mt-1 text-copy-14 text-secondary">About how many points each could add to the site score if every page passed in full</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => showChecks(null)}
+              className="text-copy-14 text-(--you) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+            >
+              All {factorsByPoints.length} checks
+            </button>
+          </div>
+          <ReadinessFixesTable headingId={firstFixesId} fixes={firstFixes} onOpen={showChecks} />
+        </section>
+      )}
 
       {/* 7-tab unified list (AR-7..12) */}
       {availableTabs.length > 0 && activeTab && (

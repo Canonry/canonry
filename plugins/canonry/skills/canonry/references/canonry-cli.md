@@ -699,6 +699,12 @@ cnry content dismiss <project> <targetRef> --addressed-url https://example.com/p
 cnry content restore <project> <targetRef> --format json
 ```
 
+Each content target can carry `citationAnswers`: how many recent answers with
+sources were `checked`, and how many of them were `citing` the site.
+`mostCitedCompetitor.answers` counts those answers for the tracked competitor
+cited most, across its pages; `winningCompetitor.citationCount` is for one page.
+`queryClass` says whether the query names the project.
+
 Use a `targetRef` from the content-target response. Dismissal records remain
 project-scoped and hide that recommendation on later content reads. Listing
 uses `GET /projects/:name/content/dismissals`; dismiss uses `POST` with
@@ -709,7 +715,8 @@ MCP acknowledge it as `{ targetRef, restored: true }`. A missing record returns
 the API's not-found error.
 
 All three commands support `json` and `jsonl`. The list JSON envelope is
-`{ dismissals: [...] }`; JSONL streams its records. Dismiss and restore return
+`{ dismissals: [...] }`; JSONL streams its records. Each record names its
+`query` and `action`, or null for both when the query is no longer tracked. Dismiss and restore return
 one document. MCP equivalents are `canonry_content_dismissals` (read),
 `canonry_content_dismiss` (write), and `canonry_content_restore` (write), in the
 `monitoring` toolkit. Dismiss and restore require write authority and explicit

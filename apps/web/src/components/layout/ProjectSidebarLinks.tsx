@@ -16,6 +16,7 @@ import {
   Route,
   Server,
   Settings2,
+  Target,
   Users,
 } from 'lucide-react'
 import { UserRoles } from '@canonry/canonry-contracts'
@@ -40,6 +41,7 @@ export function projectSectionTabs(projectTabBase: string, { journeys }: { journ
   return {
     primary: [
       { key: 'overview', label: 'AI Visibility', href: projectTabBase },
+      { key: 'opportunities', label: 'Opportunities', href: `${projectTabBase}/opportunities` },
       { key: 'seo-data', label: 'SEO', href: `${projectTabBase}/seo-data` },
       { key: 'search-console', label: 'Search engines', href: `${projectTabBase}/search-console` },
       { key: 'activity', label: 'Activity', href: `${projectTabBase}/activity` },
@@ -81,6 +83,7 @@ export function projectNavigation(name: string, { account, canWrite }: Pick<Acco
 
 export const sectionIcons: Partial<Record<ProjectPageTab, typeof ChartSpline>> = {
   overview: ChartSpline,
+  opportunities: Target,
   'search-console': Earth,
   'seo-data': Gauge,
   activity: Activity,

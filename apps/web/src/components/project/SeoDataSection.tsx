@@ -15,7 +15,6 @@ import {
   SeoRankedKeywordBands,
   SeoRankedKeywordSorts,
   SeoRunStatuses,
-  SeoScopeKinds,
   SEO_MARKET_RANKING_LOWER_FILTER,
   SEO_TREND_DEFAULT_DAYS,
   formatCalendarDay,
@@ -117,6 +116,7 @@ import {
 } from '../ui/sheet.js'
 import { RankingsStart, languageChoices, supportedReports } from './RankingsSetup.js'
 import { SeoOverviewLists, seoReportSearch } from './SeoOverviewLists.js'
+import { byFullestProfile } from '../../lib/seo-profiles.js'
 import { dailyReadings, seoTrendSeries, sourceChangeNote, type DomainTrendMetricKey } from '../../lib/seo-trend-series.js'
 import { OtherSourceReports, SeoSourceMenu, seoSourceLabel } from './SeoSourceMenu.js'
 
@@ -411,13 +411,6 @@ function RankingsError({ what, error, retry }: { what: string; error: unknown; r
 /** An update is paid for, so an administrator starts it, never somebody in an embed or the public demo. */
 function mayUpdateRankings(isAdmin: boolean, canRun: boolean, embedded: boolean, publicDemo: boolean): boolean {
   return isAdmin && canRun && !embedded && !publicDemo
-}
-
-/** Settings for the whole project first, then the ones that read more reports, then the newest. */
-export function byFullestProfile(a: SeoProfile, b: SeoProfile): number {
-  return Number(b.scope.kind === SeoScopeKinds.project) - Number(a.scope.kind === SeoScopeKinds.project)
-    || b.capabilities.length - a.capabilities.length
-    || b.updatedAt.localeCompare(a.updatedAt)
 }
 
 export function SeoDataSection({

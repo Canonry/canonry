@@ -116,6 +116,13 @@ export const siteAuditFactorSummarySchema = z.object({
    */
   sharePct: percent(z.number().min(0).max(100)).nullable().default(null),
   avgScore: z.number(),
+  /**
+   * About how many of the site score's 100 points this factor would add if every
+   * page passed it: `sharePct` of what its average score lacks, to one decimal.
+   * An estimate, because a page's share and score can move together. `null`
+   * when `sharePct` is.
+   */
+  potentialPoints: z.number().min(0).max(100).nullable().optional(),
   /** Worst observed page band: any failing page makes the factor fail, then partial, then pass. */
   status: siteAuditFactorStatusSchema,
   pagesPassing: z.number().int().nonnegative(),

@@ -537,7 +537,7 @@ function SentimentQuotes({ scope }: { scope: ScopeValue }) {
     return quote ? [{ item, quote }] : []
   }).slice(0, QUOTES_SHOWN)
   if (query.data && rows.length === 0) return null
-  return <section className="pt-8" aria-labelledby={headingId}>
+  return <section className="col-span-full min-w-0 pt-8" aria-labelledby={headingId}>
     <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <h4 id={headingId} className="text-copy-15-strong text-primary">What AI answers criticize</h4>
       <Button type="button" variant="ghost" className="text-link" size="sm" onClick={event => scope.openEvidence(selection, SENTIMENT_COPY.properties.allEvidence, event.currentTarget)}>All {total}</Button>

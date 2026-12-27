@@ -139,10 +139,11 @@ export async function technicalAeoScore(project: string, opts: { runId?: string;
     // Share is the factor's recorded share of the site score (the column adds
     // up to 100%). The raw weight is relative (the core set sums to 111), so it
     // is never printed as a percentage; a scan that recorded no share shows a dash.
-    lines.push(`${'Factor'.padEnd(32)}${'Share'.padStart(7)}${'Avg'.padStart(6)}${'Status'.padStart(9)}   Pass/Part/Fail`)
+    // "Could add" estimates the points of the site score the factor still lacks.
+    lines.push(`${'Factor'.padEnd(32)}${'Share'.padStart(7)}${'Avg'.padStart(6)}${'Could add'.padStart(11)}${'Status'.padStart(9)}   Pass/Part/Fail`)
     for (const f of score.factors) {
       lines.push(
-        `${f.name.slice(0, 31).padEnd(32)}${formatPercent(f.sharePct, RatioUnits.percent).padStart(7)}${String(f.avgScore).padStart(6)}${f.status.padStart(9)}   ${f.pagesPassing}/${f.pagesPartial}/${f.pagesFailing}`,
+        `${f.name.slice(0, 31).padEnd(32)}${formatPercent(f.sharePct, RatioUnits.percent).padStart(7)}${String(f.avgScore).padStart(6)}${(f.potentialPoints == null ? '-' : f.potentialPoints.toFixed(1)).padStart(11)}${f.status.padStart(9)}   ${f.pagesPassing}/${f.pagesPartial}/${f.pagesFailing}`,
       )
     }
   }

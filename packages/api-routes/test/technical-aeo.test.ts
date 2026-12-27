@@ -340,9 +340,10 @@ describe('GET /technical-aeo (score)', () => {
     expect(body.trend).toBe('up')
     expect(body.previousScore).toBe(60)
     expect(body.pagesErrored).toBe(1)
-    expect(body.factors.map(({ id, weight, sharePct }) => ({ id, weight, sharePct }))).toEqual([
-      { id: 'structured-data', weight: 12, sharePct: 75 },
-      { id: 'ai-crawler-access', weight: 4, sharePct: 25 },
+    expect(body.factors.map(({ id, weight, sharePct, potentialPoints }) => ({ id, weight, sharePct, potentialPoints }))).toEqual([
+      // The points are the share of what the average score lacks: 75 x 20% and 25 x 70%.
+      { id: 'structured-data', weight: 12, sharePct: 75, potentialPoints: 15 },
+      { id: 'ai-crawler-access', weight: 4, sharePct: 25, potentialPoints: 17.5 },
     ])
     expect(body.factors.reduce((sum, factor) => sum + (factor.sharePct ?? 0), 0)).toBe(100)
     expect(body.prioritizedFixes).toHaveLength(1)
@@ -411,7 +412,7 @@ describe('GET /technical-aeo (score)', () => {
     expect(body.deltaScore).toBeNull()
     expect(body.previousScore).toBeNull()
     // A legacy factor's relative weight is known, its share is unrecorded.
-    expect(body.factors).toMatchObject([{ id: 'structured-data', weight: 12, avgScore: 60, sharePct: null }])
+    expect(body.factors).toMatchObject([{ id: 'structured-data', weight: 12, avgScore: 60, sharePct: null, potentialPoints: null }])
   })
 
   it('404s a run that is not a surfaceable audit for this project', async () => {
@@ -470,7 +471,7 @@ describe('audit factor shares on the site audit reads', () => {
     const { body } = await get<SiteAuditScoreDto>('/api/v1/projects/tech-aeo/technical-aeo')
     expect(body.factors).toEqual([{
       id: 'structured-data', name: 'Structured Data', weight: 12, sharePct: 100,
-      avgScore: 51, status: 'fail', pagesPassing: 1, pagesPartial: 2, pagesFailing: 1,
+      avgScore: 51, status: 'fail', pagesPassing: 1, pagesPartial: 2, pagesFailing: 1, potentialPoints: 49,
     }])
   })
 

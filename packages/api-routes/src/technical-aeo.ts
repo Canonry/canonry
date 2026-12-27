@@ -405,6 +405,11 @@ function withRecordedShare<T extends { sharePct: number | null }>(factor: T): T 
   return { ...factor, sharePct: typeof factor.sharePct === 'number' ? factor.sharePct : null }
 }
 
+/** `sharePct` of what the average score lacks, to one decimal. Unknown without a recorded share. */
+export function potentialPoints({ sharePct, avgScore }: { sharePct: number | null; avgScore: number }): number | null {
+  return sharePct === null ? null : Math.round(sharePct * (100 - Math.min(100, Math.max(0, avgScore))) / 10) / 10
+}
+
 function mapCrawlPageAuditEvidence(row: typeof siteCrawlPages.$inferSelect): Pick<
   Extract<SiteCrawlPageAuditDto, { state: 'ready' }>,
   'evidenceState' | 'factors' | 'criticalDefects'
@@ -1113,6 +1118,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
       runSelection: latest.runSelection,
       factors: snap.factorAverages.map(factor => ({
         ...withRecordedShare(factor),
+        potentialPoints: potentialPoints(withRecordedShare(factor)),
         status: factorStatusFromDistribution(factor),
       })),
       affectedPageRanking,

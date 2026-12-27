@@ -235,7 +235,7 @@ test('Search lists every page of the project in the sidebar’s order, and the k
   const panel = within(await screen.findByRole('dialog', { name: 'Search' }))
   const pages = () => within(panel.getByRole('region', { name: 'In Citypoint Dental NYC' })).getAllByRole('button').map(page => page.textContent)
   // The reader moved Queries to the top. Every page is there, also those under More reports.
-  expect(pages()).toEqual(['Queries', 'AI Visibility', 'SEO', 'Search engines', 'Activity', 'Server traffic', 'Competitors',
+  expect(pages()).toEqual(['Queries', 'AI Visibility', 'Opportunities', 'SEO', 'Search engines', 'Activity', 'Server traffic', 'Competitors',
     'Change history', 'Agent Readiness', 'Conversions', 'Local presence', 'Journeys', 'Backlinks', 'Project settings'])
 
   const field = panel.getByRole('searchbox', { name: 'Search projects, pages and queries' })
@@ -287,7 +287,7 @@ test('/projects/$id/search-console renders the search engines tab', async () => 
     .filter(link => !link.closest('.project-subnav-measure'))
     .map(link => link.textContent?.trim())
   // SEO follows AI Visibility; Queries closes the row.
-  expect(tabs.slice(0, 2)).toEqual(['AI Visibility', 'SEO'])
+  expect(tabs.slice(0, 2)).toEqual(['AI Visibility', 'Opportunities'])
   expect(tabs.at(-2)).toBe('Queries')
   expect(container.querySelector('.project-subnav-current')?.textContent).toBe('Search engines')
 

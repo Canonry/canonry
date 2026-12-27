@@ -303,7 +303,7 @@ describe('content CLI commands + CLI/API parity', () => {
     expect(dismissed.exitCode).toBeUndefined()
     const row = parseJsonOutput(dismissed.stdout)
     expect(row).toEqual({ targetRef: target.targetRef, addressedUrl: 'https://example.com/new-guide',
-      note: 'Published the guide', dismissedAt: expect.any(String) })
+      note: 'Published the guide', dismissedAt: expect.any(String), query: target.query, action: target.action })
     expect((await client.getContentTargets('example')).targets.map(item => item.targetRef)).not.toContain(target.targetRef)
 
     const list = await invokeCli(['content', 'dismissals', 'example', '--format', 'json'])

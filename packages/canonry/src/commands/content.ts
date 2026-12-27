@@ -21,7 +21,7 @@ export async function listContentDismissals(project: string, opts: { format?: st
     return
   }
   for (const row of response.dismissals) {
-    console.log(`${row.targetRef} · ${row.dismissedAt}`)
+    console.log(`${row.query == null ? row.targetRef : `${row.action} "${row.query}" (${row.targetRef})`} · ${row.dismissedAt}`)
     if (row.addressedUrl) console.log(`  Addressed URL: ${row.addressedUrl}`)
     if (row.note) console.log(`  Note: ${row.note}`)
   }
@@ -106,6 +106,11 @@ export async function listContentTargets(project: string, opts: TargetsOpts): Pr
           ? `pos #${target.ourBestPage.gscAvgPosition}`
           : 'no GSC ranking'
       console.log(`            our page: ${target.ourBestPage.url} (${posLabel})`)
+    }
+    if (target.citationAnswers) {
+      const { checked, citing } = target.citationAnswers
+      const rival = target.mostCitedCompetitor
+      console.log(`            answers:  ${citing} of ${checked} cite you${rival ? `; ${rival.answers} cite ${rival.name ?? rival.domain}` : ''}${target.queryClass ? ` (${target.queryClass} query)` : ''}`)
     }
     if (target.winningCompetitor) {
       console.log(`            winning:  ${target.winningCompetitor.url} (${target.winningCompetitor.citationCount}× cited)`)

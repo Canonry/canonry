@@ -7,6 +7,7 @@ import {
 } from '@canonry/canonry-db'
 import { DEFAULT_BOT_LIST } from '@canonry/canonry-integration-cloudflare-worker'
 import { computeFactorAverages } from '../site-audit-factors.js'
+import { DEMO_AUDIT_FACTORS } from './seed-site-crawl.js'
 import { demoTrafficSourceId, seedDemoTraffic } from './traffic.js'
 import type { DemoSeedContext } from './types.js'
 
@@ -52,7 +53,7 @@ function seedPageAudits(db: DatabaseClient, projectId: string, runId: string, ro
     factorId: factor.id, factorName: factor.name, avgScore: factor.avgScore,
     affectedPages: factor.pagesPartial + factor.pagesFailing, totalPages: pages.length,
     affectedPct: percentOf(factor.pagesPartial + factor.pagesFailing, pages.length) ?? 0,
-    topRecommendations: [`Complete ${factor.name.toLowerCase()} details on the affected pages.`],
+    topRecommendations: DEMO_AUDIT_FACTORS.filter(item => item.id === factor.id).map(item => item.recommendation),
   }))
   db.insert(siteAuditSnapshots).values({
     id: `${projectId}-audit`, projectId, runId, sitemapUrl: `${root}sitemap.xml`, auditedAt: createdAt,

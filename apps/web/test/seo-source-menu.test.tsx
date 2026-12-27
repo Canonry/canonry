@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { SeoContext, SeoProfile } from '@canonry/canonry-contracts'
 import { seoSourceChoices, trackedQueriesProfile } from '../src/components/project/SeoSourceMenu.js'
-import { byFullestProfile } from '../src/components/project/SeoDataSection.js'
+import { byFullestProfile } from '../src/lib/seo-profiles.js'
 
 const site: SeoProfile = {
   id: 'site', name: 'Whole site', connectionId: 'full', capabilities: ['ranked-keywords', 'domain-intelligence'],

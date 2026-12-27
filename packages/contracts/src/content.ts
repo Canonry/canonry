@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { fraction } from './ratio-unit.js'
 
 import { providerNameSchema } from './provider.js'
+import { queryClassSchema } from './query-class.js'
 import { discoveryCompetitorTypeSchema } from './discovery.js'
 import { SurfaceClasses, type SurfaceClass } from './surface-class.js'
 
@@ -213,6 +214,27 @@ export const contentTargetRowDtoSchema = z.object({
    * the cited surface) — distinct from a computed `1.0`.
    */
   winnability: fraction(z.number().min(0).max(1)).nullable(),
+  /**
+   * Answers of the recent checks whose sources were read, and how many of them
+   * cite the project. Left out when no answer for the query had its sources read.
+   */
+  citationAnswers: z.object({
+    checked: z.number().int().positive(),
+    citing: z.number().int().nonnegative(),
+  }).optional(),
+  /**
+   * The tracked competitor cited in the most of those answers. `answers` counts each
+   * answer once, across all of that competitor's pages, where `winningCompetitor`
+   * counts one page. Left out when none was cited.
+   */
+  mostCitedCompetitor: z.object({
+    domain: z.string(),
+    /** What every page calls this competitor. The ranked list of targets supplies it. */
+    name: z.string().optional(),
+    answers: z.number().int().positive(),
+  }).optional(),
+  /** Whether the query names the project. The ranked list supplies it, except for a query the plan uses both ways. */
+  queryClass: queryClassSchema.optional(),
 })
 
 export type ContentTargetRowDto = z.infer<typeof contentTargetRowDtoSchema>
@@ -237,6 +259,10 @@ export type ContentTargetsResponseDto = z.infer<typeof contentTargetsResponseDto
 
 export const contentTargetDismissalDtoSchema = z.object({
   targetRef: z.string(),
+  /** The tracked query the recommendation was for. Null once the project no longer tracks it. */
+  query: z.string().nullable(),
+  /** What the recommendation said to do. Null under the same condition. */
+  action: contentActionSchema.nullable(),
   addressedUrl: z.string().nullable(),
   note: z.string().nullable(),
   dismissedAt: z.string(),

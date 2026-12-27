@@ -23,6 +23,7 @@ export interface ProjectScroll {
 export type ProjectSearch = { open: (opener?: HTMLButtonElement) => void }
 
 const PRESERVED_PROJECT_SUBPAGES = new Set([
+  'opportunities',
   'agent-readiness',
   'search-console',
   'activity',

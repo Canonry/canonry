@@ -100,7 +100,7 @@ describe('content dismissal CLI/REST/MCP parity', () => {
     expect(actual.dismissals).toHaveLength(1)
     expect(updated.structuredContent).toEqual(actual.dismissals[0])
     expect(actual.dismissals[0]).toEqual({ targetRef: 'tgt_existing', addressedUrl: 'https://example.com/resolution',
-      note: 'Updated resolution', dismissedAt: expect.any(String) })
+      note: 'Updated resolution', dismissedAt: expect.any(String), query: null, action: null })
 
     const restored = await mcp.callTool({ name: 'canonry_content_restore', arguments: { project, targetRef: 'tgt_existing' } })
     expect(restored.isError).not.toBe(true)

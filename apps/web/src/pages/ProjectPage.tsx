@@ -37,6 +37,7 @@ import {
   VisibilityOverview, VisibilityTrendSection, AdvancedMeasurementLanding, CompetitorLandscape, SentimentScopeProvider, EvidenceTable, CitationVisibilitySection, TopicVisibilitySection,
   AdvancedMeasurementSection,
   GscSection, BingSection,
+  OpportunitiesSection,
   SeoDataSection,
   JourneysSection,
   ConversionsSection,
@@ -130,7 +131,7 @@ import {
 } from '../lib/ai-visibility-provider-readiness.js'
 import type { ProjectCommandCenterVm } from '../view-models.js'
 
-export type ProjectPageTab = 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'competitors' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
+export type ProjectPageTab = 'overview' | 'opportunities' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'competitors' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
 
 function sweepPreviewAllowsStart(canStart: boolean | undefined, pending: boolean, failed: boolean): boolean {
   return !pending && !failed && canStart === true
@@ -2489,6 +2490,8 @@ function ProjectPageContent({
         />
       ) : tab === 'backlinks' ? (
         <BacklinksSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} />
+      ) : tab === 'opportunities' ? (
+        <OpportunitiesSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} />
       ) : tab === 'seo-data' ? (
         <SeoDataSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} hasPageTitle={Boolean(sectionTitle)} />
       ) : tab === 'journeys' ? (

@@ -45,6 +45,7 @@ These are read-only views. Use the SDK selection key for in-flight reads and ign
 | Understand traffic | Source status, period and one primary series | Channel → landing page → acquisition | [Activity](images/dashboard-patterns/activity.webp) |
 | Compare social referrals | Daily sessions and platform mix | Platform → source → attributed landing pages | [Social](images/dashboard-patterns/social.webp) |
 | Find a search result or indexing issue | One active report, its figures and one row per query or page | Filter → sort → inspect URL | [Search Console](images/dashboard-patterns/search-console.webp) |
+| Decide what to do next | One next step from AI answers, Google and the site scan | Pick a source → open a row → its reason, brief or page | Opportunities |
 | Compare search rankings | Site, country, date and current positions | Choose a range of positions, a gap or a competing site | [SEO](images/dashboard-patterns/seo.webp) |
 | Prioritize a site fix | Score, pages scanned, things to fix and broken links | Finding → its pages → the page's own audit | [Agent Readiness](images/dashboard-patterns/readiness.webp) |
 | Ask about a change | Active report with the current scope by the message box | Send a read-only prompt, inspect the supporting report | [Ask Aero](images/dashboard-patterns/aero.webp) |
@@ -275,12 +276,22 @@ On a phone the views become one menu, the search field takes the whole row, and 
 
 **Switching the source.** The Source menu names each account by its configured label, never by its vendor. A source that this site already has settings for opens them. Another one is offered when it supplies every report the settings ask for, or else for tracked queries alone. Picking one spends nothing: the results on the page stay until the next update. Reports that only another saved source has are listed at the foot of Overview. Never attribute an earlier update to a replacement connection, and never compare results of two sources.
 
+### Opportunities
+
+[Opportunities](../apps/web/src/components/project/OpportunitiesSection.tsx) gathers what to do next from three saved sources: queries where AI answers could cite the site more often, searches just off Google's first page, and Agent Readiness checks that cost points. Up to three cards lead, one from each source that has something. Below them each source keeps a list of its own, plus **Done**. The three measure different things, so never rank them against each other or add their counts.
+
+- **Say only what was counted.** “0 of 15 recent answers cite you” comes from the API, as does the competitor's name. A page is **None matched** and never “none”: only Search Console queries and article pages are checked. A competitor's figure counts answers, like the site's own.
+- **A query that names the brand says Branded** and never leads the page.
+- **A row opens in place** with the reason, **Mark as done** and **Write a brief**. A brief sends one paid AI request, so only an administrator can start it, on request, and the panel says so first. A query that directories or news sites hold gets the reason and no brief.
+- **Done** can be put back. A query that is no longer tracked is listed without its name.
+- The page never starts a check, a scan or an update. A source without results is left out, and a list that fails to load says so while the others stay.
+
 ### Agent Readiness
 
 **Answer “what should I fix first?” before anything else.** The page has four numbers, one chart and one set of lists. The site and the day of the scan stand under the title, with **Scan again** for people who may start one.
 
 1. **The numbers** are the Score out of 100, Pages scanned with the number found, Things to fix with the number worth a look, and Broken links with the number checked. Pages scanned and pages found are separate quantities. Say so when the scan stopped at its limit.
-2. **The chart** is the score at each scan. **Weakest checks** stands beside it and leads to all of them. Picking Pages scanned shows the map of the site in its place. The map is for exploring. Each page is also in the Pages list, for keyboards and screen readers.
+2. **The chart** is the score at each scan. **Fix these first** stands below it: the five checks that could add the most points to the score, each with what to do, its pages and those points. The API works out the points from a check's share of the score and its average. They are the most it could add, so say “about”. A scan without shares shows **Weakest checks** beside the chart instead. Picking Pages scanned shows the map of the site in its place. The map is for exploring. Each page is also in the Pages list, for keyboards and screen readers.
 3. **The lists** are To fix, Worth a look, Fixed, Checks, Pages, Left out of search and Broken links, each with its count and only when it has something to show. They are one menu on a phone. Ten rows show at first, and each list has its own search.
 4. **A row opens in place.** A finding says what to do and lists its pages, lowest score first. A check says what to do, links to its findings and names its weakest pages. A page shows how it did on each check and links to the live page. Follow a page from a finding by its exact address in that scan. Two sites can share a path, so never put a nearby path or a newer scan in its place.
 5. **A new scan** is set up in a panel at the side: the number of pages, the sites and what else to check. It says that a scan is free and takes a few minutes. Send exactly what was ticked, including an empty list of other sites. The panel is the review, so nothing else asks again.
@@ -289,7 +300,7 @@ A linked scan that cannot be found keeps its own state until someone picks anoth
 
 ### Visual smoke for these reports
 
-Use a Simple project and an Advanced project with several properties in different markets. On SEO, choose a range of positions, open Gaps and then Tracked queries, and confirm each choice’s address and update. Check no refresh is submitted on load. In Agent Readiness, open a finding, follow one of its pages, verify its full address, and search the Pages list past the first ten rows. Retry with a partial scan and an unavailable source. At phone width, keyboard navigation must skip hidden table controls. Repeat in light and dark themes.
+Use a Simple project and an Advanced project with several properties in different markets. On SEO, choose a range of positions, open Gaps and then Tracked queries, and confirm each choice’s address and update. Check no refresh is submitted on load. On Opportunities, open a row in each list, mark one as done and put it back. In Agent Readiness, open a check from Fix these first, then open a finding, follow one of its pages, verify its full address, and search the Pages list past the first ten rows. Retry with a partial scan and an unavailable source. At phone width, keyboard navigation must skip hidden table controls. Repeat in light and dark themes.
 
 ## State and data contract for new screens
 

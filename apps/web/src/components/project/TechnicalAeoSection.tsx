@@ -17,6 +17,7 @@ import { heyClient, isDashboardManagedRunKind, isEmbed, isPublicDemo } from '../
 import { useAccount } from '../../contexts/account-context.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
+import { cn } from '../../lib/utils.js'
 import { plainFactorName } from '../../lib/audit-words.js'
 import { formatSweepInstant } from '../../lib/format-helpers.js'
 import { Button } from '../ui/button.js'
@@ -130,6 +131,7 @@ export function TechnicalAeoSection({
   integrated = false,
   score: providedScore,
   onOpenChecksTab,
+  showWeakest = true,
 }: {
   /** Legacy compatibility props kept optional so callers and mocks stay valid. */
   rootHost?: string | null
@@ -145,6 +147,8 @@ export function TechnicalAeoSection({
   score?: SiteAuditScoreDto
   /** Called when clicking "All N" in the Weakest checks rail. */
   onOpenChecksTab?: () => void
+  /** Off where the page already leads with the checks worth the most. */
+  showWeakest?: boolean
 }) {
   const chartHeadingId = useId()
   const weakestHeadingId = useId()
@@ -294,7 +298,7 @@ export function TechnicalAeoSection({
     </>
   )
 
-  const weakestRail = (
+  const weakestRail = showWeakest ? (
     <section aria-labelledby={weakestHeadingId}>
       <h2 id={weakestHeadingId} className="mb-3 text-heading-18 text-primary">
         Weakest checks
@@ -306,7 +310,7 @@ export function TechnicalAeoSection({
         footer={weakestFoot}
       />
     </section>
-  )
+  ) : null
 
   const sitesRail = siteItems.length > 1 ? (
     <section aria-labelledby={sitesHeadingId}>
@@ -325,10 +329,12 @@ export function TechnicalAeoSection({
     return (
       <div className="space-y-6">
         <p className="text-copy-15 text-secondary">The trend starts with the next scan</p>
-        <div className="grid grid-cols-1 items-start gap-8 min-[960px]:grid-cols-2">
-          {weakestRail}
-          {sitesRail}
-        </div>
+        {(weakestRail || sitesRail) && (
+          <div className="grid grid-cols-1 items-start gap-8 min-[960px]:grid-cols-2">
+            {weakestRail}
+            {sitesRail}
+          </div>
+        )}
       </div>
     )
   }
@@ -337,7 +343,7 @@ export function TechnicalAeoSection({
   const lastTimeValue = plottedPoints.at(-1)?.time
 
   return (
-    <div className="grid grid-cols-1 items-start gap-8 min-[960px]:grid-cols-[minmax(0,1fr)_320px] wide:grid-cols-[minmax(0,1fr)_360px]">
+    <div className={cn('grid grid-cols-1 items-start gap-8', (weakestRail || sitesRail) && 'min-[960px]:grid-cols-[minmax(0,1fr)_320px] wide:grid-cols-[minmax(0,1fr)_360px]')}>
       <section aria-labelledby={chartHeadingId} className="min-w-0">
         <h2 id={chartHeadingId} className="mb-3 text-heading-18 text-primary">
           Agent Readiness score at each scan
@@ -443,10 +449,12 @@ export function TechnicalAeoSection({
         )}
       </section>
 
-      <div className="space-y-8">
-        {weakestRail}
-        {sitesRail}
-      </div>
+      {(weakestRail || sitesRail) && (
+        <div className="space-y-8">
+          {weakestRail}
+          {sitesRail}
+        </div>
+      )}
     </div>
   )
 }

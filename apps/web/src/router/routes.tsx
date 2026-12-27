@@ -309,6 +309,12 @@ export const projectSearchConsoleRoute = createRoute({
   component: projectTab('search-console'),
 })
 
+export const projectOpportunitiesRoute = createRoute({
+  getParentRoute: () => projectLayoutRoute,
+  path: '/opportunities',
+  component: projectTab('opportunities'),
+})
+
 export const projectSeoDataRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/seo-data',
@@ -507,6 +513,7 @@ export const routeTree = rootRoute.addChildren([
     projectOverviewRoute,
     projectPortfolioRoute,
     projectSearchConsoleRoute,
+    projectOpportunitiesRoute,
     projectSeoDataRoute,
     projectJourneysRoute,
     projectConversionsRoute,

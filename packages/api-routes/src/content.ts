@@ -5,10 +5,12 @@ import {
   buildContentTargetRows,
   buildContentSourceRows,
   buildContentGapRows,
+  computeTargetRef,
 } from '@canonry/canonry-intelligence'
 import {
   parseDecimalInteger,
   AppError,
+  ContentActions,
   contentTargetDismissRequestSchema,
   modelIdSchema,
   modelProviderSchema,
@@ -20,6 +22,7 @@ import {
   winnabilityClassSchema,
   WinnabilityClasses,
   validationError,
+  type ContentAction,
   type ContentBriefDto,
   type ContentGapsResponseDto,
   type ContentSourcesResponseDto,
@@ -32,17 +35,22 @@ import {
   type RecommendationExplainRequest,
   type RecommendationExplanationDto,
   type OutcomeReasonCode,
+  type QueryClass,
   type WinnabilityClass,
 } from '@canonry/canonry-contracts'
 import {
   contentTargetDismissals,
   domainClassifications,
+  queries,
   recommendationBriefs,
   recommendationExplanations,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 
 import { resolveProject } from './helpers.js'
+import { activeMeasurementPlan } from './measurement-overview.js'
+import { projectQueryClassifier } from './mention-share-inputs.js'
+import { readCompetitorNames } from './competitor-names.js'
 import { loadOrchestratorInput } from './content-data.js'
 import { withFeatureOutcome } from './feature-outcome.js'
 
@@ -143,9 +151,43 @@ export function loadDismissedTargetRefs(
   return new Set(rows.map((r) => r.targetRef))
 }
 
-function formatDismissalRow(row: typeof contentTargetDismissals.$inferSelect): ContentTargetDismissalDto {
+/**
+ * A query's class as the project measures it: the active plan's assignments, else the brand
+ * names in its text. Undefined where the plan uses it both ways or not at all.
+ */
+function targetQueryClassifier(db: DatabaseClient, project: Parameters<typeof projectQueryClassifier>[0] & { id: string }): (query: string) => QueryClass | undefined {
+  const plan = activeMeasurementPlan(db, project.id)?.plan
+  if (plan?.schemaVersion !== 2) {
+    const classify = projectQueryClassifier(project)
+    return query => classify?.(query)
+  }
+  const textByNode = new Map(plan.executionNodes.map(node => [node.stableKey, node.queryText]))
+  const classes = new Map<string, Set<QueryClass>>()
+  for (const { executionNodeKey, queryClass } of plan.assignments) {
+    const text = textByNode.get(executionNodeKey)
+    if (text !== undefined) classes.set(text, (classes.get(text) ?? new Set<QueryClass>()).add(queryClass))
+  }
+  return (query) => {
+    const [only, other] = classes.get(query) ?? []
+    return other ? undefined : only
+  }
+}
+
+/** What each ref stands for. A ref only hashes the query and the action, so it is found by hashing the tracked queries again. */
+function readTargetNames(db: DatabaseClient, projectId: string): Map<string, { query: string; action: ContentAction }> {
+  const tracked = db.select({ query: queries.query }).from(queries).where(eq(queries.projectId, projectId)).all()
+  return new Map(tracked.flatMap(({ query }) => Object.values(ContentActions).map(action => [computeTargetRef({ projectId, query, action }), { query, action }] as const)))
+}
+
+function formatDismissalRow(
+  row: typeof contentTargetDismissals.$inferSelect,
+  names: ReturnType<typeof readTargetNames>,
+): ContentTargetDismissalDto {
+  const name = names.get(row.targetRef)
   return {
     targetRef: row.targetRef,
+    query: name?.query ?? null,
+    action: name?.action ?? null,
     addressedUrl: row.addressedUrl,
     note: row.note,
     dismissedAt: row.dismissedAt,
@@ -268,8 +310,17 @@ export async function contentRoutes(app: FastifyInstance, opts: ContentRoutesOpt
       rows = rows.slice(0, limit)
     }
 
+    const names = readCompetitorNames(app.db, project.id)
+    const classOf = targetQueryClassifier(app.db, project)
     const response: ContentTargetsResponseDto = {
-      targets: rows,
+      targets: rows.map((row) => {
+        const queryClass = classOf(row.query)
+        return {
+          ...row,
+          ...(row.mostCitedCompetitor ? { mostCitedCompetitor: { ...row.mostCitedCompetitor, name: names.of(row.mostCitedCompetitor.domain) } } : {}),
+          ...(queryClass ? { queryClass } : {}),
+        }
+      }),
       contextMetrics: {
         totalAiReferralSessions: input.totalAiReferralSessions,
         latestRunId: input.latestRunId,
@@ -320,8 +371,9 @@ export async function contentRoutes(app: FastifyInstance, opts: ContentRoutesOpt
       .where(eq(contentTargetDismissals.projectId, project.id))
       .orderBy(contentTargetDismissals.dismissedAt)
       .all()
+    const names = rows.length > 0 ? readTargetNames(app.db, project.id) : new Map<string, never>()
     const response: ContentTargetDismissalsResponseDto = {
-      dismissals: rows.map(formatDismissalRow),
+      dismissals: rows.map(row => formatDismissalRow(row, names)),
     }
     return response
   })
@@ -375,7 +427,7 @@ export async function contentRoutes(app: FastifyInstance, opts: ContentRoutesOpt
     // defensive against a deletion race; in practice the only way it returns
     // null is a CASCADE from a concurrent project delete.
     if (!row) throw notFound('contentTargetDismissal', targetRef)
-    return formatDismissalRow(row)
+    return formatDismissalRow(row, readTargetNames(app.db, project.id))
   })
 
   // DELETE /projects/:name/content/dismissals/:targetRef — un-dismiss

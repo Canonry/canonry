@@ -10,10 +10,10 @@ import { ProjectSubnav, type ProjectPageTab } from '../src/pages/ProjectPage.js'
 const { primary: items, overflow: overflowItems } = projectSectionTabs('/projects/demo', { journeys: true })
 const settingsItem = { key: 'settings' as const, label: 'Settings', href: '/projects/demo/settings' }
 const baseWidths: Record<string, number> = {
-  overview: 112, queries: 76, 'search-console': 132, 'seo-data': 76, activity: 84, 'agent-readiness': 108, journeys: 96, traffic: 132, competitors: 104,
+  overview: 112, opportunities: 116, queries: 76, 'search-console': 132, 'seo-data': 76, activity: 84, 'agent-readiness': 108, journeys: 96, traffic: 132, competitors: 104,
   conversions: 104, local: 124, backlinks: 92, history: 128, more: 80, settings: 88,
 }
-const primaryLabels = ['AI Visibility', 'SEO', 'Search engines', 'Activity', 'Journeys', 'Server traffic', 'Competitors', 'Agent Readiness', 'Queries']
+const primaryLabels = ['AI Visibility', 'Opportunities', 'SEO', 'Search engines', 'Activity', 'Journeys', 'Server traffic', 'Competitors', 'Agent Readiness', 'Queries']
 const moreLabels = ['Conversions', 'Local presence', 'Backlinks', 'Change history']
 let widths = { ...baseWidths }
 let containerWidth = 1600
@@ -73,6 +73,7 @@ async function renderNav(activeTab: ProjectPageTab = 'overview', filtered = fals
 test('the section list leads with AI Visibility and ends with Queries, in sentence case, and leaves Journeys out for view-only accounts', () => {
   expect(items.map(item => [item.key, item.label, item.href])).toEqual([
     ['overview', 'AI Visibility', '/projects/demo'],
+    ['opportunities', 'Opportunities', '/projects/demo/opportunities'],
     ['seo-data', 'SEO', '/projects/demo/seo-data'],
     ['search-console', 'Search engines', '/projects/demo/search-console'],
     ['activity', 'Activity', '/projects/demo/activity'],
@@ -96,13 +97,13 @@ test('the section list leads with AI Visibility and ends with Queries, in senten
 test('a narrow container moves the later primary sections into More, Queries first', async () => {
   const { nav } = await renderNav()
   const viewportWidth = window.innerWidth
-  // 600px fits AI Visibility, SEO, Search engines and Activity beside More and Settings.
+  // 600px fits AI Visibility, Opportunities and SEO beside More and Settings.
   act(() => { containerWidth = 600; resize?.() })
   expect(window.innerWidth).toBe(viewportWidth)
-  expect(within(nav).getAllByRole('link').map(item => item.textContent)).toEqual(['AI Visibility', 'SEO', 'Search engines', 'Activity', 'Settings'])
+  expect(within(nav).getAllByRole('link').map(item => item.textContent)).toEqual(['AI Visibility', 'Opportunities', 'SEO', 'Settings'])
   fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
   expect(within(nav).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-    'Journeys', 'Server traffic', 'Competitors', 'Agent Readiness', 'Queries', ...moreLabels,
+    'Search engines', 'Activity', 'Journeys', 'Server traffic', 'Competitors', 'Agent Readiness', 'Queries', ...moreLabels,
   ])
   act(() => { containerWidth = 1600; resize?.() })
   expect(within(nav).getByRole('link', { name: 'Agent Readiness' })).toBeTruthy()
@@ -211,7 +212,7 @@ test('a long active tab remains reachable at narrow widths and other tabs return
 })
 
 test('font or label width changes remeasure the available tab budget', async () => {
-  containerWidth = 600
+  containerWidth = 720
   const { nav } = await renderNav()
   expect(within(nav).getByRole('link', { name: 'Search engines' })).toBeTruthy()
   act(() => { widths['search-console'] = 260; resize?.() })

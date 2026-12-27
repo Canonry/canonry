@@ -2412,6 +2412,31 @@ test('SiteAtlasMap renders six states, section dimming, and keyboard navigation'
   expect(mapRegion.querySelector('.tip')).toBeNull()
 })
 
+test('leads with the checks that could add the most points, and opens one in the Checks list', async () => {
+  const factor = (id: string, name: string, avgScore: number, potentialPoints: number) => ({ id, name, weight: 4, sharePct: 4, avgScore, status: 'partial', pagesPassing: 1, pagesPartial: 1, pagesFailing: 0, potentialPoints })
+  const queryClient = makeClient()
+  queryClient.setQueryData(scoreKey('run_1'), {
+    ...scoreResponse('run_1', 75),
+    // The weakest score is not the check worth the most.
+    factors: [factor('ai-crawler-access', 'AI Crawler Access', 20, 0.8), factor('faq-content', 'FAQ Content', 60, 2.3), factor('schema-validity', 'Schema Validity', 100, 0)],
+  })
+  installSiteReads()
+  renderSection(queryClient)
+  await act(async () => {})
+
+  const first = screen.getByRole('table', { name: 'Fix these first' })
+  expect(within(first).getAllByRole('button').map(button => button.textContent)).toEqual(['FAQ section', 'AI crawlers let in'])
+  expect(within(first).getAllByRole('row')[1]!.textContent).toContain('2.3')
+
+  fireEvent.click(within(first).getByRole('button', { name: 'AI crawlers let in' }))
+  expect(screen.getByRole('tab', { name: /^Checks 3$/, selected: true })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Hide details for AI crawlers let in' })).toBeTruthy()
+  // The list keeps the same order, with the finished check last.
+  expect(screen.getAllByRole('button', { name: /details for/ }).map(button => button.getAttribute('aria-label'))).toEqual([
+    'Show details for FAQ section', 'Hide details for AI crawlers let in', expect.stringMatching(/^Show details for/),
+  ])
+})
+
 test('embed hides scan controls, opens page links in a new tab, and degrades cleanly on 403 issues', async () => {
   window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
   const queryClient = makeClient()

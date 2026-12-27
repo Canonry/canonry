@@ -116,6 +116,7 @@ export function projectScopeSlot(input: ProjectScopeSlotInput): ProjectScopeSlot
     case 'local':
     case 'backlinks':
     case 'history':
+    case 'opportunities':
       return input.scoped && input.surface === 'advanced-overview' ? { kind: 'project-wide' } : { kind: 'none' }
     // The embedded client Queries tab lists a simple project's queries, and Journeys
     // (visitors and agent requests) is project-wide evidence: neither has a scope.

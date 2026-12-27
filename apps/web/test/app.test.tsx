@@ -261,7 +261,7 @@ test('project route renders a concise visibility summary with progressive detail
     .filter(link => !link.closest('.project-subnav-measure'))
     .map(link => link.textContent?.trim())
   expect(visibleTabs).toEqual([
-    'AI Visibility', 'SEO', 'Search engines', 'Activity', 'Journeys', 'Server traffic', 'Competitors', 'Agent Readiness', 'Queries', 'More',
+    'AI Visibility', 'Opportunities', 'SEO', 'Search engines', 'Activity', 'Journeys', 'Server traffic', 'Competitors', 'Agent Readiness', 'Queries', 'More',
   ])
   // The trend chart is the first card after the tabs: no Visibility card above it.
   const sidebar = doc.querySelector('#desktop-sidebar')!
@@ -494,7 +494,6 @@ test('project search console route renders the Search engines section', async ()
   expect(html.indexOf('Search engine workspaces')).toBeLessThan(html.indexOf('Loading search data…'))
   expect(html).not.toMatch(/Bing \(OpenAI\)/)
   expect(html).not.toMatch(/Operator snapshot/)
-  expect(html).not.toMatch(/Opportunities/)
 })
 
 test('fetchServiceStatus reports ok details from a health payload', async () => {

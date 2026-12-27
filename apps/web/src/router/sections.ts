@@ -17,6 +17,7 @@ export const TopicVisibilitySection = lazyRouteComponent(() => import('../compon
 export const AdvancedMeasurementSection = lazyRouteComponent(() => import('../components/project/advanced-measurement/AdvancedMeasurementSection.js'), 'AdvancedMeasurementSection')
 export const GscSection = lazyRouteComponent(() => import('../components/project/GscSection.js'), 'GscSection')
 export const BingSection = lazyRouteComponent(() => import('../components/project/BingSection.js'), 'BingSection')
+export const OpportunitiesSection = lazyRouteComponent(() => import('../components/project/OpportunitiesSection.js'), 'OpportunitiesSection')
 export const SeoDataSection = lazyRouteComponent(() => import('../components/project/SeoDataSection.js'), 'SeoDataSection')
 export const JourneysSection = lazyRouteComponent(() => import('../components/project/JourneysSection.js'), 'JourneysSection')
 export const GoogleAdsPerformanceSection = lazyRouteComponent(() => import('../components/project/GoogleAdsPerformanceSection.js'), 'GoogleAdsPerformanceSection')
@@ -48,6 +49,7 @@ export const projectSections = {
   ],
   portfolio: [AdvancedMeasurementSection],
   'search-console': [GscSection, BingSection],
+  opportunities: [OpportunitiesSection],
   'seo-data': [SeoDataSection],
   journeys: [JourneysSection],
   conversions: [ConversionsSection],
