@@ -103,7 +103,7 @@ describe('SEO public transport parity', () => {
   it('changes SEO limits and accounts from the CLI in dollars, and keeps credentials out of MCP', async () => {
     const saved: SeoSettingsUpdate[] = []
     const settings: SeoSettingsDto = {
-      enabled: true, editable: true, notEditableReason: null, revision: 'one',
+      enabled: true, editable: true, notEditableReason: null, aiAnswersAllowed: true, revision: 'one',
       limits: { maxRunCostMicros: 5_000_000, accountDailyLimitMicros: 10_000_000, accountMonthlyLimitMicros: 50_000_000, projectMonthlyLimitMicros: 25_500_000 },
       accounts: [{ id: 'rankings', provider: 'cloro', label: 'Rankings', enabled: true, source: 'own', aiAnswers: false, aiAnswerProjectCount: 0, savedFields: ['apiKey', 'creditMicros'], prices: { creditMicros: 800 }, reports: ['market-rankings'], projectCount: 2 }],
       providers: [{ id: 'cloro', displayName: 'cloro', keyUrl: 'https://example.test', reports: ['market-rankings'], keySavedForAiAnswers: false, fields: [{ key: 'apiKey', label: 'API key', kind: 'secret' }, { key: 'creditMicros', label: 'Price', kind: 'usd-micros' }] }],

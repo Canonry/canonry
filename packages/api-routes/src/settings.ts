@@ -58,7 +58,7 @@ import {
   seoSettingsDtoSchema,
   seoSettingsUpdateSchema,
 } from '@canonry/canonry-contracts'
-import { isInstanceAdministrator, narrowKeyRefused, requireAdminSession, requireInstanceAdministrator, requirePaidReadScope, requireScope } from './auth.js'
+import { hostTrustOf, isInstanceAdministrator, narrowKeyRefused, requireAdminSession, requireInstanceAdministrator, requirePaidReadScope, requireScope, type HostTrust } from './auth.js'
 import { auditFromRequest, type AuditEntry } from './helpers.js'
 import { connectionRoute, outcomeProviderName, type ConnectionSubject } from './connection-telemetry.js'
 import { withFeatureOutcome } from './feature-outcome.js'
@@ -165,8 +165,8 @@ export interface SettingsRoutesOptions {
   /** How long a connection test waits for the host's check. Defaults to `PROVIDER_TEST_TIMEOUT_MS`. */
   providerTestTimeoutMs?: number
   /** SEO accounts and spending limits as saved on this host, without credentials. */
-  getSeoSettings?: () => SeoSettingsDto
-  onSeoSettingsUpdate?: (input: SeoSettingsUpdate, auditContext: Pick<AuditEntry, 'actor' | 'userAgent' | 'actorSession' | 'requestId' | 'credentialId'>) => SeoSettingsDto
+  getSeoSettings?: (caller: HostTrust) => SeoSettingsDto
+  onSeoSettingsUpdate?: (input: SeoSettingsUpdate, auditContext: Pick<AuditEntry, 'actor' | 'userAgent' | 'actorSession' | 'requestId' | 'credentialId'>, caller: HostTrust) => SeoSettingsDto
   google?: GoogleSettingsSummary
   onGoogleUpdate?: (clientId: string, clientSecret: string) => GoogleSettingsSummary | null
   bing?: BingSettingsSummaryDto
@@ -467,7 +467,7 @@ export async function settingsRoutes(app: FastifyInstance, opts: SettingsRoutesO
   app.get('/settings/seo', async request => {
     requireInstanceAdministrator(request)
     if (!opts.getSeoSettings) throw notImplemented('SEO accounts are not managed in this deployment')
-    return seoSettingsDtoSchema.parse(opts.getSeoSettings())
+    return seoSettingsDtoSchema.parse(opts.getSeoSettings(hostTrustOf(request)))
   })
 
   app.put<{ Body: SeoSettingsUpdate }>('/settings/seo', { config: { projectBoundRefusal: narrowKeyRefused } }, async request => {
@@ -477,7 +477,7 @@ export async function settingsRoutes(app: FastifyInstance, opts: SettingsRoutesO
     if (!parsed.success) throw validationError('Invalid SEO settings', parsed.error.flatten())
     if (!opts.onSeoSettingsUpdate) throw notImplemented('SEO accounts are not managed in this deployment')
     const { actor, userAgent, actorSession, requestId, credentialId } = auditFromRequest(request, { actor: 'api', action: 'seo.settings.updated', entityType: 'seo-settings' })
-    return seoSettingsDtoSchema.parse(opts.onSeoSettingsUpdate(parsed.data, { actor, userAgent, actorSession, requestId, credentialId }))
+    return seoSettingsDtoSchema.parse(opts.onSeoSettingsUpdate(parsed.data, { actor, userAgent, actorSession, requestId, credentialId }, hostTrustOf(request)))
   })
 
   app.post('/settings/providers/reload', { config: { projectBoundRefusal: narrowKeyRefused } }, async (request) => withFeatureOutcome(app, { feature: 'providers', operation: 'reload' }, async (settle) => {

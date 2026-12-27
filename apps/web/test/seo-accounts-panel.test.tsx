@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); resetToasts() })
 
 const LIMITS = { maxRunCostMicros: 5_000_000, accountDailyLimitMicros: 10_000_000, accountMonthlyLimitMicros: 50_000_000, projectMonthlyLimitMicros: 25_000_000 }
 const EMPTY: SeoSettingsDto = {
-  enabled: false, editable: true, notEditableReason: null, revision: 'r1', limits: null, accounts: [],
+  enabled: false, editable: true, notEditableReason: null, aiAnswersAllowed: true, revision: 'r1', limits: null, accounts: [],
   providers: [
     { id: 'dataforseo', displayName: 'DataForSEO', keyUrl: 'https://one.example', reports: ['ranked-keywords', 'market-rankings'], keySavedForAiAnswers: false, fields: [{ key: 'login', label: 'API login', kind: 'text' }, { key: 'password', label: 'API password', kind: 'secret' }] },
     { id: 'cloro', displayName: 'cloro', keyUrl: 'https://two.example', reports: ['market-rankings'], keySavedForAiAnswers: true, fields: [{ key: 'apiKey', label: 'API key', kind: 'secret' }, { key: 'creditMicros', label: 'Price of one credit in USD', kind: 'usd-micros' }] },
@@ -110,9 +110,18 @@ test('ending AI answers that projects run on says how many before it is saved', 
   await waitFor(() => expect(writes).toEqual([{ expectedRevision: 'r1', endAiAnswers: true, accounts: { dataforseo: null } }]))
 })
 
-test('an install that manages its own accounts shows them without controls', async () => {
-  open({ ...EMPTY, enabled: true, editable: false, notEditableReason: 'This hosted install manages its own search data accounts.', limits: LIMITS, accounts: [SEARCH] })
+test('a hosted install tells its customers only that it manages the accounts', async () => {
+  open({ ...EMPTY, enabled: true, editable: false, notEditableReason: 'This hosted install manages its own search data accounts.', aiAnswersAllowed: false, providers: [] })
   expect(await screen.findByText('This hosted install manages its own search data accounts.')).toBeTruthy()
-  expect(screen.getByText('Main')).toBeTruthy()
+  expect(screen.queryByText(/Spending limits/)).toBeNull()
   expect(screen.queryByRole('button')).toBeNull()
+})
+
+test('a host\'s own administrator edits a hosted account, and is not offered AI answers on it', async () => {
+  const { writes } = open({ ...EMPTY, enabled: true, aiAnswersAllowed: false, limits: LIMITS, accounts: [SEARCH] })
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Main' }))
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  type('Name', 'House account')
+  fireEvent.click(screen.getByRole('button', { name: 'Save account' }))
+  await waitFor(() => expect(writes).toEqual([{ expectedRevision: 'r1', accounts: { dataforseo: { label: 'House account' } } }]))
 })

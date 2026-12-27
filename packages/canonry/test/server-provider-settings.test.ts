@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { parse, stringify } from 'yaml'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
@@ -239,13 +239,68 @@ describe('provider settings lifecycle through the running host', () => {
     expect(JSON.stringify([await read(), db.select().from(auditLog).all()])).not.toMatch(/private-|ops@example/)
     expect(fetch).not.toHaveBeenCalled()
 
-    // A hosted install sets what its customers may spend.
-    await app!.close()
-    config = loadConfig(configPath)
-    config.seo!.fundingMode = 'hosted'
+  })
+
+  it('lets only the accounts a host listed read and change a hosted install\'s SEO accounts', async () => {
+    const policy = { maxRunCostMicros: 5_000_000, accountDailyLimitMicros: 10_000_000, accountMonthlyLimitMicros: 50_000_000, projectMonthlyLimitMicros: 25_000_000 }
+    config.seo = { enabled: true, fundingMode: 'hosted', policy, connections: { search: { provider: 'cloro', label: 'House account', enabled: true, apiKey: 'private-cloro-key', creditMicros: 800, aiAnswers: true } } }
     await start()
-    expect(await read()).toMatchObject({ editable: false, limits: null, accounts: [{ label: 'cloro', prices: {} }] })
-    expect((await seo('PUT', { limits: { maxRunCostMicros: 9 } })).statusCode).toBe(403)
+    const root = { authorization: `Bearer ${config.apiKey}` }
+    const password = 'a-long-enough-password'
+    const account = async (name: string, role = 'admin') => (await app!.inject({ method: 'POST', url: '/api/v1/users', headers: root, payload: { name, password, role } })).json<{ id: string }>().id
+    const signIn = async (name: string) => {
+      const response = await app!.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { name, password } })
+      return { cookie: String(response.headers['set-cookie']).split(';')[0]!, origin: 'http://localhost:4100', host: 'localhost:4100' }
+    }
+    const seo = (headers: Record<string, string>, payload?: unknown) => app!.inject({ method: payload ? 'PUT' : 'GET', url: '/api/v1/settings/seo', headers, ...(payload ? { payload } : {}) })
+    const ours = await account('Ours')
+    await account('Customer')
+    const viewer = await account('Reader', 'viewer')
+    config.seo.managers = [ours, viewer]
+    fs.writeFileSync(configPath, stringify(config))
+    const [us, customer, reader] = [await signIn('Ours'), await signIn('Customer'), await signIn('Reader')]
+
+    // A customer who administers the install, and the install's own key, learn neither account nor amount.
+    for (const headers of [customer, root]) {
+      const read = await seo(headers)
+      expect(read.json()).toMatchObject({ editable: false, limits: null, accounts: [], providers: [] })
+      expect(read.body).not.toMatch(/House account|000000|800/)
+      expect((await seo(headers, { limits: { maxRunCostMicros: 9_000_000 } })).json()).toMatchObject({ error: { code: 'FORBIDDEN', message: 'This hosted install manages its own search data accounts.' } })
+    }
+    // Being listed never makes an administrator of a view-only account.
+    expect((await seo(reader)).statusCode).toBe(403)
+
+    expect((await seo(us)).json()).toMatchObject({ editable: true, aiAnswersAllowed: false, limits: policy, accounts: [{ label: 'House account', aiAnswers: false, prices: { creditMicros: 800 } }] })
+    const saved = await seo(us, { limits: { maxRunCostMicros: 7_654_321 }, accounts: { search: { label: 'Renamed account' } } })
+    expect(saved.json()).toMatchObject({ limits: { maxRunCostMicros: 7_654_321 }, accounts: [{ label: 'Renamed account' }] })
+    expect(loadConfig(configPath).seo).toMatchObject({ fundingMode: 'hosted', managers: [ours, viewer], policy: { maxRunCostMicros: 7_654_321 } })
+    expect((await seo(us, { accounts: { search: { aiAnswers: true } } })).statusCode).toBe(400)
+    expect((await seo(us, { managers: [] })).statusCode).toBe(400)
+
+    // The history names who changed it, and nothing a customer should not read.
+    const history = await app!.inject({ url: '/api/v1/history?action=seo.settings.updated', headers: customer })
+    expect(history.json()).toMatchObject([{ actor: `user:${ours}`, diff: { detailsWithheld: true } }])
+    expect(history.body).not.toMatch(/7654321|Renamed account/)
+
+    // Taking the name of a deleted manager gives nothing, because the list holds ids.
+    expect((await app!.inject({ method: 'DELETE', url: '/api/v1/users/Ours', headers: root })).statusCode).toBe(200)
+    await account('Ours')
+    expect((await seo(await signIn('Ours'))).json()).toMatchObject({ editable: false, accounts: [] })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('lets a host-approved operator key manage a hosted install\'s SEO accounts', async () => {
+    const limits = { maxRunCostMicros: 1, accountDailyLimitMicros: 1, accountMonthlyLimitMicros: 1, projectMonthlyLimitMicros: 1 }
+    config.seo = { enabled: true, fundingMode: 'hosted', policy: limits, connections: {} }
+    await start()
+    const headers = { authorization: `Bearer ${config.apiKey}` }
+    const own = (await app!.inject({ url: '/api/v1/keys/self', headers })).json<{ id: string }>().id
+    await app!.close()
+    vi.stubEnv('CANONRY_OPERATOR_KEY_IDS', own)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    await start()
+    expect((await app!.inject({ url: '/api/v1/settings/seo', headers })).json()).toMatchObject({ editable: true, limits })
+    expect((await app!.inject({ method: 'PUT', url: '/api/v1/settings/seo', headers, payload: { limits: { maxRunCostMicros: 2 } } })).json()).toMatchObject({ limits: { maxRunCostMicros: 2 } })
   })
 
   it('removes legacy Gemini credentials so a restart cannot reconnect the provider', async () => {

@@ -3092,7 +3092,7 @@ const rawCanonryMcpTools = [
     requiredScope: WILDCARD_SCOPE, requiresInstance: true,
     name: 'canonry_seo_settings_get',
     title: 'Inspect SEO accounts and limits',
-    description: 'Read the accounts SEO data comes from without their credentials: provider, label, the reports each supplies, whose credentials it runs on, whether AI answers may use it, and how many projects read from it. Also the spending limits in microUSD and the vendors an account can be added for. Requires install administrator authority. Makes no provider calls.',
+    description: 'Read the accounts SEO data comes from without their credentials: provider, label, the reports each supplies, whose credentials it runs on, whether AI answers may use it, and how many projects read from it. Also the spending limits in microUSD and the vendors an account can be added for. Requires install administrator authority, and on a hosted install an operator key: without one, accounts and limits are left out. Makes no provider calls.',
     access: 'read',
     tier: 'setup',
     inputSchema: z.object({}).strict(),

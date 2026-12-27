@@ -2251,7 +2251,7 @@ export const postApiV1SettingsProvidersByNameTest = <ThrowOnError extends boolea
 /**
  * Read SEO accounts and spending limits
  *
- * Requires install administrator authority. Returns the accounts SEO data can be read from, what each supplies, how many projects use it, the spending limits, and the vendors an account can be added for with the fields each one needs. Credentials are never returned; savedFields only names the ones that are saved. A stored-only read. A hosted install manages its own accounts, so editable is false there.
+ * Requires install administrator authority. Returns the accounts SEO data can be read from, what each supplies, how many projects use it, the spending limits, and the vendors an account can be added for with the fields each one needs. Credentials are never returned; savedFields only names the ones that are saved. A stored-only read. A hosted install shows its accounts and limits only to an operator key or an account its host listed; for anyone else editable is false and both are left out.
  */
 export const getApiV1SettingsSeo = <ThrowOnError extends boolean = false>(options?: Options<GetApiV1SettingsSeoData, ThrowOnError>): RequestResult<GetApiV1SettingsSeoResponses, GetApiV1SettingsSeoErrors, ThrowOnError> => (options?.client ?? client).get<GetApiV1SettingsSeoResponses, GetApiV1SettingsSeoErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

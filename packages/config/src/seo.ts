@@ -10,6 +10,11 @@ export const seoInstallConfigSchema = z.object({
   enabled: z.boolean(),
   fundingMode: seoFundingModeSchema,
   policy: seoSpendingLimitsSchema,
+  /**
+   * Accounts that may read and change these settings on a hosted install, by account id
+   * (`canonry user list --format json`). Never a name: a deleted name can be taken by someone else.
+   */
+  managers: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
   connections: z.record(z.string().min(1).max(100), z.discriminatedUnion('provider', [z.object({
     provider: z.literal('dataforseo'),
     label: z.string().min(1).max(120),

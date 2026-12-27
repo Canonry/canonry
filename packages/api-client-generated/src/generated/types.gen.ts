@@ -21186,9 +21186,13 @@ export type SeoSettingsDto = {
     enabled: boolean;
     editable: boolean;
     notEditableReason: string | null;
+    /**
+     * Whether an account here may also run AI answers. Never on a hosted install.
+     */
+    aiAnswersAllowed: boolean;
     revision: string;
     /**
-     * Null until someone sets them. No account can be added before.
+     * Null until someone sets them, and no account can be added before. Also null when a hosted install withholds them from the caller.
      */
     limits: {
         /**
@@ -36357,7 +36361,7 @@ export type PutApiV1SettingsSeoErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Install administrator authority and settings.write are required, and the host must allow edits.
+     * Install administrator authority and settings.write are required. A hosted install also requires an operator key or an account its host listed.
      */
     403: ErrorEnvelope;
     /**

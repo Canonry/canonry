@@ -27,8 +27,9 @@ export const seoSettingsDtoSchema = z.object({
   enabled: z.boolean(),
   editable: z.boolean(),
   notEditableReason: z.string().nullable(),
+  aiAnswersAllowed: z.boolean().describe('Whether an account here may also run AI answers. Never on a hosted install.'),
   revision: z.string(),
-  limits: seoSpendingLimitsSchema.nullable().describe('Null until someone sets them. No account can be added before.'),
+  limits: seoSpendingLimitsSchema.nullable().describe('Null until someone sets them, and no account can be added before. Also null when a hosted install withholds them from the caller.'),
   accounts: z.array(z.object({
     id: z.string(), provider: seoProviderSchema, label: z.string(), enabled: z.boolean(),
     source: seoAccountSourceSchema,

@@ -3805,7 +3805,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/settings/seo',
     summary: 'Read SEO accounts and spending limits',
-    description: 'Requires install administrator authority. Returns the accounts SEO data can be read from, what each supplies, how many projects use it, the spending limits, and the vendors an account can be added for with the fields each one needs. Credentials are never returned; savedFields only names the ones that are saved. A stored-only read. A hosted install manages its own accounts, so editable is false there.',
+    description: 'Requires install administrator authority. Returns the accounts SEO data can be read from, what each supplies, how many projects use it, the spending limits, and the vendors an account can be added for with the fields each one needs. Credentials are never returned; savedFields only names the ones that are saved. A stored-only read. A hosted install shows its accounts and limits only to an operator key or an account its host listed; for anyone else editable is false and both are left out.',
     tags: ['settings'],
     responses: {
       200: jsonResponse('SEO accounts and limits returned.', 'SeoSettingsDto'),
@@ -3824,7 +3824,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('SEO accounts and limits saved.', 'SeoSettingsDto'),
       400: errorResponse('Invalid account, field or limit.'),
-      403: errorResponse('Install administrator authority and settings.write are required, and the host must allow edits.'),
+      403: errorResponse('Install administrator authority and settings.write are required. A hosted install also requires an operator key or an account its host listed.'),
       409: errorResponse('The settings changed, an update of the account is active, or outstanding batches need the current registration.'),
       501: errorResponse('SEO accounts are not managed in this deployment.'),
     },

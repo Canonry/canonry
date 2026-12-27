@@ -90,7 +90,7 @@ const WORKSPACE_TASKS: Record<string, SettingAgentTask> = {
       'cnry settings seo limits --per-update <usd> --per-day <usd> --per-month <usd> --per-project-month <usd>',
     ],
     tools: ['canonry_seo_settings_get', 'canonry_seo_settings_update'],
-    steps: ['Name the new amount and get my approval before you raise a limit.', NO_PAID_SEARCH],
+    steps: ['Name the new amount and get my approval before you raise a limit.', 'If Canonry answers that this install manages its own accounts, stop there and tell me.', NO_PAID_SEARCH],
     secret: 'login or API key',
   },
   's-logs': serverLogs('<project>', 'Connect a site’s server logs. Ask me which project first'),

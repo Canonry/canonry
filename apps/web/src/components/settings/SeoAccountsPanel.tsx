@@ -97,7 +97,7 @@ function AccountForm({ settings, account, saving, error, onSave, onCancel }: For
         [account?.id ?? newAccountId(provider.id, settings.accounts)]: {
           ...(account ? {} : { provider: provider.id }),
           label: label.trim() || provider.displayName,
-          aiAnswers: !shared && aiAnswers,
+          ...(settings.aiAnswersAllowed ? { aiAnswers: !shared && aiAnswers } : {}),
           ...(typed.length ? { values: Object.fromEntries(typed) } : {}),
         },
       },
@@ -143,7 +143,7 @@ function AccountForm({ settings, account, saving, error, onSave, onCancel }: For
           )
         })}
       </Fields>
-      {!shared && (
+      {!shared && settings.aiAnswersAllowed && (
         <div>
           <Tick label="Also use this account for AI answers" checked={aiAnswers} onChange={setAiAnswers} />
           {endsAiAnswers && <p className="text-copy-14 text-caution">{aiProjects(account!.aiAnswerProjectCount)} through this account. Saving makes them skip those engines.</p>}

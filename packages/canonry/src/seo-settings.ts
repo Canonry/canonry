@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { writeAuditLog, type ApiRoutesOptions } from '@canonry/canonry-api-routes'
+import { writeAuditLog, type ApiRoutesOptions, type HostTrust } from '@canonry/canonry-api-routes'
 import { SeoFundingModes, seoInstallConfigSchema, type SeoInstallConfig } from '@canonry/canonry-config'
 import {
   SeoAccountFieldKinds, SeoAccountSources, compareText, forbidden, notFound, operationInProgress, validationError,
@@ -35,29 +35,43 @@ function credentialsOf(connection: SeoConnection | undefined): string {
   return JSON.stringify(connection && savedFields(connection).filter(field => field.kind !== SeoAccountFieldKinds['usd-micros']).map(field => [field.key, field.value]))
 }
 
+const isHosted = (seo: SeoInstallConfig | undefined) => seo?.fundingMode === SeoFundingModes.hosted
+
+/**
+ * A hosted install's customers may be its administrators, and the host pays. So its accounts
+ * and amounts are only for an operator key or an account the host listed, and nobody else.
+ */
+function withheldFrom(caller: HostTrust, seo: SeoInstallConfig | undefined): boolean {
+  return isHosted(seo) && !caller.operator && !(caller.accountId !== null && seo?.managers?.includes(caller.accountId))
+}
+
 /** The accounts SEO data is read from and what they may spend. It never calls a provider or starts an update. */
 export function createSeoSettingsController(host: SeoSettingsHost) {
-  function notEditableReason(seo: SeoInstallConfig | undefined): string | null {
-    if (seo?.fundingMode === SeoFundingModes.hosted) return 'This hosted install manages its own search data accounts.'
+  function notEditableReason(withheld: boolean): string | null {
+    if (withheld) return 'This hosted install manages its own search data accounts.'
     if (!host.configPath || !isConfigWritable(host.configPath)) return 'This deployment manages a read-only configuration file. Change search data accounts on the host.'
     return null
   }
 
-  function describe(saved: CanonryConfig): SeoSettingsDto {
+  function describe(saved: CanonryConfig, caller: HostTrust): SeoSettingsDto {
     const { seo } = saved
+    const withheld = withheldFrom(caller, seo)
+    const reason = notEditableReason(withheld)
+    const summary = {
+      enabled: seo?.enabled ?? false,
+      editable: reason === null,
+      notEditableReason: reason,
+      aiAnswersAllowed: !isHosted(seo),
+      revision: crypto.createHmac('sha256', host.config.apiKey).update(JSON.stringify(seo ?? null)).digest('hex'),
+    }
+    if (withheld) return { ...summary, limits: null, accounts: [], providers: [] }
     const projectsByAccount = new Map<string, Set<string>>()
     for (const { projectId, input } of host.db.select({ projectId: seoProfiles.projectId, input: seoProfiles.input }).from(seoProfiles).all()) {
       projectsByAccount.set(input.connectionId, (projectsByAccount.get(input.connectionId) ?? new Set()).add(projectId))
     }
-    const reason = notEditableReason(seo)
-    // What a hosted install may spend is between it and its provider, so its customers read no amount.
-    const hosted = seo?.fundingMode === SeoFundingModes.hosted
     return {
-      enabled: seo?.enabled ?? false,
-      editable: reason === null,
-      notEditableReason: reason,
-      revision: crypto.createHmac('sha256', host.config.apiKey).update(JSON.stringify(seo ?? null)).digest('hex'),
-      limits: hosted ? null : seo?.policy ?? null,
+      ...summary,
+      limits: seo?.policy ?? null,
       accounts: Object.entries(seo?.connections ?? {}).map(([id, connection]) => {
         const vendor = seoVendorOf(connection)
         const fields = savedFields(connection)
@@ -65,9 +79,9 @@ export function createSeoSettingsController(host: SeoSettingsHost) {
           id, provider: connection.provider, label: connection.label, enabled: connection.enabled,
           source: seoAdapterFor(connection, saved) === null ? SeoAccountSources.missing
             : vendor.usesSavedKey(connection) ? SeoAccountSources['ai-answers'] : SeoAccountSources.own,
-          aiAnswers: connection.aiAnswers === true,
+          aiAnswers: summary.aiAnswersAllowed && connection.aiAnswers === true,
           savedFields: fields.map(field => field.key),
-          prices: hosted ? {} : Object.fromEntries(fields.flatMap(field => field.kind === SeoAccountFieldKinds['usd-micros'] ? [[field.key, Number(field.value)]] : [])),
+          prices: Object.fromEntries(fields.flatMap(field => field.kind === SeoAccountFieldKinds['usd-micros'] ? [[field.key, Number(field.value)]] : [])),
           reports: [...vendor.reports],
           aiAnswerProjectCount: borrowedSeoAccount(connection.provider, saved)?.id === id ? host.aiAnswerProjects(connection.provider) : 0,
           projectCount: projectsByAccount.get(id)?.size ?? 0,
@@ -98,14 +112,16 @@ export function createSeoSettingsController(host: SeoSettingsHost) {
     return next
   }
 
-  function update(input: SeoSettingsUpdate, audit: SeoAuditContext): SeoSettingsDto {
+  function update(input: SeoSettingsUpdate, audit: SeoAuditContext, caller: HostTrust): SeoSettingsDto {
     const saved = readSavedConfig(host)
-    const current = describe(saved)
+    const current = describe(saved, caller)
     if (current.notEditableReason) throw forbidden(current.notEditableReason)
     if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) {
       throw operationInProgress('Search data settings changed. Read them again before saving.', { reason: 'seo-settings-changed' })
     }
     const before = saved.seo
+    const hosted = isHosted(before)
+    if (hosted && Object.values(input.accounts ?? {}).some(account => account?.aiAnswers)) throw validationError('A hosted install never uses its search data accounts for AI answers.')
     const connections: Record<string, unknown> = { ...before?.connections }
     for (const [id, account] of Object.entries(input.accounts ?? {})) {
       const existing = before && Object.hasOwn(before.connections, id) ? before.connections[id] : undefined
@@ -121,6 +137,7 @@ export function createSeoSettingsController(host: SeoSettingsHost) {
       enabled: input.enabled ?? before?.enabled ?? true,
       fundingMode: before?.fundingMode ?? SeoFundingModes['self-hosted'],
       policy: { ...before?.policy, ...input.limits },
+      managers: before?.managers,
       connections,
     })
     // Issues name a field and a rule, never the value that broke it.
@@ -145,7 +162,8 @@ export function createSeoSettingsController(host: SeoSettingsHost) {
     host.db.transaction(() => {
       writeAuditLog(host.db, {
         ...audit, projectId: null, action: 'seo.settings.updated', entityType: 'seo-settings', entityId: 'seo',
-        diff: {
+        // Everyone who reads this install's history reads this, a hosted install's customers included.
+        diff: hosted ? { detailsWithheld: true } : {
           enabled: { before: before?.enabled ?? null, after: seo.enabled },
           limits: { before: before?.policy ?? null, after: seo.policy },
           accounts: ids.flatMap(id => {
@@ -161,8 +179,8 @@ export function createSeoSettingsController(host: SeoSettingsHost) {
     host.config.seo = seo
     host.registry.replace(registrations)
     host.refreshSummary()
-    return describe(readSavedConfig(host))
+    return describe(readSavedConfig(host), caller)
   }
 
-  return { read: () => describe(readSavedConfig(host)), update }
+  return { read: (caller: HostTrust) => describe(readSavedConfig(host), caller), update }
 }
