@@ -110,7 +110,6 @@ import {
   conflict,
   quotaExceeded,
   googleOAuthNotConfigured,
-  CANONRY_GOOGLE_APP_SOURCES,
   type GoogleApp,
   integrationNotConnected,
   notConnectedRefusal,
@@ -140,7 +139,7 @@ import {
   setGoogleAuthConfig,
   upsertGoogleConnection,
 } from "./google-config.js";
-import { googleSignInService } from "./google-sign-in-service.js";
+import { googleSignInService, googleSignInSources } from "./google-sign-in-service.js";
 import { createIndexNowKeyStore, refreshIndexNowKeys, removeIndexNowKey } from "./indexnow-config.js";
 import {
   getGoogleAdsAuthConfig,
@@ -2278,7 +2277,7 @@ export async function createServer(opts: {
     get configured() {
       return Boolean(opts.config.google?.clientId && opts.config.google?.clientSecret);
     },
-    ...(googleSignInService() ? { builtInSources: [...CANONRY_GOOGLE_APP_SOURCES] } : {}),
+    ...(googleSignInService() ? { builtInSources: googleSignInSources() } : {}),
   };
   // Read from the config each time, because a save or a sign-in changes it.
   const bingSettingsSummary = {
@@ -3580,6 +3579,7 @@ export async function createServer(opts: {
     },
     getGoogleAuthConfig: () => getGoogleAuthConfig(opts.config),
     googleSignInService: googleSignInService(),
+    googleSignInSources: googleSignInSources(),
     getPlacesConfig: () => getPlacesConfig(opts.config),
     // Resolved fresh each call so a key added at runtime (settings API) shows
     // up immediately in the `config.agent-providers` doctor check.

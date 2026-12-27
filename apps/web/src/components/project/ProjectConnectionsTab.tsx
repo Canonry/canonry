@@ -1919,7 +1919,7 @@ export function ProjectConnectionsTab({
               {actionNotice ? <p role="status" className="text-copy-14 text-secondary">{actionNotice}</p> : null}
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
               {editable ? (
-                <GoogleSignIn app={googleApp('gsc')} disabled={!isAdmin} onConnect={() => void handleStartGooglePopup('gsc')} />
+                <GoogleSignIn type="gsc" app={googleApp('gsc')} disabled={!isAdmin} onConnect={() => void handleStartGooglePopup('gsc')} />
               ) : null}
             </SettingRow>
           ) : null}
@@ -1987,6 +1987,7 @@ export function ProjectConnectionsTab({
                   </>
                 ) : (
                   <GoogleSignIn
+                    type="ga4"
                     app={googleApp('ga4')}
                     disabled={!isAdmin}
                     onConnect={() => void handleStartGooglePopup('ga4')}

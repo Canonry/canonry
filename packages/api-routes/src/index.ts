@@ -395,6 +395,7 @@ export interface ApiRoutesOptions {
   /** Google auth config and storage */
   getGoogleAuthConfig?: GoogleRoutesOptions['getGoogleAuthConfig']
   googleSignInService?: GoogleRoutesOptions['googleSignInService']
+  googleSignInSources?: GoogleRoutesOptions['googleSignInSources']
   /** Resolved Google Places config for the `gbp.places.api-key` doctor check. */
   getPlacesConfig?: () => { apiKey?: string; tier: 'atmosphere' | 'pro' | 'off'; refreshIntervalDays: number }
   googleConnectionStore?: GoogleRoutesOptions['googleConnectionStore']
@@ -928,6 +929,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(googleRoutes, {
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
       googleSignInService: opts.googleSignInService,
+      googleSignInSources: opts.googleSignInSources,
       googleConnectionStore: opts.googleConnectionStore,
       ga4CredentialStore: opts.ga4CredentialStore,
       googleStateSecret: opts.googleStateSecret,
@@ -973,6 +975,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       ga4CredentialStore: opts.ga4CredentialStore,
       googleConnectionStore: opts.googleConnectionStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
+      googleSignInService: opts.googleSignInService,
       claimScheduledSync: opts.claimScheduledSync,
       onGaOAuthDisconnected: domain => pendingGoogleOAuthFlows.revoke(domain, 'ga4'),
     } satisfies GA4RoutesOptions)

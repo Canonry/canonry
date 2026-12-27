@@ -2,6 +2,8 @@ import {
   CheckCategories,
   CheckScopes,
   CheckStatuses,
+  GoogleApps,
+  builtInGoogleSignInOff,
   describeError,
   describeFetchError,
   isFetchTransportError,
@@ -13,7 +15,7 @@ import {
   verifyConnection,
   verifyConnectionWithToken,
 } from '@canonry/canonry-integration-google-analytics'
-import { GOOGLE_TOKEN_URL, googleRefreshRepair, refreshAccessToken } from '@canonry/canonry-integration-google'
+import { googleClientOfConnection, googleRefreshRepair, googleTokenUrl, refreshAccessToken } from '@canonry/canonry-integration-google'
 import { reconnectProject } from '../../helpers.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
 import { googleApiDisabledResult, googleRefreshUnavailableResult } from './google-api-disabled.js'
@@ -113,8 +115,12 @@ async function checkOAuthConnection(ctx: DoctorContext, project: NonNullable<Doc
       details: { propertyId: conn.propertyId },
     }
   }
-  const auth = ctx.getGoogleAuthConfig?.() ?? {}
-  if (!auth.clientId || !auth.clientSecret) {
+  const client = googleClientOfConnection(conn, ctx.getGoogleAuthConfig?.(), ctx.googleSignInService)
+  if (!client && conn.googleApp === GoogleApps.canonry) {
+    const off = builtInGoogleSignInOff('ga4')
+    return { status: CheckStatuses.fail, code: 'ga.auth.oauth-not-configured', summary: 'This connection uses the built-in Google sign-in, which is turned off on this server.', remediation: String(off.details?.remediation) }
+  }
+  if (!client) {
     return {
       status: CheckStatuses.fail,
       code: 'ga.auth.oauth-not-configured',
@@ -124,11 +130,11 @@ async function checkOAuthConnection(ctx: DoctorContext, project: NonNullable<Doc
   }
   let accessToken: string
   try {
-    const tokens = await refreshAccessToken({ clientId: auth.clientId, clientSecret: auth.clientSecret }, conn.refreshToken)
+    const tokens = await refreshAccessToken(client, conn.refreshToken)
     accessToken = tokens.access_token
   } catch (err) {
     if (isFetchTransportError(err)) {
-      return unreachable({ code: 'ga.auth.refresh-unreachable', action: 'refresh the GA4 token', requestUrl: GOOGLE_TOKEN_URL }, err, { propertyId: conn.propertyId, authMethod: 'oauth' })
+      return unreachable({ code: 'ga.auth.refresh-unreachable', action: 'refresh the GA4 token', requestUrl: googleTokenUrl(client) }, err, { propertyId: conn.propertyId, authMethod: 'oauth' })
     }
     const message = describeError(err)
     const repair = googleRefreshRepair(err, 'ga4', reconnectProject(ctx.db, project, conn))

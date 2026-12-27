@@ -140,6 +140,13 @@ test.each([
   const builtIn = open({ '/settings': { google: { configured: false, builtInSources: ['gsc'] } }, 'POST /google/connect': refusal('Stop here.') }, null, link)
   if (type === 'ga4') {
     expect(await (await row()).findByText(/^Configure the shared Google sign-in app in/)).toBeTruthy()
+    cleanup()
+    // A test build offers Analytics too. An own app adds nothing there, so the row does not mention it.
+    const preview = open({ '/settings': { google: { configured: false, builtInSources: ['gsc', 'ga4'] } }, 'POST /google/connect': refusal('Stop here.') }, null, link)
+    fireEvent.click(await (await row()).findByRole('button', { name: 'Sign in with Google' }))
+    await waitFor(() => expect(preview.writes()).toEqual([expect.stringContaining('"type":"ga4"')]))
+    expect(await offered()).toEqual(['Sign in with Google', ...other])
+    expect((await row()).getByText(/keeps nothing\.$/)).toBeTruthy()
     return
   }
   fireEvent.click(await (await row()).findByRole('button', { name: 'Sign in with Google' }))

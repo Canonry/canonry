@@ -322,6 +322,18 @@ describe('ga.auth.connection', () => {
     })
     expect(result.status).toBe('fail')
     expect(result.code).toBe('ga.auth.oauth-not-configured')
+
+    // A built-in sign-in needs Canonry's service instead, and cannot borrow the saved app.
+    const builtIn = (googleSignInService?: string) => gaCheck.run({
+      db: {} as DoctorContext['db'], project, googleSignInService,
+      googleConnectionStore: googleStoreWithGa4({ googleApp: 'canonry' }),
+      getGoogleAuthConfig: () => ({ clientId: 'client', clientSecret: 'secret' }),
+    })
+    expect(await builtIn()).toMatchObject({ status: 'fail', code: 'ga.auth.oauth-not-configured', remediation: expect.stringMatching(/^Remove CANONRY_GOOGLE_SIGN_IN_SERVICE=off/) })
+    refreshAccessTokenMock.mockResolvedValue({ access_token: 'tok', expires_in: 3600 })
+    verifyConnectionWithTokenMock.mockResolvedValue(true)
+    expect(await builtIn('https://sign-in.example')).toMatchObject({ status: 'ok' })
+    expect(refreshAccessTokenMock).toHaveBeenCalledWith({ signInService: 'https://sign-in.example' }, 'refresh')
   })
 
   it('prefers service account over OAuth when both connections exist', async () => {

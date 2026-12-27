@@ -16,6 +16,7 @@
     "@canonry/canonry-config": "workspace:*",
     "@canonry/canonry-contracts": "workspace:*",
     "@canonry/canonry-integration-google": "workspace:*",
+    "@canonry/canonry-integration-google-analytics": "workspace:*",
     "@fontsource-variable/geist": "5.3.0",
     "escape-html": "^1.0.3"
   },

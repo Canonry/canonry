@@ -17,7 +17,8 @@ export function GoogleAppSettingsLink({ children }: { children: ReactNode }) {
  * of this instance, with the one built into Canonry, or with what `other` offers. The built-in one only
  * reads, so your own app stays on offer beside it.
  */
-export function GoogleSignIn({ app, disabled, onConnect, other }: {
+export function GoogleSignIn({ type, app, disabled, onConnect, other }: {
+  type: 'gsc' | 'ga4'
   /** The app a sign-in would use (`googleSignInApp`). Null: this instance has none yet, so it would be refused. */
   app: GoogleApp | null
   disabled: boolean
@@ -30,8 +31,8 @@ export function GoogleSignIn({ app, disabled, onConnect, other }: {
       <>
         <Saves cancel={false} primaryLabel="Sign in with Google" disabled={disabled} onSave={onConnect} extras={other} />
         <p className="text-copy-14 text-secondary">
-          Canonry can only read your data this way. The sign-in passes through connect.canonry.ai, which keeps nothing. To submit sitemaps or request indexing,{' '}
-          <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>.
+          Canonry can only read your data this way. The sign-in passes through connect.canonry.ai, which keeps nothing.
+          {type === 'gsc' ? <> To submit sitemaps or request indexing, <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>.</> : null}
         </p>
       </>
     )

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { exchangeCode, getSignInServiceUrl, refreshAccessToken } from '@canonry/canonry-integration-google'
+import type { GoogleConnectionType } from '@canonry/canonry-contracts'
 import { RateLimit, visitorKey } from '../src/http.js'
 import { createConnectServer, type AuditEvent } from '../src/server.js'
 import { holdPort } from '../../../packages/canonry/test/helpers/hold-port.js'
@@ -12,13 +13,13 @@ const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => { vi.unstubAllGlobals(); vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 
 /** The service, a stand-in for Google's token endpoint, and the calls an install makes. */
-async function setup(trustedProxies = 0) {
+async function setup(trustedProxies = 0, sources: GoogleConnectionType[] = ['gsc']) {
   const events: AuditEvent[] = []
   const held = await holdPort()
   cleanups.push(() => { held.close() })
   const issuer = `http://127.0.0.1:${held.port}`
   const run = async () => {
-    const server = createConnectServer({ origin: issuer, google, trustedProxies, host: '127.0.0.1', port: held.port }, event => events.push(event))
+    const server = createConnectServer({ origin: issuer, google, sources, trustedProxies, host: '127.0.0.1', port: held.port }, event => events.push(event))
     held.server = server
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     cleanups.push(() => { server.closeAllConnections(); server.close() })
@@ -43,8 +44,8 @@ async function setup(trustedProxies = 0) {
     /** A new process, as after a deploy. */
     restart: run,
     answerWith: (status: number, body: unknown) => { googleAnswer = () => Response.json(body, { status }) },
-    async start(returnTo: string) {
-      const response = await get(getSignInServiceUrl(issuer, 'gsc', returnTo, 'install-state', challenge).slice(issuer.length))
+    async start(returnTo: string, source: GoogleConnectionType = 'gsc') {
+      const response = await get(getSignInServiceUrl(issuer, source, returnTo, 'install-state', challenge).slice(issuer.length))
       return { response, cookie: response.headers.get('set-cookie')?.split(';')[0] ?? '' }
     },
   }
@@ -101,6 +102,17 @@ describe('Google sign-in for installs', () => {
     expect(cancel!.toString()).toBe(`${away}?error=access_denied&state=install-state`)
     const returned = await service.get(`/google/callback?error=access_denied&state=${next!.searchParams.get('state')}`, cookie)
     expect(location(returned).toString()).toBe(`${away}?error=access_denied&state=install-state`)
+  })
+
+  it('reads Analytics only where it is turned on, and never together with Search Console', async () => {
+    const released = await setup()
+    expect((await released.start(home, 'ga4')).response.status).toBe(400)
+    const service = await setup(0, ['gsc', 'ga4'])
+    const scopeOf = async (source: GoogleConnectionType) => location((await service.start(home, source)).response).searchParams.get('scope')
+    expect(await scopeOf('ga4')).toBe('https://www.googleapis.com/auth/analytics.readonly')
+    expect(await scopeOf('gsc')).toBe('https://www.googleapis.com/auth/webmasters.readonly')
+    expect((await service.start(home, 'gbp')).response.status).toBe(400)
+    expect(await (await service.start(away, 'ga4')).response.text()).toContain('asks to read your Google Analytics data.')
   })
 
   it('gives tokens only to the server that started the sign-in', async () => {

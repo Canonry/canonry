@@ -68,9 +68,9 @@ ${panel}
 }
 
 /** Names the server that will receive the Google access, for a sign-in that ends on another computer. */
-export function renderSignInPage(input: { nonce: string; host: string; continueUrl: string; cancelUrl: string }): string {
+export function renderSignInPage(input: { nonce: string; data: string; host: string; continueUrl: string; cancelUrl: string }): string {
   return page(input.nonce, 'Sign in with Google', `<h1 id="title">Sign in with Google</h1>
-<p>Canonry at <strong>${html(input.host)}</strong> asks to read your Search Console data.</p>
+<p>Canonry at <strong>${html(input.host)}</strong> asks to read your ${html(input.data)} data.</p>
 <div class="permissions">
 <p>Continue only if you know this address and started this sign-in there. Whoever runs it can read the data.</p>
 <p>It cannot change anything in your Google account.</p>

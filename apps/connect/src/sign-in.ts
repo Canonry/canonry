@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ConnectConfig } from '@canonry/canonry-config'
-import { CANONRY_GOOGLE_APP_SOURCES, isGoogleSignInReturnAddress, isLoopbackHttpUrl } from '@canonry/canonry-contracts'
+import { GOOGLE_SOURCE_NAMES, isGoogleSignInReturnAddress, isLoopbackHttpUrl, type GoogleConnectionType } from '@canonry/canonry-contracts'
 import { exchangeCode, getAuthUrl, GoogleAuthError, GSC_READONLY_SCOPE, refreshAccessToken, type GoogleTokenResponse } from '@canonry/canonry-integration-google'
+import { GA4_SCOPE } from '@canonry/canonry-integration-google-analytics'
 import { HttpError, json } from './http.js'
 import { renderSignInEnded, renderSignInPage } from './pages.js'
 
@@ -22,6 +23,9 @@ const MAX_COOKIE_LENGTH = 3800
 const opaque = /^[\w-]{43}$/
 /** Google's refusal of a code or refresh token itself, as the Google client words it. */
 const usedOrExpired = /^Token (?:exchange|refresh) failed \(4\d\d\): invalid_grant\b/
+
+/** What each source asks Google for. Each is a sign-in of its own, and each only reads. */
+const readOnlyScopes: Partial<Record<GoogleConnectionType, string>> = { gsc: GSC_READONLY_SCOPE, ga4: GA4_SCOPE }
 
 /** What an operator has to know about a failed token request. A refused app means a wrong ID or secret here. */
 export type Problem = 'google_refused_app' | 'google_unavailable'
@@ -100,7 +104,9 @@ export function createSignIn(config: ConnectConfig) {
     const returnTo = query.get('return_to') ?? ''
     const state = query.get('state') ?? ''
     const challenge = query.get('code_challenge') ?? ''
-    if (!CANONRY_GOOGLE_APP_SOURCES.some(source => source === query.get('source'))
+    const source = config.sources.find(allowed => allowed === query.get('source'))
+    const scope = source && readOnlyScopes[source]
+    if (!scope
       || !isGoogleSignInReturnAddress(returnTo)
       || !state
       || query.get('code_challenge_method') !== 'S256' || !opaque.test(challenge)) throw new HttpError(400)
@@ -110,11 +116,11 @@ export function createSignIn(config: ConnectConfig) {
     if (sealed.length > MAX_COOKIE_LENGTH) throw new HttpError(400)
     // Only the browser that starts a sign-in can finish it, so nobody can hand someone else a half-done one.
     setCookie(res, sealed, FLOW_TTL_MS / 1000)
-    const google = getAuthUrl(client.clientId, callback, [GSC_READONLY_SCOPE], flow.id, s256(flow.verifier))
+    const google = getAuthUrl(client.clientId, callback, [scope], flow.id, s256(flow.verifier))
     // The person's own computer needs no question. Any other address could belong to anyone, so the page names it.
     if (isLoopbackHttpUrl(returnTo)) { redirect(res, google); return }
     showPage(res, 200, nonce => renderSignInPage({
-      nonce, host: new URL(returnTo).host, continueUrl: google,
+      nonce, data: GOOGLE_SOURCE_NAMES[source], host: new URL(returnTo).host, continueUrl: google,
       cancelUrl: withParams(returnTo, { error: 'access_denied', state }),
     }))
   }

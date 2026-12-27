@@ -11,7 +11,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects } from '@canonry/canonry-db'
-import { AppError } from '@canonry/canonry-contracts'
+import { AppError, type GoogleConnectionType } from '@canonry/canonry-contracts'
 import { googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
 
 const dirs: string[] = []
@@ -20,7 +20,7 @@ afterEach(() => { vi.unstubAllGlobals(); for (const dir of dirs.splice(0)) fs.rm
 type Client = { clientId?: string; clientSecret?: string }
 
 /** `clients` is read on every call, so a test can save an app in the middle of a sign-in. */
-function buildApp(clients: { own?: Client; signInService?: string } = {}) {
+function buildApp(clients: { own?: Client; signInService?: string; sources?: GoogleConnectionType[] } = {}) {
   let connection: GoogleConnectionRecord | undefined
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-oauth-missing-'))
   dirs.push(tmpDir)
@@ -36,6 +36,7 @@ function buildApp(clients: { own?: Client; signInService?: string } = {}) {
   app.register(googleRoutes, {
     getGoogleAuthConfig: () => clients.own ?? {},
     googleSignInService: clients.signInService,
+    googleSignInSources: clients.sources,
     googleConnectionStore: {
       listConnections: () => connection ? [connection] : [],
       getConnection: (_domain, type) => connection?.connectionType === type ? connection : undefined,
@@ -190,5 +191,11 @@ describe('the built-in Google app', () => {
     }
     expect((await app.inject({ method: 'GET', url: '/projects/demo/gbp/accounts' })).json().error.message).toMatch(/^Google OAuth is not configured/)
     await app.close()
+
+    // A test build turns on Analytics, which is a sign-in of its own.
+    const preview = buildApp({ signInService, sources: ['gsc', 'ga4'] })
+    const analytics = await preview.inject({ method: 'POST', url: '/projects/demo/google/connect', headers: local, payload: { type: 'ga4' } })
+    expect(new URL(analytics.json().authUrl).searchParams.get('source')).toBe('ga4')
+    await preview.close()
   })
 })

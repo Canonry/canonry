@@ -14,8 +14,10 @@ have no Google app of their own. It is public, and every such install depends on
   the PKCE verifier gets the tokens. Name the return address on a page unless it is loopback.
 - Report a problem of this service as 503, never as `invalid_grant`: installs drop a
   connection on that.
-- A new source needs its read-only scope here, wording on the page, and an entry in
-  `CANONRY_GOOGLE_APP_SOURCES`.
+- A new source needs its read-only scope in `sign-in.ts` and an entry in
+  `CANONRY_GOOGLE_APP_PREVIEW_SOURCES`. It is then served only where
+  `CANONRY_CONNECT_PREVIEW` names it. Move it to `CANONRY_GOOGLE_APP_SOURCES` once Google
+  approves the scope for Canonry's app, and deploy this service before the release that offers it.
 - Released installs have this address and these routes built in. Keep both working.
 - Environment parsing lives in `packages/config/src/connect.ts`.
 - Pages follow `DESIGN.md`, load nothing from elsewhere and work without JavaScript.

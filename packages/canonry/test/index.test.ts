@@ -911,6 +911,8 @@ describe('canonry', () => {
       createdAt: new Date().toISOString(),
     }).run()
 
+    // A test build also offers Analytics. Without this, only Search Console is listed.
+    vi.stubEnv('CANONRY_GOOGLE_SIGN_IN_PREVIEW', 'ga4')
     const app = await createServer({
       config: {
         apiUrl: 'http://localhost:4100',
@@ -926,8 +928,9 @@ describe('canonry', () => {
       // Before that, Search Console signs in through Canonry's own service, and the doctor knows it.
       const call = (method: 'GET' | 'PUT' | 'POST', url: string, payload?: object) => app.inject({ method, url: `/api/v1${url}`, headers: { authorization: `Bearer ${rawKey}` }, payload })
       await call('PUT', '/projects/demo', { displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en' })
-      const connect = async () => new URL((await call('POST', '/projects/demo/google/connect', { type: 'gsc' })).json<{ authUrl: string }>().authUrl).origin
+      const connect = async (type = 'gsc') => new URL((await call('POST', '/projects/demo/google/connect', { type })).json<{ authUrl: string }>().authUrl).origin
       expect(await connect()).toBe('https://connect.canonry.ai')
+      expect(await connect('ga4')).toBe('https://connect.canonry.ai')
       const checks = (await call('GET', '/projects/demo/doctor?check=google.auth.redirect-uri')).json<{ checks: { code: string }[] }>().checks
       expect(checks).toMatchObject([{ code: 'google.auth.redirect-uri-built-in' }])
 
@@ -942,7 +945,7 @@ describe('canonry', () => {
       })
 
       expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.body)).toEqual({ configured: true, builtInSources: ['gsc'] })
+      expect(JSON.parse(res.body)).toEqual({ configured: true, builtInSources: ['gsc', 'ga4'] })
 
       expect(await connect()).toBe('https://accounts.google.com')
       const config = loadConfig()

@@ -761,7 +761,7 @@ Native Aero excludes provider mutations. Host-managed credentials remain read-on
 ```
 Every field after `version` is optional and is omitted rather than nulled, so consumers key on presence. Adding fields here is fine; renaming or removing one is a breaking change (see root `AGENTS.md` → "API Surface and Stability").
 
-- Canonry's own Google sign-in goes through a service that holds the app's secret (`src/google-sign-in-service.ts`, served by `apps/connect`). `CANONRY_GOOGLE_SIGN_IN_SERVICE` takes `off`, or an `http://localhost` address to test the service.
+- Canonry's own Google sign-in goes through a service that holds the app's secret (`src/google-sign-in-service.ts`, served by `apps/connect`). `CANONRY_GOOGLE_SIGN_IN_SERVICE` takes `off`, or an `http://localhost` address to test the service. `CANONRY_GOOGLE_SIGN_IN_PREVIEW=ga4` also offers Analytics, for a test build only: Google has not approved it, and the service must have it turned on too.
 - `commit`: the git sha the bundle was built from. `packages/canonry/tsup.config.ts` stamps it at build time from `git rev-parse HEAD` (`packages/canonry/scripts/build-commit.ts`). A build without git omits the stamp and the server falls back to the `CANONRY_COMMIT` env var at runtime; unset as well means the field is omitted.
 - `instance`: read at boot from `CANONRY_INSTANCE` (`name`) and `CANONRY_INSTANCE_ROLE` (`role`). Omitted entirely when `CANONRY_INSTANCE` is unset; `role` is dropped when its var is unset. Role is free text, but use the convention so fleet tooling can group on it: `internal` (our own engines), `client-demo` (a prospect's demo tenant), `client-trial` (a client on trial), `preview` (a branch or PR preview).
 - `basePath`: omitted when not configured.

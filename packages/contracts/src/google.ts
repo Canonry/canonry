@@ -16,8 +16,27 @@ export const googleAppSchema = z.enum(['own', 'canonry'])
 export const GoogleApps = googleAppSchema.enum
 export type GoogleApp = z.infer<typeof googleAppSchema>
 
-/** The sources that Google lets Canonry's own app read. Analytics joins once Google approves it. */
+/** The name of each source as people know it. */
+export const GOOGLE_SOURCE_NAMES: Record<GoogleConnectionType, string> = {
+  gsc: 'Search Console',
+  ga4: 'Google Analytics',
+  gbp: 'Google Business Profile',
+}
+
+/** The sources that Google lets Canonry's own app read, for everyone. */
 export const CANONRY_GOOGLE_APP_SOURCES: readonly GoogleConnectionType[] = ['gsc']
+
+/** Built, but waiting for Google's approval, so off unless a test build asks for them. An approved one moves to the list above. */
+export const CANONRY_GOOGLE_APP_PREVIEW_SOURCES: readonly GoogleConnectionType[] = ['ga4']
+
+/** The sources Canonry's own app offers here. `preview` is a comma-separated list from the environment, such as `ga4`. */
+export function canonryGoogleAppSources(preview = ''): GoogleConnectionType[] {
+  const asked = preview.split(',').map(name => name.trim()).filter(name => name !== '')
+  const known = [...CANONRY_GOOGLE_APP_SOURCES, ...CANONRY_GOOGLE_APP_PREVIEW_SOURCES]
+  const wrong = asked.find(name => !known.some(source => source === name))
+  if (wrong !== undefined) throw new Error(`"${wrong}" is not a Google source to preview. Use ${CANONRY_GOOGLE_APP_PREVIEW_SOURCES.join(', ') || 'none'}.`)
+  return known.filter(source => CANONRY_GOOGLE_APP_SOURCES.includes(source) || asked.includes(source))
+}
 
 /** The public service that holds the secret of Canonry's own Google app (`apps/connect`). */
 export const CANONRY_GOOGLE_SIGN_IN_SERVICE = 'https://connect.canonry.ai'
@@ -79,7 +98,7 @@ export const googleConnectionDtoSchema = z.object({
   propertyId: z.string().nullable().optional(),
   sitemapUrl: z.string().nullable().optional(),
   grantId: z.uuid().optional().describe('Non-secret identifier that changes when Google is reauthorized. Older connections may omit it.'),
-  googleApp: googleAppSchema.optional().describe("The Google app this connection signed in with: own (saved in Settings) or canonry (built in, Search Console read-only)."),
+  googleApp: googleAppSchema.optional().describe("The Google app this connection signed in with: own (saved in Settings) or canonry (built in, read-only)."),
   scopes: z.array(z.string()).default([]),
   createdAt: z.string(),
   updatedAt: z.string(),

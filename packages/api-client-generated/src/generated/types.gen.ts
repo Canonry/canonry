@@ -11319,7 +11319,7 @@ export type GoogleConnectionDto = {
      */
     grantId?: string;
     /**
-     * The Google app this connection signed in with: own (saved in Settings) or canonry (built in, Search Console read-only).
+     * The Google app this connection signed in with: own (saved in Settings) or canonry (built in, read-only).
      */
     googleApp?: 'own' | 'canonry';
     scopes: Array<string>;

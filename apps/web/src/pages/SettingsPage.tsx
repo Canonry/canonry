@@ -13,6 +13,7 @@ import {
   ProviderNames,
   type ProjectDto,
   type SettingsDto,
+  GOOGLE_SOURCE_NAMES,
   GoogleApps,
 } from '@canonry/canonry-contracts'
 import { extractErrorMessage } from '../lib/extract-error-message.js'
@@ -236,7 +237,7 @@ function DataSourcesTab({
         buttonRef={el => registerButtonRef('s-google', el)}
       >
         <p>One sign-in app for Search Console, Analytics, Business Profile, Ads and Tag Manager. Each project picks its own property</p>
-        {googleSignInApp({ configured: settings.google.state === 'ready', builtInSources: settings.google.builtInSources }, 'gsc') === GoogleApps.canonry ? <p>Search Console can already sign in without it, read-only. Your own app adds the other sources, sitemap submission and indexing requests.</p> : null}
+        {googleSignInApp({ configured: settings.google.state === 'ready', builtInSources: settings.google.builtInSources }, 'gsc') === GoogleApps.canonry ? <p>{settings.google.builtInSources?.map(source => GOOGLE_SOURCE_NAMES[source]).join(' and ')} can already sign in without it, read-only. Your own app adds the other sources, sitemap submission and indexing requests.</p> : null}
         {!readOnly ? (
           <GoogleOAuthConfigForm
             onSaved={() => {

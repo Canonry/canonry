@@ -432,6 +432,8 @@ export interface GoogleRoutesOptions {
   getGoogleAuthConfig?: () => { clientId?: string; clientSecret?: string }
   /** The address of the service that signs in with Canonry's own Google app. Without it, only the saved app can. */
   googleSignInService?: string
+  /** What that app may read here (`canonryGoogleAppSources`). Defaults to the sources that Google approved. */
+  googleSignInSources?: readonly GoogleConnectionType[]
   googleConnectionStore?: GoogleConnectionStore
   /**
    * GA4 service-account connections. A project's service account outranks the
@@ -688,7 +690,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   /** The client of one Google app for one source, or null when this server does not have it. */
   function googleClient(googleApp: GoogleApp, type: GoogleConnectionType): GoogleClient | null {
     if (googleApp === GoogleApps.own) return ownClient()
-    return opts.googleSignInService && CANONRY_GOOGLE_APP_SOURCES.includes(type) ? { signInService: opts.googleSignInService } : null
+    return opts.googleSignInService && (opts.googleSignInSources ?? CANONRY_GOOGLE_APP_SOURCES).includes(type) ? { signInService: opts.googleSignInService } : null
   }
 
   /** The client of the app that a source's connection signed in with. */

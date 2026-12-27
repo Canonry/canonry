@@ -1,4 +1,4 @@
-import { isTransientNetworkError, operationInProgress, withRetry } from '@canonry/canonry-contracts'
+import { GoogleApps, googleAppOfConnection, isTransientNetworkError, operationInProgress, withRetry, type GoogleApp } from '@canonry/canonry-contracts'
 import { GOOGLE_AUTH_URL, GOOGLE_TOKEN_URL, GOOGLE_REQUEST_TIMEOUT_MS } from './constants.js'
 import type { GoogleTokenResponse } from './types.js'
 import { GoogleAuthError } from './types.js'
@@ -8,6 +8,20 @@ import { GoogleAuthError } from './types.js'
  * service, which adds the ID and secret of Canonry's app and passes the answer on.
  */
 export type GoogleClient = { clientId: string; clientSecret: string } | { signInService: string }
+
+/**
+ * The client of the app that a connection signed in with, or that a new sign-in could use. Null when this server
+ * has none: a built-in connection cannot borrow the saved app, because Google would refuse its tokens.
+ */
+export function googleClientOfConnection(
+  connection: { googleApp?: GoogleApp } | undefined,
+  saved: { clientId?: string; clientSecret?: string } | undefined,
+  signInService: string | undefined,
+): GoogleClient | null {
+  const own = saved?.clientId && saved.clientSecret ? { clientId: saved.clientId, clientSecret: saved.clientSecret } : null
+  if (googleAppOfConnection(connection !== undefined, connection?.googleApp, own !== null) === GoogleApps.own) return own
+  return signInService ? { signInService } : null
+}
 
 function tokenRequest(client: GoogleClient): { url: string; credentials: Record<string, string>; secrets: string[] } {
   if ('signInService' in client) return { url: googleTokenUrl(client), credentials: {}, secrets: [] }

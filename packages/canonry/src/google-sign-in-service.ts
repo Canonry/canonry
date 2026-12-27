@@ -1,4 +1,4 @@
-import { CANONRY_GOOGLE_SIGN_IN_SERVICE, isLoopbackHttpUrl } from '@canonry/canonry-contracts'
+import { CANONRY_GOOGLE_SIGN_IN_SERVICE, canonryGoogleAppSources, isLoopbackHttpUrl, type GoogleConnectionType } from '@canonry/canonry-contracts'
 
 /**
  * The service that signs in with Canonry's own Google app, or undefined when
@@ -12,4 +12,12 @@ export function googleSignInService(env: NodeJS.ProcessEnv = process.env): strin
   // It receives Google tokens, so a mistyped address must not become a third party.
   if (!isLoopbackHttpUrl(value)) throw new Error('CANONRY_GOOGLE_SIGN_IN_SERVICE must be "off" or an http://localhost address.')
   return new URL(value).origin
+}
+
+/**
+ * What the built-in sign-in offers here. `CANONRY_GOOGLE_SIGN_IN_PREVIEW=ga4` adds
+ * Analytics to a test build, until Google approves it for everyone.
+ */
+export function googleSignInSources(env: NodeJS.ProcessEnv = process.env): GoogleConnectionType[] {
+  return canonryGoogleAppSources(env.CANONRY_GOOGLE_SIGN_IN_PREVIEW)
 }
