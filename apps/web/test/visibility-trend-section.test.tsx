@@ -1728,6 +1728,6 @@ test('every engine can be its own line, and both rates and each check stay reada
   past.open = true
   fireEvent(past, new Event('toggle'))
   expect(cells(await screen.findByRole('table', { name: 'Past checks' })).map(row => row.slice(1))).toEqual([
-    ['50.0%', '75.0%', '4', ''], ['50.0%', '25.0%', '4', ''],
+    ['50.0%', '75.0%', '4'], ['50.0%', '25.0%', '4'],
   ])
 })

@@ -5042,6 +5042,8 @@ export class ApiClient {
           agent: params?.agent,
           pathClass: params?.pathClass,
           status: params?.status,
+          operator: params?.operator,
+          verification: params?.verification,
           cursor: params?.cursor,
           groupBy: params?.groupBy,
         } as never,

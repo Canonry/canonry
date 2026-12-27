@@ -245,7 +245,7 @@ describe('SEO public transport parity', () => {
     await dispatchRegisteredCommand([...args, '--format', 'json'], 'json', SEO_CLI_COMMANDS)
     expect(JSON.parse(String(output.mock.calls.at(-1)?.[0]))).toEqual(expected)
     await dispatchRegisteredCommand(args, 'text', SEO_CLI_COMMANDS)
-    expect(output.mock.calls.at(-1)?.[0]).toBe(`${observedAt}\t${run.id}\t8\t0\tUnavailable`)
+    expect(output.mock.calls.at(-1)?.[0]).toBe(`${observedAt}\t${run.id}\t8\t0\tUnavailable\t0\t0\t0\t8`)
     const context = agentViewContextSchema.parse({ view: 'seo', seoProfileId: profileId, seoTrend: { days: 30, metric: 'organicKeywords' } })
     expect(await readAeroViewEvidence({ client: h.api(h.reader), projectName: 'alpha', basePath: '/canonry/', context })).toMatchObject({
       trend: {

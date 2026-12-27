@@ -6174,14 +6174,14 @@ export const getApiV1ProjectsByNameGoogleGscQueryPagesInfiniteQueryKey = (option
  * One row per query and page over the window, read from stored sync data (no call to Google): which page Google showed for which search, with clicks, impressions, CTR, impression-weighted average position and the number of days it appeared. Ordered by clicks desc, impressions desc, then query and page, and paged with `limit` / `offset`. A search that showed two pages is in both rows, and Google leaves rare queries out, so never add the rows up: read `/google/gsc/query-totals` for a query and `/google/gsc/performance/daily` for the property.
  */
 export const getApiV1ProjectsByNameGoogleGscQueryPagesInfiniteOptions = (options: Options<GetApiV1ProjectsByNameGoogleGscQueryPagesData>) => {
-    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameGoogleGscQueryPagesResponse, GetApiV1ProjectsByNameGoogleGscQueryPagesError, InfiniteData<GetApiV1ProjectsByNameGoogleGscQueryPagesResponse>, QueryKey<Options<GetApiV1ProjectsByNameGoogleGscQueryPagesData>>, string | Pick<QueryKey<Options<GetApiV1ProjectsByNameGoogleGscQueryPagesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameGoogleGscQueryPagesResponse, GetApiV1ProjectsByNameGoogleGscQueryPagesError, InfiniteData<GetApiV1ProjectsByNameGoogleGscQueryPagesResponse>, QueryKey<Options<GetApiV1ProjectsByNameGoogleGscQueryPagesData>>, number | Pick<QueryKey<Options<GetApiV1ProjectsByNameGoogleGscQueryPagesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
     // @ts-ignore
     {
         queryFn: async ({ pageParam, queryKey, signal }) => {
             // @ts-ignore
             const page: Pick<QueryKey<Options<GetApiV1ProjectsByNameGoogleGscQueryPagesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
                 query: {
-                    page: pageParam
+                    offset: pageParam
                 }
             };
             const params = createInfiniteParams(queryKey, page);

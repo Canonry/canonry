@@ -22,15 +22,17 @@ function ChartTable({ label, first, columns, rows, dayLabel = formatChartDateLab
   rows: readonly { day: string; values: readonly (number | null)[] }[]
 }) {
   return (
-    <table aria-label={label} className="sr-only">
-      <thead><tr><th scope="col">{first}</th>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
-      <tbody>{rows.map(row => (
-        <tr key={row.day}>
-          <th scope="row">{dayLabel(row.day)}</th>
-          {row.values.map((value, index) => <td key={columns[index]}>{value === null ? 'Not recorded' : count(value)}</td>)}
-        </tr>
-      ))}</tbody>
-    </table>
+    <div className="sr-only">
+      <table aria-label={label}>
+        <thead><tr><th scope="col">{first}</th>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
+        <tbody>{rows.map(row => (
+          <tr key={row.day}>
+            <th scope="row">{dayLabel(row.day)}</th>
+            {row.values.map((value, index) => <td key={columns[index]}>{value === null ? 'Not recorded' : count(value)}</td>)}
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
   )
 }
 

@@ -186,7 +186,7 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
       })
     }
     const { body } = await get<SeoTrends>('/api/v1/projects/probe-excl/seo/trends?profileId=default')
-    expect(body.points).toEqual([{ runId: 'real-seo', observedAt, organicKeywords: 33, inTop10: 0, estimatedOrganicTraffic: null, page1: null }])
+    expect(body.points).toEqual([{ runId: 'real-seo', observedAt, organicKeywords: 33, inTop10: 0, estimatedOrganicTraffic: null, page1: null, positionBands: { top3: 0, pos4To10: 0, pos11To20: 0, pos21Plus: 33 } }])
     expect(body.changes.organicKeywords).toBeNull()
   })
 

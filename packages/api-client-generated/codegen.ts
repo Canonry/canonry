@@ -55,7 +55,7 @@ async function main() {
               'plugin:handler:before': ({ plugin }) => {
                 // These reads filter by page URL. Let offset drive pagination
                 // where available and omit infinite helpers everywhere else here.
-                for (const suffix of ['google/gsc/performance', 'bing/pages', 'bing/page-queries', 'bing/query-history']) {
+                for (const suffix of ['google/gsc/performance', 'google/gsc/query-pages', 'bing/pages', 'bing/page-queries', 'bing/query-history']) {
                   const page = plugin.context.ir.paths?.[`/api/v1/projects/{name}/${suffix}`]?.get?.parameters?.query?.page
                   if (!page) throw new Error(`Missing page URL filter for ${suffix}`)
                   page.pagination = false
