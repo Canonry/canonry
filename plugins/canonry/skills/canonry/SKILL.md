@@ -148,6 +148,11 @@ write permission; never treat a dry-run flag as a universal safety guarantee.
 Query topics (`canonry_topics_list`) group a Simple project's queries. Topic
 writes need approval and never change a query or its history.
 
+Team notes (`canonry_notes_list`) say what the team did on a given day. Read them
+when a chart changes. A note without `clientVisible` is internal: keep it out of
+anything for the client. Writes need approval, and a note stays internal unless
+the user asks for the client to see it.
+
 `canonry_discover_harvest` reads saved probes and can send query text to Gemini
 to check for paraphrases. Get approval for that live work. Harvest requires an
 administrator account or a bearer key with `*` scope and access to the project.

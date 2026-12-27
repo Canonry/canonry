@@ -34,7 +34,7 @@ const runtimeSuites = new Set([
   'journeys-commands', 'legacy-session-access', 'location-commands', 'mcp-gateway-contract',
   'mcp-gateway-protocols', 'mcp-http-modern', 'mcp-http-oauth', 'mcp-http-transport', 'mcp-logs-compat',
   'mcp-oauth-grant-revocation', 'mcp-registry', 'mcp-research-access', 'mcp-stdio', 'muse-wiring',
-  'named-accounts-server', 'notify-update-cli', 'operational-logging', 'operations-server-smoke',
+  'named-accounts-server', 'notes-cli', 'notify-update-cli', 'operational-logging', 'operations-server-smoke',
   'p0-hardening', 'plan-competitors', 'project-delete-provider-batches', 'provider-batch-config',
   'provider-batch-poller', 'provider-model-catalog', 'query', 'research-recovery', 'research-runner',
   'run-cancel-command', 'run-fill', 'run-identity-repair', 'run-usage-telemetry',
