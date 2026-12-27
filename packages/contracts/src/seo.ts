@@ -447,12 +447,32 @@ const seoPageShape = {
 export const seoRankedKeywordRowSchema = seoRankedKeywordSchema.extend({
   /** Whether this Google search also matches a tracked query in the project's AI Visibility basket. */
   trackedInAiVisibility: z.boolean().optional(),
+  /** Best organic position in the update named by `comparedWith`. Null when that update did not hold this search, which does not mean the site had no position. */
+  previousRank: z.number().int().positive().nullable().optional(),
+  /** Places gained since then: above zero moved up, below zero moved down. Null without an earlier position. */
+  rankChange: z.number().int().nullable().optional(),
+  /** What Google Search Console counted for this exact query, when asked for. Null when it reported none. A measurement beside the source's estimates, never added to them. */
+  searchConsole: z.object({ clicks: z.number().int().nonnegative(), impressions: z.number().int().nonnegative() }).strict().nullable().optional(),
 }).strict()
 export type SeoRankedKeywordRow = z.infer<typeof seoRankedKeywordRowSchema>
 
 export const seoRankedKeywordBandSchema = z.enum(['top-3', '4-10', '11-20', '21-plus'])
 export const SeoRankedKeywordBands = seoRankedKeywordBandSchema.enum
 export type SeoRankedKeywordBand = z.infer<typeof seoRankedKeywordBandSchema>
+
+/** Which way a search moved since the update its position is compared with. */
+export const seoRankedKeywordMoveSchema = z.enum(['up', 'down'])
+export const SeoRankedKeywordMoves = seoRankedKeywordMoveSchema.enum
+export type SeoRankedKeywordMove = z.infer<typeof seoRankedKeywordMoveSchema>
+export const seoRankedKeywordMoveCountsSchema = z.object({
+  up: z.number().int().nonnegative(),
+  down: z.number().int().nonnegative(),
+  same: z.number().int().nonnegative(),
+}).strict()
+export type SeoRankedKeywordMoveCounts = z.infer<typeof seoRankedKeywordMoveCountsSchema>
+/** The earlier update positions are compared with: the one before, from the same source with the same settings. */
+export const seoComparedUpdateSchema = z.object({ runId: z.string(), observedAt: z.string() }).strict()
+export type SeoComparedUpdate = z.infer<typeof seoComparedUpdateSchema>
 
 export const seoRankedKeywordSortSchema = z.enum(['keyword', '-keyword', 'rank', '-rank', 'volume', '-volume', 'traffic', '-traffic', 'difficulty', '-difficulty'])
 export const SeoRankedKeywordSorts = seoRankedKeywordSortSchema.enum
@@ -492,6 +512,10 @@ export const seoRankedKeywordPreviewSchema = z.object({
   searchVolume: z.number().int().nonnegative().nullable(),
   estimatedTraffic: z.number().nonnegative().nullable(),
   trackedInAiVisibility: z.boolean(),
+  /** Position in the overview's `rankingsComparedWith` update. Null when that update did not hold this search. */
+  previousRank: z.number().int().positive().nullable().optional(),
+  /** Places gained since then: above zero moved up, below zero moved down. Null without an earlier position. */
+  rankChange: z.number().int().nullable().optional(),
 }).strict()
 export type SeoRankedKeywordPreview = z.infer<typeof seoRankedKeywordPreviewSchema>
 
@@ -517,6 +541,12 @@ export const seoRankedKeywordListSchema = z.object({
   items: z.array(seoRankedKeywordRowSchema),
   /** Disjoint rank-band counts across saved rows matching `q` (before applying `band`). */
   bandCounts: seoRankedKeywordBandCountsSchema.optional(),
+  /** Absent when no earlier update compares. */
+  comparedWith: seoComparedUpdateSchema.optional(),
+  /** Moves across saved rows matching `q` and `band` (before applying `move`), over the searches both updates hold. */
+  moveCounts: seoRankedKeywordMoveCountsSchema.optional(),
+  /** The days `searchConsole` covers. Absent unless asked for, and without Search Console data. */
+  searchConsoleWindow: z.object({ startDate: z.string(), endDate: z.string() }).strict().optional(),
   /** Server-aggregated per-URL roll-up when requested with `includePages=true`. */
   pages: z.array(seoRankedKeywordPageSchema).optional(),
   totalPages: z.number().int().nonnegative().optional(),
@@ -529,10 +559,14 @@ export const seoRankedKeywordQuerySchema = seoEvidenceQuerySchema.extend({
   q: z.string().trim().min(1).max(200).optional(),
   /** Restrict rows to one organic rank band. */
   band: seoRankedKeywordBandSchema.optional(),
+  /** Restrict rows to searches that moved this way since the update before. */
+  move: seoRankedKeywordMoveSchema.optional(),
   /** Sort all filtered rows before pagination; nulls stay last in either direction. */
   sort: seoRankedKeywordSortSchema.optional(),
   /** Include server-computed per-URL roll-up (`pages`, `totalPages`) over matching rows. */
   includePages: z.boolean().optional(),
+  /** Add each row's Google Search Console clicks and impressions over the last 30 published days. */
+  includeSearchConsole: z.boolean().optional(),
 }).strict()
 export type SeoRankedKeywordQuery = z.infer<typeof seoRankedKeywordQuerySchema>
 export const seoCompetitorListSchema = z.object({ ...seoPageShape, items: z.array(seoCompetitorSchema) }).strict()
@@ -673,6 +707,37 @@ export const seoAiAnswersSchema = z.object({
 }).strict()
 export type SeoAiAnswers = z.infer<typeof seoAiAnswersSchema>
 
+/** What else Google shows on a results page, in the groups a reader knows. */
+export const seoResultsFeatureSchema = z.enum(['questions', 'local', 'ai-overview', 'images', 'videos', 'featured-answer', 'products', 'news'])
+export const SeoResultsFeatures = seoResultsFeatureSchema.enum
+export type SeoResultsFeature = z.infer<typeof seoResultsFeatureSchema>
+
+/** How hard a search is to rank for: easy below 30, medium from 30 to 59, hard from 60, on the source's 0 to 100 scale. */
+export const seoDifficultyLevelSchema = z.enum(['easy', 'medium', 'hard'])
+export const SeoDifficultyLevels = seoDifficultyLevelSchema.enum
+export type SeoDifficultyLevel = z.infer<typeof seoDifficultyLevelSchema>
+
+export const seoOverviewDemandSchema = z.object({
+  /** Absent when the source gave no months that compare. */
+  monthly: seoMonthlyDemandSchema.optional(),
+  /** Saved searches at each level. Searches without a difficulty are left out. */
+  difficulty: z.object({ easy: z.number().int().nonnegative(), medium: z.number().int().nonnegative(), hard: z.number().int().nonnegative() }).strict(),
+  /** The saved searches people make most. */
+  top: z.array(seoKeywordMetricsSchema.pick({ keyword: true, searchVolume: true, keywordDifficulty: true })),
+}).strict()
+export type SeoOverviewDemand = z.infer<typeof seoOverviewDemandSchema>
+
+export const seoOverviewCompetitorSchema = z.object({
+  domain: z.string(),
+  /** What the dashboard calls this competitor. */
+  label: z.string(),
+  /** Searches both sites rank for. */
+  sharedSearches: z.number().int().nonnegative().nullable(),
+  /** Of those, the searches where the competitor ranks higher. Null without a search-by-search comparison. */
+  aheadOfYou: z.number().int().nonnegative().nullable(),
+}).strict()
+export type SeoOverviewCompetitor = z.infer<typeof seoOverviewCompetitorSchema>
+
 export const seoOverviewSchema = z.object({
   status: seoStatusSchema, profiles: z.array(seoProfileSchema), latestRun: seoRunSchema.nullable(),
   evidenceRunId: z.string().nullable(),
@@ -713,6 +778,14 @@ export const seoOverviewSchema = z.object({
   }).strict().nullable().optional(),
   /** Tracked searches with a Google position beside what AI answers did with them. */
   aiAnswers: seoAiAnswersSchema.optional(),
+  /** The update that `previousRank` on the searches above comes from. Absent when no earlier update compares. */
+  rankingsComparedWith: seoComparedUpdateSchema.optional(),
+  /** Saved ranked searches whose results page also shows each feature, most first. One search can show several. */
+  resultsFeatures: z.array(z.object({ feature: seoResultsFeatureSchema, searchCount: z.number().int().positive() }).strict()).optional(),
+  /** Competitors by searches in common with the site. */
+  topCompetitors: z.array(seoOverviewCompetitorSchema).optional(),
+  /** Search demand in short. Absent without saved keyword metrics. */
+  demand: seoOverviewDemandSchema.optional(),
 }).strict()
 export type SeoOverview = z.infer<typeof seoOverviewSchema>
 
@@ -737,6 +810,10 @@ export const SEO_TREND_METRICS_BY_KIND: Record<SeoTrendKind, readonly SeoTrendMe
   [SeoTrendKinds.ranked]: ['rankOrganic'],
 }
 
+/** Searches the site ranks for, split by position. The four add up to every ranked search the source counts. */
+export const seoPositionBandsSchema = seoRankedKeywordBandCountsSchema.omit({ unranked: true })
+export type SeoPositionBands = z.infer<typeof seoPositionBandsSchema>
+
 const seoTrendPointSchema = z.object({
   runId: z.string(),
   /** When the provider collected the evidence, or when an unavailable refresh ended. */
@@ -747,6 +824,8 @@ const seoTrendPointSchema = z.object({
   page1: z.number().int().nonnegative().nullable(),
   /** The chosen search's organic rank for this saved refresh, if recorded. */
   rankOrganic: z.number().int().positive().nullable().optional(),
+  /** Domain trends only. Null when the source left out one of the ranges. */
+  positionBands: seoPositionBandsSchema.nullable().optional(),
 }).strict()
 export type SeoTrendPoint = z.infer<typeof seoTrendPointSchema>
 

@@ -157,6 +157,12 @@ export async function showSeoOverview(project: string, query: SeoEvidenceQuery, 
     console.log('Search\tGoogle position\tAI answers that mention you\tStanding')
     for (const row of value.aiAnswers.items) console.log(`${row.keyword}\t${row.rankOrganic ?? 'Not found'}\t${row.mentionedCount} of ${row.answerCount}\t${row.standing}`)
   }
+  if (value.resultsFeatures) console.log(`Also on the results page: ${value.resultsFeatures.map(item => `${item.feature} ${item.searchCount}`).join(' · ')}`)
+  if (value.topCompetitors) {
+    console.log('Competitor\tSame searches\tAhead of you')
+    for (const row of value.topCompetitors) console.log(`${row.label}\t${row.sharedSearches ?? 'Not available'}\t${row.aheadOfYou ?? 'Not available'}`)
+  }
+  if (value.demand) console.log(`Difficulty: ${value.demand.difficulty.easy} easy · ${value.demand.difficulty.medium} medium · ${value.demand.difficulty.hard} hard`)
   if (value.evidenceRunId) console.log(`Evidence run: ${value.evidenceRunId}`)
 }
 
@@ -205,8 +211,8 @@ export async function showSeoTrends(project: string, query: SeoTrendsQuery, form
   printChange('Change in ranked searches', value.changes.organicKeywords)
   printChange('Change in top-10 rankings', value.changes.inTop10)
   printChange('Change in estimated organic traffic', value.changes.estimatedOrganicTraffic)
-  console.log('Observed at\tRefresh ID\tRanked searches\tIn the top 10\tEstimated organic traffic')
-  const reading = (point: SeoTrendPoint) => `${display(point.organicKeywords)}\t${display(point.inTop10)}\t${display(point.estimatedOrganicTraffic)}`
+  console.log('Observed at\tRefresh ID\tRanked searches\tIn the top 10\tEstimated organic traffic\tTop 3\t4-10\t11-20\t21+')
+  const reading = (point: SeoTrendPoint) => `${display(point.organicKeywords)}\t${display(point.inTop10)}\t${display(point.estimatedOrganicTraffic)}\t${display(point.positionBands?.top3 ?? null)}\t${display(point.positionBands?.pos4To10 ?? null)}\t${display(point.positionBands?.pos11To20 ?? null)}\t${display(point.positionBands?.pos21Plus ?? null)}`
   for (const point of value.points) console.log(`${point.observedAt}\t${point.runId}\t${reading(point)}`)
   printEarlierSources(value, reading)
 }
@@ -238,6 +244,7 @@ export async function showSeoRankedKeywords(project: string, query: SeoRankedKey
   if (value.bandCounts) {
     console.log(`Bands: Top 3 ${value.bandCounts.top3} · 4-10 ${value.bandCounts.pos4To10} · 11-20 ${value.bandCounts.pos11To20} · 21+ ${value.bandCounts.pos21Plus}`)
   }
+  if (value.comparedWith && value.moveCounts) console.log(`Since ${value.comparedWith.observedAt}: ${value.moveCounts.up} up · ${value.moveCounts.down} down · ${value.moveCounts.same} the same`)
   if (query.includePages && value.pages) {
     console.log(`Ranking pages (${value.pages.length}${value.totalPages !== undefined && value.totalPages > value.pages.length ? ` of ${value.totalPages}` : ''}):`)
     for (const page of value.pages) {
@@ -247,7 +254,7 @@ export async function showSeoRankedKeywords(project: string, query: SeoRankedKey
   }
   for (const row of value.items) {
     const tracked = row.trackedInAiVisibility ? ' [AI Visibility]' : ''
-    console.log(`${row.keyword}${tracked}\tOrganic rank ${row.rankOrganic ?? 'Not available'}\tVolume ${row.searchVolume === null ? 'Not available' : formatNumber(row.searchVolume)}\t${row.url ?? 'URL unavailable'}\t${row.provenance.provider} · ${row.provenance.locationCode}/${row.provenance.languageCode} · ${row.provenance.collectedAt}`)
+    console.log(`${row.keyword}${tracked}\tOrganic rank ${row.rankOrganic ?? 'Not available'}${row.previousRank == null ? '' : ` (was ${row.previousRank})`}\tVolume ${row.searchVolume === null ? 'Not available' : formatNumber(row.searchVolume)}${row.searchConsole === undefined ? '' : `\tSearch Console ${row.searchConsole ? `${formatNumber(row.searchConsole.clicks)} clicks, shown ${formatNumber(row.searchConsole.impressions)} times` : 'none'}`}\t${row.url ?? 'URL unavailable'}\t${row.provenance.provider} · ${row.provenance.locationCode}/${row.provenance.languageCode} · ${row.provenance.collectedAt}`)
   }
 }
 

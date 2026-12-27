@@ -3,8 +3,8 @@ import { currentSeoTasks, runs, seoJobs, seoTasks, type DatabaseClient, type Seo
 import {
   SEO_MARKET_PAGE_ONE_LAST_RANK, SEO_TREND_DEFAULT_DAYS, SeoAdapterOutcomes, SeoCapabilities, SeoMarketRankingOutcomes,
   SeoMarketRankingSearchStatuses, SeoRunStatuses, SeoTrendKinds, TrendBetter, TrendUnits,
-  buildLevelTrendFigure, compareText, countMarketRankings, marketRankingRow, normalizeQueryText, queryClassSchema, seoTrendKeywordSchema, shiftIsoCalendarDate,
-  type SeoDomainIntelligence, type SeoMarketRanking, type SeoMarketRankingRow, type SeoProfile, type SeoProfileInput, type SeoProvenance,
+  buildLevelTrendFigure, compareText, countMarketRankings, domainBeyond20, marketRankingRow, normalizeQueryText, queryClassSchema, seoTrendKeywordSchema, shiftIsoCalendarDate,
+  type SeoComparedUpdate, type SeoDomainIntelligence, type SeoMarketRanking, type SeoMarketRankingRow, type SeoPositionBands, type SeoProfile, type SeoProfileInput, type SeoProvenance, type SeoRankedKeyword,
   type SeoTarget, type SeoTrendDays, type SeoTrendKind, type SeoTrendPoint, type SeoTrends, type SeoTrendsQuery,
 } from '@canonry/canonry-contracts'
 import { notProbeRun } from './helpers.js'
@@ -44,6 +44,14 @@ export function primaryDomainIntelligence(rows: readonly SeoDomainIntelligence[]
 export function domainTop10(row: SeoDomainIntelligence): number | null {
   const { top1, top2To3, top4To10 } = row
   return top1 === null || top2To3 === null || top4To10 === null ? null : top1 + top2To3 + top4To10
+}
+
+/** The site's ranked searches split by position. Null when the source left out one of the ranges. */
+function domainPositionBands(row: SeoDomainIntelligence): SeoPositionBands | null {
+  const { top1, top2To3, top4To10, top11To20 } = row
+  const beyond20 = domainBeyond20(row)
+  if (top1 === null || top2To3 === null || top4To10 === null || top11To20 === null || beyond20 === null) return null
+  return { top3: top1 + top2To3, pos4To10: top4To10, pos11To20: top11To20, pos21Plus: beyond20 }
 }
 
 function trendKind(profile: SeoProfileInput): SeoTrendKind | null {
@@ -114,7 +122,7 @@ function domainObservation(job: TrendJob, tasks: SeoTaskRow[], target: SeoTarget
   const observedAt = normalizeInstant(provenance.collectedAt)
   if (!observedAt || provenance.locationCode !== job.profile.locationCode || provenance.languageCode !== job.profile.languageCode) return reading
   reading.source = JSON.stringify([sourceIdentity(provenance), provenance.locationCode])
-  reading.point = { ...reading.point, observedAt, organicKeywords: evidence.organicKeywords, inTop10: domainTop10(evidence), estimatedOrganicTraffic: evidence.estimatedOrganicTraffic }
+  reading.point = { ...reading.point, observedAt, organicKeywords: evidence.organicKeywords, inTop10: domainTop10(evidence), estimatedOrganicTraffic: evidence.estimatedOrganicTraffic, positionBands: domainPositionBands(evidence) }
   return reading
 }
 
@@ -276,6 +284,53 @@ function loadTrendCohort(db: DatabaseClient, anchor: TrendJob, projectId: string
   }
   const earliest = endDate ? trendWindow(endDate, SEO_TREND_DEFAULT_DAYS).startDate : null
   return { observations: observations.filter(reading => earliest !== null && reading.point.observedAt.slice(0, 10) >= earliest), marketQueryCount, marketQueries, endDate }
+}
+
+export interface PreviousRanks {
+  comparedWith: SeoComparedUpdate
+  /** The earlier position of a saved row, or null when the earlier update did not hold its search. Undefined for a row that stands for no position of its own. */
+  of: (row: SeoRankedKeyword) => number | null | undefined
+}
+
+/**
+ * Positions in the update before this one, for the change beside each search. Only an update from the same
+ * source with the same settings compares, as in the trend of one search. A search that ranks with several
+ * pages compares its best position, so its other rows carry no change.
+ */
+export function readPreviousRanks(db: DatabaseClient, current: SeoJobRow): PreviousRanks | null {
+  const target = current.profile.targets[0]
+  const { projectId } = current
+  if (!target || !projectId) return null
+  const select = () => db.select(trendJobFields).from(seoJobs).innerJoin(runs, eq(seoJobs.runId, runs.id))
+  const anchor = select().where(eq(seoJobs.id, current.id)).get()
+  if (!anchor?.profile.capabilities.includes(CAPABILITY.ranked)) return null
+  const read = (job: TrendJob) => rankedObservation(job, currentSeoTasks(db.select().from(seoTasks)
+    .where(and(eq(seoTasks.jobId, job.id), sql`json_extract(${seoTasks.request}, '$.capability') = ${CAPABILITY.ranked}`))
+    .orderBy(seoTasks.id).all()), target)
+  const now = read(anchor)
+  if (!now.source || !now.keywords) return null
+  const best = now.keywords
+  const jobs = select().where(and(eq(seoJobs.projectId, projectId), eq(seoJobs.profileId, current.profileId), notProbeRun(),
+    eq(seoJobs.connectionId, current.connectionId), isNotNull(seoJobs.finishedAt),
+    sql`(${seoJobs.createdAt}, seo_jobs.rowid) < (SELECT created_at, rowid FROM seo_jobs WHERE id = ${current.id})`))
+    .orderBy(desc(seoJobs.createdAt), sql`seo_jobs.rowid DESC`).all()
+  for (const job of jobs) {
+    if (!sameJobCohort(job, anchor, target, SeoTrendKinds.ranked)) return null
+    const before = read(job)
+    // An update that failed or found nothing says nothing about positions. The one before it still may.
+    if (!before.source || !before.keywords?.size) continue
+    if (before.source !== now.source) return null
+    const { keywords } = before
+    return {
+      comparedWith: { runId: job.id, observedAt: before.point.observedAt },
+      of: row => {
+        const key = normalizeQueryText(row.keyword)
+        if (!sameTarget(row.target, target) || row.rankOrganic === null || best.get(key)?.rankOrganic !== row.rankOrganic) return undefined
+        return keywords.get(key)?.rankOrganic ?? null
+      },
+    }
+  }
+  return null
 }
 
 function hasRankingReading(reading: Observation): boolean {

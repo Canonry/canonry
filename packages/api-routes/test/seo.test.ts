@@ -467,6 +467,8 @@ describe('SEO durable API', () => {
     }
     const overview = (await h.app.inject({ url: `${base}/overview?profileId=main` })).json()
     expect(overview).toMatchObject({ latestRun: { id: next.json().id }, evidenceRunId: id, competitorCount: 3, keywordGapCount: 3, keywordGapCounts: { missing: 1, outranked: 1, shared: 1 } })
+    // The comparison gives both counts, so the discovery totals for beta.com never mix in.
+    expect(overview.topCompetitors).toEqual([{ domain: 'beta.com', label: 'beta.com', sharedSearches: 2, aheadOfYou: 1 }])
     const searchedGap = seoKeywordGapListSchema.parse((await h.app.inject({ url: `${base}/keyword-gaps?runId=${id}&q=outranked` })).json())
     expect(searchedGap.total).toBe(1)
     expect(searchedGap.items.map(row => row.keyword)).toEqual(['outranked search'])

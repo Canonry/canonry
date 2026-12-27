@@ -24,7 +24,7 @@ import {
   seoKeywordGapKindSchema,
   seoKeywordGapSortSchema,
   seoCompetitorSortSchema,
-  seoRankedKeywordBandSchema,
+  seoRankedKeywordBandSchema, seoRankedKeywordMoveSchema,
   seoRankedKeywordSortSchema,
   seoMarketRankingFilterSchema,
   seoMarketRankingSortSchema,
@@ -1146,13 +1146,15 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get', path: '/api/v1/projects/{name}/seo/ranked-keywords',
     summary: 'Read stored ranked keywords', tags: ['seo'],
-    description: "Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). Supports filtering by search text (`q`) and organic rank band (`band`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).",
+    description: "Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). `previousRank` is the position in the `comparedWith` update, the one before from the same source with the same settings. It is null when that update did not hold the search. Supports filtering by search text (`q`), organic rank band (`band`) and move (`move`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).",
     parameters: [
       nameParameter, ...seoEvidenceParameters,
       { name: 'q', in: 'query', description: 'Only rows whose search term or ranking URL contains this text, ignoring case.', schema: { type: 'string', minLength: 1, maxLength: 200 } },
       { name: 'band', in: 'query', description: 'Only rows in this organic position band.', schema: { type: 'string', enum: [...seoRankedKeywordBandSchema.options] } },
+      { name: 'move', in: 'query', description: 'Only searches whose position moved this way since the update before, from the same source with the same settings. Empty when no earlier update compares.', schema: { type: 'string', enum: [...seoRankedKeywordMoveSchema.options] } },
       { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, rank, volume, traffic or difficulty. Prefix with - for descending. Missing values stay last in either direction. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoRankedKeywordSortSchema.options] } },
       { name: 'includePages', in: 'query', description: 'Include server-aggregated per-URL roll-up (`pages`, `totalPages`) over matching rows.', schema: { type: 'boolean' } },
+      { name: 'includeSearchConsole', in: 'query', description: 'Add `searchConsole` to each row: the clicks and impressions Google Search Console counted for that exact query over its last 30 published days, named by `searchConsoleWindow`. Null when it reported none.', schema: { type: 'boolean' } },
     ],
     responses: {
       200: jsonResponse('SEO response.', 'SeoRankedKeywordList'),

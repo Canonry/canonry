@@ -1727,7 +1727,7 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_overview', title: 'SEO overview',
-    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. aiAnswers lists tracked non-brand searches: the Google position beside how many answers of the latest AI Visibility check mention the project. Read the two side by side, never as one score. Keep runId fixed while paging evidence.",
+    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. aiAnswers lists tracked non-brand searches: the Google position beside how many answers of the latest AI Visibility check mention the project. Read the two side by side, never as one score. topCompetitors, resultsFeatures and demand summarize saved rows, a bounded sample. Keep runId fixed while paging evidence.",
     access: 'read', tier: 'seo',
     inputSchema: seoEvidenceInputSchema, outputSchema: seoOverviewSchema,
     annotations: readAnnotations(),
@@ -1763,7 +1763,7 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_ranked_keywords', title: 'SEO ranked keywords',
-    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. Keep runId fixed while paging evidence. Returns Google searches the domain ranks for in the SEO database (independent of AI Visibility tracked queries; rows matching a tracked query set trackedInAiVisibility=true). Filter with q (search or URL substring) and band (top-3, 4-10, 11-20, 21-plus), sort before paging with sort, and pass includePages=true for the server-computed per-URL roll-up. Keep filters and sort fixed while paging.",
+    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. Keep runId fixed while paging evidence. Returns Google searches the domain ranks for in the SEO database (independent of AI Visibility tracked queries; rows matching a tracked query set trackedInAiVisibility=true). previousRank is the position in the comparedWith update, null when that update did not hold the search. Never read null as a new ranking. includeSearchConsole=true adds each row's measured Search Console clicks and impressions, kept apart from the source's estimates. Filter with q (search or URL substring) band (top-3, 4-10, 11-20, 21-plus) and move (up, down), sort before paging with sort, and pass includePages=true for the server-computed per-URL roll-up. Keep filters and sort fixed while paging.",
     access: 'read', tier: 'seo',
     inputSchema: seoRankedKeywordInputSchema, outputSchema: seoRankedKeywordListSchema,
     annotations: readAnnotations(),

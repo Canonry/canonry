@@ -638,6 +638,8 @@ export type SeoOverview = {
         searchVolume: number | null;
         estimatedTraffic: number | null;
         trackedInAiVisibility: boolean;
+        previousRank?: number | null;
+        rankChange?: number | null;
     }>;
     closeToPage1Keywords?: Array<{
         keyword: string;
@@ -646,6 +648,8 @@ export type SeoOverview = {
         searchVolume: number | null;
         estimatedTraffic: number | null;
         trackedInAiVisibility: boolean;
+        previousRank?: number | null;
+        rankChange?: number | null;
     }>;
     marketRankingSummary?: {
         depth: number | null;
@@ -671,6 +675,66 @@ export type SeoOverview = {
             answerCount: number;
             mentionedCount: number;
             standing: 'google-only' | 'ai-only' | 'both' | 'neither';
+        }>;
+    };
+    rankingsComparedWith?: {
+        runId: string;
+        observedAt: string;
+    };
+    resultsFeatures?: Array<{
+        feature: 'questions' | 'local' | 'ai-overview' | 'images' | 'videos' | 'featured-answer' | 'products' | 'news';
+        searchCount: number;
+    }>;
+    topCompetitors?: Array<{
+        domain: string;
+        label: string;
+        sharedSearches: number | null;
+        aheadOfYou: number | null;
+    }>;
+    demand?: {
+        monthly?: {
+            /**
+             * Oldest month first. Every month adds up the same searches, so the months compare.
+             */
+            points: Array<{
+                year: number;
+                month: number;
+                searchVolume: number;
+            }>;
+            /**
+             * Saved searches with a figure for every month in points. Only these are added up.
+             */
+            searchCount: number;
+            /**
+             * All saved searches in the update, with or without monthly figures.
+             */
+            totalSearchCount: number;
+            latest: {
+                year: number;
+                month: number;
+                searchVolume: number;
+            };
+            /**
+             * The month with the highest total, the latest one on a tie.
+             */
+            busiest: {
+                year: number;
+                month: number;
+                searchVolume: number;
+            };
+        };
+        difficulty: {
+            easy: number;
+            medium: number;
+            hard: number;
+        };
+        top: Array<{
+            keyword: string;
+            searchVolume: number | null;
+            /**
+             * Provider difficulty score on a 0–100 scale; not a percentage.
+             */
+            keywordDifficulty: number | null;
         }>;
     };
 };
@@ -704,6 +768,12 @@ export type SeoTrends = {
         estimatedOrganicTraffic: number | null;
         page1: number | null;
         rankOrganic?: number | null;
+        positionBands?: {
+            top3: number;
+            pos4To10: number;
+            pos11To20: number;
+            pos21Plus: number;
+        } | null;
     }>;
     source?: {
         connectionId: string;
@@ -720,6 +790,12 @@ export type SeoTrends = {
             estimatedOrganicTraffic: number | null;
             page1: number | null;
             rankOrganic?: number | null;
+            positionBands?: {
+                top3: number;
+                pos4To10: number;
+                pos11To20: number;
+                pos21Plus: number;
+            } | null;
         }>;
     }>;
     changes: {
@@ -982,6 +1058,12 @@ export type SeoRankedKeywordList = {
             sourceUpdatedAt: string | null;
         };
         trackedInAiVisibility?: boolean;
+        previousRank?: number | null;
+        rankChange?: number | null;
+        searchConsole?: {
+            clicks: number;
+            impressions: number;
+        } | null;
     }>;
     bandCounts?: {
         top3: number;
@@ -989,6 +1071,19 @@ export type SeoRankedKeywordList = {
         pos11To20: number;
         pos21Plus: number;
         unranked: number;
+    };
+    comparedWith?: {
+        runId: string;
+        observedAt: string;
+    };
+    moveCounts?: {
+        up: number;
+        down: number;
+        same: number;
+    };
+    searchConsoleWindow?: {
+        startDate: string;
+        endDate: string;
     };
     pages?: Array<{
         url: string | null;
@@ -28355,6 +28450,10 @@ export type GetApiV1ProjectsByNameSeoRankedKeywordsData = {
          */
         band?: 'top-3' | '4-10' | '11-20' | '21-plus';
         /**
+         * Only searches whose position moved this way since the update before, from the same source with the same settings. Empty when no earlier update compares.
+         */
+        move?: 'up' | 'down';
+        /**
          * Sort after filtering and before pagination: keyword, rank, volume, traffic or difficulty. Prefix with - for descending. Missing values stay last in either direction. Omitted preserves stored order.
          */
         sort?: 'keyword' | '-keyword' | 'rank' | '-rank' | 'volume' | '-volume' | 'traffic' | '-traffic' | 'difficulty' | '-difficulty';
@@ -28362,6 +28461,10 @@ export type GetApiV1ProjectsByNameSeoRankedKeywordsData = {
          * Include server-aggregated per-URL roll-up (`pages`, `totalPages`) over matching rows.
          */
         includePages?: boolean;
+        /**
+         * Add `searchConsole` to each row: the clicks and impressions Google Search Console counted for that exact query over its last 30 published days, named by `searchConsoleWindow`. Null when it reported none.
+         */
+        includeSearchConsole?: boolean;
     };
     url: '/api/v1/projects/{name}/seo/ranked-keywords';
 };

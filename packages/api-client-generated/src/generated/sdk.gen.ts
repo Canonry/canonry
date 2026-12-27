@@ -172,7 +172,7 @@ export const getApiV1ProjectsByNameSeoDomainIntelligence = <ThrowOnError extends
 /**
  * Read stored ranked keywords
  *
- * Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). Supports filtering by search text (`q`) and organic rank band (`band`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).
+ * Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). `previousRank` is the position in the `comparedWith` update, the one before from the same source with the same settings. It is null when that update did not hold the search. Supports filtering by search text (`q`), organic rank band (`band`) and move (`move`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).
  */
 export const getApiV1ProjectsByNameSeoRankedKeywords = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameSeoRankedKeywordsData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameSeoRankedKeywordsResponses, GetApiV1ProjectsByNameSeoRankedKeywordsErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameSeoRankedKeywordsResponses, GetApiV1ProjectsByNameSeoRankedKeywordsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

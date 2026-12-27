@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { seoJobs, seoProfiles } from '@canonry/canonry-db'
+import { gscSearchData, seoJobs, seoProfiles } from '@canonry/canonry-db'
 import {
-  SeoCapabilities, SeoMarketRankingSearchStatuses, SeoProviders, SeoRunStatuses, emptySeoResults, queryClassSchema, seoTrendsSchema,
+  SeoCapabilities, SeoMarketRankingSearchStatuses, SeoProviders, SeoRunStatuses, emptySeoResults, queryClassSchema, seoRankedKeywordListSchema, seoTrendsSchema,
   type SeoAdapterRequest, type SeoDomainIntelligence, type SeoMarketRanking, type SeoProfileInput, type SeoRankedKeyword,
 } from '@canonry/canonry-contracts'
 import { createSeoHarness, seedSeoEvidence, seedSeoKey, seoProfileFixture } from './seo-fixture.js'
@@ -62,6 +62,15 @@ it('compares stored primary-domain estimates through gaps and renames, stopping 
     ['partial-metrics', instant('2026-09-04'), 19, null, null],
     ['latest-reading', instant('2026-09-13'), 25, 12, 125],
     ['latest-failure', '2026-09-16T15:00:00.000Z', null, null, null],
+  ])
+  // Four ranges when the source gave them all, none otherwise.
+  expect(trends.points.map(point => [point.runId, point.positionBands ?? null])).toEqual([
+    ['before-profile-rename', { top3: 3, pos4To10: 3, pos11To20: 0, pos21Plus: 0 }],
+    ['window-baseline', { top3: 3, pos4To10: 3, pos11To20: 0, pos21Plus: 0 }],
+    ['no-reading', null],
+    ['partial-metrics', null],
+    ['latest-reading', { top3: 7, pos4To10: 5, pos11To20: 0, pos21Plus: 13 }],
+    ['latest-failure', null],
   ])
   const basis = { type: 'first-in-window', date: '2026-07-12', observedAt: instant('2026-07-12'), label: null }
   expect(trends.changes).toEqual({
@@ -138,6 +147,33 @@ it.each([false, true])('compares an individual ranked search from bounded saved 
   const missing = await load('&keyword=stale%20bookmark')
   expect(missing.keyword).toBe('stale bookmark')
   expect(missing.points.map(point => point.rankOrganic)).toEqual([null, null, null])
+
+  // Each search's position in the update before, and which way it moved.
+  seed('rank-latest', '2026-10-05', [rank('Solar Installer', 5, '2026-10-05'), rank('solar installer', 7, '2026-10-05'), rank('clean energy', 2, '2026-10-05')])
+  seed('rank-newest', '2026-10-09', [rank('solar installer', 5, '2026-10-09'), rank('clean energy', 1, '2026-10-09'), rank('heat pump', 9, '2026-10-09'), rank('unranked', null, '2026-10-09')])
+  const list = async (search: string) => {
+    const response = await h.app.inject({ url: `/api/v1/projects/alpha/seo/ranked-keywords?profileId=ranked${search}` })
+    expect(response.statusCode, response.body).toBe(200)
+    return seoRankedKeywordListSchema.parse(response.json())
+  }
+  const own = (page: Awaited<ReturnType<typeof list>>) => page.items.filter(row => row.target.value === primary.value).map(row => [row.keyword, row.rankOrganic, row.previousRank, row.rankChange])
+  const newest = await list('')
+  expect(newest).toMatchObject({ comparedWith: { runId: 'rank-latest', observedAt: instant('2026-10-05') }, moveCounts: { up: 1, down: 0, same: 1 } })
+  // A search the earlier update did not hold has no earlier position. That is not a new ranking.
+  expect(own(newest)).toEqual([['solar installer', 5, 5, 0], ['clean energy', 1, 2, 1], ['heat pump', 9, null, null], ['unranked', null, undefined, undefined]])
+  expect(own(await list('&runId=rank-latest&move=down'))).toEqual([['Solar Installer', 5, 3, -2]])
+  expect((await list('&move=up')).total).toBe(1)
+  expect(newest.items[0]!.searchConsole).toBeUndefined()
+  // Search Console's own counts, on request. A query it did not report has none, not zero.
+  h.db.insert(gscSearchData).values({ id: 'gsc-1', projectId: 'alpha', syncRunId: 'rank-newest', date: '2026-10-08', query: 'clean energy', page: 'https://alpha.com/', clicks: 7, impressions: 90, ctr: '0.08', position: '3', createdAt: instant('2026-10-09') }).run()
+  const measured = await list('&includeSearchConsole=true')
+  expect(measured.searchConsoleWindow?.endDate).toBe('2026-10-08')
+  expect(measured.items.filter(row => row.target.value === primary.value).map(row => row.searchConsole)).toEqual([null, { clicks: 7, impressions: 90 }, null, null])
+  // Other settings before it: nothing compares.
+  const first = await list('&runId=rank-before')
+  expect(first.comparedWith).toBeUndefined()
+  expect(first.moveCounts).toBeUndefined()
+  expect((await h.app.inject({ url: '/api/v1/projects/alpha/seo/ranked-keywords?profileId=ranked&move=sideways' })).statusCode).toBe(400)
 })
 
 it('uses saved keyword rankings when a mixed profile has no usable domain readings', async () => {
