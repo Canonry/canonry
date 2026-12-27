@@ -1721,7 +1721,7 @@ function OverviewTableRow({
         onNavigate(destination)
       }}
     >
-      <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
+      <td className="h-[60px] border-b border-(--line-row) py-2 pr-4 align-middle">
         <div className="flex min-w-0 items-center gap-3.5">
           <span
             aria-hidden="true"
@@ -1735,7 +1735,7 @@ function OverviewTableRow({
             search={destination.search}
             data-quote=""
             title={row.displayName}
-            className="shrink-0 max-w-[calc(100%-3rem)] truncate text-copy-15 font-medium text-primary group-hover:underline group-hover:underline-offset-3 max-sm:max-w-full"
+            className="shrink-0 max-w-[calc(100%-3rem)] wrap-anywhere text-copy-15 font-medium text-primary group-hover:underline group-hover:underline-offset-3 max-sm:max-w-full"
           >
             {row.displayName}
           </Link>
