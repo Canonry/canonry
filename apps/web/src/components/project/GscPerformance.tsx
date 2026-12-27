@@ -427,6 +427,8 @@ function GscFigures({ report }: { report: GscPerformanceState }) {
   if (indexed.length) groups.push({
     key: 'indexed',
     label: 'Indexed pages',
+    help: indexed.some(entry => entry.engine === 'google')
+      ? 'Google counts pages that passed an inspection and pages that appeared in its results in the last 30 days. Index coverage counts inspected pages only, so it can show fewer.' : undefined,
     basis: sharedLevelBasis(indexed.map((entry) => entry.figure)),
     figures: indexed.map((entry): TrendCardFigure => ({
       key: entry.key,
