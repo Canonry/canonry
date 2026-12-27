@@ -91,6 +91,7 @@ import { useServerTrafficSources } from '../../queries/server-traffic.js'
 import { ConnectSourceDrawer } from '../server-traffic/ConnectSourceDrawer.js'
 import { ConnectionMark } from '../settings/ConnectionMark.js'
 import { Field, Fields, Saves, SettingRow, SettingSection, Tick, Ticks } from '../shared/SettingRows.js'
+import { SeoReportSources } from './SeoReportSources.js'
 
 const OUTLINE_BTN_CLASS =
   'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50'
@@ -1885,6 +1886,8 @@ export function ProjectConnectionsTab({
               buttonRef={el => { buttonRefs.current['c-seo'] = el }}
             >
               <p>{FEEDS.seo}. Each update is billed by the search data company.</p>
+              {seoContextQuery.data && seoProfilesQuery.data
+                ? <SeoReportSources projectName={projectName} profiles={seoProfilesQuery.data.profiles} context={seoContextQuery.data} /> : null}
               {editable ? <Saves cancel={false} primary={rankingsLink('Update in SEO', OUTLINE_BTN_CLASS)} /> : null}
             </SettingRow>
           ) : null}

@@ -86,6 +86,8 @@ export const providerConnectionConfigDtoSchema = z.object({
   configured: z.boolean(),
   revision: z.string(),
   apiKeyConfigured: z.boolean(),
+  sharedAccount: z.string().nullable().optional()
+    .describe('The label of the SEO data connection whose account this provider runs on because it has no key of its own, or null. Saving a key here replaces it for AI answers only.'),
   baseUrl: z.string().nullable().describe('Saved endpoint override, or null when the adapter default is selected or a private endpoint is withheld. Consult capabilities and blockers before editing.'),
   model: z.string().nullable(),
   defaultModel: z.string().nullable(),

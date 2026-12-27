@@ -189,10 +189,20 @@ test('an account list that cannot be read says why instead of opening empty', as
   expect((await screen.findByRole('alert')).textContent).toBe('Google sign-in has expired. Connect again.')
 })
 
-test('an update of the search data starts on the SEO page, the one place that buys it', async () => {
+test('an update of the search data starts on the SEO page, the one place that buys it, and its account can be switched here', async () => {
+  const markets = {
+    id: 'markets', revision: 3, name: 'Tracked queries', connectionId: 'managed', capabilities: ['market-rankings'], targets: [], keywords: [], locationCode: 2250, languageCode: 'fr', limit: 100,
+    scope: { kind: 'project' }, rankings: { locations: [], depth: 50, device: 'mobile', searchText: 'query' }, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
+  }
+  const { rankings: _, ...ranked } = { ...markets, id: 'rankings', name: 'Google rankings', capabilities: ['ranked-keywords'] }
+  let refuse = true
   const { sent, writes } = open({
-    '/seo/context': { connections: [{ id: 'managed', label: 'Managed', locations: [{ code: 2250, label: 'France' }] }] },
-    '/seo/profiles': { profiles: [{ id: 'rankings', connectionId: 'managed', locationCode: 2250 }] },
+    '/seo/context': { access: { canRun: true, canWrite: true }, connections: [
+      { id: 'managed', label: 'Managed', capabilities: ['ranked-keywords', 'market-rankings'], locations: [{ code: 2250, label: 'France' }] },
+      { id: 'second', label: 'Positions only', capabilities: ['market-rankings'], maxRankingDepth: 30 },
+    ] },
+    '/seo/profiles': { profiles: [ranked, markets] },
+    'PUT /seo/profiles/markets': () => refuse ? refusal('This source needs a country.') : { ...markets, connectionId: 'second', revision: 4 },
     '/seo/overview': { evidenceRun: null },
   })
   fireEvent.click(await screen.findByRole('button', { name: /Search data.*Google, France/ }))
@@ -200,4 +210,17 @@ test('an update of the search data starts on the SEO page, the one place that bu
   expect(screen.getByRole('link', { name: 'Update in SEO' }).getAttribute('href')).toBe('/projects/harborline/seo-data')
   await waitFor(() => expect(sent).toContain('/seo/overview'))
   expect(writes()).toEqual([])
+
+  // Only the report the second account supplies can move to it.
+  expect(screen.getByRole('status', { name: 'Your rankings' }).textContent).toBe('Managed')
+  const source = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Tracked queries' })
+  fireEvent.change(source, { target: { value: 'second' } })
+  expect((await screen.findByRole('alert')).textContent).toBe('This source needs a country.')
+  expect(source.value).toBe('managed')
+  refuse = false
+  fireEvent.change(source, { target: { value: 'second' } })
+  await waitFor(() => expect(writes()).toHaveLength(2))
+  const body = JSON.parse(writes()[1]!.slice(writes()[1]!.indexOf('{'))) as { expectedRevision: number; profile: Record<string, unknown> }
+  expect(body.expectedRevision).toBe(3)
+  expect(body.profile).toMatchObject({ connectionId: 'second', rankings: { depth: 30 }, languageCode: 'fr' })
 })

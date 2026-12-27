@@ -33,7 +33,7 @@ export interface AnswerEngineIdentity {
  * as at most one engine. `local` and `openrouter` (whose models answer as
  * their publisher's API through a router, never as a product) answer as none.
  * So do the hosted answer services' other routes: Exa and Parallel answer as
- * their own products, and cloro's Google and Bing AI Mode routes are search
+ * their own products, and the Google and Bing AI Mode routes are search
  * engines' answers, whose visitors arrive as search referrals. A read narrowed
  * to an engine leaves those out. The answer-services package checks every
  * registered route against this map.
@@ -42,7 +42,7 @@ export const ANSWER_ENGINE_IDENTITIES: Readonly<Record<AiReferralEngine, AnswerE
   [AiReferralEngines.chatgpt]: {
     engine: AiReferralEngines.chatgpt,
     operator: 'OpenAI',
-    sweepProviders: [SweepProviderIds.openai, SweepProviderIds.cdpChatgpt, 'cloro:chatgpt'],
+    sweepProviders: [SweepProviderIds.openai, SweepProviderIds.cdpChatgpt, 'cloro:chatgpt', 'dataforseo:chatgpt'],
   },
   [AiReferralEngines.perplexity]: {
     engine: AiReferralEngines.perplexity,
@@ -52,7 +52,7 @@ export const ANSWER_ENGINE_IDENTITIES: Readonly<Record<AiReferralEngine, AnswerE
   [AiReferralEngines.gemini]: {
     engine: AiReferralEngines.gemini,
     operator: 'Google',
-    sweepProviders: [SweepProviderIds.gemini, 'cloro:gemini'],
+    sweepProviders: [SweepProviderIds.gemini, 'cloro:gemini', 'dataforseo:gemini'],
   },
   [AiReferralEngines.claude]: {
     engine: AiReferralEngines.claude,

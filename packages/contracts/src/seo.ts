@@ -8,6 +8,7 @@ export type SeoCapability = z.infer<typeof seoCapabilitySchema>
 export const SeoCapabilities = seoCapabilitySchema.enum
 export const seoProviderSchema = z.enum(['dataforseo', 'cloro'])
 export const SeoProviders = seoProviderSchema.enum
+export type SeoProvider = z.infer<typeof seoProviderSchema>
 /** A dataset path segment that carries a provider name, such as `dataforseo-labs`. */
 const SEO_PROVIDER_SEGMENT = new RegExp(`^(?:${seoProviderSchema.options.join('|')})(?:[-_].*)?$`, 'i')
 
@@ -126,7 +127,34 @@ export const seoConnectionSummarySchema = z.object({
   id: z.string(), label: z.string(), provider: seoProviderSchema,
   locations: z.array(seoLocationOptionSchema).optional(),
   capabilities: z.array(seoCapabilitySchema),
+  /** The deepest Google position this source checks for market rankings, when it is less than the profile limit. */
+  maxRankingDepth: z.number().int().positive().optional(),
 }).strict()
+export type SeoConnectionSummary = z.infer<typeof seoConnectionSummarySchema>
+
+/** The depth a source checks when a profile asks for one: what was asked, or the most the source can do. */
+function rankingDepthOn(asked: number, limit: number): number {
+  return asked > limit ? limit : asked
+}
+
+/**
+ * The saved profile moved to another source, ready to save with the profile's
+ * revision, or null when that source cannot supply every report in it. A
+ * market-rankings depth the source cannot reach is shortened to its limit.
+ */
+export function seoProfileForConnection(
+  { id: _id, revision: _revision, createdAt: _createdAt, updatedAt: _updatedAt, ...profile }: SeoProfile,
+  connection: Pick<SeoConnectionSummary, 'id' | 'capabilities' | 'maxRankingDepth'>,
+): SeoProfileInput | null {
+  if (!profile.capabilities.every(capability => connection.capabilities.includes(capability))) return null
+  const { rankings } = profile
+  return {
+    ...profile, connectionId: connection.id,
+    ...(rankings && connection.maxRankingDepth !== undefined
+      ? { rankings: { ...rankings, depth: rankingDepthOn(rankings.depth, connection.maxRankingDepth) } } : {}),
+  }
+}
+
 export const seoContextSchema = z.object({
   available: z.boolean(), reason: z.string().nullable(),
   connections: z.array(seoConnectionSummarySchema),
@@ -707,6 +735,10 @@ const seoTrendPointSchema = z.object({
 }).strict()
 export type SeoTrendPoint = z.infer<typeof seoTrendPointSchema>
 
+/** The SEO data connection that readings came from. The label is null once that connection is removed or disabled. */
+export const seoTrendSourceSchema = z.object({ connectionId: z.string(), label: z.string().nullable() }).strict()
+export type SeoTrendSource = z.infer<typeof seoTrendSourceSchema>
+
 export const seoTrendsSchema = z.object({
   /** Null for profiles without a comparable ranking dataset. */
   kind: seoTrendKindSchema.nullable(),
@@ -727,6 +759,13 @@ export const seoTrendsSchema = z.object({
   rankedKeywords: z.array(seoTrendKeywordSchema).optional(),
   /** Saved refresh readings oldest first. Null values preserve unavailable observations. */
   points: z.array(seoTrendPointSchema),
+  /** The source of `points` and `changes`: the one the latest finished refresh used. Null before the first one. */
+  source: seoTrendSourceSchema.nullable().optional(),
+  /**
+   * Readings in the same range from the sources used before, newest source first. Two sources count
+   * differently, so no change is computed between them and `changes` never includes these.
+   */
+  earlierSources: z.array(seoTrendSourceSchema.extend({ points: z.array(seoTrendPointSchema) }).strict()).optional(),
   changes: z.object({
     organicKeywords: trendChangeSchema.nullable(),
     inTop10: trendChangeSchema.nullable(),
@@ -824,6 +863,8 @@ export interface SeoAdapter {
    * later than that sets its own limit, so the runner does not abort a search it will pay for.
    */
   readonly requestTimeoutMs?: number
+  /** The deepest Google position a market-rankings search can check, when that is less than the profile limit. */
+  readonly maxRankingDepth?: number
   estimate(request: SeoAdapterRequest): SeoAdapterEstimate
   execute(request: SeoAdapterRequest, options?: { signal?: AbortSignal }): Promise<SeoAdapterResult>
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { seoDatasetWithoutVendor, seoKeywordGapComparison, seoProfileInputSchema, seoQuoteSchema, seoSearchTextForQuery, seoSyncInputSchema } from '../src/seo.js'
+import { seoDatasetWithoutVendor, seoKeywordGapComparison, seoProfileForConnection, seoProfileInputSchema, seoQuoteSchema, seoSearchTextForQuery, seoSyncInputSchema } from '../src/seo.js'
 
 describe('SEO public admission contracts', () => {
   it('requires bounded explicit profile scope and rejects upstream options that could expand spend', () => {
@@ -78,4 +78,19 @@ describe('seoSearchTextForQuery', () => {
       expect(seoProfileInputSchema.safeParse({ ...input, rankings }).success).toBe(false)
     }
   })
+})
+
+it('moves a profile only to a source that supplies all of it, no deeper than that source reads', () => {
+  const input = seoProfileInputSchema.parse({
+    name: 'Market rankings', connectionId: 'search', capabilities: ['market-rankings'], keywords: [], locationCode: 2840, languageCode: 'en', limit: 100,
+    targets: [{ kind: 'domain', value: 'example.com', includeSubdomains: true }], scope: { kind: 'project' },
+    rankings: { locations: [], depth: 50, device: 'mobile', searchText: 'query' },
+  })
+  const saved = { ...input, id: 'markets', revision: 4, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }
+  const cloro = { id: 'rankings', capabilities: input.capabilities, maxRankingDepth: 30 }
+  // The result is what a save takes: no id, revision or dates.
+  expect(seoProfileForConnection(saved, cloro)).toEqual({ ...input, connectionId: 'rankings', rankings: { ...input.rankings, depth: 30 } })
+  expect(seoProfileForConnection({ ...saved, rankings: { ...input.rankings!, depth: 10 } }, cloro)?.rankings?.depth).toBe(10)
+  expect(seoProfileForConnection(saved, { id: 'other', capabilities: input.capabilities })?.rankings?.depth).toBe(50)
+  expect(seoProfileForConnection({ ...saved, capabilities: ['ranked-keywords', 'market-rankings'] }, cloro)).toBeNull()
 })

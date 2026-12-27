@@ -20,6 +20,14 @@ export const providersRules = [
   decision('packages/contracts/src/retry', 'providerRetryBudget(askedMs)', [
     '!outcome === (askedMs !== null && askedMs > 65000)',
   ]),
+  decision('packages/contracts/src/seo', 'rankingDepthOn(asked, limit)', [
+    'outcome <= asked',
+    'outcome <= limit',
+    'outcome === asked || outcome === limit',
+  ]),
+  decision('packages/canonry/src/provider-accounts', 'lendsSeoAccount(ownKey, allowed, seoEnabled, connectionEnabled, selfHosted)', [
+    '!outcome === (ownKey || !allowed || !seoEnabled || !connectionEnabled || !selfHosted)',
+  ]),
   provider('answer-services', 'core/evidence', 'streamCutShort(status, ended)', [
     'outcome === (status === "complete" && ended !== "terminal")',
   ], { strings: ['CompletionStatus'] }),

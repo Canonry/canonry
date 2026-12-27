@@ -20,7 +20,8 @@ export interface AnswerServiceHttpRequest {
   method: 'POST' | 'GET'
   /** Path under the descriptor's fixed base URL, starting with `/`. */
   path: string
-  body?: Record<string, unknown>
+  /** A JSON object, or a JSON array for a vendor that takes a list of tasks. */
+  body?: Record<string, unknown> | readonly Record<string, unknown>[]
   /** Extra non-secret headers (an API version, an accept type). Auth is added by the factory. */
   headers?: Readonly<Record<string, string>>
 }

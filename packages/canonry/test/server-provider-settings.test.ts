@@ -10,7 +10,7 @@ import {
 } from '@canonry/canonry-db'
 import {
   CitationStates, ProviderBatchStatuses, ProviderConnectionsUnavailableReasons, RunKinds, RunStatuses,
-  type ProviderConnectionSettingsDto, type SettingsDto,
+  type ProviderConnectionSettingsDto, type SeoContext, type SettingsDto,
 } from '@canonry/canonry-contracts'
 import { createServer } from '../src/server.js'
 import { loadConfig, type CanonryConfig } from '../src/config.js'
@@ -110,6 +110,48 @@ describe('provider settings lifecycle through the running host', () => {
     app = await createServer({ config, configPath, db, logger: false })
     expect(await connection('local')).toMatchObject({ configured: false })
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('runs AI answers and SEO data on one saved account, wherever it was saved', async () => {
+    const policy = { maxRunCostMicros: 1, accountDailyLimitMicros: 1, accountMonthlyLimitMicros: 1, projectMonthlyLimitMicros: 1 }
+    config.seo = { enabled: true, fundingMode: 'self-hosted', policy, connections: {
+      search: { provider: 'dataforseo', label: 'Search data', enabled: true, login: 'ops@example.test', password: 'private:seo-password' },
+      rankings: { provider: 'cloro', label: 'Rankings', enabled: true, creditMicros: 800 },
+    } }
+    await start()
+    // Lending spends outside the SEO limits, so it waits for the operator's word.
+    expect(await connection('dataforseo')).toMatchObject({ configured: false, sharedAccount: null })
+    await app!.close()
+    config.seo.connections.search!.aiAnswers = true
+    await start()
+    const sources = async () => (await app!.inject({ url: '/api/v1/projects/shared/seo/context', headers: { authorization: `Bearer ${config.apiKey}` } })).json<SeoContext>().connections.map(item => item.id)
+    db.insert(projects).values({ id: 'shared', name: 'shared', displayName: 'Shared', canonicalDomain: 'shared.example', country: 'US', language: 'en', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }).run()
+
+    // The SEO connection's account runs AI answers too, and nothing copies it.
+    const borrowed = await connection('dataforseo')
+    expect(borrowed).toMatchObject({ configured: true, apiKeyConfigured: false, sharedAccount: 'Search data', capabilities: { disconnect: false } })
+    expect(JSON.stringify(borrowed)).not.toContain('private:seo-password')
+    expect(await sources()).toEqual(['search'])
+    // A key saved for AI answers completes the SEO connection that names none.
+    expect((await request('PUT', 'cloro', { apiKey: 'private-cloro-key' })).statusCode).toBe(200)
+    expect(await sources()).toEqual(['search', 'rankings'])
+    expect(await connection('cloro')).toMatchObject({ apiKeyConfigured: true, sharedAccount: null, hostUses: ['SEO data'] })
+
+    // A limit can change without a key; a key of its own then takes over, for AI answers only.
+    expect((await request('PUT', 'dataforseo', { quota: { maxConcurrency: 1 } })).statusCode).toBe(200)
+    expect(await connection('dataforseo')).toMatchObject({ configured: true, apiKeyConfigured: false, sharedAccount: 'Search data' })
+    expect((await request('PUT', 'dataforseo', { apiKey: 'no-login' })).json()).toMatchObject({ error: { message: 'DataForSEO needs its API login and password as login:password' } })
+    expect((await request('PUT', 'dataforseo', { apiKey: 'answers@example.test:private-own' })).statusCode).toBe(200)
+    expect(await connection('dataforseo')).toMatchObject({ apiKeyConfigured: true, sharedAccount: null, hostUses: [] })
+    expect(loadConfig(configPath).seo).toEqual(config.seo)
+    expect(fetch).not.toHaveBeenCalled()
+
+    // A hosted install pays for its customers' SEO data, so that account is never lent.
+    await app!.close()
+    delete config.providers!.dataforseo
+    config.seo.fundingMode = 'hosted'
+    await start()
+    expect(await connection('dataforseo')).toMatchObject({ configured: false, sharedAccount: null })
   })
 
   it('removes legacy Gemini credentials so a restart cannot reconnect the provider', async () => {

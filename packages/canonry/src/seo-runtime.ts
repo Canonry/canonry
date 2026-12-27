@@ -1,10 +1,11 @@
 import { eq, inArray } from 'drizzle-orm'
 import { OutcomeReasonCodes, SeoAdapterOutcomes, SeoProviders, SeoRunStatuses, type OutcomeReasonCode, type SeoAdapter, type SeoAdapterRequest, type SeoAdapterResult } from '@canonry/canonry-contracts'
-import type { SeoInstallConfig } from '@canonry/canonry-config'
 import { createCloroSeoAdapter } from '@canonry/canonry-integration-cloro'
 import { createDataForSeoAdapter } from '@canonry/canonry-integration-dataforseo'
 import { SeoRepository, emptySeoResults, seoJobs, seoTasks, type DatabaseClient } from '@canonry/canonry-db'
+import type { CanonryConfig } from './config.js'
 import { createLogger } from './logger.js'
+import { fundedSeoConnection } from './provider-accounts.js'
 import { trackFeatureCompleted } from './outcome-telemetry.js'
 import { claimSeoOutcome, readSeoOutcome, type SeoRoutesOptions } from '@canonry/canonry-api-routes'
 
@@ -35,7 +36,7 @@ export class SeoRuntime {
   private readonly repository: SeoRepository
   constructor(
     private readonly db: DatabaseClient,
-    private readonly config: () => SeoInstallConfig | undefined,
+    private readonly config: () => Pick<CanonryConfig, 'providers' | 'seo'>,
     private readonly fingerprint?: () => string,
   ) {
     this.repository = new SeoRepository(db)
@@ -44,14 +45,18 @@ export class SeoRuntime {
     try {
       const fingerprint = this.fingerprint?.()
       if (!this.configUnavailable && fingerprint !== undefined && this.cached?.fingerprint === fingerprint) return this.cached.runtime
-      const config = this.config()
+      const loaded = this.config()
+      const config = loaded.seo
       if (fingerprint !== undefined && this.fingerprint?.() !== fingerprint) throw new Error('SEO configuration changed during reload.')
       const runtime: RuntimeSnapshot = config?.enabled ? {
         policy: config.policy,
-        connections: Object.entries(config.connections).filter(([, value]) => value.enabled).map(([id, value]) => {
-          switch (value.provider) {
-            case SeoProviders.dataforseo: return { id, label: value.label, adapter: createDataForSeoAdapter(value) }
-            case SeoProviders.cloro: return { id, label: value.label, adapter: createCloroSeoAdapter(value) }
+        // A connection with no account in either place is left out, as a disabled one is.
+        connections: Object.entries(config.connections).flatMap(([id, value]) => {
+          const connection = value.enabled ? fundedSeoConnection(value, loaded) : null
+          switch (connection?.provider) {
+            case undefined: return []
+            case SeoProviders.dataforseo: return [{ id, label: connection.label, adapter: createDataForSeoAdapter(connection) }]
+            case SeoProviders.cloro: return [{ id, label: connection.label, adapter: createCloroSeoAdapter(connection) }]
           }
         }),
       } : null

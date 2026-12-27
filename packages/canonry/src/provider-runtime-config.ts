@@ -1,5 +1,6 @@
 import type { ProviderAdapter, ProviderQuotaPolicy } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
+import { providerEntryWithAccount } from './provider-accounts.js'
 import { providerConfigFromEntry } from './provider-batch-config.js'
 import { isApiProviderRegistrable, isCdpProviderRegistrable } from './provider-registration.js'
 import { resolveRegistration, type RegisteredProvider } from './provider-registry.js'
@@ -47,7 +48,7 @@ export function configuredProviderEntries(
 ): RegisteredProvider[] {
   const registered: RegisteredProvider[] = []
   for (const adapter of apiAdapters) {
-    const entry = config.providers?.[adapter.name]
+    const entry = providerEntryWithAccount(adapter.name, config)
     if (!entry) continue
     if (isApiProviderRegistrable(adapter.name, entry)) {
       registered.push(resolveRegistration(adapter, providerConfigFromEntry(

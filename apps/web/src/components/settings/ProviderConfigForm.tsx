@@ -59,6 +59,20 @@ export function ProviderConfigForm(props: ComponentProps<typeof NewProviderConfi
   </div>
 }
 
+/** What a connection asks for: an API key, unless its service names something else, such as a login and password. */
+function keyLabelOf(entry: Pick<ProviderCatalogEntryDto, 'settingsFields'> | undefined): string {
+  const label = entry?.settingsFields?.[0]?.label
+  return label && label.toLowerCase() !== 'api key' ? label : 'API key'
+}
+
+/** Where a connection's key stands: saved, borrowed from an SEO data connection, or missing. */
+function savedKeyNote(connection: ProviderConnectionSettingsDto, saved: string): string {
+  if (connection.apiKeyConfigured) return saved
+  return connection.sharedAccount
+    ? `Uses the account saved for SEO data (${connection.sharedAccount}). Save one here to use another account for AI answers.`
+    : 'No API key is saved.'
+}
+
 function ConnectionSummary({ children }: { children: ReactNode }) {
   return <summary className="flex min-h-6 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-label-14-strong text-heading focus-visible:ring-2 focus-visible:ring-mono-400 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
     {children}
@@ -66,9 +80,10 @@ function ConnectionSummary({ children }: { children: ReactNode }) {
   </summary>
 }
 
-function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, kind, compact = false, offerFreeTier = true, leadingField, secondaryActions, saveLabel, onSaved, onDirtyChange, onBusyChange }: {
+function NewProviderConfigForm({ providerName, keyUrl, keyLabel = 'API key', modelHint, defaultModel, kind, compact = false, offerFreeTier = true, leadingField, secondaryActions, saveLabel, onSaved, onDirtyChange, onBusyChange }: {
   providerName: string
   keyUrl?: string
+  keyLabel?: string
   /** The server's example for the model field, shown only when the default model is unknown. */
   modelHint?: string
   /** The model the provider runs when the model field is left blank. */
@@ -237,7 +252,7 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
       <div className={compact ? 'flex items-center justify-between gap-3' : 'flex items-center justify-between'}>
         <span className="flex items-center gap-2">
           <label className={labelClassName} htmlFor={`api-key-${providerName}`}>
-            API key{isLocal ? ' (optional)' : ''}
+            {keyLabel}{isLocal ? ' (optional)' : ''}
           </label>
           {isOpenRouter && <InfoTooltip text="OpenRouter bills your account for each answer, including its web search. An AI Visibility check asks every query once per model." />}
         </span>
@@ -259,7 +274,7 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
         autoCapitalize="none"
         spellCheck={false}
         className={inputClassName}
-        placeholder={isLocal ? 'Optional. Most local servers do not need one.' : `Enter ${providerDisplayName(providerName)} API key`}
+        placeholder={isLocal ? 'Optional. Most local servers do not need one.' : `Enter ${providerDisplayName(providerName)} ${keyLabel}`}
         value={apiKey}
         onChange={(e) => setApiKey(e.target.value)}
       />
@@ -396,9 +411,9 @@ function ProviderConnectionEditor({ connection, catalog, heading, compact = fals
   }
 
   const keyField = (capabilities.apiKey || connection.apiKeyConfigured) && <div className="space-y-2">
-        <label htmlFor={`${id}-key`} className="block text-label-14 text-heading">{connection.apiKeyConfigured ? 'Replace API key' : 'API key'}</label>
-        {capabilities.apiKey ? <input id={`${id}-key`} className="setup-input w-full" type="password" autoComplete="new-password" value={apiKey} disabled={clearKey || batchPending} onChange={event => setApiKey(event.target.value)} placeholder={connection.apiKeyConfigured ? 'Leave blank to keep the saved key' : 'Enter API key'} /> : <p className="text-copy-14 text-secondary">Managed on the host.</p>}
-        <p className="text-copy-14 text-secondary">{connection.apiKeyConfigured ? 'Test the connection to verify the saved key.' : 'No API key is saved.'}{catalog?.keyUrl && <> <a className="text-link" href={catalog.keyUrl} target="_blank" rel="noreferrer">Get an API key</a></>}</p>
+        <label htmlFor={`${id}-key`} className="block text-label-14 text-heading">{connection.apiKeyConfigured ? `Replace ${keyLabelOf(catalog)}` : keyLabelOf(catalog)}</label>
+        {capabilities.apiKey ? <input id={`${id}-key`} className="setup-input w-full" type="password" autoComplete="new-password" value={apiKey} disabled={clearKey || batchPending} onChange={event => setApiKey(event.target.value)} placeholder={connection.apiKeyConfigured ? 'Leave blank to keep the saved key' : `Enter ${keyLabelOf(catalog)}`} /> : <p className="text-copy-14 text-secondary">Managed on the host.</p>}
+        <p className="text-copy-14 text-secondary">{savedKeyNote(connection, 'Test the connection to verify the saved key.')}{catalog?.keyUrl && <> <a className="text-link" href={catalog.keyUrl} target="_blank" rel="noreferrer">Get an API key</a></>}</p>
         {capabilities.clearApiKey && connection.apiKeyConfigured && <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={clearKey} disabled={batchPending} onChange={event => { setClearKey(event.target.checked); setApiKey('') }} />Remove the saved API key</label>}
       </div>
   const testButton = connection.configured && <Button type="button" size={heading ? 'sm' : 'default'} variant="outline" disabled={saving || dirty || connectionTest.testing} aria-describedby={testSendsRequest ? `${id}-test-notice ${id}-test-status` : `${id}-test-status`} onClick={connectionTest.test}>{connectionTest.testing ? PROVIDER_CONNECTION_TEST_COPY.testing : PROVIDER_CONNECTION_TEST_COPY.testOne}</Button>
@@ -532,6 +547,7 @@ const ENGINE_GIVES: Record<string, string> = {
   exa: 'Answers from Exa',
   parallel: 'Answers from Parallel',
   cloro: 'What a logged-out visitor sees in ChatGPT, Gemini and others',
+  dataforseo: 'What a logged-out visitor sees in ChatGPT, Gemini and Google AI Mode',
   'cdp:chatgpt': 'ChatGPT answers read in a Chrome window',
   openai: 'Answers from OpenAI',
   gemini: 'Answers from Gemini',
@@ -863,11 +879,11 @@ function V8ConnectedEngineEditor({
           )}
           {(capabilities.apiKey || connection.apiKeyConfigured) && (
             <Field
-              label="API key"
+              label={keyLabelOf(catalog)}
               htmlFor={`${id}-key`}
               help={
                 <>
-                  {connection.apiKeyConfigured ? 'Saved. Leave empty to keep it' : 'No API key is saved.'}
+                  {savedKeyNote(connection, 'Saved. Leave empty to keep it')}
                   {catalog?.keyUrl ? <> <a className="text-link hover:underline" href={catalog.keyUrl} target="_blank" rel="noreferrer">Get an API key</a></> : null}
                 </>
               }
@@ -880,7 +896,7 @@ function V8ConnectedEngineEditor({
                   value={apiKey}
                   disabled={clearKey || batchPending}
                   onChange={event => setApiKey(event.target.value)}
-                  placeholder={connection.apiKeyConfigured ? 'Saved. Leave empty to keep it' : 'Enter API key'}
+                  placeholder={connection.apiKeyConfigured ? 'Saved. Leave empty to keep it' : `Enter ${keyLabelOf(catalog)}`}
                 />
               ) : (
                 <p className="text-copy-14 text-secondary">Managed on the host.</p>
@@ -1034,6 +1050,7 @@ function V8ConnectedEngineEditor({
 function V8ConnectEngineForm({
   providerName,
   keyUrl,
+  keyLabel,
   defaultModel,
   kind,
   onSaved,
@@ -1043,6 +1060,7 @@ function V8ConnectEngineForm({
 }: {
   providerName: string
   keyUrl?: string
+  keyLabel: string
   defaultModel?: string
   kind?: 'answer-engine' | 'model-gateway' | 'answer-service'
   onSaved: () => void
@@ -1161,7 +1179,7 @@ function V8ConnectEngineForm({
         ) : (
           <>
             <Field
-              label="API key"
+              label={keyLabel}
               htmlFor={`${fieldId}-key`}
               help={keyUrl ? <a href={keyUrl} target="_blank" rel="noopener noreferrer" className="text-link hover:underline">Get API key ↗</a> : undefined}
             >
@@ -1169,7 +1187,7 @@ function V8ConnectEngineForm({
                 id={`${fieldId}-key`}
                 type="password"
                 autoComplete="new-password"
-                placeholder={`Enter ${providerDisplayName(providerName)} API key`}
+                placeholder={`Enter ${providerDisplayName(providerName)} ${keyLabel}`}
                 value={apiKey}
                 disabled={saving}
                 onChange={event => setApiKey(event.target.value)}
@@ -1590,6 +1608,7 @@ export function ProviderConnectionsSection({
                 key={`${item.name}:${epoch}`}
                 providerName={item.name}
                 keyUrl={'keyUrl' in item ? item.keyUrl : entry?.keyUrl}
+                keyLabel={keyLabelOf(entry)}
                 modelHint={'modelHint' in item ? item.modelHint : undefined}
                 defaultModel={item.defaultModel ?? undefined}
                 kind={kind}
@@ -1618,6 +1637,7 @@ export function ProviderConnectionsSection({
             key={`${item.name}:${epoch}`}
             providerName={item.name}
             keyUrl={'keyUrl' in item ? item.keyUrl : entry?.keyUrl}
+            keyLabel={keyLabelOf(entry)}
             defaultModel={item.defaultModel ?? undefined}
             kind={kind}
             onDirtyChange={setDirty}

@@ -3,6 +3,7 @@ import {
   createSseParser,
   describeError,
   isRetryableHttpError,
+  parseBasicCredential,
   retryAfterDelayMs,
   withRetry,
   type AnswerServiceDescriptor,
@@ -61,9 +62,15 @@ export interface StreamResponse {
 }
 
 function authHeaders(descriptor: AnswerServiceDescriptor, apiKey: string): Record<string, string> {
-  return descriptor.auth.scheme === 'bearer'
-    ? { Authorization: `Bearer ${apiKey}` }
-    : { [descriptor.auth.header]: apiKey }
+  switch (descriptor.auth.scheme) {
+    case 'bearer': return { Authorization: `Bearer ${apiKey}` }
+    case 'header': return { [descriptor.auth.header]: apiKey }
+    case 'basic': {
+      // The adapter has already refused a value that is not `login:password`.
+      const credential = parseBasicCredential(apiKey)
+      return { Authorization: `Basic ${Buffer.from(credential ? `${credential.login}:${credential.password}` : '').toString('base64')}` }
+    }
+  }
 }
 
 function requestUrl(descriptor: AnswerServiceDescriptor, path: string): string {

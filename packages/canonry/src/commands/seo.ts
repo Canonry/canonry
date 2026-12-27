@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { SeoMarketRankingOutcomes, formatNumber, marketRankingBands, seoProfileInputSchema, type SeoCompetitorQuery, type SeoEvidenceQuery, type SeoKeywordGapQuery, type SeoMarketRankingCounts, type SeoMarketRankingQuery, type SeoMarketRankingRow, type SeoMarketRankingSummaryQuery, type SeoRankedKeywordQuery, type SeoRun, type SeoSyncInput } from '@canonry/canonry-contracts'
+import { SeoMarketRankingOutcomes, formatNumber, marketRankingBands, seoProfileForConnection, seoProfileInputSchema, type SeoCompetitorQuery, type SeoEvidenceQuery, type SeoKeywordGapQuery, type SeoMarketRankingCounts, type SeoMarketRankingQuery, type SeoMarketRankingRow, type SeoMarketRankingSummaryQuery, type SeoRankedKeywordQuery, type SeoRun, type SeoSyncInput } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError, type CliFormat } from '../cli-error.js'
 import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
-import { SeoTrendKinds, seoReconcileInputSchema, type SeoTrendsQuery, type TrendChange } from '@canonry/canonry-contracts'
+import { SeoTrendKinds, seoReconcileInputSchema, type SeoTrendPoint, type SeoTrends, type SeoTrendsQuery, type TrendChange } from '@canonry/canonry-contracts'
 
 export async function showSeoOperatorTask(id: string, format: CliFormat): Promise<void> {
   const value = await createApiClient().getSeoOperatorTask(id)
@@ -89,6 +89,20 @@ export async function setSeoProfile(project: string, id: string, source: string,
   if (!printSeoJson(value, format)) console.log(`Saved ${value.name} (${value.id}) · revision ${value.revision}. No refresh started.`)
 }
 
+/** Move a saved profile to another source, keeping the rest of it. */
+export async function moveSeoProfile(project: string, id: string, connectionId: string, format: CliFormat): Promise<void> {
+  const client = createApiClient()
+  const [context, profile] = await Promise.all([client.getSeoContext(project), client.getSeoProfile(project, id)])
+  const connection = context.connections.find(item => item.id === connectionId)
+  if (!connection) throw usageError(`No SEO connection "${connectionId}". Available: ${context.connections.map(item => item.id).join(', ') || 'none'}.`)
+  const next = seoProfileForConnection(profile, connection)
+  if (!next) throw usageError(`"${connectionId}" cannot supply every report in this profile. It supplies: ${connection.capabilities.join(', ')}.`)
+  const value = await client.putSeoProfile(project, id, { profile: next, expectedRevision: profile.revision })
+  if (printSeoJson(value, format)) return
+  console.log(`${value.name} (${value.id}) now uses ${connection.label} · revision ${value.revision}. No refresh started.`)
+  if (value.rankings && profile.rankings && value.rankings.depth < profile.rankings.depth) console.log(`Result depth shortened from ${profile.rankings.depth} to ${value.rankings.depth}, the most this source checks.`)
+}
+
 export async function prepareSeoRefresh(project: string, profileId: string, format: CliFormat): Promise<void> {
   const value = await createApiClient().createSeoRefreshIntent(project, { profileId })
   if (printSeoJson(value, format)) return
@@ -146,6 +160,14 @@ export async function showSeoOverview(project: string, query: SeoEvidenceQuery, 
   if (value.evidenceRunId) console.log(`Evidence run: ${value.evidenceRunId}`)
 }
 
+/** Readings from the sources used before a switch, apart from the current ones and with no change between them. */
+function printEarlierSources(value: SeoTrends, reading: (point: SeoTrendPoint) => string): void {
+  for (const source of value.earlierSources ?? []) {
+    console.log(`Earlier source: ${source.label ?? `${source.connectionId} (no longer connected)`}. Not comparable with the readings above.`)
+    for (const point of source.points) console.log(`${point.observedAt}\t${point.runId}\t${reading(point)}`)
+  }
+}
+
 export async function showSeoTrends(project: string, query: SeoTrendsQuery, format: CliFormat): Promise<void> {
   const value = await createApiClient().getSeoTrends(project, query)
   if (printSeoJson(value, format)) return
@@ -154,6 +176,7 @@ export async function showSeoTrends(project: string, query: SeoTrendsQuery, form
   if (value.target) console.log(`Target: ${value.target.value} · ${value.target.includeSubdomains ? 'includes subdomains' : 'exact host'}`)
   if (value.kind === SeoTrendKinds.market) console.log(`Google · market locations · ${value.languageCode}`)
   else if (value.locationCode !== null) console.log(`Google · location ${value.locationCode} · ${value.languageCode}`)
+  if (value.source) console.log(`Source: ${value.source.label ?? `${value.source.connectionId} (no longer connected)`}`)
   if (value.kind === SeoTrendKinds.ranked && value.keyword) console.log(`Search: ${value.keyword}`)
   if (value.points.length === 0) {
     console.log('No comparable saved observations in this window.')
@@ -169,19 +192,23 @@ export async function showSeoTrends(project: string, query: SeoTrendsQuery, form
     printChange('Change in page 1 queries', value.changes.page1)
     console.log('Observed at\tRefresh ID\tPage 1')
     for (const point of value.points) console.log(`${point.observedAt}\t${point.runId}\t${display(point.page1)}`)
+    printEarlierSources(value, point => String(display(point.page1)))
     return
   }
   if (value.kind === SeoTrendKinds.ranked) {
     printChange('Change in organic position', value.changes.rankOrganic ?? null)
     console.log('Observed at\tRefresh ID\tOrganic position')
     for (const point of value.points) console.log(`${point.observedAt}\t${point.runId}\t${display(point.rankOrganic ?? null)}`)
+    printEarlierSources(value, point => String(display(point.rankOrganic ?? null)))
     return
   }
   printChange('Change in ranked searches', value.changes.organicKeywords)
   printChange('Change in top-10 rankings', value.changes.inTop10)
   printChange('Change in estimated organic traffic', value.changes.estimatedOrganicTraffic)
   console.log('Observed at\tRefresh ID\tRanked searches\tIn the top 10\tEstimated organic traffic')
-  for (const point of value.points) console.log(`${point.observedAt}\t${point.runId}\t${display(point.organicKeywords)}\t${display(point.inTop10)}\t${display(point.estimatedOrganicTraffic)}`)
+  const reading = (point: SeoTrendPoint) => `${display(point.organicKeywords)}\t${display(point.inTop10)}\t${display(point.estimatedOrganicTraffic)}`
+  for (const point of value.points) console.log(`${point.observedAt}\t${point.runId}\t${reading(point)}`)
+  printEarlierSources(value, reading)
 }
 
 export async function showSeoKeywordMetrics(project: string, query: SeoEvidenceQuery, format: CliFormat): Promise<void> {

@@ -8,6 +8,7 @@ import {
   finalizeLocationTreatment,
   IncompleteAnswerError,
   ProviderKinds,
+  parseBasicCredential,
   resolveLocationTreatment,
   routeSelection,
   type AnswerServiceDescriptor,
@@ -62,6 +63,9 @@ function profileOf(descriptor: AnswerServiceDescriptor, providerName: string): A
 
 function configProblem(descriptor: AnswerServiceDescriptor, config: ProviderConfig): string | null {
   if (!config.apiKey?.trim()) return `Missing ${descriptor.displayName} API key`
+  if (descriptor.auth.scheme === 'basic' && !parseBasicCredential(config.apiKey)) {
+    return `${descriptor.displayName} needs its API login and password as login:password`
+  }
   if (config.baseUrl) return `${descriptor.displayName} uses a fixed endpoint; remove the base URL`
   return null
 }

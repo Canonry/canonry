@@ -679,6 +679,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     return { available: current.available, reason: current.reason, connections: getRuntime()?.connections.map(({ id, label, adapter }) => ({
       id, label, provider: adapter.provider, capabilities: [...adapter.capabilities],
       ...(adapter.locations ? { locations: [...adapter.locations] } : {}),
+      ...(adapter.maxRankingDepth === undefined ? {} : { maxRankingDepth: adapter.maxRankingDepth }),
     })) ?? [], scopes, access: { canRun: can(request, SEO_RUN_SCOPE), canWrite: can(request, SEO_WRITE_SCOPE) } } satisfies SeoContext
   })
   app.get<{ Params: Params }>('/projects/:name/seo/status', async request => status(resolveProject(app.db, request.params.name).id))
@@ -811,7 +812,8 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     if (!parsed.success) throw validationError('Select an SEO profile, a trend window of 30, 90 or 180 days, and an optional keyword of up to 512 characters.')
     const project = resolveProject(app.db, request.params.name)
     const saved = profile(project.id, parsed.data.profileId)
-    return readSeoTrends(app.db, project.id, saved, parsed.data, marketRankingRows)
+    return readSeoTrends(app.db, project.id, saved, parsed.data, marketRankingRows,
+      connectionId => getRuntime()?.connections.find(connection => connection.id === connectionId)?.label ?? null)
   })
   for (const [path, key] of [['keyword-metrics', 'keywordMetrics'], ['domain-intelligence', 'domainIntelligence']] as const) app.get<{ Params: Params; Querystring: SeoEvidenceQuery }>(`/projects/:name/seo/${path}`, async request => {
     const query = queryInput(request.query); const row = selected(resolveProject(app.db, request.params.name).id, query, true)

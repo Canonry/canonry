@@ -77,6 +77,28 @@ describe('SEO public transport parity', () => {
     expect(h.requested).toEqual([])
   })
 
+  it('moves a saved profile to another source from the CLI, and refuses one that cannot supply it', async () => {
+    const adapter: SeoAdapter = {
+      provider: 'dataforseo', accountKey: 'account', capabilities: ['keyword-metrics'], estimate: () => ({ maxCostMicros: 1, catalogRevision: 'one' }),
+      execute: async () => { throw new Error('Unexpected live request') },
+    }
+    const policy = { maxRunCostMicros: 1000, accountDailyLimitMicros: 1000, accountMonthlyLimitMicros: 1000, projectMonthlyLimitMicros: 1000 }
+    const h = await fixture({ getSeoRuntime: () => ({ policy, connections: [
+      { id: 'primary', label: 'Search data', adapter }, { id: 'second', label: 'Second account', adapter },
+      { id: 'rankings', label: 'Rankings only', adapter: { ...adapter, capabilities: ['market-rankings'], maxRankingDepth: 30 } },
+    ] }) })
+    const output = configureCli(h.url, h.root)
+    const move = (connection: string, ...rest: string[]) => dispatchRegisteredCommand(['seo', 'profile', 'set', 'alpha', 'us', '--connection', connection, ...rest], 'text', SEO_CLI_COMMANDS)
+    await expect(move('rankings')).rejects.toThrow('cannot supply every report')
+    await expect(move('missing')).rejects.toThrow('Available: primary, second, rankings')
+    await expect(move('second', '--expect-revision', '1')).rejects.toThrow('on its own')
+    await move('second')
+    expect(output.mock.calls.at(-1)?.[0]).toBe('US organic search (us) now uses Second account · revision 2. No refresh started.')
+    expect(await h.api(h.root).getSeoProfile('alpha', 'us')).toMatchObject({ ...seoProfileFixture, connectionId: 'second', revision: 2 })
+    expect((await h.api(h.root).getSeoContext('alpha')).connections.map(item => item.maxRankingDepth)).toEqual([undefined, undefined, 30])
+    expect(h.requested).toEqual([])
+  })
+
   it('runs an exact narrow-grant refresh through MCP without widening authority', async () => {
     const h = await fixture()
     const client = await h.mcp(h.runner, ['read', 'seo.run'])

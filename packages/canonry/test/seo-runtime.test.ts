@@ -19,7 +19,7 @@ async function setup(dailyLimit = 1_000_000, read?: (config: SeoInstallConfig) =
     onSeoRunRequested: () => runtime.wake(),
     ...(captureRouteOutcomes ? { onOutcome: event => trackEvent(event.event, event.properties, event.errorCode ? { errorCode: event.errorCode } : undefined) } : {}),
   })
-  const runtime = new SeoRuntime(h.db, () => read ? read(config) : config, fingerprint)
+  const runtime = new SeoRuntime(h.db, () => ({ seo: read ? read(config) : config }), fingerprint)
   cleanups.push(async () => { await runtime.stop(); await h.close() })
   const base = '/api/v1/projects/alpha/seo'
   const saved = await h.app.inject({ method: 'PUT', url: `${base}/profiles/main`, payload: seoProfileFixture })
@@ -274,7 +274,7 @@ describe('market-rankings retries with the real upstream adapter', () => {
     })
     vi.stubGlobal('fetch', fetch)
     const h = createSeoHarness({ getSeoRuntime: () => runtime.getRuntime(), onSeoRunRequested: () => runtime.wake() })
-    const runtime = new SeoRuntime(h.db, () => config)
+    const runtime = new SeoRuntime(h.db, () => ({ seo: config }))
     cleanups.push(async () => { await runtime.stop(); await h.close() })
     const now = new Date().toISOString()
     h.db.insert(queries).values([{ id: 'q1', projectId: 'alpha', query: 'solar installer', createdAt: now }, { id: 'q2', projectId: 'alpha', query: 'home battery', createdAt: now }]).run()
@@ -359,10 +359,10 @@ describe('cloro SEO connection', () => {
   it('offers a cloro connection for market rankings only', async () => {
     const config: SeoInstallConfig = { enabled: true, fundingMode: 'hosted', policy: { maxRunCostMicros: 100_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000 }, connections: { rankings: { provider: 'cloro', label: 'Search rankings', enabled: true, apiKey: 'test-secret', creditMicros: 800 } } }
     const h = createSeoHarness({ getSeoRuntime: () => runtime.getRuntime(), onSeoRunRequested: () => runtime.wake() })
-    const runtime = new SeoRuntime(h.db, () => config)
+    const runtime = new SeoRuntime(h.db, () => ({ seo: config }))
     cleanups.push(async () => { await runtime.stop(); await h.close() })
     const context = (await h.app.inject({ url: '/api/v1/projects/alpha/seo/context' })).json()
-    expect(context.connections).toEqual([{ id: 'rankings', label: 'Search rankings', provider: 'cloro', capabilities: ['market-rankings'] }])
+    expect(context.connections).toEqual([{ id: 'rankings', label: 'Search rankings', maxRankingDepth: 30, provider: 'cloro', capabilities: ['market-rankings'] }])
     // A profile for another dataset is refused before any paid call.
     const refused = await h.app.inject({ method: 'PUT', url: '/api/v1/projects/alpha/seo/profiles/main', payload: { ...seoProfileFixture, connectionId: 'rankings' } })
     expect(refused.statusCode).toBe(400)
@@ -374,7 +374,7 @@ describe('cloro SEO connection', () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     const h = createSeoHarness({ getSeoRuntime: () => runtime.getRuntime(), onSeoRunRequested: () => runtime.wake() })
-    const runtime = new SeoRuntime(h.db, () => config)
+    const runtime = new SeoRuntime(h.db, () => ({ seo: config }))
     cleanups.push(async () => { await runtime.stop(); await h.close() })
     h.db.insert(queries).values({ id: 'q1', projectId: 'alpha', query: 'solar installer', createdAt: new Date().toISOString() }).run()
     const base = '/api/v1/projects/alpha/seo'
@@ -402,7 +402,7 @@ describe('cloro SEO connection', () => {
     const config: SeoInstallConfig = { enabled: true, fundingMode: 'hosted', policy: { maxRunCostMicros: 100_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000 }, connections: { rankings: { provider: 'cloro', label: 'Search rankings', enabled: true, apiKey: 'test-secret', creditMicros: 800 } } }
     vi.stubGlobal('fetch', fetch)
     const h = createSeoHarness({ getSeoRuntime: () => runtime.getRuntime(), onSeoRunRequested: () => runtime.wake() })
-    const runtime = new SeoRuntime(h.db, () => config)
+    const runtime = new SeoRuntime(h.db, () => ({ seo: config }))
     cleanups.push(async () => { await runtime.stop(); await h.close() })
     const now = new Date().toISOString()
     h.db.insert(queries).values([{ id: 'q1', projectId: 'alpha', query: 'solar installer', createdAt: now }, { id: 'q2', projectId: 'alpha', query: 'home battery', createdAt: now }]).run()

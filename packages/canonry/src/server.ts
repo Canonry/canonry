@@ -1310,7 +1310,7 @@ export async function createServer(opts: {
   // Stale-run recovery is deferred to the `onListen` hook below so a second
   // instance that fails to bind with EADDRINUSE cannot corrupt runs belonging
   // to the already-listening server.
-  const seoRuntime = new SeoRuntime(opts.db, () => loadConfig(runtimeConfigPath).seo, () => {
+  const seoRuntime = new SeoRuntime(opts.db, () => loadConfig(runtimeConfigPath), () => {
     const stat = fs.statSync(runtimeConfigPath, { bigint: true });
     return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
   });
@@ -4024,6 +4024,8 @@ export async function createServer(opts: {
       // configuration remains the startup snapshot until an explicit restart.
       opts.config.providers = loaded.providers ?? {};
       opts.config.cdp = loaded.cdp;
+      // A provider can run on an SEO connection's account, so both come from the same read.
+      opts.config.seo = loaded.seo;
       opts.config.geminiApiKey = loaded.geminiApiKey;
       opts.config.geminiModel = loaded.geminiModel;
       opts.config.geminiQuota = loaded.geminiQuota;

@@ -41,6 +41,7 @@ export type SeoContext = {
             label: string;
         }>;
         capabilities: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
+        maxRankingDepth?: number;
     }>;
     scopes: Array<{
         kind: 'project' | 'group' | 'market' | 'property';
@@ -703,6 +704,23 @@ export type SeoTrends = {
         estimatedOrganicTraffic: number | null;
         page1: number | null;
         rankOrganic?: number | null;
+    }>;
+    source?: {
+        connectionId: string;
+        label: string | null;
+    } | null;
+    earlierSources?: Array<{
+        connectionId: string;
+        label: string | null;
+        points: Array<{
+            runId: string;
+            observedAt: string;
+            organicKeywords: number | null;
+            inTop10: number | null;
+            estimatedOrganicTraffic: number | null;
+            page1: number | null;
+            rankOrganic?: number | null;
+        }>;
     }>;
     changes: {
         organicKeywords: {
@@ -19782,6 +19800,10 @@ export type ProviderConnectionSettingsDto = {
     revision: string;
     apiKeyConfigured: boolean;
     /**
+     * The label of the SEO data connection whose account this provider runs on because it has no key of its own, or null. Saving a key here replaces it for AI answers only.
+     */
+    sharedAccount?: string | null;
+    /**
      * Saved endpoint override, or null when the adapter default is selected or a private endpoint is withheld. Consult capabilities and blockers before editing.
      */
     baseUrl: string | null;
@@ -21074,6 +21096,10 @@ export type SettingsDto = {
         configured: boolean;
         revision: string;
         apiKeyConfigured: boolean;
+        /**
+         * The label of the SEO data connection whose account this provider runs on because it has no key of its own, or null. Saving a key here replaces it for AI answers only.
+         */
+        sharedAccount?: string | null;
         /**
          * Saved endpoint override, or null when the adapter default is selected or a private endpoint is withheld. Consult capabilities and blockers before editing.
          */
@@ -50139,7 +50165,7 @@ export type GetApiV1ProjectsByNameTrafficPagesData = {
          */
         sort?: 'cited' | 'arrivals' | 'user-fetches' | 'crawls';
         /**
-         * Both halves narrowed to one answer engine. Traffic counts the rows of its operator, the company the traffic rules name for each bot and referrer (OpenAI for chatgpt), each in the figure it is in without `engine` (Googlebot stays a search-engine crawler under gemini); a figure the operator runs nothing of is null, never 0. Cited answers count the answers of its sweep providers (chatgpt: openai, cdp:chatgpt and cloro:chatgpt; gemini: gemini and cloro:gemini; perplexity and claude: the provider of that name; meta-ai: muse), in the sweeps that hold one. An engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com) has no sweep in scope, and every `citedAnswers` is null. `scope.engine` names the operator and providers. Part of the cursor: a cursor pages only reads with the same engine.
+         * Both halves narrowed to one answer engine. Traffic counts the rows of its operator, the company the traffic rules name for each bot and referrer (OpenAI for chatgpt), each in the figure it is in without `engine` (Googlebot stays a search-engine crawler under gemini); a figure the operator runs nothing of is null, never 0. Cited answers count the answers of its sweep providers (chatgpt: openai, cdp:chatgpt, cloro:chatgpt and dataforseo:chatgpt; gemini: gemini, cloro:gemini and dataforseo:gemini; perplexity and claude: the provider of that name; meta-ai: muse), in the sweeps that hold one. An engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com) has no sweep in scope, and every `citedAnswers` is null. `scope.engine` names the operator and providers. Part of the cursor: a cursor pages only reads with the same engine.
          */
         engine?: 'chatgpt' | 'perplexity' | 'gemini' | 'claude' | 'copilot' | 'grok' | 'deepseek' | 'meta-ai' | 'phind' | 'you-com';
         /**
