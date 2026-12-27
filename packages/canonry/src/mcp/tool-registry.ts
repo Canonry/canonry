@@ -71,7 +71,12 @@ import {
   notificationDtoSchema,
   notificationUpdateRequestSchema,
   notificationEventSchema,
+  PROJECT_NOTE_MAX_BODY_LENGTH,
   projectConfigSchema,
+  projectNoteBodyTextSchema,
+  projectNoteDateSchema,
+  projectNoteSchema,
+  projectNotesListResponseSchema,
   projectPatchRequestSchema,
   projectUpsertRequestSchema,
   runTriggerRequestSchema,
@@ -1060,6 +1065,28 @@ const competitorsInputSchema = z.object({
   request: competitorBatchRequestSchema,
 })
 const topicRefSchema = z.string().min(1).describe('The topic\'s id, or its name (case and spacing ignored).')
+const noteIdSchema = z.string().min(1).refine(value => value !== '.' && value !== '..', 'Expected a note ID').describe('Note ID from canonry_notes_list.')
+const noteDateSchema = projectNoteDateSchema.describe('The day it happened, as YYYY-MM-DD.')
+const noteTextSchema = projectNoteBodyTextSchema.describe(`What changed, in plain words (max ${PROJECT_NOTE_MAX_BODY_LENGTH} characters).`)
+const notesListInputSchema = projectInputSchema.extend({
+  since: projectNoteDateSchema.optional().describe('First day to include, as YYYY-MM-DD.'),
+  until: projectNoteDateSchema.optional().describe('Last day to include, as YYYY-MM-DD.'),
+  clientVisible: z.boolean().optional().describe('true for only the notes the client sees, false for only the team\'s own. Leave out for all.'),
+}).strict()
+const noteAddInputSchema = projectInputSchema.extend({
+  occurredOn: noteDateSchema,
+  body: noteTextSchema,
+  clientVisible: z.boolean().default(false).describe('Show the note in the client view. Leave false unless the user asked for the client to see it.'),
+}).strict()
+const noteUpdateInputSchema = projectInputSchema.extend({
+  noteId: noteIdSchema,
+  occurredOn: noteDateSchema.optional(),
+  body: noteTextSchema.optional(),
+  clientVisible: z.boolean().optional().describe('Set true only when the user asked for the client to see this note; false hides it again.'),
+}).strict().refine(
+  value => value.occurredOn !== undefined || value.body !== undefined || value.clientVisible !== undefined,
+  { message: 'Provide at least one of occurredOn, body or clientVisible.' },
+)
 const topicsCreateInputSchema = z.object({
   project: projectNameSchema,
   name: queryTopicNameSchema.describe('Topic name, unique per project (case and spacing ignored). "Unassigned" is reserved.'),
@@ -2268,6 +2295,18 @@ const rawCanonryMcpTools = [
       actorClass: input.actorClass,
       entityType: input.entityType,
     }),
+  }),
+  defineTool({
+    name: 'canonry_notes_list',
+    title: 'List team notes',
+    description: 'List a project\'s team notes, newest date first: what the team did on a given day, so a change in a chart reads next to the work behind it. `clientVisible` says whether the client sees the note; keep the others out of anything written for the client. Stored evidence only. These are not the memory notes of canonry_memory_list.',
+    access: 'read',
+    tier: 'monitoring',
+    inputSchema: notesListInputSchema,
+    outputSchema: projectNotesListResponseSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/notes'],
+    handler: (client, { project, ...query }) => client.listProjectNotes(project, query),
   }),
   defineTool({
     name: 'canonry_history_global',
@@ -3498,7 +3537,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_sync',
     title: 'Sync Search Console data',
-    description: 'Pass wait=false to return the run ID immediately and check it later with canonry_run_get. By default wait for Search Console sync to finish (up to 10 minutes): search rows by query, page, country and device, property daily totals, per-query daily totals and the sitemap list, stored for every GSC read. Calls Google for three reports and the sitemap list; usually seconds, longer with full. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_answerability search-console, or canonry_doctor gsc.data.recent-data). days refreshes 1 to 180 days (default 30); full re-reads the 16 months Google keeps, the backfill after connecting. A completed sync also queues the index-coverage refresh (URL Inspection over the sitemap, its own run) unless one is running or just ran. Returns the finished run with syncSummary, what it stored: days, startDate, endDate, searchRows, dailyTotals, queryTotals, sitemaps (null when the list could not be read) and dataThroughDate. syncSummary is null from a server too old to record it, which is not a sync that stored nothing. GOOGLE_SYNC_FAILED carries the run\'s reason; GOOGLE_SYNC_TIMEOUT means the run is still going, so read it with canonry_run_get instead of starting another. Without a Search Console connection it returns INTEGRATION_NOT_CONNECTED: connect with canonry_gsc_connect.',
+    description: 'Pass wait=false to return the run ID immediately and check it later with canonry_run_get. By default wait for Search Console sync to finish (up to 10 minutes): search rows by query, page, country and device, property daily totals, per-query daily totals, daily totals of Google\'s AI features and the sitemap list, stored for every GSC read. Calls Google for these reports and the sitemap list; usually seconds, longer with full. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_answerability search-console, or canonry_doctor gsc.data.recent-data). days refreshes 1 to 180 days (default 30); full re-reads the 16 months Google keeps, the backfill after connecting. A completed sync also queues the index-coverage refresh (URL Inspection over the sitemap, its own run) unless one is running or just ran. Returns the finished run with syncSummary, what it stored: days, startDate, endDate, searchRows, dailyTotals, queryTotals, generativeAiDays and sitemaps (null when they could not be read) and dataThroughDate. syncSummary is null from a server too old to record it, which is not a sync that stored nothing. GOOGLE_SYNC_FAILED carries the run\'s reason; GOOGLE_SYNC_TIMEOUT means the run is still going, so read it with canonry_run_get instead of starting another. Without a Search Console connection it returns INTEGRATION_NOT_CONNECTED: connect with canonry_gsc_connect.',
     access: 'write',
     tier: 'gsc',
     inputSchema: gscSyncInputSchema,
@@ -3533,7 +3572,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_performance_daily',
     title: 'Get GSC daily performance summary',
-    description: 'Get GSC search performance aggregated by date with window totals (clicks, impressions, CTR). Use this for charts and headline metrics — never recompute by summing the paged canonry_gsc_performance rows, which only cover one page.',
+    description: 'Get GSC search performance aggregated by date with window totals (clicks, impressions, CTR). Use this for charts and headline metrics — never recompute by summing the paged canonry_gsc_performance rows, which only cover one page. generativeAi holds the part from Google\'s AI features (AI Overviews and AI Mode), with its own daily values and change against the period before: totals already include it, so never add the two. Null is not zero: no sync has read these dates, or they are from before the first stored search day (canonry_gsc_sync with full reads older ones).',
     access: 'read',
     tier: 'gsc',
     inputSchema: gscPerformanceDailyInputSchema,
@@ -5331,6 +5370,45 @@ const rawCanonryMcpTools = [
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
     openApiOperations: ['DELETE /api/v1/projects/{name}/competitors'],
     handler: (client, input) => client.deleteCompetitors(input.project, uniqueStrings(input.request.competitors)),
+  }),
+  defineTool({
+    name: 'canonry_note_add',
+    title: 'Add a team note',
+    description: 'Add one team note: what changed on the site or in the work, on the day it happened. It marks that day on the project\'s charts. Only the team sees it. Set clientVisible true only when the user asked for the client to see this note, because it then shows in the client view.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: noteAddInputSchema,
+    outputSchema: projectNoteSchema,
+    annotations: writeAnnotations({ idempotentHint: false, openWorldHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/notes'],
+    handler: (client, { project, ...note }) => client.createProjectNote(project, note),
+  }),
+  defineTool({
+    name: 'canonry_note_update',
+    title: 'Edit a team note',
+    description: 'Change the text, date or audience of one team note. Fields left out stay as they are. Set clientVisible true only when the user asked for the client to see this note. When the note is already clientVisible, the client sees the new text, so confirm it with the user first.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: noteUpdateInputSchema,
+    outputSchema: projectNoteSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: false }),
+    openApiOperations: ['PATCH /api/v1/projects/{name}/notes/{noteId}'],
+    handler: (client, { project, noteId, ...patch }) => client.updateProjectNote(project, noteId, patch),
+  }),
+  defineTool({
+    name: 'canonry_note_delete',
+    title: 'Delete a team note',
+    description: 'Delete one team note by the ID from canonry_notes_list. Show the note to the user and get approval first. It leaves the charts and the client view; change history keeps what it said.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: projectInputSchema.extend({ noteId: noteIdSchema }).strict(),
+    outputSchema: z.object({ id: z.string(), deleted: z.literal(true) }),
+    annotations: writeAnnotations({ idempotentHint: false, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['DELETE /api/v1/projects/{name}/notes/{noteId}'],
+    handler: async (client, input) => {
+      await client.deleteProjectNote(input.project, input.noteId)
+      return { id: input.noteId, deleted: true as const }
+    },
   }),
   defineTool({
     name: 'canonry_topics_create',

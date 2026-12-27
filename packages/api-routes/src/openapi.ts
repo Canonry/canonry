@@ -5297,6 +5297,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/google/gsc/performance/daily',
     summary: 'Get GSC performance aggregated by day with window totals',
+    description: 'Read from stored sync data (no call to Google). `generativeAi` holds the part of `totals` and `daily` that came from Google\'s generative AI features (AI Overviews and AI Mode in web search, from May 18, 2026), so never add the two. It has a row for every day read, zeros included, and is null when the window has none. A day without a row is not a zero: no sync has read it, or it is from before the project\'s first stored search day.',
     tags: ['google'],
     parameters: [
       nameParameter,

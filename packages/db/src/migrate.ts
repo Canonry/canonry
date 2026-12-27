@@ -6424,6 +6424,21 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       }
     },
   },
+  {
+    version: 249,
+    name: 'gsc-ai-daily-totals',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS gsc_ai_daily_totals (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        date TEXT NOT NULL,
+        clicks INTEGER NOT NULL,
+        impressions INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_gsc_ai_daily_totals_project_date ON gsc_ai_daily_totals (project_id, date)`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {
