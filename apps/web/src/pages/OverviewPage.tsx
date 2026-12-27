@@ -159,6 +159,24 @@ const SPARK_WIDTH = 324
  * Lightweight inline SVG sparkline for Overview cards. Kept free of Recharts
  * so the initial Overview chunk stays under the 1 MiB startup budget.
  */
+/** Reads one project's numbers again. It keeps its click from the card around it, which is a link. */
+function RetryButton({ label, onRetry }: { label: string; onRetry: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      className="link inline-flex items-center rounded-sm text-copy-14 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
+      onClick={(event: MouseEvent<HTMLButtonElement>) => {
+        event.preventDefault()
+        event.stopPropagation()
+        onRetry()
+      }}
+    >
+      Retry
+    </button>
+  )
+}
+
 function OverviewSparkline({
   points,
   height,
@@ -172,27 +190,16 @@ function OverviewSparkline({
   height: number
   color: string
   isPending?: boolean
-  isError?: boolean
-  retryLabel?: string
-  onRetry?: () => void
+  isError: boolean
+  retryLabel: string
+  onRetry: () => void
 }) {
   const gradId = useId()
 
-  if (isError && onRetry) {
+  if (isError) {
     return (
       <div className="flex items-center px-6" style={{ height }}>
-        <button
-          type="button"
-          aria-label={retryLabel}
-          className="link text-copy-14"
-          onClick={(event: MouseEvent<HTMLButtonElement>) => {
-            event.preventDefault()
-            event.stopPropagation()
-            onRetry()
-          }}
-        >
-          Retry
-        </button>
+        <RetryButton label={retryLabel} onRetry={onRetry} />
       </div>
     )
   }
@@ -313,6 +320,7 @@ interface VisitsVm {
   isPending: boolean
   /** The read failed for another reason than a missing connection. */
   failed: boolean
+  retry: () => void
   sessions: number | null
   previousSessions: number | null
   changePct: number | null
@@ -863,6 +871,7 @@ export function OverviewPage() {
           connected: Boolean(gaData),
           isPending: Boolean(gaRead.isPending && gaRead.isEnabled),
           failed: gaFailed,
+          retry: () => { void gaRead.refetch() },
           sessions: gaSessions,
           previousSessions: gaData?.previousTotals?.sessions ?? null,
           changePct: gaData?.changePct?.sessions ?? null,
@@ -1434,9 +1443,9 @@ function OverviewProjectCard({
             // Teal counts citations, here as in the project's own reports.
             color={!isVisits && metric === 'cited' ? 'var(--cited)' : 'var(--you)'}
             isPending={waiting || (!unavailable && (isVisits ? row.visits.isPending : row.reportPending))}
-            isError={!isVisits && row.reportError}
-            retryLabel={`Retry trend for ${row.displayName}`}
-            onRetry={row.retryReport}
+            isError={isVisits ? row.visits.failed : row.reportError}
+            retryLabel={`Retry ${isVisits ? 'visits' : 'trend'} for ${row.displayName}`}
+            onRetry={isVisits ? row.visits.retry : row.retryReport}
           />
         </div>
       </Link>
@@ -1593,7 +1602,10 @@ function OverviewTableRow({
           {row.visits.isPending ? (
             <div className="h-4 w-16 animate-pulse rounded bg-(--picked)" aria-busy="true" />
           ) : row.visits.failed ? (
-            <span className="text-copy-14 text-caution">Could not load</span>
+            <div className="flex flex-col items-start gap-0.5">
+              <span className="text-copy-14 text-caution">Could not load</span>
+              <RetryButton label={`Retry visits for ${row.displayName}`} onRetry={row.visits.retry} />
+            </div>
           ) : lacksVisits(row) ? (
             <div className="flex flex-col items-start gap-0.5">
               <span className="text-copy-14 text-secondary">Not connected</span>

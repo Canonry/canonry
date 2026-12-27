@@ -522,13 +522,14 @@ test.each([
   { failure: 'failed', status: 500, body: { error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, visits: 'Could not load', card: 'Visits could not load' },
   { failure: 'wrong-project', status: 200, body: { totals: { sessions: null }, previousTotals: { sessions: null }, changePct: { sessions: null }, days: [], syncedAt: null }, visits: 'Not synced yet', card: 'Visits are not synced yet' },
 ])('a project with a $failure summary says it could not load, never that it has no AI checks', async ({ failure, status, body, visits, card }) => {
+  let answer = () => jsonResponse(body, status)
   const { cards } = await renderOverviewOf({
     projects: [ACME, BETA],
     statusResponse: () => ({ projects: [ACME, BETA].map(project => ({ project: project.name, displayName: project.displayName, integrations: [{
       integration: 'ga', label: 'Google Analytics', runKind: 'ga-sync', sourceId: null, state: IntegrationStates.ok, schedule: IntegrationScheduleStates.on,
       lastSuccessAt: null, dataThrough: null, dataAgeDays: null, consecutiveFailures: 0, latestError: null,
     }] })) }),
-    visits: project => project.id === ACME.id ? jsonResponse(body, status) : NO_ANALYTICS(),
+    visits: project => project.id === ACME.id ? answer() : NO_ANALYTICS(),
     runs: () => [],
     whatChanged: project => project.id === ACME.id && failure === 'failed' ? null : whatChanged(project),
     responseProject: project => project.id === ACME.id && failure === 'wrong-project' ? BETA : project,
@@ -552,6 +553,8 @@ test.each([
   await waitFor(() => expect(cardOf(BETA).textContent).toContain('Visits are not connected'))
   // Only Beta lacks the connection, so only Beta is offered it.
   expect(screen.getAllByRole('link', { name: /^Connect / }).map(link => link.getAttribute('aria-label'))).toEqual(['Connect Google Analytics for Beta Roofing'])
+  const retries = () => screen.queryAllByRole('button', { name: /^Retry visits/ }).map(button => button.getAttribute('aria-label'))
+  expect(retries()).toEqual(failure === 'failed' ? ['Retry visits for Acme Coatings'] : [])
 
   fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
   const row = screen.getByRole('link', { name: /Acme Coatings/ }).closest('tr')!
@@ -560,6 +563,13 @@ test.each([
   expect(within(row).getAllByText(visits).length).toBeGreaterThan(0)
   expect(within(row).queryByText(/^(Not checked yet|Not connected)$/)).toBeNull()
   expect(within(screen.getByRole('link', { name: 'Beta Roofing' }).closest('tr')!).getByText('Not connected')).toBeTruthy()
+  expect(retries()).toEqual(failure === 'failed' ? ['Retry visits for Acme Coatings'] : [])
+  if (failure !== 'failed') return
+
+  answer = () => jsonResponse({ totals: { sessions: 512 }, previousTotals: { sessions: 500 }, changePct: { sessions: 2.4 }, days: [], syncedAt: new Date().toISOString() })
+  fireEvent.click(screen.getByRole('button', { name: 'Retry visits for Acme Coatings' }))
+  expect(await within(row).findByText('512')).toBeTruthy()
+  expect(retries()).toEqual([])
 })
 
 // Connecting changes the project, so the way to its setup shows only to people who may do that.

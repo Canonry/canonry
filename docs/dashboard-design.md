@@ -78,7 +78,7 @@ One project, one card, for Simple and Advanced alike. Under the title stand the 
 - **Visits only** holds the projects without AI checks, as smaller cards that open Activity. The server refuses a client embed the visits, so there it has no Visits, and such a project stays among the others as **Not measured**.
 - **Table** puts the same projects in rows: Mentioned, Cited, Visits in 30 days and the latest check. A column header sorts.
 
-Say why a number is missing: **Not measured**, **Not checked**, **Could not load**, “Visits are not connected” or “Visits are not synced yet”. A measured zero reads 0%. If the list of projects itself cannot be read, say so and offer **Try again**.
+Say why a number is missing: **Not measured**, **Not checked**, **Could not load**, “Visits are not connected” or “Visits are not synced yet”. A measured zero reads 0%. A number that could not load has **Retry** under it. If the list of projects itself cannot be read, say so and offer **Try again**.
 
 Beside “Visits are not connected”, **Connect Google Analytics** opens that project’s setup. Show it to people who may change the project, not in embeds or the public demo. In the table it reads **Connect**. It is its own link beside the card, because the card is a link already.
 
