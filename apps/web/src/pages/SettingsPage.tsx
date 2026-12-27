@@ -46,6 +46,7 @@ import { ProviderConnectionsSection } from '../components/settings/ProviderConfi
 import { SeoAccountsPanel } from '../components/settings/SeoAccountsPanel.js'
 import { AdminOnly } from '../components/shared/AccessControls.js'
 import { AuditHistoryPanel } from '../components/shared/AuditHistoryPanel.js'
+import { SettingAgentIntro, SettingAgentProvider } from '../components/shared/SettingAgent.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../components/shared/SegmentedRadioGroup.js'
 import { CopyBox, Field, Fields, Saves, SettingRow, SettingSection, Tick, Ticks } from '../components/shared/SettingRows.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
@@ -787,46 +788,49 @@ export function SettingsPage() {
         />
       </div>
 
-      {isRestrictedTab ? (
-        <AdminOnly title="Settings">{null}</AdminOnly>
-      ) : tab === 'engines' ? (
-        <ProviderConnectionsSection
-          projects={projects}
-          openRow={openRow}
-          onToggleRow={handleToggleRow}
-          registerButtonRef={registerButtonRef}
-        />
-      ) : tab === 'sources' && settings ? (
-        <DataSourcesTab
-          settings={settings}
-          projects={projects}
-          openRow={openRow}
-          onToggleRow={handleToggleRow}
-          registerButtonRef={registerButtonRef}
-        />
-      ) : tab === 'agents' && !demo ? (
-        <>
-          <AgentsSettingsTab
-            openRow={openRow}
-            onToggleRow={handleToggleRow}
-            registerButtonRef={registerButtonRef}
-          />
-          <ApiKeysSection
+      <SettingAgentProvider>
+        {!isRestrictedTab && tab !== 'agents' && tab !== 'history' ? <SettingAgentIntro /> : null}
+        {isRestrictedTab ? (
+          <AdminOnly title="Settings">{null}</AdminOnly>
+        ) : tab === 'engines' ? (
+          <ProviderConnectionsSection
             projects={projects}
             openRow={openRow}
             onToggleRow={handleToggleRow}
             registerButtonRef={registerButtonRef}
           />
-        </>
-      ) : tab === 'history' ? (
-        <AuditHistoryPanel />
-      ) : (
-        <SystemTab
-          openRow={openRow}
-          onToggleRow={handleToggleRow}
-          registerButtonRef={registerButtonRef}
-        />
-      )}
+        ) : tab === 'sources' && settings ? (
+          <DataSourcesTab
+            settings={settings}
+            projects={projects}
+            openRow={openRow}
+            onToggleRow={handleToggleRow}
+            registerButtonRef={registerButtonRef}
+          />
+        ) : tab === 'agents' && !demo ? (
+          <>
+            <AgentsSettingsTab
+              openRow={openRow}
+              onToggleRow={handleToggleRow}
+              registerButtonRef={registerButtonRef}
+            />
+            <ApiKeysSection
+              projects={projects}
+              openRow={openRow}
+              onToggleRow={handleToggleRow}
+              registerButtonRef={registerButtonRef}
+            />
+          </>
+        ) : tab === 'history' ? (
+          <AuditHistoryPanel />
+        ) : (
+          <SystemTab
+            openRow={openRow}
+            onToggleRow={handleToggleRow}
+            registerButtonRef={registerButtonRef}
+          />
+        )}
+      </SettingAgentProvider>
     </div>
   )
 }

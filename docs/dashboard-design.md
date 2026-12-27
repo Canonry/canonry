@@ -177,6 +177,8 @@ Reuse the same editor through `ProviderConfigForm` in setup and `ProviderConnect
 
 Project settings has the same rows under Project, AI checks, Connections, Schedule and alerts, and Client view. Someone who may only read sees only the views they may open. A link to a setting opens its view and its row, including when it comes from Activity. Save each row on its own. For Agent setup, show one client’s commands and verification step at a time.
 
+**The person's agent can do it too.** Every row has **Copy prompt**, closed or open, for someone who may change settings. The prompt names the install, the project, the Canonry tools and `cnry` commands for that one setting, and has the agent read first and wait for approval before a change. It never holds a key and never asks for one. Where no tool or command exists, the open row says so instead. Hosted dashboards leave out the terminal commands. Embeds, the public demo and view-only accounts show none of this.
+
 ### Shared accounts and per-project choices
 
 Keep one entry per connection. Choose its editor from the server’s connection kind, selection kind and supported workflows. Never present a gateway itself as a checked engine. Show which project is being edited, the saved choices, shared usage and a route back to project settings. A save at the account level can affect many projects. Show the affected count and any unknown usage before confirmation.

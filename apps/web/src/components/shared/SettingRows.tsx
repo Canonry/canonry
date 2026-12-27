@@ -3,6 +3,7 @@ import { Check, ChevronRight, Copy } from 'lucide-react'
 import { describeError } from '@canonry/canonry-contracts'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { cn } from '../../lib/utils.js'
+import { SettingAgentPanel, SettingAgentRowButton, useSettingAgentHelp } from './SettingAgent.js'
 
 export interface SettingSectionProps {
   /** Section heading (`text-heading-18`). Omit for an unnamed group of rows. */
@@ -96,6 +97,8 @@ export function SettingRow({
   const hasValue = value !== undefined && value !== null && value !== ''
   const hasQuiet = quiet !== undefined && quiet !== null && quiet !== ''
   const valueTitle = summaryText(value, quiet)
+  const agentHelp = useSettingAgentHelp(id)
+  const showRowPrompt = agentHelp?.available === true && !isOpen && !disabled
 
   function handleToggle() {
     const nextOpen = !isOpen
@@ -104,7 +107,7 @@ export function SettingRow({
   }
 
   return (
-    <div id={id} className={cn('border-b border-(--line-row)', className)}>
+    <div id={id} className={cn('relative border-b border-(--line-row)', className)}>
       <button
         ref={buttonRef}
         id={triggerId}
@@ -134,7 +137,10 @@ export function SettingRow({
         </span>
         <span
           title={valueTitle}
-          className="flex min-w-0 items-center gap-4 text-copy-15 text-primary max-sm:col-start-1 max-sm:row-start-2"
+          className={cn(
+            'flex min-w-0 items-center gap-4 text-copy-15 text-primary max-sm:col-start-1 max-sm:row-start-2',
+            showRowPrompt && 'pr-32 max-sm:pr-11',
+          )}
         >
           {hasValue ? <span className="truncate">{value}</span> : null}
           {hasQuiet ? <span className="truncate text-copy-14 text-secondary">{quiet}</span> : null}
@@ -147,6 +153,7 @@ export function SettingRow({
           )}
         />
       </button>
+      {showRowPrompt ? <SettingAgentRowButton prompt={agentHelp.prompt} describedBy={triggerId} onFailed={handleToggle} /> : null}
       {isOpen ? (
         <div
           id={panelId}
@@ -159,6 +166,7 @@ export function SettingRow({
             '[&>p]:max-w-[640px] [&>p]:text-copy-15 [&>p]:text-secondary',
           )}
         >
+          {agentHelp ? <SettingAgentPanel help={agentHelp} /> : null}
           {children}
         </div>
       ) : null}

@@ -16,6 +16,7 @@ import {
   type ProjectSettingsPatch,
 } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
+import { SettingAgentIntro, SettingAgentProvider } from '../shared/SettingAgent.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../shared/SegmentedRadioGroup.js'
 import { ClientViewTab } from './ClientViewTab.js'
 import { NotificationsSection } from './NotificationsSection.js'
@@ -277,80 +278,83 @@ export function ProjectSettingsTabs({
         />
       </div>
 
-      {activeTab === 'project' ? (
-        <ProjectSettingsSection
-          key={project.id}
-          hasPageTitle
-          project={normalizedProject}
-          onUpdateProject={onUpdateProject}
-          onDeleteProject={onDeleteProject}
-          openRowId={activeOpenRow}
-          onOpenRowChange={handleOpenRowChange}
-        />
-      ) : activeTab === 'checks' ? (
-        <ProjectEngineSettingsSection
-          key={project.id}
-          project={project}
-          onSave={async next => {
-            const updated = await invokeWeb<ApiProject>(() =>
-              patchApiV1ProjectsByName({
-                client: heyClient,
-                path: { name: project.name },
-                body: {
-                  providers: next.providers,
-                  providerModels: next.providerModels,
-                  expectedConfigRevision: next.expectedConfigRevision ?? project.configRevision,
-                },
-              }),
-            )
-            queryClient.setQueryData(
-              getApiV1ProjectsByNameQueryKey({ client: heyClient, path: { name: project.name } }),
-              updated,
-            )
-            queryClient.setQueryData<ApiProject[]>(
-              getApiV1ProjectsQueryKey({ client: heyClient }),
-              items => items?.map(item => (item.name === updated.name ? updated : item)),
-            )
-          }}
-          showMeasuring
-          openRowId={activeOpenRow}
-          onOpenRowChange={handleOpenRowChange}
-        />
-      ) : activeTab === 'connections' && showOperatorTabs ? (
-        <ProjectConnectionsTab
-          key={project.id}
-          project={project}
-          onUpdateProject={onUpdateProject}
-          openRowId={activeOpenRow}
-          onOpenRowChange={handleOpenRowChange}
-        />
-      ) : activeTab === 'alerts' ? (
-        <div className="grid gap-14">
-          <ScheduleSection
-            key={`schedule-${project.id}`}
-            projectName={project.name}
+      <SettingAgentProvider projectName={project.name}>
+        {activeTab === 'client' ? null : <SettingAgentIntro />}
+        {activeTab === 'project' ? (
+          <ProjectSettingsSection
+            key={project.id}
+            hasPageTitle
+            project={normalizedProject}
+            onUpdateProject={onUpdateProject}
+            onDeleteProject={onDeleteProject}
+            openRowId={activeOpenRow}
+            onOpenRowChange={handleOpenRowChange}
+          />
+        ) : activeTab === 'checks' ? (
+          <ProjectEngineSettingsSection
+            key={project.id}
+            project={project}
+            onSave={async next => {
+              const updated = await invokeWeb<ApiProject>(() =>
+                patchApiV1ProjectsByName({
+                  client: heyClient,
+                  path: { name: project.name },
+                  body: {
+                    providers: next.providers,
+                    providerModels: next.providerModels,
+                    expectedConfigRevision: next.expectedConfigRevision ?? project.configRevision,
+                  },
+                }),
+              )
+              queryClient.setQueryData(
+                getApiV1ProjectsByNameQueryKey({ client: heyClient, path: { name: project.name } }),
+                updated,
+              )
+              queryClient.setQueryData<ApiProject[]>(
+                getApiV1ProjectsQueryKey({ client: heyClient }),
+                items => items?.map(item => (item.name === updated.name ? updated : item)),
+              )
+            }}
+            showMeasuring
+            openRowId={activeOpenRow}
+            onOpenRowChange={handleOpenRowChange}
+          />
+        ) : activeTab === 'connections' && showOperatorTabs ? (
+          <ProjectConnectionsTab
+            key={project.id}
             project={project}
             onUpdateProject={onUpdateProject}
             openRowId={activeOpenRow}
             onOpenRowChange={handleOpenRowChange}
           />
-          <NotificationsSection
-            key={`notifications-${project.id}`}
+        ) : activeTab === 'alerts' ? (
+          <div className="grid gap-14">
+            <ScheduleSection
+              key={`schedule-${project.id}`}
+              projectName={project.name}
+              project={project}
+              onUpdateProject={onUpdateProject}
+              openRowId={activeOpenRow}
+              onOpenRowChange={handleOpenRowChange}
+            />
+            <NotificationsSection
+              key={`notifications-${project.id}`}
+              projectName={project.name}
+              project={project}
+              onUpdateProject={onUpdateProject}
+              openRowId={activeOpenRow}
+              onOpenRowChange={handleOpenRowChange}
+            />
+          </div>
+        ) : activeTab === 'client' && showOperatorTabs ? (
+          <ClientViewTab
+            key={`client-${project.id}`}
             projectName={project.name}
-            project={project}
-            onUpdateProject={onUpdateProject}
             openRowId={activeOpenRow}
             onOpenRowChange={handleOpenRowChange}
           />
-        </div>
-      ) : activeTab === 'client' && showOperatorTabs ? (
-        <ClientViewTab
-          key={`client-${project.id}`}
-          projectName={project.name}
-          openRowId={activeOpenRow}
-          onOpenRowChange={handleOpenRowChange}
-        />
-      ) : null}
+        ) : null}
+      </SettingAgentProvider>
     </div>
   )
 }
