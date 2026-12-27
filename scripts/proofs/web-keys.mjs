@@ -79,9 +79,11 @@ function verifyInvalidations() {
   assert.deepEqual(new Set(Object.keys(PROJECT_QUERY_DOMAINS)), new Set(Object.keys(domains)))
   for (const [domain, root] of Object.entries(domains)) {
     for (const scope of [undefined, { projectName }, { projectName, profileId }]) {
-      check(domain, predicate(invalidateProjectQueryDomain, domain, scope), ({ resource, owner, profile }) =>
-        (resource === root || (root !== '' && resource?.startsWith(root + '/') === true))
-        && (!scope || (owner === projectName && (!scope.profileId || profile === profileId))))
+      // The status belongs to no project, and says which of them have a Google source.
+      check(domain, predicate(invalidateProjectQueryDomain, domain, scope), ({ url, resource, owner, profile }) =>
+        (domain === 'google' && url === '/api/v1/status')
+        || ((resource === root || (root !== '' && resource?.startsWith(root + '/') === true))
+          && (!scope || (owner === projectName && (!scope.profileId || profile === profileId)))))
     }
   }
   check('publication', predicate(invalidateQueryTrackingPublication, projectName), ({ resource, owner }) =>
@@ -93,7 +95,7 @@ function verifyInvalidations() {
 // project, launch and Aero filters against every non-stream GET. No cached
 // response or alias is assumed. Only mounted reads may be cancelled.
 function verifyWriteFilters(reads, projectName) {
-  const global = new Set(['projects', 'runs', 'history', 'notifications/events'].map(path => '/api/v1/' + path))
+  const global = new Set(['projects', 'runs', 'history', 'notifications/events', 'status'].map(path => '/api/v1/' + path))
   const launch = new Set(['', 'overview', 'runs', 'run-preview', 'agent-readiness/runs', 'timeline',
     'seo/overview', 'seo/runs', 'seo/status'])
   for (const event of ['queries', 'runs', 'agent/conversations']) {

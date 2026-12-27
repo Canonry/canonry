@@ -13,6 +13,7 @@ import {
   getApiV1RunsOptions,
   getApiV1ProjectsQueryKey,
   getApiV1SettingsOptions,
+  getApiV1StatusOptions,
 } from '@canonry/canonry-api-client/react-query'
 import { postApiV1ProjectsByNameAdsSync, postApiV1ProjectsByNameGbpSync, postApiV1ProjectsByNameGoogleAdsSync, postApiV1ProjectsByNameGtmSync, postApiV1ProjectsByNameQueryTrackingCommit, postApiV1ProjectsByNameQueryTrackingPreview, putApiV1ProjectsByName } from '@canonry/canonry-api-client'
 import { appendQueries, applyProjectConfig, deleteAgentConversation, deleteProject, fetchSettings, heyClient, inspectBingSitemap, recordOnboardingEvent, removeLocation, triggerAllRuns, triggerGscSync, triggerInspectSitemap, triggerRun, triggerSiteAudit, updateGoogleAuthConfig } from '../src/api.js'
@@ -71,6 +72,7 @@ test.each(['simple', 'advanced'])('%s project writes refresh generated and compo
     if (requestPath === path) return jsonResponse({ id: 'alpha-id', name, configRevision: revision, measurement: mode === 'advanced' ? { revision } : null })
     if (requestPath === `${path}/query-tracking`) return jsonResponse({ revision })
     if (requestPath === `${path}/run-preview`) return jsonResponse({ requestCount: revision })
+    if (requestPath === '/api/v1/status') return jsonResponse({ revision })
     if (requestPath === '/api/v1/projects/beta') {
       otherReads += 1
       return jsonResponse({ id: 'beta-id', name: 'beta', configRevision: 9 })
@@ -88,6 +90,9 @@ test.each(['simple', 'advanced'])('%s project writes refresh generated and compo
   const preview = new QueryObserver(queryClient, { ...getApiV1ProjectsByNameRunPreviewOptions({ client: heyClient, path: { name } }), staleTime: Infinity })
   onTestFinished(preview.subscribe(() => {}))
   const composite = observe(queryClient, ['project-dashboard-full', 'alpha-id', 'none', 'overview'], async () => ({ revision }))
+  // The status says which sources each project has.
+  const status = new QueryObserver(queryClient, { ...getApiV1StatusOptions({ client: heyClient }), staleTime: Infinity })
+  onTestFinished(status.subscribe(() => {}))
   const otherOptions = getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: 'beta' } })
   const other = new QueryObserver(queryClient, { ...otherOptions, staleTime: Infinity })
   onTestFinished(other.subscribe(() => {}))
@@ -106,6 +111,7 @@ test.each(['simple', 'advanced'])('%s project writes refresh generated and compo
   expect(tracking.getCurrentResult().data).toEqual({ revision: 2 })
   expect(preview.getCurrentResult().data?.requestCount).toBe(2)
   expect(composite.getCurrentResult().data).toEqual({ revision: 2 })
+  expect(status.getCurrentResult().data).toEqual({ revision: 2 })
   expect(otherReads).toBe(1)
 })
 

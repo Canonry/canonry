@@ -51,6 +51,8 @@ export function invalidateProjectQueryDomain(
       // sub-endpoint (`getApiV1ProjectsByNameGsc...`, `...Runs`, etc.), so it
       // must match the project root read exactly rather than wiping all tabs.
       if (typeof head?._id !== 'string') return false
+      // A Google sign-in ends in its own window, so no write here says that the status has a new source.
+      if (domain === 'google' && head._id === 'getApiV1Status') return true
       // Google Ads has independent credentials and live discovery reads.
       if (domain === 'google' && head._id.startsWith(PROJECT_QUERY_DOMAINS.googleAds)) return false
       const matchesDomain = domain === 'project' ? head._id === prefix : head._id.startsWith(prefix)
@@ -98,7 +100,7 @@ function isAeroQueryId(id: string | undefined): boolean {
 }
 
 const GLOBAL_PROJECT_READS = new Set([
-  'getApiV1Projects', 'getApiV1Runs', 'getApiV1History', 'getApiV1NotificationsEvents',
+  'getApiV1Projects', 'getApiV1Runs', 'getApiV1History', 'getApiV1NotificationsEvents', 'getApiV1Status',
 ])
 
 /** Successful SDK writes refresh both generated queries and composite views. */
