@@ -1680,3 +1680,54 @@ test('says a class has no answers yet while keeping the Query type switch usable
   expect(await screen.findByText('The trend starts with the next check')).toBeTruthy()
   expect(screen.getByRole('radiogroup', { name: 'Query type' })).toBeTruthy()
 })
+
+test('every engine can be its own line, and both rates and each check stay readable beside it', async () => {
+  window.localStorage.clear()
+  const rate = (numerator: number, denominator = 4) => ({ numerator, denominator, rate: numerator / denominator })
+  const asked: (string | null)[] = []
+  onTestFinished(mockFetch((url) => {
+    const { pathname, searchParams } = new URL(url)
+    if (pathname.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini', 'openai'], locations: [] })
+    if (pathname.endsWith('/visibility-report')) {
+      const provider = searchParams.get('provider')
+      asked.push(provider)
+      const report = makeV8Report({ providers: ['gemini', 'openai'], ...(provider === 'openai' && { trend: [
+        { runId: 'run-1', createdAt: '2026-04-03T14:20:00.000Z', mentionNum: 0, mentionDenom: 2, citedNum: 0, citedDenom: 2 },
+        { runId: 'run-2', createdAt: '2026-04-11T08:05:00.000Z', mentionNum: 1, mentionDenom: 2, citedNum: 2, citedDenom: 2, continuityState: 'model-changed' },
+      ] }) })
+      return jsonResponse({ ...report, populations: report.populations.map(population => ({ ...population, breakdown: { ...population.breakdown, providers: [
+        { provider: 'gemini', queryCount: 2, answerCount: 2, mentionCoverage: rate(2, 2), citationCoverage: rate(1, 2) },
+        { provider: 'openai', queryCount: 2, answerCount: 2, mentionCoverage: rate(1, 2), citationCoverage: rate(2, 2) },
+      ] } })) })
+    }
+    if (pathname.endsWith('/notes')) return jsonResponse({ notes: [] })
+    if (pathname.endsWith('/analytics/competitors')) return jsonResponse(emptyLandscape())
+    throw new Error(`Unexpected fetch: ${url}`)
+  }))
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <VisibilityTrendSection projectName="test-project" evidence={[]} />
+    </QueryClientProvider>,
+  )
+  await screen.findByRole('tab', { name: 'You' })
+  // Nothing is read for each engine until someone asks for it.
+  expect(asked).not.toContain('openai')
+  fireEvent.click(screen.getByRole('tab', { name: 'Every engine' }))
+  expect((await screen.findByTestId('trend-line-OpenAI')).dataset.points).toBe('[0,0.5]')
+  expect(screen.getByTestId('trend-line-Gemini').dataset.points).toBe('[0.5,0.5]')
+  expect(screen.getByText('New OpenAI model')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('radio', { name: 'AI engines' }))
+  const cells = (table: HTMLElement) => within(table).getAllByRole('row').slice(1).map(row => [...row.children].map(cell => cell.textContent))
+  expect(cells(screen.getByRole('table', { name: 'AI engines' }))).toEqual([
+    ['Gemini', '100%2 of 2', '50.0%1 of 2'], ['OpenAI', '50.0%1 of 2', '100%2 of 2'],
+  ])
+
+  const past = screen.getByText('Past checks').closest('details')!
+  expect(screen.queryByRole('table', { name: 'Past checks' })).toBeNull()
+  past.open = true
+  fireEvent(past, new Event('toggle'))
+  expect(cells(await screen.findByRole('table', { name: 'Past checks' })).map(row => row.slice(1))).toEqual([
+    ['50.0%', '75.0%', '4', ''], ['50.0%', '25.0%', '4', ''],
+  ])
+})

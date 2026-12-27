@@ -47,6 +47,7 @@ import { selectedScopeOption } from '../../lib/project-scope.js'
 import { Button } from '../ui/button.js'
 import { SeriesCheckbox } from '../shared/SeriesCheckbox.js'
 import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
+import { EngineLines, EngineTable, PastChecks } from './VisibilityEngineDepth.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
@@ -2231,6 +2232,7 @@ function V8AiVisibilitySection({
 
   const [selectedMetric, setSelectedMetric] = usePageChoice<V8ChartMetricKey>('visibilityShow', 'mentioned', ['mentioned', 'cited', 'mentionShare'])
   const [pairShown, setPairShown] = usePageChoice<'shown' | 'hidden'>('visibilityPair', 'shown', ['shown', 'hidden'])
+  const [chartLines, setChartLines] = usePageChoice<'you' | 'engines'>('visibilityLines', 'you', ['you', 'engines'])
   const [railTab, setRailTab] = usePageChoice<V8RailTab>('visibilityList', 'brands', ['brands', 'engines'])
   const [shownQueries, showQueries] = usePageChoice<QueryChangeChoice>('visibilityQueries', 'all', QUERY_CHANGES)
   const [pickedRival, setPickedRival] = useState<string | null>(null)
@@ -3110,33 +3112,6 @@ function V8AiVisibilitySection({
     return [...trimmed, ...missingPinned]
   }, [brandRankedItems, showAllBrands])
 
-  // AI engines ranked items for the right rail
-  const engineRankedItems: RankedListItem[] = useMemo(() => {
-    const providers = population?.breakdown.providers ?? []
-    const items = providers.map(entry => {
-      const rate = chartMetric === 'cited'
-        ? entry.citationCoverage.rate
-        : chartMetric === 'mentioned'
-          ? entry.mentionCoverage.rate
-          : null
-      const ratio = rate ?? 0
-      const value = rate !== null
-        ? formatPercent(rate, RatioUnits.fraction)
-        : chartMetric === 'cited'
-          ? 'Not measured'
-          : '—'
-      return {
-        key: entry.provider,
-        label: providerDisplayName(entry.provider),
-        icon: <ConnectionMark id={v8ProviderMarkId(entry.provider)} fallback={Bot} />,
-        value,
-        ratio,
-        interactive: false,
-      }
-    })
-    return items.sort((a, b) => b.ratio - a.ratio || a.label.localeCompare(b.label))
-  }, [chartMetric, population?.breakdown.providers])
-
   // Build plotted chart data + attach notes to the first check on/after note.occurredOn
   const chartData: V8ChartRow[] = useMemo(() => {
     const rivalLower = pickedRival?.toLowerCase() ?? null
@@ -3295,6 +3270,15 @@ function V8AiVisibilitySection({
 
   const youDisplayLabel = project?.displayName || projectLabel || projectName
   const rivalDisplayLabel = pickedRival ? rivalName(pickedRival) : null
+
+  // Every engine as a line of its own. One engine is already the whole chart, and share of voice is not split by engine.
+  const engineNames = (population?.breakdown.providers ?? []).map(entry => entry.provider)
+  const canSplitEngines = chartMetric !== 'mentionShare' && !activeProvider && engineNames.length > 1
+  const showsEngines = canSplitEngines && chartLines === 'engines'
+  const sharesByCheck = useMemo(
+    () => new Map(competitorTrendPoints.map(point => [point.createdAt, point.brands[0]?.shareOfVoice ?? null])),
+    [competitorTrendPoints],
+  )
 
   const chartHeadingText = chartMetric === 'cited'
     ? 'Cited at each check'
@@ -3488,7 +3472,12 @@ function V8AiVisibilitySection({
                   <h2 id={chartHeadingId} className="text-heading-18 text-primary">
                     {chartHeadingText}
                   </h2>
-                  {canPair ? (
+                  {canSplitEngines ? (
+                    <CountTabs label="Lines in the chart" className="mr-auto" value={showsEngines ? 'engines' : 'you'} onChange={setChartLines} tabs={[
+                      { key: 'you', label: 'You' }, { key: 'engines', label: 'Every engine' },
+                    ]} />
+                  ) : null}
+                  {canPair && !showsEngines ? (
                     <label className="flex min-h-9 items-center gap-2 text-copy-14 text-secondary pointer-coarse:min-h-11">
                       <SeriesCheckbox
                         color={V8_METRIC_COLORS[pairedMetric]}
@@ -3501,6 +3490,10 @@ function V8AiVisibilitySection({
                     </label>
                   ) : null}
                 </div>
+                {showsEngines ? (
+                  <EngineLines projectName={projectName} query={reportOptions.queryKey[0].query ?? {}} providers={engineNames} metric={chartMetric === 'cited' ? 'cited' : 'mentioned'}
+                    heading={chartHeadingText} tag={analyticsRevision} />
+                ) : (<>
                 <div className="sr-only">
                   <table>
                     <caption>{chartHeadingText}</caption>
@@ -3690,6 +3683,7 @@ function V8AiVisibilitySection({
                 {notesInRange.length > 0 ? (
                   <div className="mt-3"><WhyList items={teamNotesToWhyItems(notesInRange)} ariaLabel="Team notes" /></div>
                 ) : null}
+                </>)}
               </div>
 
               <aside aria-labelledby={railHeadingId} className="min-w-0">
@@ -3725,11 +3719,7 @@ function V8AiVisibilitySection({
                     empty="No brands recorded for this check."
                   />
                 ) : (
-                  <RankedList
-                    items={engineRankedItems}
-                    ariaLabel="AI engines"
-                    empty="No AI engine results for this check."
-                  />
+                  <EngineTable engines={population?.breakdown.providers ?? []} metric={chartMetric === 'cited' ? 'cited' : 'mentioned'} />
                 )}
               </aside>
             </div>
@@ -3752,16 +3742,15 @@ function V8AiVisibilitySection({
                 </section>
                 <section aria-label="AI engines">
                   <h2 className="mb-3 text-heading-18 text-primary">AI engines</h2>
-                  <RankedList
-                    items={engineRankedItems}
-                    empty="No AI engine results for this check."
-                  />
+                  <EngineTable engines={population?.breakdown.providers ?? []} metric={chartMetric === 'cited' ? 'cited' : 'mentioned'} />
                 </section>
               </div>
             </div>
           )}
         />
       )}
+
+      {!reportQuery.isPlaceholderData ? <PastChecks projectName={projectName} checks={collapsedChecks} shares={sharesByCheck} /> : null}
 
       <SentimentHeadlines queryClass={activeClass} manage quotes />
 

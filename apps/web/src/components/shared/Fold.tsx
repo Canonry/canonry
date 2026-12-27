@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { cn } from '../../lib/utils.js'
 
@@ -6,20 +6,23 @@ const SUMMARY = 'cursor-pointer list-none items-center rounded-sm focus-visible:
 const CHEVRON = 'size-4 shrink-0 transition-transform duration-150 group-open/fold:rotate-90'
 
 /** A line of text that opens more under it: fine print, or controls few people need. */
-export function Fold({ summary, open, strong = false, className, children }: {
+export function Fold({ summary, open, strong = false, lazy = false, className, children }: {
   summary: ReactNode
   open?: boolean
   /** Sets the line as a label rather than as fine print. */
   strong?: boolean
+  /** Leaves what is under it out of the page until it is first opened, for long lists. */
+  lazy?: boolean
   className?: string
   children: ReactNode
 }) {
+  const [opened, setOpened] = useState(open ?? false)
   return (
-    <details open={open} className={cn('group/fold', !strong && 'text-copy-14 text-secondary', className)}>
+    <details open={open} onToggle={lazy ? event => { if (event.currentTarget.open) setOpened(true) } : undefined} className={cn('group/fold', !strong && 'text-copy-14 text-secondary', className)}>
       <summary className={cn(SUMMARY, 'inline-flex w-fit gap-1.5', strong ? 'text-copy-15-strong text-primary' : 'font-medium hover:text-primary')}>
         <ChevronRight className={cn(CHEVRON, strong && 'text-secondary')} aria-hidden="true" />{summary}
       </summary>
-      <div className="mt-3">{children}</div>
+      {(!lazy || opened) && <div className="mt-3">{children}</div>}
     </details>
   )
 }

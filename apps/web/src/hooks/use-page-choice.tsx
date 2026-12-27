@@ -9,12 +9,12 @@ import type { PeriodRange } from '../components/shared/PeriodMenu.js'
  */
 export const PAGE_CHOICES = [
   'measurementProvider', 'measurementModel',
-  'visibilityPlace', 'visibilityPeriod', 'visibilityShow', 'visibilityPair', 'visibilityList', 'visibilityQueries',
+  'visibilityPlace', 'visibilityPeriod', 'visibilityShow', 'visibilityPair', 'visibilityLines', 'visibilityList', 'visibilityQueries',
   'competitorsPeriod', 'competitorsShow', 'competitorsList',
   'activityList', 'activityPagesBy', 'activityShow',
   'trafficPeriod', 'trafficShow', 'trafficLines', 'trafficList',
   'conversionsReport', 'conversionsWindow', 'conversionsList', 'conversionsShow',
-  'searchEngine', 'googlePeriod', 'googleShow', 'googleRows', 'googleList', 'bingPeriod', 'bingReport', 'bingShow', 'bingList', 'bingIndexList',
+  'searchEngine', 'googlePeriod', 'googleShow', 'googlePair', 'googleRows', 'googleList', 'bingPeriod', 'bingReport', 'bingShow', 'bingPair', 'bingList', 'bingIndexList',
   'opportunitiesList',
   'readinessShow', 'readinessList', 'seoTracked', 'seoGapKind', 'seoRivals',
   'localShow', 'localList', 'backlinksShow', 'backlinksList', 'historyList', 'historyPeriod',
