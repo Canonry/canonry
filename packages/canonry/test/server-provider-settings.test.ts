@@ -146,6 +146,18 @@ describe('provider settings lifecycle through the running host', () => {
     expect(loadConfig(configPath).seo).toEqual(config.seo)
     expect(fetch).not.toHaveBeenCalled()
 
+    // An SEO connection that names no account has nothing to lend, and runs on the key saved here.
+    await app!.close()
+    const { login, password, ...unfunded } = config.seo.connections.search as { provider: 'dataforseo'; label: string; enabled: boolean; login?: string; password?: string }
+    config.seo.connections.search = unfunded
+    await start()
+    expect(await connection('dataforseo')).toMatchObject({ apiKeyConfigured: true, sharedAccount: null, hostUses: ['SEO data'] })
+    await app!.close()
+    delete config.providers!.dataforseo
+    await start()
+    expect(await connection('dataforseo')).toMatchObject({ configured: false, sharedAccount: null })
+    config.seo.connections.search = { ...unfunded, login, password }
+
     // A hosted install pays for its customers' SEO data, so that account is never lent.
     await app!.close()
     delete config.providers!.dataforseo

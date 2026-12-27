@@ -58,7 +58,7 @@ function ReportSource({ projectName, profile, context }: { projectName: string; 
     <li className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,16rem)] sm:items-center sm:gap-6">
       <div className="min-w-0">
         <label htmlFor={id} className="text-copy-14 text-primary">{reports}</label>
-        <p className="text-copy-13 text-secondary [overflow-wrap:anywhere]">{profile.name}</p>
+        {profile.name !== reports && <p className="text-copy-13 text-secondary [overflow-wrap:anywhere]">{profile.name}</p>}
       </div>
       {context.access.canWrite && others.length > 0 ? (
         <select

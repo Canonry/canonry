@@ -201,7 +201,7 @@ test('an update of the search data starts on the SEO page, the one place that bu
       { id: 'managed', label: 'Managed', capabilities: ['ranked-keywords', 'market-rankings'], locations: [{ code: 2250, label: 'France' }] },
       { id: 'second', label: 'Positions only', capabilities: ['market-rankings'], maxRankingDepth: 30 },
     ] },
-    '/seo/profiles': { profiles: [ranked, markets] },
+    '/seo/profiles': () => ({ profiles: [refuse ? markets : { ...markets, connectionId: 'second', revision: 4 }, ranked] }),
     'PUT /seo/profiles/markets': () => refuse ? refusal('This source needs a country.') : { ...markets, connectionId: 'second', revision: 4 },
     '/seo/overview': { evidenceRun: null },
   })
@@ -212,6 +212,7 @@ test('an update of the search data starts on the SEO page, the one place that bu
   expect(writes()).toEqual([])
 
   // Only the report the second account supplies can move to it.
+  expect(screen.getAllByText('Tracked queries')).toHaveLength(1)
   expect(screen.getByRole('status', { name: 'Your rankings' }).textContent).toBe('Managed')
   const source = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Tracked queries' })
   fireEvent.change(source, { target: { value: 'second' } })
@@ -223,4 +224,7 @@ test('an update of the search data starts on the SEO page, the one place that bu
   const body = JSON.parse(writes()[1]!.slice(writes()[1]!.indexOf('{'))) as { expectedRevision: number; profile: Record<string, unknown> }
   expect(body.expectedRevision).toBe(3)
   expect(body.profile).toMatchObject({ connectionId: 'second', rankings: { depth: 30 }, languageCode: 'fr' })
+  // The new source lists no countries of its own, and the row still names the one it reads.
+  await waitFor(() => expect(source.value).toBe('second'))
+  expect(screen.getByRole('button', { name: /Search data.*Google, France/ })).not.toBeNull()
 })
