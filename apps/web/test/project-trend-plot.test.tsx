@@ -73,7 +73,7 @@ test('draws each series as one unbroken line through every measured check, and s
   expect(lines).toEqual([['line-0', '12.5,20,25,30'], ['line-1', '30,27.5,25,22.5,20']])
 
   const hover = (time: number) => chart.querySelector(`[data-hover="${time}"]`)!.textContent
-  expect(hover(checks[1]!)).toMatch(/· New AI models, so not compared with the check before$/)
+  expect(hover(checks[1]!)).toMatch(/· New engine or model, so not compared with the check before$/)
   expect(hover(checks[3]!)).toMatch(/· Queries changed, so not compared with the check before$/)
   expect(hover(newest)).toMatch(/· Not compared with the check before$/)
   expect(hover(checks[0]!)).not.toContain('not compared')
@@ -94,7 +94,7 @@ test('a setup change on a check that measured nothing still names its reason whe
   ]} />)
   let chart = screen.getByRole('img', { name: 'Mention coverage over time' })
   let hover = (time: number) => chart.querySelector(`[data-hover="${time}"]`)!.textContent
-  expect(hover(checks[2]!)).toMatch(/· New AI models, so not compared with the check before$/)
+  expect(hover(checks[2]!)).toMatch(/· New engine or model, so not compared with the check before$/)
   expect(hover(checks[3]!)).not.toContain('not compared')
   unmount()
 
@@ -111,7 +111,7 @@ test('a setup change on a check that measured nothing still names its reason whe
   chart = screen.getByRole('img', { name: 'Mention coverage over time' })
   hover = (time: number) => chart.querySelector(`[data-hover="${time}"]`)!.textContent
   expect(hover(checks[2]!)).not.toContain('not compared')
-  expect(hover(checks[3]!)).toMatch(/· New AI models, so not compared with the check before$/)
+  expect(hover(checks[3]!)).toMatch(/· New engine or model, so not compared with the check before$/)
 })
 
 test('a column names its check day in the one date style on hover', () => {

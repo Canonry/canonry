@@ -1867,7 +1867,7 @@ interface V8CollapsedCheck {
 function v8ContinuityShortReason(state: VisibilityReportTrendPoint['continuity']['state']): string | null {
   switch (state) {
     case 'definition-changed': return 'New queries'
-    case 'model-changed': return 'New AI models'
+    case 'model-changed': return 'New engine or model'
     case 'legacy-unknown': return 'Older setup'
     case 'first':
     case 'comparable':

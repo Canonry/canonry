@@ -461,7 +461,7 @@ function buildComparisonDelta(
       ? `Nothing was asked both on ${formatSweepDay(previousRun.createdAt)} and on ${formatSweepDay(currentDate)}`
       : 'Setup changed since the previous check')
   }
-  if (reasons.includes('model-changed')) return without('New AI models', 'New AI models, so compare with care')
+  if (reasons.includes('model-changed')) return without('New engine or model', 'New engine or model, so compare with care')
   return null
 }
 

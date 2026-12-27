@@ -34,7 +34,7 @@ import { formatClock, formatSweepDay, formatSweepInstant, type ObservedInstant }
 
 /** Why a check can't be compared with the one before, in the words the hover box uses. Competitor results give no reason. */
 const CONTINUITY_REASONS: Record<string, string | undefined> = {
-  'model-changed': 'New AI models',
+  'model-changed': 'New engine or model',
   'definition-changed': 'Queries changed',
   'legacy-unknown': 'Older check without its setup',
 }
@@ -317,7 +317,7 @@ export interface WhyListItem {
   key?: string
   /** Short left-aligned label (e.g. "Dec 12"), laid out in the 52 px `.whys` column. */
   label: string
-  /** Explanatory detail (e.g. "Note: FAQ schema shipped" or "New AI models"). */
+  /** Explanatory detail (e.g. "Note: FAQ schema shipped" or "New engine or model"). */
   detail: ReactNode
   /** Emphasize the row (e.g. for your own domain/series). */
   highlight?: boolean

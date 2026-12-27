@@ -63,7 +63,7 @@ import { Field, Fields, Saves, SettingRow, SettingSection } from '../shared/Sett
 import { Button } from '../ui/button.js'
 import { resolveAdvancedMeasurementMode } from './advanced-measurement/model.js'
 
-type EngineProject = Pick<ApiProject, 'name' | 'providers' | 'providerModels' | 'configRevision'>
+type EngineProject = Pick<ApiProject, 'name' | 'providers' | 'providerModels' | 'configRevision'> & Partial<Pick<ApiProject, 'locations'>>
 type EngineSave = Pick<ApiProject, 'providers' | 'providerModels'> & { expectedConfigRevision?: number }
 
 const OUTLINE_BTN_CLASS =
@@ -109,13 +109,13 @@ interface EngineReader {
 }
 
 /** What a move changes for the answers, in the order it matters. */
-function moveNotes(from: EngineReader, to: EngineReader): string[] {
+function moveNotes(from: EngineReader, to: EngineReader, hasPlaces: boolean): string[] {
   const [before, after] = [from.model && formatModelName(from.model), to.model && formatModelName(to.model)]
   return [
     `The next AI check asks ${to.label} and no longer asks ${from.label}.`,
     'New answers start their own history. Earlier ones stay, and the two are not compared.',
     ...(before && after && before !== after ? [`The model changes from ${before} to ${after}.`] : []),
-    ...(from.takesLocation && !to.takesLocation ? ['Answers no longer depend on the location you check from.'] : []),
+    ...(hasPlaces && from.takesLocation && !to.takesLocation ? [`${to.label} does not use the places you check from.`] : []),
     ...(isOpenRouterRoute(to.name) ? ['Each answer uses one web search and up to five results, so it can cite fewer sources.', 'OpenRouter bills you for these answers.'] : []),
   ]
 }
@@ -286,7 +286,7 @@ function ProjectEngineEditor({
 
   async function save(
     rowId: string,
-    override?: { nextAutomatic?: boolean; nextSelected?: string[]; nextModels?: Record<string, string> },
+    override?: { nextAutomatic?: boolean; nextSelected?: string[]; nextModels?: Record<string, string>; done?: string },
   ) {
     const nextAuto = override?.nextAutomatic ?? automatic
     const nextSel = override?.nextSelected ?? selected
@@ -325,7 +325,7 @@ function ProjectEngineEditor({
       setMove(null)
       setRowOpen(rowId, false, true)
       addToast({
-        title: ENGINE_SETTINGS_COPY.saved,
+        title: override?.done ?? ENGINE_SETTINGS_COPY.saved,
         tone: 'positive',
         dedupeKey: `project:engines:${project.name}`,
         dedupeMode: 'replace',
@@ -600,14 +600,14 @@ function ProjectEngineEditor({
                     {movingTo ? (
                       <div role="group" aria-label={`Move to ${movingTo.label}`} className="grid gap-4">
                         <ul className="grid list-disc gap-1 pl-5 text-copy-15 text-primary">
-                          {moveNotes(readerOf(provider.name), movingTo).map(note => <li key={note}>{note}</li>)}
+                          {moveNotes(readerOf(provider.name), movingTo, (project.locations?.length ?? 0) > 0).map(note => <li key={note}>{note}</li>)}
                         </ul>
                         <Saves
                           primaryLabel={saving ? 'Moving…' : 'Move engine'}
                           saving={saving}
                           onSave={() => {
                             startEditing()
-                            void save(rowId, { nextAutomatic: false, nextSelected: enginesOn.map(name => name === provider.name ? movingTo.name : name) })
+                            void save(rowId, { nextAutomatic: false, nextSelected: enginesOn.map(name => name === provider.name ? movingTo.name : name), done: `The next AI check asks ${movingTo.label}` })
                           }}
                           onCancel={() => { setError(null); setMove(null) }}
                           status={error}

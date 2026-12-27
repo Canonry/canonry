@@ -67,7 +67,7 @@ const settings = {
   google: { configured: false }, bing: { configured: false },
 }
 
-function renderSection(onSave = vi.fn().mockResolvedValue(undefined), project = { name: 'demo', providers: [] as string[], providerModels: {} as Record<string, string> }, catalogue = settings) {
+function renderSection(onSave = vi.fn().mockResolvedValue(undefined), project: Omit<React.ComponentProps<typeof ProjectEngineSettingsSection>['project'], 'configRevision'> = { name: 'demo', providers: [], providerModels: {} }, catalogue = settings) {
   const restore = mockFetch(url => {
     if (url.split('?')[0]!.endsWith('/settings')) return jsonResponse(catalogue)
     throw new Error(`Unexpected fetch: ${url}`)
@@ -475,7 +475,6 @@ test('moves an engine to another connected provider in one step, and offers only
   expect(within(move).getAllByRole('listitem').map(item => item.textContent)).toEqual([
     'The next AI check asks Gemini · cloro and no longer asks Gemini.',
     'New answers start their own history. Earlier ones stay, and the two are not compared.',
-    'Answers no longer depend on the location you check from.',
   ])
   expect(onSave).not.toHaveBeenCalled()
   fireEvent.click(within(move).getByRole('button', { name: 'Move engine' }))
@@ -487,7 +486,7 @@ test('moves an engine to another connected provider in one step, and offers only
 test('moves ChatGPT from OpenAI to OpenRouter and back, on the model in use where OpenRouter has it', async () => {
   const openai = { name: 'openai', displayName: 'OpenAI', mode: 'api', modelConfigurable: true, defaultModel: 'gpt-5.4', knownModels: [], modelValidationPattern: { source: '^gpt-', flags: '' }, modelValidationHint: 'Use a GPT model ID.' }
   const [gemini, cdp, openrouter] = openRouterSettings.providerCatalog
-  const onSave = renderSection(undefined, { name: 'demo', providers: ['openai'], providerModels: {} }, {
+  const onSave = renderSection(undefined, { name: 'demo', providers: ['openai'], providerModels: {}, locations: [{ label: 'Austin', city: 'Austin', region: 'TX', country: 'US' }] }, {
     ...settings,
     providers: [{ name: 'openai', displayName: 'OpenAI', configured: true }, { name: 'openrouter', displayName: 'OpenRouter', configured: true }],
     providerCatalog: [gemini, cdp, openai, { ...openrouter, knownModels: [
@@ -506,7 +505,7 @@ test('moves ChatGPT from OpenAI to OpenRouter and back, on the model in use wher
   expect(notes()).toEqual([
     'The next AI check asks GPT-5.4 via OpenRouter and no longer asks OpenAI.',
     'New answers start their own history. Earlier ones stay, and the two are not compared.',
-    'Answers no longer depend on the location you check from.',
+    'GPT-5.4 via OpenRouter does not use the places you check from.',
     'Each answer uses one web search and up to five results, so it can cite fewer sources.',
     'OpenRouter bills you for these answers.',
   ])
