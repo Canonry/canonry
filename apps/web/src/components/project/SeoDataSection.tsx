@@ -233,7 +233,7 @@ function profileRefreshIssue(
 ): string | null {
   if (!context.available) return context.reason || 'Configure a search data source in Settings.'
   if (!connection) return 'This data source is unavailable.'
-  if (!scope) return 'The saved measurement scope is no longer available.'
+  if (!scope) return 'The part of the project this report covers no longer exists.'
   if (!scope.supported) return scope.reason || 'This scope is not supported for domain data.'
   if (scope.planRevision !== profile.scope.expectedPlanRevision) {
     return 'The measurement plan changed before this profile updated.'
@@ -359,7 +359,7 @@ function whereYouRank(overview: SeoOverview): { items: RankedListItem[]; footer:
       { key: '11-20', label: '11 to 20', value: INTEGER.format(b.pos11To20), ratio: b.pos11To20 / total },
       { key: '21+', label: '21 and lower', value: INTEGER.format(b.pos21Plus), ratio: b.pos21Plus / total },
     ] satisfies RankedListItem[],
-    footer: `${INTEGER.format(total)} saved ${total === 1 ? 'search' : 'searches'}`,
+    footer: `${INTEGER.format(total)} ${total === 1 ? 'search' : 'searches'}`,
     allTotal: total,
   }
 }
@@ -889,7 +889,7 @@ function RankingsWorkspace({
           </EmptyState>
         ) : (
           <EmptyState
-            title={selectedRunId ? 'This update saved no results' : 'No search data yet'}
+            title={selectedRunId ? 'No results in this update' : 'No search data yet'}
             action={canAdminRun && !selectedRunId && <Button type="button" size="lg" onClick={openUpdate}>Get search data</Button>}
           >
             {caveat ? caveat.text : 'See where this site ranks on Google, how many people make those searches, and which competitors rank beside it.'}
@@ -1448,7 +1448,7 @@ function SeoOverviewView({
         key: 'organicKeywords',
         label: 'Searches you rank for',
         value: INTEGER.format(overview.rankedKeywordCount),
-        detail: 'saved here',
+        detail: 'found so far',
         interactive: false,
       }]
     }
@@ -1489,7 +1489,7 @@ function SeoOverviewView({
   }, [adValue, baseFor, earlier?.points, latestPt, overview.rankedKeywordCount, trends?.points])
 
   const emptyTrendMessage = useMemo(() => {
-    if (!latestPt) return 'Only single searches are saved here, so there is no trend'
+    if (!latestPt) return 'No trend for this report'
     if (hasMultipleReadings) {
       return domainMeasured.length === 1 ? 'One reading in this period' : 'No readings in this period'
     }
@@ -2566,7 +2566,7 @@ function DemandByMonth({ demand }: { demand: SeoMonthlyDemand }) {
       groups={[{ key: 'demand', figures }]}
       selected={['volume']}
       onSelect={() => {}}
-      emptyChartMessage="Only one month is saved, so there is no trend"
+      emptyChartMessage="The trend starts with a second month"
     />
   )
 }

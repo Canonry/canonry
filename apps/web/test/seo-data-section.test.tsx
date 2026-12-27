@@ -333,7 +333,7 @@ test('SEO keeps the period menu when a 30d window has no rankings and recovers w
   // Switch to 30d: no measured reading in window, yet PeriodMenu stays visible.
   fireEvent.click(screen.getByRole('button', { name: 'Last 180 days' }))
   fireEvent.click(within(screen.getByRole('menu', { name: 'Time period' })).getByRole('menuitemradio', { name: 'Last 30 days' }))
-  await screen.findByText('Only single searches are saved here, so there is no trend')
+  await screen.findByText('No trend for this report')
 
   const periodTrigger = screen.getByRole('button', { name: 'Last 30 days' })
   fireEvent.click(periodTrigger)
@@ -420,7 +420,7 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
   expect(router.state.location.search.seoRunId).toBe(saved.id)
 })
 
-test('a project with only search demand charts it by month, says why it has no rankings, and adds them in one free step', async () => {
+test('a project with only search demand charts it by month and offers rankings only to a reader who can add them', async () => {
   pinClockIn2026()
   let profile: SeoProfile = { ...simple, capabilities: ['keyword-metrics'], targets: [] }
   let mayWrite = false
@@ -457,12 +457,12 @@ test('a project with only search demand charts it by month, says why it has no r
   })
 
   await mount()
-  await screen.findByText('They are not part of this report yet. An administrator can add them.')
-  expect(screen.queryByRole('button', { name: 'Add rankings' })).toBeNull()
   // The server's months and totals, with the searches they cover.
   expect(await screen.findByRole('img', { name: 'Monthly volume per month' })).toBeTruthy()
   expect(screen.getByText('in Sep 2026, 2 of 3 searches')).toBeTruthy()
   expect(screen.getByText('1,200 searches')).toBeTruthy()
+  // What we have not read is not the reader's concern when they cannot change it.
+  expect(document.body.textContent).not.toMatch(/ranking/i)
   // Strongest first, a missing value last in either direction.
   const names = () => within(screen.getByRole('table', { name: '3 searches' })).getAllByRole('row').slice(1).map(item => within(item).getAllByRole('cell')[0]!.textContent)
   expect(names()).toEqual(['busy search', 'quiet search', 'unknown search'])
@@ -475,7 +475,7 @@ test('a project with only search demand charts it by month, says why it has no r
   mayWrite = true
   mayRead = false
   await mount()
-  await screen.findByText('The search data account this report uses does not supply them.')
+  await screen.findByRole('table', { name: '3 searches' })
   expect(screen.queryByRole('button', { name: 'Add rankings' })).toBeNull()
   cleanup()
 
@@ -491,7 +491,7 @@ test('a project with only search demand charts it by month, says why it has no r
     body: { expectedRevision: 1, profile: { capabilities: ['keyword-metrics', 'ranked-keywords', 'domain-intelligence'], targets: [{ kind: 'domain', value: 'example.com', includeSubdomains: true }] } },
   })
   expect(writes.map(write => write.path.split('/').at(-1))).toEqual(['simple', 'refresh-intents'])
-  expect(screen.getByText('They come with the next update.')).toBeTruthy()
+  expect(screen.getByText('Google rankings arrive with the next update')).toBeTruthy()
 })
 
 test('organic research reads Search competitors and Gaps without write controls or mutations', async () => {
@@ -1310,8 +1310,8 @@ test('a failed trend read leaves Where you rank and the Gaps investigation usabl
   await mount('research')
 
   const rail = await screen.findByRole('complementary', { name: 'Where you rank' })
-  expect(within(rail).getByText('8 saved searches')).toBeTruthy()
-  expect(screen.getByText('Only single searches are saved here, so there is no trend')).toBeTruthy()
+  expect(within(rail).getByText('8 searches')).toBeTruthy()
+  expect(screen.getByText('No trend for this report')).toBeTruthy()
 
   selectReport('Gaps')
   const outrankedTab = await screen.findByRole('tab', { name: /^They rank higher\s*3$/ })
@@ -1355,7 +1355,7 @@ test('Update follows the saved scope revision and capabilities while prior evide
   await screen.findByText('saved keyword')
 
   const cases: [Partial<SeoContext>, string][] = [
-    [{ scopes: [context.scopes[0]!] }, 'The saved measurement scope is no longer available.'],
+    [{ scopes: [context.scopes[0]!] }, 'The part of the project this report covers no longer exists.'],
     [{ scopes: [{ ...property, label: 'Different site', planRevision: 8 }] }, 'The measurement plan changed before this profile updated.'],
     [{ scopes: [{ ...property, capabilities: ['keyword-metrics'] }] }, 'This source and scope no longer support every part of this update.'],
     [{ connections: [{ ...connection, capabilities: ['market-rankings'] }] }, 'This source and scope no longer support every part of this update.'],

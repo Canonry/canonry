@@ -17,8 +17,8 @@ import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { SITE_RANKINGS, supportedReports } from './RankingsSetup.js'
 
-/** Why a page with search data has no rankings, which decides what the reader can do about it. */
-type MissingRankings = 'old-update' | 'not-read' | 'none-found' | 'next-update' | 'add' | 'ask' | 'one-part' | 'not-supplied'
+/** What the page can offer in place of rankings. Any other cause is ours to know and shows nothing. */
+type RankingsOffer = 'add' | 'next-update' | 'none-found'
 
 /** The reports that would fill in the rankings. A site's totals need a whole domain, not one host. */
 function rankingsToAdd(profile: SeoProfile, context: SeoContext) {
@@ -28,40 +28,34 @@ function rankingsToAdd(profile: SeoProfile, context: SeoContext) {
   return supportedReports(connection, scope).filter(report => SITE_RANKINGS.includes(report) && (wholeDomains || report === SITE_RANKINGS[0]))
 }
 
-function missingRankings({ profile, context, evidenceRun, oldUpdate, mayAdd }: {
+function rankingsOffer({ profile, context, evidenceRun, oldUpdate, mayAdd }: {
   profile: SeoProfile
   context: SeoContext
   evidenceRun: SeoRun | null
   oldUpdate: boolean
   mayAdd: boolean
-}): MissingRankings {
-  if (oldUpdate) return 'old-update'
+}): RankingsOffer | null {
+  if (oldUpdate) return null
   if (evidenceRun && SITE_RANKINGS.some(report => evidenceRun.capabilities.includes(report))) {
-    return evidenceRun.failedTasks > 0 || evidenceRun.status === SeoRunStatuses.partial ? 'not-read' : 'none-found'
+    // An update that missed some searches already has its own note under the title.
+    return evidenceRun.failedTasks > 0 || evidenceRun.status === SeoRunStatuses.partial ? null : 'none-found'
   }
   if (SITE_RANKINGS.some(report => profile.capabilities.includes(report))) return 'next-update'
-  if (profile.scope.kind !== SeoScopeKinds.project) return 'one-part'
-  // An install that lists no accounts to this reader cannot say what they supply.
-  if (context.connections.length > 0 && rankingsToAdd(profile, context).length === 0) return 'not-supplied'
-  return mayAdd && context.connections.length > 0 ? 'add' : 'ask'
+  if (!mayAdd || profile.scope.kind !== SeoScopeKinds.project) return null
+  return rankingsToAdd(profile, context).length > 0 ? 'add' : null
 }
 
-function explanation(reason: MissingRankings, site: string): string {
-  switch (reason) {
-    case 'old-update': return 'This update saved no rankings.'
-    case 'not-read': return 'The last update could not read all of them.'
-    case 'none-found': return `The last update found no searches that ${site} ranks for.`
-    case 'next-update': return 'They come with the next update.'
-    case 'add': return `Add them to see the searches ${site} ranks for, its position and its estimated visits over time.`
-    case 'ask': return 'They are not part of this report yet. An administrator can add them.'
-    case 'one-part': return 'This report covers one part of the project. Rankings are read for the whole site.'
-    case 'not-supplied': return 'The search data account this report uses does not supply them.'
-    default: { const unknown: never = reason; return unknown }
+function offerText(offer: RankingsOffer, site: string): string {
+  switch (offer) {
+    case 'add': return `See which searches ${site} ranks for on Google`
+    case 'next-update': return 'Google rankings arrive with the next update'
+    case 'none-found': return `${site} does not rank on Google for any searches yet`
+    default: { const unknown: never = offer; return unknown }
   }
 }
 
 /**
- * What the SEO page says in place of its Overview when an update saved other reports but no rankings.
+ * One line in place of the Overview when an update has other reports but no rankings: only what the reader can do or learn.
  * Adding them saves the settings for free. The update panel that follows names the size before anything is paid.
  */
 export function SeoMissingRankings({ projectName, site, profile, context, evidenceRun, oldUpdate, mayAdd, onUpdate }: {
@@ -76,15 +70,13 @@ export function SeoMissingRankings({ projectName, site, profile, context, eviden
   onUpdate: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const reason = missingRankings({ profile, context, evidenceRun, oldUpdate, mayAdd })
+  const offer = rankingsOffer({ profile, context, evidenceRun, oldUpdate, mayAdd })
+  if (!offer) return null
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 border-y border-(--line-row) py-5">
-      <div className="min-w-0 max-w-[640px]">
-        <h2 className="text-copy-15-strong text-primary">No Google rankings saved</h2>
-        <p className="mt-0.5 text-copy-14 text-secondary [overflow-wrap:anywhere]">{explanation(reason, site)}</p>
-      </div>
-      {reason === 'add' && <Button type="button" size="lg" variant="outline" onClick={() => setOpen(true)}>Add rankings</Button>}
-      {reason === 'add' && (
+    <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
+      <p className="min-w-0 text-copy-15 text-primary [overflow-wrap:anywhere]">{offerText(offer, site)}</p>
+      {offer === 'add' && <Button type="button" size="lg" variant="outline" onClick={() => setOpen(true)}>Add rankings</Button>}
+      {offer === 'add' && (
         <AddRankingsSheet
           open={open}
           onOpenChange={setOpen}

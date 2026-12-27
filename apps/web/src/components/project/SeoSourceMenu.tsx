@@ -201,7 +201,7 @@ export function OtherSourceReports({ projectName, profile, other, label, onOpen 
   const headingId = `other-source-${other.id}`
   return (
     <section aria-labelledby={headingId}>
-      <h2 id={headingId} className="text-heading-18 text-primary">Also saved from {label}</h2>
+      <h2 id={headingId} className="text-heading-18 text-primary">Also from {label}</h2>
       <p className="mt-1 mb-3 text-copy-14 text-secondary">The source on this page does not have these reports</p>
       <ul className="border-t border-(--line-control)">
         {rows.map(row => {

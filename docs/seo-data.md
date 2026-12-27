@@ -262,7 +262,7 @@ The page shows a tab for each kind of saved result, and one menu in their place 
 | **Gaps** | Searches where a competitor ranks and you do not, where they rank higher, and where you rank higher. |
 | **Competitors** | The sites that rank for the same searches, beside the competitors you track. |
 
-When an update saved other results but no rankings, the page has no **Overview**. A note says why. If the account can read rankings, an administrator can press **Add rankings**: it adds them to the saved settings for free, then shows the size of the update before anything is paid. Every later update, scheduled ones included, reads them too.
+When an update has other results but no rankings, the page opens on those results without an **Overview**. If the account can read rankings, an administrator sees **Add rankings**: it adds them to the saved settings for free, then shows the size of the update before anything is paid. Every later update, scheduled ones included, reads them too.
 
 The line under the title names the site, the country and the day of the last update. If the newest update failed or missed some searches, a note there says so and the results from before it stay. The period menu covers 30, 90 or 180 days. A reading without a value gets no point, and one reading has no change to report. “Not supplied” means the source did not return a page address. The view and the period stay in the address.
 
