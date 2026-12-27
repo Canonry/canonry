@@ -128,22 +128,22 @@ describe('menu-order', () => {
   })
 
   test('appends newly introduced available tabs to their default bucket without losing saved order', () => {
-    // Simulate a saved order created before `opportunities` and `traffic` (main) and `backlinks` (more) existed.
+    // Simulate a saved order created before `traffic` (main), `opportunities` and `backlinks` (more) existed.
     const olderSaved = {
       main: ['queries', 'overview', 'seo-data', 'search-console', 'activity', 'competitors'],
       more: ['history', 'agent-readiness', 'conversions', 'local', 'journeys'],
     }
 
     expect(menuOf(ADMIN_AVAILABLE_KEYS, olderSaved)).toEqual({
-      main: ['queries', 'overview', 'seo-data', 'search-console', 'activity', 'competitors', 'opportunities', 'traffic'],
-      more: ['history', 'agent-readiness', 'conversions', 'local', 'journeys', 'backlinks'],
+      main: ['queries', 'overview', 'seo-data', 'search-console', 'activity', 'competitors', 'traffic'],
+      more: ['history', 'agent-readiness', 'conversions', 'local', 'journeys', 'opportunities', 'backlinks'],
       settings: 'settings',
     })
 
     // A brand-new key not in either default constant is still preserved and never dropped.
     expect(menuOf([...ADMIN_AVAILABLE_KEYS, 'brand-pulse'], olderSaved)).toEqual({
-      main: ['queries', 'overview', 'seo-data', 'search-console', 'activity', 'competitors', 'opportunities', 'traffic'],
-      more: ['history', 'agent-readiness', 'conversions', 'local', 'journeys', 'backlinks', 'brand-pulse'],
+      main: ['queries', 'overview', 'seo-data', 'search-console', 'activity', 'competitors', 'traffic'],
+      more: ['history', 'agent-readiness', 'conversions', 'local', 'journeys', 'opportunities', 'backlinks', 'brand-pulse'],
       settings: 'settings',
     })
   })
@@ -163,8 +163,8 @@ describe('menu-order', () => {
 
   test('always pins settings last and never allows it into main or more', () => {
     const tampered = {
-      main: ['settings', 'overview', 'opportunities', 'seo-data', 'search-console', 'activity', 'traffic', 'competitors', 'queries'],
-      more: ['agent-readiness', 'settings', 'conversions', 'local', 'journeys', 'backlinks', 'history'],
+      main: ['settings', 'overview', 'seo-data', 'search-console', 'agent-readiness', 'activity', 'traffic', 'competitors', 'queries'],
+      more: ['opportunities', 'settings', 'conversions', 'local', 'journeys', 'backlinks', 'history'],
     }
 
     const resolved = menuOf(ADMIN_AVAILABLE_KEYS, tampered)

@@ -127,7 +127,7 @@ test('a viewer on Advanced tracked Queries gets exactly one scope trigger, in th
   expect(within(nav).getByRole('link', { name: 'Queries' }).getAttribute('aria-current')).toBe('page')
   fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
   expect(within(nav).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-    'Conversions', 'Local presence', 'Backlinks', 'Change history',
+    'Opportunities', 'Conversions', 'Local presence', 'Backlinks', 'Change history',
   ])
 })
 
@@ -170,7 +170,7 @@ test('Simple tracked Queries have no scope trigger', async () => {
   expect(within(nav).getByRole('link', { name: 'Queries' }).getAttribute('aria-current')).toBe('page')
   fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
   expect(within(nav).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-    'Conversions', 'Local presence', 'Backlinks', 'Change history', 'Project settings',
+    'Opportunities', 'Conversions', 'Local presence', 'Backlinks', 'Change history', 'Project settings',
   ])
 })
 

@@ -41,19 +41,19 @@ export function projectSectionTabs(projectTabBase: string, { journeys }: { journ
   return {
     primary: [
       { key: 'overview', label: 'AI Visibility', href: projectTabBase },
-      { key: 'opportunities', label: 'Opportunities', href: `${projectTabBase}/opportunities` },
       { key: 'seo-data', label: 'SEO', href: `${projectTabBase}/seo-data` },
       { key: 'search-console', label: 'Search engines', href: `${projectTabBase}/search-console` },
+      // `agent-readiness` is the route and embed token; the retired `/technical-aeo`
+      // route redirects here, and embeds that still list `technical-aeo` keep the tab.
+      { key: 'agent-readiness', label: 'Agent Readiness', href: `${projectTabBase}/agent-readiness` },
       { key: 'activity', label: 'Activity', href: `${projectTabBase}/activity` },
       ...(journeys ? [{ key: 'journeys' as const, label: 'Journeys', href: `${projectTabBase}/journeys` }] : []),
       { key: 'traffic', label: 'Server traffic', href: `${projectTabBase}/traffic` },
       { key: 'competitors', label: 'Competitors', href: `${projectTabBase}/competitors` },
-      // `agent-readiness` is the route and embed token; the retired `/technical-aeo`
-      // route redirects here, and embeds that still list `technical-aeo` keep the tab.
-      { key: 'agent-readiness', label: 'Agent Readiness', href: `${projectTabBase}/agent-readiness` },
       { key: 'queries', label: 'Queries', href: `${projectTabBase}/queries` },
     ],
     overflow: [
+      { key: 'opportunities', label: 'Opportunities', href: `${projectTabBase}/opportunities` },
       { key: 'conversions', label: 'Conversions', href: `${projectTabBase}/conversions` },
       { key: 'local', label: 'Local presence', href: `${projectTabBase}/local` },
       { key: 'backlinks', label: 'Backlinks', href: `${projectTabBase}/backlinks` },

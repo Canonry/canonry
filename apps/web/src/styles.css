@@ -3075,21 +3075,12 @@
      phone), not by the viewport. A 16px row gap makes each line 44px tall, the
      chevron's touch target. */
   .sentiment-headlines {
-    container: sentiment-headlines / inline-size;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) 4.5rem 6.5rem 1.75rem;
-    @apply mb-4 min-w-0 gap-x-3 gap-y-4;
+    @apply mb-4 flex min-w-0 flex-col gap-5;
   }
 
   .sentiment-fill-favorable { background-color: var(--ds-teal-900); }
 
-  .sentiment-headlines > .sentiment-legend {
-    grid-column: 1 / -1;
-    @apply -mt-1;
-  }
-
   .sentiment-headlines-title {
-    grid-column: 1 / -1;
     @apply flex flex-wrap items-start justify-between gap-3;
   }
 
@@ -3105,91 +3096,36 @@
     @apply flex flex-wrap items-center gap-x-4 gap-y-1 text-secondary text-label-13;
   }
 
-  .sentiment-legend > li {
-    @apply inline-flex items-center gap-1.5;
-  }
-
   .sentiment-legend-swatch {
     @apply size-2 shrink-0 rounded-[2px];
   }
 
-  /* The column header: the same eyebrow as the competitor table's Mentions and
-     Share, each name right-aligned over its figures. It sits closer to the
-     first line than the lines sit to each other. */
-  .sentiment-headlines-columns {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: subgrid;
-    @apply -mb-2 normal-case text-muted text-label-12-strong;
-  }
-
-  .sentiment-headlines-favorable {
-    grid-column: 3;
-    @apply text-right;
-  }
-
-  .sentiment-headlines-ratings {
-    grid-column: 4;
-    @apply text-right;
-  }
-
-  /* Narrow: the label, the two figures and the chevron share the first row,
-     under the header; the bar runs the full width under them, then any note.
-     Without subgrid each line keeps its own copy of the columns; the fixed
-     figure columns still line up. The line anchors its Details panel. */
+  /* What the ratings come to and Details on one line, then the bar and what it counts. */
   .sentiment-class {
     position: relative;
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: auto minmax(0, 1fr) 4.5rem 6.5rem 1.75rem;
-    grid-template-columns: subgrid;
-    @apply items-center gap-x-3 gap-y-1.5 text-secondary text-label-14;
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 text-secondary text-copy-14;
   }
 
-  .sentiment-class-label {
-    grid-column: 1;
-    grid-row: 1;
-    @apply flex min-w-0 items-center gap-1 whitespace-nowrap text-primary;
-  }
-
-  .sentiment-class-favorable {
-    grid-column: 3;
-    grid-row: 1;
-    @apply text-right tabular-nums;
-  }
-
-  .sentiment-class-share {
-    @apply text-primary text-label-14-strong;
-  }
-
-  .sentiment-class-empty {
-    @apply text-label-13 text-muted;
-  }
-
-  .sentiment-class-ratings {
-    grid-column: 4;
-    grid-row: 1;
-    @apply text-right tabular-nums text-secondary;
+  .sentiment-class-verdict {
+    @apply flex min-w-0 items-baseline gap-2 tabular-nums text-primary text-heading-20;
   }
 
   .sentiment-class-note {
     grid-column: 1 / -1;
     grid-row: 3;
-    @apply text-copy-13;
+    @apply flex flex-wrap items-center gap-x-4 gap-y-1;
   }
 
   .sentiment-class-status {
     grid-column: 1 / -1;
-    grid-row: 2;
   }
 
-  /* Chevron only, in its own last column on every line. Its hit area reaches
-     44px square without growing the line. */
+  /* Its hit area reaches 44px tall without growing the line. */
   .sentiment-class-details-toggle {
     position: relative;
-    grid-column: 5;
+    grid-column: 2;
     grid-row: 1;
-    @apply inline-flex size-7 cursor-pointer items-center justify-center justify-self-end rounded-sm text-secondary transition-colors hover:bg-surface-hover hover:text-heading focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2;
+    @apply inline-flex h-7 cursor-pointer items-center gap-1 rounded-sm text-secondary transition-colors hover:text-heading focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2;
   }
 
   .sentiment-class-details-toggle::before {
@@ -3221,7 +3157,7 @@
      instead of pushing them down. Floating, so a real shadow is allowed, as
      on the project "More" menu. */
   .sentiment-class-details {
-    @apply material-menu absolute right-0 top-full z-10 mt-1 w-80 max-w-full px-3 py-2.5 text-copy-13;
+    @apply material-menu absolute right-0 top-8 z-10 w-80 max-w-full px-3 py-2.5 text-copy-13;
   }
 
   /* The section clips its overflow; an open panel near its end must not be. */
@@ -3293,7 +3229,6 @@
 
   /* Non-brand: no figure, only a line of its unfavorable and mixed answers. */
   .sentiment-nonbrand {
-    grid-column: 1 / -1;
     @apply flex flex-col gap-2 text-secondary text-label-14;
   }
 
@@ -3314,7 +3249,6 @@
   }
 
   .sentiment-nonbrand-note {
-    grid-column: 1 / -1;
     @apply text-secondary text-copy-13;
   }
 
@@ -3330,48 +3264,22 @@
     @apply flex h-2 w-full min-w-0 gap-0.5 overflow-hidden rounded-full;
   }
 
-  /* No segments to draw: no ratings, or too few to show the share. */
-  .sentiment-bar-track {
-    @apply bg-surface-inset;
-  }
-
   .sentiment-bar-segment {
     flex-basis: 0;
     @apply h-full min-w-0.5;
   }
 
+  /* Under 10 ratings: one block for each, so the bar shows how few there are. */
+  .sentiment-bar-block {
+    @apply h-full w-7 shrink-0;
+  }
+
   /* Keep the tones in High Contrast, or the legend's words match nothing. */
   @media (forced-colors: active) {
     .sentiment-bar-segment,
+    .sentiment-bar-block,
     .sentiment-legend-swatch {
       forced-color-adjust: none;
-    }
-  }
-
-  /* Wide: label, bar, Favorable, Ratings, then the chevron on one line, the
-     bar filling the space between; any note runs under the bar. */
-  @container sentiment-headlines (min-width: 40rem) {
-    .sentiment-class-label,
-    .sentiment-nonbrand-label {
-      min-width: 10.5rem;
-    }
-
-    .sentiment-headlines > .sentiment-legend { grid-column: 2 / -1; }
-
-    .sentiment-bar {
-      grid-column: 2;
-      grid-row: 1;
-      @apply min-w-24;
-    }
-
-    .sentiment-class-note {
-      grid-column: 2 / -1;
-      grid-row: 2;
-    }
-
-    .sentiment-class-status {
-      grid-column: 2 / -1;
-      grid-row: 1;
     }
   }
 

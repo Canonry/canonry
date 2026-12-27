@@ -802,7 +802,7 @@ describe('shared production visibility view', () => {
       expect((await screen.findByLabelText('Branded favorable share')).textContent).toBe('90.0%')
       // The figure stands beside non-brand ones, so it names its own queries.
       expect(screen.getByText('9 of 10 ratings, branded queries')).toBeTruthy()
-      const criticism = within(await screen.findByRole('table', { name: 'Unfavorable and mixed answers to branded queries' }))
+      const criticism = within(await screen.findByRole('list', { name: 'What AI answers criticize' }))
       expect(criticism.getByText('Slow replies: some customers wait a week.')).toBeTruthy()
       expect(criticism.getByText('Unfavorable')).toBeTruthy()
       expect(new Set(reads.map(request => request.searchParams.get('runId')))).toEqual(new Set(['run-older']))

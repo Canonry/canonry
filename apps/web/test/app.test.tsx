@@ -261,7 +261,7 @@ test('project route renders a concise visibility summary with progressive detail
     .filter(link => !link.closest('.project-subnav-measure'))
     .map(link => link.textContent?.trim())
   expect(visibleTabs).toEqual([
-    'AI Visibility', 'Opportunities', 'SEO', 'Search engines', 'Activity', 'Journeys', 'Server traffic', 'Competitors', 'Agent Readiness', 'Queries', 'More',
+    'AI Visibility', 'SEO', 'Search engines', 'Agent Readiness', 'Activity', 'Journeys', 'Server traffic', 'Competitors', 'Queries', 'More',
   ])
   // The trend chart is the first card after the tabs: no Visibility card above it.
   const sidebar = doc.querySelector('#desktop-sidebar')!

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tan
 import { lazyRouteComponent } from '@tanstack/react-router'
 import { ChevronDown } from 'lucide-react'
 import type { SentimentEvidenceItem, SentimentJobSummary, SentimentOutcome, SentimentSettings, SentimentSummary, SentimentSelection, SentimentBackfillPreview, SentimentBackfillSelection, SentimentHeadline, SentimentAssessmentSummary, SentimentEvidenceSelection } from '@canonry/canonry-contracts'
-import { describeError, formatPercent, plainSentimentQuote, RatioUnits } from '@canonry/canonry-contracts'
+import { describeError, plainSentimentQuote } from '@canonry/canonry-contracts'
 import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
@@ -27,23 +27,12 @@ const CLASS_LABEL: Record<QueryClass, string> = { branded: 'Branded', 'non-brand
 export const SENTIMENT_COPY = {
   ...SENTIMENT_OVERVIEW_COPY,
   noJudgments: 'No ratings available.',
-  /** The rule behind an empty Favorable column: its tooltip and the Details row. */
-  minRated: `Shown from ${SENTIMENT_MIN_RATED} ratings`,
-  /** A Favorable column with no share: true for any count below the minimum, none included. */
-  belowMinRated: `Under ${SENTIMENT_MIN_RATED} ratings`,
-  /** A Favorable or Rated column while sentiment is off; the note under the bar says it in full. */
-  off: 'Off',
+  /** Why a few ratings show as counts and no percentage. */
+  minRated: `A percentage shows from ${SENTIMENT_MIN_RATED} ratings.`,
   partial: 'Partial results',
-  columns: { favorable: 'Favorable', rated: 'With opinion' },
   /** The section's visible title and the line under it. */
   title: 'Sentiment',
   subtitle: 'How AI answers describe you in queries that name you',
-  /** The Rated column header's tooltip. */
-  rated: 'Share of answers that give an opinion (favorable, mixed or unfavorable) about who they name',
-  /** A Rated column with no eligible answers. */
-  noAnswers: 'No answers yet',
-  /** Why a Rated column is empty when the server sends no answer counts (one older than the Rated fields): no claim about answers. */
-  ratedUnavailable: 'Unavailable',
   /** Details row labels: Rated counts answers; the unadmitted count is of assessments (one per answer and subject). */
   details: {
     ratedAnswers: 'Answers with an opinion',
@@ -53,8 +42,6 @@ export const SENTIMENT_COPY = {
   },
   nonBrand: {
     label: 'Non-brand queries',
-    none: 'No unfavorable or mixed answers in non-brand queries.',
-    noneSoFar: 'No unfavorable or mixed answers in non-brand queries so far.',
     notRated: 'Non-brand answers are not rated yet.',
     view: 'View answers',
     evidence: 'Non-brand queries, unfavorable and mixed',
@@ -105,21 +92,27 @@ function stateText(value: Pick<SentimentHeadline, 'state'>) { return value.state
 function drawsSegments(value: Pick<SentimentHeadline, 'score' | 'coverage'> | undefined) { return value ? hasRatings(value) && showsFavorableShare(value.coverage.judged) : false }
 
 /**
- * A class's rated outcomes as one stacked bar. Each segment grows by its own
- * count from the API, so the bar is the counts and computes nothing. Below
- * {@link SENTIMENT_MIN_RATED} ratings it is a plain track beside an empty
- * Favorable column: segments would draw the share that column hides (one
- * favorable rating fills the bar). Its counts stay in its label and in
- * Details. With no ratings it is an empty track and the note under it says why.
+ * A class's rated outcomes as one bar. From {@link SENTIMENT_MIN_RATED} ratings
+ * each segment grows by its own count from the API, so the bar is the counts
+ * and computes nothing. Below that, one block per rating: it shows how few
+ * there are, where a stretched bar would read as a share (one favorable rating
+ * would fill it). With no ratings there is no bar; the state says why.
  */
 function SentimentBar({ value, label }: { value: Pick<SentimentHeadline, 'score' | 'coverage'>; label: string }) {
   const { counts, judged } = value.coverage
-  if (!hasRatings(value)) return <div className="sentiment-bar sentiment-bar-track" data-sentiment-bar="empty" aria-hidden="true" />
+  if (!hasRatings(value)) return null
+  const share = drawsSegments(value)
   const outcomes = RATED_OUTCOMES.map(outcome => `${counts[outcome]} ${outcome}`).join(', ')
-  if (!drawsSegments(value)) return <div role="img" aria-label={`${label}: ${outcomes}, ${ratingCount(judged)}, favorable share ${SENTIMENT_COPY.minRated.toLowerCase()}`} className="sentiment-bar sentiment-bar-track" data-sentiment-bar="too-few" />
-  return <div role="img" aria-label={`${label}: ${outcomes}, ${value.score.favorableDisplay} favorable of ${ratingCount(judged)}`} className="sentiment-bar" data-sentiment-bar="rated">
-    {RATED_OUTCOMES.filter(outcome => counts[outcome] > 0).map(outcome => <span key={outcome} data-outcome={outcome} className={`sentiment-bar-segment ${OUTCOME_FILL[outcome]}`} style={{ flexGrow: counts[outcome] }} title={`${outcomeLabel(outcome)}: ${counts[outcome]} of ${ratingCount(judged)}`} />)}
+  return <div role="img" aria-label={`${label}: ${outcomes}, ${share ? `${value.score.favorableDisplay} favorable of ${ratingCount(judged)}` : ratingCount(judged)}`} className="sentiment-bar" data-sentiment-bar={share ? 'share' : 'counts'}>
+    {RATED_OUTCOMES.filter(outcome => counts[outcome] > 0).flatMap(outcome => share
+      ? [<span key={outcome} data-outcome={outcome} className={`sentiment-bar-segment ${OUTCOME_FILL[outcome]}`} style={{ flexGrow: counts[outcome] }} title={`${outcomeLabel(outcome)}: ${counts[outcome]} of ${ratingCount(judged)}`} />]
+      : Array.from({ length: counts[outcome] }, (_, index) => <span key={`${outcome}-${index}`} data-outcome={outcome} className={`sentiment-bar-block ${OUTCOME_FILL[outcome]}`} />))}
   </div>
+}
+
+/** Rated outcomes in words, each beside its bar color: "3 favorable", "1 mixed". */
+function OutcomeCounts({ counts, outcomes }: { counts: SentimentHeadline['coverage']['counts']; outcomes: readonly typeof RATED_OUTCOMES[number][] }) {
+  return outcomes.map(outcome => <span key={outcome} className="inline-flex items-center gap-1.5 whitespace-nowrap"><span aria-hidden="true" className={`sentiment-legend-swatch ${OUTCOME_FILL[outcome]}`} />{counts[outcome]} {outcome}</span>)
 }
 
 /** A Property's rated outcomes as a thin stacked bar, its counts in its label; drawn at any count, since it shows counts, not a share. */
@@ -141,73 +134,41 @@ export function mostCriticizedProperties(summary: Pick<SentimentSummary, 'breakd
 }
 
 /**
- * The Favorable column: the server's favorable share, or in words why there is
- * none. Sentiment is off, or the class has fewer than {@link SENTIMENT_MIN_RATED}
- * ratings, with the rule in its tooltip. While off the server sends no share
- * even for stored ratings, so the count alone cannot say which.
+ * What the ratings come to, in one line: the server's favorable share, or the
+ * counts themselves below {@link SENTIMENT_MIN_RATED} ratings, or the read's
+ * state when there are none. No percentage ever stands on a few ratings.
  */
-function FavorableCell({ value, label }: { value: Pick<SentimentHeadline, 'state' | 'score' | 'coverage'>; label: string }) {
-  return <div role="group" aria-label={`${label} favorable share`} className="sentiment-class-favorable">
+function SentimentVerdict({ value, label }: { value: Pick<SentimentHeadline, 'state' | 'score' | 'coverage'>; label: string }) {
+  const { counts } = value.coverage
+  const share = drawsSegments(value)
+  return <div className="sentiment-class-verdict">
+    <div role="group" aria-label={`${label} favorable share`}>
+      {share ? value.score.favorableDisplay
+        : hasRatings(value) ? <span className="flex flex-wrap items-center gap-x-4 gap-y-1"><OutcomeCounts counts={counts} outcomes={RATED_OUTCOMES.filter(outcome => counts[outcome] > 0)} /></span>
+          : <span className="text-copy-14 text-secondary">{value.state === 'complete' ? SENTIMENT_COPY.noJudgments : SENTIMENT_COPY.states[value.state]}</span>}
+    </div>
+    {share && <span className="inline-flex items-center gap-1 text-copy-15 text-secondary">favorable<InfoTooltip text={SENTIMENT_COPY.favorable} /></span>}
+  </div>
+}
+
+/** Under the bar: what its colors count, or why a few ratings carry no percentage; and "Partial results" while more are due. */
+function SentimentClassNote({ value }: { value: Pick<SentimentHeadline, 'score' | 'coverage' | 'provisional'> }) {
+  if (!hasRatings(value)) return null
+  const { counts, ratedAnswers, eligibleAnswers } = value.coverage
+  return <div className="sentiment-class-note">
     {drawsSegments(value)
-      ? <span className="sentiment-class-share text-heading-16">{value.score.favorableDisplay}</span>
-      : value.state === 'disabled'
-        ? <span className="sentiment-class-empty" title={SENTIMENT_COPY.states.disabled}>{SENTIMENT_COPY.off}</span>
-        : <span className="sentiment-class-empty" title={SENTIMENT_COPY.minRated}>{SENTIMENT_COPY.belowMinRated}</span>}
+      ? <div className="sentiment-legend" aria-hidden="true"><OutcomeCounts counts={counts} outcomes={RATED_OUTCOMES} /></div>
+      // A server older than the answer counts sends none; nothing is claimed about answers then.
+      : <p>{eligibleAnswers ? `${ratedAnswers ?? 0} of ${eligibleAnswers} ${eligibleAnswers === 1 ? 'answer gives' : 'answers give'} an opinion. ` : ''}{SENTIMENT_COPY.minRated}</p>}
+    {value.provisional && <p className="text-caution">{SENTIMENT_COPY.partial}</p>}
   </div>
-}
-
-type RatedCoverage = Pick<SentimentHeadline['coverage'], 'ratedAnswers' | 'eligibleAnswers' | 'ratedAnswerRate'>
-/** "16 of 20 answers rated": the server's rated and eligible answer counts. */
-function ratedAnswersText({ ratedAnswers = 0, eligibleAnswers = 0 }: RatedCoverage) { return `${ratedAnswers} of ${eligibleAnswers} ${eligibleAnswers === 1 ? 'answer' : 'answers'} rated` }
-/**
- * The Rated column's figure: the server's share of a class's answers that got a
- * rating (favorable, mixed or unfavorable), `coverage.ratedAnswerRate`, in the
- * shared percent format, and the counts behind it ("16 of 20 answers rated").
- * The server counts every eligible answer, admitted or not, and an answer
- * assessed for several subjects once; nothing here divides. With no eligible
- * answers it reads "No answers yet"; from a server too old to send the counts
- * it reads "Unavailable", which makes no claim about answers. `empty` marks
- * every empty value.
- */
-export function sentimentRatedShare(coverage: RatedCoverage): { display: string; detail: string; empty: boolean } {
-  const { eligibleAnswers } = coverage
-  if (eligibleAnswers === undefined) return { display: SENTIMENT_COPY.ratedUnavailable, detail: SENTIMENT_COPY.ratedUnavailable, empty: true }
-  if (eligibleAnswers <= 0) return { display: SENTIMENT_COPY.noAnswers, detail: SENTIMENT_COPY.noAnswers, empty: true }
-  // A null share with eligible answers means the server withholds it: sentiment is off.
-  if (coverage.ratedAnswerRate === null || coverage.ratedAnswerRate === undefined) return { display: SENTIMENT_COPY.off, detail: SENTIMENT_COPY.states.disabled, empty: true }
-  return { display: formatPercent(coverage.ratedAnswerRate, RatioUnits.fraction), detail: ratedAnswersText(coverage), empty: false }
-}
-
-/**
- * The Rated column: only the share of answers rated, or the muted empty value
- * with no eligible answers or no answer counts from the server. The count
- * behind it is its tooltip and its screen-reader text, and Details lists it as
- * "Rated answers".
- */
-function RatedCell({ coverage, label }: { coverage: RatedCoverage; label: string }) {
-  const { display, detail, empty } = sentimentRatedShare(coverage)
-  return <div role="group" aria-label={`${label} share rated`} className="sentiment-class-ratings">
-    {empty ? <span className="sentiment-class-empty" title={detail === display ? undefined : detail}>{display}</span>
-      : <><span aria-hidden="true" title={detail}>{display}</span><span className="sr-only">{`${display}, ${detail}`}</span></>}
-  </div>
-}
-
-/**
- * A short note under the bar, only when a class has one: its state while it
- * has no ratings ("No ratings yet."), or "Partial results" beside rated ones.
- */
-function SentimentClassNote({ value }: { value: Pick<SentimentHeadline, 'score' | 'coverage' | 'provisional' | 'state'> }) {
-  if (hasRatings(value)) {
-    return value.provisional ? <p className="sentiment-class-note text-caution">{SENTIMENT_COPY.partial}</p> : null
-  }
-  return <p className="sentiment-class-note">{value.state === 'complete' ? SENTIMENT_COPY.noJudgments : SENTIMENT_COPY.states[value.state]}</p>
 }
 
 /** Whether a class has anything for its Details to show. */
 function hasHeadlineDetails(value: SentimentSummary) { return Boolean(value.coverage.selected || value.coverage.eligibleAssessments || value.reason) }
 
 /**
- * A class's Details: a chevron button in the last column of its line, named
+ * A class's Details: a button at the end of its first line, named
  * "<class> details", and a floating panel of facts anchored under it, over the
  * content below rather than pushing it down. A non-modal popover, not a menu:
  * the button carries aria-expanded and aria-controls, and the panel is a group
@@ -244,19 +205,16 @@ function SentimentHeadlineDetails({ value, queryClass, open, setOpenClass }: { v
     }
   }, [open, close])
   const { coverage, score } = value
-  const interval = sentimentIntervalText(score)
-  // With the share hidden, the rated outcomes are the only view of the ratings.
-  const tooFew = coverage.judged > 0 && !showsFavorableShare(coverage.judged)
+  // A range is a percentage too, so it waits for the same number of ratings.
+  const interval = drawsSegments(value) ? sentimentIntervalText(score) : null
   const criticized = queryClass === 'branded' ? mostCriticizedProperties(value) : []
   if (!hasHeadlineDetails(value)) return null
   return <>
-    <button ref={triggerRef} type="button" className="sentiment-class-details-toggle" aria-label={`${CLASS_LABEL[queryClass]} details`} aria-expanded={open} aria-controls={panelId} onClick={() => setOpenClass(current => current === queryClass ? null : queryClass)}><ChevronDown className="sentiment-class-details-chevron" aria-hidden="true" /></button>
+    <button ref={triggerRef} type="button" className="sentiment-class-details-toggle" aria-label={`${CLASS_LABEL[queryClass]} details`} aria-expanded={open} aria-controls={panelId} onClick={() => setOpenClass(current => current === queryClass ? null : queryClass)}>Details<ChevronDown className="sentiment-class-details-chevron" aria-hidden="true" /></button>
     <div ref={panelRef} id={panelId} role="group" aria-labelledby={titleId} className="sentiment-class-details" hidden={!open}>
       <p id={titleId} className="sentiment-class-details-title">{CLASS_LABEL[queryClass]}</p>
       <dl className="sentiment-details-list">
         {(coverage.eligibleAnswers ?? 0) > 0 && <div><dt>{SENTIMENT_COPY.details.ratedAnswers}</dt><dd>{coverage.ratedAnswers ?? 0} of {coverage.eligibleAnswers}</dd></div>}
-        {tooFew && RATED_OUTCOMES.filter(outcome => coverage.counts[outcome] > 0).map(outcome => <div key={outcome}><dt>{outcomeLabel(outcome)}</dt><dd>{coverage.counts[outcome]}</dd></div>)}
-        {tooFew && <div><dt>Favorable share</dt><dd>{SENTIMENT_COPY.minRated}</dd></div>}
         {interval && <div><dt>{SENTIMENT_COPY.details.interval} <InfoTooltip text={score.limitation} placement="bottom" /></dt><dd>{interval}</dd></div>}
       </dl>
       {scope && criticized.length > 0 && <div className="sentiment-details-properties" role="group" aria-labelledby={propertiesId}>
@@ -390,24 +348,11 @@ function headlineClasses(scope: ScopeValue | null, queryClass: QueryClassView): 
 }
 
 /**
- * Names the bar segment colors. Shown only once a bar in view draws segments,
- * so never for classes that are all below {@link SENTIMENT_MIN_RATED} ratings.
- */
-export function SentimentLegend({ queryClass = 'all' }: { queryClass?: QueryClassView }) {
-  const scope = useContext(SentimentContext)
-  const classes = headlineClasses(scope, queryClass)
-  const branded = scope?.summaries.branded.data
-  if (!scope?.hasSourceEvidence || !classes || !branded || !drawsSegments(branded)) return null
-  return <ul className="sentiment-legend" aria-hidden="true">
-    {RATED_OUTCOMES.map(outcome => <li key={outcome}><span className={`sentiment-legend-swatch ${OUTCOME_FILL[outcome]}`} />{outcomeLabel(outcome)} · {branded.coverage.counts[outcome]}</li>)}
-  </ul>
-}
-
-/**
  * Non-brand sentiment as exceptions only. A general answer names you only to
  * recommend you, so its favorable share says nothing; the server's unfavorable
  * and mixed counts do. The line appears when either is above zero and opens
- * those answers. A non-brand view also says when none were, once non-brand is rated.
+ * those answers. With none, nothing shows; a non-brand view still names a read
+ * that has no ratings to go by.
  */
 function NonBrandCriticism({ queryClass }: { queryClass: QueryClassView }) {
   const scope = useContext(SentimentContext)
@@ -425,10 +370,7 @@ function NonBrandCriticism({ queryClass }: { queryClass: QueryClassView }) {
   const counts = summary.coverage.counts
   if (counts.unfavorable === 0 && counts.mixed === 0) {
     if (!nonBrandView) return null
-    // "None" only from a final read. Ratings so far are "none so far"; with none, the class's own state
-    // (a terminal partial is "Partial results.", never "Analyzing").
-    if (isFinal(summary)) return <p className="sentiment-nonbrand-note">{SENTIMENT_COPY.nonBrand.none}</p>
-    if (hasRatings(summary)) return <p className="sentiment-nonbrand-note">{SENTIMENT_COPY.nonBrand.noneSoFar}</p>
+    if (isFinal(summary) || hasRatings(summary)) return null
     return <p className="sentiment-nonbrand-note">{summary.state === 'not-measured' ? SENTIMENT_COPY.nonBrand.notRated : `${SENTIMENT_COPY.nonBrand.label}: ${stateText(summary)}`}</p>
   }
   return <div className="sentiment-nonbrand" role="group" aria-label={SENTIMENT_COPY.nonBrand.label}>
@@ -444,15 +386,13 @@ function NonBrandCriticism({ queryClass }: { queryClass: QueryClassView }) {
 }
 
 /**
- * A title row, column headings, the branded bar and its outcome counts.
- * In every class view the Branded line contains the label and ⓘ, a
- * stacked bar of the rated outcomes that takes all the remaining space, then
- * Favorable (the share), With opinion (the share of answers rated) and the
- * Details chevron, each in a fixed column. A note under the bar carries a state
- * or partial results. All-queries and non-brand views add the non-brand line
- * ({@link NonBrandCriticism}): its unfavorable and mixed answers, never a share.
+ * The Sentiment section: its title and what it measures, then one figure, one
+ * bar and what the bar counts, all for branded queries, with the rest behind
+ * Details. The overview adds what the answers criticize. All-queries and
+ * non-brand views end on non-brand's unfavorable and mixed answers
+ * ({@link NonBrandCriticism}), never a share.
  */
-export function SentimentHeadlines({ queryClass = 'all', legend = true, manage = false, quotes = false, contextLabel }: { queryClass?: QueryClassView; legend?: boolean; manage?: boolean; quotes?: boolean; contextLabel?: string }) {
+export function SentimentHeadlines({ queryClass = 'all', manage = false, quotes = false, contextLabel }: { queryClass?: QueryClassView; manage?: boolean; quotes?: boolean; contextLabel?: string }) {
   const scope = useContext(SentimentContext)
   const classes = headlineClasses(scope, queryClass)
   // Whether the Branded line's Details panel is open.
@@ -465,38 +405,34 @@ export function SentimentHeadlines({ queryClass = 'all', legend = true, manage =
     if (!manage || !settings?.actions.configure) return null
     return <div className="sentiment-headlines-title"><div><h3 className="sentiment-headlines-heading">{SENTIMENT_COPY.title}</h3>{!(settings.enabled && settings.installEnabled) && <p className="sentiment-headlines-subtitle">{SENTIMENT_COPY.states.disabled}</p>}</div><SentimentControls /></div>
   }
-  // The header names columns only a loaded class fills. Each figure also names itself to a screen reader.
   const { provider, location, runIds } = scope.selection
   const context = contextLabel ?? [
     provider && providerDisplayName(provider),
     location === 'none' ? 'No location' : location,
-    scope.runLabel ?? (runIds?.length ? 'Multiple saved checks' : undefined),
+    scope.runLabel ? `Checked ${scope.runLabel}` : (runIds?.length ? 'Multiple saved checks' : undefined),
   ].filter(Boolean).join(' · ')
-  const columns = scope.hasSourceEvidence && classes.some(value => scope.summaries[value].data)
   return <div className="sentiment-headlines border-t border-(--line-row) pt-6" role="group" aria-label="Favorable answer scores">
     <div className="sentiment-headlines-title">
-      <h3 className="sentiment-headlines-heading text-heading-18 text-primary">{SENTIMENT_COPY.title}</h3>
-      <p className="sentiment-headlines-subtitle sr-only">{SENTIMENT_COPY.subtitle}</p>
-      {context && <p className="text-copy-13 text-secondary [overflow-wrap:anywhere]">{context}</p>}
+      <div className="min-w-0 flex-1">
+        <h3 className="sentiment-headlines-heading text-heading-18 text-primary">{SENTIMENT_COPY.title}</h3>
+        <p className="sentiment-headlines-subtitle">{SENTIMENT_COPY.subtitle}</p>
+        {context && <p className="text-copy-13 text-secondary [overflow-wrap:anywhere]">{context}</p>}
+      </div>
       {manage && <SentimentControls />}
     </div>
-    {columns && <div className="sentiment-headlines-columns" aria-hidden="true"><span className="sentiment-headlines-favorable">{SENTIMENT_COPY.columns.favorable}</span><span className="sentiment-headlines-ratings" title={SENTIMENT_COPY.rated}>{SENTIMENT_COPY.columns.rated}</span></div>}
     {classes.map(value => {
       const query = scope.summaries[value]
       return <div key={value} className="sentiment-class" data-query-class={value}>
-        <div className="sentiment-class-label"><span>{CLASS_LABEL[value]}</span><InfoTooltip text={SENTIMENT_COPY.favorable} /></div>
         {!scope.hasSourceEvidence ? <p className="sentiment-class-status">No saved answers.</p> : query.data ? <>
+          <SentimentVerdict value={query.data} label={CLASS_LABEL[value]} />
           <SentimentBar value={query.data} label={CLASS_LABEL[value]} />
-          <FavorableCell value={query.data} label={CLASS_LABEL[value]} />
-          <RatedCell coverage={query.data.coverage} label={CLASS_LABEL[value]} />
           <SentimentClassNote value={query.data} />
           <SentimentHeadlineDetails value={query.data} queryClass={value} open={openClass === value} setOpenClass={setOpenClass} />
         </> : query.isError ? <p role="alert" className="sentiment-class-status">Couldn’t load sentiment. <Button variant="ghost" onClick={() => { void query.refetch() }}>Retry</Button></p> : <p role="status" className="sentiment-class-status">Loading sentiment…</p>}
       </div>
     })}
-    {legend && <SentimentLegend queryClass={queryClass} />}
-    {queryClass !== 'branded' && <NonBrandCriticism queryClass={queryClass} />}
     {quotes && <SentimentQuotes scope={scope} />}
+    {queryClass !== 'branded' && <NonBrandCriticism queryClass={queryClass} />}
   </div>
 }
 
@@ -538,28 +474,21 @@ function SentimentQuotes({ scope }: { scope: ScopeValue }) {
     return quote ? [{ item, quote }] : []
   }).slice(0, QUOTES_SHOWN)
   if (query.data && rows.length === 0) return null
-  return <section className="col-span-full min-w-0 pt-8" aria-labelledby={headingId}>
+  return <section className="min-w-0 pt-4" aria-labelledby={headingId}>
     <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <h4 id={headingId} className="text-copy-15-strong text-primary">What AI answers criticize</h4>
-      <Button type="button" variant="ghost" className="text-link" size="sm" onClick={event => scope.openEvidence(selection, SENTIMENT_COPY.properties.allEvidence, event.currentTarget)}>All {total}</Button>
+      <Button type="button" variant="ghost" className="text-link" size="sm" onClick={event => scope.openEvidence(selection, SENTIMENT_COPY.properties.allEvidence, event.currentTarget)}>{total === 1 ? 'View answer' : `View all ${total}`}</Button>
     </div>
     {query.isError ? <p role="alert" className="text-copy-14 text-secondary">Couldn’t load the answers. <Button variant="ghost" onClick={() => { void query.refetch() }}>Retry</Button></p>
       : query.isPending ? <p role="status" className="text-copy-14 text-secondary">Loading answers…</p>
-        : <div className="stack-table overflow-x-auto"><table className="w-full table-fixed border-collapse text-copy-15">
-          <caption className="sr-only">Unfavorable and mixed answers to branded queries</caption>
-          <thead><tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-            <th scope="col" className="h-11 pr-4 font-normal">What the answer says</th>
-            <th scope="col" className="h-11 w-[140px] pr-4 font-normal">Rating</th>
-            <th scope="col" className="h-11 w-[240px] pr-4 font-normal">Query</th>
-            <th scope="col" className="h-11 w-[130px] font-normal">Engine</th>
-          </tr></thead>
-          <tbody>{rows.map(({ item, quote }) => <tr key={item.assessmentId} className="border-b border-(--line-row)">
-            <td className="py-4 pr-4 text-primary [overflow-wrap:anywhere]"><q className="line-clamp-3">{quote}</q></td>
-            <td data-label="Rating" className="py-4 pr-4 text-copy-14 text-primary"><span className="inline-flex items-center gap-2"><span aria-hidden="true" className={`sentiment-legend-swatch ${OUTCOME_FILL[item.outcome as typeof RATED_OUTCOMES[number]] ?? ''}`} />{outcomeLabel(item.outcome)}</span></td>
-            <td data-label="Query" className="py-4 pr-4 text-copy-14 text-secondary [overflow-wrap:anywhere]">{item.context.queryText}</td>
-            <td data-label="Engine" className="py-4 text-copy-14 text-primary">{providerDisplayName(item.context.provider)}</td>
-          </tr>)}</tbody>
-        </table></div>}
+        : <ul aria-labelledby={headingId}>{rows.map(({ item, quote }) => <li key={item.assessmentId} className="flex flex-col gap-1.5 border-t border-(--line-row) py-4">
+          <q className="line-clamp-3 text-copy-15 text-primary [overflow-wrap:anywhere]">{quote}</q>
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-copy-14 text-secondary">
+            <span className="inline-flex items-center gap-1.5 text-primary"><span aria-hidden="true" className={`sentiment-legend-swatch ${OUTCOME_FILL[item.outcome as typeof RATED_OUTCOMES[number]] ?? ''}`} />{outcomeLabel(item.outcome)}</span>
+            <span>{providerDisplayName(item.context.provider)}</span>
+            <span className="[overflow-wrap:anywhere]">{item.context.queryText}</span>
+          </p>
+        </li>)}</ul>}
   </section>
 }
 
