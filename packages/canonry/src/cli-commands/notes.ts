@@ -52,7 +52,7 @@ export const NOTES_CLI_COMMANDS: readonly CliCommandSpec[] = [
       await listNotes(project, {
         ...(since !== undefined ? { since } : {}),
         ...(until !== undefined ? { until } : {}),
-        ...(clientVisible !== undefined ? { clientVisible } : {}),
+        ...(clientVisible !== undefined ? { clientVisible: clientVisible ? 'true' : 'false' } : {}),
       }, input.format)
     },
   },
