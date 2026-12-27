@@ -80,6 +80,8 @@ One project, one card, for Simple and Advanced alike. Under the title stand the 
 
 Say why a number is missing: **Not measured**, **Not checked**, **Could not load**, “Visits are not connected” or “Visits are not synced yet”. A measured zero reads 0%. If the list of projects itself cannot be read, say so and offer **Try again**.
 
+Beside “Visits are not connected”, **Connect Google Analytics** opens that project’s setup. Show it to people who may change the project, not in embeds or the public demo. In the table it reads **Connect**. It is its own link beside the card, because the card is a link already.
+
 **Runs** has a row per project in each of three views: **AI checks**, **Agent Readiness** and **Data updates**. The row gives the latest run, its result, the schedule and the next run, and opens in place to show its runs. A project whose latest run failed or stopped early, or whose updates stopped, comes first. The next run that works clears it. The state of the API or the worker shows only when something is wrong with it.
 
 In the sidebar, the project picker keeps its search field fixed while projects scroll.
@@ -212,7 +214,7 @@ Read the units and evidence from the API. GA4 reports sessions and Amplitude rep
 
 When [no days are complete](images/dashboard-patterns/activity-empty.png), open Days and show the coverage gaps. When [measured traffic has zero AI referrals](images/dashboard-patterns/activity-zero-mobile.png), keep the measured totals and the zero line visible.
 
-Providers connect in **Project settings → Connections**. An `#analytics` link opens the Google Analytics row. Use the provider catalog for field labels, defaults and sync limits. Show actions only to authorized project writers outside public demos and embeds. Keep secrets out of URLs, persistent browser storage and query caches. Name the affected scope and data loss before confirmation. Recheck scope, pin connection revisions for writes and require fresh review on conflict. See [operator instructions](web-analytics.md#dashboard).
+Providers connect in **Project settings → Connections**. An `#analytics` link opens the Google Analytics row. Overview and Activity link there. Use the provider catalog for field labels, defaults and sync limits. Show actions only to authorized project writers outside public demos and embeds. Keep secrets out of URLs, persistent browser storage and query caches. Name the affected scope and data loss before confirmation. Recheck scope, pin connection revisions for writes and require fresh review on conflict. See [operator instructions](web-analytics.md#dashboard).
 
 Keep requests and visits apart: Server traffic counts requests, Activity counts visits. Distinguish content from infrastructure crawls. On phones keep every figure reachable without a horizontal swipe. Mark partial buckets and unavailable intervals. Open only the intersection of a selected bucket and the report window. Keep measured zeros selectable.
 

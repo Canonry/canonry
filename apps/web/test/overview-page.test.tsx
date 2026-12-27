@@ -29,6 +29,9 @@ afterEach(() => {
 
 const projectsKey = getApiV1ProjectsQueryKey({ client: heyClient })
 
+/** How Google Analytics' own read answers for a project that never connected it. */
+const NO_ANALYTICS = () => jsonResponse({ error: { code: 'VALIDATION_ERROR', message: 'Google Analytics is not connected.', details: { reason: 'integration-not-connected' } } }, 400)
+
 /** Activity's read when no job needs attention. */
 const NO_ACTIVITY = { since: '2026-08-10T00:00:00.000Z', items: [] }
 
@@ -522,9 +525,7 @@ test.each([
       integration: 'ga', label: 'Google Analytics', runKind: 'ga-sync', sourceId: null, state: IntegrationStates.ok, schedule: IntegrationScheduleStates.on,
       lastSuccessAt: null, dataThrough: null, dataAgeDays: null, consecutiveFailures: 0, latestError: null,
     }] })) }),
-    visits: project => project.id === ACME.id
-      ? jsonResponse(body, status)
-      : jsonResponse({ error: { code: 'VALIDATION_ERROR', message: 'Google Analytics is not connected.', details: { reason: 'integration-not-connected' } } }, 400),
+    visits: project => project.id === ACME.id ? jsonResponse(body, status) : NO_ANALYTICS(),
     runs: () => [],
     whatChanged: project => project.id === ACME.id && failure === 'failed' ? null : whatChanged(project),
     responseProject: project => project.id === ACME.id && failure === 'wrong-project' ? BETA : project,
@@ -546,6 +547,8 @@ test.each([
   fireEvent.click(screen.getByRole('radio', { name: 'Visits' }))
   await waitFor(() => expect(cardOf(ACME).textContent).toContain(card))
   await waitFor(() => expect(cardOf(BETA).textContent).toContain('Visits are not connected'))
+  // Only Beta lacks the connection, so only Beta is offered it.
+  expect(screen.getAllByRole('link', { name: /^Connect / }).map(link => link.getAttribute('aria-label'))).toEqual(['Connect Google Analytics for Beta Roofing'])
 
   fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
   const row = screen.getByRole('link', { name: /Acme Coatings/ }).closest('tr')!
@@ -553,7 +556,30 @@ test.each([
   expect(within(row).getAllByText('Could not load')).toHaveLength(failure === 'failed' ? 4 : 3)
   expect(within(row).getAllByText(visits).length).toBeGreaterThan(0)
   expect(within(row).queryByText(/^(Not checked yet|Not connected)$/)).toBeNull()
-  expect(within(screen.getByRole('link', { name: /Beta Roofing/ }).closest('tr')!).getByText('Not connected')).toBeTruthy()
+  expect(within(screen.getByRole('link', { name: 'Beta Roofing' }).closest('tr')!).getByText('Not connected')).toBeTruthy()
+})
+
+// Connecting changes the project, so the way to its setup shows only to people who may do that.
+test.each([
+  { reader: 'someone who can change it', offered: '/projects/beta/settings#analytics' },
+  { reader: 'a viewer', account: { name: 'Vera', role: 'viewer' } as const, offered: null },
+  { reader: 'a client embed', config: { embed: { enabled: true } }, offered: null },
+  { reader: 'the public demo', config: { demo: { enabled: true, readOnly: true, sampleData: true } }, offered: null },
+])('a project without Google Analytics says so to $reader, with the way to its setup: $offered', async ({ account, config, offered }) => {
+  window.__CANONRY_CONFIG__ = config
+  const { cards } = await renderOverviewOf({ projects: [BETA], account, visits: NO_ANALYTICS, runs: () => [], whatChanged: project => whatChanged(project) })
+  const setup = () => screen.queryByRole('link', { name: 'Connect Google Analytics for Beta Roofing' })
+
+  fireEvent.click(await screen.findByRole('radio', { name: 'Visits' }))
+  await waitFor(() => expect(cards()[0]?.textContent).toContain('Visits are not connected'))
+  expect(setup()?.getAttribute('href') ?? null).toBe(offered)
+  // The card is a link itself, and a link cannot hold another one.
+  expect(setup()?.closest('[data-card]') ?? null).toBeNull()
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  const row = within(screen.getByRole('link', { name: 'Beta Roofing' }).closest('tr')!)
+  expect(row.getByText('Not connected')).toBeTruthy()
+  expect(row.queryByRole('link', { name: /^Connect / })?.getAttribute('href') ?? null).toBe(offered)
 })
 
 test('an initial pending summary cannot turn missing evidence into unmeasured metrics', async () => {

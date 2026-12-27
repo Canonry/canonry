@@ -12,6 +12,7 @@ import {
   urlSearchText,
   useClientTable,
 } from '../shared/DataTableControls.js'
+import { ConnectionsLink } from '../shared/ConnectionsLink.js'
 import { EmptyState } from '../shared/EmptyState.js'
 import { AnalyticsSources, type SourceSelection } from './AnalyticsSources.js'
 import {
@@ -771,7 +772,7 @@ export function ClickThroughActivity({
         title="Google Analytics is not connected"
         action={canManage && (
           <Button asChild size="lg">
-            <Link to="/projects/$projectName/settings" params={{ projectName }} hash="analytics">Connect Google Analytics</Link>
+            <ConnectionsLink projectName={projectName} source="analytics">Connect Google Analytics</ConnectionsLink>
           </Button>
         )}
       >

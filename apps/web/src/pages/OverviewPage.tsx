@@ -36,6 +36,7 @@ import { Button } from '../components/ui/button.js'
 import { EmptyState } from '../components/shared/EmptyState.js'
 import { FailedReads } from '../components/shared/FailedReads.js'
 import { ActionMenu } from '../components/shared/ActionMenu.js'
+import { ConnectionsLink } from '../components/shared/ConnectionsLink.js'
 import { DataTableSearch } from '../components/shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
 import { SortableHeader, type SortDir } from '../components/shared/SortableHeader.js'
@@ -628,9 +629,10 @@ function visitsChangeDelta(visits: VisitsVm): {
 
 export function OverviewPage() {
   const { isAdmin, canWrite } = useAccount()
-  const canCreate = isAdmin && canWrite && !isEmbed() && !isPublicDemo()
   const embedded = isEmbed()
   const demo = isPublicDemo()
+  const canConnect = canWrite && !embedded && !demo
+  const canCreate = isAdmin && canConnect
   const navigate = useNavigate()
   const location = useLocation({ select: loc => loc.searchStr })
 
@@ -1113,6 +1115,7 @@ export function OverviewPage() {
                         row={row}
                         metric={prefs.metric}
                         queryClass={prefs.queryClass}
+                        canConnect={canConnect}
                         pendingSummary={pendingProjectIds.has(row.item.project.id)}
                       />
                     ))}
@@ -1129,6 +1132,7 @@ export function OverviewPage() {
                           row={row}
                           metric="visits"
                           queryClass={prefs.queryClass}
+                          canConnect={canConnect}
                           small
                           pendingSummary={pendingProjectIds.has(row.item.project.id)}
                         />
@@ -1186,6 +1190,7 @@ export function OverviewPage() {
                           key={row.item.project.id}
                           row={row}
                           queryClass={prefs.queryClass}
+                          canConnect={canConnect}
                           pendingSummary={pendingProjectIds.has(row.item.project.id)}
                           showFavorable={showFavorable}
                           onNavigate={to => { void navigate(to) }}
@@ -1205,6 +1210,7 @@ export function OverviewPage() {
                               key={row.item.project.id}
                               row={row}
                               queryClass={prefs.queryClass}
+                              canConnect={canConnect}
                               pendingSummary={pendingProjectIds.has(row.item.project.id)}
                               showFavorable={showFavorable}
                               onNavigate={to => { void navigate(to) }}
@@ -1224,16 +1230,37 @@ export function OverviewPage() {
   )
 }
 
+/** Google Analytics answered that it is not connected, or the status did. A read that failed says nothing about it. */
+function lacksVisits({ visits }: ProjectRowVm): boolean {
+  return !visits.connected && !visits.isPending && !visits.failed
+}
+
+/** To the setup of the source a project lacks. A table cell has room for the first word only. */
+function ConnectLink({ row, short = false }: { row: ProjectRowVm; short?: boolean }) {
+  return (
+    <ConnectionsLink
+      projectName={row.name}
+      source="analytics"
+      aria-label={`Connect Google Analytics for ${row.displayName}`}
+      className="link pointer-events-auto inline-flex items-center rounded-sm text-copy-14 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
+    >
+      {short ? 'Connect' : 'Connect Google Analytics'}
+    </ConnectionsLink>
+  )
+}
+
 function OverviewProjectCard({
   row,
   metric,
   queryClass,
+  canConnect,
   small = false,
   pendingSummary,
 }: {
   row: ProjectRowVm
   metric: OverviewMetric
   queryClass: OverviewQueryClass
+  canConnect: boolean
   small?: boolean
   pendingSummary: boolean
 }) {
@@ -1268,139 +1295,148 @@ function OverviewProjectCard({
     : undefined
 
   return (
-    <Link
-      data-card=""
-      to={row.isMeasured || unavailable ? '/projects/$projectName' : '/projects/$projectName/activity'}
-      params={{ projectName: row.name }}
-      search={linkSearch}
-      className="group flex min-w-0 flex-col overflow-hidden rounded-2xl bg-(--card) transition-colors hover:bg-(--card-on) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-    >
-      <div className={cn(
-        'grid grid-cols-[minmax(0,1fr)_auto] items-center',
-        small ? 'gap-x-3 gap-y-2 px-5 pt-5' : 'gap-x-4 gap-y-3.5 px-6 pt-6',
-      )}>
-        {/* The day moves to its own line before it cuts the name short. */}
-        <div className="col-span-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <span data-quote="" title={row.displayName} className="max-w-full truncate text-copy-15 font-semibold tracking-[-0.01em] text-primary">
-            {row.displayName}
-          </span>
-
-          <span className="whitespace-nowrap text-copy-14 text-secondary">
-            {waiting || unavailable ? null : isVisits ? (
-              row.visits.sessions === null ? null
-                : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Last 30 days'
-            ) : row.latestCheckAt ? (
-              <time dateTime={row.latestCheckAt} title={formatSweepInstant(row.latestCheckAt)}>
-                {formatSweepDay(row.latestCheckAt)}
-              </time>
-            ) : (
-              'Not checked'
-            )}
-          </span>
-        </div>
-
-        {waiting ? (
-          <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
-        ) : unavailable ? (
-          <span className="col-span-2 text-copy-15 text-caution">Could not load</span>
-        ) : isVisits ? (
-          row.visits.isPending ? (
-            <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
-          ) : row.visits.failed ? (
-            <span className="col-span-2 py-2 text-copy-15 text-caution">Visits could not load</span>
-          ) : row.visits.sessions === null ? (
-            <span className="col-span-2 py-2 text-copy-15 text-secondary">
-              {!row.visits.connected ? 'Visits are not connected'
-                : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Visits are not synced yet'}
+    <div className="relative grid min-w-0">
+      <Link
+        data-card=""
+        to={row.isMeasured || unavailable ? '/projects/$projectName' : '/projects/$projectName/activity'}
+        params={{ projectName: row.name }}
+        search={linkSearch}
+        className="group flex min-w-0 flex-col overflow-hidden rounded-2xl bg-(--card) transition-colors hover:bg-(--card-on) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+      >
+        <div className={cn(
+          'grid grid-cols-[minmax(0,1fr)_auto] items-center',
+          small ? 'gap-x-3 gap-y-2 px-5 pt-5' : 'gap-x-4 gap-y-3.5 px-6 pt-6',
+        )}>
+          {/* The day moves to its own line before it cuts the name short. */}
+          <div className="col-span-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span data-quote="" title={row.displayName} className="max-w-full truncate text-copy-15 font-semibold tracking-[-0.01em] text-primary">
+              {row.displayName}
             </span>
+
+            <span className="whitespace-nowrap text-copy-14 text-secondary">
+              {waiting || unavailable ? null : isVisits ? (
+                row.visits.sessions === null ? null
+                  : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Last 30 days'
+              ) : row.latestCheckAt ? (
+                <time dateTime={row.latestCheckAt} title={formatSweepInstant(row.latestCheckAt)}>
+                  {formatSweepDay(row.latestCheckAt)}
+                </time>
+              ) : (
+                'Not checked'
+              )}
+            </span>
+          </div>
+
+          {waiting ? (
+            <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+          ) : unavailable ? (
+            <span className="col-span-2 text-copy-15 text-caution">Could not load</span>
+          ) : isVisits ? (
+            row.visits.isPending ? (
+              <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+            ) : row.visits.failed ? (
+              <span className="col-span-2 py-2 text-copy-15 text-caution">Visits could not load</span>
+            ) : row.visits.sessions === null ? (
+              <span className="col-span-2 py-2 text-copy-15 text-secondary">
+                {!row.visits.connected ? 'Visits are not connected'
+                  : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Visits are not synced yet'}
+              </span>
+            ) : (
+              <div className="col-span-2 flex flex-wrap items-baseline gap-x-3">
+                <span
+                  className={cn('flex items-baseline gap-2 whitespace-nowrap text-primary tabular-nums', small ? 'text-heading-28' : 'text-heading-36')}
+                  title={rateTitle}
+                >
+                  {formatNumber(row.visits.sessions)}
+                  <span className="text-copy-15 font-normal tracking-normal text-secondary">visits</span>
+                </span>
+                <span className="ml-auto">
+                  {visitsDelta && (
+                    <DeltaBadge
+                      direction={visitsDelta.direction}
+                      text={visitsDelta.text}
+                      real={visitsDelta.real}
+                      title={visitsDelta.title}
+                    />
+                  )}
+                </span>
+              </div>
+            )
           ) : (
             <div className="col-span-2 flex flex-wrap items-baseline gap-x-3">
               <span
                 className={cn('flex items-baseline gap-2 whitespace-nowrap text-primary tabular-nums', small ? 'text-heading-28' : 'text-heading-36')}
                 title={rateTitle}
               >
-                {formatNumber(row.visits.sessions)}
-                <span className="text-copy-15 font-normal tracking-normal text-secondary">visits</span>
-              </span>
-              <span className="ml-auto">
-                {visitsDelta && (
-                  <DeltaBadge
-                    direction={visitsDelta.direction}
-                    text={visitsDelta.text}
-                    real={visitsDelta.real}
-                    title={visitsDelta.title}
-                  />
+                {rate.rate === null ? 'Not measured' : formatPercent(rate.rate, RatioUnits.fraction)}
+                <span className="sr-only"> · {rate.classLabel} queries</span>
+                {rate.rate !== null && (
+                  <span className="text-copy-15 font-normal tracking-normal text-secondary">
+                    {metric === 'cited' ? 'cited' : 'mentioned'}
+                  </span>
                 )}
               </span>
-            </div>
-          )
-        ) : (
-          <div className="col-span-2 flex flex-wrap items-baseline gap-x-3">
-            <span
-              className={cn('flex items-baseline gap-2 whitespace-nowrap text-primary tabular-nums', small ? 'text-heading-28' : 'text-heading-36')}
-              title={rateTitle}
-            >
-              {rate.rate === null ? 'Not measured' : formatPercent(rate.rate, RatioUnits.fraction)}
-              <span className="sr-only"> · {rate.classLabel} queries</span>
-              {rate.rate !== null && (
-                <span className="text-copy-15 font-normal tracking-normal text-secondary">
-                  {metric === 'cited' ? 'cited' : 'mentioned'}
+              <span className="ml-auto">
+                {delta?.unavailableText ? (
+                  <span className="text-copy-14 text-secondary" title={delta.unavailableTitle}>
+                    {delta.unavailableText}
+                  </span>
+                ) : delta ? (
+                  delta.direction === 'none' ? (
+                    <span className="text-copy-14 text-secondary" title={delta.title}>No change</span>
+                  ) : (
+                    <DeltaBadge
+                      direction={delta.direction}
+                      text={formatPointsLabel(delta.deltaFraction)}
+                      real={delta.real}
+                      title={delta.title}
+                    />
+                  )
+                ) : null}
+              </span>
+              {otherDrop && (
+                <span className="mt-1 flex w-full items-baseline justify-between gap-x-3 text-copy-14 text-secondary" title={otherDrop.title}>
+                  <span className="min-w-0">
+                    {otherDrop.queryClass === rate.queryClass ? null : `${CLASS_TITLE_WORD[otherDrop.queryClass]} `}
+                    <span className="font-medium text-primary tabular-nums">{formatPercent(otherDrop.rate.rate, RatioUnits.fraction)}</span>
+                    {` ${otherDrop.signal}`}
+                  </span>
+                  <DeltaBadge direction="down" text={formatPointsLabel(otherDrop.deltaFraction)} real />
                 </span>
               )}
-            </span>
-            <span className="ml-auto">
-              {delta?.unavailableText ? (
-                <span className="text-copy-14 text-secondary" title={delta.unavailableTitle}>
-                  {delta.unavailableText}
-                </span>
-              ) : delta ? (
-                delta.direction === 'none' ? (
-                  <span className="text-copy-14 text-secondary" title={delta.title}>No change</span>
-                ) : (
-                  <DeltaBadge
-                    direction={delta.direction}
-                    text={formatPointsLabel(delta.deltaFraction)}
-                    real={delta.real}
-                    title={delta.title}
-                  />
-                )
-              ) : null}
-            </span>
-            {otherDrop && (
-              <span className="mt-1 flex w-full items-baseline justify-between gap-x-3 text-copy-14 text-secondary" title={otherDrop.title}>
-                <span className="min-w-0">
-                  {otherDrop.queryClass === rate.queryClass ? null : `${CLASS_TITLE_WORD[otherDrop.queryClass]} `}
-                  <span className="font-medium text-primary tabular-nums">{formatPercent(otherDrop.rate.rate, RatioUnits.fraction)}</span>
-                  {` ${otherDrop.signal}`}
-                </span>
-                <DeltaBadge direction="down" text={formatPointsLabel(otherDrop.deltaFraction)} real />
-              </span>
-            )}
-            {favorable && <span className="mt-1 w-full"><SentimentOverviewMetric value={row.item.sentiment} /></span>}
-          </div>
-        )}
-      </div>
+              {favorable && <span className="mt-1 w-full"><SentimentOverviewMetric value={row.item.sentiment} /></span>}
+            </div>
+          )}
+        </div>
 
-      {/* Cards in one row end on one line, also when one says more. */}
-      <div className={cn('mt-auto', small ? 'pt-2' : 'pt-3')}>
-        <OverviewSparkline
-          points={sparkPoints}
-          height={sparkHeight}
-          // Teal counts citations, here as in the project's own reports.
-          color={!isVisits && metric === 'cited' ? 'var(--cited)' : 'var(--you)'}
-          isPending={waiting || (!unavailable && (isVisits ? row.visits.isPending : row.reportPending))}
-          isError={!isVisits && row.reportError}
-          retryLabel={`Retry trend for ${row.displayName}`}
-          onRetry={row.retryReport}
-        />
-      </div>
-    </Link>
+        {/* Cards in one row end on one line, also when one says more. */}
+        <div className={cn('mt-auto', small ? 'pt-2' : 'pt-3')}>
+          <OverviewSparkline
+            points={sparkPoints}
+            height={sparkHeight}
+            // Teal counts citations, here as in the project's own reports.
+            color={!isVisits && metric === 'cited' ? 'var(--cited)' : 'var(--you)'}
+            isPending={waiting || (!unavailable && (isVisits ? row.visits.isPending : row.reportPending))}
+            isError={!isVisits && row.reportError}
+            retryLabel={`Retry trend for ${row.displayName}`}
+            onRetry={row.retryReport}
+          />
+        </div>
+      </Link>
+      {/* Beside the card, not in it: the card is a link itself. It stands where the line would. */}
+      {canConnect && isVisits && lacksVisits(row) && (
+        <div className={cn('pointer-events-none absolute bottom-0 left-0', small ? 'px-5' : 'px-6')} style={{ height: sparkHeight }}>
+          <ConnectLink row={row} />
+        </div>
+      )}
+    </div>
   )
 }
 
 function OverviewTableRow({
   row,
   queryClass,
+  canConnect,
   pendingSummary,
   showFavorable,
   onNavigate,
@@ -1409,6 +1445,7 @@ function OverviewTableRow({
   /** Some project in the list has a branded sentiment figure. */
   showFavorable: boolean
   queryClass: OverviewQueryClass
+  canConnect: boolean
   pendingSummary: boolean
   onNavigate: (target: { to: '/projects/$projectName' | '/projects/$projectName/activity'; params: { projectName: string }; search?: { queryClass: 'branded' } }) => void
 }) {
@@ -1539,9 +1576,14 @@ function OverviewTableRow({
           <div className="h-4 w-16 animate-pulse rounded bg-(--picked)" aria-busy="true" />
         ) : row.visits.failed ? (
           <span className="text-copy-14 text-caution">Could not load</span>
+        ) : lacksVisits(row) ? (
+          <div className="flex flex-col items-start gap-0.5">
+            <span className="text-copy-14 text-secondary">Not connected</span>
+            {canConnect && <ConnectLink row={row} short />}
+          </div>
         ) : row.visits.sessions === null ? (
           <span className="text-copy-14 text-secondary">
-            {!row.visits.connected ? 'Not connected' : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Not synced yet'}
+            {visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Not synced yet'}
           </span>
         ) : (
           <div className="flex flex-col gap-0.5 tabular-nums">
