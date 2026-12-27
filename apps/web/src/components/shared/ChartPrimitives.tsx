@@ -565,6 +565,8 @@ export interface TrendChartSeries {
   formatTick?: (value: number) => string
   /** A trend line never breaks: it joins across a missed reading unless this is `false`. */
   connectNulls?: boolean
+  /** Draws a broken line, for readings that do not compare with the others. */
+  dashed?: boolean
   /** Preserve isolated readings when missing neighbors leave no line segment. */
   showPoints?: boolean
 }
@@ -754,6 +756,7 @@ export function MultiAxisTrendChart({
             name={s.label}
             stroke={s.color}
             strokeWidth={2.25}
+            strokeDasharray={s.dashed ? '5 4' : undefined}
             dot={s.showPoints || everyPoint ? { r: everyPoint ? 3 : 2, strokeWidth: 0, fill: s.color } : false}
             activeDot={{ r: 5, strokeWidth: 2, stroke: s.color, fill: 'var(--color-bg)' }}
             connectNulls={s.connectNulls ?? connectNullsPolicy('per-day')}

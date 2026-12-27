@@ -1,18 +1,13 @@
 import { useId, useState, type ReactNode } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { ArrowDown, ArrowUp } from 'lucide-react'
 import {
   SeoAiStandings,
-  SeoKeywordGapKinds,
-  SeoKeywordGapSorts,
-  SeoRankedKeywordBands,
   type SeoAiStanding,
-  type SeoKeywordGap,
-  type SeoKeywordGapKind,
   type SeoOverview,
 } from '@canonry/canonry-contracts'
 import {
-  getApiV1ProjectsByNameSeoKeywordGapsOptions,
   getApiV1ProjectsByNameSeoRankedKeywordsOptions,
 } from '@canonry/canonry-api-client/react-query'
 import { heyClient } from '../../api.js'
@@ -23,8 +18,6 @@ import { MiddleTruncatedText } from '../shared/DataTableControls.js'
 
 const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const SHORT_ROWS = 5
-/** Gaps come as one row for each competitor, so more rows are read than searches shown. */
-const GAP_ROWS_READ = 50
 
 /** The address of one of the SEO page's reports, with the filters it opens on. */
 export interface SeoReportTarget {
@@ -68,7 +61,7 @@ const STANDINGS: Record<SeoAiStanding, { label: string; dot: string }> = {
   [SeoAiStandings.neither]: { label: 'Weak in both', dot: 'bg-(--line-control)' },
 }
 
-function ListSection({ title, note, action, children }: { title: string; note?: ReactNode; action?: ReactNode; children: (headingId: string) => ReactNode }) {
+export function ListSection({ title, note, action, children }: { title: string; note?: ReactNode; action?: ReactNode; children: (headingId: string) => ReactNode }) {
   const headingId = useId()
   return (
     <section aria-labelledby={headingId} className="min-w-0">
@@ -147,17 +140,7 @@ export function SeoAiAnswersList({ aiAnswers }: { aiAnswers: NonNullable<SeoOver
   )
 }
 
-/** Each search once, against the competitor that ranks highest for it. */
-export function bestGapPerSearch(gaps: readonly SeoKeywordGap[]): SeoKeywordGap[] {
-  const best = new Map<string, SeoKeywordGap>()
-  for (const gap of gaps) {
-    const held = best.get(gap.keyword)
-    if (!held || gap.competitorRankOrganic < held.competitorRankOrganic) best.set(gap.keyword, gap)
-  }
-  return [...best.values()]
-}
-
-function ShortTable({ headingId, columns, rows, empty }: {
+export function ShortTable({ headingId, columns, rows, empty }: {
   headingId: string
   columns: readonly { label: string; className?: string }[]
   rows: readonly { key: string; cells: readonly ReactNode[] }[]
@@ -186,54 +169,11 @@ function ShortTable({ headingId, columns, rows, empty }: {
   )
 }
 
-function volume(value: number | null): ReactNode {
+export function volume(value: number | null): ReactNode {
   return value === null ? <span className="text-copy-14 text-secondary">Not known</span> : INTEGER.format(value)
 }
 
-function GapList({ projectName, profileId, runId, kind }: { projectName: string; profileId: string; runId: string; kind: SeoKeywordGapKind }) {
-  const missing = kind === SeoKeywordGapKinds.missing
-  const gaps = useQuery({
-    ...getApiV1ProjectsByNameSeoKeywordGapsOptions({
-      client: heyClient, path: { name: projectName },
-      query: { profileId, runId, kind, sort: SeoKeywordGapSorts['-volume'], limit: GAP_ROWS_READ, offset: 0 },
-    }),
-    placeholderData: keepPreviousData,
-  })
-  const rows = bestGapPerSearch(gaps.data?.items ?? []).slice(0, SHORT_ROWS).map(gap => {
-    const rival = (
-      <span className="flex min-w-0 justify-end gap-1" title={gap.competitor.value}>
-        <span className="min-w-0 truncate">{gap.competitor.value}</span>
-        <span className="shrink-0"><span className="text-secondary">at</span> {INTEGER.format(gap.competitorRankOrganic)}</span>
-      </span>
-    )
-    return {
-      key: gap.keyword,
-      cells: [
-        <span key="search" title={gap.keyword}>{gap.keyword}</span>,
-        missing ? volume(gap.searchVolume) : gap.targetRankOrganic === null ? '' : INTEGER.format(gap.targetRankOrganic),
-        rival,
-      ],
-    }
-  })
-  return (
-    <ListSection
-      title={missing ? 'Searches you’re missing' : 'Competitors ahead of you'}
-      note={missing ? 'A competitor ranks and you don’t' : 'You both rank, they rank higher'}
-      action={<SeoReportLink projectName={projectName} target={{ seoView: 'gaps', seoGapKind: kind }} className="shrink-0">All gaps</SeoReportLink>}
-    >
-      {headingId => (
-        <ShortTable
-          headingId={headingId}
-          columns={[{ label: 'Search' }, missing ? { label: 'Volume', className: 'w-[136px] max-sm:w-[84px]' } : { label: 'You', className: 'w-[64px]' }, { label: 'Best competitor', className: missing ? 'w-[38%] max-sm:w-[34%]' : 'w-[44%] max-sm:w-[36%]' }]}
-          rows={rows}
-          empty={gaps.error ? `Could not load this list: ${extractErrorMessage(gaps.error)}` : 'Loading…'}
-        />
-      )}
-    </ListSection>
-  )
-}
-
-function pathOf(url: string | null): string {
+export function pathOf(url: string | null): string {
   if (!url) return 'Not supplied'
   try {
     const parsed = new URL(url)
@@ -241,6 +181,48 @@ function pathOf(url: string | null): string {
   } catch {
     return url
   }
+}
+
+/** How far a search moved since the update before, in places. */
+export function PlacesMoved({ change }: { change: number | null | undefined }) {
+  if (!change) return null
+  const Icon = change > 0 ? ArrowUp : ArrowDown
+  return (
+    <span className={cn('inline-flex items-center gap-0.5 tabular-nums', change > 0 ? 'text-positive' : 'text-negative')}>
+      <Icon aria-hidden="true" className="size-3.5" strokeWidth={2} />
+      <span className="sr-only">{change > 0 ? 'up' : 'down'} </span>
+      {INTEGER.format(Math.abs(change))}
+    </span>
+  )
+}
+
+function TopSearchesList({ projectName, overview }: { projectName: string; overview: SeoOverview }) {
+  const rows = overview.topRankedKeywords ?? []
+  if (rows.length === 0) return null
+  const since = overview.rankingsComparedWith
+  return (
+    <ListSection
+      title="Top searches"
+      note={since && `Change since ${formatSweepDay(since.observedAt)}`}
+      action={<SeoReportLink projectName={projectName} target={{ seoView: 'searches' }} className="shrink-0">All {INTEGER.format(overview.rankedKeywordCount)}</SeoReportLink>}
+    >
+      {headingId => (
+        <ShortTable
+          headingId={headingId}
+          columns={[{ label: 'Search' }, { label: 'Position', className: 'w-[92px]' }, { label: 'Volume', className: 'w-[84px]' }]}
+          rows={rows.slice(0, SHORT_ROWS).map((row, index) => ({
+            key: `${row.keyword}:${index}`,
+            cells: [
+              <span key="search" title={row.keyword}>{row.keyword}</span>,
+              <span key="position" className="inline-flex items-center justify-end gap-1.5">{row.rankOrganic === null ? '' : INTEGER.format(row.rankOrganic)}<PlacesMoved change={row.rankChange} /></span>,
+              volume(row.searchVolume),
+            ],
+          }))}
+          empty=""
+        />
+      )}
+    </ListSection>
+  )
 }
 
 function BestPagesList({ projectName, profileId, runId }: { projectName: string; profileId: string; runId: string }) {
@@ -251,19 +233,17 @@ function BestPagesList({ projectName, profileId, runId }: { projectName: string;
   const total = read.data?.totalPages ?? pages.length
   return (
     <ListSection
-      title="Your best pages"
-      note="By estimated visits"
+      title="Best pages"
       action={total > 0 && <SeoReportLink projectName={projectName} target={{ seoView: 'pages' }} className="shrink-0">All {INTEGER.format(total)}</SeoReportLink>}
     >
       {headingId => (
         <ShortTable
           headingId={headingId}
-          columns={[{ label: 'Page' }, { label: 'Searches', className: 'w-[88px] max-sm:w-[80px]' }, { label: 'Visits a month', className: 'w-[120px] max-sm:w-[76px]' }]}
+          columns={[{ label: 'Page' }, { label: 'Visits a month', className: 'w-[120px]' }]}
           rows={pages.slice(0, SHORT_ROWS).map((page, index) => ({
             key: page.url ?? `page-${index}`,
             cells: [
               <MiddleTruncatedText key="page" value={pathOf(page.url)} headLength={20} tailLength={12} title={page.url ?? undefined} />,
-              INTEGER.format(page.keywordCount),
               page.totalEstimatedTraffic === null ? <span className="text-copy-14 text-secondary">Not known</span> : INTEGER.format(Math.round(page.totalEstimatedTraffic)),
             ],
           }))}
@@ -274,45 +254,50 @@ function BestPagesList({ projectName, profileId, runId }: { projectName: string;
   )
 }
 
-/** The Overview's short lists: what to look at next, each opening the report it comes from. */
-export function SeoOverviewLists({ projectName, profileId, runId, overview }: {
+function CompetitorsList({ projectName, overview }: { projectName: string; overview: SeoOverview }) {
+  const rows = overview.topCompetitors ?? []
+  if (rows.length === 0) return null
+  const compared = rows.some(row => row.aheadOfYou !== null)
+  return (
+    <ListSection
+      title="Competitors on Google"
+      action={<SeoReportLink projectName={projectName} target={{ seoView: overview.keywordGapCount > 0 ? 'gaps' : 'rivals' }} className="shrink-0">Compare</SeoReportLink>}
+    >
+      {headingId => (
+        <ShortTable
+          headingId={headingId}
+          columns={[{ label: 'Competitor' }, { label: 'Same searches', className: 'w-[112px]' }, ...(compared ? [{ label: 'Ahead of you', className: 'w-[104px]' }] : [])]}
+          rows={rows.map(row => ({
+            key: row.domain,
+            cells: [
+              <span key="site" title={row.domain}>{row.label}</span>,
+              volume(row.sharedSearches),
+              ...(compared ? [volume(row.aheadOfYou)] : []),
+            ],
+          }))}
+          empty=""
+        />
+      )}
+    </ListSection>
+  )
+}
+
+/** The three short lists under the charts, each opening the report it comes from. */
+export function SeoRankingLists({ projectName, profileId, runId, overview }: {
   projectName: string
   profileId: string
   runId: string | null
   overview: SeoOverview
 }) {
-  const close = overview.closeToPage1Keywords ?? []
-  const closeTotal = overview.rankedKeywordBands?.pos11To20 ?? close.length
-  const gaps = overview.keywordGapCounts
   return (
-    <>
-      {overview.aiAnswers && <SeoAiAnswersList aiAnswers={overview.aiAnswers} />}
-      {runId && (
-        <div className="grid grid-cols-1 gap-x-14 gap-y-16 empty:hidden @min-[860px]:grid-cols-2">
-          {close.length > 0 && (
-            <ListSection
-              title="Almost on the first page"
-              note="Position 11 to 20"
-              action={<SeoReportLink projectName={projectName} target={{ seoView: 'searches', seoBand: SeoRankedKeywordBands['11-20'] }} className="shrink-0">All {INTEGER.format(closeTotal)}</SeoReportLink>}
-            >
-              {headingId => (
-                <ShortTable
-                  headingId={headingId}
-                  columns={[{ label: 'Search' }, { label: 'Position', className: 'w-[84px] max-sm:w-[72px]' }, { label: 'Volume', className: 'w-[136px] max-sm:w-[84px]' }]}
-                  rows={close.slice(0, SHORT_ROWS).map(row => ({
-                    key: row.keyword,
-                    cells: [<span key="search" title={row.keyword}>{row.keyword}</span>, row.rankOrganic === null ? '' : INTEGER.format(row.rankOrganic), volume(row.searchVolume)],
-                  }))}
-                  empty=""
-                />
-              )}
-            </ListSection>
-          )}
-          {gaps && gaps.outranked > 0 && <GapList projectName={projectName} profileId={profileId} runId={runId} kind={SeoKeywordGapKinds.outranked} />}
-          {gaps && gaps.missing > 0 && <GapList projectName={projectName} profileId={profileId} runId={runId} kind={SeoKeywordGapKinds.missing} />}
-          {overview.rankedKeywordCount > 0 && <BestPagesList projectName={projectName} profileId={profileId} runId={runId} />}
-        </div>
-      )}
-    </>
+    <ShortLists>
+      <TopSearchesList projectName={projectName} overview={overview} />
+      {runId && overview.rankedKeywordCount > 0 && <BestPagesList projectName={projectName} profileId={profileId} runId={runId} />}
+      <CompetitorsList projectName={projectName} overview={overview} />
+    </ShortLists>
   )
+}
+
+export function ShortLists({ children }: { children: ReactNode }) {
+  return <div className="grid grid-cols-1 gap-x-11 gap-y-14 empty:hidden @min-[700px]:grid-cols-2 @min-[960px]:grid-cols-3">{children}</div>
 }

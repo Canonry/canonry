@@ -28,11 +28,12 @@ function rankingsToAdd(profile: SeoProfile, context: SeoContext) {
   return supportedReports(connection, scope).filter(report => SITE_RANKINGS.includes(report) && (wholeDomains || report === SITE_RANKINGS[0]))
 }
 
-function rankingsOffer({ profile, context, evidenceRun, oldUpdate, mayAdd }: {
+export function rankingsOfferFor({ profile, context, evidenceRun, oldUpdate, mayAdd }: {
   profile: SeoProfile
   context: SeoContext
   evidenceRun: SeoRun | null
   oldUpdate: boolean
+  /** The reader may save search settings and start a paid update. */
   mayAdd: boolean
 }): RankingsOffer | null {
   if (oldUpdate) return null
@@ -47,7 +48,7 @@ function rankingsOffer({ profile, context, evidenceRun, oldUpdate, mayAdd }: {
 
 function offerText(offer: RankingsOffer, site: string): string {
   switch (offer) {
-    case 'add': return `See which searches ${site} ranks for on Google`
+    case 'add': return 'See every search you rank for'
     case 'next-update': return 'Google rankings arrive with the next update'
     case 'none-found': return `${site} does not rank on Google for any searches yet`
     default: { const unknown: never = offer; return unknown }
@@ -55,25 +56,20 @@ function offerText(offer: RankingsOffer, site: string): string {
 }
 
 /**
- * One line in place of the Overview when an update has other reports but no rankings: only what the reader can do or learn.
+ * One line among the Google figures when an update has other reports but no rankings: only what the reader can do or learn.
  * Adding them saves the settings for free. The update panel that follows names the size before anything is paid.
  */
-export function SeoMissingRankings({ projectName, site, profile, context, evidenceRun, oldUpdate, mayAdd, onUpdate }: {
+export function SeoMissingRankings({ offer, projectName, site, profile, context, onUpdate }: {
+  offer: RankingsOffer
   projectName: string
   site: string
   profile: SeoProfile
   context: SeoContext
-  evidenceRun: SeoRun | null
-  oldUpdate: boolean
-  /** The reader may save search settings and start a paid update. */
-  mayAdd: boolean
   onUpdate: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const offer = rankingsOffer({ profile, context, evidenceRun, oldUpdate, mayAdd })
-  if (!offer) return null
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
+    <div className="mt-auto flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
       <p className="min-w-0 text-copy-15 text-primary [overflow-wrap:anywhere]">{offerText(offer, site)}</p>
       {offer === 'add' && <Button type="button" size="lg" variant="outline" onClick={() => setOpen(true)}>Add rankings</Button>}
       {offer === 'add' && (

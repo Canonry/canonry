@@ -16,7 +16,7 @@ export const PAGE_CHOICES = [
   'conversionsReport', 'conversionsWindow', 'conversionsList', 'conversionsShow',
   'searchEngine', 'googlePeriod', 'googleShow', 'googlePair', 'googleRows', 'googleList', 'bingPeriod', 'bingReport', 'bingShow', 'bingPair', 'bingList', 'bingIndexList',
   'opportunitiesList',
-  'readinessShow', 'readinessList', 'seoTracked', 'seoGapKind', 'seoRivals',
+  'readinessShow', 'readinessList', 'seoTracked', 'seoGapKind', 'seoRivals', 'seoMove',
   'localShow', 'localList', 'backlinksShow', 'backlinksList', 'historyList', 'historyPeriod',
 ] as const
 export type PageChoiceName = (typeof PAGE_CHOICES)[number]

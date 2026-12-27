@@ -123,6 +123,30 @@ function trendEvidence(url: URL, overrides: Partial<SeoTrends> = {}) {
   }
   return json(data)
 }
+const rate = (numerator: number, denominator: number) => ({ numerator, denominator, rate: numerator / denominator })
+const aiAnswers = {
+  selection: { measurement: { completedAt: source.collectedAt } },
+  populations: [{
+    queryClass: 'non-brand', summary: { answerCount: 24, mentionCoverage: rate(14, 24), citationCoverage: rate(10, 24) },
+    comparison: { state: 'available', mentionCoverage: { state: 'available', previous: rate(12, 24), delta: 0.0833 }, citationCoverage: { state: 'unavailable', reason: 'incomplete' } },
+    breakdown: { providers: [{ provider: 'openai', queryCount: 8, answerCount: 8, mentionCoverage: rate(6, 8), citationCoverage: rate(5, 8) }] },
+  }],
+}
+/** What the overview borrows from the other pages: nothing, unless a test hands some over. */
+type Around = Partial<Record<'visibility' | 'clicks' | 'links' | 'queries' | 'pages', unknown>>
+function stubAround(around: Around) {
+  const own = globalThis.fetch
+  const page = { rows: [], totalMatching: 0, truncated: false, window: { startDate: null, endDate: null, latestDataDate: null, daysSinceLatestData: null } }
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    if (url.pathname.endsWith('/visibility-report')) return json(around.visibility ?? { selection: { measurement: { completedAt: null } }, populations: [] })
+    if (url.pathname.endsWith('/gsc/performance/daily')) return json(around.clicks ?? { totals: { clicks: 0, impressions: 0, ctr: 0, position: null, positionDays: 0, days: 0 }, daily: [] })
+    if (url.pathname.endsWith('/gsc/query-totals')) return json(around.queries ?? page)
+    if (url.pathname.endsWith('/gsc/top-pages')) return json(around.pages ?? page)
+    if (url.pathname.endsWith('/trends') && url.searchParams.has('surface')) return json(around.links ?? { project: 'example', surface: 'backlinks', window: null, startDate: null, endDate: null, groups: [] })
+    return own(request)
+  })
+}
 const clients: QueryClient[] = []
 afterEach(() => {
   cleanup()
@@ -140,10 +164,11 @@ function ObserveAeroView({ onContext }: { onContext: (context: AgentViewContext)
 
 async function mount(
   profileId: string | null = 'simple', runId?: string, extra: Record<string, string> = {},
-  { accountRole, onAeroContext, client = createQueryClient() }: { accountRole?: 'admin' | 'viewer'; onAeroContext?: (context: AgentViewContext) => void; client?: QueryClient } = {},
+  { accountRole, onAeroContext, client = createQueryClient(), around = {} }: { around?: Around; accountRole?: 'admin' | 'viewer'; onAeroContext?: (context: AgentViewContext) => void; client?: QueryClient } = {},
 ) {
   client.setDefaultOptions({ queries: { retry: false, gcTime: 0, staleTime: Infinity }, mutations: { retry: false } })
   clients.push(client)
+  stubAround(around)
   const text = (value: unknown) => typeof value === 'string' && value ? value : undefined
   const root = createRootRoute({
     validateSearch: (search: Record<string, unknown>) => ({
@@ -235,19 +260,24 @@ test('SEO opens on Overview trends and keeps detail reads pinned to the selected
   await screen.findByText('example.com · Google, United States · Updated Oct 20')
   expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeTruthy()
 
-  // Numbers + chart table (unbroken line across measured readings only).
-  expect(await screen.findByRole('tab', { name: /Searches you rank for 721 Was 488 on Jul 20/, selected: true })).toBeTruthy()
-  const keywordsTimeline = screen.getByRole('table', { name: 'Searches you rank for per day' })
-  expect(within(keywordsTimeline).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['488', '721'])
-
-  fireEvent.click(screen.getByRole('tab', { name: /Estimated visits a month 98/ }))
-  const trafficTimeline = await screen.findByRole('table', { name: 'Estimated visits a month per day' })
-  expect(within(trafficTimeline).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['62', '98'])
+  // Numbers, then a chart of the updates that measured them.
+  const google = screen.getByRole('region', { name: 'On Google' })
+  await within(google).findByText('was 488 on Jul 20')
+  expect(google.textContent).toContain('Ranked searches721')
+  expect(google.textContent).toContain('Estimated visits98was 62 on Jul 20')
+  const visits = screen.getByRole('table', { name: 'Estimated visits a month over time' })
+  expect(within(visits).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['62', '98'])
+  // This source does not split its searches by position, so their total stands in.
+  expect(within(screen.getByRole('table', { name: 'Searches you rank for over time' })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['488', '721'])
+  // Nothing on this page speaks of figures the site does not have.
+  expect(screen.queryByRole('region', { name: 'In AI answers' })).toBeNull()
+  expect(within(google).queryByText('Clicks')).toBeNull()
 
   // Period menu switches to 30d and shows the single-reading note.
   fireEvent.click(screen.getByRole('button', { name: 'Last 180 days' }))
   fireEvent.click(within(screen.getByRole('menu', { name: 'Time period' })).getByRole('menuitemradio', { name: 'Last 30 days' }))
-  await screen.findAllByText('One reading in this period')
+  await screen.findByText('Too few updates in this period for a chart. Pick a longer one.')
+  expect(google.textContent).toContain('Ranked searches721')
   expect(reads.filter(url => url.pathname.endsWith('/trends')).map(url => Object.fromEntries(url.searchParams))).toEqual([
     { profileId: 'simple', days: '180' },
     { profileId: 'simple', days: '30' },
@@ -266,7 +296,7 @@ test('SEO opens on Overview trends and keeps detail reads pinned to the selected
   expect(within(table).getByText('saved keyword')).toBeTruthy()
   expect(within(table).getByText('/saved')).toBeTruthy()
   const initialRead = reads.find(url => url.pathname.endsWith('/ranked-keywords') && url.searchParams.get('limit') === '10')!
-  expect(Object.fromEntries(initialRead.searchParams)).toEqual({ profileId: 'simple', runId: 'saved-simple', limit: '10', offset: '0', sort: '-traffic' })
+  expect(Object.fromEntries(initialRead.searchParams)).toEqual({ profileId: 'simple', runId: 'saved-simple', limit: '10', offset: '0', sort: '-traffic', includeSearchConsole: 'true' })
 
   // Switching sites via Site menu updates seoProfileId and pins reads to the chosen site's profile & run.
   fireEvent.click(screen.getByRole('button', { name: 'example.com' }))
@@ -325,7 +355,7 @@ test('SEO keeps the period menu when a 30d window has no rankings and recovers w
 
   await mount()
 
-  const timeline = await screen.findByRole('table', { name: 'Searches you rank for per day' })
+  const timeline = await screen.findByRole('table', { name: 'Searches you rank for over time' })
   expect(within(timeline).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['488', '521'])
   expect(screen.getByText('example.com · Google, United States · Updated Oct 20')).toBeTruthy()
   expect(screen.getByText('Partial results')).toBeTruthy()
@@ -333,12 +363,12 @@ test('SEO keeps the period menu when a 30d window has no rankings and recovers w
   // Switch to 30d: no measured reading in window, yet PeriodMenu stays visible.
   fireEvent.click(screen.getByRole('button', { name: 'Last 180 days' }))
   fireEvent.click(within(screen.getByRole('menu', { name: 'Time period' })).getByRole('menuitemradio', { name: 'Last 30 days' }))
-  await screen.findByText('No trend for this report')
+  await screen.findByText('Too few updates in this period for a chart. Pick a longer one.')
 
   const periodTrigger = screen.getByRole('button', { name: 'Last 30 days' })
   fireEvent.click(periodTrigger)
   fireEvent.click(within(screen.getByRole('menu', { name: 'Time period' })).getByRole('menuitemradio', { name: 'Last 180 days' }))
-  const recovered = await screen.findByRole('table', { name: 'Searches you rank for per day' })
+  const recovered = await screen.findByRole('table', { name: 'Searches you rank for over time' })
   expect(within(recovered).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['488', '521'])
 })
 
@@ -447,7 +477,12 @@ test('a project with only search demand charts it by month and offers rankings o
     })
     if (url.pathname.endsWith('/profiles')) return json({ profiles: [profile] })
     if (url.pathname.endsWith('/profiles/simple')) return json(profile)
-    if (url.pathname.endsWith('/overview')) return json({ ...overview({ ...profile, capabilities: ['keyword-metrics'] }), keywordMetricsCount: 3 })
+    if (url.pathname.endsWith('/overview')) return json({ ...overview({ ...profile, capabilities: ['keyword-metrics'] }), keywordMetricsCount: 3,
+      demand: {
+        monthly: { points: [month(7, 1200), month(8, 400), month(9, 910)], searchCount: 2, totalSearchCount: 3, latest: month(9, 910), busiest: month(7, 1200) },
+        difficulty: { easy: 1, medium: 0, hard: 1 }, top: [{ keyword: 'busy search', searchVolume: 900, keywordDifficulty: 5 }, { keyword: 'quiet search', searchVolume: 10, keywordDifficulty: 60 }],
+      },
+    })
     if (url.pathname.endsWith('/keyword-metrics')) return json({
       runId: saved.id, total: 3, limit: 100, offset: 0,
       items: [row('quiet search', 10, 60), row('unknown search', null, null), row('busy search', 900, 5)],
@@ -456,7 +491,25 @@ test('a project with only search demand charts it by month and offers rankings o
     throw new Error(`Unexpected demand-only request ${request.method} ${url.pathname}`)
   })
 
-  await mount()
+  await mount('simple', undefined, {}, { around: { visibility: aiAnswers, clicks: {
+    totals: { clicks: 749, impressions: 11501, ctr: 0.065, position: 8.2, positionDays: 2, days: 2 },
+    daily: [{ date: '2026-10-18', clicks: 20, impressions: 300, ctr: 0.06, position: 8 }, { date: '2026-10-19', clicks: 28, impressions: 320, ctr: 0.08, position: 8.4 }],
+  }, queries: { rows: [{ query: 'roof cost', clicks: 378, impressions: 900, ctr: 0.4, position: 7.34, days: 9, source: 'google' }], totalMatching: 1, truncated: false } } })
+  // The same page without rankings: Search Console and search demand fill it.
+  const google = await screen.findByRole('region', { name: 'On Google' })
+  await within(google).findByText('749')
+  expect(within(google).getAllByRole('term').map(term => term.textContent)).toEqual(['Clicks', 'Times shown', 'Monthly volume', 'Average position'])
+  expect(google.textContent).toContain('Monthly volume910in Sep')
+  const answers = screen.getByRole('region', { name: 'In AI answers' })
+  expect(answers.textContent).toContain('Mentioned58.3%')
+  expect(answers.textContent).toContain('8.3 pts')
+  expect(within(answers).getByRole('table').textContent).toContain('OpenAI75.0%62.5%')
+  expect(within(screen.getByRole('table', { name: 'Monthly volume of your searches' })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['1,200', '400', '910'])
+  expect(within(screen.getByRole('table', { name: 'Clicks from Google each day' })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['20', '28'])
+  expect(within(screen.getByRole('complementary', { name: 'How hard your searches are' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Easy1', 'Medium0', 'Hard1'])
+  expect(within(screen.getByRole('table', { name: 'Queries people clicked' })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['roof cost', '378', '7.3'])
+  expect(document.body.textContent).not.toMatch(/ranking/i)
+  fireEvent.click(screen.getByRole('link', { name: 'All searches' }))
   // The server's months and totals, with the searches they cover.
   expect(await screen.findByRole('img', { name: 'Monthly volume per month' })).toBeTruthy()
   expect(screen.getByText('in Sep 2026, 2 of 3 searches')).toBeTruthy()
@@ -475,7 +528,7 @@ test('a project with only search demand charts it by month and offers rankings o
   mayWrite = true
   mayRead = false
   await mount()
-  await screen.findByRole('table', { name: '3 searches' })
+  await screen.findByRole('complementary', { name: 'How hard your searches are' })
   expect(screen.queryByRole('button', { name: 'Add rankings' })).toBeNull()
   cleanup()
 
@@ -1281,6 +1334,47 @@ test('Searches and Pages show Where you rank, In AI Visibility notes, Any positi
   expect(within(pagesTable).getByText('and 9 more')).toBeTruthy()
 })
 
+test('Searches filters by move on the server, and keeps its other columns behind one menu', async () => {
+  pinClockIn2026()
+  window.localStorage.clear()
+  const asked: Record<string, string>[] = []
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    if (url.pathname.endsWith('/context')) return json(context)
+    if (url.pathname.endsWith('/profiles')) return json({ profiles: [simple] })
+    if (url.pathname.endsWith('/overview')) return json({ ...overview(simple), rankedKeywordCount: 2 })
+    if (url.pathname.endsWith('/trends')) return trendEvidence(url)
+    if (url.pathname.endsWith('/ranked-keywords')) {
+      asked.push(Object.fromEntries(url.searchParams))
+      const rows = [
+        { ...ranked, keyword: 'climbing', rankOrganic: 2, previousRank: 5, rankChange: 3, searchConsole: { clicks: 12, impressions: 340 }, serpFeatures: ['organic', 'local_pack', 'people_also_ask'] },
+        { ...ranked, keyword: 'slipping', rankOrganic: 6, previousRank: 4, rankChange: -2, searchConsole: null },
+      ]
+      const items = url.searchParams.get('move') === 'down' ? rows.slice(1) : rows
+      return json({ runId: saved.id, total: items.length, limit: 10, offset: 0, items, comparedWith: { runId: 'before', observedAt: '2026-09-20T12:00:00Z' }, moveCounts: { up: 1, down: 1, same: 0 }, searchConsoleWindow: { startDate: '2026-09-20', endDate: '2026-10-19' } })
+    }
+    throw new Error(`Unexpected request ${request.method} ${url.pathname}`)
+  })
+  await mount('simple', undefined, { seoView: 'searches' })
+  const table = await screen.findByRole('table', { name: 'Searches you rank for' })
+  const cells = () => within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').map(cell => cell.textContent))
+  await waitFor(() => expect(cells()[0]!.slice(0, 5)).toEqual(['climbing', '2', 'up 3', '0', '']))
+  expect(within(table).queryByRole('columnheader', { name: 'Clicks' })).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Columns 6 of 11' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Show every column' }))
+  // Search Console reported nothing for the second search, which is not a zero.
+  expect(cells().map(row => row.slice(5, 10))).toEqual([
+    ['12', '340', '43', '$2.31', 'People also ask, Map and local results'],
+    ['', '', '43', '$2.31', 'Featured answer'],
+  ])
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Moved down 1' }))
+  await waitFor(() => expect(cells().map(row => row[0])).toEqual(['slipping']))
+  expect(asked.at(-1)).toMatchObject({ move: 'down', includeSearchConsole: 'true' })
+  window.localStorage.clear()
+})
+
 test('a failed trend read leaves Where you rank and the Gaps investigation usable', async () => {
   pinClockIn2026()
   const requests: Request[] = []
@@ -1310,8 +1404,8 @@ test('a failed trend read leaves Where you rank and the Gaps investigation usabl
   await mount('research')
 
   const rail = await screen.findByRole('complementary', { name: 'Where you rank' })
-  expect(within(rail).getByText('8 searches')).toBeTruthy()
-  expect(screen.getByText('No trend for this report')).toBeTruthy()
+  expect(within(rail).getByText('All 8 searches')).toBeTruthy()
+  expect(await screen.findByText('Could not load the charts')).toBeTruthy()
 
   selectReport('Gaps')
   const outrankedTab = await screen.findByRole('tab', { name: /^They rank higher\s*3$/ })
@@ -1904,14 +1998,9 @@ test('a refused start is not sent again: the size is checked first', async () =>
   expect(new Set(starts.map(start => start.idempotencyKey)).size).toBe(3)
 })
 
-test('Overview lists AI answers, searches close to page one, gaps and pages, and each opens its report', async () => {
+test('Overview shows positions, the results page, moves, pages and competitors, and each list opens its report', async () => {
   pinClockIn2026()
   const profile: SeoProfile = { ...research, capabilities: [...research.capabilities, 'ranked-keywords', 'domain-intelligence'] }
-  const gap = (keyword: string, competitor: string, position: number, kind: string) => ({
-    target: profile.targets[0], competitor: { kind: 'domain', value: competitor, includeSubdomains: true }, keyword,
-    targetRankOrganic: kind === 'missing' ? null : 12, competitorRankOrganic: position, targetUrl: null, competitorUrl: null,
-    searchVolume: 900, keywordDifficulty: null, cpcUsd: null, kind, rankGap: null, provenance: source,
-  })
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url)
     if (url.pathname.endsWith('/context')) return json(context)
@@ -1922,19 +2011,22 @@ test('Overview lists AI answers, searches close to page one, gaps and pages, and
         summary: { ...overview(simple).summary!, estimatedOrganicTrafficValueUsd: 4200 },
         rankedKeywordCount: 9,
         rankedKeywordBands: { top3: 2, pos4To10: 3, pos11To20: 4, pos21Plus: 0, unranked: 0 },
-        closeToPage1Keywords: [{ ...ranked, keyword: 'nearly there', rankOrganic: 12, searchVolume: 700 }],
+        topRankedKeywords: [
+          { keyword: 'climbing', url: null, rankOrganic: 2, searchVolume: 2400, estimatedTraffic: null, trackedInAiVisibility: false, previousRank: 5, rankChange: 3 },
+          { keyword: 'seen first now', url: null, rankOrganic: 4, searchVolume: null, estimatedTraffic: null, trackedInAiVisibility: false, previousRank: null, rankChange: null },
+        ],
+        rankingsComparedWith: { runId: 'before', observedAt: '2026-09-20T12:00:00Z' },
+        resultsFeatures: [{ feature: 'questions', searchCount: 6 }, { feature: 'local', searchCount: 3 }],
+        topCompetitors: [{ domain: 'rival.com', label: 'Rival', sharedSearches: 214, aheadOfYou: 118 }],
         keywordGapCount: 3,
         keywordGapCounts: { missing: 1, outranked: 2, shared: 0 },
         aiAnswers: { checkedAt: source.collectedAt, total: 1, items: [{ keyword: 'asked everywhere', rankOrganic: 3, answerCount: 8, mentionedCount: 1, standing: 'google-only' }] },
       } satisfies SeoOverview)
     }
-    if (url.pathname.endsWith('/trends')) return trendEvidence(url)
-    if (url.pathname.endsWith('/keyword-gaps')) {
-      const items = url.searchParams.get('kind') === 'missing'
-        ? [gap('never seen', 'rival.com', 5, 'missing')]
-        : [gap('beaten twice', 'rival.com', 7, 'outranked'), gap('beaten twice', 'closest.com', 2, 'outranked')]
-      return json({ runId: 'saved-research', total: items.length, limit: 50, offset: 0, items })
-    }
+    if (url.pathname.endsWith('/trends')) return trendEvidence(url, { points: [
+      { ...firstTrendPoint, positionBands: { top3: 20, pos4To10: 80, pos11To20: 90, pos21Plus: 298 } }, trendGap,
+      { ...lastTrendPoint, positionBands: { top3: 28, pos4To10: 95, pos11To20: 120, pos21Plus: 478 } },
+    ] })
     if (url.pathname.endsWith('/ranked-keywords')) {
       return json({
         runId: 'saved-research', total: 9, limit: 1, offset: 0, items: [ranked], totalPages: 2,
@@ -1952,16 +2044,18 @@ test('Overview lists AI answers, searches close to page one, gaps and pages, and
   expect(await screen.findByText('$4,200')).toBeTruthy()
   const answers = await screen.findByRole('table', { name: 'On Google and in AI answers' })
   expect(within(answers).getByText('asked everywhere').closest('tr')!.textContent).toBe('asked everywhere31 of 8On page one, rarely in AI answers')
-  expect(within(screen.getByRole('table', { name: 'Almost on the first page' })).getByText('nearly there').closest('tr')!.textContent).toBe('nearly there12700')
-  // One row for the search, against the competitor that ranks highest.
-  const ahead = screen.getByRole('table', { name: 'Competitors ahead of you' })
-  await waitFor(() => expect(within(ahead).getAllByRole('row').slice(1).map(row => row.textContent)).toEqual(['beaten twice12closest.comat 2']))
-  const pages = screen.getByRole('table', { name: 'Your best pages' })
+  expect(within(screen.getByRole('table', { name: 'Searches by position' })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['20', '80', '90', '298', '28', '95', '120', '478'])
+  expect(within(screen.getByRole('complementary', { name: 'Also on the results page' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(['People also ask6', 'Map and local results3'])
+  // A search the update before did not hold shows no move, and nothing calls it new.
+  expect(within(screen.getByRole('table', { name: 'Top searches' })).getAllByRole('row').slice(1).map(row => row.textContent)).toEqual(['climbing2up 32,400', 'seen first now4Not known'])
+  expect(screen.getByText('Change since Sep 20')).toBeTruthy()
+  expect(within(screen.getByRole('table', { name: 'Competitors on Google' })).getAllByRole('row').slice(1).map(row => row.textContent)).toEqual(['Rival214118'])
+  const pages = screen.getByRole('table', { name: 'Best pages' })
   await waitFor(() => expect(within(pages).getAllByRole('row').slice(1).map(row => row.querySelector('td')!.textContent)).toEqual(['/big', '/small']))
 
-  fireEvent.click(screen.getByRole('link', { name: 'All 4' }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ seoProfileId: 'research', seoView: 'searches', seoBand: '11-20' }))
-  expect(await screen.findByRole('button', { name: 'Position 11 to 20' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('link', { name: 'All 721 searches' }))
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ seoProfileId: 'research', seoView: 'searches' }))
+  expect(await screen.findByRole('button', { name: 'Any position' })).toBeTruthy()
 })
 
 test.each([
@@ -1988,8 +2082,8 @@ test('after a change of source the earlier readings are a line of their own and 
   } satisfies SeoTrends)
   await mount()
   await screen.findByText('This report changed source. Earlier readings are from Former account. Two sources count differently, so they are not compared.')
-  const table = screen.getByRole('table', { name: /^Searches you rank for per day.*the source used before$/ })
+  const table = screen.getByRole('table', { name: 'Searches you rank for over time' })
+  expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Update', 'Managed SEO source', 'Former account'])
   expect(within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').map(cell => cell.textContent))).toEqual([['Not recorded', '488'], ['721', 'Not recorded']])
-  expect(screen.getByRole('checkbox', { name: 'Former account' })).toBeTruthy()
-  expect(screen.queryByText(/^Was /)).toBeNull()
+  expect(screen.queryByText(/^was /)).toBeNull()
 })

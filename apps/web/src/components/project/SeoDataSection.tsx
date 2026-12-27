@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, queryOptions, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { AlertTriangle, ChevronRight, Earth, Search } from 'lucide-react'
@@ -13,15 +13,16 @@ import {
   SeoMarketRankingOutcomes,
   SeoMarketRankingSorts,
   SeoRankedKeywordBands,
+  SeoRankedKeywordMoves,
   SeoRankedKeywordSorts,
   SeoRunStatuses,
   SEO_MARKET_RANKING_LOWER_FILTER,
   SEO_TREND_DEFAULT_DAYS,
-  formatCalendarDay,
   hostOf,
   seoMarketRankingSortSchema,
   seoRankedKeywordBandSchema,
   seoRankedKeywordSortSchema,
+  seoResultsFeaturesOf,
   seoTrendDaysSchema,
   type SeoCompetitor,
   type SeoCompetitorList,
@@ -44,6 +45,7 @@ import {
   type SeoQuote,
   type SeoRankedKeywordBand,
   type SeoRankedKeywordList,
+  type SeoRankedKeywordMove,
   type SeoRankedKeywordPage,
   type SeoRankedKeywordRow,
   type SeoRankedKeywordSort,
@@ -51,7 +53,6 @@ import {
   type SeoSyncInput,
   type SeoTrendDays,
   type SeoTrendMetric,
-  type SeoTrends,
 } from '@canonry/canonry-contracts'
 import {
   getApiV1ProjectsByNameSeoCompetitors,
@@ -93,7 +94,6 @@ import { trackRun } from '../../lib/run-tracker-store.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import { seoReportNames } from '../../lib/seo-report-names.js'
 import { addToast } from '../../lib/toast-store.js'
-import { trackUiFilterChange } from '../../lib/ui-telemetry.js'
 import { cn } from '../../lib/utils.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { ActionMenu } from '../shared/ActionMenu.js'
@@ -103,7 +103,6 @@ import { EmptyState } from '../shared/EmptyState.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
-import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { SortableHeader, compareNullsLast, nextSort, type TableSort } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
@@ -116,10 +115,12 @@ import {
   SheetTitle,
 } from '../ui/sheet.js'
 import { RankingsStart, languageChoices, supportedReports } from './RankingsSetup.js'
-import { SeoOverviewLists, seoReportSearch } from './SeoOverviewLists.js'
+import type { ReportColumn } from './GscReportTable.js'
+import { ColumnsMenu, ExportRows, useReportColumns } from './ReportTools.js'
+import { resultsFeatureName, SeoOverviewView, whereYouRank } from './SeoOverview.js'
+import { PlacesMoved, seoReportSearch } from './SeoOverviewLists.js'
 import { byFullestProfile } from '../../lib/seo-profiles.js'
-import { dailyReadings, seoTrendSeries, sourceChangeNote, type DomainTrendMetricKey } from '../../lib/seo-trend-series.js'
-import { SeoMissingRankings } from './SeoMissingRankings.js'
+import { rankingsOfferFor, SeoMissingRankings } from './SeoMissingRankings.js'
 import { OtherSourceReports, SeoSourceMenu, seoSourceLabel } from './SeoSourceMenu.js'
 
 const INITIAL_ROWS = 10
@@ -129,7 +130,6 @@ const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const NUMBER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
 const COMPACT_NUMBER = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
-const WHOLE_USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
 
 type RankingsReportView = 'overview' | 'searches' | 'tracked' | 'pages' | 'demand' | 'gaps' | 'rivals'
 type TrackedFilterTab = 'all' | 'first' | 'lower' | 'none' | 'ahead'
@@ -285,12 +285,6 @@ function latestRefreshCaveat(latest: SeoRun | null | undefined, evidence: SeoRun
   return null
 }
 
-function hasSummaryBands(summary: SeoOverview['summary']): boolean {
-  if (!summary) return false
-  return [summary.top1, summary.top2To3, summary.top4To10, summary.top11To20, summary.beyond20]
-    .some(value => value != null && value > 0)
-}
-
 /**
  * The report an address asks for. Links saved while one view held the totals and both lists say `ranks`:
  * the ones that filtered a list open that list.
@@ -324,43 +318,6 @@ function requestedView({ seoView, seoGroup, seoBand, seoQ, seoSort }: RankingsSe
       return seoView ? 'overview' : null
     default:
       return null
-  }
-}
-
-/** How many searches sit in each range of positions: the site's totals, else the saved searches. */
-function whereYouRank(overview: SeoOverview): { items: RankedListItem[]; footer: string; allTotal: number } | null {
-  const s = overview.summary
-  if (s && hasSummaryBands(s)) {
-    const top3 = (s.top1 ?? 0) + (s.top2To3 ?? 0)
-    const b4To10 = s.top4To10 ?? 0
-    const b11To20 = s.top11To20 ?? 0
-    const b21Plus = s.beyond20 ?? 0
-    const total = top3 + b4To10 + b11To20 + b21Plus
-    if (total === 0) return null
-    return {
-      items: [
-        { key: 'top3', label: 'Top 3', value: INTEGER.format(top3), ratio: top3 / total },
-        { key: '4-10', label: '4 to 10', value: INTEGER.format(b4To10), ratio: b4To10 / total },
-        { key: '11-20', label: '11 to 20', value: INTEGER.format(b11To20), ratio: b11To20 / total },
-        { key: '21+', label: '21 and lower', value: INTEGER.format(b21Plus), ratio: b21Plus / total },
-      ] satisfies RankedListItem[],
-      footer: `All ${INTEGER.format(total)} ${total === 1 ? 'search' : 'searches'}`,
-      allTotal: total,
-    }
-  }
-  const b = overview.rankedKeywordBands
-  if (!b || overview.rankedKeywordCount === 0) return null
-  const total = b.top3 + b.pos4To10 + b.pos11To20 + b.pos21Plus
-  if (total === 0) return null
-  return {
-    items: [
-      { key: 'top3', label: 'Top 3', value: INTEGER.format(b.top3), ratio: b.top3 / total },
-      { key: '4-10', label: '4 to 10', value: INTEGER.format(b.pos4To10), ratio: b.pos4To10 / total },
-      { key: '11-20', label: '11 to 20', value: INTEGER.format(b.pos11To20), ratio: b.pos11To20 / total },
-      { key: '21+', label: '21 and lower', value: INTEGER.format(b.pos21Plus), ratio: b.pos21Plus / total },
-    ] satisfies RankedListItem[],
-    footer: `${INTEGER.format(total)} ${total === 1 ? 'search' : 'searches'}`,
-    allTotal: total,
   }
 }
 
@@ -709,7 +666,7 @@ function RankingsWorkspace({
     const data = overview.data
     if (!data) return []
     const items: Array<{ value: RankingsReportView; label: string }> = []
-    if (data.summary !== null || data.rankedKeywordCount > 0 || data.marketRankingCount > 0) {
+    if (data.summary !== null || data.rankedKeywordCount > 0 || data.marketRankingCount > 0 || data.keywordMetricsCount > 0) {
       items.push({ value: 'overview', label: REPORT_VIEW_LABELS.overview })
     }
     if (data.rankedKeywordCount > 0) {
@@ -831,6 +788,15 @@ function RankingsWorkspace({
     />
   )
 
+  const hasRankings = Boolean(overview.data && (overview.data.summary !== null || overview.data.rankedKeywordCount > 0 || overview.data.marketRankingCount > 0))
+  const trackedOnly = overview.data && overview.data.summary === null && overview.data.rankedKeywordCount === 0 ? overview.data.marketRankingSummary : null
+  const missing = overview.data && !hasRankings && rankingsOfferFor({
+    profile, context, evidenceRun: overview.data.evidenceRun, oldUpdate: selectedRunId !== undefined, mayAdd: canAdminRun && canWriteProject && !activeRun,
+  })
+  const rankingsOffer = missing && (
+    <SeoMissingRankings offer={missing} projectName={projectName} site={siteLabel} profile={profile} context={context} onUpdate={openUpdate} />
+  )
+
   return (
     <section aria-label="SEO" className="min-w-0 space-y-8">
       <PageHead
@@ -934,33 +900,35 @@ function RankingsWorkspace({
               </div>
           </div>
 
-          {!views.some(view => view.value === 'overview') && (
-            <SeoMissingRankings
-              projectName={projectName}
-              site={siteLabel}
-              profile={profile}
-              context={context}
-              evidenceRun={overview.data.evidenceRun}
-              oldUpdate={selectedRunId !== undefined}
-              mayAdd={canAdminRun && canWriteProject && !activeRun}
-              onUpdate={openUpdate}
-            />
-          )}
-
           <div {...(views.length > 1 ? { id: `${viewTabsId}-panel`, role: 'tabpanel', 'aria-labelledby': `${viewTabsId}-${activeView}` } : {})}>
             {activeView === 'overview' && (
               <SeoOverviewView
                 projectName={projectName}
+                projectDomain={projectDomain}
                 profile={profile}
                 runId={overview.data.evidenceRunId}
                 overview={overview.data}
-                trends={trends.data}
-                trendsFetching={trends.isFetching}
+                trends={selectedRunId ? undefined : trends.data}
+                trendsFailed={trends.isError}
                 hasMultipleReadings={hasMultipleReadings}
-                otherSources={selectedRunId ? [] : siteProfiles
+                oldUpdate={selectedRunId !== undefined}
+                offer={rankingsOffer}
+                trackedOutcomes={trackedOnly && (
+                  <TrendCard
+                    name="Tracked query outcomes"
+                    variant="v8"
+                    frame="none"
+                    mode="single"
+                    showChartData={false}
+                    groups={[{ key: 'tracked', figures: trackedFigures(trackedOnly.totals, trackedOnly.depth) }]}
+                    selected={[]}
+                    onSelect={() => {}}
+                    minimumReadings={999999}
+                  />
+                )}
+                otherSources={!selectedRunId && siteProfiles
                   .filter(item => item.id !== profile.id && item.connectionId !== profile.connectionId)
-                  .map(item => ({ profile: item, label: seoSourceLabel(context, item) }))}
-                onOpenSource={onSelectSiteProfile}
+                  .map(item => <OtherSourceReports key={item.id} projectName={projectName} profile={profile} other={item} label={seoSourceLabel(context, item)} onOpen={onSelectSiteProfile} />)}
               />
             )}
 
@@ -973,7 +941,7 @@ function RankingsWorkspace({
                 selectedRunId={selectedRunId}
                 byPage={activeView === 'pages'}
                 rankedTotal={overview.data.rankedKeywordCount}
-                allSearchesTotal={whereYouRank(overview.data)?.allTotal ?? overview.data.summary?.organicKeywords ?? overview.data.rankedKeywordCount}
+                allSearchesTotal={whereYouRank(overview.data)?.total ?? overview.data.summary?.organicKeywords ?? overview.data.rankedKeywordCount}
                 hasPastReadings={hasMultipleReadings}
                 days={days}
               />
@@ -1383,191 +1351,48 @@ function UpdateRankingsSheet({
 /* ---------- Overview ---------- */
 
 
-function SeoOverviewView({
-  projectName,
-  profile,
-  runId,
-  overview,
-  trends,
-  trendsFetching,
-  hasMultipleReadings,
-  otherSources,
-  onOpenSource,
-}: {
-  projectName: string
-  profile: SeoProfile
-  runId: string | null
-  overview: SeoOverview
-  trends: SeoTrends | undefined
-  trendsFetching: boolean
-  hasMultipleReadings: boolean
-  otherSources: readonly { profile: SeoProfile; label: string }[]
-  onOpenSource: (profileId: string, view: string) => void
-}) {
-  const navigate = useNavigate()
-  const search = useSearch({ strict: false }) as RankingsSearchParams
-  const whereHeadingId = useId()
+type RankedColumn = ReportColumn<SeoRankedKeywordRow> & {
+  /** Both orders of the server's own sort, where it has one. */
+  sorts?: readonly [asc: SeoRankedKeywordSort, desc: SeoRankedKeywordSort]
+}
+const RANKED_COLUMNS: readonly RankedColumn[] = [
+  { key: 'keyword', label: 'Search', sorts: [SeoRankedKeywordSorts.keyword, SeoRankedKeywordSorts['-keyword']], value: row => row.keyword,
+    render: row => (
+      <div className="who flex items-center gap-3 overflow-hidden">
+        <span className="truncate font-medium text-primary" title={row.keyword}>{row.keyword}</span>
+        {row.trackedInAiVisibility && <span className="shrink-0 text-copy-14 text-secondary">In AI Visibility</span>}
+      </div>
+    ) },
+  { key: 'rank', label: 'Position', width: 'w-[92px]', number: true, sorts: [SeoRankedKeywordSorts.rank, SeoRankedKeywordSorts['-rank']], value: row => row.rankOrganic },
+  { key: 'change', label: 'Change', width: 'w-[92px]', number: true, help: 'Places moved since the update before. Empty when that update did not list the search', value: row => row.rankChange,
+    render: row => row.rankChange === 0 ? <span className="text-copy-14 text-secondary">Same</span> : <PlacesMoved change={row.rankChange} /> },
+  { key: 'volume', label: 'Volume', width: 'w-[110px]', number: true, help: 'How often people search this on Google in an average month', sorts: [SeoRankedKeywordSorts.volume, SeoRankedKeywordSorts['-volume']], value: row => row.searchVolume },
+  { key: 'traffic', label: 'Visits a month', width: 'w-[132px]', number: true, help: 'Estimated from the position and the volume', sorts: [SeoRankedKeywordSorts.traffic, SeoRankedKeywordSorts['-traffic']], value: row => row.estimatedTraffic, render: row => formatVisits(row.estimatedTraffic) },
+  { key: 'clicks', label: 'Clicks', width: 'w-[92px]', number: true, more: true, help: 'Counted by Google Search Console in the last 30 days', value: row => row.searchConsole?.clicks },
+  { key: 'shown', label: 'Times shown', width: 'w-[116px]', number: true, more: true, help: 'Counted by Google Search Console in the last 30 days', value: row => row.searchConsole?.impressions },
+  { key: 'difficulty', label: 'Difficulty', width: 'w-[108px]', number: true, more: true, help: 'How hard it is to reach the first page, from 0 to 100', sorts: [SeoRankedKeywordSorts.difficulty, SeoRankedKeywordSorts['-difficulty']], value: row => row.keywordDifficulty },
+  { key: 'cpc', label: 'CPC', width: 'w-[92px]', number: true, more: true, help: 'Cost per click: what advertisers pay for one click on this search', value: row => row.cpcUsd, render: row => row.cpcUsd === null ? '' : USD.format(row.cpcUsd) },
+  { key: 'features', label: 'Also on the results page', width: 'w-[210px]', more: true, value: row => seoResultsFeaturesOf(row.serpFeatures).map(resultsFeatureName).join(', ') },
+  { key: 'page', label: 'Page', width: 'w-[200px]', value: row => row.url, render: row => <span className="block truncate" title={row.url ?? undefined}>{formatPathOnly(row.url)}</span> },
+]
+const PAGE_COLUMNS: readonly ReportColumn<SeoRankedKeywordPage>[] = [
+  { key: 'page', label: 'Page', value: page => page.url,
+    render: page => page.url ? <MiddleTruncatedText value={formatPathOnly(page.url)} headLength={36} tailLength={18} title={page.url} /> : <span className="text-secondary">Not supplied</span> },
+  { key: 'searches', label: 'Searches', width: 'w-[110px]', number: true, value: page => page.keywordCount },
+  { key: 'top3', label: 'In the top 3', width: 'w-[116px]', number: true, more: true, value: page => page.top3Count },
+  { key: 'top10', label: 'On the first page', width: 'w-[148px]', number: true, more: true, value: page => page.top10Count },
+  { key: 'best', label: 'Best position', width: 'w-[126px]', number: true, value: page => page.bestRank },
+  { key: 'traffic', label: 'Visits a month', width: 'w-[140px]', number: true, value: page => page.totalEstimatedTraffic, render: page => formatVisits(page.totalEstimatedTraffic) },
+  { key: 'search', label: 'Top search', width: 'w-[220px]', more: true, value: page => page.topKeyword },
+]
+/** Rows in one CSV file at most. The file says when it stops short. */
+const EXPORT_LIMIT = 10_000
+const EXPORT_PAGE = 100
 
-  const [selectedMetric, setSelectedMetric] = useState<DomainTrendMetricKey>(() => {
-    const req = search.seoTrendMetric
-    if (req === 'inTop10' || req === 'organicKeywords' || req === 'estimatedOrganicTraffic') return req
-    return 'organicKeywords'
-  })
-
-  const dailyPoints = useMemo(() => dailyReadings(trends?.points ?? []), [trends?.points])
-  // Readings from the source used before this one. They get a line of their own and never a change.
-  const earlier = trends?.earlierSources?.[0]
-
-  const domainMeasured = useMemo(
-    () => dailyPoints.filter(entry => entry.pt.organicKeywords != null || entry.pt.inTop10 != null || entry.pt.estimatedOrganicTraffic != null),
-    [dailyPoints],
-  )
-
-  const latestPt = domainMeasured.at(-1)
-  const firstPt = domainMeasured[0]
-
-  const baseFor = useCallback((key: DomainTrendMetricKey): string => {
-    if (domainMeasured.length <= 1) {
-      return hasMultipleReadings ? 'One reading in this period' : 'First reading'
-    }
-    if (!latestPt || !firstPt) return hasMultipleReadings ? 'No readings in this period' : 'First reading'
-    const endVal = latestPt.pt[key]
-    const firstVal = firstPt.pt[key]
-    const firstDay = formatCalendarDay(firstPt.day)
-    if (endVal == null || firstVal == null) return 'First reading'
-    if (formatShortNumber(endVal) === formatShortNumber(firstVal)) {
-      return `Same as ${firstDay}`
-    }
-    return `Was ${INTEGER.format(Math.round(firstVal))} on ${firstDay}`
-  }, [domainMeasured.length, firstPt, hasMultipleReadings, latestPt])
-
-  const adValue = overview.summary?.estimatedOrganicTrafficValueUsd
-  const trendFigures: TrendCardFigure[] = useMemo(() => {
-    if (!latestPt) {
-      return [{
-        key: 'organicKeywords',
-        label: 'Searches you rank for',
-        value: INTEGER.format(overview.rankedKeywordCount),
-        detail: 'found so far',
-        interactive: false,
-      }]
-    }
-
-    const specs: ReadonlyArray<{ key: DomainTrendMetricKey; label: string }> = [
-      { key: 'organicKeywords', label: 'Searches you rank for' },
-      { key: 'inTop10', label: 'On the first page' },
-      { key: 'estimatedOrganicTraffic', label: 'Estimated visits a month' },
-    ]
-
-    const figures: TrendCardFigure[] = specs.map(spec => {
-      const val = latestPt.pt[spec.key]
-      const series = seoTrendSeries(trends?.points ?? [], earlier?.points ?? [], spec.key)
-      return {
-        key: spec.key,
-        label: spec.label,
-        value: val == null ? 'Not supplied' : formatShortNumber(val),
-        exactValue: val == null ? undefined : INTEGER.format(Math.round(val)),
-        soft: val == null,
-        detail: baseFor(spec.key),
-        interactive: series.length >= 2,
-        series,
-        allowDecimals: false,
-        formatValue: formatShortNumber,
-        formatExact: n => INTEGER.format(Math.round(n)),
-      }
-    })
-    if (adValue != null) {
-      figures.push({
-        key: 'adValue',
-        label: 'Worth in ads',
-        value: WHOLE_USD.format(adValue),
-        detail: 'a month, to buy these visits',
-        interactive: false,
-      })
-    }
-    return figures
-  }, [adValue, baseFor, earlier?.points, latestPt, overview.rankedKeywordCount, trends?.points])
-
-  const emptyTrendMessage = useMemo(() => {
-    if (!latestPt) return 'No trend for this report'
-    if (hasMultipleReadings) {
-      return domainMeasured.length === 1 ? 'One reading in this period' : 'No readings in this period'
-    }
-    return 'The trend starts with the next reading'
-  }, [domainMeasured.length, hasMultipleReadings, latestPt])
-
-  const whereRank = useMemo(() => whereYouRank(overview), [overview])
-  const activeTrendTitle = trendFigures.find(f => f.key === selectedMetric)?.label ?? 'Searches you rank for'
-
-  // A source that only checks tracked queries has no site totals to lead with.
-  const tracked = overview.summary === null && overview.rankedKeywordCount === 0 ? overview.marketRankingSummary : null
-
-  return (
-    <div className="@container space-y-16">
-      {tracked ? (
-        <TrendCard
-          name="Tracked query outcomes"
-          variant="v8"
-          frame="none"
-          mode="single"
-          showChartData={false}
-          groups={[{ key: 'tracked', figures: trackedFigures(tracked.totals, tracked.depth) }]}
-          selected={[]}
-          onSelect={() => {}}
-          minimumReadings={999999}
-        />
-      ) : (
-        <TrendCard
-          name={`${activeTrendTitle} at each reading`}
-          variant="v8"
-          frame="none"
-          mode="single"
-          chartHeight={348}
-          minimumReadings={earlier ? 1 : 2}
-          currentLabel={earlier ? trends?.source?.label ?? 'Current source' : undefined}
-          previous={earlier && { label: earlier.label ?? 'Removed source', available: true, spoken: 'the source used before' }}
-          notice={trends && sourceChangeNote(trends)}
-          showChartData={false}
-          hideSpan
-          refreshing={trendsFetching}
-          groups={[{ key: 'rankings', figures: trendFigures }]}
-          selected={[selectedMetric]}
-          onSelect={key => {
-            if (key === 'organicKeywords' || key === 'inTop10' || key === 'estimatedOrganicTraffic') {
-              setSelectedMetric(key)
-              void navigate({
-                to: '/projects/$projectName/seo-data',
-                params: { projectName },
-                search: previous => ({ ...previous, seoTrendMetric: key }),
-                replace: true,
-                resetScroll: false,
-              })
-              trackUiFilterChange('other')
-            }
-          }}
-          emptyChartMessage={emptyTrendMessage}
-          rail={whereRank && (
-          <aside aria-labelledby={whereHeadingId}>
-            <h2 id={whereHeadingId} className="mb-4 text-heading-18 text-primary">
-              Where you rank
-            </h2>
-            <RankedList
-              ariaLabelledBy={whereHeadingId}
-              items={whereRank.items}
-              footer={<span>{whereRank.footer}</span>}
-            />
-          </aside>
-          )}
-        />
-      )}
-
-      <SeoOverviewLists projectName={projectName} profileId={profile.id} runId={runId} overview={overview} />
-
-      {otherSources.map(other => (
-        <OtherSourceReports key={other.profile.id} projectName={projectName} profile={profile} other={other.profile} label={other.label} onOpen={onOpenSource} />
-      ))}
-    </div>
-  )
+function cellText<Row>(column: ReportColumn<Row>, row: Row): ReactNode {
+  if (column.render) return column.render(row)
+  const value = column.value(row)
+  return typeof value === 'number' ? INTEGER.format(value) : value ?? ''
 }
 
 function RankedSearchesAndPagesList({
@@ -1598,11 +1423,15 @@ function RankedSearchesAndPagesList({
   const sort: SeoRankedKeywordSort = seoRankedKeywordSortSchema.safeParse(search.seoSort).data ?? SeoRankedKeywordSorts['-traffic']
 
   const listId = useId()
+  const moveTabsId = useId()
   const [searchInput, setSearchInput] = useState(search.seoQ ?? '')
   const debouncedQuery = useDebouncedValue(searchInput)
   const [rows, setRows] = useState<SeoRankedKeywordRow[]>([])
   const [filteredTotal, setFilteredTotal] = useState(rankedTotal)
   const [bandCounts, setBandCounts] = useState<Partial<Record<SeoRankedKeywordBand, number>>>({})
+  const [compared, setCompared] = useState<Pick<SeoRankedKeywordList, 'comparedWith' | 'moveCounts'>>({})
+  const [hasSearchConsole, setHasSearchConsole] = useState(false)
+  const [move, setMove] = usePageChoice<'all' | SeoRankedKeywordMove>('seoMove', 'all', ['all', SeoRankedKeywordMoves.up, SeoRankedKeywordMoves.down])
   const [pages, setPages] = useState<SeoRankedKeywordPage[]>([])
   const [totalPages, setTotalPages] = useState<number | null>(null)
   const [visiblePageCount, setVisiblePageCount] = useState(INITIAL_ROWS)
@@ -1662,6 +1491,11 @@ function RankedSearchesAndPagesList({
     }
   }, [debouncedQuery, search.seoQ, updateSearchParams])
 
+  // Search Console counts belong to today, so they never stand beside an old update.
+  const listQuery = useMemo(() => ({
+    q: debouncedQuery || undefined, band: activeBand, sort, move: move === 'all' ? undefined : move, includeSearchConsole: selectedRunId ? undefined : true,
+  }), [activeBand, debouncedQuery, move, selectedRunId, sort])
+
   // Load first page of Searches or server-aggregated Pages summary.
   useEffect(() => {
     listRef.current += 1
@@ -1679,12 +1513,10 @@ function RankedSearchesAndPagesList({
       query: {
         profileId,
         runId,
-        limit: byPage ? 1 : INITIAL_ROWS,
+        ...(byPage
+          ? { limit: 1, q: debouncedQuery || undefined, includePages: true }
+          : { limit: INITIAL_ROWS, ...listQuery }),
         offset: 0,
-        q: debouncedQuery || undefined,
-        band: byPage ? undefined : activeBand,
-        sort: byPage ? undefined : sort,
-        includePages: byPage || undefined,
       },
     }))
       .then(res => {
@@ -1696,6 +1528,8 @@ function RankedSearchesAndPagesList({
         } else {
           setRows(res.items)
           setFilteredTotal(res.total)
+          setCompared({ comparedWith: res.comparedWith, moveCounts: res.moveCounts })
+          setHasSearchConsole(res.searchConsoleWindow !== undefined)
           if (res.bandCounts) {
             setBandCounts({
               [SeoRankedKeywordBands['top-3']]: res.bandCounts.top3,
@@ -1717,7 +1551,7 @@ function RankedSearchesAndPagesList({
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [projectName, profileId, runId, byPage, debouncedQuery, activeBand, sort, retryKey])
+  }, [projectName, profileId, runId, byPage, debouncedQuery, listQuery, retryKey])
 
   const handleShowMoreSearches = async () => {
     if (loadingMore) return
@@ -1736,9 +1570,7 @@ function RankedSearchesAndPagesList({
           runId,
           limit: nextBatch,
           offset: prevCount,
-          q: debouncedQuery || undefined,
-          band: activeBand,
-          sort,
+          ...listQuery,
         },
       }))
       if (list !== listRef.current) return
@@ -1794,11 +1626,30 @@ function RankedSearchesAndPagesList({
       })),
   ], [activeBand, bandCounts, updateSearchParams])
 
+  const { comparedWith, moveCounts } = compared
+  const rankedColumns = RANKED_COLUMNS.filter(({ key }) => key === 'change' ? comparedWith !== undefined : key === 'clicks' || key === 'shown' ? hasSearchConsole : true)
+  const searchColumns = useReportColumns('seoSearches', rankedColumns)
+  const pageColumns = useReportColumns('seoPages', PAGE_COLUMNS)
+  const canExpand = hasPastReadings && !selectedRunId
+  const loadEverySearch = async () => {
+    const all: SeoRankedKeywordRow[] = []
+    let total = Infinity
+    while (all.length < Math.min(total, EXPORT_LIMIT)) {
+      const page = await invokeWeb<SeoRankedKeywordList>(() => getApiV1ProjectsByNameSeoRankedKeywords({
+        client: heyClient, path: { name: projectName }, query: { profileId, runId, limit: EXPORT_PAGE, offset: all.length, ...listQuery },
+      }))
+      total = page.total
+      if (page.items.length === 0) break
+      all.push(...page.items)
+    }
+    return { rows: all, total: Number.isFinite(total) ? total : all.length }
+  }
+
   const visiblePages = useMemo(() => pages.slice(0, visiblePageCount), [pages, visiblePageCount])
   // With rows on screen, only "Show more" failed.
   const listFailed = error !== null && (byPage ? pages : rows).length === 0
 
-  const listCount = byPage ? totalPages ?? undefined : !debouncedQuery && !activeBand ? rankedTotal : listFailed ? undefined : filteredTotal
+  const listCount = byPage ? totalPages ?? undefined : !debouncedQuery && !activeBand && move === 'all' ? rankedTotal : listFailed ? undefined : filteredTotal
   const partNote = allSearchesTotal > rankedTotal
     ? byPage
       ? `From the ${INTEGER.format(rankedTotal)} searches with most visits of ${INTEGER.format(allSearchesTotal)}`
@@ -1826,22 +1677,33 @@ function RankedSearchesAndPagesList({
             label={byPage ? 'Find a page' : 'Find a search'}
             placeholder={byPage ? 'Find a page' : 'Find a search'}
           />
+          {byPage
+            ? <><ColumnsMenu columns={pageColumns} /><ExportRows project={projectName} name="seo-pages" columns={PAGE_COLUMNS} rows={pages} load={async () => ({ rows: pages, total: totalPages ?? pages.length })} /></>
+            : <><ColumnsMenu columns={searchColumns} /><ExportRows project={projectName} name="seo-searches" columns={rankedColumns} rows={rows} load={loadEverySearch} /></>}
         </div>
       </div>
 
-      <div className="space-y-4">
+      {!byPage && comparedWith && moveCounts && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <CountTabs id={moveTabsId} label="Moves" value={move} onChange={setMove} tabs={[
+            { key: 'all', label: 'All' },
+            { key: SeoRankedKeywordMoves.up, label: 'Moved up', count: moveCounts.up },
+            { key: SeoRankedKeywordMoves.down, label: 'Moved down', count: moveCounts.down },
+          ]} />
+          <p className="text-copy-14 text-secondary">Since {formatSweepDay(comparedWith.observedAt)}</p>
+        </div>
+      )}
+
+      <div className="space-y-4" {...(!byPage && comparedWith && moveCounts ? { id: `${moveTabsId}-panel`, role: 'tabpanel', 'aria-labelledby': `${moveTabsId}-${move}` } : {})}>
         {error && <RankingsError what="this list" error={error} retry={() => { if (listFailed) setRetryKey(key => key + 1); else void handleShowMoreSearches() }} />}
 
         {byPage ? (
           <>
-            <div className="stack-table overflow-x-auto">
+            <div className={cn('stack-table overflow-x-auto', pageColumns.shown.length > 6 && 'wide')}>
               <table aria-labelledby={listId} className="w-full table-fixed border-collapse text-copy-15">
                 <thead>
                   <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-                    <th scope="col" className="h-11 pr-4 font-normal">Page</th>
-                    <th scope="col" className="h-11 w-[130px] pr-4 font-normal">Searches</th>
-                    <th scope="col" className="h-11 w-[150px] pr-4 font-normal">Best position</th>
-                    <th scope="col" className="h-11 w-[160px] pr-4 font-normal">Visits a month</th>
+                    {pageColumns.shown.map(column => <th key={column.key} scope="col" title={column.help} className={cn('h-11 pr-4 font-normal', column.width)}>{column.label}</th>)}
                     <th scope="col" className="h-11 w-11 pr-0"><span className="sr-only">Searches on page</span></th>
                   </tr>
                 </thead>
@@ -1858,20 +1720,9 @@ function RankedSearchesAndPagesList({
                             isOpen && 'border-b-transparent',
                           )}
                         >
-                          <td className="min-w-0 pr-4 font-medium text-primary">
-                            {page.url ? (
-                              <MiddleTruncatedText value={pathText} headLength={36} tailLength={18} title={page.url} />
-                            ) : (
-                              <span className="text-secondary">Not supplied</span>
-                            )}
-                          </td>
-                          <td data-label="Searches" className="pr-4 tabular-nums text-primary">{INTEGER.format(page.keywordCount)}</td>
-                          <td data-label="Best position" className="pr-4 tabular-nums text-primary">
-                            {page.bestRank != null ? INTEGER.format(page.bestRank) : ''}
-                          </td>
-                          <td data-label="Visits a month" className="pr-4 tabular-nums text-primary">
-                            {formatVisits(page.totalEstimatedTraffic)}
-                          </td>
+                          {pageColumns.shown.map((column, position) => (
+                            <td key={column.key} data-label={position === 0 ? undefined : column.label} className={cn('min-w-0 truncate pr-4 text-primary', position === 0 ? 'font-medium' : column.number && 'tabular-nums')}>{cellText(column, page)}</td>
+                          ))}
                           <td className="w-11 pr-0 text-right">
                             <button
                               type="button"
@@ -1889,7 +1740,7 @@ function RankedSearchesAndPagesList({
                         </tr>
                         {isOpen && page.url && (
                           <tr className="border-b border-(--line-row)">
-                            <td colSpan={5} className="pb-6 pl-4 pt-1">
+                            <td colSpan={pageColumns.shown.length + 1} className="pb-6 pl-4 pt-1">
                               <ExpandedPageSearches
                                 projectName={projectName}
                                 profileId={profileId}
@@ -1905,7 +1756,7 @@ function RankedSearchesAndPagesList({
                   })}
                   {!loading && !error && visiblePages.length === 0 && (
                     <tr className="h-15 border-b border-(--line-row)">
-                      <td colSpan={5} className="text-copy-14 text-secondary">No matching pages</td>
+                      <td colSpan={pageColumns.shown.length + 1} className="text-copy-14 text-secondary">No matching pages</td>
                     </tr>
                   )}
                 </tbody>
@@ -1926,44 +1777,25 @@ function RankedSearchesAndPagesList({
           </>
         ) : (
           <>
-            <div className="stack-table overflow-x-auto">
+            <div className={cn('stack-table overflow-x-auto', searchColumns.shown.length > 6 && 'wide')}>
               <table aria-labelledby={listId} className="w-full table-fixed border-collapse text-copy-15">
                 <thead>
                   <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-                    <SortableHeader
-                      label="Search"
-                      dir={sort === SeoRankedKeywordSorts.keyword ? 'asc' : sort === SeoRankedKeywordSorts['-keyword'] ? 'desc' : null}
-                      onClick={() => toggleSort(SeoRankedKeywordSorts.keyword, SeoRankedKeywordSorts['-keyword'])}
-                    />
-                    <SortableHeader
-                      label="Position"
-                      className="w-[92px]"
-                      dir={sort === SeoRankedKeywordSorts.rank ? 'asc' : sort === SeoRankedKeywordSorts['-rank'] ? 'desc' : null}
-                      onClick={() => toggleSort(SeoRankedKeywordSorts.rank, SeoRankedKeywordSorts['-rank'])}
-                    />
-                    <SortableHeader
-                      label="Volume"
-                      className="w-[150px]"
-                      dir={sort === SeoRankedKeywordSorts.volume ? 'asc' : sort === SeoRankedKeywordSorts['-volume'] ? 'desc' : null}
-                      onClick={() => toggleSort(SeoRankedKeywordSorts.volume, SeoRankedKeywordSorts['-volume'], true)}
-                    />
-                    <SortableHeader
-                      label="Visits a month"
-                      className="w-[132px]"
-                      dir={sort === SeoRankedKeywordSorts.traffic ? 'asc' : sort === SeoRankedKeywordSorts['-traffic'] ? 'desc' : null}
-                      onClick={() => toggleSort(SeoRankedKeywordSorts.traffic, SeoRankedKeywordSorts['-traffic'], true)}
-                    />
-                    <th scope="col" className="h-11 w-[200px] pr-4 font-normal">Page</th>
-                    {hasPastReadings && !selectedRunId && (
+                    {searchColumns.shown.map(({ key, label, help, width, sorts }: RankedColumn) => sorts ? (
+                      <SortableHeader key={key} label={label} title={help} className={width}
+                        dir={sort === sorts[0] ? 'asc' : sort === sorts[1] ? 'desc' : null}
+                        onClick={() => toggleSort(sorts[0], sorts[1], key === 'volume' || key === 'traffic' || key === 'difficulty')} />
+                    ) : (
+                      <th key={key} scope="col" title={help} className={cn('h-11 pr-4 font-normal', width)}>{label}</th>
+                    ))}
+                    {canExpand && (
                       <th scope="col" className="h-11 w-11 pr-0"><span className="sr-only">Position at each reading</span></th>
                     )}
                   </tr>
                 </thead>
                 <tbody ref={tbodyRef}>
                   {rows.map((row, index) => {
-                    const canExpand = hasPastReadings && !selectedRunId
                     const isOpen = canExpand && expandedKeyword === row.keyword
-                    const pathText = formatPathOnly(row.url)
                     return (
                       <Fragment key={`${row.keyword}:${row.target.value}:${index}`}>
                         <tr
@@ -1972,28 +1804,9 @@ function RankedSearchesAndPagesList({
                             isOpen && 'border-b-transparent',
                           )}
                         >
-                          <td className="min-w-0 pr-4">
-                            <div className="who flex items-center gap-3 overflow-hidden">
-                              <span className="truncate font-medium text-primary" title={row.keyword}>
-                                {row.keyword}
-                              </span>
-                              {row.trackedInAiVisibility && (
-                                <span className="shrink-0 text-copy-14 text-secondary">In AI Visibility</span>
-                              )}
-                            </div>
-                          </td>
-                          <td data-label="Position" className="pr-4 tabular-nums text-primary">
-                            {row.rankOrganic != null ? INTEGER.format(row.rankOrganic) : ''}
-                          </td>
-                          <td data-label="Volume" className="pr-4 tabular-nums text-primary">
-                            {row.searchVolume != null ? INTEGER.format(row.searchVolume) : ''}
-                          </td>
-                          <td data-label="Visits a month" className="pr-4 tabular-nums text-primary">
-                            {formatVisits(row.estimatedTraffic)}
-                          </td>
-                          <td data-label="Page" className="min-w-0 truncate pr-4 text-copy-14 text-secondary" title={row.url ?? undefined}>
-                            {pathText}
-                          </td>
+                          {searchColumns.shown.map((column, position) => (
+                            <td key={column.key} data-label={position === 0 ? undefined : column.label} className={cn('min-w-0 pr-4', column.number ? 'tabular-nums text-primary' : position > 0 && 'text-copy-14 text-secondary')}>{cellText(column, row)}</td>
+                          ))}
                           {canExpand && (
                             <td className="w-11 pr-0 text-right">
                               <button
@@ -2013,7 +1826,7 @@ function RankedSearchesAndPagesList({
                         </tr>
                         {isOpen && (
                           <tr className="border-b border-(--line-row)">
-                            <td colSpan={6} className="pb-6 pl-4 pt-1">
+                            <td colSpan={searchColumns.shown.length + 1} className="pb-6 pl-4 pt-1">
                               <ExpandedKeywordReadings
                                 projectName={projectName}
                                 profileId={profileId}
@@ -2029,7 +1842,7 @@ function RankedSearchesAndPagesList({
                   })}
                   {!loading && !error && rows.length === 0 && (
                     <tr className="h-15 border-b border-(--line-row)">
-                      <td colSpan={hasPastReadings && !selectedRunId ? 6 : 5} className="text-copy-14 text-secondary">
+                      <td colSpan={searchColumns.shown.length + Number(canExpand)} className="text-copy-14 text-secondary">
                         No matching searches
                       </td>
                     </tr>
