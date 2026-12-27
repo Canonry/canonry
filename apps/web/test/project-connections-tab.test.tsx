@@ -61,7 +61,7 @@ function open(answers: Record<string, unknown>, account: SignedInAccount | null 
     <QueryClientProvider client={queryClient}>
       <AccountProvider account={account}>
         {link
-          ? <ProjectSettingsTabs project={{ ...project, canonicalDomain: 'harborline.example' } as ApiProject} onUpdateProject={async () => {}} />
+          ? <ProjectSettingsTabs project={{ ...project, canonicalDomain: 'harborline.example', locations: [] } as unknown as ApiProject} onUpdateProject={async () => {}} />
           : <ProjectConnectionsTab project={project} />}
       </AccountProvider>
     </QueryClientProvider>,
@@ -227,4 +227,54 @@ test('an update of the search data starts on the SEO page, the one place that bu
   // The new source lists no countries of its own, and the row still names the one it reads.
   await waitFor(() => expect(source.value).toBe('second'))
   expect(screen.getByRole('button', { name: /Search data.*Google, France/ })).not.toBeNull()
+})
+
+test('every connection has a prompt for the person’s own agent, and says why where an agent cannot do it', async () => {
+  const written: string[] = []
+  let refused = false
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (text: string) => { if (refused) throw new Error('refused'); written.push(text) } },
+  })
+  onTestFinished(() => { if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard); else Reflect.deleteProperty(navigator, 'clipboard') })
+
+  const { writes } = open({}, null, '#connections')
+  const row = (id: string) => within(document.getElementById(id)!)
+  await screen.findByRole('button', { name: /Google Tag Manager/ })
+  for (const heading of notConnected().getAllByRole('button').filter(item => item.hasAttribute('aria-expanded'))) {
+    expect(within(heading.parentElement!).queryByRole('button', { name: 'Copy prompt' }), heading.textContent!).toBeTruthy()
+  }
+
+  fireEvent.click(row('c-gsc').getByRole('button', { name: 'Copy prompt' }))
+  await row('c-gsc').findByRole('button', { name: 'Copied' })
+  expect(written).toHaveLength(1)
+  expect(written[0]).toContain('"harborline"')
+  expect(written[0]).toContain('canonry_')
+  // Copying neither opens the row nor changes anything.
+  expect(row('c-gsc').getByRole('button', { name: /Google Search Console/ }).getAttribute('aria-expanded')).toBe('false')
+  expect(writes()).toEqual([])
+
+  // A browser that refuses the clipboard opens the row, where the text can be selected.
+  refused = true
+  fireEvent.click(row('c-bing').getByRole('button', { name: 'Copy prompt' }))
+  expect(await row('c-bing').findByText('Have your agent do this')).toBeTruthy()
+  expect(row('c-bing').getByText(/Bing Webmaster Tools.*"harborline"/s, { selector: 'pre' })).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Client view' }))
+  fireEvent.click(await screen.findByRole('button', { name: /Color and logo/ }))
+  expect(row('v-look').getByText(/agent can’t/i)).toBeTruthy()
+  expect(row('v-look').queryByRole('button', { name: 'Copy prompt' })).toBeNull()
+})
+
+test('someone who can only view gets no agent prompts', async () => {
+  open({}, viewer, '#project')
+  const rows = await waitFor(() => {
+    const found = screen.getAllByRole('button').filter(item => item.hasAttribute('aria-expanded'))
+    expect(found.length).toBeGreaterThan(0)
+    return found
+  })
+  fireEvent.click(rows[0]!)
+  expect(screen.queryByText(/your agent/i)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Copy prompt' })).toBeNull()
 })

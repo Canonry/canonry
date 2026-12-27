@@ -188,6 +188,15 @@ Render answer services from `/settings` data (`kind`, `connection`, `selectionKi
 
 In the chart legend and saved answers, show the profile and collecting service together (for example "Standard via Exa"). `providerDisplayName` delegates to the shared `formatAnswerServiceRouteLabel`, which can label stored routes without access to administrator Settings. Keep the stored route key as the series and selection identity.
 
+### Agent prompts on settings
+
+Every `SettingRow` on `/settings` and Project settings offers a prompt for the person's
+own agent (`components/shared/SettingAgent.tsx`), found by the row's `id` in
+`lib/setting-agent-prompts.ts`. A new row needs an entry there: its task with the MCP
+tools and `cnry` commands that do it, or a `DASHBOARD_ONLY` reason when neither exists.
+`packages/canonry/test/setting-agent-prompts.test.ts` parses every command and looks up
+every tool, so rename them together. Never put a key, or a request for one, in a prompt.
+
 ### Provider connection settings
 
 Settings uses a searchable connection index beside one editor. Put shared keys and limits on the connection. OpenRouter project model picks belong to the selected project and preserve direct engines. Host-managed search data links to project profiles. Use the same editor in the narrow detail view, with a route back to the filtered list.
