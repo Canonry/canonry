@@ -15,7 +15,7 @@ import { formatIsoDateInTimeZone, inclusiveDayCount, isoDateDaysBeforeInTimeZone
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
-import { getGoogleAuthConfig, getGoogleConnection } from './google-config.js'
+import { getConnectionGoogleAuth, getGoogleConnection } from './google-config.js'
 import { createLogger } from './logger.js'
 import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
 import { googleRunFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
@@ -139,11 +139,6 @@ export async function executeGscSync(
   let reconnectFrom: string | null | undefined
 
   try {
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getGoogleAuthConfig(opts.config)
-    if (!googleClientId || !googleClientSecret) {
-      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
-    }
-
     // Load the project to get canonicalDomain for domain-scoped connection lookup
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
     if (!project) {
@@ -151,6 +146,10 @@ export async function executeGscSync(
     }
 
     const conn = getGoogleConnection(opts.config, project.canonicalDomain, 'gsc')
+    const { clientId: googleClientId, clientSecret: googleClientSecret } = getConnectionGoogleAuth(opts.config, conn)
+    if (!googleClientId || !googleClientSecret) {
+      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
+    }
     reconnectFrom = reconnectProject(db, project, conn)
     if (!conn || !conn.refreshToken) {
       throw withOutcomeReason(new Error('No GSC connection found or connection is incomplete'), OutcomeReasonCodes.NOT_CONNECTED)

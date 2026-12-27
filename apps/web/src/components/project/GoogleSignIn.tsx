@@ -1,30 +1,45 @@
 import type { ReactNode } from 'react'
 import { Link, useRouter } from '@tanstack/react-router'
+import { GoogleApps, type GoogleApp } from '@canonry/canonry-contracts'
 
 import { Saves } from '../shared/SettingRows.js'
 
+/** Where someone adds the Google app of their own. */
+export function GoogleAppSettingsLink({ children }: { children: ReactNode }) {
+  const hasRouter = Boolean(useRouter({ warn: false }) as unknown)
+  return hasRouter
+    ? <Link to="/settings" hash="google" className="text-link hover:underline">{children}</Link>
+    : <a href="/settings#google" className="text-link hover:underline">{children}</a>
+}
+
 /**
- * How a Google source connects, one block for Search Console and Google Analytics. Today that is the
- * Google app of this instance, or what `other` offers. A sign-in that needs neither goes here too, so
- * that both sources get it. These two stay for people who use their own credentials.
+ * How a Google source connects, one block for Search Console and Google Analytics: with the Google app
+ * of this instance, with the one built into Canonry, or with what `other` offers. The built-in one only
+ * reads, so your own app stays on offer beside it.
  */
-export function GoogleSignIn({ appMissing, disabled, onConnect, other }: {
-  /** This instance has no Google app yet, so a sign-in would be refused. */
-  appMissing: boolean
+export function GoogleSignIn({ app, disabled, onConnect, other }: {
+  /** The app a sign-in would use (`googleSignInApp`). Null: this instance has none yet, so it would be refused. */
+  app: GoogleApp | null
   disabled: boolean
   onConnect: () => void
   other?: ReactNode
 }) {
-  const hasRouter = Boolean(useRouter({ warn: false }) as unknown)
-  if (!appMissing) return <Saves cancel={false} primaryLabel="Connect" disabled={disabled} onSave={onConnect} extras={other} />
+  if (app === GoogleApps.own) return <Saves cancel={false} primaryLabel="Connect" disabled={disabled} onSave={onConnect} extras={other} />
+  if (app === GoogleApps.canonry) {
+    return (
+      <>
+        <Saves cancel={false} primaryLabel="Sign in with Google" disabled={disabled} onSave={onConnect} extras={other} />
+        <p className="text-copy-14 text-secondary">
+          Canonry can only read your data this way. To submit sitemaps or request indexing,{' '}
+          <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>.
+        </p>
+      </>
+    )
+  }
   return (
     <>
       <p className="text-copy-14 text-secondary">
-        Configure the shared Google sign-in app in{' '}
-        {hasRouter
-          ? <Link to="/settings" hash="google" className="text-link hover:underline">Settings</Link>
-          : <a href="/settings#google" className="text-link hover:underline">Settings</a>}{' '}
-        first.
+        Configure the shared Google sign-in app in <GoogleAppSettingsLink>Settings</GoogleAppSettingsLink> first.
       </p>
       {other ? <Saves cancel={false} primary={other} /> : null}
     </>

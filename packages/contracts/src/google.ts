@@ -7,6 +7,52 @@ import { linearTrendSchema } from './statistics.js'
 export const googleConnectionTypeSchema = z.enum(['gsc', 'ga4', 'gbp'])
 export type GoogleConnectionType = z.infer<typeof googleConnectionTypeSchema>
 
+/**
+ * The Google app that a connection signed in with: the one saved in Settings
+ * (`own`), or the one that a Canonry release carries (`canonry`). A token
+ * works only with the app that asked for it.
+ */
+export const googleAppSchema = z.enum(['own', 'canonry'])
+export const GoogleApps = googleAppSchema.enum
+export type GoogleApp = z.infer<typeof googleAppSchema>
+
+/** The sources that Google lets Canonry's own app read. Analytics joins once Google approves it. */
+export const CANONRY_GOOGLE_APP_SOURCES: readonly GoogleConnectionType[] = ['gsc']
+
+/**
+ * The app a new sign-in uses, or why there is none. The saved app always
+ * wins, because it can ask for more access. Google sends a Canonry-app sign-in
+ * back only to the computer it started on, so it needs a local address.
+ */
+export function googleAppForSignIn(
+  ownApp: boolean,
+  canonryApp: boolean,
+  localAddress: boolean,
+): 'own' | 'canonry' | 'needs-local-address' | 'missing' {
+  if (ownApp) return 'own'
+  if (!canonryApp) return 'missing'
+  return localAddress ? 'canonry' : 'needs-local-address'
+}
+
+/** The app whose client a source's calls need: the one its connection used, or the one a new sign-in could use. */
+export function googleAppOfConnection(connected: boolean, usedApp: GoogleApp | undefined, ownApp: boolean): GoogleApp {
+  if (connected) return usedApp ?? 'own'
+  return ownApp ? 'own' : 'canonry'
+}
+
+/** True for localhost, 127.x.x.x and ::1: the address names the computer it is opened on. */
+export function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (normalized === 'localhost' || normalized === '::1') return true
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)
+}
+
+/** An address Google returns a desktop sign-in to: plain http on this computer. */
+export function isLoopbackHttpUrl(url: string): boolean {
+  const parsed = URL.parse(url)
+  return parsed !== null && parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)
+}
+
 export const googleConnectionDtoSchema = z.object({
   id: z.string(),
   domain: z.string(),
@@ -14,6 +60,7 @@ export const googleConnectionDtoSchema = z.object({
   propertyId: z.string().nullable().optional(),
   sitemapUrl: z.string().nullable().optional(),
   grantId: z.uuid().optional().describe('Non-secret identifier that changes when Google is reauthorized. Older connections may omit it.'),
+  googleApp: googleAppSchema.optional().describe("The Google app this connection signed in with: own (saved in Settings) or canonry (built in, Search Console read-only)."),
   scopes: z.array(z.string()).default([]),
   createdAt: z.string(),
   updatedAt: z.string(),

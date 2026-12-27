@@ -1,4 +1,5 @@
 import type {
+  GoogleApp,
   GscPerformanceDailyDto,
   GscReportParams,
   GscQueryPagesDto,
@@ -12,7 +13,7 @@ import { type ApiClient, createApiClient } from '../client.js'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
-import { formatPercent, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
+import { formatPercent, GoogleApps, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -164,6 +165,7 @@ export async function googleStatus(project: string, format?: string): Promise<vo
   const connections = await client.googleConnections(project) as Array<{
     connectionType: string
     propertyId?: string | null
+    googleApp?: GoogleApp
     scopes: string[]
     createdAt: string
     updatedAt: string
@@ -189,6 +191,7 @@ export async function googleStatus(project: string, format?: string): Promise<vo
     const property = conn.propertyId ?? '(not set)'
     console.log(`  ${type}`)
     console.log(`    Property:   ${property}`)
+    if (conn.googleApp === GoogleApps.canonry) console.log('    Sign-in:    built in, read-only')
     console.log(`    Connected:  ${conn.createdAt}`)
     console.log(`    Updated:    ${conn.updatedAt}`)
     console.log()

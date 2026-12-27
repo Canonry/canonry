@@ -1,4 +1,4 @@
-import type { InsightActionGroup, McpHealth, MentionIdentity, ProjectDto, ProjectOverviewDto, QueryClass, RunDto, RunStatus, GroundingSource, MentionShareDto, MovementComparisonDto, ProjectOverviewProviderScoreDto, SuggestedQueriesSummaryDto, SentimentOverview, ProviderConnectionLastTestDto } from '@canonry/canonry-contracts'
+import type { GoogleSettingsSummaryDto, InsightActionGroup, McpHealth, MentionIdentity, ProjectDto, ProjectOverviewDto, QueryClass, RunDto, RunStatus, GroundingSource, MentionShareDto, MovementComparisonDto, ProjectOverviewProviderScoreDto, SuggestedQueriesSummaryDto, SentimentOverview, ProviderConnectionLastTestDto } from '@canonry/canonry-contracts'
 
 import type { NamedCompetitor } from './lib/companies-named.js'
 
@@ -360,6 +360,8 @@ export interface ProviderStatusVm {
 
 export interface GoogleSettingsVm {
   state: 'ready' | 'needs-config'
+  /** Sources that can sign in without your own Google app, read-only. */
+  builtInSources?: GoogleSettingsSummaryDto['builtInSources']
 }
 
 export interface BingSettingsVm {

@@ -6,7 +6,22 @@ You can complete the entire setup via the **web dashboard** or the **CLI** — b
 
 ---
 
-## Prerequisites
+## Quick path: sign in with Google
+
+A released version of Canonry has its own Google app, so you need no Google Cloud project. Open Canonry on the computer that runs it (such as `http://localhost:4100`), then choose **Sign in with Google** in onboarding or under **Connections → Google Search Console**. From the CLI, run `canonry google connect <project>`.
+
+This sign-in can only read Search Console. Use your own Google app, set up in the steps below, when you want to:
+
+- submit sitemaps or request indexing
+- connect Google Analytics with a Google sign-in, or Google Business Profile
+- open Canonry at its own web address instead of on the computer that runs it
+- run Canonry from source: a source build does not include the Google app
+
+An app saved in Settings is used for every new sign-in. A project that already used the built-in sign-in keeps it, and still syncs, until you connect it again. `canonry google status <project>` shows which one a project uses.
+
+---
+
+## Prerequisites for your own Google app
 
 - A Google Cloud project
 - A site verified in [Google Search Console](https://search.google.com/search-console)
@@ -74,7 +89,7 @@ This means you'd need to register a separate redirect URI for **each project** y
 
 ## Step 3 — Configure Canonry with OAuth Credentials
 
-This is a one-time setup that tells canonry your Google OAuth app credentials. You need to do this before connecting any project to GSC.
+This is a one-time setup that tells canonry your Google OAuth app credentials.
 
 ### Web UI
 

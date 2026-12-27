@@ -431,7 +431,7 @@ describe('GA4 refusals with their own repair', () => {
     // A new sign-in alone does not repair a Google app that Google refuses.
     google.mockImplementation(async () => Response.json({ error: 'invalid_client' }, { status: 401 }))
     await expectRefused(401, 'the stored Google credentials are no longer valid (token refresh failed: invalid_client).',
-      `Make sure that the client ID and secret of the Google app are correct. ${reconnect}`)
+      `If you use your own Google app, make sure that its client ID and secret are correct. ${reconnect}`)
 
     // This project cannot renew a sign-in that another project on the domain made.
     const sibling = await ctx.app.inject({

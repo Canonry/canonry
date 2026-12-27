@@ -343,6 +343,41 @@ export function googleOAuthNotConfigured(target?: GoogleOAuthTarget): AppError {
   })
 }
 
+/**
+ * Canonry's own Google app can sign in for this source, but only where Canonry
+ * is opened on the computer that runs it.
+ */
+export function googleSignInNeedsLocalAddress(target: GoogleOAuthTarget): AppError {
+  const remediation = `Open Canonry at http://localhost on the computer that runs it, or use your own Google app. ${googleOAuthSetupSteps(target)}`
+  return validationError(`The built-in Google sign-in works only at a local address. ${remediation}`, {
+    reason: 'google-oauth-not-configured',
+    remediation,
+  })
+}
+
+/** The connection was made with Canonry's own Google app, which this build does not carry. */
+export function canonryGoogleAppMissing(target: GoogleOAuthTarget): AppError {
+  const remediation = `Install a released version of Canonry, or use your own Google app. ${googleOAuthSetupSteps(target)}`
+  return validationError(`This connection uses the built-in Google sign-in, which this build of Canonry does not include. ${remediation}`, {
+    reason: 'google-oauth-not-configured',
+    remediation,
+  })
+}
+
+/**
+ * The built-in Google sign-in only reads Search Console. `action` says what
+ * was refused. Once an own app is saved, connecting again is all that is left.
+ */
+export function googleOwnAppNeeded(action: string, projectName: string, ownAppSaved: boolean): AppError {
+  const remediation = ownAppSaved
+    ? connectSteps('gsc', projectName, { reconnect: true })
+    : `Use your own Google app. ${googleOAuthSetupSteps('gsc')}`
+  return validationError(`The built-in Google sign-in can only read Search Console, so it cannot ${action}. ${remediation}`, {
+    reason: 'google-own-app-needed',
+    remediation,
+  })
+}
+
 /** A source a refusal can send the caller to connect. */
 export type ConnectableIntegration =
   | 'gsc'

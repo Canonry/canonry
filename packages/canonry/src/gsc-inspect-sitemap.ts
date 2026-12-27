@@ -6,7 +6,7 @@ import { runs, projects, gscUrlInspections } from '@canonry/canonry-db'
 import { describeGoogleFailure, disabledSearchConsoleApi, inspectUrl } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
-import { getGoogleAuthConfig, getGoogleConnection } from './google-config.js'
+import { getConnectionGoogleAuth, getGoogleConnection } from './google-config.js'
 import { fetchAndParseSitemap } from './sitemap-parser.js'
 import { checkSiteBlocks } from './discoverability.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
@@ -47,17 +47,16 @@ export async function executeInspectSitemap(
   let reconnectFrom: string | null | undefined
 
   try {
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getGoogleAuthConfig(opts.config)
-    if (!googleClientId || !googleClientSecret) {
-      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
-    }
-
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
     if (!project) {
       throw withOutcomeReason(new Error(`Project not found: ${projectId}`), OutcomeReasonCodes.NOT_FOUND)
     }
 
     const conn = getGoogleConnection(opts.config, project.canonicalDomain, 'gsc')
+    const { clientId: googleClientId, clientSecret: googleClientSecret } = getConnectionGoogleAuth(opts.config, conn)
+    if (!googleClientId || !googleClientSecret) {
+      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
+    }
     reconnectFrom = reconnectProject(db, project, conn)
     if (!conn || !conn.refreshToken) {
       throw withOutcomeReason(new Error('No GSC connection found or connection is incomplete'), OutcomeReasonCodes.NOT_CONNECTED)

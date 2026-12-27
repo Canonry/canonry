@@ -2,8 +2,12 @@ import {
   CheckCategories,
   CheckScopes,
   CheckStatuses,
+  GoogleApps,
   describeError,
   describeFetchError,
+  googleAppOfConnection,
+  googleOAuthSetupSteps,
+  isLoopbackHttpUrl,
   isFetchTransportError,
   shellQuote,
 } from '@canonry/canonry-contracts'
@@ -28,6 +32,14 @@ interface ResolvedToken {
   refreshFailedReason?: string
 }
 
+/** The app this project's Search Console connection signed in with, or the one a new sign-in could use, and its client. */
+function searchConsoleApp(ctx: DoctorContext) {
+  const connection = ctx.project && ctx.googleConnectionStore?.getConnection(ctx.project.canonicalDomain, 'gsc')
+  const own = ctx.getGoogleAuthConfig?.(GoogleApps.own) ?? {}
+  const app = googleAppOfConnection(Boolean(connection), connection?.googleApp, Boolean(own.clientId && own.clientSecret))
+  return { app, auth: app === GoogleApps.own ? own : ctx.getGoogleAuthConfig?.(app) ?? {} }
+}
+
 async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token: ResolvedToken } | { ok: false; output: CheckOutput }> {
   if (!ctx.project) {
     return { ok: false, output: skippedNoProject() }
@@ -44,7 +56,7 @@ async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token
       },
     }
   }
-  const auth = ctx.getGoogleAuthConfig?.() ?? {}
+  const { auth } = searchConsoleApp(ctx)
   if (!auth.clientId || !auth.clientSecret) {
     return {
       ok: false,
@@ -273,13 +285,24 @@ const redirectUriCheck: CheckDefinition = {
   title: 'OAuth redirect URI',
   run: async (ctx) => {
     if (!ctx.project) return skippedNoProject()
-    const auth = ctx.getGoogleAuthConfig?.() ?? {}
+    const { app, auth } = searchConsoleApp(ctx)
     if (!auth.clientId || !auth.clientSecret) {
       return {
         status: CheckStatuses.fail,
         code: 'google.auth.oauth-not-configured',
         summary: 'Google OAuth client ID or secret is missing.',
         remediation: 'Set `google.clientId` and `google.clientSecret` in ~/.canonry/config.yaml.',
+      }
+    }
+    if (app === GoogleApps.canonry) {
+      const usable = !ctx.redirectUri || isLoopbackHttpUrl(ctx.redirectUri)
+      return {
+        status: usable ? CheckStatuses.ok : CheckStatuses.warn,
+        code: usable ? 'google.auth.redirect-uri-built-in' : 'google.auth.redirect-uri-not-local',
+        summary: usable
+          ? 'The built-in Google sign-in needs no redirect URI setup.'
+          : `The built-in Google sign-in works only at a local address, not at ${ctx.redirectUri}.`,
+        remediation: usable ? null : googleOAuthSetupSteps('gsc'),
       }
     }
     if (!ctx.redirectUri) {
@@ -359,6 +382,15 @@ const scopesCheck: CheckDefinition = {
         summary: 'Neither the full nor read-only Search Console scope is granted, so GSC reads will fail.',
         remediation: `Reconnect to grant a Search Console scope: \`canonry google connect ${shellQuote(ctx.project.name)} --type gsc\`.`,
         details: { granted: [...granted], missing: [GSC_SCOPE, GSC_READONLY_SCOPE] },
+      }
+    }
+    if (conn.googleApp === GoogleApps.canonry && hasReadOnlyGscScope) {
+      return {
+        status: CheckStatuses.ok,
+        code: 'google.auth.scopes-read-only',
+        summary: 'The built-in Google sign-in reads Search Console. Submitting sitemaps and requesting indexing need your own Google app.',
+        remediation: null,
+        details: { granted: [...granted] },
       }
     }
     if (hasFullGscScope && hasIndexingScope) {

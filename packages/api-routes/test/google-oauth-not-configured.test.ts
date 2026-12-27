@@ -3,7 +3,8 @@
  * cause and the setup commands, not only "not configured": an agent hits this
  * during setup, and the CLI's text output prints nothing but the message.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,12 +12,16 @@ import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects } from '@canonry/canonry-db'
 import { AppError } from '@canonry/canonry-contracts'
-import { googleRoutes } from '../src/google.js'
+import { googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
 
 const dirs: string[] = []
-afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { vi.unstubAllGlobals(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }) })
 
-function buildApp() {
+type Client = { clientId?: string; clientSecret?: string }
+
+/** `clients` is read on every call, so a test can save an app in the middle of a sign-in. */
+function buildApp(clients: { own?: Client; canonry?: Client } = {}) {
+  let connection: GoogleConnectionRecord | undefined
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-oauth-missing-'))
   dirs.push(tmpDir)
   const db = createTestDatabase(path.join(tmpDir, 'test.db'))
@@ -29,13 +34,12 @@ function buildApp() {
     throw error
   })
   app.register(googleRoutes, {
-    // No OAuth client on this instance.
-    getGoogleAuthConfig: () => ({}),
+    getGoogleAuthConfig: (app = 'own') => clients[app] ?? {},
     googleConnectionStore: {
-      listConnections: () => [],
-      getConnection: () => undefined,
-      upsertConnection: (connection) => connection,
-      updateConnection: () => undefined,
+      listConnections: () => connection ? [connection] : [],
+      getConnection: (_domain, type) => connection?.connectionType === type ? connection : undefined,
+      upsertConnection: record => (connection = record),
+      updateConnection: (_domain, _type, patch) => connection && Object.assign(connection, patch),
       deleteConnection: () => false,
     },
     googleStateSecret: 'test-secret-32-bytes-long-enough!',
@@ -90,6 +94,95 @@ describe('Google routes without an OAuth client', () => {
     const response = await app.inject({ method: 'GET', url: '/projects/demo/google/properties' })
     // The command's default writes only the local config file.
     expect(response.json().error.details.remediation).toContain('--target server`')
+    await app.close()
+  })
+})
+
+describe('the built-in Google app', () => {
+  const canonry = { clientId: 'canonry-client', clientSecret: 'canonry-secret' }
+  const own = { clientId: 'own-client', clientSecret: 'own-secret' }
+  const readOnly = 'https://www.googleapis.com/auth/webmasters.readonly'
+  const local = { host: 'localhost:4100' }
+
+  it('connects Search Console read-only, stays with the app that signed in, and hands over to an own app', async () => {
+    const clients: Parameters<typeof buildApp>[0] = { canonry }
+    const app = buildApp(clients)
+    const tokenRequests: URLSearchParams[] = []
+    let scope = readOnly
+    let refreshToken: string | undefined = 'refresh-1'
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const address = url instanceof Request ? url.url : String(url)
+      if (address === 'https://oauth2.googleapis.com/token') {
+        tokenRequests.push(new URLSearchParams(init?.body as string))
+        // Already expired, so every later call has to refresh.
+        return Response.json({ access_token: 'access', refresh_token: refreshToken, expires_in: 0, scope, token_type: 'Bearer' })
+      }
+      return Response.json({ siteEntry: [] })
+    }))
+    const connect = async () => {
+      const res = await app.inject({ method: 'POST', url: '/projects/demo/google/connect', headers: local, payload: { type: 'gsc', propertyId: 'sc-domain:example.com' } })
+      expect(res.statusCode, res.body).toBe(200)
+      return new URL(res.json<{ authUrl: string }>().authUrl).searchParams
+    }
+    const finish = (state: string) => app.inject({ method: 'GET', url: `/projects/demo/google/callback?code=c&state=${encodeURIComponent(state)}` })
+
+    const asked = await connect()
+    expect(asked.get('client_id')).toBe('canonry-client')
+    expect(asked.get('scope')).toBe(readOnly)
+    expect(asked.get('code_challenge_method')).toBe('S256')
+
+    // Someone saves their own app while the Google window is open.
+    clients.own = own
+    expect((await finish(asked.get('state')!)).statusCode).toBe(200)
+    const exchange = Object.fromEntries(tokenRequests[0]!)
+    expect(exchange).toMatchObject({ client_id: 'canonry-client', client_secret: 'canonry-secret' })
+    expect(crypto.createHash('sha256').update(exchange.code_verifier!).digest('base64url')).toBe(asked.get('code_challenge'))
+    const connections = await app.inject({ method: 'GET', url: '/projects/demo/google/connections' })
+    expect(connections.json()).toMatchObject([{ googleApp: 'canonry', scopes: [readOnly] }])
+
+    expect((await app.inject({ method: 'GET', url: '/projects/demo/google/properties' })).statusCode).toBe(200)
+    expect(Object.fromEntries(tokenRequests[1]!)).toMatchObject({ grant_type: 'refresh_token', client_id: 'canonry-client' })
+
+    // What only an own app may do is refused before Google is asked.
+    const refusals = async () => [
+      await app.inject({ method: 'POST', url: '/projects/demo/google/gsc/sitemaps/submit', payload: { sitemapUrls: ['https://example.com/sitemap.xml'] } }),
+      await app.inject({ method: 'POST', url: '/projects/demo/google/indexing/request', payload: { urls: ['https://example.com/'] } }),
+    ].map(res => res.json<{ error: { message: string; details: { reason: string } } }>().error)
+    delete clients.own
+    for (const error of await refusals()) {
+      expect(error.details.reason).toBe('google-own-app-needed')
+      expect(error.message).toContain('canonry settings google --client-id')
+    }
+    clients.own = own
+    for (const error of await refusals()) {
+      expect(error.details.reason).toBe('google-own-app-needed')
+      expect(error.message).not.toContain('canonry settings google')
+    }
+    expect(tokenRequests).toHaveLength(2)
+
+    // Google sends no new refresh token: the one of the other app must not be kept.
+    scope = 'https://www.googleapis.com/auth/webmasters https://www.googleapis.com/auth/indexing'
+    refreshToken = undefined
+    const again = await connect()
+    expect(again.get('client_id')).toBe('own-client')
+    expect(again.get('scope')).toBe(scope)
+    expect((await finish(again.get('state')!)).statusCode).toBe(200)
+    expect((await app.inject({ method: 'GET', url: '/projects/demo/google/connections' })).json()).toMatchObject([{ googleApp: 'own' }])
+    await app.inject({ method: 'GET', url: '/projects/demo/google/properties' })
+    expect(tokenRequests).toHaveLength(3)
+    await app.close()
+  })
+
+  it('is offered for Search Console only, and only at a local address', async () => {
+    const app = buildApp({ canonry })
+    const connect = (type: string, publicUrl?: string) => app.inject({ method: 'POST', url: '/projects/demo/google/connect', headers: local, payload: { type, publicUrl } })
+    const remote = await connect('gsc', 'https://canonry.example')
+    expect(remote.statusCode).toBe(400)
+    expect(remote.json().error.message).toMatch(/^The built-in Google sign-in works only at a local address\./)
+    for (const type of ['ga4', 'gbp']) {
+      expect((await connect(type)).json().error.message).toMatch(/^Google OAuth is not configured on this instance\./)
+    }
+    expect((await app.inject({ method: 'GET', url: '/projects/demo/gbp/accounts' })).json().error.message).toMatch(/^Google OAuth is not configured/)
     await app.close()
   })
 })

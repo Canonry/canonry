@@ -1,5 +1,5 @@
 import type { DatabaseClient } from '@canonry/canonry-db'
-import type { AgentPluginState, AgentProviderOption, InstallMethod, BundledSkillSnapshot, CheckCategory, CheckResultDto, CheckScope, CheckStatus, ProviderRouteFamily } from '@canonry/canonry-contracts'
+import type { AgentPluginState, AgentProviderOption, GoogleApp, InstallMethod, BundledSkillSnapshot, CheckCategory, CheckResultDto, CheckScope, CheckStatus, ProviderRouteFamily } from '@canonry/canonry-contracts'
 import type { GoogleConnectionStore } from '../google.js'
 import type { BingConnectionStore } from '../bing.js'
 import type { IndexNowKeyStore } from '../indexnow.js'
@@ -86,7 +86,7 @@ export interface DoctorContext {
   probeApiHost?: (host: string) => Promise<ApiHostProbeResult>
   adsCredentialStore?: AdsCredentialStore
   webAnalyticsCredentialStore?: WebAnalyticsCredentialStore
-  getGoogleAuthConfig?: () => { clientId?: string; clientSecret?: string }
+  getGoogleAuthConfig?: (googleApp?: GoogleApp) => { clientId?: string; clientSecret?: string }
   /**
    * Resolved Google Places config (key + tier + refresh cadence) for the
    * `gbp.places.api-key` check. Wired by `canonry serve`; cloud deployments

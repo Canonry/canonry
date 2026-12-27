@@ -10,7 +10,7 @@ import type { IndexNowKeyStore } from './indexnow.js'
 import type { WordpressConnectionStore } from './wordpress.js'
 import type { Ga4CredentialStore } from './ga.js'
 import type { ProviderSummaryEntry } from './settings.js'
-import type { AgentProviderOption } from '@canonry/canonry-contracts'
+import type { AgentProviderOption, GoogleApp } from '@canonry/canonry-contracts'
 import { reportMonthSchema, validationError } from '@canonry/canonry-contracts'
 import { isInstanceAdministrator } from './auth.js'
 import { resolveProject } from './helpers.js'
@@ -28,7 +28,7 @@ export interface DoctorRoutesOptions {
   ga4CredentialStore?: Ga4CredentialStore
   adsCredentialStore?: AdsCredentialStore
   webAnalyticsCredentialStore?: DoctorContext['webAnalyticsCredentialStore']
-  getGoogleAuthConfig?: () => { clientId?: string; clientSecret?: string }
+  getGoogleAuthConfig?: (googleApp?: GoogleApp) => { clientId?: string; clientSecret?: string }
   /** Resolved Places config for the `gbp.places.api-key` check. See `DoctorContext.getPlacesConfig`. */
   getPlacesConfig?: () => { apiKey?: string; tier: 'atmosphere' | 'pro' | 'off'; refreshIntervalDays: number }
   /** Used to derive the redirect URI displayed by the redirect-uri check. */

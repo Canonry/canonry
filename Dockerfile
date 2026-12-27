@@ -16,7 +16,12 @@ COPY scripts ./scripts
 COPY skills ./skills
 
 RUN pnpm install --frozen-lockfile
-RUN pnpm --filter @canonry/canonry build
+# Canonry's own Google app, when the release job passes it. Both are optional.
+RUN --mount=type=secret,id=google_app_client_id \
+  --mount=type=secret,id=google_app_client_secret \
+  CANONRY_GOOGLE_APP_CLIENT_ID="$(cat /run/secrets/google_app_client_id 2>/dev/null || true)" \
+  CANONRY_GOOGLE_APP_CLIENT_SECRET="$(cat /run/secrets/google_app_client_secret 2>/dev/null || true)" \
+  pnpm --filter @canonry/canonry build
 RUN pnpm deploy --legacy --filter @canonry/canonry --prod /prod/app
 
 FROM public.ecr.aws/docker/library/node:26.12.1-bookworm-slim@sha256:1e96b01216cab31612cd1f9480e83413472dee8686d423cb4c1ec62bf8a26e9e

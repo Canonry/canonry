@@ -17,6 +17,7 @@ import {
   RunKinds,
   type RunKind,
   type WebAnalyticsProviderDescriptor,
+  GoogleApps,
 } from '@canonry/canonry-contracts'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import {
@@ -83,6 +84,7 @@ import { useAccount } from '../../contexts/account-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
+import { googleSignInApp } from '../../lib/google-sign-in.js'
 import { getRunTrackerState, subscribeRunTracker, trackRun } from '../../lib/run-tracker-store.js'
 import { addToast } from '../../lib/toast-store.js'
 import { useTriggerGscSync } from '../../queries/mutations.js'
@@ -210,7 +212,7 @@ export function ProjectConnectionsTab({
     retry: false,
   })
   // Only administrators may read the settings. For the others the server says what is missing.
-  const googleAppMissing = settingsQuery.data !== undefined && !settingsQuery.data.google?.configured
+  const googleApp = (type: 'gsc' | 'ga4') => settingsQuery.data === undefined ? GoogleApps.own : googleSignInApp(settingsQuery.data.google, type)
 
   const googleConnectionsQuery = useQuery({
     ...getApiV1ProjectsByNameGoogleConnectionsOptions({ client: heyClient, path: { name: projectName } }),
@@ -1917,7 +1919,7 @@ export function ProjectConnectionsTab({
               {actionNotice ? <p role="status" className="text-copy-14 text-secondary">{actionNotice}</p> : null}
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
               {editable ? (
-                <GoogleSignIn appMissing={googleAppMissing} disabled={!isAdmin} onConnect={() => void handleStartGooglePopup('gsc')} />
+                <GoogleSignIn app={googleApp('gsc')} disabled={!isAdmin} onConnect={() => void handleStartGooglePopup('gsc')} />
               ) : null}
             </SettingRow>
           ) : null}
@@ -1985,7 +1987,7 @@ export function ProjectConnectionsTab({
                   </>
                 ) : (
                   <GoogleSignIn
-                    appMissing={googleAppMissing}
+                    app={googleApp('ga4')}
                     disabled={!isAdmin}
                     onConnect={() => void handleStartGooglePopup('ga4')}
                     other={serviceAccountButton}

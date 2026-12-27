@@ -110,6 +110,8 @@ import {
   conflict,
   quotaExceeded,
   googleOAuthNotConfigured,
+  CANONRY_GOOGLE_APP_SOURCES,
+  type GoogleApp,
   integrationNotConnected,
   notConnectedRefusal,
   PROVIDER_SETUP_STEPS,
@@ -129,6 +131,7 @@ import { editWordpressConnection, saveConfig, saveConfigPatch, loadConfig, loadC
 import { getPlacesConfig } from "./places-config.js";
 import { BING_LOCAL_HOST, bingCredentialFor, bingRedirectUri, getBingConnection, getBingOAuthClient } from "./bing-config.js";
 import {
+  getConnectionGoogleAuth,
   getGoogleAuthConfig,
   getGoogleConnection,
   listGoogleConnections,
@@ -137,6 +140,7 @@ import {
   setGoogleAuthConfig,
   upsertGoogleConnection,
 } from "./google-config.js";
+import { resolveCanonryGoogleApp } from "./canonry-google-app.js";
 import { createIndexNowKeyStore, refreshIndexNowKeys, removeIndexNowKey } from "./indexnow-config.js";
 import {
   getGoogleAdsAuthConfig,
@@ -2270,10 +2274,12 @@ export async function createServer(opts: {
 
   // Build provider summary for API routes (dynamic from adapter list)
   const providerSummary = providerSummaries(registry, opts.config);
+  // Read from the config each time, because a save changes it.
   const googleSettingsSummary = {
-    configured: Boolean(
-      opts.config.google?.clientId && opts.config.google?.clientSecret,
-    ),
+    get configured() {
+      return Boolean(opts.config.google?.clientId && opts.config.google?.clientSecret);
+    },
+    ...(resolveCanonryGoogleApp() ? { builtInSources: [...CANONRY_GOOGLE_APP_SOURCES] } : {}),
   };
   // Read from the config each time, because a save or a sign-in changes it.
   const bingSettingsSummary = {
@@ -2447,6 +2453,11 @@ export async function createServer(opts: {
   const googleStateSecret =
     process.env.GOOGLE_STATE_SECRET ?? crypto.randomBytes(32).toString("hex");
 
+  const projectGoogleConnection = (projectId: string, type: "gsc" | "ga4" | "gbp") => {
+    const project = opts.db.select({ domain: projects.canonicalDomain }).from(projects).where(eq(projects.id, projectId)).get();
+    return project && getGoogleConnection(opts.config, project.domain, type);
+  };
+
   const googleConnectionStore = {
     listConnections: (domain: string) =>
       listGoogleConnections(opts.config, domain),
@@ -2460,6 +2471,7 @@ export async function createServer(opts: {
       accessToken?: string;
       refreshToken?: string | null;
       tokenExpiresAt?: string | null;
+      googleApp?: GoogleApp;
       scopes?: string[];
       createdByProjectId?: string | null;
       createdAt: string;
@@ -3567,7 +3579,7 @@ export async function createServer(opts: {
       if (!sessionRegistry) return;
       registerAgentRoutes(scope, { db: opts.db, sessionRegistry, viewerSessions: viewerAeroSessions });
     },
-    getGoogleAuthConfig: () => getGoogleAuthConfig(opts.config),
+    getGoogleAuthConfig: (googleApp) => getGoogleAuthConfig(opts.config, googleApp),
     getPlacesConfig: () => getPlacesConfig(opts.config),
     // Resolved fresh each call so a key added at runtime (settings API) shows
     // up immediately in the `config.agent-providers` doctor check.
@@ -3650,8 +3662,9 @@ export async function createServer(opts: {
       projectId: string,
       syncOpts?: { days?: number; full?: boolean },
     ) => {
+      const connection = projectGoogleConnection(projectId, "gsc");
       const { clientId: googleClientId, clientSecret: googleClientSecret } =
-        getGoogleAuthConfig(opts.config);
+        getConnectionGoogleAuth(opts.config, connection);
       if (!googleClientId || !googleClientSecret) {
         const message = "GSC sync requested but Google OAuth credentials are not configured in the local config";
         app.log.error(message);
@@ -3685,8 +3698,9 @@ export async function createServer(opts: {
       projectId: string,
       inspectOpts?: { sitemapUrl?: string },
     ) => {
+      const connection = projectGoogleConnection(projectId, "gsc");
       const { clientId: googleClientId, clientSecret: googleClientSecret } =
-        getGoogleAuthConfig(opts.config);
+        getConnectionGoogleAuth(opts.config, connection);
       if (!googleClientId || !googleClientSecret) {
         const message = "Inspect sitemap requested but Google OAuth credentials are not configured";
         app.log.error(message);
@@ -4053,7 +4067,6 @@ export async function createServer(opts: {
       try {
         setGoogleAuthConfig(opts.config, { clientId, clientSecret });
         persistConfigPatch(opts.config);
-        googleSettingsSummary.configured = true;
         return { ...googleSettingsSummary };
       } catch (err) {
         app.log.error({ err }, "Failed to save Google OAuth config");

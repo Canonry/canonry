@@ -1,3 +1,5 @@
+import { GoogleApps, googleAppOfConnection, type GoogleApp } from '@canonry/canonry-contracts'
+import { resolveCanonryGoogleApp } from './canonry-google-app.js'
 import type {
   CanonryConfig,
   GoogleConnectionConfigEntry,
@@ -10,14 +12,25 @@ function ensureConnections(config: CanonryConfig): GoogleConnectionConfigEntry[]
   return config.google.connections
 }
 
-export function getGoogleAuthConfig(config: CanonryConfig): {
+export interface GoogleAuthConfig {
   clientId?: string
   clientSecret?: string
-} {
+}
+
+/** The client of one Google app. Without `googleApp`, the one saved in Settings. */
+export function getGoogleAuthConfig(config: CanonryConfig, googleApp: GoogleApp = GoogleApps.own): GoogleAuthConfig {
+  if (googleApp === GoogleApps.canonry) return resolveCanonryGoogleApp() ?? {}
   return {
     clientId: config.google?.clientId,
     clientSecret: config.google?.clientSecret,
   }
+}
+
+/** The client of the app that a connection signed in with, or that a new sign-in could use. */
+export function getConnectionGoogleAuth(config: CanonryConfig, connection: GoogleConnectionConfigEntry | undefined): GoogleAuthConfig {
+  const own = getGoogleAuthConfig(config)
+  const googleApp = googleAppOfConnection(connection !== undefined, connection?.googleApp, Boolean(own.clientId && own.clientSecret))
+  return getGoogleAuthConfig(config, googleApp)
 }
 
 export function setGoogleAuthConfig(

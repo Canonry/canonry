@@ -57,6 +57,7 @@ export function getAuthUrl(
   redirectUri: string,
   scopes: string[],
   state?: string,
+  codeChallenge?: string,
 ): string {
   validateClientId(clientId)
   validateRedirectUri(redirectUri)
@@ -73,6 +74,10 @@ export function getAuthUrl(
     prompt: 'consent',
   })
   if (state) params.set('state', state)
+  if (codeChallenge) {
+    params.set('code_challenge', codeChallenge)
+    params.set('code_challenge_method', 'S256')
+  }
   return `${GOOGLE_AUTH_URL}?${params.toString()}`
 }
 
@@ -81,6 +86,7 @@ export async function exchangeCode(
   clientSecret: string,
   code: string,
   redirectUri: string,
+  codeVerifier?: string,
 ): Promise<GoogleTokenResponse> {
   validateClientId(clientId)
   validateClientSecret(clientSecret)
@@ -95,6 +101,7 @@ export async function exchangeCode(
       code,
       redirect_uri: redirectUri,
       grant_type: 'authorization_code',
+      ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
     }),
     signal: AbortSignal.timeout(GOOGLE_REQUEST_TIMEOUT_MS),
   })

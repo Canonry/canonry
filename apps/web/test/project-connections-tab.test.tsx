@@ -134,6 +134,17 @@ test.each([
   expect((await missing.findByText(/^Configure the shared Google sign-in app in/)).textContent).toBe('Configure the shared Google sign-in app in Settings first.')
   expect(missing.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings#google')
   expect(await offered()).toEqual(other)
+  cleanup()
+
+  // A release has a Google app of its own, which Google lets read Search Console only.
+  const builtIn = open({ '/settings': { google: { configured: false, builtInSources: ['gsc'] } }, 'POST /google/connect': refusal('Stop here.') }, null, link)
+  if (type === 'ga4') {
+    expect(await (await row()).findByText(/^Configure the shared Google sign-in app in/)).toBeTruthy()
+    return
+  }
+  fireEvent.click(await (await row()).findByRole('button', { name: 'Sign in with Google' }))
+  await waitFor(() => expect(builtIn.writes()).toEqual([expect.stringContaining('"type":"gsc"')]))
+  expect((await row()).getByRole('link', { name: 'use your own Google app' }).getAttribute('href')).toBe('/settings#google')
 })
 
 test('disconnecting Google Analytics asks first and names the connection it showed', async () => {

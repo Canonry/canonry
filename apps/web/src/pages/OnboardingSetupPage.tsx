@@ -68,6 +68,7 @@ import {
 } from '../components/ui/sheet.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { startGoogleOAuthPopup, type GoogleOAuthConnectionType } from '../lib/google-oauth-popup.js'
+import { googleSignInApp } from '../lib/google-sign-in.js'
 import { clearOnboardingDraft, readOnboardingDraft, writeOnboardingDraft } from '../lib/onboarding-draft.js'
 import { markOnboardingRunLaunched, onboardingErrorReason } from '../lib/onboarding-telemetry.js'
 import { cn } from '../lib/utils.js'
@@ -793,9 +794,14 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
   }
 
   // Sequential OAuth popup handler (one user click per popup)
-  const pendingGoogleTypes = GOOGLE_ORDER.filter(type => selectedGoogle[type] && !connectedGoogleTypes.has(type))
+  const googleReady = (type: GoogleOAuthConnectionType) => googleSignInApp(settingsQuery.data?.google, type) !== null
+  const googleConfigured = GOOGLE_ORDER.some(googleReady)
+  // The built-in sign-in serves some services only. With no app at all, every choice stays and the step points to Settings.
+  const googleNeedsOwnApp = GOOGLE_ORDER.filter(type => googleConfigured && !googleReady(type) && !connectedGoogleTypes.has(type))
+  const pendingGoogleTypes = GOOGLE_ORDER.filter(type => (
+    selectedGoogle[type] && !connectedGoogleTypes.has(type) && !googleNeedsOwnApp.includes(type)
+  ))
   const nextGoogleType = pendingGoogleTypes.at(0) ?? null
-  const googleConfigured = Boolean(settingsQuery.data?.google.configured)
 
   const handleStartNextGoogleOAuth = async () => {
     if (!createdProject || !nextGoogleType || oauthBusyType) return
@@ -1303,18 +1309,27 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
                 quiet={
                   connectedGoogleTypes.has(type)
                     ? 'Connected'
-                    : type === 'gsc'
-                      ? 'Searches and clicks'
-                      : type === 'ga4'
-                        ? 'Visits and key events'
-                        : 'For a local business'
+                    : googleNeedsOwnApp.includes(type)
+                      ? 'Needs your own Google app'
+                      : type === 'gsc'
+                        ? 'Searches and clicks'
+                        : type === 'ga4'
+                          ? 'Visits and key events'
+                          : 'For a local business'
                 }
-                checked={selectedGoogle[type]}
-                disabled={oauthBusyType !== null || connectedGoogleTypes.has(type)}
+                checked={selectedGoogle[type] && !googleNeedsOwnApp.includes(type)}
+                disabled={oauthBusyType !== null || connectedGoogleTypes.has(type) || googleNeedsOwnApp.includes(type)}
                 onChange={checked => setSelectedGoogle(prev => ({ ...prev, [type]: checked }))}
               />
             ))}
           </Ticks>
+
+          {googleNeedsOwnApp.length > 0 ? (
+            <p className="text-copy-14 text-secondary">
+              For {formatServiceList(googleNeedsOwnApp.map(type => GOOGLE_LABELS[type]))}, add your own Google app in{' '}
+              <Link to="/settings" hash="google" className="text-link hover:underline">Settings</Link>. You can do it later.
+            </p>
+          ) : null}
 
           {createdProject && connectedGoogleTypes.has('gsc') ? (
             <Field label="Search Console property" htmlFor="step2-gsc-property">

@@ -55,7 +55,7 @@ const COVERAGE: GscCoverageSummaryDto = {
  * Asserting "this paragraph is gone" against a state that never rendered it
  * passes identically before and after the change.
  */
-function renderSection({ connected, googleConfigured = true, viewer = false }: { connected: boolean; googleConfigured?: boolean; viewer?: boolean }) {
+function renderSection({ connected, googleConfigured = true, builtIn = false, viewer = false }: { connected: boolean; googleConfigured?: boolean; builtIn?: boolean; viewer?: boolean }) {
   const settingsRead = vi.fn()
   const restoreFetch = mockFetch((url) => {
     const path = pathOf(url)
@@ -64,7 +64,7 @@ function renderSection({ connected, googleConfigured = true, viewer = false }: {
       settingsRead()
       return jsonResponse({
         providers: [], providerCatalog: [],
-        google: { configured: googleConfigured }, bing: { configured: false },
+        google: { configured: googleConfigured, ...(builtIn ? { builtInSources: ['gsc'] } : {}) }, bing: { configured: false },
       })
     }
     if (path.endsWith('/google/connections')) {
@@ -171,6 +171,13 @@ test('a page without a connection says so, and gives the one next step', async (
   renderSection({ connected: false })
   expect(await screen.findByRole('button', { name: 'Connect Google Search Console' })).not.toBeNull()
   expect(screen.getByText(/^It brings the queries people search before they reach your site/)).not.toBeNull()
+  expect(screen.queryByText(/OAuth|scope|authoriz/i)).toBeNull()
+  cleanup()
+
+  // The built-in sign-in needs no setup, and says what it cannot do.
+  renderSection({ connected: false, googleConfigured: false, builtIn: true })
+  expect(await screen.findByRole('button', { name: 'Connect Google Search Console' })).not.toBeNull()
+  expect(screen.getByRole('link', { name: 'use your own Google app' }).getAttribute('href')).toBe('/settings#google')
   expect(screen.queryByText(/OAuth|scope|authoriz/i)).toBeNull()
 })
 

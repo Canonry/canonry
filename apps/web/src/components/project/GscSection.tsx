@@ -4,7 +4,7 @@ import { useAccount } from '../../contexts/account-context.js'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { describeError, formatPercent, formatRunErrorOneLine, isGscPlatformProperty, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
+import { describeError, formatPercent, formatRunErrorOneLine, GoogleApps, type GoogleApp, isGscPlatformProperty, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { ActionMenu } from '../shared/ActionMenu.js'
@@ -63,6 +63,8 @@ import {
 import { GSC_STALE_MS } from '../../queries/query-client.js'
 import { invalidateProjectQueryDomain, PROJECT_QUERY_DOMAINS } from '../../queries/query-invalidation.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
+import { googleSignInApp } from '../../lib/google-sign-in.js'
+import { GoogleAppSettingsLink } from './GoogleSignIn.js'
 
 export const GSC_MANAGED_EMPTY_COPY = 'Search Console is not connected yet. Your Canonry team can set this up.'
 
@@ -149,7 +151,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   // Property discovery and live reports span the entire Google account.
   const canQueryGoogle = canManage && isAdmin
   const sectionLoadRevision = useRef(0)
-  const [googleConfigured, setGoogleConfigured] = useState(false)
+  const [googleApp, setGoogleApp] = useState<GoogleApp | null>(null)
   const [connections, setConnections] = useState<ApiGoogleConnection[]>([])
   const [properties, setProperties] = useState<ApiGoogleProperty[]>([])
   const [inspectionResult, setInspectionResult] = useState<ApiGscInspection | null>(null)
@@ -256,6 +258,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const canSaveProperty = canQueryGoogle && !propertiesLoading && !savingProperty && Boolean(selectedProperty)
     && properties.some(site => site.siteUrl === selectedProperty)
   const canSubmitSitemaps = (gscConn?.scopes ?? []).includes('https://www.googleapis.com/auth/webmasters')
+  // The built-in sign-in only reads, so asking again would not add access: it takes an own app.
+  const builtInSignIn = gscConn?.googleApp === GoogleApps.canonry
   // Google's stored list (read by every Google sync); null until the first read.
   const sitemapCoverage = useQuery({
     ...getApiV1ProjectsByNameSitemapsOptions({ client: heyClient, path: { name: projectName } }),
@@ -460,7 +464,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
       ])
       // Settings can settle after a newer read has already replaced the grant.
       if (revision !== sectionLoadRevision.current) return
-      setGoogleConfigured(Boolean(settings?.google?.configured))
+      setGoogleApp(googleSignInApp(settings?.google, 'gsc'))
       const currentConn = (conns ?? connections).find((c) => c.connectionType === 'gsc')
       if (conns) {
         setConnections(conns)
@@ -500,7 +504,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }, [projectName, refreshNonce, canQueryGoogle])
 
   async function handleConnect() {
-    if (!googleConfigured) {
+    if (!googleApp) {
       setError('Google OAuth app credentials are not configured yet. Set them on the Settings page first.')
       return
     }
@@ -675,10 +679,13 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
           {!gscConn && (
             <EmptyState
               title={`${engine} is not connected`}
-              action={!canQueryGoogle ? undefined : googleConfigured ? connect : <Button asChild size="lg"><Link to="/settings">Add the Google app details</Link></Button>}
+              action={!canQueryGoogle ? undefined : googleApp ? connect : <Button asChild size="lg"><Link to="/settings">Add the Google app details</Link></Button>}
             >
               {!canQueryGoogle ? GSC_MANAGED_EMPTY_COPY
-                : googleConfigured ? 'It brings the queries people search before they reach your site, your position in Google, and which pages Google has indexed. Sign in with a Google account that can open the site there.'
+                : googleApp ? <>
+                  It brings the queries people search before they reach your site, your position in Google, and which pages Google has indexed. Sign in with a Google account that can open the site there.
+                  {googleApp === GoogleApps.canonry && <> To submit sitemaps or request indexing too, <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>.</>}
+                </>
                   : 'Canonry needs the ID and secret of your Google app first. One app serves every project.'}
             </EmptyState>
           )}
@@ -752,7 +759,12 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                           </div>
                         </div>
                         <div id={`${coverageTabsId}-panel`} role="tabpanel" aria-labelledby={`${coverageTabsId}-${coverageTab}`} className="space-y-4">
-                          {canManage && (canRequestAll || canRequestReason) && (
+                          {canManage && builtInSignIn && (canRequestAll || canRequestReason) && (
+                            <p className="text-copy-14 text-secondary">
+                              The built-in Google sign-in can only read. To request indexing, <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>, then connect again.
+                            </p>
+                          )}
+                          {canManage && !builtInSignIn && (canRequestAll || canRequestReason) && (
                             <div className="flex flex-wrap items-center gap-3">
                               {canRequestAll && (
                                 <Button type="button" variant="outline" size="lg" disabled={requestingIndexing} onClick={() => void handleRequestIndexing(indexingUrls)}>
@@ -771,7 +783,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                           {!activeCoverage.totalRows ? <p className="border-t border-(--line-control) py-6 text-copy-15 text-secondary">{coverageFiltered ? 'No pages match these filters.' : 'No pages here.'}</p>
                             : coverageTab === 'deindexed' ? <ReportRows table={lossTable} label="Recent indexing losses" itemLabel="pages" rowKey={row => row.url} />
                             : <ReportRows table={coverageTable} label="Index coverage" itemLabel="pages" rowKey={row => row.id}
-                                actions={canManage && coverageTab === 'notIndexed' ? row => (
+                                actions={canManage && !builtInSignIn && coverageTab === 'notIndexed' ? row => (
                                   <Button size="sm" variant="ghost" disabled={requestingIndexing} onClick={() => void handleRequestIndexing([row.url])}>Index</Button>
                                 ) : undefined} />}
                         </div>
@@ -805,8 +817,11 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                     canSubmit={canSubmitSitemaps}
                     submitBlocked={gscConn ? (
                       <>
-                        <InfoTooltip tone="caution" label="Read-only access" text="Canonry's Google access can read Search Console but not submit sitemaps. Reconnect to allow submitting." />
-                        {canQueryGoogle && <Button type="button" variant="outline" size="lg" onClick={asyncHandler(handleConnect)}>Reconnect</Button>}
+                        <InfoTooltip tone="caution" label="Read-only access" text={builtInSignIn
+                          ? 'The built-in Google sign-in can read Search Console but not submit sitemaps. Add your own Google app, then reconnect.'
+                          : "Canonry's Google access can read Search Console but not submit sitemaps. Reconnect to allow submitting."} />
+                        {canQueryGoogle && builtInSignIn && googleApp !== GoogleApps.own && <Button asChild variant="outline" size="lg"><Link to="/settings" hash="google">Use your own Google app</Link></Button>}
+                        {canQueryGoogle && !(builtInSignIn && googleApp !== GoogleApps.own) && <Button type="button" variant="outline" size="lg" onClick={asyncHandler(handleConnect)}>Reconnect</Button>}
                       </>
                     ) : undefined}
                     onSubmit={handleSubmitSitemaps}

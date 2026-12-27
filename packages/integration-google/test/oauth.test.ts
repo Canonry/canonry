@@ -217,7 +217,7 @@ it('names an ended sign-in, a refused Google app and an API that is off, and lea
     "The Google sign-in ended. Reconnect Google Search Console from the project. From the CLI: `canonry google connect 'acme site'`. The saved data and property stay.",
   )
   expect(await describeRefusal({ error: 'invalid_client' }, 401, refresh)).toBe(
-    'The stored Google credentials are no longer valid (token refresh failed: invalid_client). Make sure that the client ID and secret of the Google app are correct. '
+    'The stored Google credentials are no longer valid (token refresh failed: invalid_client). If you use your own Google app, make sure that its client ID and secret are correct. '
     + "Reconnect Google Search Console from the project. From the CLI: `canonry google connect 'acme site'`. The saved data and property stay.",
   )
   // The same codes from a code exchange are about the link that was opened.

@@ -13,6 +13,7 @@ import {
   ProviderNames,
   type ProjectDto,
   type SettingsDto,
+  GoogleApps,
 } from '@canonry/canonry-contracts'
 import { extractErrorMessage } from '../lib/extract-error-message.js'
 
@@ -56,12 +57,14 @@ import { useInitialDashboard, WorkspaceProjectName } from '../contexts/dashboard
 import { asyncHandler } from '../lib/async-handler.js'
 import { DOCS_LINKS } from '../lib/docs-links.js'
 import { formatSweepDay } from '../lib/format-helpers.js'
+import { googleSignInApp } from '../lib/google-sign-in.js'
 import { CHECKING_HEALTH_SNAPSHOT, serviceStatusTooltip } from '../lib/health-helpers.js'
 import { addToast } from '../lib/toast-store.js'
 import { toneFromService } from '../lib/tone-helpers.js'
 import { forgetProviderConnectionTests } from '../queries/provider-connection-tests.js'
 import { useDashboardOverview as useDashboard } from '../queries/use-dashboard-overview.js'
 import { useHealth } from '../queries/use-health.js'
+import type { GoogleSettingsVm } from '../view-models.js'
 import { invalidateProjectQueryDomain } from '../queries/query-invalidation.js'
 import { AgentsSettingsTab } from './AgentSetupPage.js'
 
@@ -119,7 +122,7 @@ function DataSourcesTab({
   onToggleRow,
   registerButtonRef,
 }: {
-  settings: { google: { state: string }; bing: { state: string } }
+  settings: { google: GoogleSettingsVm; bing: { state: string } }
   projects: readonly ProjectDto[]
   openRow: string | null
   onToggleRow: (id: string, nextOpen: boolean) => void
@@ -233,6 +236,7 @@ function DataSourcesTab({
         buttonRef={el => registerButtonRef('s-google', el)}
       >
         <p>One sign-in app for Search Console, Analytics, Business Profile, Ads and Tag Manager. Each project picks its own property</p>
+        {googleSignInApp({ configured: settings.google.state === 'ready', builtInSources: settings.google.builtInSources }, 'gsc') === GoogleApps.canonry ? <p>Search Console can already sign in without it, read-only. Your own app adds the other sources, sitemap submission and indexing requests.</p> : null}
         {!readOnly ? (
           <GoogleOAuthConfigForm
             onSaved={() => {

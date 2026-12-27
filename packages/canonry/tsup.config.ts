@@ -1,13 +1,19 @@
 import { build, defineConfig } from 'tsup'
 import { readGitCommit } from './scripts/build-commit.js'
+import { readGoogleAppStamp } from './scripts/google-app-stamp.js'
 
 // Stamp the build's git commit into the bundle; GET /health reports it as
 // `commit`. Omitted, never fatal, when git or the repository is absent: the
 // server then falls back to CANONRY_COMMIT at runtime.
 const buildCommit = readGitCommit()
+// Canonry's own Google app, only in a build whose environment holds it.
+const googleApp = readGoogleAppStamp()
 
 export default defineConfig({
-  define: buildCommit ? { __CANONRY_BUILD_COMMIT__: JSON.stringify(buildCommit) } : {},
+  define: {
+    ...(buildCommit ? { __CANONRY_BUILD_COMMIT__: JSON.stringify(buildCommit) } : {}),
+    ...(googleApp ? { __CANONRY_GOOGLE_APP__: JSON.stringify(googleApp) } : {}),
+  },
   entry: {
     cli: 'src/cli.ts',
     index: 'src/index.ts',
