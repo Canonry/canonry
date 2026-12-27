@@ -795,6 +795,11 @@ For a social or video profile, pass the exact `sc-creator-profile:` value in `si
 from `canonry_gsc_properties`. The connected website and saved history stay unchanged.
 Both tools require full-instance administrator access.
 
+For the website's saved daily AI figures, read `generativeAi` in `canonry_gsc_performance_daily`.
+Each sync stores them, so this read does not call Google. The totals beside them already include them.
+Null is not zero. No sync has read that window, or it ends before the first stored search day.
+To read older days, call `canonry_gsc_sync` with `full: true`.
+
 For the dashboard and top pages, pass `view: "dashboard"` and `dimension: "page"`.
 This requests up to four reports from Google for a maximum of 1,000 days.
 `dashboard.totals`, `dashboard.daily` and `dashboard.overall` cover the full period.

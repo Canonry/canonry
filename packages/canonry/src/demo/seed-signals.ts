@@ -38,6 +38,7 @@ import {
   gbpReviews,
   googleConnections,
   gscCoverageSnapshots,
+  gscAiDailyTotals,
   gscDailyTotals,
   gscDataWatermarks,
   gscQueryDailyTotals,
@@ -167,6 +168,8 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
     const clicks = 34 + i * 3 + variant * 5
     const impressions = 620 + i * 31 + variant * 55
     db.insert(gscDailyTotals).values({ id: `${prefix}-gsc-total-${date}`, projectId: project.id, date, clicks, impressions, position: (8.8 - i * 0.08).toFixed(2), createdAt: at(date) }).run()
+    // Google's AI features show the site a little more often every day. The totals above include them.
+    db.insert(gscAiDailyTotals).values({ id: `${prefix}-gsc-ai-total-${date}`, projectId: project.id, date, clicks: Math.round(clicks * 0.12), impressions: Math.round(impressions * (0.14 + i * 0.005)), createdAt: at(date) }).run()
     for (const [termIndex, query] of searchTerms.entries()) {
       const queryClicks = Math.max(3, Math.round(clicks / (termIndex + 2)))
       const queryImpressions = Math.round(impressions / (termIndex + 2))

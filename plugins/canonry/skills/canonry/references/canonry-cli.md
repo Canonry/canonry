@@ -1216,9 +1216,10 @@ cnry google sync <project>                             # sync GSC data; MCP: can
 cnry google sync <project> --days 30 --full --wait     # full sync with wait
 # `canonry_gsc_sync` takes `days` (1-180) or `full: true` and waits like --wait.
 # It returns the finished run; `syncSummary` holds what the sync stored:
-# startDate, endDate, days, searchRows, dailyTotals, queryTotals, sitemaps
-# (null when the list could not be read), dataThroughDate. The same summary is
-# on the run (`cnry run show <id> --format json`).
+# startDate, endDate, days, searchRows, dailyTotals, queryTotals,
+# generativeAiDays (days of Google AI figures), sitemaps, dataThroughDate.
+# generativeAiDays or sitemaps is null when Google did not give that report.
+# The same summary is on the run (`cnry run show <id> --format json`).
 # With --wait, a failed or cancelled run ends the wait with its cause, such as
 # `GSC sync failed: <cause>` or `GSC sync cancelled: Cancelled by user`. The JSON
 # of a finished one holds its startedAt, finishedAt, error and syncSummary.
@@ -1243,6 +1244,10 @@ cnry google performance <project> --order-by impressions --limit 2000 --offset 2
 # rows, and the CLI prints how many of them you are looking at. Never sum these
 # rows for a property total, use `cnry google performance-daily`.
 cnry google performance-daily <project>                # per-day series + property-level window totals
+# `generativeAi` holds the part in Google's AI features (AI Overviews and AI Mode)
+# that each sync has saved since 2026-05-18, with its own change. The totals already
+# include it, so never add the two. Null is not zero: no sync has read these dates,
+# or they are from before the first stored search day (`sync --full` reads older ones).
 cnry google top-pages <project>                        # pages ranked by clicks, aggregated in SQL
 cnry google top-pages <project> --start 2026-06-01 --end 2026-06-30 --limit 20
 cnry google query-totals <project> --start 2026-06-01 --end 2026-06-30

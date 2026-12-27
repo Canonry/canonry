@@ -82,6 +82,12 @@ export const gscSyncSummarySchema = z.object({
   dailyTotals: count,
   /** Per-query daily totals stored. */
   queryTotals: count,
+  /**
+   * Days of generative AI totals stored, from as far back as Google has them
+   * and with the days without an impression. Null when they could not be read;
+   * the earlier ones stay. Absent on syncs from before they were read.
+   */
+  generativeAiDays: count.nullable().optional(),
   /** Sitemaps stored, top level and the files inside indexes. Null when the list could not be read; the previous list stays. */
   sitemaps: count.nullable(),
   /** Last day the project's stored Search Console data covers after the sync. Null when none is stored. */

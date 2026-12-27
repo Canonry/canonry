@@ -1468,6 +1468,25 @@ export const gscDailyTotals = sqliteTable('gsc_daily_totals', {
 ])
 
 /**
+ * Daily totals of Google's generative AI features (AI Overviews and AI Mode in
+ * web search), which Google reports from 2026-05-18.
+ *
+ * `gsc_daily_totals` already includes them, so the two tables are never added.
+ * Google leaves out a day without an impression. Here it is a row with zeros,
+ * so a missing row means that no sync read the day. Google gives no position.
+ */
+export const gscAiDailyTotals = sqliteTable('gsc_ai_daily_totals', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  date: text('date').notNull(),
+  clicks: integer('clicks').notNull(),
+  impressions: integer('impressions').notNull(),
+  createdAt: text('created_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_gsc_ai_daily_totals_project_date').on(table.projectId, table.date),
+])
+
+/**
  * Per-QUERY daily totals, fetched with `dimensions: ['date', 'query']` — the
  * per-query counterpart to `gsc_daily_totals`.
  *
