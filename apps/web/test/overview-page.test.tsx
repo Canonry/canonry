@@ -584,6 +584,20 @@ test.each([
   expect(row.queryByRole('link', { name: /^Connect / })?.getAttribute('href') ?? null).toBe(offered)
 })
 
+test('Biggest gain first starts with the largest gain in visits, also where it reads as the number before', async () => {
+  const visits = (before: number, now: number) => jsonResponse({
+    totals: { sessions: now }, previousTotals: { sessions: before }, changePct: { sessions: (now / before - 1) * 100 }, days: [], syncedAt: new Date().toISOString(),
+  })
+  window.localStorage.setItem('canonry:overview', JSON.stringify({ metric: 'visits', order: 'biggest-gain' }))
+  const { cards } = await renderOverviewOf({
+    projects: [ACME, BETA],
+    visits: project => project.id === ACME.id ? visits(1000, 1500) : visits(100, 1500),
+    runs: () => [],
+    whatChanged: project => whatChanged(project),
+  })
+  await waitFor(() => expect(cards().map(card => card.textContent)).toEqual([expect.stringMatching(/Beta Roofing.*Was 100/), expect.stringMatching(/Acme Coatings.*Up50/)]))
+})
+
 // The server refuses the visits to an embed, so its Overview offers none, whatever was last picked in this browser.
 test('a client embed has no visits, also for a project without AI checks', async () => {
   window.__CANONRY_CONFIG__ = { embed: { enabled: true } }

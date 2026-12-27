@@ -616,13 +616,13 @@ function visitsChangeDelta(visits: VisitsVm): {
   if (!visits.connected || visitsEnded(visits) || visits.sessions === null || visits.changePct === null) return null
   const prev = visits.previousSessions
   const prevTitle = prev !== null ? `${formatNumber(prev)} in the 30 days before` : undefined
+  const real = prev !== null ? isRealDailyChange(prev, visits.sessions) : false
   if (Math.abs(visits.changePct) > 999 && prev !== null) {
-    return { kind: 'was', text: `Was ${prev.toLocaleString('en-US')}`, direction: 'none', real: false, title: prevTitle }
+    return { kind: 'was', text: `Was ${prev.toLocaleString('en-US')}`, direction: 'none', real, title: prevTitle }
   }
   if (visits.changePct === 0) {
     return { kind: 'none', text: 'No change', direction: 'none', real: false, title: prevTitle }
   }
-  const real = prev !== null ? isRealDailyChange(prev, visits.sessions) : false
   return {
     kind: 'delta',
     text: formatPercent(Math.abs(visits.changePct), RatioUnits.percent),
