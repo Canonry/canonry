@@ -971,7 +971,7 @@ export function OverviewPage() {
           </div>
           <div className="h-10 w-36 animate-pulse rounded-lg bg-(--card)" />
         </div>
-        <div className="grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(324px,1fr))]">
+        <div className="grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(min(324px,100%),1fr))]">
           {[1, 2, 3].map(i => (
             <div key={i} className="h-52 animate-pulse rounded-2xl bg-(--card) p-6" />
           ))}
@@ -1111,7 +1111,7 @@ export function OverviewPage() {
             ) : (
               <>
                 {measuredCards.length > 0 && (
-                  <div className="grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(324px,1fr))]">
+                  <div className="grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(min(324px,100%),1fr))]">
                     {measuredCards.map(row => (
                       <OverviewProjectCard
                         key={row.item.project.id}

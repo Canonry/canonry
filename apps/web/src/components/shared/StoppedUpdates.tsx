@@ -204,13 +204,13 @@ export function StoppedUpdates({ prefix, project: projectFilter, className }: St
           aria-expanded={open}
           aria-controls={open ? popoverId : undefined}
           onClick={() => setOpen(current => !current)}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg text-copy-14 text-caution whitespace-nowrap transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+          className="inline-flex cursor-pointer items-start gap-1.5 rounded-lg text-left text-copy-14 text-caution transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
         >
-          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>{summaryText}</span>
+          <AlertTriangle className="mt-[3px] size-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 wrap-anywhere">{summaryText}</span>
           <ChevronDown
             className={cn(
-              '-ml-0.5 size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none',
+              'mt-[3px] -ml-0.5 size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none',
               open && 'rotate-180',
             )}
             aria-hidden="true"
