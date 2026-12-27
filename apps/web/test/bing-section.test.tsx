@@ -245,7 +245,7 @@ test('the search chart draws one figure at a time, on one scale', async () => {
   // Bing has no such figure, so the chart starts on clicks.
   mountBing({ address: '/?bingShow=nothing-like-it' })
   const clicks = await screen.findByRole('button', { name: /^Clicks 24/ })
-  const impressions = screen.getByRole('button', { name: /^Times shown 420/ })
+  const impressions = screen.getByRole('button', { name: /^Impressions 420/ })
   const scales = () => [...document.querySelectorAll('[data-y-scale]')].map(axis => axis.getAttribute('data-y-scale'))
   expect(clicks.getAttribute('aria-pressed')).toBe('true')
   expect(impressions.getAttribute('aria-pressed')).toBe('false')
@@ -260,7 +260,7 @@ test('the search chart draws one figure at a time, on one scale', async () => {
 test('the search figures show the API totals and its comparison, position from the weekly read', async () => {
   const { requests } = mountBing()
   expect(await screen.findByRole('button', { name: 'Clicks 24, up 50.0% vs prior 30 days, an improvement' })).not.toBeNull()
-  expect(screen.getByRole('button', { name: 'Times shown 420, up 5.0% vs prior 30 days, an improvement' })).not.toBeNull()
+  expect(screen.getByRole('button', { name: 'Impressions 420, up 5.0% vs prior 30 days, an improvement' })).not.toBeNull()
   // A smaller position is a better rank, so the API's -0.6 reads as an improvement.
   expect(await screen.findByRole('button', { name: 'Avg position 7.4, down 0.6 vs prior 30 days, an improvement' })).not.toBeNull()
   expect(requests.find((r) => r.path.endsWith('/bing/traffic'))!.search.get('window')).toBe('30d')

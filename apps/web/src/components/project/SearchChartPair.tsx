@@ -2,22 +2,22 @@ import { MultiAxisTrendChart, formatChartDateLabel, formatChartDateTick, type Tr
 
 const PAIR = [
   { key: 'clicks' as const, label: 'Clicks' },
-  { key: 'impressions' as const, label: 'Times shown' },
+  { key: 'impressions' as const, label: 'Impressions' },
 ]
 const count = (value: number) => value.toLocaleString('en-US')
 
-/** Swaps the one chart for clicks and times shown beside each other. */
+/** Swaps the one chart for clicks and impressions beside each other. */
 export function SideBySideSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   return (
     <label className="flex min-h-9 cursor-pointer items-center gap-2 text-copy-14 pointer-coarse:min-h-11">
       <input type="checkbox" checked={on} onChange={event => onChange(event.target.checked)}
         className="size-4 accent-(--you) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)" />
-      Clicks beside times shown
+      Clicks beside impressions
     </label>
   )
 }
 
-/** Clicks and times shown by day, each on its own scale, so a drop in one can be read against the other. */
+/** Clicks and impressions by day, each on its own scale, so a drop in one can be read against the other. */
 export function SideBySideCharts({ engine, data, trends, selectedX, onSelectX }: {
   engine: string
   data: Record<string, unknown>[]

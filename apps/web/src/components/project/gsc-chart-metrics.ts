@@ -19,14 +19,14 @@ export const GSC_CHART_METRICS = [
   },
   {
     key: 'impressions' as const,
-    label: 'Times shown',
-    title: 'Impressions in Search Console',
+    label: 'Impressions',
+    title: 'How often Google showed the site',
     format: (v: number) => v.toLocaleString(),
   },
   {
     key: 'ctr' as const,
     label: 'Click rate',
-    title: 'CTR: clicks out of times shown',
+    title: 'CTR: clicks out of impressions',
     format: (v: number) => formatPercent(v, 'fraction'),
   },
   {

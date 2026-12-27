@@ -498,7 +498,7 @@ test('a project with only search demand charts it by month and offers rankings o
   // The same page without rankings: Search Console and search demand fill it.
   const google = await screen.findByRole('region', { name: 'On Google' })
   await within(google).findByText('749')
-  expect(within(google).getAllByRole('term').map(term => term.textContent)).toEqual(['Clicks', 'Times shown', 'Monthly volume', 'Average position'])
+  expect(within(google).getAllByRole('term').map(term => term.textContent)).toEqual(['Clicks', 'Impressions', 'Monthly volume', 'Average position'])
   expect(google.textContent).toContain('Monthly volume910in Sep')
   const answers = screen.getByRole('region', { name: 'In AI answers' })
   expect(answers.textContent).toContain('Mentioned58.3%')

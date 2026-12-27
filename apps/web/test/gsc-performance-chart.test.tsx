@@ -201,7 +201,7 @@ test('Search Console tiles report totals, selected metrics and prior-period chan
   renderSection()
 
   const clicks = await waitFor(() => tile('Clicks'))
-  const impressions = tile('Times shown')
+  const impressions = tile('Impressions')
   const position = tile('Avg position')
   const ctr = tile('Click rate')
   expect(clicks.getAttribute('aria-pressed')).toBe('true')
@@ -221,7 +221,7 @@ test('Search Console tiles report totals, selected metrics and prior-period chan
   // Clicks and impressions move as a percentage of real recorded totals;
   // nothing is read off the fitted line.
   expect(clicks.getAttribute('aria-label')).toBe('Clicks 50, up 133.3% vs prior 2 days, an improvement')
-  expect(impressions.getAttribute('aria-label')).toBe('Times shown 2,800, down 44.4% vs prior 2 days, a decline')
+  expect(impressions.getAttribute('aria-label')).toBe('Impressions 2,800, down 44.4% vs prior 2 days, a decline')
   // A rate moves in points and a rank in places: a ratio of either says little.
   expect(ctr.getAttribute('aria-label')).toBe('Click rate 1.8%, up 2.7 pts vs prior 2 days, an improvement')
   // Position FALLING is good news, the case a naive arrow gets backwards: the
@@ -252,10 +252,10 @@ test('renders a flat period as no change, and a zero baseline as new rather than
   expect(tile('Clicks').textContent).toContain('No change')
   expect(tile('Clicks').getAttribute('aria-label')).toBe('Clicks 50, no change vs prior 2 days')
   // Growth from zero is named, not silently blanked and not faked as +100%.
-  expect(tile('Times shown').textContent).toContain('New in the last 2 days')
+  expect(tile('Impressions').textContent).toContain('New in the last 2 days')
   // CTR was never measurable in the prior period (no impressions to divide by).
   expect(tile('Click rate').textContent).toContain('No prior 2 days to compare')
-  expect(tile('Times shown').textContent).not.toMatch(/Infinity|NaN/)
+  expect(tile('Impressions').textContent).not.toMatch(/Infinity|NaN/)
   expect(tile('Click rate').textContent).not.toMatch(/Infinity|NaN/)
 })
 
@@ -389,14 +389,14 @@ test('charts one figure at a time, so the chart keeps one scale', async () => {
   expect(scales()).toEqual(['clicks'])
 
   // Pressing a figure draws it in place of the last one, never beside it on a second scale.
-  fireEvent.click(tile('Times shown'))
-  expect(tile('Times shown').getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(tile('Impressions'))
+  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('true')
   expect(tile('Clicks').getAttribute('aria-pressed')).toBe('false')
   expect(scales()).toEqual(['impressions'])
 
   // Pressing the charted figure again keeps it: an empty chart is a dead end.
-  fireEvent.click(tile('Times shown'))
-  expect(tile('Times shown').getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(tile('Impressions'))
+  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('true')
   expect(scales()).toEqual(['impressions'])
 })
 
@@ -643,7 +643,7 @@ test('refuses to compare periods drawn from different data sources', async () =>
   }))
 
   await waitFor(() => expect(tile('Clicks')).not.toBeNull())
-  for (const label of ['Clicks', 'Times shown', 'Click rate', 'Avg position']) {
+  for (const label of ['Clicks', 'Impressions', 'Click rate', 'Avg position']) {
     expect(tile(label).textContent).toContain('Property-level comparison unavailable')
     // A flat property would otherwise read +44% clicks / -23% impressions.
     expect(tile(label).textContent).not.toMatch(/[+↑↓]\s*\d/)
@@ -686,7 +686,7 @@ test('the tooltip explains a split window instead of leaving the halved length u
   expect(label).toMatch(/no equal-length period before the window with synced data/)
 })
 
-test('Query and page reads its own list, filters on the server, and clicks can stand beside times shown', async () => {
+test('Query and page reads its own list, filters on the server, and clicks can stand beside impressions', async () => {
   window.localStorage.clear()
   const asked: Record<string, string>[] = []
   renderSection(performanceDaily(), { onPairs: query => {
@@ -706,9 +706,9 @@ test('Query and page reads its own list, filters on the server, and clicks can s
   fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Days shown' }))
   expect(within(screen.getByRole('table', { name: 'Queries and their pages' })).getByRole('columnheader', { name: /Days shown/ })).toBeTruthy()
 
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Clicks beside times shown' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Clicks beside impressions' }))
   expect(screen.getByRole('region', { name: 'Clicks per day' })).toBeTruthy()
-  expect(screen.getByRole('region', { name: 'Times shown per day' })).toBeTruthy()
+  expect(screen.getByRole('region', { name: 'Impressions per day' })).toBeTruthy()
   // Picking a figure goes back to the one chart.
   fireEvent.click(tile('Avg position 10'))
   expect(screen.queryByRole('region', { name: 'Clicks per day' })).toBeNull()

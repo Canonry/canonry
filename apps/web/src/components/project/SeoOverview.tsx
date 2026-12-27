@@ -276,7 +276,7 @@ export function SeoOverviewView({ projectName, projectDomain, profile, runId, ov
     firstPage: summary?.inTop10 != null && { label: 'On the first page', value: INTEGER.format(summary.inTop10), detail: was('inTop10') },
     worth: summary?.estimatedOrganicTrafficValueUsd != null && { label: 'Worth in ads', value: WHOLE_USD.format(summary.estimatedOrganicTrafficValueUsd), detail: 'a month' },
     clicks: clicks && { label: 'Clicks', value: INTEGER.format(clicks.totals.clicks), detail: 'last 30 days' },
-    shown: clicks && { label: 'Times shown', value: INTEGER.format(clicks.totals.impressions), detail: 'last 30 days' },
+    shown: clicks && { label: 'Impressions', value: INTEGER.format(clicks.totals.impressions), detail: 'last 30 days' },
     volume: demand?.monthly && { label: 'Monthly volume', value: INTEGER.format(demand.monthly.latest.searchVolume), detail: `in ${MONTH.format(Date.UTC(demand.monthly.latest.year, demand.monthly.latest.month - 1, 1))}` },
     position: clicks?.totals.position != null && { label: 'Average position', value: clicks.totals.position.toFixed(1), detail: 'last 30 days' },
   }

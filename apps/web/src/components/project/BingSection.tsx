@@ -103,14 +103,14 @@ const BING_CHART_METRICS = [
   },
   {
     key: 'impressions' as const,
-    label: 'Times shown',
-    title: 'Impressions in Bing Webmaster Tools',
+    label: 'Impressions',
+    title: 'How often Bing showed the site',
     format: (v: number) => v.toLocaleString(),
   },
   {
     key: 'ctr' as const,
     label: 'Click rate',
-    title: 'CTR: clicks out of times shown',
+    title: 'CTR: clicks out of impressions',
     format: (v: number) => formatPercent(v),
   },
   {
@@ -671,7 +671,7 @@ function BingPerformanceCard({ projectName, siteUrl, range }: { projectName: str
   const performanceGroup: TrendCardGroup = {
     key: 'performance',
     label: 'Bing search',
-    help: `${gscComparisonBasisText(comparison)} Clicks, times shown and click rate are Bing’s daily totals for the whole site. The queries and pages below are the ones Bing names, reported per week, so they do not add up to the site total.`,
+    help: `${gscComparisonBasisText(comparison)} Clicks, impressions and click rate are Bing’s daily totals for the whole site. The queries and pages below are the ones Bing names, reported per week, so they do not add up to the site total.`,
     basis: sharedBasis,
     figures: BING_CHART_METRICS.map((metric): TrendCardFigure => {
       if (metric.key === 'position') {
@@ -939,7 +939,7 @@ function BingRowDetail({ projectName, siteUrl, range, tab, rowKey }: { projectNa
         <h3 className="text-copy-15-strong text-primary">By week</h3>
         {weeksRead.isError ? <FailedReads reads={[weeksRead]}>Could not load the weeks.</FailedReads>
           : weeks.length === 0 ? <p className="text-copy-14 text-secondary">{weeksRead.isPending ? 'Loading…' : 'No weeks in this period.'}</p>
-            : <PlainTable label="By week" head={['Week', 'Clicks', 'Times shown', 'Avg position']}
+            : <PlainTable label="By week" head={['Week', 'Clicks', 'Impressions', 'Avg position']}
                 rows={weeks.map(week => [formatChartDateLabel(week.date), week.clicks.toLocaleString(), week.impressions.toLocaleString(), formatPosition(week.avgImpressionPosition)])} />}
       </section>
       <section className="space-y-3">
@@ -971,7 +971,7 @@ function BingRowDetail({ projectName, siteUrl, range, tab, rowKey }: { projectNa
         )}
         {live && liveRead.isSuccess && (liveRows.length === 0
           ? <p className="text-copy-14 text-secondary">Bing named no {otherNoun.toLowerCase()} for this {tab === 'queries' ? 'query' : 'page'}.</p>
-          : <PlainTable label={`${otherNoun} from Bing`} head={[tab === 'queries' ? 'Page' : 'Query', 'Week', 'Clicks', 'Times shown', 'Avg position']}
+          : <PlainTable label={`${otherNoun} from Bing`} head={[tab === 'queries' ? 'Page' : 'Query', 'Week', 'Clicks', 'Impressions', 'Avg position']}
               rows={liveRows.map(row => [
                 tab === 'queries' ? <MiddleTruncatedText value={sitePath(row.key, siteUrl)} title={row.key} /> : row.key,
                 row.date ? formatChartDateLabel(row.date) : 'No date', row.clicks.toLocaleString(), row.impressions.toLocaleString(), formatPosition(row.avgImpressionPosition),

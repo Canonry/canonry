@@ -243,7 +243,7 @@ Every list shows **one row per thing it is about**. A query that appeared in ten
 
 | Report | Landing view | How the operator finds evidence |
 | --- | --- | --- |
-| [Performance](images/dashboard-patterns/search-console.webp) | Clicks, times shown, click rate and average position over the selected window. A figure switches the chart. Name the covered dates under the title. | **Queries** and **Pages** have one row each. **By day** keeps the date, query and page rows. Find a query or a page, narrow by position, or pick a day from the chart or the Day menu. |
+| [Performance](images/dashboard-patterns/search-console.webp) | Clicks, impressions, click rate and average position over the selected window. A figure switches the chart. Name the covered dates under the title. | **Queries** and **Pages** have one row each. **By day** keeps the date, query and page rows. Find a query or a page, narrow by position, or pick a day from the chart or the Day menu. |
 | AI performance | Property-specific traffic and matched AI shares, loaded only on selection | Show pages and supported dimensions. Never manufacture search queries. Keep live reads, comparisons and site-wide scope explicit. |
 | [Index coverage](images/dashboard-patterns/index-coverage.webp) | Indexed pages over time with status counts | Find a page, choose Indexed, Not indexed or Deindexed, filter by reason. Put recent losses under Deindexed with the lost date. Keep the indexing actions with the pages they send. |
 | Sitemaps | Stored sitemap list with last sync | Filter by status or path, sort by dates and URL count. Open index children on demand. Keep submission explicit. |
@@ -275,7 +275,7 @@ The team reviewed eight Mobbin web screens. These patterns address different que
 
 **The first step belongs on the page.** Without data, say what the page would show and offer the one action that gets it. Ask only what nobody can guess: the country, the language, subdomains. Saving is free. Show the number of searches before the button that starts them. If the install has no search data account, link to the guide. Reports that need more settings stay in the CLI and API.
 
-**Keep technical figures one click away.** Searches and Pages open on a few columns. Clicks, times shown, difficulty, cost per click and what else the results page shows sit behind Columns, and Export CSV holds every column. When all of them are on, the table scrolls inside its frame and the row's name stays in sight.
+**Keep technical figures one click away.** Searches and Pages open on a few columns. Clicks, impressions, difficulty, cost per click and what else the results page shows sit behind Columns, and Export CSV holds every column. When all of them are on, the table scrolls inside its frame and the row's name stays in sight.
 
 **Separate the domain's totals from the saved sample.** Overview covers all Google searches the domain ranks for. Searches and Pages hold the saved rows. Tracked covers the project's own non-brand queries, place by place. Gaps compares whole domains. “You don't rank” means the source lists a competitor for that search and not the site. Say when a list holds only part of the rows.
 
