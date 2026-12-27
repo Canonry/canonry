@@ -20,7 +20,7 @@ import {
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
-import { getConnectionGoogleAuth, getGoogleConnection } from './google-config.js'
+import { connectionGoogleClient, getGoogleConnection } from './google-config.js'
 import { createLogger } from './logger.js'
 import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
 import { googleRunFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
@@ -203,8 +203,8 @@ export async function executeGscSync(
     }
 
     const conn = getGoogleConnection(opts.config, project.canonicalDomain, 'gsc')
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getConnectionGoogleAuth(opts.config, conn)
-    if (!googleClientId || !googleClientSecret) {
+    const googleClient = connectionGoogleClient(opts.config, conn)
+    if (!googleClient) {
       throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
     }
     reconnectFrom = reconnectProject(db, project, conn)
@@ -222,7 +222,7 @@ export async function executeGscSync(
     claimSearchSite(db, 'google', project, propertyId)
 
     const assertRunning = () => requireRunningSync(db, running)
-    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, assertRunning)
+    const accessToken = await gscJobAccessToken(opts, conn, googleClient, assertRunning)
     assertRunning()
 
     // Determine date range.

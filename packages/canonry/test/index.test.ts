@@ -923,6 +923,14 @@ describe('canonry', () => {
     })
 
     try {
+      // Before that, Search Console signs in through Canonry's own service, and the doctor knows it.
+      const call = (method: 'GET' | 'PUT' | 'POST', url: string, payload?: object) => app.inject({ method, url: `/api/v1${url}`, headers: { authorization: `Bearer ${rawKey}` }, payload })
+      await call('PUT', '/projects/demo', { displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en' })
+      const connect = async () => new URL((await call('POST', '/projects/demo/google/connect', { type: 'gsc' })).json<{ authUrl: string }>().authUrl).origin
+      expect(await connect()).toBe('https://mcp.canonry.ai')
+      const checks = (await call('GET', '/projects/demo/doctor?check=google.auth.redirect-uri')).json<{ checks: { code: string }[] }>().checks
+      expect(checks).toMatchObject([{ code: 'google.auth.redirect-uri-built-in' }])
+
       const res = await app.inject({
         method: 'PUT',
         url: '/api/v1/settings/google',
@@ -934,8 +942,9 @@ describe('canonry', () => {
       })
 
       expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.body)).toEqual({ configured: true })
+      expect(JSON.parse(res.body)).toEqual({ configured: true, builtInSources: ['gsc'] })
 
+      expect(await connect()).toBe('https://accounts.google.com')
       const config = loadConfig()
       expect(config.google?.clientId).toBe('google-client-id')
       expect(config.google?.clientSecret).toBe('google-client-secret')

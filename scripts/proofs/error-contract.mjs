@@ -95,7 +95,7 @@ rule(400, 'googleOAuthNotConfigured', 'target', 'VALIDATION_ERROR', ({ target })
   const remediation = ['googleOAuthSetupSteps', target]
   return [[remediation], { reason: 'google-oauth-not-configured', remediation }]
 })
-for (const id of ['googleSignInNeedsLocalAddress', 'canonryGoogleAppMissing']) {
+for (const id of ['googleSignInNeedsSafeAddress', 'builtInGoogleSignInOff']) {
   rule(400, id, 'target', 'VALIDATION_ERROR', ({ target }) => {
     const remediation = [['googleOAuthSetupSteps', target]]
     return [remediation, { reason: 'google-oauth-not-configured', remediation }]

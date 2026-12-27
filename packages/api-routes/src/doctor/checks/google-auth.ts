@@ -7,12 +7,13 @@ import {
   describeFetchError,
   googleAppOfConnection,
   googleOAuthSetupSteps,
-  isLoopbackHttpUrl,
+  isSafeSignInAddress,
   isFetchTransportError,
   shellQuote,
 } from '@canonry/canonry-contracts'
 import {
-  GOOGLE_TOKEN_URL,
+  googleTokenUrl,
+  type GoogleClient,
   GSC_API_BASE,
   GSC_SCOPE,
   GSC_READONLY_SCOPE,
@@ -35,9 +36,12 @@ interface ResolvedToken {
 /** The app this project's Search Console connection signed in with, or the one a new sign-in could use, and its client. */
 function searchConsoleApp(ctx: DoctorContext) {
   const connection = ctx.project && ctx.googleConnectionStore?.getConnection(ctx.project.canonicalDomain, 'gsc')
-  const own = ctx.getGoogleAuthConfig?.(GoogleApps.own) ?? {}
-  const app = googleAppOfConnection(Boolean(connection), connection?.googleApp, Boolean(own.clientId && own.clientSecret))
-  return { app, auth: app === GoogleApps.own ? own : ctx.getGoogleAuthConfig?.(app) ?? {} }
+  const { clientId, clientSecret } = ctx.getGoogleAuthConfig?.() ?? {}
+  const own: GoogleClient | null = clientId && clientSecret ? { clientId, clientSecret } : null
+  const app = googleAppOfConnection(Boolean(connection), connection?.googleApp, own !== null)
+  if (app === GoogleApps.own) return { app, client: own }
+  const client: GoogleClient | null = ctx.googleSignInService ? { signInService: ctx.googleSignInService } : null
+  return { app, client }
 }
 
 async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token: ResolvedToken } | { ok: false; output: CheckOutput }> {
@@ -56,8 +60,8 @@ async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token
       },
     }
   }
-  const { auth } = searchConsoleApp(ctx)
-  if (!auth.clientId || !auth.clientSecret) {
+  const { client } = searchConsoleApp(ctx)
+  if (!client) {
     return {
       ok: false,
       output: {
@@ -93,13 +97,13 @@ async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token
     }
   }
   try {
-    const tokens = await refreshAccessToken(auth.clientId, auth.clientSecret, conn.refreshToken)
+    const tokens = await refreshAccessToken(client, conn.refreshToken)
     return { ok: true, token: { accessToken: tokens.access_token } }
   } catch (err) {
     // No answer from Google says nothing about the grant, so this must not
     // read as a rejected token (or supersede the sync failure that names DNS).
     if (isFetchTransportError(err)) {
-      const error = describeFetchError(err, GOOGLE_TOKEN_URL)
+      const error = describeFetchError(err, googleTokenUrl(client))
       return {
         ok: false,
         output: {
@@ -285,8 +289,8 @@ const redirectUriCheck: CheckDefinition = {
   title: 'OAuth redirect URI',
   run: async (ctx) => {
     if (!ctx.project) return skippedNoProject()
-    const { app, auth } = searchConsoleApp(ctx)
-    if (!auth.clientId || !auth.clientSecret) {
+    const { app, client } = searchConsoleApp(ctx)
+    if (!client) {
       return {
         status: CheckStatuses.fail,
         code: 'google.auth.oauth-not-configured',
@@ -295,13 +299,13 @@ const redirectUriCheck: CheckDefinition = {
       }
     }
     if (app === GoogleApps.canonry) {
-      const usable = !ctx.redirectUri || isLoopbackHttpUrl(ctx.redirectUri)
+      const usable = !ctx.redirectUri || isSafeSignInAddress(ctx.redirectUri)
       return {
         status: usable ? CheckStatuses.ok : CheckStatuses.warn,
-        code: usable ? 'google.auth.redirect-uri-built-in' : 'google.auth.redirect-uri-not-local',
+        code: usable ? 'google.auth.redirect-uri-built-in' : 'google.auth.redirect-uri-not-safe',
         summary: usable
           ? 'The built-in Google sign-in needs no redirect URI setup.'
-          : `The built-in Google sign-in works only at a local address, not at ${ctx.redirectUri}.`,
+          : `The built-in Google sign-in needs https or a local address, not ${ctx.redirectUri}.`,
         remediation: usable ? null : googleOAuthSetupSteps('gsc'),
       }
     }

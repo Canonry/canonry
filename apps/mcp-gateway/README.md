@@ -62,6 +62,7 @@ errors stop startup. The gateway never reads `~/.canonry/config.yaml`.
 | `CANONRY_GATEWAY_CONFIG` | Absolute path to the operator-managed JSON registry. Mount read-only. |
 | `CANONRY_GATEWAY_VAULT_KEY` | Secret manager value: canonical base64 encoding of 32 random bytes. Keep separate from the database and backups. |
 | `CANONRY_GATEWAY_COOKIE_KEYS` | Secret manager value: JSON array of random signing keys, each at least 32 characters. Current key first; retain old keys during rotation. |
+| `CANONRY_GATEWAY_GOOGLE_CLIENT_ID`, `CANONRY_GATEWAY_GOOGLE_CLIENT_SECRET` | Optional, both or neither. Secret manager values of Canonry's Google app; see [Google sign-in for installs](#google-sign-in-for-installs). |
 
 The JSON configuration contains:
 
@@ -335,6 +336,33 @@ warning in `src/index.ts:448`. The standalone Docker image also passed health,
 OAuth discovery, unauthenticated MCP challenge, non-root/read-only filesystem,
 signing-identity persistence across container restart, and packaged consent,
 SVG, font GET/HEAD and font-license checks.
+
+## Google sign-in for installs
+
+Canonry installs without a Google app of their own can sign in to Search Console,
+read-only, with Canonry's. Google's terms forbid its secret in open source code,
+so it stays here. With the two Google settings absent, these routes answer 404.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /google/start` | The install sends the browser here with its return address, state and PKCE challenge. A loopback address continues to Google; any other https address is first named on a page. |
+| `GET /google/callback` | Google returns here. The browser goes back to the install with a one-time code, valid for five minutes. |
+| `POST /google/token` | The install trades the code and its PKCE verifier for Google's tokens, and later refreshes them. |
+
+Sign-ins in progress live in memory, so a restart ends them and people start
+again. Tokens and codes are never stored or logged. Search Console data goes from
+Google to the install, not through the gateway.
+
+To turn it on:
+
+1. In the Google project of the open source app, create an OAuth client of type
+   **Web application** with the redirect URI `<issuer>/google/callback`. A Desktop
+   client cannot return to a web address.
+2. Put its ID and secret in the secret manager as the two settings above.
+3. Set `trustedProxyAddresses`, or every visitor shares one rate limit.
+4. Deploy, then sign in from an install on localhost and one at an https address.
+
+Deploy it before a Canonry release that offers the sign-in.
 
 ## Reviewer walkthrough
 

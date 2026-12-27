@@ -1,9 +1,8 @@
 import { afterEach, test, expect, vi } from 'vitest'
 
 import type { CanonryConfig } from '../src/config.js'
-import { readGoogleAppStamp } from '../scripts/google-app-stamp.js'
 import {
-  getConnectionGoogleAuth,
+  connectionGoogleClient,
   getGoogleConnection,
   listGoogleConnections,
   patchGoogleConnection,
@@ -59,23 +58,21 @@ test('google config helpers store auth credentials and domain-scoped connections
   expect(getGoogleConnection(config, 'example.com', 'gsc')).toBe(undefined)
 })
 
-test('a sync signs in with the Google app that made the connection', () => {
-  const canonry = { clientId: 'canonry-client', clientSecret: 'canonry-secret' }
+test('a sync refreshes through the Google app that made the connection', () => {
   const own = { clientId: 'own-client', clientSecret: 'own-secret' }
   const config = makeConfig()
   setGoogleAuthConfig(config, own)
   const connection = { domain: 'example.com', connectionType: 'gsc' as const, createdAt: '2026-12-27T00:00:00.000Z', updatedAt: '2026-12-27T00:00:00.000Z' }
-  // Connections made before the built-in app existed used the saved one.
-  expect(getConnectionGoogleAuth(config, connection)).toEqual(own)
-  // A source build has no built-in app, so it cannot borrow the saved one either.
-  expect(getConnectionGoogleAuth(config, { ...connection, googleApp: 'canonry' })).toEqual({})
-  vi.stubEnv('CANONRY_GOOGLE_APP_CLIENT_ID', canonry.clientId)
-  vi.stubEnv('CANONRY_GOOGLE_APP_CLIENT_SECRET', canonry.clientSecret)
-  expect(getConnectionGoogleAuth(config, { ...connection, googleApp: 'canonry' })).toEqual(canonry)
-})
-
-test('a release build carries both values of the built-in Google app, or neither', () => {
-  expect(readGoogleAppStamp({ CANONRY_GOOGLE_APP_CLIENT_ID: '', CANONRY_GOOGLE_APP_CLIENT_SECRET: '' })).toBeUndefined()
-  expect(readGoogleAppStamp({ CANONRY_GOOGLE_APP_CLIENT_ID: 'id', CANONRY_GOOGLE_APP_CLIENT_SECRET: 'secret' })).toEqual({ clientId: 'id', clientSecret: 'secret' })
-  expect(() => readGoogleAppStamp({ CANONRY_GOOGLE_APP_CLIENT_ID: 'id' })).toThrow(/Set both/)
+  // Connections made before the built-in sign-in existed used the saved app.
+  expect(connectionGoogleClient(config, connection)).toEqual(own)
+  const builtIn = { ...connection, googleApp: 'canonry' as const }
+  expect(connectionGoogleClient(config, builtIn)).toEqual({ signInService: 'https://mcp.canonry.ai' })
+  // Turned off, it cannot borrow the saved app: Google would refuse its tokens.
+  vi.stubEnv('CANONRY_GOOGLE_SIGN_IN_SERVICE', 'off')
+  expect(connectionGoogleClient(config, builtIn)).toBeNull()
+  vi.stubEnv('CANONRY_GOOGLE_SIGN_IN_SERVICE', 'http://localhost:4101/')
+  expect(connectionGoogleClient(config, builtIn)).toEqual({ signInService: 'http://localhost:4101' })
+  // Google tokens go to this address, so a mistake must stop the server.
+  vi.stubEnv('CANONRY_GOOGLE_SIGN_IN_SERVICE', 'https://mcp.canonry.example')
+  expect(() => connectionGoogleClient(config, builtIn)).toThrow(/must be "off" or an http:\/\/localhost address/)
 })

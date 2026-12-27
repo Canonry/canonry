@@ -54,7 +54,7 @@ describe('exchangeCode', () => {
       return new Response(JSON.stringify(mockTokenResponse), { status: 200 })
     }
 
-    const result = await exchangeCode('cid', 'csecret', 'auth-code', 'http://localhost/cb')
+    const result = await exchangeCode({ clientId: 'cid', clientSecret: 'csecret' }, 'auth-code', 'http://localhost/cb')
 
     expect(capturedUrl).toBe(GOOGLE_TOKEN_URL)
     expect(capturedBody.includes('grant_type=authorization_code')).toBeTruthy()
@@ -69,7 +69,7 @@ describe('exchangeCode', () => {
   it('throws GoogleAuthError on non-OK response', async () => {
     globalThis.fetch = async () => new Response('{"error": "invalid_grant"}', { status: 400 })
 
-    await expect(exchangeCode('cid', 'csecret', 'bad-code', 'http://localhost/cb'))
+    await expect(exchangeCode({ clientId: 'cid', clientSecret: 'csecret' }, 'bad-code', 'http://localhost/cb'))
       .rejects.toThrow('Token exchange failed (400): invalid_grant')
   })
 
@@ -77,7 +77,7 @@ describe('exchangeCode', () => {
     globalThis.fetch = async () => new Response('Plain text error featuring client_secret csecret and code bad-code and client_id cid', { status: 400 })
 
     await expect(
-      () => exchangeCode('cid', 'csecret', 'bad-code', 'http://localhost/cb'),
+      () => exchangeCode({ clientId: 'cid', clientSecret: 'csecret' }, 'bad-code', 'http://localhost/cb'),
     ).rejects.toThrow(/Token exchange failed \(400\): Plain text error featuring client_secret \*\*\* and code \*\*\* and client_id \*\*\*/)
   })
 })
@@ -106,7 +106,7 @@ describe('refreshAccessToken', () => {
       return new Response(JSON.stringify(mockResponse), { status: 200 })
     }
 
-    const result = await refreshAccessToken('cid', 'csecret', 'my-refresh-token')
+    const result = await refreshAccessToken({ clientId: 'cid', clientSecret: 'csecret' }, 'my-refresh-token')
 
     expect(capturedBody.includes('grant_type=refresh_token')).toBeTruthy()
     expect(capturedBody.includes('refresh_token=my-refresh-token')).toBeTruthy()
@@ -122,7 +122,7 @@ describe('refreshAccessToken', () => {
       return new Response(JSON.stringify({ access_token: 'after-retry', expires_in: 3600, token_type: 'Bearer' }), { status: 200 })
     }
 
-    const pending = refreshAccessToken('cid', 'csecret', 'my-refresh-token')
+    const pending = refreshAccessToken({ clientId: 'cid', clientSecret: 'csecret' }, 'my-refresh-token')
     await vi.advanceTimersByTimeAsync(1_500)
     expect((await pending).access_token).toBe('after-retry')
     expect(calls).toBe(2)
@@ -141,7 +141,7 @@ describe('refreshAccessToken', () => {
 
       // While the hook allows it, it runs before both attempts, and the retry answers.
       let checks = 0
-      const allowed = refreshAccessToken('cid', 'csecret', 'my-refresh-token', { beforeRequest: () => { checks += 1 } })
+      const allowed = refreshAccessToken({ clientId: 'cid', clientSecret: 'csecret' }, 'my-refresh-token', { beforeRequest: () => { checks += 1 } })
       await vi.advanceTimersByTimeAsync(1_500)
       expect((await allowed).access_token).toBe('after-retry')
       expect({ calls, checks }).toEqual({ calls: 2, checks: 2 })
@@ -151,7 +151,7 @@ describe('refreshAccessToken', () => {
       calls = 0
       const refusal = new Error('the run was cancelled')
       let attempts = 0
-      const refused = refreshAccessToken('cid', 'csecret', 'my-refresh-token', {
+      const refused = refreshAccessToken({ clientId: 'cid', clientSecret: 'csecret' }, 'my-refresh-token', {
         beforeRequest: () => {
           if (++attempts === 2) throw refusal
         },
@@ -171,7 +171,7 @@ describe('refreshAccessToken', () => {
       calls += 1
       throw new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo EAI_AGAIN oauth2.googleapis.com'), { code: 'EAI_AGAIN' }) })
     }
-    const unreachable = refreshAccessToken('cid', 'csecret', 'my-refresh-token').catch((err: unknown) => err)
+    const unreachable = refreshAccessToken({ clientId: 'cid', clientSecret: 'csecret' }, 'my-refresh-token').catch((err: unknown) => err)
     await vi.advanceTimersByTimeAsync(1_500)
     expect(await unreachable).toBeInstanceOf(TypeError)
     expect(calls).toBe(2)
@@ -182,7 +182,7 @@ describe('refreshAccessToken', () => {
       calls += 1
       return new Response('{"error": "invalid_grant"}', { status: 400 })
     }
-    await expect(refreshAccessToken('cid', 'csecret', 'expired-token')).rejects.toThrow(/Token refresh failed/)
+    await expect(refreshAccessToken({ clientId: 'cid', clientSecret: 'csecret' }, 'expired-token')).rejects.toThrow(/Token refresh failed/)
     expect(calls).toBe(1)
   })
 
@@ -190,7 +190,7 @@ describe('refreshAccessToken', () => {
     globalThis.fetch = async () => new Response('{"error": "invalid_grant"}', { status: 401 })
 
     await expect(
-      () => refreshAccessToken('cid', 'csecret', 'expired-token'),
+      () => refreshAccessToken({ clientId: 'cid', clientSecret: 'csecret' }, 'expired-token'),
     ).rejects.toThrow(/Token refresh failed/)
   })
 
@@ -198,7 +198,7 @@ describe('refreshAccessToken', () => {
     globalThis.fetch = async () => new Response('Plain text error featuring client_secret csecret and refresh_token expired-token and client_id cid', { status: 401 })
 
     await expect(
-      () => refreshAccessToken('cid', 'csecret', 'expired-token'),
+      () => refreshAccessToken({ clientId: 'cid', clientSecret: 'csecret' }, 'expired-token'),
     ).rejects.toThrow(/Token refresh failed \(401\): Plain text error featuring client_secret \*\*\* and refresh_token \*\*\* and client_id \*\*\*/)
   })
 })
@@ -210,7 +210,7 @@ it('names an ended sign-in, a refused Google app and an API that is off, and lea
     google.mockImplementation(async () => Response.json(body, { status }))
     return describeGoogleFailure(await call().catch((err: unknown) => err), 'gsc', 'acme site')
   }
-  const refresh = () => refreshAccessToken('cid', 'csecret', 'refresh-token')
+  const refresh = () => refreshAccessToken({ clientId: 'cid', clientSecret: 'csecret' }, 'refresh-token')
   const list = () => listSites('access-token')
 
   expect(await describeRefusal(GOOGLE_SIGN_IN_ENDED, 400, refresh)).toBe(
@@ -221,7 +221,7 @@ it('names an ended sign-in, a refused Google app and an API that is off, and lea
     + "Reconnect Google Search Console from the project. From the CLI: `canonry google connect 'acme site'`. The saved data and property stay.",
   )
   // The same codes from a code exchange are about the link that was opened.
-  const exchange = () => exchangeCode('cid', 'csecret', 'used-code', 'http://localhost/cb')
+  const exchange = () => exchangeCode({ clientId: 'cid', clientSecret: 'csecret' }, 'used-code', 'http://localhost/cb')
   expect(await describeRefusal(GOOGLE_SIGN_IN_ENDED, 400, exchange)).toBe('Token exchange failed (400): invalid_grant: Token has been expired or revoked.')
   expect(await describeRefusal({ error: 'invalid_client' }, 401, exchange)).toBe('Token exchange failed (401): invalid_client')
 

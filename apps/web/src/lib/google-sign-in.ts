@@ -1,4 +1,4 @@
-import { GoogleApps, googleAppForSignIn, isLoopbackHttpUrl, type GoogleApp, type GoogleConnectionType, type GoogleSettingsSummaryDto } from '@canonry/canonry-contracts'
+import { GoogleApps, googleAppForSignIn, isSafeSignInAddress, type GoogleApp, type GoogleConnectionType, type GoogleSettingsSummaryDto } from '@canonry/canonry-contracts'
 
 /**
  * The Google app a sign-in for this source would use on this page, or null
@@ -8,7 +8,7 @@ export function googleSignInApp(google: GoogleSettingsSummaryDto | null | undefi
   const app = googleAppForSignIn(
     google?.configured === true,
     google?.builtInSources?.includes(type) === true,
-    isLoopbackHttpUrl(window.location.href),
+    isSafeSignInAddress(window.location.href),
   )
   return app === GoogleApps.own || app === GoogleApps.canonry ? app : null
 }

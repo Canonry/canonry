@@ -39,7 +39,7 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     version: '8.1.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Connect Search Console in one click',
-      text: 'On the computer that runs Canonry, sign in with Google from setup or Project settings → Connections. You no longer need your own Google app to read your search data. Add one in Settings to submit sitemaps, request indexing or connect other Google sources.',
+      text: 'Sign in with Google from setup or Project settings → Connections. You no longer need your own Google app to read your search data. Add one in Settings to submit sitemaps, request indexing or connect other Google sources.',
       command: 'canonry google connect <project>',
     }] : [],
   },

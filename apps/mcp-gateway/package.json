@@ -15,6 +15,7 @@
   "dependencies": {
     "@canonry/canonry-config": "workspace:*",
     "@canonry/canonry-contracts": "workspace:*",
+    "@canonry/canonry-integration-google": "workspace:*",
     "better-sqlite3": "^13.0.3",
     "oidc-provider": "9.13.2",
     "zod": "^4.6.7",

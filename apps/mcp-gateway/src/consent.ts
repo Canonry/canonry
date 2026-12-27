@@ -51,14 +51,15 @@ dl { margin: 8px 0 0; font-size: 13px; line-height: 20px; }
 dt { color: var(--secondary); }
 dd { margin: 4px 0 0; overflow-wrap: anywhere; }
 .actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; margin-top: 24px; }
-button { min-height: 36px; border: 1px solid transparent; border-radius: 6px; padding: 7px 14px; font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; transition: background-color 150ms ease-out, border-color 150ms ease-out; }
+button, .button { min-height: 36px; border: 1px solid transparent; border-radius: 6px; padding: 7px 14px; font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; transition: background-color 150ms ease-out, border-color 150ms ease-out; }
+.button { display: block; text-align: center; text-decoration: none; }
 .primary { background: var(--text); color: var(--bg); }
 .primary:hover:not(:disabled) { background: var(--accent-hover); }
 .primary:active:not(:disabled) { background: var(--secondary); }
 .secondary { border-color: var(--border); background: var(--surface); color: var(--text); }
 .secondary:hover { background: var(--hover); border-color: var(--border-strong); }
 .secondary:active { background: var(--border); }
-:where(input, button, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+:where(input, button, .button, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 :disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 480px) {
   main { padding: 32px 16px; align-items: flex-start; }
@@ -66,11 +67,11 @@ button { min-height: 36px; border: 1px solid transparent; border-radius: 6px; pa
   .panel { padding: 24px; }
   .actions { grid-template-columns: minmax(0, 1fr); }
   input[type="text"] { height: 48px; font-size: 16px; }
-  button { min-height: 44px; padding: 11px 14px; }
+  button, .button { min-height: 44px; padding: 11px 14px; }
   summary { min-height: 44px; display: list-item; padding-top: 12px; padding-bottom: 12px; }
 }
-@media (pointer: coarse) { input[type="text"], button, summary { min-height: 44px; } }
-@media (prefers-reduced-motion: reduce) { button { transition: none; } }
+@media (pointer: coarse) { input[type="text"], button, .button, summary { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { button, .button { transition: none; } }
 @media (forced-colors: active) { .primary, .secondary, input[type="text"] { border: 1px solid ButtonText; } }
 `
 
@@ -85,16 +86,21 @@ interface ConsentPage {
   workspace?: string
 }
 
-export function renderConsentPage(input: ConsentPage): string {
+function page(nonce: string, title: string, panel: string): string {
   return `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#0a0a0a">
-<title>Connect a workspace · Canonry</title>
-<style nonce="${html(input.nonce)}">${styles}</style>
+<title>${html(title)} · Canonry</title>
+<style nonce="${html(nonce)}">${styles}</style>
 </head><body><main><div class="connection">
 <div class="brand"><span class="brand-icon" aria-hidden="true">${mark}</span><span>Canonry</span></div>
-<section class="panel" aria-labelledby="consent-title">
+${panel}
+</div></main></body></html>`
+}
+
+export function renderConsentPage(input: ConsentPage): string {
+  return page(input.nonce, 'Connect a workspace', `<section class="panel" aria-labelledby="consent-title">
 <header><h1 id="consent-title">Connect a workspace</h1>
 <p class="intro"><strong>${html(input.clientName)}</strong> requests read-only access.</p></header>
 <form method="post" action="${html(input.action)}">
@@ -108,8 +114,27 @@ ${input.unavailable ? '<p id="workspace-error" class="hint" role="alert">Unable 
 </div>
 <details><summary>Connection details</summary><dl><dt>Return address</dt><dd>${html(input.redirectUri)}</dd></dl></details>
 <div class="actions"><button class="primary" type="submit" name="approve" value="yes">Approve read access</button><button class="secondary" type="submit" name="approve" value="no" formnovalidate>Cancel</button></div>
-</form></section>
-</div></main></body></html>`
+</form></section>`)
+}
+
+/** Names the server that will receive the Google access, for a sign-in that ends on another computer. */
+export function renderGoogleSignInPage(input: { nonce: string; host: string; continueUrl: string; cancelUrl: string }): string {
+  return page(input.nonce, 'Sign in with Google', `<section class="panel" aria-labelledby="google-title">
+<header><h1 id="google-title">Sign in with Google</h1>
+<p class="intro">Canonry at <strong>${html(input.host)}</strong> asks to read your Search Console data.</p></header>
+<div class="permissions">
+<p>Continue only if you know this address and started this sign-in there. Whoever runs it can read the data.</p>
+<p>It cannot change anything in your Google account.</p>
+</div>
+<div class="actions"><a class="button primary" href="${html(input.continueUrl)}">Continue to Google</a><a class="button secondary" href="${html(input.cancelUrl)}">Cancel</a></div>
+</section>`)
+}
+
+export function renderGoogleSignInEnded(nonce: string): string {
+  return page(nonce, 'Sign-in ended', `<section class="panel" aria-labelledby="google-title">
+<header><h1 id="google-title">This sign-in can't continue</h1>
+<p class="intro">It expired or was already used. Close this window and start again in Canonry.</p></header>
+</section>`)
 }
 
 /** Starts a new document navigation after a verified workspace selection. */

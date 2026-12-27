@@ -117,6 +117,7 @@ export function readGatewayEnv(env: NodeJS.ProcessEnv): {
   configPath: string
   vaultKey: Buffer
   cookieKeys: string[]
+  google?: { clientId: string; clientSecret: string }
 } {
   const configPath = nonempty.parse(env.CANONRY_GATEWAY_CONFIG)
   const encodedKey = z.string().regex(/^[a-z0-9+/]{43}=$/i).parse(env.CANONRY_GATEWAY_VAULT_KEY)
@@ -128,5 +129,11 @@ export function readGatewayEnv(env: NodeJS.ProcessEnv): {
   try { rawCookieKeys = JSON.parse(env.CANONRY_GATEWAY_COOKIE_KEYS ?? 'null') as unknown }
   catch { throw new Error('CANONRY_GATEWAY_COOKIE_KEYS must be a JSON array of cookie signing keys') }
   const cookieKeys = z.array(z.string().min(32)).min(1).parse(rawCookieKeys)
-  return { configPath, vaultKey, cookieKeys }
+  // Canonry's own Google app. Without it, the gateway has no Google sign-in.
+  const clientId = env.CANONRY_GATEWAY_GOOGLE_CLIENT_ID?.trim()
+  const clientSecret = env.CANONRY_GATEWAY_GOOGLE_CLIENT_SECRET?.trim()
+  if (!clientId !== !clientSecret) {
+    throw new Error('CANONRY_GATEWAY_GOOGLE_CLIENT_ID and CANONRY_GATEWAY_GOOGLE_CLIENT_SECRET must be set together')
+  }
+  return { configPath, vaultKey, cookieKeys, ...(clientId && clientSecret ? { google: { clientId, clientSecret } } : {}) }
 }

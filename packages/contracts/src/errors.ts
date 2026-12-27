@@ -344,21 +344,21 @@ export function googleOAuthNotConfigured(target?: GoogleOAuthTarget): AppError {
 }
 
 /**
- * Canonry's own Google app can sign in for this source, but only where Canonry
- * is opened on the computer that runs it.
+ * Canonry's own Google app can sign in for this source, but the tokens would
+ * return over plain http to another computer, where others could read them.
  */
-export function googleSignInNeedsLocalAddress(target: GoogleOAuthTarget): AppError {
-  const remediation = `Open Canonry at http://localhost on the computer that runs it, or use your own Google app. ${googleOAuthSetupSteps(target)}`
-  return validationError(`The built-in Google sign-in works only at a local address. ${remediation}`, {
+export function googleSignInNeedsSafeAddress(target: GoogleOAuthTarget): AppError {
+  const remediation = `Open Canonry at an https address, or at http://localhost on the computer that runs it, or use your own Google app. ${googleOAuthSetupSteps(target)}`
+  return validationError(`The built-in Google sign-in needs a safe address to return to. ${remediation}`, {
     reason: 'google-oauth-not-configured',
     remediation,
   })
 }
 
-/** The connection was made with Canonry's own Google app, which this build does not carry. */
-export function canonryGoogleAppMissing(target: GoogleOAuthTarget): AppError {
-  const remediation = `Install a released version of Canonry, or use your own Google app. ${googleOAuthSetupSteps(target)}`
-  return validationError(`This connection uses the built-in Google sign-in, which this build of Canonry does not include. ${remediation}`, {
+/** The connection was made with Canonry's own Google app, whose sign-in service is turned off here. */
+export function builtInGoogleSignInOff(target: GoogleOAuthTarget): AppError {
+  const remediation = `Remove CANONRY_GOOGLE_SIGN_IN_SERVICE=off from the server's environment, or use your own Google app. ${googleOAuthSetupSteps(target)}`
+  return validationError(`This connection uses the built-in Google sign-in, which is turned off on this server. ${remediation}`, {
     reason: 'google-oauth-not-configured',
     remediation,
   })

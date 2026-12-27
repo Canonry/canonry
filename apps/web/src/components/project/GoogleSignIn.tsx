@@ -30,7 +30,7 @@ export function GoogleSignIn({ app, disabled, onConnect, other }: {
       <>
         <Saves cancel={false} primaryLabel="Sign in with Google" disabled={disabled} onSave={onConnect} extras={other} />
         <p className="text-copy-14 text-secondary">
-          Canonry can only read your data this way. To submit sitemaps or request indexing,{' '}
+          Canonry can only read your data this way. The sign-in passes through mcp.canonry.ai, which keeps nothing. To submit sitemaps or request indexing,{' '}
           <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>.
         </p>
       </>

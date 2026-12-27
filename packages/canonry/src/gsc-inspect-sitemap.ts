@@ -6,7 +6,7 @@ import { runs, projects, gscUrlInspections } from '@canonry/canonry-db'
 import { describeGoogleFailure, disabledSearchConsoleApi, inspectUrl } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
-import { getConnectionGoogleAuth, getGoogleConnection } from './google-config.js'
+import { connectionGoogleClient, getGoogleConnection } from './google-config.js'
 import { fetchAndParseSitemap } from './sitemap-parser.js'
 import { checkSiteBlocks } from './discoverability.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
@@ -53,8 +53,8 @@ export async function executeInspectSitemap(
     }
 
     const conn = getGoogleConnection(opts.config, project.canonicalDomain, 'gsc')
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getConnectionGoogleAuth(opts.config, conn)
-    if (!googleClientId || !googleClientSecret) {
+    const googleClient = connectionGoogleClient(opts.config, conn)
+    if (!googleClient) {
       throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
     }
     reconnectFrom = reconnectProject(db, project, conn)
@@ -72,7 +72,7 @@ export async function executeInspectSitemap(
     claimSearchSite(db, 'google', project, propertyId)
 
     const assertRunning = () => requireRunningSync(db, running)
-    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, assertRunning)
+    const accessToken = await gscJobAccessToken(opts, conn, googleClient, assertRunning)
 
     // Determine sitemap URL: explicit > stored on connection > default
     const sitemapUrl = opts.sitemapUrl || conn.sitemapUrl || defaultSearchSitemapUrl(conn.propertyId, project.canonicalDomain)

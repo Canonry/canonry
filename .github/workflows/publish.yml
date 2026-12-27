@@ -204,12 +204,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm run typecheck:source
-      # Canonry's own Google app goes into the release here, never into the
-      # repository. Without these secrets the release has no built-in sign-in.
       - name: Build and pack owner release
-        env:
-          CANONRY_GOOGLE_APP_CLIENT_ID: ${{ secrets.CANONRY_GOOGLE_APP_CLIENT_ID }}
-          CANONRY_GOOGLE_APP_CLIENT_SECRET: ${{ secrets.CANONRY_GOOGLE_APP_CLIENT_SECRET }}
         run: |
           pnpm build
           cp README.md packages/canonry/README.md
@@ -489,10 +484,6 @@ jobs:
           push: true
           tags: ${{ steps.tags.outputs.tags }}
           labels: ${{ steps.labels.outputs.labels }}
-          # Build secrets, not build-args, so the values stay out of build records.
-          secrets: |
-            google_app_client_id=${{ secrets.CANONRY_GOOGLE_APP_CLIENT_ID }}
-            google_app_client_secret=${{ secrets.CANONRY_GOOGLE_APP_CLIENT_SECRET }}
           # Keep publish on the runner's default buildx driver; the separate
           # docker-container builder path pulls moby/buildkit from Docker Hub
           # and is what was rate-limited on GitHub-hosted runners.

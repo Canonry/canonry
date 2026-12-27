@@ -1184,7 +1184,7 @@ cnry key whoami [--format json]                # introspect the CURRENT key (nam
 ## Google Search Console
 
 ```bash
-cnry google connect <project>                          # initiate OAuth flow; without a saved Google app, a release signs in read-only at a local address
+cnry google connect <project>                          # initiate OAuth flow; without a saved Google app, signs in read-only with Canonry's own (https or localhost)
 cnry google disconnect <project>                       # disconnect GSC
 cnry google status <project>                           # connection status
 cnry google properties <project>                       # list websites and platform profiles

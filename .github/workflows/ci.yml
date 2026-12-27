@@ -321,11 +321,6 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm -r run build
         name: Build all packages (catches missing deps, bundler errors)
-        # A push to main can publish this build, so it carries Canonry's own
-        # Google app. Pull request builds never do.
-        env:
-          CANONRY_GOOGLE_APP_CLIENT_ID: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && secrets.CANONRY_GOOGLE_APP_CLIENT_ID || '' }}
-          CANONRY_GOOGLE_APP_CLIENT_SECRET: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && secrets.CANONRY_GOOGLE_APP_CLIENT_SECRET || '' }}
       - name: Pack built Canonry for smoke testing and publication
         working-directory: packages/canonry
         run: |

@@ -9,8 +9,8 @@ export type GoogleConnectionType = z.infer<typeof googleConnectionTypeSchema>
 
 /**
  * The Google app that a connection signed in with: the one saved in Settings
- * (`own`), or the one that a Canonry release carries (`canonry`). A token
- * works only with the app that asked for it.
+ * (`own`), or Canonry's (`canonry`), whose secret stays with Canonry's sign-in
+ * service. A token works only with the app that asked for it.
  */
 export const googleAppSchema = z.enum(['own', 'canonry'])
 export const GoogleApps = googleAppSchema.enum
@@ -19,19 +19,22 @@ export type GoogleApp = z.infer<typeof googleAppSchema>
 /** The sources that Google lets Canonry's own app read. Analytics joins once Google approves it. */
 export const CANONRY_GOOGLE_APP_SOURCES: readonly GoogleConnectionType[] = ['gsc']
 
+/** The public service that holds the secret of Canonry's own Google app (`apps/mcp-gateway/src/google-sign-in.ts`). */
+export const CANONRY_GOOGLE_SIGN_IN_SERVICE = 'https://mcp.canonry.ai'
+
 /**
  * The app a new sign-in uses, or why there is none. The saved app always
- * wins, because it can ask for more access. Google sends a Canonry-app sign-in
- * back only to the computer it started on, so it needs a local address.
+ * wins, because it can ask for more access. The sign-in service sends tokens
+ * only to a safe address (`isGoogleSignInReturnAddress`).
  */
 export function googleAppForSignIn(
   ownApp: boolean,
   canonryApp: boolean,
-  localAddress: boolean,
-): 'own' | 'canonry' | 'needs-local-address' | 'missing' {
+  safeAddress: boolean,
+): 'own' | 'canonry' | 'needs-safe-address' | 'missing' {
   if (ownApp) return 'own'
   if (!canonryApp) return 'missing'
-  return localAddress ? 'canonry' : 'needs-local-address'
+  return safeAddress ? 'canonry' : 'needs-safe-address'
 }
 
 /** The app whose client a source's calls need: the one its connection used, or the one a new sign-in could use. */
@@ -47,10 +50,26 @@ export function isLoopbackHostname(hostname: string): boolean {
   return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)
 }
 
-/** An address Google returns a desktop sign-in to: plain http on this computer. */
+/** Plain http on this computer, which no other computer can read. */
 export function isLoopbackHttpUrl(url: string): boolean {
   const parsed = URL.parse(url)
   return parsed !== null && parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)
+}
+
+/** Whether a Google sign-in may return to this address: https anywhere, or this computer. */
+export function isSafeSignInAddress(url: string): boolean {
+  return URL.parse(url)?.protocol === 'https:' || isLoopbackHttpUrl(url)
+}
+
+/**
+ * Whether the sign-in service may send a sign-in back here: Canonry's own
+ * Google callback at a safe address, with nothing else in the URL.
+ */
+export function isGoogleSignInReturnAddress(url: string): boolean {
+  const parsed = URL.parse(url)
+  return parsed !== null && isSafeSignInAddress(url)
+    && !parsed.username && !parsed.password && !url.includes('?') && !url.includes('#')
+    && parsed.pathname.endsWith('/google/callback')
 }
 
 export const googleConnectionDtoSchema = z.object({

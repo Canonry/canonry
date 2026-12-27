@@ -4,7 +4,7 @@ import type { DatabaseClient } from '@canonry/canonry-db'
 import { projects, runs } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers, describeError } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
-import { getConnectionGoogleAuth, getGoogleConnection } from './google-config.js'
+import { connectionGoogleClient, getGoogleConnection } from './google-config.js'
 import { executeInspectSitemap } from './gsc-inspect-sitemap.js'
 import { createLogger } from './logger.js'
 
@@ -120,8 +120,7 @@ export async function maybeRefreshGscCoverage(
   // Bing-only (or unconnected) projects instead of logging a failed GSC run
   // after every Bing sync.
   const conn = getGoogleConnection(config, project.canonicalDomain, 'gsc')
-  const { clientId, clientSecret } = getConnectionGoogleAuth(config, conn)
-  if (!clientId || !clientSecret) return null
+  if (!connectionGoogleClient(config, conn)) return null
   if (!conn?.refreshToken || !conn.propertyId) return null
 
   // In-flight guard — never start a second sweep alongside a running one, at

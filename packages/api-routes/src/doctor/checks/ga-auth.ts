@@ -124,7 +124,7 @@ async function checkOAuthConnection(ctx: DoctorContext, project: NonNullable<Doc
   }
   let accessToken: string
   try {
-    const tokens = await refreshAccessToken(auth.clientId, auth.clientSecret, conn.refreshToken)
+    const tokens = await refreshAccessToken({ clientId: auth.clientId, clientSecret: auth.clientSecret }, conn.refreshToken)
     accessToken = tokens.access_token
   } catch (err) {
     if (isFetchTransportError(err)) {

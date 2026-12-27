@@ -1,5 +1,6 @@
-import { GoogleApps, googleAppOfConnection, type GoogleApp } from '@canonry/canonry-contracts'
-import { resolveCanonryGoogleApp } from './canonry-google-app.js'
+import { GoogleApps, googleAppOfConnection } from '@canonry/canonry-contracts'
+import type { GoogleClient } from '@canonry/canonry-integration-google'
+import { googleSignInService } from './google-sign-in-service.js'
 import type {
   CanonryConfig,
   GoogleConnectionConfigEntry,
@@ -17,20 +18,21 @@ export interface GoogleAuthConfig {
   clientSecret?: string
 }
 
-/** The client of one Google app. Without `googleApp`, the one saved in Settings. */
-export function getGoogleAuthConfig(config: CanonryConfig, googleApp: GoogleApp = GoogleApps.own): GoogleAuthConfig {
-  if (googleApp === GoogleApps.canonry) return resolveCanonryGoogleApp() ?? {}
+/** The app saved in Settings. */
+export function getGoogleAuthConfig(config: CanonryConfig): GoogleAuthConfig {
   return {
     clientId: config.google?.clientId,
     clientSecret: config.google?.clientSecret,
   }
 }
 
-/** The client of the app that a connection signed in with, or that a new sign-in could use. */
-export function getConnectionGoogleAuth(config: CanonryConfig, connection: GoogleConnectionConfigEntry | undefined): GoogleAuthConfig {
-  const own = getGoogleAuthConfig(config)
-  const googleApp = googleAppOfConnection(connection !== undefined, connection?.googleApp, Boolean(own.clientId && own.clientSecret))
-  return getGoogleAuthConfig(config, googleApp)
+/** The client of the app that a connection signed in with, or that a new sign-in could use. Null when this server has none. */
+export function connectionGoogleClient(config: CanonryConfig, connection: GoogleConnectionConfigEntry | undefined): GoogleClient | null {
+  const { clientId, clientSecret } = getGoogleAuthConfig(config)
+  const own = clientId && clientSecret ? { clientId, clientSecret } : null
+  if (googleAppOfConnection(connection !== undefined, connection?.googleApp, own !== null) === GoogleApps.own) return own
+  const signInService = googleSignInService()
+  return signInService ? { signInService } : null
 }
 
 export function setGoogleAuthConfig(

@@ -932,7 +932,7 @@ async function refreshOAuthTokenIfNeeded(
     if (!authConfig.clientId || !authConfig.clientSecret) {
       throw googleOAuthNotConfigured('ga4')
     }
-    const tokens = await refreshAccessToken(authConfig.clientId, authConfig.clientSecret, oauthConn.refreshToken)
+    const tokens = await refreshAccessToken({ clientId: authConfig.clientId, clientSecret: authConfig.clientSecret }, oauthConn.refreshToken)
     const newExpiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString()
     const current = googleStore.getConnection(canonicalDomain, 'ga4')
     if (current?.refreshToken !== oauthConn.refreshToken || current.grantId !== oauthConn.grantId) {

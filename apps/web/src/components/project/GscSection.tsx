@@ -684,7 +684,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
               {!canQueryGoogle ? GSC_MANAGED_EMPTY_COPY
                 : googleApp ? <>
                   It brings the queries people search before they reach your site, your position in Google, and which pages Google has indexed. Sign in with a Google account that can open the site there.
-                  {googleApp === GoogleApps.canonry && <> To submit sitemaps or request indexing too, <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>.</>}
+                  {googleApp === GoogleApps.canonry && <> The sign-in passes through mcp.canonry.ai, which keeps nothing. To submit sitemaps or request indexing too, <GoogleAppSettingsLink>use your own Google app</GoogleAppSettingsLink>.</>}
                 </>
                   : 'Canonry needs the ID and secret of your Google app first. One app serves every project.'}
             </EmptyState>

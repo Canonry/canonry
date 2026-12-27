@@ -75,8 +75,22 @@ test("falls back to the page's own origin when the server sends no redirect URI"
   expect(onFinished).toHaveBeenCalledWith(true)
 })
 
-test('refuses an auth URL that is not Google and opens nothing', async () => {
-  mockConnect({ authUrl: 'https://accounts.google.com.evil.example/o/oauth2/v2/auth', redirectUri: `${CALLBACK_ORIGIN}/cb` })
+test("opens Canonry's own sign-in service", async () => {
+  const authUrl = 'https://mcp.canonry.ai/google/start?source=gsc'
+  mockConnect({ authUrl, redirectUri: `${CALLBACK_ORIGIN}/cb` })
+  const popup = { closed: false }
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  await startGoogleOAuthPopup('test-project', 'gsc', vi.fn())
+  expect(open).toHaveBeenCalledWith(authUrl, '_blank', 'width=600,height=700')
+  popup.closed = true
+})
+
+test.each([
+  'https://accounts.google.com.evil.example/o/oauth2/v2/auth',
+  'https://mcp.canonry.ai.evil.example/google/start?source=gsc',
+  'https://mcp.canonry.ai/interaction/other',
+])('refuses %s and opens nothing', async authUrl => {
+  mockConnect({ authUrl, redirectUri: `${CALLBACK_ORIGIN}/cb` })
   const open = vi.spyOn(window, 'open')
   const onFinished = vi.fn()
 

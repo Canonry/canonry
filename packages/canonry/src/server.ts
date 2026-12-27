@@ -131,7 +131,7 @@ import { editWordpressConnection, saveConfig, saveConfigPatch, loadConfig, loadC
 import { getPlacesConfig } from "./places-config.js";
 import { BING_LOCAL_HOST, bingCredentialFor, bingRedirectUri, getBingConnection, getBingOAuthClient } from "./bing-config.js";
 import {
-  getConnectionGoogleAuth,
+  connectionGoogleClient,
   getGoogleAuthConfig,
   getGoogleConnection,
   listGoogleConnections,
@@ -140,7 +140,7 @@ import {
   setGoogleAuthConfig,
   upsertGoogleConnection,
 } from "./google-config.js";
-import { resolveCanonryGoogleApp } from "./canonry-google-app.js";
+import { googleSignInService } from "./google-sign-in-service.js";
 import { createIndexNowKeyStore, refreshIndexNowKeys, removeIndexNowKey } from "./indexnow-config.js";
 import {
   getGoogleAdsAuthConfig,
@@ -1575,8 +1575,7 @@ export async function createServer(opts: {
         throw googleOAuthNotConfigured(null);
       }
       const tokens = await exchangeGoogleOAuthCode(
-        auth.clientId,
-        auth.clientSecret,
+        { clientId: auth.clientId, clientSecret: auth.clientSecret },
         input.code,
         input.redirectUri,
       );
@@ -2279,7 +2278,7 @@ export async function createServer(opts: {
     get configured() {
       return Boolean(opts.config.google?.clientId && opts.config.google?.clientSecret);
     },
-    ...(resolveCanonryGoogleApp() ? { builtInSources: [...CANONRY_GOOGLE_APP_SOURCES] } : {}),
+    ...(googleSignInService() ? { builtInSources: [...CANONRY_GOOGLE_APP_SOURCES] } : {}),
   };
   // Read from the config each time, because a save or a sign-in changes it.
   const bingSettingsSummary = {
@@ -3579,7 +3578,8 @@ export async function createServer(opts: {
       if (!sessionRegistry) return;
       registerAgentRoutes(scope, { db: opts.db, sessionRegistry, viewerSessions: viewerAeroSessions });
     },
-    getGoogleAuthConfig: (googleApp) => getGoogleAuthConfig(opts.config, googleApp),
+    getGoogleAuthConfig: () => getGoogleAuthConfig(opts.config),
+    googleSignInService: googleSignInService(),
     getPlacesConfig: () => getPlacesConfig(opts.config),
     // Resolved fresh each call so a key added at runtime (settings API) shows
     // up immediately in the `config.agent-providers` doctor check.
@@ -3663,9 +3663,7 @@ export async function createServer(opts: {
       syncOpts?: { days?: number; full?: boolean },
     ) => {
       const connection = projectGoogleConnection(projectId, "gsc");
-      const { clientId: googleClientId, clientSecret: googleClientSecret } =
-        getConnectionGoogleAuth(opts.config, connection);
-      if (!googleClientId || !googleClientSecret) {
+      if (!connectionGoogleClient(opts.config, connection)) {
         const message = "GSC sync requested but Google OAuth credentials are not configured in the local config";
         app.log.error(message);
         reportUnstartedRun(opts.db, runId, projectId, RunKinds["gsc-sync"], FeatureNames.search_console, "sync", OutcomeReasonCodes.NOT_CONNECTED, message);
@@ -3699,9 +3697,7 @@ export async function createServer(opts: {
       inspectOpts?: { sitemapUrl?: string },
     ) => {
       const connection = projectGoogleConnection(projectId, "gsc");
-      const { clientId: googleClientId, clientSecret: googleClientSecret } =
-        getConnectionGoogleAuth(opts.config, connection);
-      if (!googleClientId || !googleClientSecret) {
+      if (!connectionGoogleClient(opts.config, connection)) {
         const message = "Inspect sitemap requested but Google OAuth credentials are not configured";
         app.log.error(message);
         reportUnstartedRun(opts.db, runId, projectId, RunKinds["inspect-sitemap"], FeatureNames.search_console, "inspect", OutcomeReasonCodes.NOT_CONNECTED, message);

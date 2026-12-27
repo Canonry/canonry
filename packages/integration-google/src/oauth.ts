@@ -3,6 +3,39 @@ import { GOOGLE_AUTH_URL, GOOGLE_TOKEN_URL, GOOGLE_REQUEST_TIMEOUT_MS } from './
 import type { GoogleTokenResponse } from './types.js'
 import { GoogleAuthError } from './types.js'
 
+/**
+ * Who asks Google: an app with its own ID and secret, or Canonry's sign-in
+ * service, which adds the ID and secret of Canonry's app and passes the answer on.
+ */
+export type GoogleClient = { clientId: string; clientSecret: string } | { signInService: string }
+
+function tokenRequest(client: GoogleClient): { url: string; credentials: Record<string, string>; secrets: string[] } {
+  if ('signInService' in client) return { url: googleTokenUrl(client), credentials: {}, secrets: [] }
+  validateClientId(client.clientId)
+  validateClientSecret(client.clientSecret)
+  return {
+    url: GOOGLE_TOKEN_URL,
+    credentials: { client_id: client.clientId, client_secret: client.clientSecret },
+    secrets: [client.clientId, client.clientSecret],
+  }
+}
+
+/** The address that answers a token request, to name in an error. */
+export function googleTokenUrl(client: GoogleClient): string {
+  return 'signInService' in client ? `${client.signInService}/google/token` : GOOGLE_TOKEN_URL
+}
+
+/** Where a sign-in through Canonry's service starts. The challenge proves later that the same server asks for the tokens. */
+export function getSignInServiceUrl(signInService: string, source: string, returnTo: string, state: string, codeChallenge: string): string {
+  return `${signInService}/google/start?${new URLSearchParams({
+    source, return_to: returnTo, state, code_challenge: codeChallenge, code_challenge_method: 'S256',
+  }).toString()}`
+}
+
+function redact(text: string, secrets: string[]): string {
+  return secrets.reduce((result, secret) => result.replaceAll(secret, '***'), text)
+}
+
 function validateClientId(clientId: string): void {
   if (!clientId || typeof clientId !== 'string' || clientId.trim().length === 0) {
     throw new GoogleAuthError('Client ID is required and must be a non-empty string')
@@ -82,22 +115,19 @@ export function getAuthUrl(
 }
 
 export async function exchangeCode(
-  clientId: string,
-  clientSecret: string,
+  client: GoogleClient,
   code: string,
   redirectUri: string,
   codeVerifier?: string,
 ): Promise<GoogleTokenResponse> {
-  validateClientId(clientId)
-  validateClientSecret(clientSecret)
+  const request = tokenRequest(client)
   validateCode(code)
   validateRedirectUri(redirectUri)
-  const res = await fetch(GOOGLE_TOKEN_URL, {
+  const res = await fetch(request.url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
+      ...request.credentials,
       code,
       redirect_uri: redirectUri,
       grant_type: 'authorization_code',
@@ -119,27 +149,17 @@ export async function exchangeCode(
       if (parsed.error) detail = parsed.error
       if (parsed.error_description) {
         // Redact any values from error_description that might look like secrets
-        const sanitized = parsed.error_description
-          .replace(new RegExp(escapeRegExp(clientId), 'g'), '***')
-          .replace(new RegExp(escapeRegExp(clientSecret), 'g'), '***')
-          .replace(new RegExp(escapeRegExp(code), 'g'), '***')
+        const sanitized = redact(parsed.error_description, [...request.secrets, code])
         detail += detail ? `: ${sanitized}` : sanitized
       }
     } catch {
       const truncated = body.length <= 120 ? body : `${body.slice(0, 120)}...`
-      detail = truncated
-        .replace(new RegExp(escapeRegExp(clientId), 'g'), '***')
-        .replace(new RegExp(escapeRegExp(clientSecret), 'g'), '***')
-        .replace(new RegExp(escapeRegExp(code), 'g'), '***')
+      detail = redact(truncated, [...request.secrets, code])
     }
     throw new GoogleAuthError(`Token exchange failed (${res.status}): ${detail}`)
   }
 
   return (await res.json()) as GoogleTokenResponse
-}
-
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 /**
@@ -164,22 +184,19 @@ export interface RefreshAccessTokenOptions {
 }
 
 export async function refreshAccessToken(
-  clientId: string,
-  clientSecret: string,
+  client: GoogleClient,
   currentRefreshToken: string,
   options: RefreshAccessTokenOptions = {},
 ): Promise<GoogleTokenResponse> {
-  validateClientId(clientId)
-  validateClientSecret(clientSecret)
+  const request = tokenRequest(client)
   validateRefreshToken(currentRefreshToken)
   const res = await withRetry(() => {
     options.beforeRequest?.()
-    return fetch(GOOGLE_TOKEN_URL, {
+    return fetch(request.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
+        ...request.credentials,
         refresh_token: currentRefreshToken,
         grant_type: 'refresh_token',
       }),
@@ -202,18 +219,12 @@ export async function refreshAccessToken(
       if (parsed.error) detail = parsed.error
       if (parsed.error_description) {
         // Redact any values from error_description that might look like secrets
-        const sanitized = parsed.error_description
-          .replace(new RegExp(escapeRegExp(clientId), 'g'), '***')
-          .replace(new RegExp(escapeRegExp(clientSecret), 'g'), '***')
-          .replace(new RegExp(escapeRegExp(currentRefreshToken), 'g'), '***')
+        const sanitized = redact(parsed.error_description, [...request.secrets, currentRefreshToken])
         detail += detail ? `: ${sanitized}` : sanitized
       }
     } catch {
       const truncated = body.length <= 120 ? body : `${body.slice(0, 120)}...`
-      detail = truncated
-        .replace(new RegExp(escapeRegExp(clientId), 'g'), '***')
-        .replace(new RegExp(escapeRegExp(clientSecret), 'g'), '***')
-        .replace(new RegExp(escapeRegExp(currentRefreshToken), 'g'), '***')
+      detail = redact(truncated, [...request.secrets, currentRefreshToken])
     }
     throw new GoogleAuthError(`Token refresh failed (${res.status}): ${detail}`, undefined, refreshError)
   }

@@ -8,14 +8,18 @@ You can complete the entire setup via the **web dashboard** or the **CLI** — b
 
 ## Quick path: sign in with Google
 
-A released version of Canonry has its own Google app, so you need no Google Cloud project. Open Canonry on the computer that runs it (such as `http://localhost:4100`), then choose **Sign in with Google** in onboarding or under **Connections → Google Search Console**. From the CLI, run `canonry google connect <project>`.
+Canonry has its own Google app, so you need no Google Cloud project. Choose **Sign in with Google** in onboarding or under **Connections → Google Search Console**. From the CLI, run `canonry google connect <project>`.
+
+It works where Canonry is open at an `https` address, or at `http://localhost` on the computer that runs it. At an `https` address, a page first names your server, so you can check that it is yours.
+
+The sign-in passes through `mcp.canonry.ai`, which holds the secret of Canonry's Google app. It hands Google's tokens to your server and keeps nothing. Your server asks it for a new token about once an hour of use. Your Search Console data goes from Google straight to your server. To turn this off, set `CANONRY_GOOGLE_SIGN_IN_SERVICE=off` in the server's environment.
 
 This sign-in can only read Search Console. Use your own Google app, set up in the steps below, when you want to:
 
 - submit sitemaps or request indexing
 - connect Google Analytics with a Google sign-in, or Google Business Profile
-- open Canonry at its own web address instead of on the computer that runs it
-- run Canonry from source: a source build does not include the Google app
+- open Canonry over plain `http` from another computer
+- have no Canonry server in the sign-in
 
 An app saved in Settings is used for every new sign-in. A project that already used the built-in sign-in keeps it, and still syncs, until you connect it again. `canonry google status <project>` shows which one a project uses.
 
