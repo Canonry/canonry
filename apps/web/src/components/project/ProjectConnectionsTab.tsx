@@ -835,9 +835,9 @@ export function ProjectConnectionsTab({
     : 'Needs container'
 
   const seoEvidenceAt = seoOverviewQuery.data ? seoOverviewQuery.data.evidenceRun?.finishedAt ?? null : undefined
-  const primarySeoConnection = seoContextQuery.data?.connections.find(c => c.id === primarySeoProfile?.connectionId)
   // Where the searches are read, which the project's own country does not say.
-  const seoCountry = primarySeoConnection?.locations?.find(location => location.code === primarySeoProfile?.locationCode)?.label
+  // Codes are Google's own, so any account's list names one that a source without a list uses.
+  const seoCountry = seoContextQuery.data?.connections.flatMap(connection => connection.locations ?? []).find(location => location.code === primarySeoProfile?.locationCode)?.label
   // The SEO page sets it up and buys its updates, so a paid update has one place to start from.
   const rankingsLink = (label: string, className: string) => hasRouter
     ? <Link to="/projects/$projectName/seo-data" params={{ projectName }} className={className}>{label}</Link>

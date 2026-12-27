@@ -45,7 +45,8 @@ export function fundedSeoConnection(connection: SeoConnection, config: AccountCo
 function ownSeoKey(connection: SeoConnection): string | null {
   switch (connection.provider) {
     case SeoProviders.dataforseo: {
-      const value = `${connection.login ?? ''}:${connection.password ?? ''}`
+      if (!connection.login || !connection.password) return null
+      const value = `${connection.login}:${connection.password}`
       // A login that holds a colon cannot be sent as `login:password`, so it is not lent.
       return parseBasicCredential(value)?.login === connection.login ? value : null
     }
@@ -75,5 +76,6 @@ export function providerEntryWithAccount(name: string, config: AccountConfig): P
 /** Whether an enabled SEO connection runs on the key saved for this provider. */
 export function suppliesSeoAccount(name: string, config: AccountConfig): boolean {
   return config.seo?.enabled === true && Object.values(config.seo.connections)
-    .some(connection => connection.provider === name && connection.enabled && ownSeoKey(connection) === null)
+    .some(connection => connection.provider === name && connection.enabled
+      && (connection.provider === SeoProviders.dataforseo ? connection.login : connection.apiKey) === undefined)
 }
