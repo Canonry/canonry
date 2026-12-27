@@ -903,6 +903,12 @@ test('the change compares each answer with the check before, whatever else has a
     { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { 'openrouter:openai/gpt-5.4': true } } },
   ], ['metal roofs'])
   await change('New AI engines, so no change is shown', '100% 1 of 1 answers')
+  // With a new query beside it, the engine alone does not explain why nothing compares.
+  open([
+    { id: 'mar-27', at: '2026-03-27T14:00:00.000Z', answers: { 'metal roofs': { openai: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'tile roofs': { gemini: false } } },
+  ], ['metal roofs', 'tile roofs'])
+  await change('New queries, so no change is shown', '50.0% 1 of 2 answers')
 
   // Leeds was not asked again on Apr 11. An answer counts where its run asked, even one saved without a place.
   let readPlace!: () => void

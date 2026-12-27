@@ -516,7 +516,7 @@ export interface EvidenceTallyResult {
   /** When the check these answers are compared with started. Null when no earlier check asked any of them. */
   previousDate: string | null
   changedModelProviders: string[]
-  /** Nothing matches, although an earlier check asked some of these queries of other engines. */
+  /** Nothing matches, although an earlier check asked every query answered now, of other engines. */
   onlyEnginesChanged: boolean
   /** Engines that answered in only one of the two checks, so the change leaves them out. */
   uncomparedProviders: string[]
@@ -585,13 +585,16 @@ export function tallyEvidenceQueries(
 
   const onMatchedQueries: { provider: string; now: boolean; before: boolean }[] = []
 
-  let onlyEnginesChanged = false
+  let answeredRows = 0
+  let askedElsewhereRows = 0
   for (const row of summaries) {
     const pairs = row.rawItems.map(item => ({
       item, pair: evaluateAnswerPair(item, previousDate, checkAt), before: Boolean(pointInCheck(item, previousDate)),
     }))
-    onlyEnginesChanged ||= pairs.some(({ pair }) => pair.inCheck)
-      && pairs.some(({ item, pair }) => !pair.inCheck && item.runHistory.some(point => !point.outsideCheck))
+    if (pairs.some(({ pair }) => pair.inCheck)) {
+      answeredRows += 1
+      if (pairs.some(({ item, pair }) => !pair.inCheck && item.runHistory.some(point => !point.outsideCheck))) askedElsewhereRows += 1
+    }
     if (row.hasComparableCheck) {
       matchedQueries += 1
       onMatchedQueries.push(...pairs.map(({ item, pair, before }) => ({ provider: item.provider, now: pair.inCheck, before })))
@@ -631,7 +634,7 @@ export function tallyEvidenceQueries(
     matchedQueries,
     comparableAnswers: Math.max(comparable.filter(answer => answer.now).length, comparable.filter(answer => answer.before).length),
     previousDate,
-    onlyEnginesChanged: onlyEnginesChanged && matchedAnswers === 0,
+    onlyEnginesChanged: matchedAnswers === 0 && answeredRows > 0 && askedElsewhereRows === answeredRows,
     changedModelProviders: [...changedProviders],
     uncomparedProviders: [...answeredProviders].filter(provider => !comparedProviders.has(provider)),
     mentionMatched,

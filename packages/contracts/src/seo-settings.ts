@@ -36,6 +36,7 @@ export const seoSettingsDtoSchema = z.object({
     savedFields: z.array(z.string()),
     prices: z.record(z.string(), z.number()).describe('Saved `usd-micros` fields by key.'),
     reports: z.array(seoCapabilitySchema),
+    aiAnswerProjectCount: z.number().int().nonnegative().describe('Projects whose AI checks run on this account. Zero while AI answers have a key of their own.'),
     projectCount: z.number().int().nonnegative().describe('Projects with a saved SEO profile that reads from this account.'),
   }).strict()),
   providers: z.array(z.object({
@@ -61,6 +62,8 @@ export const seoSettingsUpdateSchema = z.object({
   expectedRevision: z.string().min(1).optional(),
   enabled: z.boolean().optional(),
   limits: seoSpendingLimitsSchema.partial().optional(),
+  endAiAnswers: z.boolean().optional()
+    .describe('Confirms a change that leaves projects listed in `aiAnswerProjectCount` without the account their AI checks run on.'),
   accounts: z.record(z.string().min(1).max(100), seoAccountUpdateSchema.nullable()).optional()
     .describe('Accounts to add or change, by id. Null removes one; its saved results stay.'),
 }).strict().refine(value => value.enabled !== undefined || value.limits !== undefined || value.accounts !== undefined, 'Change at least one setting')

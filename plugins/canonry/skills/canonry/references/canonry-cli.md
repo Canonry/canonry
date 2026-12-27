@@ -1044,7 +1044,7 @@ cnry settings provider openrouter --api-key <KEY>
 cnry settings seo --format json                    # SEO data accounts, spending limits, and the fields each provider takes; never credentials
 cnry settings seo limits --per-update 5 --per-day 10 --per-month 50 --per-project-month 25   # USD; all four before the first account
 cnry settings seo account <id> --provider dataforseo --set login=<LOGIN> --set password=<PASSWORD>   # add or change; --unset, --enable/--disable, --ai-answers on|off, --if-revision
-cnry settings seo remove-account <id>              # saved results stay; refused while an update is queued or running
+cnry settings seo remove-account <id>              # saved results stay; refused while an update is queued or running; --end-ai-answers when projects run AI checks on it
 cnry settings bing --api-key <KEY>                # save the instance's Bing key for `bing connect --use-saved-key`
 cnry settings bing --client-id <ID> --client-secret <SECRET>   # save the OAuth client for `bing connect --sign-in`
 ```

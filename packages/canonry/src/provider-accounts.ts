@@ -29,13 +29,13 @@ export function seoAdapterFor(connection: SeoConnection, config: AccountConfig):
 }
 
 /** The SEO connection whose account an AI answer provider runs on when it has no key of its own. */
-export function borrowedSeoAccount(name: string, config: AccountConfig): { label: string; apiKey: string } | null {
+export function borrowedSeoAccount(name: string, config: AccountConfig): { id: string; label: string; apiKey: string } | null {
   const ownKey = Boolean(config.providers?.[name]?.apiKey)
-  for (const connection of Object.values(config.seo?.connections ?? {})) {
+  for (const [id, connection] of Object.entries(config.seo?.connections ?? {})) {
     if (connection.provider !== name) continue
     if (!lendsSeoAccount(ownKey, connection.aiAnswers === true, config.seo?.enabled === true, connection.enabled, config.seo?.fundingMode === SeoFundingModes['self-hosted'])) continue
     const apiKey = seoVendorOf(connection).ownKey(connection)
-    if (apiKey) return { label: connection.label, apiKey }
+    if (apiKey) return { id, label: connection.label, apiKey }
   }
   return null
 }

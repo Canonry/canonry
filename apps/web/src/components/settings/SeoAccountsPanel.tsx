@@ -26,7 +26,7 @@ const LIMITS: readonly { key: keyof SeoSpendingLimits; label: string; start: str
   { key: 'accountMonthlyLimitMicros', label: 'One account, per month', start: '50' },
   { key: 'projectMonthlyLimitMicros', label: 'One project, per month', start: '25' },
 ]
-const LIMITS_HELP = 'An update that would cost more does not start. AI answers are not counted here.'
+const LIMITS_HELP = 'An update that would cost more does not start, and a running one stops. AI answers are not counted here.'
 
 const toMicros = (usd: string) => Math.round(Number(usd) * MICROS)
 const toUsd = (micros: number) => String(micros / MICROS)
@@ -79,6 +79,7 @@ function AccountForm({ settings, account, saving, error, onSave, onCancel }: For
   const [aiAnswers, setAiAnswers] = useState(account?.aiAnswers ?? false)
   const [limits, setLimits] = useState(() => limitText(null))
   const shared = provider.keySavedForAiAnswers && (sharedPick ?? true)
+  const endsAiAnswers = (account?.aiAnswerProjectCount ?? 0) > 0 && (shared || !aiAnswers)
   const isPrice = (field: Provider['fields'][number]) => field.kind === SeoAccountFieldKinds['usd-micros']
   const fields = provider.fields.filter(field => isPrice(field) || !shared)
 
@@ -91,6 +92,7 @@ function AccountForm({ settings, account, saving, error, onSave, onCancel }: For
     })
     await onSave({
       ...(settings.limits ? {} : { limits: limitsOf(limits) }),
+      ...(endsAiAnswers ? { endAiAnswers: true } : {}),
       accounts: {
         [account?.id ?? newAccountId(provider.id, settings.accounts)]: {
           ...(account ? {} : { provider: provider.id }),
@@ -144,6 +146,7 @@ function AccountForm({ settings, account, saving, error, onSave, onCancel }: For
       {!shared && (
         <div>
           <Tick label="Also use this account for AI answers" checked={aiAnswers} onChange={setAiAnswers} />
+          {endsAiAnswers && <p className="text-copy-14 text-caution">{aiProjects(account!.aiAnswerProjectCount)} through this account. Saving makes them skip those engines.</p>}
           <p className="text-copy-14 text-secondary">AI checks can then ask through {provider.displayName}, once a project turns it on. The spending limits do not cover that cost.</p>
         </div>
       )}
@@ -163,12 +166,14 @@ function LimitsForm({ settings, saving, error, onSave, onCancel }: FormProps) {
   )
 }
 
+const aiProjects = (count: number) => count === 1 ? '1 project runs AI checks' : `${count} projects run AI checks`
+
 function accountNote(account: Account): string {
   const projects = account.projectCount === 0 ? 'No project uses it' : account.projectCount === 1 ? 'Used by 1 project' : `Used by ${account.projectCount} projects`
   return [
     seoReportNames(account.reports).join(', '),
     ...(account.source === SeoAccountSources.missing ? ['Needs a login or key'] : account.source === SeoAccountSources['ai-answers'] ? ['Uses the key under AI engines'] : []),
-    ...(account.aiAnswers ? ['Also used for AI answers'] : []),
+    ...(account.aiAnswerProjectCount > 0 ? [aiProjects(account.aiAnswerProjectCount)] : account.aiAnswers ? ['Also used for AI answers'] : []),
     ...(account.enabled ? [] : ['Off']),
     projects,
   ].join(' · ')
@@ -183,6 +188,8 @@ export function SeoAccountsPanel() {
   const query = useQuery({ ...getApiV1SettingsSeoOptions({ client: heyClient }), retry: false })
   const save = useMutation({ ...putApiV1SettingsSeoMutation({ client: heyClient }), meta: { skipGlobalErrorToast: true } })
   const [editing, setEditing] = useState<Editing>(null)
+  /** What the open form was filled from. Someone else's save since then must not be overwritten by it. */
+  const [openedAt, setOpenedAt] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   if (query.isPending) return <p role="status" className="text-copy-14 text-secondary">Loading search data accounts…</p>
@@ -199,19 +206,24 @@ export function SeoAccountsPanel() {
 
   function edit(next: Editing) {
     setError(null)
+    setOpenedAt(next && settings.revision)
     setEditing(next)
   }
 
   async function onSave(update: SeoSettingsUpdate, done: string) {
     setError(null)
     try {
-      await save.mutateAsync({ body: { ...update, expectedRevision: settings.revision } })
-      setEditing(null)
+      await save.mutateAsync({ body: { ...update, expectedRevision: openedAt ?? settings.revision } })
+      edit(null)
       addToast({ title: done, tone: 'positive', dedupeKey: 'settings:seo', dedupeMode: 'replace' })
     } catch (cause) {
       setError(extractErrorMessage(cause))
     }
-    await Promise.all([query.refetch(), queryClient.invalidateQueries({ queryKey: ['settings'] }), invalidateProjectQueryDomain(queryClient, 'seo')])
+    const [latest] = await Promise.all([query.refetch(), queryClient.invalidateQueries({ queryKey: ['settings'] }), invalidateProjectQueryDomain(queryClient, 'seo')])
+    if (openedAt && latest.data && latest.data.revision !== openedAt) {
+      setOpenedAt(null)
+      setEditing(null)
+    }
   }
 
   const form = { settings, saving: save.isPending, error, onSave, onCancel: () => edit(null) }
@@ -244,8 +256,8 @@ export function SeoAccountsPanel() {
               {editing?.kind === 'account' && editing.id === account.id && <div className="pt-4"><AccountForm {...form} account={account} /></div>}
               {editing?.kind === 'remove' && editing.id === account.id && (
                 <div className="grid gap-4 pt-4">
-                  <p>Saved results stay. {account.projectCount > 0 ? 'Reports that read from this account need another one before their next update.' : 'No project reads from it.'}</p>
-                  <Saves destructive primaryLabel="Remove account" saving={save.isPending} onSave={() => { void onSave({ accounts: { [account.id]: null } }, 'Account removed') }} onCancel={() => edit(null)} status={error} statusTone="negative" />
+                  <p>Saved results stay. {account.projectCount > 0 ? 'Reports that read from this account need another one before their next update.' : account.aiAnswerProjectCount > 0 ? '' : 'No project reads from it.'}{account.aiAnswerProjectCount > 0 && ` ${aiProjects(account.aiAnswerProjectCount)} through this account, and will skip those engines.`}</p>
+                  <Saves destructive primaryLabel="Remove account" saving={save.isPending} onSave={() => { void onSave({ accounts: { [account.id]: null }, ...(account.aiAnswerProjectCount > 0 ? { endAiAnswers: true } : {}) }, 'Account removed') }} onCancel={() => edit(null)} status={error} statusTone="negative" />
                 </div>
               )}
             </li>

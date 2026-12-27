@@ -24,7 +24,7 @@ function printSettings(settings: SeoSettingsDto): void {
     const source = { [SeoAccountSources.own]: 'own credentials', [SeoAccountSources['ai-answers']]: 'the key saved for AI answers', [SeoAccountSources.missing]: 'no credentials yet' }[account.source]
     console.log(`${account.label} (${account.id}, ${account.provider}): ${account.enabled ? 'on' : 'off'} · ${source}${account.aiAnswers ? ' · also used for AI answers' : ''}`)
     console.log(`  Reports: ${account.reports.join(', ')}`)
-    console.log(`  Projects: ${account.projectCount}`)
+    console.log(`  Projects: ${account.projectCount}${account.aiAnswerProjectCount ? ` · AI checks: ${account.aiAnswerProjectCount}` : ''}`)
   }
   for (const provider of settings.providers) console.log(`Can add ${provider.id}: ${provider.fields.map(field => field.key).join(', ')} (${provider.keyUrl})`)
   console.log(`Revision: ${settings.revision}`)
@@ -47,9 +47,9 @@ export async function saveSeoSettings(update: SeoSettingsUpdate, format?: string
 
 export async function saveSeoAccount(id: string, input: {
   provider?: string; label?: string; enabled?: boolean; aiAnswers?: boolean
-  set: string[]; unset: string[]; expectedRevision?: string; format?: string
+  set: string[]; unset: string[]; endAiAnswers?: boolean; expectedRevision?: string; format?: string
 }): Promise<void> {
-  const { set, unset, expectedRevision, format, ...account } = input
+  const { set, unset, endAiAnswers, expectedRevision, format, ...account } = input
   const current = await createApiClient().getSeoSettings()
   const provider = input.provider ?? current.accounts.find(item => item.id === id)?.provider
   const fields = current.providers.find(item => item.id === provider)?.fields ?? []
@@ -65,5 +65,5 @@ export async function saveSeoAccount(id: string, input: {
     const message = parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')
     throw usageError(`Error: ${message}`, { message })
   }
-  await saveSeoSettings({ accounts: { [id]: parsed.data }, expectedRevision }, format)
+  await saveSeoSettings({ accounts: { [id]: parsed.data }, endAiAnswers, expectedRevision }, format)
 }

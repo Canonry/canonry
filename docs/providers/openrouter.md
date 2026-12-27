@@ -2,7 +2,7 @@
 
 Add one key in **Settings → Model gateways → OpenRouter** and save the connection. Under **Project models**, choose a project and open **Choose models**. You can also open **Project settings → Answer engines**. Select a recommended model, browse the catalog, or enter a concrete `publisher/model` ID. Select **Save engines** before the next sweep. OpenRouter bills your account for the answers and web search.
 
-Each selected model appears as a separate answer engine. Gemini's direct API and its OpenRouter routes have separate results, filters, and history. OpenRouter models share one connection and its concurrency, per-minute, and daily limits. OpenRouter routes require explicit selection. To move an engine you already check, such as ChatGPT through OpenAI, open that engine's row and choose OpenRouter under **Read through**. The old provider goes off in the same step.
+Each selected model appears as a separate answer engine. Gemini's direct API and its OpenRouter routes have separate results, filters, and history. OpenRouter models share one connection and its concurrency, per-minute, and daily limits. OpenRouter routes require explicit selection. To move an engine you already check, such as ChatGPT through OpenAI, open that engine's row and choose OpenRouter under **Read through**. The old provider goes off in the same step. In an Advanced portfolio, change the engine in the setup and publish it.
 
 The CLI uses the same flow:
 

@@ -31,6 +31,7 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 
 import {
+  fetchSchedule,
   fetchSentimentSettings,
   fetchSettings,
   heyClient,
@@ -38,9 +39,11 @@ import {
   isEmbed,
   isPublicDemo,
   previewSentimentBackfill,
+  saveSchedule,
   submitSentimentBackfill,
   updateSentimentSettings,
   type ApiProject,
+  type ApiSchedule,
 } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { useUnsavedChanges } from '../../hooks/use-unsaved-changes.js'
@@ -109,13 +112,15 @@ interface EngineReader {
 }
 
 /** What a move changes for the answers, in the order it matters. */
-function moveNotes(from: EngineReader, to: EngineReader, hasPlaces: boolean): string[] {
+function moveNotes(from: EngineReader, to: EngineReader, project: { hasPlaces: boolean; automatic: boolean; scheduleNamesIt: boolean }): string[] {
   const [before, after] = [from.model && formatModelName(from.model), to.model && formatModelName(to.model)]
   return [
     `The next AI check asks ${to.label} and no longer asks ${from.label}.`,
+    ...(project.scheduleNamesIt ? ['The schedule names its own engines, so it moves too.'] : []),
+    ...(project.automatic ? ['Engines you connect later stay off here until you turn them on.'] : []),
     'New answers start their own history. Earlier ones stay, and the two are not compared.',
     ...(before && after && before !== after ? [`The model changes from ${before} to ${after}.`] : []),
-    ...(hasPlaces && from.takesLocation && !to.takesLocation ? [`${to.label} does not use the places you check from.`] : []),
+    ...(project.hasPlaces && from.takesLocation && !to.takesLocation ? [`${to.label} does not use the places you check from.`] : []),
     ...(isOpenRouterRoute(to.name) ? ['Each answer uses one web search and up to five results, so it can cite fewer sources.', 'OpenRouter bills you for these answers.'] : []),
   ]
 }
@@ -170,6 +175,14 @@ function ProjectEngineEditor({
   const [error, setError] = useState<string | null>(null)
   /** The reader picked for one engine, until it is confirmed or dropped. */
   const [move, setMove] = useState<{ from: string; to: string } | null>(null)
+  // What decides which engines a check asks besides the project's own list. Read once a move is considered.
+  const moving = move !== null
+  const plan = useQuery({
+    ...getApiV1ProjectsByNameMeasurementPlanOptions({ client: heyClient, path: { name: project.name } }),
+    enabled: moving, retry: false,
+  })
+  const schedule = useQuery({ queryKey: ['engine-move-schedule', project.name], queryFn: () => fetchSchedule(project.name), enabled: moving, retry: false, staleTime: 0 })
+  const planPicksEngines = Number(plan.data?.active?.plan.schemaVersion) === 2
   const customInput = useRef<HTMLInputElement>(null)
   const fieldId = useId()
 
@@ -286,7 +299,7 @@ function ProjectEngineEditor({
 
   async function save(
     rowId: string,
-    override?: { nextAutomatic?: boolean; nextSelected?: string[]; nextModels?: Record<string, string>; done?: string },
+    override?: { nextAutomatic?: boolean; nextSelected?: string[]; nextModels?: Record<string, string>; done?: string; schedule?: ApiSchedule },
   ) {
     const nextAuto = override?.nextAutomatic ?? automatic
     const nextSel = override?.nextSelected ?? selected
@@ -317,6 +330,7 @@ function ProjectEngineEditor({
       }
       await onSave(next)
       draftRevision.current = undefined
+      if (override?.schedule) await moveSchedule(override.schedule)
       setSaved({ providers: [...next.providers], providerModels: copyModels(next.providerModels) })
       setAutomatic(nextAuto)
       setSelected(nextSel)
@@ -334,6 +348,14 @@ function ProjectEngineEditor({
       setError(describeError(cause))
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function moveSchedule({ kind, timezone, enabled, providers, recurrence, preset, cronExpr, updatedAt }: ApiSchedule) {
+    try {
+      await saveSchedule(project.name, { kind, timezone, enabled, providers, expectedUpdatedAt: updatedAt, ...(recurrence ? { recurrence } : preset ? { preset } : { cron: cronExpr }) })
+    } catch (cause) {
+      throw new Error(`The engine moved, but the schedule still asks the old one: ${describeError(cause)}`, { cause })
     }
   }
 
@@ -489,6 +511,7 @@ function ProjectEngineEditor({
                     takesLocation: profile ? profile.locationGranularity === 'full' : getProviderLocationHandling(name).supportsLocationContext,
                   }
                 }
+                const scheduleNamesIt = schedule.data?.providers.includes(provider.name) ?? false
                 const movingTo = move?.from === provider.name && otherReaders.includes(move.to) ? readerOf(move.to) : null
 
                 const handleToggleEngine = () => {
@@ -599,15 +622,28 @@ function ProjectEngineEditor({
 
                     {movingTo ? (
                       <div role="group" aria-label={`Move to ${movingTo.label}`} className="grid gap-4">
-                        <ul className="grid list-disc gap-1 pl-5 text-copy-15 text-primary">
-                          {moveNotes(readerOf(provider.name), movingTo, (project.locations?.length ?? 0) > 0).map(note => <li key={note}>{note}</li>)}
-                        </ul>
+                        {plan.isError || schedule.isError ? (
+                          <p role="alert" className="text-copy-14 text-negative">Could not read this project’s setup and schedule, so nothing was moved. Try again.</p>
+                        ) : plan.isPending || schedule.isPending ? (
+                          <p role="status" className="text-copy-14 text-secondary">Checking what this changes…</p>
+                        ) : planPicksEngines ? (
+                          <p>
+                            This portfolio’s published setup picks its engines. Change {readerOf(provider.name).label} to {movingTo.label} there and publish it.
+                            {hasRouter && <>{' '}<Link to="/projects/$projectName/portfolio" params={{ projectName: project.name }} className="text-link hover:underline">Open the setup</Link></>}
+                          </p>
+                        ) : (
+                          <ul className="grid list-disc gap-1 pl-5 text-copy-15 text-primary">
+                            {moveNotes(readerOf(provider.name), movingTo, { hasPlaces: (project.locations?.length ?? 0) > 0, automatic, scheduleNamesIt }).map(note => <li key={note}>{note}</li>)}
+                          </ul>
+                        )}
                         <Saves
                           primaryLabel={saving ? 'Moving…' : 'Move engine'}
+                          primary={planPicksEngines ? null : undefined}
+                          disabled={!plan.isSuccess || !schedule.isSuccess}
                           saving={saving}
                           onSave={() => {
                             startEditing()
-                            void save(rowId, { nextAutomatic: false, nextSelected: enginesOn.map(name => name === provider.name ? movingTo.name : name), done: `The next AI check asks ${movingTo.label}` })
+                            void save(rowId, { nextAutomatic: false, nextSelected: enginesOn.map(name => name === provider.name ? movingTo.name : name), done: `The next AI check asks ${movingTo.label}`, ...(scheduleNamesIt ? { schedule: { ...schedule.data!, providers: schedule.data!.providers.map(name => name === provider.name ? movingTo.name : name) } } : {}) })
                           }}
                           onCancel={() => { setError(null); setMove(null) }}
                           status={error}

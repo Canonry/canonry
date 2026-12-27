@@ -67,9 +67,17 @@ const settings = {
   google: { configured: false }, bing: { configured: false },
 }
 
-function renderSection(onSave = vi.fn().mockResolvedValue(undefined), project: Omit<React.ComponentProps<typeof ProjectEngineSettingsSection>['project'], 'configRevision'> = { name: 'demo', providers: [], providerModels: {} }, catalogue = settings) {
-  const restore = mockFetch(url => {
-    if (url.split('?')[0]!.endsWith('/settings')) return jsonResponse(catalogue)
+function renderSection(onSave = vi.fn().mockResolvedValue(undefined), project: Omit<React.ComponentProps<typeof ProjectEngineSettingsSection>['project'], 'configRevision'> = { name: 'demo', providers: [], providerModels: {} }, catalogue = settings, saved: { planVersion?: number; schedule?: Record<string, unknown>; scheduleWrites?: unknown[] } = {}) {
+  const restore = mockFetch((url, init) => {
+    const path = url.split('?')[0]!
+    if (path.endsWith('/settings')) return jsonResponse(catalogue)
+    if (path.endsWith('/measurement-plan')) return jsonResponse({ active: saved.planVersion ? { plan: { schemaVersion: saved.planVersion } } : null })
+    if (path.endsWith('/schedule') && init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      saved.scheduleWrites?.push(body)
+      return jsonResponse(body)
+    }
+    if (path.endsWith('/schedule')) return saved.schedule ? jsonResponse(saved.schedule) : jsonResponse({ error: { code: 'NOT_FOUND', message: 'No schedule' } }, 404)
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restore)
@@ -472,8 +480,10 @@ test('moves an engine to another connected provider in one step, and offers only
   fireEvent.change(reader, { target: { value: 'cloro:gemini' } })
   // Nothing is saved before the person has read what changes.
   const move = screen.getByRole('group', { name: 'Move to Gemini · cloro' })
+  await within(move).findAllByRole('listitem')
   expect(within(move).getAllByRole('listitem').map(item => item.textContent)).toEqual([
     'The next AI check asks Gemini · cloro and no longer asks Gemini.',
+    'Engines you connect later stay off here until you turn them on.',
     'New answers start their own history. Earlier ones stay, and the two are not compared.',
   ])
   expect(onSave).not.toHaveBeenCalled()
@@ -486,13 +496,16 @@ test('moves an engine to another connected provider in one step, and offers only
 test('moves ChatGPT from OpenAI to OpenRouter and back, on the model in use where OpenRouter has it', async () => {
   const openai = { name: 'openai', displayName: 'OpenAI', mode: 'api', modelConfigurable: true, defaultModel: 'gpt-5.4', knownModels: [], modelValidationPattern: { source: '^gpt-', flags: '' }, modelValidationHint: 'Use a GPT model ID.' }
   const [gemini, cdp, openrouter] = openRouterSettings.providerCatalog
+  const schedule = { kind: 'answer-visibility', preset: 'daily', cronExpr: '0 6 * * *', recurrence: null, timezone: 'UTC', enabled: true, providers: ['openai', 'gemini'], updatedAt: '2026-12-01T00:00:00.000Z' }
+  const scheduleWrites: unknown[] = []
+  const saved = { schedule, scheduleWrites, planVersion: undefined as number | undefined }
   const onSave = renderSection(undefined, { name: 'demo', providers: ['openai'], providerModels: {}, locations: [{ label: 'Austin', city: 'Austin', region: 'TX', country: 'US' }] }, {
     ...settings,
     providers: [{ name: 'openai', displayName: 'OpenAI', configured: true }, { name: 'openrouter', displayName: 'OpenRouter', configured: true }],
     providerCatalog: [gemini, cdp, openai, { ...openrouter, knownModels: [
       { id: 'openai/gpt-5.4', displayName: 'GPT-5.4', tier: 'standard' }, { id: 'openai/gpt-6-luna', displayName: 'GPT-6 Luna', tier: 'flagship' },
     ] }],
-  } as typeof settings)
+  } as typeof settings, saved)
   await waitFor(() => expect(rowTrigger('g-openai')).toBeTruthy())
   const pick = (row: string, value: string) => {
     const reader = within(openRow(row)).getByLabelText<HTMLSelectElement>('Read through')
@@ -501,9 +514,10 @@ test('moves ChatGPT from OpenAI to OpenRouter and back, on the model in use wher
   }
   const reader = pick('g-openai', 'openrouter:openai/gpt-5.4')
   expect([...reader.options].map(option => option.text)).toEqual(['OpenAI', 'GPT-5.4 via OpenRouter'])
-  const notes = () => screen.getAllByRole('listitem').map(item => item.textContent)
-  expect(notes()).toEqual([
+  const notes = async () => (await screen.findAllByRole('listitem')).map(item => item.textContent)
+  expect(await notes()).toEqual([
     'The next AI check asks GPT-5.4 via OpenRouter and no longer asks OpenAI.',
+    'The schedule names its own engines, so it moves too.',
     'New answers start their own history. Earlier ones stay, and the two are not compared.',
     'GPT-5.4 via OpenRouter does not use the places you check from.',
     'Each answer uses one web search and up to five results, so it can cite fewer sources.',
@@ -516,11 +530,29 @@ test('moves ChatGPT from OpenAI to OpenRouter and back, on the model in use wher
   fireEvent.click(screen.getByRole('button', { name: 'Move engine' }))
   await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['openrouter:openai/gpt-5.4'], providerModels: {} }))
 
+  // The schedule keeps its time and its other engine.
+  await waitFor(() => expect(scheduleWrites).toEqual([{ kind: 'answer-visibility', preset: 'daily', timezone: 'UTC', enabled: true, providers: ['openrouter:openai/gpt-5.4', 'gemini'], expectedUpdatedAt: schedule.updatedAt }]))
+
   await waitFor(() => expect(rowTrigger('g-openai').textContent).toContain('Off'))
+  saved.schedule = { ...schedule, providers: [] }
   pick('g-openrouter:openai/gpt-5.4', 'openai')
-  expect(notes()).toHaveLength(2)
+  await waitFor(async () => expect(await notes()).toHaveLength(2))
   fireEvent.click(screen.getByRole('button', { name: 'Move engine' }))
   await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ expectedConfigRevision: 4, providers: ['openai'], providerModels: {} }))
+  expect(scheduleWrites).toHaveLength(1)
+})
+
+test('a portfolio whose published setup picks the engines is sent there instead of moved', async () => {
+  const openai = { ...settings.providerCatalog[0]!, name: 'openai', displayName: 'OpenAI', defaultModel: 'gpt-5.4' }
+  const onSave = renderSection(undefined, { name: 'demo', providers: ['openai'], providerModels: {} }, {
+    ...settings, providers: [{ name: 'openai', displayName: 'OpenAI', configured: true }, { name: 'cdp:chatgpt', displayName: 'ChatGPT (Browser)', configured: true }],
+    providerCatalog: [...settings.providerCatalog, openai],
+  }, { planVersion: 2 })
+  await waitFor(() => expect(rowTrigger('g-openai')).toBeTruthy())
+  fireEvent.change(within(openRow('g-openai')).getByLabelText('Read through'), { target: { value: 'cdp:chatgpt' } })
+  expect(await screen.findByText(/This portfolio’s published setup picks its engines/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Move engine' })).toBeNull()
+  expect(onSave).not.toHaveBeenCalled()
 })
 
 test('groups connected services and keeps their profile order when choosing engines', async () => {

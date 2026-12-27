@@ -192,7 +192,13 @@ describe('provider settings lifecycle through the running host', () => {
     expect((await connection('dataforseo')).configured).toBe(false)
     expect((await seo('PUT', { accounts: { search: { aiAnswers: true } } })).statusCode).toBe(200)
     expect(await connection('dataforseo')).toMatchObject({ configured: true, sharedAccount: 'Search data' })
-    expect((await seo('PUT', { accounts: { search: { aiAnswers: false } } })).statusCode).toBe(200)
+    // A project now checks through it, so ending that needs a second yes.
+    db.update(projects).set({ providers: ['dataforseo:chatgpt'] }).run()
+    expect(await read()).toMatchObject({ accounts: [{ aiAnswerProjectCount: 1, projectCount: 0 }] })
+    for (const search of [null, { aiAnswers: false }, { enabled: false }]) {
+      expect((await seo('PUT', { accounts: { search } })).json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'ai-answers-in-use', projectCount: 1 } } })
+    }
+    expect((await seo('PUT', { accounts: { search: { aiAnswers: false } }, endAiAnswers: true })).statusCode).toBe(200)
     expect((await connection('dataforseo')).configured).toBe(false)
 
     // A refused change saves nothing.
@@ -226,6 +232,8 @@ describe('provider settings lifecycle through the running host', () => {
     expect((await seo('PUT', { accounts: { search: { provider: 'cloro', values: { creditMicros: 800 } } } })).json()).toMatchObject({ accounts: [{ source: 'ai-answers', prices: { creditMicros: 800 } }] })
     db.update(seoJobs).set({ status: 'queued' }).run()
     expect((await request('PUT', 'cloro', { apiKey: 'private-rotated-key' })).statusCode).toBe(409)
+    // The rest of that update would be cancelled at another price.
+    expect((await seo('PUT', { accounts: { search: { values: { creditMicros: 900 } } } })).statusCode).toBe(409)
     expect((await request('PUT', 'cloro', { quota: { maxConcurrency: 1 } })).statusCode).toBe(200)
 
     expect(JSON.stringify([await read(), db.select().from(auditLog).all()])).not.toMatch(/private-|ops@example/)

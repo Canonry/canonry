@@ -22,7 +22,7 @@ const { version: PKG_VERSION } = _require("../package.json") as {
 };
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions, type BingProject } from "@canonry/canonry-api-routes";
+import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, providerConnectionSettings, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions, type BingProject } from "@canonry/canonry-api-routes";
 import {
   apiKeys,
   auditLog,
@@ -3448,6 +3448,7 @@ export async function createServer(opts: {
   const seoSettings = createSeoSettingsController({
     ...settingsHost,
     persist: (seo) => persistConfigPatch(persistedConfigPath && fs.existsSync(persistedConfigPath) ? { seo } : { ...opts.config, seo }),
+    aiAnswerProjects: (provider) => providerConnectionSettings(opts.db, providerSettings.connections().filter(item => item.name === provider), API_ADAPTERS.map(providerAdapterInfo))[0]?.usage.projectCount ?? 0,
   });
   const providerSettings = createProviderSettingsController({
     ...settingsHost,

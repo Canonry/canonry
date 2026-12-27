@@ -1135,6 +1135,7 @@ export { resolveTrustProxy, resolveCallerKey, hasForwardedHeaders, hasProxyHeade
 // reimplementing the derivation that `auth` verifies against.
 export { hashUserPassword, verifyUserPassword } from './user-password.js'
 export type { AuthPrincipal } from './auth.js'
+export { providerConnectionSettings } from './provider-settings-usage.js'
 export { hasActiveMeasurementPlan, queueRunIfProjectIdle } from './run-queue.js'
 export { evaluateRunFill, formatRunFill, newerFullSweep, queueRunFill, readRunCompleteness } from './run-fill.js'
 export { formatProviderBatchSummary, hasOutstandingProviderBatch, readRunProviderBatches, runHadProviderBatch } from './provider-batches.js'

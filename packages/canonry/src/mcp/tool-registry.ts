@@ -3091,13 +3091,13 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_seo_settings_update',
     title: 'Change SEO accounts and limits',
-    description: 'With explicit operator approval, change the SEO spending limits, switch SEO data on or off, or relabel, enable, disable, add or remove (null) an SEO account. First read canonry_seo_settings_get, show the current values and pass its revision as expectedRevision. Raising a limit, or setting aiAnswers, lets more money be spent: name that to the operator, and that AI answers are outside the limits. It takes no credentials or prices; an account added here runs on the key saved for AI answers from the same vendor. Requires install administrator authority and settings.write. Starts no update; removing an account keeps its saved results.',
+    description: 'With explicit operator approval, change the SEO spending limits, switch SEO data on or off, or relabel, enable, disable, add or remove (null) an SEO account. First read canonry_seo_settings_get, show the current values and pass its revision as expectedRevision. Raising a limit, or setting aiAnswers, lets more money be spent: name that to the operator, and that AI answers are outside the limits. It takes no credentials: an account added here runs on the key saved for AI answers from the same vendor. A price field, which cloro needs, goes in values as microUSD. When aiAnswerProjectCount is above zero, a change that ends AI answers needs endAiAnswers: name the count to the operator first. Requires install administrator authority and settings.write. Starts no update; removing an account keeps its saved results.',
     access: 'write',
     requiredScope: 'settings.write',
     tier: 'setup',
     inputSchema: z.object({
       ...seoSettingsUpdateSchema.shape,
-      accounts: z.record(z.string().min(1), seoAccountUpdateSchema.omit({ values: true }).nullable()).optional(),
+      accounts: z.record(z.string().min(1), seoAccountUpdateSchema.extend({ values: z.record(z.string(), z.number().nullable()).optional() }).nullable()).optional(),
     }).strict(),
     outputSchema: seoSettingsDtoSchema,
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),

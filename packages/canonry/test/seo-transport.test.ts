@@ -105,7 +105,7 @@ describe('SEO public transport parity', () => {
     const settings: SeoSettingsDto = {
       enabled: true, editable: true, notEditableReason: null, revision: 'one',
       limits: { maxRunCostMicros: 5_000_000, accountDailyLimitMicros: 10_000_000, accountMonthlyLimitMicros: 50_000_000, projectMonthlyLimitMicros: 25_500_000 },
-      accounts: [{ id: 'rankings', provider: 'cloro', label: 'Rankings', enabled: true, source: 'own', aiAnswers: false, savedFields: ['apiKey', 'creditMicros'], prices: { creditMicros: 800 }, reports: ['market-rankings'], projectCount: 2 }],
+      accounts: [{ id: 'rankings', provider: 'cloro', label: 'Rankings', enabled: true, source: 'own', aiAnswers: false, aiAnswerProjectCount: 0, savedFields: ['apiKey', 'creditMicros'], prices: { creditMicros: 800 }, reports: ['market-rankings'], projectCount: 2 }],
       providers: [{ id: 'cloro', displayName: 'cloro', keyUrl: 'https://example.test', reports: ['market-rankings'], keySavedForAiAnswers: false, fields: [{ key: 'apiKey', label: 'API key', kind: 'secret' }, { key: 'creditMicros', label: 'Price', kind: 'usd-micros' }] }],
     }
     const h = await fixture({ getSeoSettings: () => settings, onSeoSettingsUpdate: input => { saved.push(input); return settings } })
@@ -117,11 +117,11 @@ describe('SEO public transport parity', () => {
     expect(shown).toContain('Rankings (rankings, cloro): on · own credentials')
     await run('limits', '--per-update', '2.5', '--if-revision', 'one')
     await run('account', 'rankings', '--set', 'creditMicros=0.0009', '--set', 'apiKey=a=b', '--ai-answers', 'on')
-    await run('remove-account', 'rankings')
+    await run('remove-account', 'rankings', '--end-ai-answers')
     expect(saved.splice(0)).toEqual([
       { limits: { maxRunCostMicros: 2_500_000 }, expectedRevision: 'one' },
       { accounts: { rankings: { aiAnswers: true, values: { creditMicros: 900, apiKey: 'a=b' } } } },
-      { accounts: { rankings: null } },
+      { accounts: { rankings: null }, endAiAnswers: true },
     ])
     for (const args of [['limits'], ['limits', '--per-day', '0'], ['account', 'rankings', '--set', 'apiKey'], ['account', 'rankings', '--ai-answers', 'yes'], ['account', 'rankings', '--enable', '--disable']]) await expect(run(...args)).rejects.toThrow()
 
@@ -135,6 +135,10 @@ describe('SEO public transport parity', () => {
     const refused = await client.callTool({ name: 'canonry_seo_settings_update', arguments: { accounts: { rankings: { values: { apiKey: 'secret' } } } } })
     expect(refused.isError).toBe(true)
     expect(saved).toEqual([])
+    // A price is no credential, and cloro cannot be added without one.
+    const accounts = { ranks: { provider: 'cloro', values: { creditMicros: 800 } } }
+    await client.callTool({ name: 'canonry_seo_settings_update', arguments: { accounts } })
+    expect(saved.splice(0)).toEqual([{ accounts }])
     // A key that only reads or writes one project cannot see or change them.
     await expect(h.api(h.reader).getSeoSettings()).rejects.toThrow()
     await expect(h.api(h.runner).updateSeoSettings({ enabled: false })).rejects.toThrow()

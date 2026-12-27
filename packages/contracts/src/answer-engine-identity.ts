@@ -94,12 +94,11 @@ export const ANSWER_ENGINE_IDENTITIES: Readonly<Record<AiReferralEngine, AnswerE
   },
 }
 
-/** The OpenRouter publisher whose models answer behind each engine. */
+/** The OpenRouter publisher whose models answer behind each engine. Perplexity has none: Canonry asks it for a search preset, which OpenRouter does not list. */
 const ENGINE_PUBLISHERS: Partial<Record<AiReferralEngine, string>> = {
   [AiReferralEngines.chatgpt]: 'openai',
   [AiReferralEngines.gemini]: 'google',
   [AiReferralEngines.claude]: 'anthropic',
-  [AiReferralEngines.perplexity]: 'perplexity',
 }
 
 /**

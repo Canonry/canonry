@@ -7,7 +7,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { seoProfiles } from '@canonry/canonry-db'
 import type { CanonryConfig } from './config.js'
-import { assertSeoAccountsIdle, seoAdapterFor } from './provider-accounts.js'
+import { assertSeoAccountsIdle, borrowedSeoAccount, seoAdapterFor } from './provider-accounts.js'
 import { assertProviderReloadKeepsPendingBatches } from './provider-reload-batch-guard.js'
 import { configuredProviderEntries } from './provider-runtime-config.js'
 import { isConfigWritable, readSavedConfig, type ProviderSettingsHost } from './provider-settings.js'
@@ -17,12 +17,18 @@ type SeoAuditContext = Parameters<NonNullable<ApiRoutesOptions['onSeoSettingsUpd
 
 interface SeoSettingsHost extends Pick<ProviderSettingsHost, 'config' | 'configPath' | 'db' | 'registry' | 'apiAdapters' | 'browserAdapter' | 'executingBatches' | 'refreshSummary'> {
   persist: (seo: SeoInstallConfig) => void
+  /** How many projects' AI checks ask this provider: their own list, their schedule or their published setup. */
+  aiAnswerProjects: (provider: string) => number
 }
 
 /** A connection's saved vendor fields, which Settings names but shows only where they are a price. */
 function savedFields(connection: SeoConnection) {
   const saved = connection as Record<string, unknown>
   return seoVendorOf(connection).fields.filter(field => saved[field.key] !== undefined).map(field => ({ ...field, value: saved[field.key] }))
+}
+
+function fieldsOf(connection: SeoConnection | undefined): string {
+  return JSON.stringify(connection && savedFields(connection).map(field => [field.key, field.value]))
 }
 
 function credentialsOf(connection: SeoConnection | undefined): string {
@@ -63,6 +69,7 @@ export function createSeoSettingsController(host: SeoSettingsHost) {
           savedFields: fields.map(field => field.key),
           prices: hosted ? {} : Object.fromEntries(fields.flatMap(field => field.kind === SeoAccountFieldKinds['usd-micros'] ? [[field.key, Number(field.value)]] : [])),
           reports: [...vendor.reports],
+          aiAnswerProjectCount: borrowedSeoAccount(connection.provider, saved)?.id === id ? host.aiAnswerProjects(connection.provider) : 0,
           projectCount: projectsByAccount.get(id)?.size ?? 0,
         }
       }).sort((left, right) => compareText(left.label, right.label)),
@@ -119,10 +126,15 @@ export function createSeoSettingsController(host: SeoSettingsHost) {
     // Issues name a field and a rule, never the value that broke it.
     if (!parsed.success) throw validationError(parsed.error.issues.map(issue => `${issue.path.slice(-1).join('')}: ${issue.message}`).join('; '), { fields: parsed.error.issues.map(issue => issue.path.join('.')) })
     const seo = parsed.data
+    const stranded = current.accounts.find(account => account.aiAnswerProjectCount > 0 && !borrowedSeoAccount(account.provider, { ...saved, seo }))
+    if (stranded && !input.endAiAnswers) {
+      throw validationError(`${stranded.aiAnswerProjectCount === 1 ? '1 project asks' : `${stranded.aiAnswerProjectCount} projects ask`} AI engines through "${stranded.label}". They would skip those engines until another account is saved. Confirm with endAiAnswers.`, { reason: 'ai-answers-in-use', accountId: stranded.id, projectCount: stranded.aiAnswerProjectCount })
+    }
+    // A price counts too: a running update is checked against the price it was accepted at.
     assertSeoAccountsIdle(host.db, Object.keys(before?.connections ?? {}).filter(id => {
       const was = before!.enabled && before!.connections[id]!.enabled
       const next = seo.connections[id]
-      return was && (!seo.enabled || !next?.enabled || credentialsOf(before!.connections[id]) !== credentialsOf(next))
+      return was && (!seo.enabled || !next?.enabled || fieldsOf(before!.connections[id]) !== fieldsOf(next))
     }))
 
     // AI answers may gain or lose the account they run on.

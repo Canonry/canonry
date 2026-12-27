@@ -4,7 +4,7 @@ Phase one adds stored keyword metrics, ranked keywords and domain intelligence t
 
 ## Add an account
 
-On an install you run yourself, an administrator adds accounts in **Settings → Search data**: the provider, a name, its login or key, and four spending limits. The same settings are open to the CLI and to an API key with `settings.write`:
+On an install you run yourself, an administrator adds accounts in **Settings → Search data**: the provider, a name, its login or key, and four spending limits. The same settings are open to the CLI and the API with the install's full-access key; a project key or a key with only `settings.write` is refused:
 
 ```bash
 canonry settings seo                       # accounts, limits and the fields each provider takes
@@ -19,7 +19,9 @@ Amounts are US dollars here, including a price such as `creditMicros`. The API i
 
 - **Secrets go one way.** A read names the saved fields and never returns a login, password or key. MCP can read these settings, change limits, rename an account and turn things on or off (`canonry_seo_settings_get`, `canonry_seo_settings_update`), but takes no credential.
 - **An account keeps its provider.** Add a second account for another provider, then [move a report to it](#switching-the-source), so the two histories stay apart.
-- **Accepted updates finish first.** While an update is queued or running on an account, its credentials cannot change and it cannot be turned off or removed. The same holds for the AI answers key it runs on.
+- **Accepted updates finish first.** While an update is queued or running on an account, its credentials and price cannot change and it cannot be turned off or removed. The same holds for the AI answers key it runs on.
+- **A lower limit applies at once.** It also stops the rest of a running update that is over it.
+- **AI checks are protected.** When projects run AI checks on an account, a change that ends that says how many and needs a confirmation (`--end-ai-answers`, or `endAiAnswers` in the API).
 - **Removing an account keeps its results.** Reports that read from it need another account before their next update.
 
 ## Host configuration

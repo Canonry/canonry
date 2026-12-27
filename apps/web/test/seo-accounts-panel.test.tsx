@@ -17,9 +17,10 @@ const EMPTY: SeoSettingsDto = {
     { id: 'cloro', displayName: 'cloro', keyUrl: 'https://two.example', reports: ['market-rankings'], keySavedForAiAnswers: true, fields: [{ key: 'apiKey', label: 'API key', kind: 'secret' }, { key: 'creditMicros', label: 'Price of one credit in USD', kind: 'usd-micros' }] },
   ],
 }
-const SEARCH: SeoSettingsDto['accounts'][number] = { id: 'dataforseo', provider: 'dataforseo', label: 'Main', enabled: true, source: 'own', aiAnswers: false, savedFields: ['login', 'password'], prices: {}, reports: ['ranked-keywords'], projectCount: 2 }
+const SEARCH: SeoSettingsDto['accounts'][number] = { id: 'dataforseo', provider: 'dataforseo', label: 'Main', enabled: true, source: 'own', aiAnswers: false, aiAnswerProjectCount: 0, savedFields: ['login', 'password'], prices: {}, reports: ['ranked-keywords'], projectCount: 2 }
 
-function open(settings: SeoSettingsDto) {
+function open(initial: SeoSettingsDto) {
+  let settings = initial
   const writes: Record<string, unknown>[] = []
   let refusal: string | null = null
   onTestFinished(mockFetch((url, init) => {
@@ -31,7 +32,7 @@ function open(settings: SeoSettingsDto) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   render(<QueryClientProvider client={client}><AccountProvider account={{ name: 'Admin', role: 'admin' }}><SeoAccountsPanel /></AccountProvider></QueryClientProvider>)
-  return { writes, refuse: (message: string | null) => { refusal = message } }
+  return { writes, refuse: (message: string | null, latest = settings) => { refusal = message; settings = latest } }
 }
 // A field's help text sits inside its label.
 const field = (label: string) => screen.getByLabelText<HTMLInputElement>(new RegExp(`^${label}`))
@@ -80,6 +81,33 @@ test('an account is edited without retyping its login, and a refused removal say
   fireEvent.click(screen.getByRole('button', { name: 'Remove account' }))
   expect((await screen.findByRole('alert')).textContent).toBe('A search data update is running on this account.')
   expect(writes[1]).toEqual({ expectedRevision: 'r1', accounts: { dataforseo: null } })
+})
+
+test('a form opened before someone else saved is closed, never saved over them', async () => {
+  const before = { ...EMPTY, enabled: true, limits: LIMITS, accounts: [SEARCH] }
+  const { writes, refuse } = open(before)
+  fireEvent.click(await screen.findByRole('button', { name: 'Change limits' }))
+  refuse('Search data settings changed.', { ...before, revision: 'r2', limits: { ...LIMITS, accountMonthlyLimitMicros: 10_000_000 } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save limits' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Search data settings changed.')
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Save limits' })).toBeNull())
+  expect(writes).toEqual([{ expectedRevision: 'r1', limits: LIMITS }])
+  // Opening it again starts from what was saved in between.
+  fireEvent.click(screen.getByRole('button', { name: 'Change limits' }))
+  expect(field('One account, per month').value).toBe('10')
+})
+
+test('ending AI answers that projects run on says how many before it is saved', async () => {
+  const { writes } = open({ ...EMPTY, enabled: true, limits: LIMITS, accounts: [{ ...SEARCH, projectCount: 0, aiAnswers: true, aiAnswerProjectCount: 3 }] })
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Main' }))
+  expect(screen.queryByText(/Saving makes them skip/)).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Also use this account for AI answers' }))
+  expect(screen.getByText('3 projects run AI checks through this account. Saving makes them skip those engines.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Main' }))
+  expect(screen.getByText('Saved results stay. 3 projects run AI checks through this account, and will skip those engines.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Remove account' }))
+  await waitFor(() => expect(writes).toEqual([{ expectedRevision: 'r1', endAiAnswers: true, accounts: { dataforseo: null } }]))
 })
 
 test('an install that manages its own accounts shows them without controls', async () => {

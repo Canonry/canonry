@@ -22,8 +22,8 @@ const SEO_LIMIT_OPTIONS = [
   ['per-month', 'accountMonthlyLimitMicros'], ['per-project-month', 'projectMonthlyLimitMicros'],
 ] as const
 const SEO_LIMITS_USAGE = 'canonry settings seo limits [--per-update <usd>] [--per-day <usd>] [--per-month <usd>] [--per-project-month <usd>] [--if-revision <revision>] [--format json]'
-const SEO_ACCOUNT_USAGE = 'canonry settings seo account <id> [--provider <provider>] [--label <name>] [--set <field>=<value>]... [--unset <field>]... [--enable|--disable] [--ai-answers on|off] [--if-revision <revision>] [--format json]'
-const SEO_REMOVE_USAGE = 'canonry settings seo remove-account <id> [--if-revision <revision>] [--format json]'
+const SEO_ACCOUNT_USAGE = 'canonry settings seo account <id> [--provider <provider>] [--label <name>] [--set <field>=<value>]... [--unset <field>]... [--enable|--disable] [--ai-answers on|off] [--end-ai-answers] [--if-revision <revision>] [--format json]'
+const SEO_REMOVE_USAGE = 'canonry settings seo remove-account <id> [--end-ai-answers] [--if-revision <revision>] [--format json]'
 
 export const SETTINGS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
@@ -74,10 +74,10 @@ export const SETTINGS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['settings', 'seo', 'account'],
     usage: SEO_ACCOUNT_USAGE,
-    help: 'Adds an account, or changes the one with this id. --set takes a field of the provider, as listed by `canonry settings seo`; prices are in US dollars. Leave the credentials out to use the key saved for AI answers.',
+    help: 'Adds an account, or changes the one with this id. --set takes a field of the provider, as listed by `canonry settings seo`; prices are in US dollars. Leave the credentials out to use the key saved for AI answers. A change that leaves projects without the account their AI checks run on needs --end-ai-answers.',
     options: {
       provider: stringOption(), label: stringOption(), set: multiStringOption(), unset: multiStringOption(),
-      enable: { type: 'boolean' }, disable: { type: 'boolean' }, 'ai-answers': stringOption(), 'if-revision': stringOption(),
+      enable: { type: 'boolean' }, disable: { type: 'boolean' }, 'ai-answers': stringOption(), 'end-ai-answers': { type: 'boolean' }, 'if-revision': stringOption(),
     },
     run: async input => {
       const { saveSeoAccount } = await import('../commands/seo-settings.js')
@@ -92,6 +92,7 @@ export const SETTINGS_CLI_COMMANDS: readonly CliCommandSpec[] = [
         enabled: enable ? true : disable ? false : undefined,
         aiAnswers: aiAnswers === undefined ? undefined : aiAnswers === 'on',
         set: getStringArray(input.values, 'set') ?? [], unset: getStringArray(input.values, 'unset') ?? [],
+        endAiAnswers: getBoolean(input.values, 'end-ai-answers') || undefined,
         expectedRevision: getString(input.values, 'if-revision'), format: input.format,
       })
     },
@@ -99,12 +100,12 @@ export const SETTINGS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['settings', 'seo', 'remove-account'],
     usage: SEO_REMOVE_USAGE,
-    help: 'Its saved results stay. Reports that read from it need another account before their next update.',
-    options: { 'if-revision': stringOption() },
+    help: 'Its saved results stay. Reports that read from it need another account before their next update. Needs --end-ai-answers while projects run AI checks on it.',
+    options: { 'end-ai-answers': { type: 'boolean' }, 'if-revision': stringOption() },
     run: async input => {
       const { saveSeoSettings } = await import('../commands/seo-settings.js')
       const id = requirePositional(input, 0, { command: 'settings.seo.remove-account', usage: SEO_REMOVE_USAGE, message: 'account id is required' })
-      await saveSeoSettings({ accounts: { [id]: null }, expectedRevision: getString(input.values, 'if-revision') }, input.format)
+      await saveSeoSettings({ accounts: { [id]: null }, endAiAnswers: getBoolean(input.values, 'end-ai-answers') || undefined, expectedRevision: getString(input.values, 'if-revision') }, input.format)
     },
   },
   {

@@ -21078,6 +21078,10 @@ export type SeoSettingsDto = {
         };
         reports: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
         /**
+         * Projects whose AI checks run on this account. Zero while AI answers have a key of their own.
+         */
+        aiAnswerProjectCount: number;
+        /**
          * Projects with a saved SEO profile that reads from this account.
          */
         projectCount: number;
@@ -21121,6 +21125,10 @@ export type SeoSettingsUpdate = {
          */
         projectMonthlyLimitMicros?: number;
     };
+    /**
+     * Confirms a change that leaves projects listed in `aiAnswerProjectCount` without the account their AI checks run on.
+     */
+    endAiAnswers?: boolean;
     /**
      * Accounts to add or change, by id. Null removes one; its saved results stay.
      */
