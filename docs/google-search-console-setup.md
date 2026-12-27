@@ -229,6 +229,11 @@ The dashboard shows how much of your Google traffic comes from AI features.
 Each share compares AI clicks or impressions with the overall total for the same property, search type and dates.
 Google supplies the totals separately. A page of results can omit some traffic.
 
+Each Search Console update also saves the connected website's daily AI figures, back to May 18, 2026.
+**Overview → Impressions** shows them under the site's impressions, with their own line and change.
+`canonry google performance-daily <project>` prints them too, and the API returns them as `generativeAi`.
+The site's figures already include them, so do not add the two.
+
 If your connected website and a verified platform profile are available, open **Compare properties** below the chart.
 Choose **Compare** beside the connected website or a verified YouTube, Instagram, TikTok or X profile.
 Canonry requests that property's total for the same dates, scope and search type.

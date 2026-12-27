@@ -1,17 +1,22 @@
 import crypto from 'node:crypto'
-import { eq, and, min, sql } from 'drizzle-orm'
+import { eq, and, gt, gte, lte, min, sql } from 'drizzle-orm'
 import { claimSearchSite, reconnectProject } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { runs, projects, gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks, gscSitemaps, sitemapListSyncs } from '@canonry/canonry-db'
+import { runs, projects, gscSearchData, gscAiDailyTotals, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks, gscSitemaps, sitemapListSyncs } from '@canonry/canonry-db'
 import {
   describeGoogleFailure,
+  fetchGscReport,
   fetchSearchAnalytics,
   listSitemaps,
   GSC_DATA_LAG_DAYS,
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
-import { formatIsoDateInTimeZone, inclusiveDayCount, isoDateDaysBeforeInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
+import {
+  calendarDateRange, describeError, FeatureNames, formatIsoDateInTimeZone, googleOAuthSetupSteps, GSC_AI_START_DATE, GSC_DASHBOARD_MAX_DAYS,
+  GscReportDimensions, GscReportScopes, GscReportTypes, inclusiveDayCount, isoDateDaysBeforeInTimeZone, OutcomeReasonCodes, OutcomeStatuses,
+  RunKinds, RunStatuses, shiftIsoCalendarDate, type GscSyncSummary,
+} from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
@@ -116,6 +121,58 @@ export async function syncGscSitemaps(
     }).run()
   }, { behavior: 'immediate' })
   return { sitemaps: byUrl.size, indexesRead: read.length }
+}
+
+/**
+ * Store how often Google showed the site in its generative AI features (AI
+ * Overviews and AI Mode), day by day. One request covers every day Google still
+ * has, whatever the sync's own window: a first sync fills the history, and a day
+ * that could not be read is read by the next one.
+ *
+ * Google leaves out the days without an impression, and also the days it has yet
+ * to publish. So a day it left out is a zero only when it gave a later one, or when
+ * its usual lag has passed and it has given the site's search figures that far
+ * (`searchThrough`). A newer day stays without a row, which means unread.
+ */
+export async function syncGscAiDailyTotals(
+  db: DatabaseClient,
+  projectId: string,
+  runId: string,
+  accessToken: string,
+  propertyId: string,
+  today: string,
+  searchThrough: string | null,
+): Promise<number> {
+  const oldest = shiftIsoCalendarDate(today, -MAX_SYNC_DAYS)
+  const startDate = oldest > GSC_AI_START_DATE ? oldest : GSC_AI_START_DATE
+  const { rows = [] } = await fetchGscReport(accessToken, propertyId, {
+    startDate, endDate: today, scope: GscReportScopes.generativeAi, type: GscReportTypes.web,
+    dimension: GscReportDimensions.date, limit: GSC_DASHBOARD_MAX_DAYS, offset: 0,
+  })
+  const stored = and(eq(gscAiDailyTotals.projectId, projectId), gte(gscAiDailyTotals.date, startDate))
+  if (rows.length === 0 && db.select().from(gscAiDailyTotals).where(and(stored, gt(gscAiDailyTotals.impressions, 0))).get()) {
+    throw new Error('Google gave no generative AI days for a site that had some')
+  }
+  const byDate = new Map(rows.map(row => [row.keys![0]!, row]))
+  const quietThrough = [searchThrough ?? '', shiftIsoCalendarDate(today, -GSC_DATA_LAG_DAYS)].sort()[0]!
+  const published = [...byDate.keys(), quietThrough].sort().at(-1)!
+  const createdAt = new Date().toISOString()
+  const days = calendarDateRange(startDate, published).map(date => ({
+    id: crypto.randomUUID(),
+    projectId,
+    date,
+    clicks: byDate.get(date)?.clicks ?? 0,
+    impressions: byDate.get(date)?.impressions ?? 0,
+    createdAt,
+  }))
+  db.transaction((tx) => {
+    requireRunningSync(tx, syncRunInState(runId, projectId, RunKinds['gsc-sync'], RunStatuses.running))
+    if (days.length === 0) return
+    // Later days come from a newer sync that finished first. Keep them.
+    tx.delete(gscAiDailyTotals).where(and(stored, lte(gscAiDailyTotals.date, published))).run()
+    tx.insert(gscAiDailyTotals).values(days).run()
+  }, { behavior: 'immediate' })
+  return days.length
 }
 
 interface GscSyncOptions {
@@ -409,9 +466,18 @@ export async function executeGscSync(
       for (const row of rows) pages.add(row.keys[1] ?? '')
     }
 
-    // The sitemap list rides along with the sync so nothing has to ask Google
-    // live to show it. A failure here keeps the last stored list and does not
-    // fail the sync: the search data above is already saved.
+    // Two extras ride along with the sync, so nothing has to ask Google live to
+    // show them. A failure of either keeps what an earlier sync stored and does
+    // not fail this one: the search data above is already saved.
+    let generativeAiDays: number | null = null
+    try {
+      generativeAiDays = await syncGscAiDailyTotals(db, projectId, runId, accessToken, propertyId, endDate, dataThroughDate)
+      log.info('ai-daily-totals.complete', { runId, projectId, rowCount: generativeAiDays })
+    } catch (err) {
+      if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
+      log.warn('ai-daily-totals.failed', { runId, projectId, error: describeError(err) })
+    }
+
     let sitemapsStored: number | null = null
     try {
       const stored = await syncGscSitemaps(db, projectId, runId, accessToken, propertyId)
@@ -453,6 +519,7 @@ export async function executeGscSync(
       searchRows,
       dailyTotals,
       queryTotals,
+      generativeAiDays,
       sitemaps: sitemapsStored,
       dataThroughDate,
     }

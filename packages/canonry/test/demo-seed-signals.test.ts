@@ -17,6 +17,7 @@ import {
   gaWindowMetrics,
   gbpDailyMetrics,
   gbpLocations,
+  gscAiDailyTotals,
   gscDailyTotals,
   gscQueryDailyTotals,
   insights,
@@ -81,7 +82,12 @@ describe('seedDemoSignals', () => {
 
     for (const project of [context.simple, context.portfolio]) {
       const where = eq(gscDailyTotals.projectId, project.id)
-      expect(db.select().from(gscDailyTotals).where(where).all()).toHaveLength(14)
+      const searchDays = new Map(db.select().from(gscDailyTotals).where(where).all().map(total => [total.date, total]))
+      expect(searchDays.size).toBe(14)
+      // Google's AI features are a part of each day, never more than it.
+      const aiDays = db.select().from(gscAiDailyTotals).where(eq(gscAiDailyTotals.projectId, project.id)).all()
+      expect(aiDays).toHaveLength(14)
+      expect(aiDays.filter(ai => ai.impressions >= searchDays.get(ai.date)!.impressions || ai.clicks >= searchDays.get(ai.date)!.clicks)).toEqual([])
       expect(db.select().from(bingCoverageSnapshots).where(eq(bingCoverageSnapshots.projectId, project.id)).all().length).toBeGreaterThan(1)
       // Every daily total a sync keeps, so each overview window has its previous period.
       expect(db.select().from(gaDailyTotals).where(eq(gaDailyTotals.projectId, project.id)).all()).toHaveLength(GA_OVERVIEW_HISTORY_DAYS)

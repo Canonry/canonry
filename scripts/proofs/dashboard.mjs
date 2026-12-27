@@ -68,6 +68,13 @@ export const dashboardRules = [
     '(outcome === "not-synced") === (!loading && connected === true && !failed && !hasDays && !synced)',
     '(outcome === "no-data") === (!loading && connected !== false && !failed && !hasDays && (connected === null || synced))',
   ], { strings: ['ImpressionsState'] }),
+  // One reason is enough to claim no change: nothing before to compare with, days that are missing, a site nobody
+  // searched for lately, or updates that stopped.
+  rule('pages/OverviewPage.tsx', 'showsImpressionsChange(periodBefore, coversDays, quiet, stopped)', [
+    '!periodBefore || !coversDays ==> !outcome',
+    'quiet || stopped ==> !outcome',
+    'periodBefore && coversDays && !quiet && !stopped ==> outcome',
+  ]),
   rule('components/project/RankingsSetup.tsx', 'rankingsStart(mayUpdate, canWrite, hasSite, hasSource)', [
     '(outcome === "start") === (mayUpdate && canWrite && hasSite && hasSource)',
     '(outcome === "add-account") === (mayUpdate && canWrite && !(hasSite && hasSource))',

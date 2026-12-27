@@ -1,5 +1,5 @@
 import { and, asc, eq, sql, max, min } from 'drizzle-orm'
-import { gscDailyTotals, gscQueryDailyTotals, gscSearchData, gscDataWatermarks } from '@canonry/canonry-db'
+import { gscAiDailyTotals, gscDailyTotals, gscQueryDailyTotals, gscSearchData, gscDataWatermarks } from '@canonry/canonry-db'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { shiftIsoCalendarDate, type MetricsWindow } from '@canonry/canonry-contracts'
 
@@ -303,6 +303,37 @@ export function readGscDailyTotals(
       position: Number.isFinite(position) ? position : 0,
     }
   })
+}
+
+export type GscAiDailyTotal = Omit<GscDailyTotal, 'position'>
+
+/**
+ * Read the daily totals of Google's generative AI features over an inclusive
+ * window, ordered by date. `readGscDailyTotals` already includes them. A day
+ * without an impression has a row with zeros; a day without a row was not read.
+ */
+export function readGscAiDailyTotals(
+  db: DatabaseClient,
+  projectId: string,
+  startDate: string,
+  endDate: string,
+): GscAiDailyTotal[] {
+  return db
+    .select({
+      date: gscAiDailyTotals.date,
+      clicks: gscAiDailyTotals.clicks,
+      impressions: gscAiDailyTotals.impressions,
+    })
+    .from(gscAiDailyTotals)
+    .where(
+      and(
+        eq(gscAiDailyTotals.projectId, projectId),
+        sql`${gscAiDailyTotals.date} >= ${startDate}`,
+        sql`${gscAiDailyTotals.date} <= ${endDate}`,
+      ),
+    )
+    .orderBy(asc(gscAiDailyTotals.date))
+    .all()
 }
 
 export function mergeGscDailyTotalsWithFallback(

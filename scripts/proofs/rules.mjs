@@ -102,6 +102,12 @@ export const rules = [
     'trailing !== null && prior !== null ? (outcome > 0) === (trailing > prior) : true',
     'trailing !== null && prior !== null ? (outcome === 0) === (trailing === prior) : true',
   ], { id: 'gscPeriodDifference', output: 'number | null' }),
+  // A day nobody read is not a zero, and Google answers for the days before a property existed as if they were.
+  rule(routes + 'gsc-generative-ai.ts', 'comparesAiPeriods(unreadDays, hadData)', [
+    'unreadDays !== 0 ==> !outcome',
+    '!hadData ==> !outcome',
+    'unreadDays === 0 && hadData ==> outcome',
+  ]),
   rule(routes + 'analytics.ts', 'bucketSizeForSpan(spanDays)', [
     '(outcome === 1) === (spanDays <= 14)',
     '(outcome === 7) === (spanDays > 14 && spanDays <= 60)',

@@ -21,6 +21,7 @@ import {
   onePerDay,
   QueryClasses,
   RatioUnits,
+  shiftIsoCalendarDate,
   StatusIntegrations,
   windowCutoff,
   type GaOverviewResponse,
@@ -182,6 +183,66 @@ function RetryButton({ label, onRetry }: { label: string; onRetry: () => void })
   )
 }
 
+/** Two or more days as a line over a fill, from zero to their own highest. */
+function SparkArea({ points, height, color, top, bottom }: {
+  points: readonly SparkPoint[]
+  height: number
+  color: string
+  top: number
+  bottom: number
+}) {
+  const gradId = useId()
+  const maxVal = Math.max(...points.map(point => point.value))
+  const tMin = points[0]!.time
+  const tMax = points[points.length - 1]!.time
+  const tSpan = tMax > tMin ? tMax - tMin : 0
+  const plotHeight = height - top - bottom
+
+  const coords = points.map((point, index) => {
+    const x = tSpan > 0
+      ? ((point.time - tMin) / tSpan) * SPARK_WIDTH
+      : (index / (points.length - 1)) * SPARK_WIDTH
+    const y = maxVal > 0
+      ? height - bottom - plotHeight * (point.value / maxVal)
+      : height - bottom
+    return { x, y }
+  })
+
+  const linePath = coords
+    .map((coord, index) => `${index === 0 ? 'M' : 'L'} ${coord.x.toFixed(2)},${coord.y.toFixed(2)}`)
+    .join(' ')
+  const first = coords[0]!
+  const last = coords[coords.length - 1]!
+  const areaPath = `${linePath} L ${last.x.toFixed(2)},${height} L ${first.x.toFixed(2)},${height} Z`
+
+  return (
+    <svg
+      viewBox={`0 0 ${SPARK_WIDTH} ${height}`}
+      preserveAspectRatio="none"
+      className="block w-full"
+      style={{ height }}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity={0.24} />
+          <stop offset="100%" stopColor={color} stopOpacity={0} />
+        </linearGradient>
+      </defs>
+      <path d={areaPath} fill={`url(#${gradId})`} />
+      <path
+        d={linePath}
+        fill="none"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  )
+}
+
 function OverviewSparkline({
   points,
   height,
@@ -199,8 +260,6 @@ function OverviewSparkline({
   retryLabel: string
   onRetry: () => void
 }) {
-  const gradId = useId()
-
   if (isError) {
     return (
       <div className="flex items-center px-6" style={{ height }}>
@@ -240,55 +299,7 @@ function OverviewSparkline({
     )
   }
 
-  const maxVal = Math.max(...points.map(point => point.value))
-  const tMin = points[0]!.time
-  const tMax = points[points.length - 1]!.time
-  const tSpan = tMax > tMin ? tMax - tMin : 0
-  const plotHeight = Math.max(1, height - 22)
-
-  const coords = points.map((point, index) => {
-    const x = tSpan > 0
-      ? ((point.time - tMin) / tSpan) * SPARK_WIDTH
-      : (index / (points.length - 1)) * SPARK_WIDTH
-    const y = maxVal > 0
-      ? height - 10 - plotHeight * (point.value / maxVal)
-      : height - 10
-    return { x, y }
-  })
-
-  const linePath = coords
-    .map((coord, index) => `${index === 0 ? 'M' : 'L'} ${coord.x.toFixed(2)},${coord.y.toFixed(2)}`)
-    .join(' ')
-  const first = coords[0]!
-  const last = coords[coords.length - 1]!
-  const areaPath = `${linePath} L ${last.x.toFixed(2)},${height} L ${first.x.toFixed(2)},${height} Z`
-
-  return (
-    <svg
-      viewBox={`0 0 ${SPARK_WIDTH} ${height}`}
-      preserveAspectRatio="none"
-      className="block w-full"
-      style={{ height }}
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity={0.24} />
-          <stop offset="100%" stopColor={color} stopOpacity={0} />
-        </linearGradient>
-      </defs>
-      <path d={areaPath} fill={`url(#${gradId})`} />
-      <path
-        d={linePath}
-        fill="none"
-        stroke={color}
-        strokeWidth={2}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  )
+  return <SparkArea points={points} height={height} color={color} top={12} bottom={10} />
 }
 
 interface ResolvedRate {
@@ -336,6 +347,14 @@ interface VisitsVm {
 
 type ImpressionsState = 'loading' | 'not-connected' | 'failed' | 'not-synced' | 'no-data' | 'shown'
 
+interface AiImpressionsVm {
+  total: number
+  change: CountChange | null
+  dailyPoints: SparkPoint[]
+  /** Their last day, when the impressions themselves go on for longer than Google may take to publish one. */
+  endedAt: string | null
+}
+
 /** How often Google showed a project's site, from Search Console. It never stands in for visits. */
 type ImpressionsVm = {
   retry: () => void
@@ -347,6 +366,8 @@ type ImpressionsVm = {
   updates: SourceUpdates
   syncedAt: string | null
   dailyPoints: SparkPoint[]
+  /** The part of the impressions in Google's AI features. Null where no sync has read them. */
+  ai: AiImpressionsVm | null
 } & (
   | { state: Exclude<ImpressionsState, 'shown'>; total: null; through: null }
   /** `through` is the last of the 30 days: the last one with a search. */
@@ -649,9 +670,9 @@ interface CountChange {
   pct: number
 }
 
-/** A count of 30 days against the 30 days before. */
-function countChange(prev: number | null, current: number, pct: number): CountChange {
-  const title = prev !== null ? `${formatNumber(prev)} in the 30 days before` : undefined
+/** A count of `days` days against as many days before. */
+function countChange(prev: number | null, current: number, pct: number, days = 30): CountChange {
+  const title = prev !== null ? `${formatNumber(prev)} in the ${days} days before` : undefined
   const real = prev !== null ? isRealDailyChange(prev, current) : false
   if (Math.abs(pct) > 999 && prev !== null) {
     return { kind: 'was', text: `Was ${prev.toLocaleString('en-US')}`, direction: 'none', real, title, pct }
@@ -685,8 +706,15 @@ function impressionsState(loading: boolean, connected: boolean | null, failed: b
   return connected && !synced ? 'not-synced' : 'no-data'
 }
 
-/** Google publishes a day within three. A site with no search for this long may not be shown any more. */
+/** Google publishes a day within this many. */
+const PUBLISHED_AFTER_DAYS = 3
+/** A site with no search for this long may not be shown any more. */
 const QUIET_AFTER_DAYS = 7
+
+/** A change stands beside the number of all 30 days, so it needs the 30 before, and a site that is still searched and updated. */
+function showsImpressionsChange(periodBefore: boolean, coversDays: boolean, quiet: boolean, stopped: boolean): boolean {
+  return periodBefore && coversDays && !quiet && !stopped
+}
 
 /** Search Console's last 30 days up to the last search. `status` is null where nothing says whether it is connected. */
 function impressionsOf(
@@ -707,20 +735,23 @@ function impressionsOf(
   const common = { retry: () => { void read.refetch() }, updates, syncedAt: status?.lastSuccessAt ?? null }
   // An answer from before the source was disconnected may still be at hand. It counts no longer.
   if (state !== 'shown') {
-    return { ...common, state, total: null, clicks: 0, change: null, clicksChange: null, through: null, quiet: false, dailyPoints: [] }
+    return { ...common, state, total: null, clicks: 0, change: null, clicksChange: null, through: null, quiet: false, dailyPoints: [], ai: null }
   }
-  const { window: range, totals, periodComparison: comparison } = data!
+  const { window: range, totals, periodComparison: comparison, generativeAi } = data!
   const through = range?.endDate ?? daily.at(-1)!.date
   const quiet = (range?.daysSinceLatestData ?? 0) > QUIET_AFTER_DAYS
   // Only the 30 days before are a fair comparison. A first month has none, and the server then halves it.
   const wholeWindow = comparison?.basis === 'prior-window'
-  const change = (count: 'impressions' | 'clicks') => {
-    const ratio = comparison?.comparable && wholeWindow && !quiet && !visitsEnded({ updates }) ? comparison.change[count] : null
-    return ratio === null || !comparison ? null : countChange(comparison.prior[count], comparison.trailing[count], ratio * 100)
+  const change = (count: 'impressions' | 'clicks', periods = comparison, coversDays = true) => {
+    const ratio = periods?.change[count] ?? null
+    return periods && ratio !== null && showsImpressionsChange(periods.basis === 'prior-window', coversDays, quiet, visitsEnded({ updates }))
+      ? countChange(periods.prior[count], periods.trailing[count], ratio * 100, periods.days) : null
   }
   // Google leaves out the days without a search, so a missing one is a zero. Before a first month nothing is known.
   const byDay = new Map(daily.map(day => [day.date, day.impressions]))
   const from = (wholeWindow && range?.startDate) || daily[0]!.date
+  const aiDays = generativeAi?.window
+  const aiEndedAt = aiDays && shiftIsoCalendarDate(aiDays.endDate, PUBLISHED_AFTER_DAYS) < through ? aiDays.endDate : null
   return {
     ...common,
     state,
@@ -731,6 +762,12 @@ function impressionsOf(
     through,
     quiet,
     dailyPoints: calendarDateRange(from, through).map(day => ({ time: Date.parse(day), value: byDay.get(day) ?? 0 })),
+    ai: generativeAi ? {
+      total: generativeAi.totals.impressions,
+      change: change('impressions', generativeAi.periodComparison, !aiEndedAt && aiDays?.startDate === range?.startDate),
+      dailyPoints: generativeAi.daily.map(day => ({ time: Date.parse(day.date), value: day.impressions })),
+      endedAt: aiEndedAt,
+    } : null,
   }
 }
 
@@ -1293,7 +1330,7 @@ export function OverviewPage() {
               <table className={cn(
                 'w-full border-collapse table-fixed',
                 !showFavorable && !showImpressions ? 'min-w-[916px] @max-[920px]:min-w-[720px] max-sm:min-w-[650px]'
-                  : !showImpressions ? 'min-w-[820px]' : showFavorable ? 'min-w-[970px]' : 'min-w-[870px]',
+                  : !showImpressions ? 'min-w-[820px]' : showFavorable ? 'min-w-[970px]' : 'min-w-[908px]',
               )}>
                 {showFavorable || showImpressions ? (
                   <colgroup>
@@ -1302,7 +1339,8 @@ export function OverviewPage() {
                     <col className="w-[90px] @min-[1180px]:w-[104px]" />
                     {showFavorable && <col className="w-[98px] @min-[1180px]:w-[112px]" />}
                     <col className="w-[126px] @min-[1180px]:w-[150px]" />
-                    {showImpressions && <col className="w-[158px] @min-[1180px]:w-[176px]" />}
+                    {/* The part in Google AI fits on one line, unless ratings need the room. */}
+                    {showImpressions && <col className={showFavorable ? 'w-[174px] @min-[1010px]:w-[212px]' : 'w-[212px]'} />}
                     <col className="w-[156px] @min-[1180px]:w-[196px]" />
                     <col className="w-11" />
                   </colgroup>
@@ -1425,9 +1463,12 @@ const MISSING_IMPRESSIONS: Record<Exclude<ImpressionsState, 'loading' | 'shown'>
 const countOf = (count: number, one: string) => `${count.toLocaleString('en-US')} ${count === 1 ? one : `${one}s`}`
 const timesShown = (total: number) => `${countOf(total, 'time')} shown in Google Search`
 
+const timesInAi = (ai: AiImpressionsVm, total: number) =>
+  `${ai.total.toLocaleString('en-US')} of the ${countOf(total, 'impression')} ${ai.total === 1 ? 'was' : 'were'} in AI Overviews or AI Mode`
+
 /** The impressions of a card, with the clicks under them: more impressions often bring no more clicks. */
 function ImpressionsFigure({ impressions }: { impressions: ImpressionsVm }) {
-  const { state, total, clicks, change, clicksChange, quiet } = impressions
+  const { state, total, clicks, change, clicksChange, quiet, ai } = impressions
   if (state === 'loading') return <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
   if (state !== 'shown') {
     return <span className={cn('col-span-2 py-2 text-copy-15', state === 'failed' ? 'text-caution' : 'text-secondary')}>{MISSING_IMPRESSIONS[state].card}</span>
@@ -1439,6 +1480,20 @@ function ImpressionsFigure({ impressions }: { impressions: ImpressionsVm }) {
         <span className="text-copy-15 font-normal tracking-normal text-secondary">{total === 1 ? 'impression' : 'impressions'}</span>
       </span>
       {change && <span className="ml-auto"><DeltaBadge {...change} /></span>}
+      {ai && (
+        <span className="mt-1 flex w-full items-center justify-between gap-x-3 text-copy-14 text-secondary tabular-nums" title={timesInAi(ai, total)}>
+          <span>
+            <span className="font-medium text-primary">{formatNumber(ai.total)}</span> in Google AI
+            {ai.endedAt && <> <span className="whitespace-nowrap">to {formatCalendarDay(ai.endedAt)}</span></>}
+          </span>
+          <span className="flex flex-1 items-center justify-end gap-3">
+            {ai.total > 0 && ai.dailyPoints.length > 1 && (
+              <span className="min-w-6 max-w-20 flex-1"><SparkArea points={ai.dailyPoints} height={20} color="var(--you)" top={1} bottom={0} /></span>
+            )}
+            {ai.change && <DeltaBadge {...ai.change} />}
+          </span>
+        </span>
+      )}
       <span className="mt-1 flex w-full items-center justify-between gap-x-3 text-copy-14 text-secondary tabular-nums">
         {countOf(clicks, 'click')}
         {visitsEnded(impressions) ? <VisitsEnded visits={impressions} source="Search Console" />
@@ -1451,7 +1506,7 @@ function ImpressionsFigure({ impressions }: { impressions: ImpressionsVm }) {
 }
 
 function ImpressionsCell({ row, canConnect }: { row: ProjectRowVm; canConnect: boolean }) {
-  const { state, retry, total, clicks, change, through, quiet } = row.impressions
+  const { state, retry, total, clicks, change, through, quiet, ai } = row.impressions
   if (state === 'loading') return <div className="h-4 w-16 animate-pulse rounded bg-(--picked)" aria-busy="true" />
   if (state !== 'shown') {
     return (
@@ -1463,12 +1518,23 @@ function ImpressionsCell({ row, canConnect }: { row: ProjectRowVm; canConnect: b
     )
   }
   const period = `30 days to ${formatCalendarDay(through)}`
+  const ended = visitsEnded(row.impressions) ? <VisitsEnded visits={row.impressions} source="Search Console" /> : quiet ? period : null
   return (
     <div className="flex flex-col gap-0.5 tabular-nums" title={`${timesShown(total)} and ${countOf(clicks, 'click')}, ${period}`}>
-      <span className="text-copy-15 font-medium text-primary">{formatNumber(total)}</span>
-      {visitsEnded(row.impressions) ? <span className="text-copy-14 text-secondary"><VisitsEnded visits={row.impressions} source="Search Console" /></span>
-        : quiet ? <span className="text-copy-14 text-secondary">{period}</span>
-          : change && <DeltaBadge {...change} />}
+      <span className="flex flex-wrap items-baseline gap-x-2">
+        <span className="text-copy-15 font-medium text-primary">{formatNumber(total)}</span>
+        {change && <DeltaBadge {...change} />}
+      </span>
+      {ended && <span className="text-copy-14 text-secondary">{ended}</span>}
+      {ai && (
+        <span className="flex flex-wrap items-baseline gap-x-2 text-copy-14 text-secondary" title={timesInAi(ai, total)}>
+          <span>
+            <span className="whitespace-nowrap">{formatNumber(ai.total)} in Google AI</span>
+            {ai.endedAt && <> <span className="whitespace-nowrap">to {formatCalendarDay(ai.endedAt)}</span></>}
+          </span>
+          {ai.change && <DeltaBadge {...ai.change} />}
+        </span>
+      )}
     </div>
   )
 }
@@ -1739,8 +1805,9 @@ function OverviewTableRow({
           >
             {row.displayName}
           </Link>
-          <span title={row.domain} className="hidden min-w-0 flex-1 truncate text-copy-14 text-secondary @min-[1000px]:block">
-            {row.domain}
+          {/* Beside a long name only its first letter would fit. Then it is left out. */}
+          <span title={row.domain} className="@container hidden min-w-0 flex-1 text-copy-14 text-secondary @min-[1000px]:block">
+            <span className="hidden truncate @min-[48px]:block">{row.domain}</span>
           </span>
         </div>
       </td>
@@ -1851,7 +1918,7 @@ function OverviewTableRow({
       )}
 
       {showImpressions && (
-        <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
+        <td className="h-[60px] border-b border-(--line-row) py-1.5 pr-4 align-middle">
           <ImpressionsCell row={row} canConnect={canConnectSearch} />
         </td>
       )}

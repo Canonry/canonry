@@ -159,13 +159,16 @@ describe('google jsonl output', () => {
 
   describe('googlePerformanceDaily', () => {
     it('jsonl emits one line per daily row, project-tagged', async () => {
-      mockGscPerformanceDaily.mockResolvedValue(dailyEnvelope)
+      // No sync has read Google's AI features for the first and the last day.
+      const generativeAi = { daily: [{ date: '2026-05-02', clicks: 0, impressions: 12, ctr: 0 }] }
+      mockGscPerformanceDaily.mockResolvedValue({ ...dailyEnvelope, generativeAi })
       const cap = captureStdout(() => googlePerformanceDaily(PROJECT, { format: 'jsonl' }))
       await cap.run
       const records = cap.lines().map((l) => JSON.parse(l))
       expect(records).toHaveLength(3)
       expect(records.every((r) => r.project === PROJECT)).toBe(true)
       expect(records[0]).toMatchObject({ project: PROJECT, date: '2026-05-01', clicks: 5, impressions: 100 })
+      expect(records.map((r) => r.generativeAi)).toEqual([null, { clicks: 0, impressions: 12, ctr: 0 }, null])
     })
 
     it('jsonl on empty daily writes nothing', async () => {
