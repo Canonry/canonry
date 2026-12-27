@@ -1,5 +1,6 @@
 import type {
   GoogleApp,
+  GscGenerativeAiPerformance,
   GscPerformanceDailyDto,
   GscReportParams,
   GscQueryPagesDto,
@@ -320,6 +321,32 @@ export async function googleSync(project: string, opts: {
   }
 }
 
+/** A period of `days` days against the one before it, in words. */
+function changeText(ratio: number | null, prior: number | null, trailing: number | null, days: number): string {
+  const period = `last ${days} day${days === 1 ? '' : 's'}`
+  if (ratio === null) {
+    if (prior !== null && trailing !== null && prior <= 0 && trailing > 0) return `new in ${period}`
+    if (prior === null || prior <= 0) return 'no prior period to compare'
+    if (trailing === null) return `no value in ${period}`
+    return 'comparison unavailable'
+  }
+  return ratio === 0 ? 'no change' : `${ratio > 0 ? '+' : '-'}${formatPercent(Math.abs(ratio))}`
+}
+
+/** Google's generative AI features on their own, with their change against the period before. */
+function printGenerativeAi({ window, totals, periodComparison }: GscGenerativeAiPerformance): void {
+  console.log(`\nIn Google AI features, part of the figures above (${window.startDate} to ${window.endDate}):`)
+  for (const [label, key] of [['Clicks', 'clicks'], ['Impressions', 'impressions']] as const) {
+    let change = ''
+    if (periodComparison) {
+      const { days, prior, trailing, change: ratios } = periodComparison
+      // None in either period needs no word.
+      if (prior[key] || trailing[key]) change = `  ${changeText(ratios[key], prior[key], trailing[key], days)}${ratios[key] === null ? '' : ` vs prior ${days}d`}`
+    }
+    console.log(`  ${`${label}:`.padEnd(13)}${totals[key].toLocaleString()}${change}`)
+  }
+}
+
 export async function googlePerformanceDaily(project: string, opts: {
   window?: string
   startDate?: string
@@ -340,7 +367,8 @@ export async function googlePerformanceDaily(project: string, opts: {
   } else if (opts.format === 'jsonl') {
     // Carry the envelope's window onto every record — a bare daily row cannot
     // say which period it belongs to or how fresh that period is.
-    emitJsonl(data.daily.map((row) => ({ project, window: data.window, ...row })))
+    const aiByDate = new Map(data.generativeAi?.daily.map(({ date, ...counts }) => [date, counts]))
+    emitJsonl(data.daily.map((row) => ({ project, window: data.window, ...row, generativeAi: aiByDate.get(row.date) ?? null })))
     return
   }
 
@@ -373,6 +401,7 @@ export async function googlePerformanceDaily(project: string, opts: {
   console.log(`  Impressions: ${impressions.toLocaleString()}`)
   console.log(`  CTR:         ${formatPercent(ctr)}`)
   console.log(`  Position:    ${position == null ? '—' : position.toFixed(1)}`)
+  if (data.generativeAi) printGenerativeAi(data.generativeAi)
 
   // The same fit the dashboard chart draws, so the two surfaces can never
   // disagree about which way a metric is going.
@@ -422,17 +451,10 @@ export async function googlePerformanceDaily(project: string, opts: {
       trailing: number | null,
       inverted: boolean,
     ): string => {
-      if (ratio === null) {
-        if (prior !== null && trailing !== null && prior <= 0 && trailing > 0) {
-          return `new in last ${cmp.days} day${cmp.days === 1 ? '' : 's'}`
-        }
-        if (prior === null || prior <= 0) return 'no prior period to compare'
-        if (trailing === null) return `no value in last ${cmp.days} day${cmp.days === 1 ? '' : 's'}`
-        return 'comparison unavailable'
-      }
-      if (ratio === 0) return 'no change'
+      const text = changeText(ratio, prior, trailing, cmp.days)
+      if (ratio === null || ratio === 0) return text
       const better = inverted ? ratio < 0 : ratio > 0
-      return `${ratio > 0 ? '+' : '-'}${formatPercent(Math.abs(ratio))}  ${better ? 'better' : 'worse'}`
+      return `${text}  ${better ? 'better' : 'worse'}`
     }
     console.log(
       `\nLast ${cmp.days} day${cmp.days === 1 ? '' : 's'} (${cmp.trailing.startDate} to ${cmp.trailing.endDate})`

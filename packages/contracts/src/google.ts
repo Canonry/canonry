@@ -374,6 +374,39 @@ export const gscPeriodComparisonSchema = z.object({
 })
 export type GscPeriodComparison = z.infer<typeof gscPeriodComparisonSchema>
 
+/**
+ * How often Google showed the site in its generative AI features (AI Overviews
+ * and AI Mode in web search), one number a day. `totals` and `daily` of the
+ * response around it already include these. Never add the two.
+ *
+ * Unlike that `daily`, this one has a row for every day read, zeros included. A
+ * day without a row is not a zero: no sync has read it, or it is from before the
+ * project's first stored search day. Google reports no position here.
+ */
+export const gscGenerativeAiPerformanceSchema = z.object({
+  /** First and last day read inside the requested window. Google has these numbers from May 18, 2026. */
+  window: z.object({ startDate: z.string(), endDate: z.string() }),
+  totals: z.object({
+    clicks: z.number(),
+    impressions: z.number(),
+    ctr: fraction(),
+    /** Days read, zeros included. */
+    days: z.number(),
+  }),
+  daily: z.array(z.object({
+    date: z.string(),
+    clicks: z.number(),
+    impressions: z.number(),
+    ctr: fraction(),
+  })),
+  /**
+   * `window` against the equal-length period before it. Null unless a sync read
+   * every day of both, and the property already had data when the first began.
+   */
+  periodComparison: gscPeriodComparisonSchema.nullable(),
+})
+export type GscGenerativeAiPerformance = z.infer<typeof gscGenerativeAiPerformanceSchema>
+
 export const gscPerformanceDailyDtoSchema = z.object({
   totals: z.object({
     clicks: z.number(),
@@ -413,6 +446,11 @@ export const gscPerformanceDailyDtoSchema = z.object({
    * render the absence rather than substitute a percentage.
    */
   periodComparison: gscPeriodComparisonSchema.nullable().optional(),
+  /**
+   * Google's generative AI features on their own. Null when the window has no
+   * such day. Optional for the same reason as `window`.
+   */
+  generativeAi: gscGenerativeAiPerformanceSchema.nullable().optional(),
 })
 export type GscPerformanceDailyDto = z.infer<typeof gscPerformanceDailyDtoSchema>
 

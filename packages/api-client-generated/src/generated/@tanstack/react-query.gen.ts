@@ -4268,7 +4268,7 @@ export const getApiV1SettingsSeoQueryKey = (options?: Options<GetApiV1SettingsSe
 /**
  * Read SEO accounts and spending limits
  *
- * Requires install administrator authority. Returns the accounts SEO data can be read from, what each supplies, how many projects use it, the spending limits, and the vendors an account can be added for with the fields each one needs. Credentials are never returned; savedFields only names the ones that are saved. A stored-only read. A hosted install manages its own accounts, so editable is false there.
+ * Requires install administrator authority. Returns the accounts SEO data can be read from, what each supplies, how many projects use it, the spending limits, and the vendors an account can be added for with the fields each one needs. Credentials are never returned; savedFields only names the ones that are saved. A stored-only read. A hosted install shows its accounts and limits only to an operator key or an account its host listed; for anyone else editable is false and both are left out.
  */
 export const getApiV1SettingsSeoOptions = (options?: Options<GetApiV1SettingsSeoData>) => queryOptions<GetApiV1SettingsSeoResponse, GetApiV1SettingsSeoError, GetApiV1SettingsSeoResponse, ReturnType<typeof getApiV1SettingsSeoQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
@@ -6060,6 +6060,8 @@ export const getApiV1ProjectsByNameGoogleGscPerformanceDailyQueryKey = (options:
 
 /**
  * Get GSC performance aggregated by day with window totals
+ *
+ * Read from stored sync data (no call to Google). `generativeAi` holds the part of `totals` and `daily` that came from Google's generative AI features (AI Overviews and AI Mode in web search, from May 18, 2026), so never add the two. It has a row for every day read, zeros included, and is null when the window has none. A day without a row is not a zero: no sync has read it, or it is from before the project's first stored search day.
  */
 export const getApiV1ProjectsByNameGoogleGscPerformanceDailyOptions = (options: Options<GetApiV1ProjectsByNameGoogleGscPerformanceDailyData>) => queryOptions<GetApiV1ProjectsByNameGoogleGscPerformanceDailyResponse, GetApiV1ProjectsByNameGoogleGscPerformanceDailyError, GetApiV1ProjectsByNameGoogleGscPerformanceDailyResponse, ReturnType<typeof getApiV1ProjectsByNameGoogleGscPerformanceDailyQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {

@@ -4,7 +4,7 @@ Phase one adds stored keyword metrics, ranked keywords and domain intelligence t
 
 ## Add an account
 
-On an install you run yourself, an administrator adds accounts in **Settings → Search data**: the provider, a name, its login or key, and four spending limits. The same settings are open to the CLI and the API with the install's full-access key; a project key or a key with only `settings.write` is refused:
+On an install you run yourself, an administrator (on a hosted one, [someone the host listed](#who-may-edit-on-a-hosted-install)) adds accounts in **Settings → Search data**: the provider, a name, its login or key, and four spending limits. The same settings are open to the CLI and the API with the install's full-access key; a project key or a key with only `settings.write` is refused:
 
 ```bash
 canonry settings seo                       # accounts, limits and the fields each provider takes
@@ -26,7 +26,7 @@ Amounts are US dollars here, including a price such as `creditMicros`. The API i
 
 ## Host configuration
 
-Settings writes to the `seo` section of the host config file. You can edit that file directly, and it reloads when it changes. A temporary read or validation failure pauses dispatch without cancelling queued refreshes. No credential appears in API, CLI, MCP, browser or Aero responses, and spending limits appear only in the settings above. A refused refresh names which limit refused it (the per-run cap, the account's daily or monthly budget, or the project's monthly budget) and when a budget resets, never an amount or a config key. A `hosted` install is set up in the file alone: its administrators can neither read an amount nor change anything here.
+Settings writes to the `seo` section of the host config file. You can edit that file directly, and it reloads when it changes. A temporary read or validation failure pauses dispatch without cancelling queued refreshes. No credential appears in API, CLI, MCP, browser or Aero responses, and spending limits appear only in the settings above, to someone who may change them. A refused refresh names which limit refused it (the per-run cap, the account's daily or monthly budget, or the project's monthly budget) and when a budget resets, never an amount or a config key.
 
 ```yaml
 seo:
@@ -47,6 +47,29 @@ seo:
 ```
 
 Amounts are integer microUSD: 1,000,000 equals one US dollar. These are example host limits, not pricing promises. Connections using the same funding account share one ledger.
+
+### Who may edit on a hosted install
+
+Customers may be administrators of a `hosted` install, while its host pays for the SEO data. So being an administrator is not enough there. The host lists its own people under `managers`, by account id:
+
+```bash
+canonry user list --format json   # the id of each account
+```
+
+```yaml
+seo:
+  fundingMode: hosted
+  managers:
+    - 3f0c1d52-0000-4000-8000-000000000000
+```
+
+- **Listed administrators** see and change the accounts and limits in Settings, like an administrator of a `self-hosted` install.
+- **Everyone else** is told that the install manages its own accounts, and sees no account or amount in that section. The activity history says who changed the settings and when, without what changed.
+- **CLI, API and MCP** need an operator key instead: a full-access key whose id the host put in `CANONRY_OPERATOR_KEY_IDS`. The install's own key is not enough.
+- **Only the file changes the list**, and it takes effect without a restart. Ids are used because a deleted name can be taken by someone else. A listed account that is view-only stays view-only.
+- **Update first.** A Canonry version before 8.0.0 refuses a config file with `managers` in it.
+
+Projects still show the name of an account where someone picks a source, so give it a name customers may read.
 
 ### One account for SEO data and AI answers
 

@@ -41,7 +41,7 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
       title: 'Find a project and compare results',
       text: 'Overview shows project trends and the latest mention and citation rates side by side for non-brand queries.',
       bullets: [
-        'Overview also shows each project’s visits, and how often Google showed its site in search: choose Visits or Impressions.',
+        'Overview also shows each project’s visits, and how often its site appeared in Google, AI answers included: choose Visits or Impressions.',
         'Open project reports from the sidebar or the menu on your phone.',
         'Activity has Visitors, Pages and Social reports. When Amplitude is connected too, choose the source at the top. Each keeps its own units.',
         'In Activity → Social, see the visits each platform sends, ads included.',

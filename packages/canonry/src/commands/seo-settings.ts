@@ -16,6 +16,7 @@ const usd = (micros: number) => `$${micros / MICROS}`
 function printSettings(settings: SeoSettingsDto): void {
   console.log(`SEO data: ${settings.enabled ? 'on' : 'off'}`)
   if (settings.notEditableReason) console.log(`  ${settings.notEditableReason}`)
+  if (settings.notEditableReason && !settings.providers.length) return
   const { limits } = settings
   console.log(limits
     ? `  Limits: ${usd(limits.maxRunCostMicros)} per update · ${usd(limits.accountDailyLimitMicros)} per account a day · ${usd(limits.accountMonthlyLimitMicros)} per account a month · ${usd(limits.projectMonthlyLimitMicros)} per project a month`

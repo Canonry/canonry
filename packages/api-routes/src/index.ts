@@ -1128,6 +1128,7 @@ export { registerResponseCompression } from './compression.js'
 export { anyUsersExist, cookieIsSecure, createCredentialChecker, createUserSession, hashSessionToken, LoginAttemptLimiter, parseCookieHeader, resolveUserSession, serializeUserSessionCookie, USER_SESSION_COOKIE_NAME, USER_SESSION_TTL_MS } from './user-session.js'
 export type { UserSessionCookieOptions } from './user-session.js'
 export { narrowKeyRefused, requireAdminSession, requireBroadInstanceKey, requireInstanceAdministrator, isInstanceAdministrator, requirePaidReadScope, requireResearchGrant } from './auth.js'
+export type { HostTrust } from './auth.js'
 export { assertSameOriginWrite, assertCookieWriteOrigin, FOREIGN_ORIGIN_MESSAGE } from './same-origin.js'
 // How a host decides which proxy hops may be believed about who is calling.
 export { resolveTrustProxy, resolveCallerKey, hasForwardedHeaders, hasProxyHeaders } from './trust-proxy.js'

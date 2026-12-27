@@ -53,6 +53,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import { computeGscPeriodComparison, type GscComparisonBasis } from './gsc-period-comparison.js'
+import { readGscGenerativeAi } from './gsc-generative-ai.js'
 import { readGscReport } from './gsc-report.js'
 import { parseGbpMetricsDays, readGbpDailyMetrics } from './gbp-daily-metrics.js'
 import { buildGbpSummary, computeFreshness } from './gbp-summary.js'
@@ -1548,6 +1549,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       // the same UI/CLI parity reason as the fit: a percentage derived in a
       // chart component is invisible to an agent.
       periodComparison,
+      // An unbounded window has not read the earliest day. It starts with it.
+      generativeAi: readGscGenerativeAi(app.db, project.id, windowStart, windowEnd, earliestDataDate ?? daily[0]?.date ?? null),
     }
   })
 

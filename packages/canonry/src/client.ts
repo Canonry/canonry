@@ -1922,14 +1922,9 @@ export class ApiClient {
   }
 
   /** Team notes, newest date first. `since` and `until` are inclusive YYYY-MM-DD dates. */
-  async listProjectNotes(project: string, query: { since?: string; until?: string; clientVisible?: boolean } = {}): Promise<ProjectNotesListResponse> {
-    const { clientVisible, ...dates } = query
+  async listProjectNotes(project: string, query: { from?: string; to?: string; since?: string; until?: string; clientVisible?: 'true' | 'false' } = {}): Promise<ProjectNotesListResponse> {
     return this.invoke<ProjectNotesListResponse>(() =>
-      getApiV1ProjectsByNameNotes({
-        client: this.heyClient,
-        path: { name: project },
-        query: { ...dates, ...(clientVisible !== undefined ? { clientVisible: clientVisible ? 'true' : 'false' } : {}) },
-      }),
+      getApiV1ProjectsByNameNotes({ client: this.heyClient, path: { name: project }, query }),
     )
   }
 

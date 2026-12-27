@@ -36,11 +36,14 @@ const NO_ANALYTICS = () => jsonResponse({ error: { code: 'VALIDATION_ERROR', mes
 /**
  * Search Console's read: 30 days to Dec 17, or to the day `ago` days ago, with each day as given. `before` is
  * the 30 days before them, or with `split-window` the first half of a month that has nothing before it.
+ * `ai` is how many of a day's impressions were in Google's AI features, one number for each day read up to `aiAgo`.
  */
 function searchDays(
   daily: [date: string, impressions: number, clicks: number][],
   before?: { impressions: number; clicks: number },
-  { ago = 3, basis = 'prior-window' }: { ago?: number; basis?: 'prior-window' | 'split-window' } = {},
+  { ago = 3, basis = 'prior-window', ai, aiAgo = ago, aiBefore }: {
+    ago?: number; basis?: 'prior-window' | 'split-window'; ai?: number[] | null; aiAgo?: number; aiBefore?: number
+  } = {},
 ) {
   const sum = (index: 1 | 2) => daily.reduce((total, day) => total + day[index], 0)
   const totals = { impressions: sum(1), clicks: sum(2), ctr: 0, position: null }
@@ -57,7 +60,24 @@ function searchDays(
       trailing: { ...period, startDate: start, endDate: day(ago) },
       change: { impressions: totals.impressions / before.impressions - 1, clicks: totals.clicks / before.clicks - 1, ctr: null, position: null },
     } : null,
+    generativeAi: ai && aiPart(ai, day, aiAgo, aiBefore),
   }))
+}
+
+function aiPart(ai: number[], day: (back: number) => string, ago: number, before?: number) {
+  const days = ai.map((impressions, index) => ({ date: day(ago + ai.length - 1 - index), impressions, clicks: 0, ctr: 0 }))
+  const totals = { impressions: ai.reduce((sum, count) => sum + count, 0), clicks: 0, ctr: 0 }
+  const window = { startDate: days[0]!.date, endDate: days.at(-1)!.date }
+  const period = { ...totals, position: null, source: 'property-daily' } as const
+  return {
+    window, daily: days, totals: { ...totals, days: days.length },
+    periodComparison: before === undefined ? null : {
+      days: days.length, basis: 'prior-window', comparable: true,
+      prior: { ...period, impressions: before, startDate: day(ago + ai.length * 2 - 1), endDate: day(ago + ai.length) },
+      trailing: { ...period, ...window },
+      change: { impressions: before > 0 ? totals.impressions / before - 1 : null, clicks: null, ctr: null, position: null },
+    },
+  }
 }
 
 /** A project's row for Search Console in the status, read this morning unless said otherwise. */
@@ -721,8 +741,8 @@ test.each([
   // As after another property was picked: the last sync was of the one before.
   { state: 'was read but has no days', status: {}, says: /^Beta RoofingNo Search Console data$/ },
   { state: 'has only its first month', status: {}, answer: () => searchDays([['2026-12-17', 300, 6]], { impressions: 200, clicks: 3 }, { basis: 'split-window' }), says: /30 days to Dec 17300.*impressions6 clicks$/ },
-  { state: 'had its last search in October', status: {}, answer: () => searchDays([['2026-10-06', 36_000, 900]], { impressions: 30_000, clicks: 800 }, { ago: 75 }), says: /30 days to Oct 636\.0K.*impressions900 clicksNo newer data$/ },
-  { state: 'stopped updating', status: { state: IntegrationStates.failing, lastSuccessAt: '2026-12-19T06:00:00.000Z' }, answer: () => searchDays([['2026-12-17', 300, 6]], { impressions: 200, clicks: 3 }), says: /30 days to Dec 17300.*impressions6 clicksStopped Dec 19$/ },
+  { state: 'had its last search in October', status: {}, answer: () => searchDays([['2026-10-06', 36_000, 900]], { impressions: 30_000, clicks: 800 }, { ago: 75, ai: Array<number>(30).fill(100), aiBefore: 1500 }), says: /30 days to Oct 636\.0K.*impressions3\.0K in Google AI900 clicksNo newer data$/ },
+  { state: 'stopped updating', status: { state: IntegrationStates.failing, lastSuccessAt: '2026-12-19T06:00:00.000Z' }, answer: () => searchDays([['2026-12-17', 300, 6]], { impressions: 200, clicks: 3 }, { ai: Array<number>(30).fill(1), aiBefore: 10 }), says: /30 days to Dec 17300.*impressions30 in Google AI6 clicksStopped Dec 19$/ },
   { state: 'may be connected, which the public demo cannot say', config: { demo: { enabled: true, readOnly: true, sampleData: true } }, says: 'No Search Console data' },
 ])('a project whose Search Console $state says so', async ({ apiKey, status, answer, config, says, offered }) => {
   pinClockIn2026()
@@ -745,6 +765,42 @@ test.each([
 
   fireEvent.click(screen.getByRole('radio', { name: 'Visits' }))
   await waitFor(() => expect(card()).toContain('Visits are not connected'))
+})
+
+// Google's count of impressions already includes them, so they are named as a part of it and never added.
+test.each([
+  { state: 'rose', options: { ai: [...Array<number>(29).fill(10), 110], aiBefore: 200 }, card: /1\.6K.*impressions.*Down.*20\.0%400 in Google AIUp100%42 clicks/, cell: /1\.6K.*Down.*20\.0%400 in Google AIUp100%$/, title: '400 of the 1,600 impressions were in AI Overviews or AI Mode', compared: '200 in the 30 days before', drawn: 30 },
+  { state: 'are none', options: { ai: Array<number>(30).fill(0), aiBefore: 0 }, card: /20\.0%0 in Google AI42 clicks/, cell: /20\.0%0 in Google AI$/, title: '0 of the 1,600 impressions were in AI Overviews or AI Mode' },
+  { state: 'are a single one', options: { ai: [...Array<number>(29).fill(0), 1] }, card: /20\.0%1 in Google AI42 clicks/, cell: /20\.0%1 in Google AI$/, title: '1 of the 1,600 impressions was in AI Overviews or AI Mode', drawn: 30 },
+  // Google takes up to three days to publish one, so only an older end is worth a word, and the change says how many days it compares.
+  { state: 'are three days behind', options: { ai: Array<number>(27).fill(10), aiAgo: 6, aiBefore: 200 }, card: /20\.0%270 in Google AIUp35\.0%42 clicks/, cell: /20\.0%270 in Google AIUp35\.0%$/, title: '270 of the 1,600 impressions were in AI Overviews or AI Mode', compared: '200 in the 27 days before', drawn: 27 },
+  { state: 'ended earlier', options: { ai: Array<number>(26).fill(10), aiAgo: 7, aiBefore: 100 }, card: /20\.0%260 in Google AI to Dec 1342 clicks/, cell: /20\.0%260 in Google AI to Dec 13$/, title: '260 of the 1,600 impressions were in AI Overviews or AI Mode', drawn: 26 },
+  { state: 'cover only the last week', options: { ai: Array<number>(7).fill(10), aiBefore: 35 }, card: /20\.0%70 in Google AI42 clicks/, cell: /20\.0%70 in Google AI$/, title: '70 of the 1,600 impressions were in AI Overviews or AI Mode', drawn: 7 },
+  // One day has no trend to draw.
+  { state: 'cover a single day', options: { ai: [12] }, card: /20\.0%12 in Google AI42 clicks/, cell: /20\.0%12 in Google AI$/, title: '12 of the 1,600 impressions were in AI Overviews or AI Mode' },
+  // Not asked for yet is not a zero.
+  { state: 'were never read', options: { ai: null }, card: /20\.0%42 clicks/, cell: /1\.6K.*20\.0%$/ },
+  { state: 'come from a server that cannot say', options: {}, card: /20\.0%42 clicks/, cell: /1\.6K.*20\.0%$/ },
+])('impressions in Google AI that $state show as a part of the impressions', async ({ options, card, cell, title, compared, drawn }) => {
+  pinClockIn2026()
+  const { cards } = await renderOverviewOf({
+    projects: [ACME],
+    statusResponse: () => ({ projects: [{ project: ACME.name, displayName: ACME.displayName, integrations: [searchConsole()] }] }),
+    searches: () => searchDays([['2026-11-18', 900, 20], ['2026-12-10', 700, 22]], { impressions: 2000, clicks: 40 }, options),
+    runs: () => [],
+    whatChanged: project => whatChanged(project),
+  })
+  fireEvent.click(await screen.findByRole('radio', { name: 'Impressions' }))
+  await waitFor(() => expect(cards()[0]!.textContent).toMatch(card))
+  expect(screen.queryByTitle(/AI Overviews/)?.title).toBe(title)
+  expect(screen.queryAllByTitle(/days before$/).map(change => change.title)).toEqual(['2.0K in the 30 days before', ...(compared ? [compared] : []), '40 in the 30 days before'])
+  // Its line is apart from the card's: on that scale a small part would look flat.
+  const points = [...cards()[0]!.querySelectorAll('path[stroke]')].map(path => path.getAttribute('d')!.match(/[ML]/g)!.length)
+  expect(points).toEqual([...(drawn ? [drawn] : []), 30])
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  await waitFor(() => expect(screen.getByTitle(/times shown in Google Search and 42 clicks/).textContent).toMatch(cell))
+  expect(screen.queryByTitle(/AI Overviews/)?.title).toBe(title)
 })
 
 // Beta has no AI checks and no Google Analytics, so Search Console is all there is to open.

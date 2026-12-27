@@ -612,7 +612,7 @@ describe('shared production visibility view', () => {
       expect(within(marina).getByRole('button', { name }).textContent).toBe('1 unfavorable')
       for (const [group, location] of [[harbor, 'Harbor'], [marina, 'Marina']] as const) {
         fireEvent.click(within(group).getByRole('button', { name }))
-        await screen.findByText('No stored sentiment evidence for this query and scope.')
+        await screen.findByText('No rated answers here.')
         expect(evidenceReads.at(-1)!.searchParams.get('location')).toBe(location)
         expect(evidenceReads.at(-1)!.searchParams.get('runId')).toBe('run-2')
         expect(evidenceReads.at(-1)!.searchParams.get('queryId')).toBe(first.queryId)

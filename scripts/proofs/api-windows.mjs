@@ -4,9 +4,9 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import * as ts from 'typescript/ast'
 import {
-  readGscDailyTotals, readGscQueryDailyRows, readGscQueryDailyFallbackRows, readGscQueryTotalsPage,
+  readGscAiDailyTotals, readGscDailyTotals, readGscQueryDailyRows, readGscQueryDailyFallbackRows, readGscQueryTotalsPage,
 } from '../../packages/api-routes/src/gsc-totals.ts'
-import { gscDailyTotals, gscQueryDailyTotals, gscSearchData } from '../../packages/db/src/schema.ts'
+import { gscAiDailyTotals, gscDailyTotals, gscQueryDailyTotals, gscSearchData } from '../../packages/db/src/schema.ts'
 import { getTableConfig } from './query.mjs'
 import { proofSources } from './sources.mjs'
 import { call, declaration, method, name } from './syntax.mjs'
@@ -32,10 +32,10 @@ function statements(read, from = '@from', to = '@to') {
   return trace
 }
 
-function schema(table, expectedName, key) {
+function schema(table, expectedName, key, extra = ['position', 'query']) {
   const { name, indexes } = getTableConfig(table)
   assert.equal(name, expectedName)
-  for (const field of ['projectId', 'date', 'clicks', 'impressions', 'position', ...(table === gscDailyTotals ? [] : ['query'])]) {
+  for (const field of ['projectId', 'date', 'clicks', 'impressions', ...extra]) {
     const column = table[field]
     assert.equal(column.name, field === 'projectId' ? 'project_id' : field)
     assert.ok(column.notNull)
@@ -284,11 +284,13 @@ function result(claims, flags, position, source, order) {
 }
 
 export function apiWindowClaims() {
-  schema(gscDailyTotals, 'gsc_daily_totals', ['projectId', 'date'])
+  schema(gscDailyTotals, 'gsc_daily_totals', ['projectId', 'date'], ['position'])
+  schema(gscAiDailyTotals, 'gsc_ai_daily_totals', ['projectId', 'date'], [])
   schema(gscQueryDailyTotals, 'gsc_query_daily_totals', ['projectId', 'date', 'query'])
   schema(gscSearchData, 'gsc_search_data')
   const claims = [
     daily(readGscDailyTotals, 'gsc_daily_totals', '"date", "clicks", "impressions", "position"', ' order by "gsc_daily_totals"."date" asc', inWindow),
+    daily(readGscAiDailyTotals, 'gsc_ai_daily_totals', '"date", "clicks", "impressions"', ' order by "gsc_ai_daily_totals"."date" asc', inWindow),
     daily(readGscQueryDailyRows, 'gsc_query_daily_totals', '"date", "query", "clicks", "impressions", "position"', '', inWindow),
     daily(readGscQueryDailyFallbackRows, 'gsc_search_data',
       '"date", "query", COALESCE(SUM("clicks"), 0), COALESCE(SUM("impressions"), 0), COALESCE(SUM(CAST("position" AS REAL) * "impressions") * 1.0 / NULLIF(SUM("impressions"), 0), 0)',

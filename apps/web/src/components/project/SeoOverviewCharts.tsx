@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { formatAxisNumber, type SeoPositionBands, type SeoTrends } from '@canonry/canonry-contracts'
 import { dailyReadings, seoTrendSeries, type DomainTrendMetricKey } from '../../lib/seo-trend-series.js'
 import {
-  Area, CartesianGrid, CHART_AXIS_STROKE, CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_NEUTRAL, ComposedChart, formatChartDateLabel, formatChartDateTick,
+  Area, CartesianGrid, CHART_AXIS_STROKE, CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_NEUTRAL, chartDayTime, ComposedChart, dayTimeAxis, formatChartDateLabel, formatChartDateTick,
   MultiAxisTrendChart, RechartsTooltip, ResponsiveContainer, v8TooltipClassName, XAxis, YAxis,
 } from '../shared/ChartPrimitives.js'
 
@@ -36,7 +36,7 @@ function ChartTable({ label, first, columns, rows, dayLabel = formatChartDateLab
   )
 }
 
-/** One figure over time. */
+/** One figure over time. Months stand evenly; anything else is spaced by date. */
 export function OneLineChart({ label, first, data, monthly = false }: { label: string; first: string; monthly?: boolean; data: readonly { day: string; value: number | null }[] }) {
   return (
     <>
@@ -45,6 +45,7 @@ export function OneLineChart({ label, first, data, monthly = false }: { label: s
         ariaLabel={label}
         data={data}
         xKey="day"
+        byDate={!monthly}
         series={[{ dataKey: 'value', label, color: 'var(--you)', axisId: 'count', formatValue: count, formatTick: formatAxisNumber }]}
         xTickFormatter={monthly ? monthTick : formatChartDateTick}
         labelFormatter={monthly ? monthLabel : formatChartDateLabel}
@@ -77,6 +78,7 @@ export function SiteTotalChart({ label, trends, metric }: { label: string; trend
         ariaLabel={label}
         data={rows}
         xKey="day"
+        byDate
         series={[
           { dataKey: 'now', label: names[0]!, color: 'var(--you)', axisId: 'count', formatValue: count, formatTick: formatAxisNumber },
           { dataKey: 'before', label: names[1]!, color: 'var(--rival)', axisId: 'count', dashed: true, formatValue: count, formatTick: formatAxisNumber },
@@ -104,7 +106,7 @@ export function positionReadings(trends: SeoTrends | undefined): { day: string; 
 
 /** How many searches the site ranks for, stacked by position. */
 export function PositionsChart({ label, readings }: { label: string; readings: readonly { day: string; bands: SeoPositionBands }[] }) {
-  const rows = readings.map(({ day, bands }) => ({ day, ...bands }))
+  const rows = readings.map(({ day, bands }) => ({ day, time: chartDayTime(day), ...bands }))
   return (
     <>
       <ul aria-label="Positions in the chart" className="mb-3 flex flex-wrap gap-x-6 gap-y-2 text-copy-14 text-secondary">
@@ -117,13 +119,13 @@ export function PositionsChart({ label, readings }: { label: string; readings: r
       <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
         <ComposedChart data={rows} accessibilityLayer aria-label={label} margin={{ top: 8, right: 0, bottom: 0, left: 4 }}>
           <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
-          <XAxis dataKey="day" tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={formatChartDateTick} minTickGap={32} tickMargin={8} height={36} padding={{ left: 20, right: 20 }} />
+          <XAxis dataKey="time" {...dayTimeAxis(rows.map(row => row.day))} tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} minTickGap={32} tickMargin={8} height={36} padding={{ left: 20, right: 20 }} />
           <YAxis orientation="right" tick={CHART_AXIS_TICK} tickLine={false} axisLine={false} width={52} allowDecimals={false} tickFormatter={formatAxisNumber} />
           <RechartsTooltip
             cursor={{ stroke: CHART_NEUTRAL.textFaint, strokeWidth: 1 }}
             wrapperStyle={{ outline: 'none' }}
-            content={({ active, label: day }) => {
-              const row = active ? rows.find(item => item.day === day) : undefined
+            content={({ active, label: time }) => {
+              const row = active ? rows.find(item => item.time === time) : undefined
               if (!row) return null
               return (
                 <div className={v8TooltipClassName}>

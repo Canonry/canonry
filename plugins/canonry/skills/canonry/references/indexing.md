@@ -47,6 +47,7 @@ With administrator access, use `cnry google report <project> --start 2026-11-01 
 For MCP, call `canonry_gsc_report` with `view: "dashboard"` and `dimension: "page"`.
 Use the full-period totals and daily results in `dashboard`. Only the breakdown in `rows` uses pagination.
 Overall includes AI. Use `clickShare` and `impressionShare` for the AI fractions of overall traffic. Leave unavailable shares blank.
+Each sync also saves the website's daily AI figures. Read them without a request to Google as `generativeAi` in `cnry google performance-daily <project>` or `canonry_gsc_performance_daily`.
 
 For a social or video profile, pass the exact `sc-creator-profile:` ID from `cnry google properties` as `--site-url`.
 Keep the website selected for sync. For Google's total alone, use `--dimension total` without `--dashboard`.

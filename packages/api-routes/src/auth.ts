@@ -418,6 +418,19 @@ function operatorKeyAllowed(approved: boolean, viaCookie: boolean, projectBound:
   return approved && !viaCookie && !projectBound && !delegated
 }
 
+/** Who a host may trust with its own spending. Being an administrator is not enough on an install whose customers are administrators too. */
+export interface HostTrust {
+  /** A direct bearer whose key id the host approved. */
+  operator: boolean
+  /** The account signed in on this browser, for a list the host keeps. Null for every key, a delegated one included. */
+  accountId: string | null
+}
+
+export function hostTrustOf(request: FastifyRequest): HostTrust {
+  const principal = request.principal
+  return { operator: request.operatorAccess === true, accountId: principal?.kind === 'user' ? principal.id : null }
+}
+
 /** Operator authority is separate from customer admin roles and all API scopes. */
 export function requireOperator(request: FastifyRequest): void {
   const principal = request.principal

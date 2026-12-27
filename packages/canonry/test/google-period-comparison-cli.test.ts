@@ -163,6 +163,28 @@ describe('canonry google performance-daily — period comparison', () => {
     expect(out).toContain('Clicks:')
   })
 
+  it('prints Google AI features as a part of the totals, with a change only where there was something to count', async () => {
+    const comparison = response().periodComparison
+    const read = { window: { startDate: '2026-07-01', endDate: '2026-07-29' }, totals: { clicks: 0, impressions: 1200, ctr: 0, days: 29 }, daily: [] }
+    for (const [before, change, says] of [
+      [1371, -0.125, '  -12.5% vs prior 29d'], [1200, 0, '  no change vs prior 29d'], [0, null, '  new in last 29 days'], [undefined, null, ''],
+    ] as const) {
+      gscPerformanceDaily.mockResolvedValue(response({ generativeAi: { ...read, periodComparison: before === undefined ? null : {
+        ...comparison, days: 29, change: { clicks: null, impressions: change, ctr: null, position: null },
+        prior: { ...comparison.prior, clicks: 0, impressions: before }, trailing: { ...comparison.trailing, clicks: 0, impressions: 1200 },
+      } } }))
+      expect(await captureLog(() => googlePerformanceDaily('demo', { format: 'text' }))).toContain(
+        `\n\nIn Google AI features, part of the figures above (2026-07-01 to 2026-07-29):\n  Clicks:      0\n  Impressions: 1,200${says}\n`,
+      )
+    }
+
+    // No sync has read them, or the server is older than the field.
+    for (const missing of [null, undefined]) {
+      gscPerformanceDaily.mockResolvedValue(response({ generativeAi: missing }))
+      expect(await captureLog(() => googlePerformanceDaily('demo', { format: 'text' }))).not.toContain('Google AI')
+    }
+  })
+
   it('carries the field verbatim in json mode', async () => {
     const out = await captureLog(() => googlePerformanceDaily('demo', { format: 'json' }))
     const parsed = JSON.parse(out) as { periodComparison?: { days: number } }

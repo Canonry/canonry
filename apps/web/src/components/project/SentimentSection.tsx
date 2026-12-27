@@ -69,6 +69,8 @@ const OUTCOME_LABEL: Record<string, string> = {
   running: 'Being rated',
   'waiting-to-retry': 'Retrying',
 }
+/** A reason arrives as a sentence or as a code such as `classifier-timeout`. */
+function plainReason(value: string) { return /^[\da-z-]+$/.test(value) ? outcomeLabel(value) : value }
 function outcomeLabel(value: string) { return OUTCOME_LABEL[value] ?? value.replaceAll('-', ' ').replace(/^./, character => character.toUpperCase()) }
 const RATED_OUTCOMES = ['favorable', 'mixed', 'unfavorable'] as const
 /** An outcome's badge tone: favorable positive, mixed caution, unfavorable negative, anything else neutral. */
@@ -312,7 +314,7 @@ function SentimentScope({ projectName, selection, runOptions, waitForResolvedRun
       </SheetContent>
     </Sheet>
     <Sheet open={evidence !== null} onOpenChange={open => { if (!open) setEvidence(null) }}>
-      <SheetContent onCloseAutoFocus={restoreFocus} className="overflow-y-auto"><SheetHeader><SheetTitle>Sentiment evidence{evidence ? `: ${evidence.label}` : ''}</SheetTitle><SheetDescription>Stored judgments and exact quotations for the selected query and scope.</SheetDescription></SheetHeader>
+      <SheetContent onCloseAutoFocus={restoreFocus} className="overflow-y-auto"><SheetHeader><SheetTitle>Sentiment{evidence ? `: ${evidence.label}` : ''}</SheetTitle><SheetDescription>How each AI answer describes you, with the words it used.</SheetDescription></SheetHeader>
         {evidence && <SentimentQueryEvidence key={JSON.stringify(evidence.selection)} projectName={projectName} selection={evidence.selection} properties={evidence.properties} />}
       </SheetContent>
     </Sheet>
@@ -518,7 +520,7 @@ export function SentimentQueryScore({ queryId, sourceSnapshotIds = [], queryClas
       {showLabel && <span className="text-label-14 text-secondary">{SENTIMENT_COPY.nonBrand.rowLabel}</span>}{unfavorable > 0 && <span className="text-label-14 text-negative">{unfavorable} unfavorable</span>}{mixed > 0 && <span className="text-label-14 text-caution">{mixed} mixed</span>}{value.provisional && <span className="text-label-12 text-caution">Provisional</span>}
     </Button>
   }
-  return <Button type="button" variant="ghost" className="h-auto pointer-coarse:min-h-11 flex-col items-start gap-0 px-1" aria-label={`View ${CLASS_LABEL[row.queryClass]} sentiment evidence for ${row.queryText}`} onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); scope.openEvidence(selection, row.queryText, event.currentTarget) }}>
+  return <Button type="button" variant="ghost" className="h-auto pointer-coarse:min-h-11 flex-col items-start gap-0 px-1" aria-label={`View ${CLASS_LABEL[row.queryClass]} sentiment answers for ${row.queryText}`} onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); scope.openEvidence(selection, row.queryText, event.currentTarget) }}>
     {showLabel && <span className="text-label-14 text-secondary">Favorable</span>}<span className="font-mono text-primary">{value.score.favorableDisplay}</span><span className="text-label-14 text-secondary">{value.coverage.judged} judged</span>{value.provisional && <span className="text-label-12 text-caution">Provisional</span>}
   </Button>
 }
@@ -559,7 +561,7 @@ export function SentimentAnswerOutcome({ queryId, sourceSnapshotIds, queryClass,
       const content = <>{showSubjects && (assessments.length > 1 || !namedAbove) && <span>{item.subjectLabel} · </span>}<ToneBadge tone={tone} className="max-w-full shrink-0 rounded-none border-0 bg-transparent p-0 text-label-14 [overflow-wrap:normal]">{label}</ToneBadge></>
       const selection: SentimentEvidenceSelection = { ...scope.selection, ...summary!.selection, runId: summary!.selection.runId ?? undefined, runIds: summary!.selection.runId ? undefined : summary!.selection.runIds, revision: summary!.selection.revision ?? undefined, evaluationDefinitionId: summary!.selection.evaluationDefinitionId ?? undefined, queryClass: row!.queryClass, queryId: row!.queryId, executionNodeKey: row!.executionNodeKey ?? undefined, assessmentId: item.assessmentId ?? undefined }
       return <div key={JSON.stringify([item.sourceSnapshotId, item.subjectId, item.assessmentId])} className="flex items-center gap-1">
-        {item.assessmentId ? <Button type="button" variant="ghost" className="h-auto pointer-coarse:min-h-11 flex-wrap justify-start whitespace-normal px-1 text-left text-button-14" aria-label={`View ${providerDisplayName(item.provider)} sentiment evidence for ${item.subjectLabel}: ${label}`} onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); scope.openEvidence(selection, `${row!.queryText} · ${providerDisplayName(item.provider)} · ${item.subjectLabel}`, event.currentTarget) }}>{content}</Button> : <span>{content}</span>}
+        {item.assessmentId ? <Button type="button" variant="ghost" className="h-auto pointer-coarse:min-h-11 flex-wrap justify-start whitespace-normal px-1 text-left text-button-14" aria-label={`View ${providerDisplayName(item.provider)} sentiment answers for ${item.subjectLabel}: ${label}`} onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); scope.openEvidence(selection, `${row!.queryText} · ${providerDisplayName(item.provider)} · ${item.subjectLabel}`, event.currentTarget) }}>{content}</Button> : <span>{content}</span>}
         {item.reason && <InfoTooltip text={item.reason} />}
       </div>
     })}
@@ -571,9 +573,9 @@ function SentimentEvidenceContent({ item }: { item: SentimentEvidenceItem }) {
   return <article className="space-y-3 border-b border-(--line-row) py-5 text-copy-14 text-secondary [overflow-wrap:anywhere]">
     <h3 className="text-heading-18 text-primary">{item.context.queryText}</h3>
     <div className="flex flex-wrap items-center gap-2"><strong className="text-primary">{item.subject.displayName}</strong><ToneBadge tone={outcomeTone(item.outcome)}>{outcomeLabel(item.outcome)}</ToneBadge><span>{CLASS_LABEL[item.context.queryClass]}</span><span>Answered by <span className="text-primary">{engine}</span>{item.context.servedModel && item.context.servedModel !== openRouterRouteModel(item.context.provider) ? ` (${openRouterRouteModel(item.context.provider) ? formatModelName(item.context.servedModel) : item.context.servedModel})` : ''}</span><span>{item.context.location ?? 'No location'}</span></div>
-    {item.reason && <p>{item.reason}</p>}
-    <section><h3 className="mb-2 text-copy-15-strong text-primary">Conclusion evidence</h3>{item.conclusion.length ? item.conclusion.map(span => <blockquote className="mb-2 border-l border-(--line-control) pl-3 text-primary" key={`${span.id}:${span.start}`}>{plainSentimentQuote(span.text)}</blockquote>) : <p>No valid conclusion evidence is available.</p>}</section>
-    <section><h3 className="mb-2 text-copy-15-strong text-primary">Complaint evidence</h3>{item.complaint?.length ? item.complaint.map(span => <blockquote className="mb-2 border-l border-(--line-control) pl-3 text-primary" key={`${span.id}:${span.start}`}>{plainSentimentQuote(span.text)}</blockquote>) : <p>No complaint was identified.</p>}</section>
+    {item.reason && <p>{plainReason(item.reason)}</p>}
+    <section><h3 className="mb-2 text-copy-15-strong text-primary">What the answer says</h3>{item.conclusion.length ? item.conclusion.map(span => <blockquote className="mb-2 border-l border-(--line-control) pl-3 text-primary" key={`${span.id}:${span.start}`}>{plainSentimentQuote(span.text)}</blockquote>) : <p>No quote to show.</p>}</section>
+    {item.complaint?.length ? <section><h3 className="mb-2 text-copy-15-strong text-primary">Complaints</h3>{item.complaint.map(span => <blockquote className="mb-2 border-l border-(--line-control) pl-3 text-primary" key={`${span.id}:${span.start}`}>{plainSentimentQuote(span.text)}</blockquote>)}</section> : null}
     <details>
       <summary className="cursor-pointer py-2 text-copy-14 font-medium text-primary">Original answer from {engine}</summary>
       <div className="mt-2 break-words text-primary">
@@ -582,7 +584,7 @@ function SentimentEvidenceContent({ item }: { item: SentimentEvidenceItem }) {
         </Suspense>
       </div>
     </details>
-    <details><summary className="cursor-pointer py-2 text-copy-14 font-medium">Assessment provenance</summary><dl className="mt-3 space-y-2 break-all"><dt>Subject</dt><dd>{item.subject.displayName} ({item.subject.id})</dd><dt>Run</dt><dd>{item.runId}</dd><dt>Revision</dt><dd>{item.context.revision ?? 'Unavailable'}</dd><dt>Evaluator</dt><dd>{item.returnedModel ?? 'Unavailable'}</dd><dt>Evaluation definition</dt><dd>{item.evaluationDefinitionId}</dd><dt>Source snapshot</dt><dd>{item.sourceSnapshotId}</dd><dt>Source hash</dt><dd>{item.sourceTextHash}</dd>{item.context.usageEdges.map((edge, index) => <div key={index}><dt>Assignment</dt><dd>Target {edge.targetId}; Property {edge.propertyId ?? 'None'}; market {edge.marketId ?? 'None'}; {edge.queryClass}</dd></div>)}</dl></details>
+    <details><summary className="cursor-pointer py-2 text-copy-14 font-medium">Technical details</summary><dl className="mt-3 space-y-2 break-all"><dt>Subject</dt><dd>{item.subject.displayName} ({item.subject.id})</dd><dt>Check</dt><dd>{item.runId}</dd><dt>Setup version</dt><dd>{item.context.revision ?? 'Unavailable'}</dd><dt>Rated by</dt><dd>{item.returnedModel ?? 'Unavailable'}</dd><dt>Rating rules</dt><dd>{item.evaluationDefinitionId}</dd><dt>Answer</dt><dd>{item.sourceSnapshotId}</dd><dt>Answer fingerprint</dt><dd>{item.sourceTextHash}</dd>{item.context.usageEdges.map((edge, index) => <div key={index}><dt>Counted for</dt><dd>Target {edge.targetId}; Property {edge.propertyId ?? 'None'}; market {edge.marketId ?? 'None'}; {edge.queryClass}</dd></div>)}</dl></details>
   </article>
 }
 function SentimentQueryEvidence({ projectName, selection, properties }: {
@@ -607,10 +609,10 @@ function SentimentQueryEvidence({ projectName, selection, properties }: {
 function SentimentEvidencePage({ projectName, selection }: { projectName: string; selection: SentimentEvidenceSelection }) {
   const [cursor, setCursor] = useState<string | undefined>()
   const query = useSentimentEvidencePage(projectName, selection, cursor)
-  if (query.isPending) return <p role="status" className="mt-4 text-copy-14 text-secondary">Loading sentiment evidence…</p>
-  if (query.isError) return <p role="alert" className="mt-4 text-copy-14 text-secondary">Could not load sentiment evidence. <Button variant="outline" onClick={() => { void query.refetch() }}>Retry evidence</Button></p>
-  return <>{query.data.items.length ? query.data.items.map(item => <SentimentEvidenceContent key={item.assessmentId} item={item} />) : <p className="mt-4 text-copy-14 text-secondary">No stored sentiment evidence for this query and scope.</p>}
-    <div className="mt-3 flex gap-2">{cursor && <Button variant="outline" onClick={() => setCursor(undefined)}>First evidence page</Button>}{query.data.nextCursor && <Button variant="outline" onClick={() => setCursor(query.data.nextCursor ?? undefined)}>Next evidence page</Button>}</div>
+  if (query.isPending) return <p role="status" className="mt-4 text-copy-14 text-secondary">Loading answers…</p>
+  if (query.isError) return <p role="alert" className="mt-4 text-copy-14 text-secondary">Could not load the answers. <Button variant="outline" onClick={() => { void query.refetch() }}>Try again</Button></p>
+  return <>{query.data.items.length ? query.data.items.map(item => <SentimentEvidenceContent key={item.assessmentId} item={item} />) : <p className="mt-4 text-copy-14 text-secondary">No rated answers here.</p>}
+    <div className="mt-3 flex gap-2">{cursor && <Button variant="outline" onClick={() => setCursor(undefined)}>First page</Button>}{query.data.nextCursor && <Button variant="outline" onClick={() => setCursor(query.data.nextCursor ?? undefined)}>Next page</Button>}</div>
   </>
 }
 /** Attempt receipts load only when a job's details are opened, one page at a time, newest first. */

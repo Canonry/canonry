@@ -1,5 +1,5 @@
 import * as google from '@canonry/canonry-integration-google'
-import { describe, test, expect, beforeEach, vi } from 'vitest'
+import { describe, it, test, expect, beforeEach, onTestFinished, vi } from 'vitest'
 import { asc, eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
@@ -7,21 +7,24 @@ import {
   projects,
   runs,
   gscSearchData,
+  gscAiDailyTotals,
   gscDailyTotals,
   gscQueryDailyTotals,
   gscDataWatermarks,
 } from '@canonry/canonry-db'
-import { calendarDateRange, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
+import { calendarDateRange, GSC_AI_START_DATE, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from '../src/config.js'
 import { executeGscSync } from '../src/gsc-sync.js'
 
 // --- mock the integration HTTP clients (no network in unit tests) ---
 const fetchSearchAnalyticsMock = vi.fn()
+const fetchGscReportMock = vi.fn<typeof google.fetchGscReport>()
 const inspectUrlMock = vi.fn()
 const refreshAccessTokenMock = vi.fn()
 
 beforeEach(() => {
   vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(fetchSearchAnalyticsMock)
+  vi.spyOn(google, 'fetchGscReport').mockImplementation(fetchGscReportMock)
   vi.spyOn(google, 'inspectUrl').mockImplementation(inspectUrlMock)
   vi.spyOn(google, 'refreshAccessToken').mockImplementation(refreshAccessTokenMock)
   vi.spyOn(google, 'listSitemaps').mockResolvedValue([])
@@ -99,6 +102,7 @@ function testConfig(): CanonryConfig {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  fetchGscReportMock.mockResolvedValue({})
   // No URL inspections (keeps the secondary inspection pass a no-op).
   inspectUrlMock.mockResolvedValue({
     inspectionResult: { indexStatusResult: { indexingState: 'INDEXING_ALLOWED' } },
@@ -297,6 +301,93 @@ describe('executeGscSync — days since the last sync', () => {
       expect(db.select().from(gscDataWatermarks).get()).toMatchObject({ dataThroughDate: dayBefore(14), syncedThroughDate: answeredThrough })
     }
     expect(starts).toEqual([dayBefore(16), dayBefore(15)])
+  })
+})
+
+describe('executeGscSync — Google AI daily totals', () => {
+  type Days = Record<string, [clicks: number, impressions: number]>
+
+  function setup() {
+    const db = createTestDatabase()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+      db.$client.close()
+    })
+    seedProject(db)
+    return {
+      db,
+      /** `searchThrough` is the last day Google has search figures for. */
+      async sync(id: string, now: string, searchThrough: string | null, answer: Days | Error) {
+        vi.setSystemTime(new Date(now))
+        fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, { dimensions, startDate, endDate }: { dimensions?: string[]; startDate: string; endDate: string }) =>
+          dimensions?.join() === 'date' && searchThrough !== null && startDate <= searchThrough && searchThrough <= endDate
+            ? [{ keys: [searchThrough], clicks: 5, impressions: 100, ctr: 0.05, position: 4 }] : [])
+        fetchGscReportMock.mockReset().mockImplementation(async () => {
+          if (answer instanceof Error) throw answer
+          const rows = Object.entries(answer).map(([date, [clicks, impressions]]) => ({ keys: [date], clicks, impressions, ctr: clicks / impressions }))
+          return rows.length > 0 ? { rows } : {}
+        })
+        seedRun(db, id)
+        await executeGscSync(db, id, 'proj_gsc', { config: testConfig(), days: 7 })
+        return db.select().from(runs).where(eq(runs.id, id)).get()!
+      },
+      stored: () => db.select().from(gscAiDailyTotals).where(eq(gscAiDailyTotals.projectId, 'proj_gsc')).orderBy(asc(gscAiDailyTotals.date)).all()
+        .map(({ date, clicks, impressions }) => ({ date, clicks, impressions })),
+    }
+  }
+
+  /** One row for each day of the range, zero unless named. */
+  const days = (from: string, through: string, named: Days = {}) =>
+    calendarDateRange(from, through).map(date => ({ date, clicks: named[date]?.[0] ?? 0, impressions: named[date]?.[1] ?? 0 }))
+
+  it('keeps every published day since May 18 as Google last gave it, with a zero for each day it left out', async () => {
+    const { db, sync, stored } = setup()
+    db.insert(projects).values({
+      id: 'proj_other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example.com', country: 'US', language: 'en',
+      createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z',
+    }).run()
+    db.insert(gscAiDailyTotals).values({ id: 'other', projectId: 'proj_other', date: '2026-11-20', clicks: 9, impressions: 90, createdAt: '2026-11-21T00:00:00Z' }).run()
+
+    // The evening of the 28th on Google's Pacific calendar. Google already has the 27th, a day earlier than usual.
+    const first = await sync('run_first', '2026-11-29T05:00:00Z', '2026-11-27', { '2026-05-20': [0, 5], '2026-11-27': [2, 40] })
+    expect(fetchGscReportMock).toHaveBeenCalledExactlyOnceWith('tok', PROPERTY, {
+      startDate: GSC_AI_START_DATE, endDate: '2026-11-28', scope: 'generativeAi', type: 'web', dimension: 'date', limit: 1000, offset: 0,
+    })
+    expect(stored()).toEqual(days('2026-05-18', '2026-11-27', { '2026-05-20': [0, 5], '2026-11-27': [2, 40] }))
+    expect(first.syncSummary).toMatchObject({ generativeAiDays: 194 })
+
+    // Five days later it has corrected the 27th. It gave nothing since: zeros up to its usual three days, unread after them.
+    const corrected: Days = { '2026-05-20': [0, 5], '2026-11-27': [3, 44] }
+    await sync('run_second', '2026-12-04T05:00:00Z', '2026-12-02', corrected)
+    expect(stored()).toEqual(days('2026-05-18', '2026-11-30', corrected))
+
+    // Now Google is late. Its search figures stop at the 2nd, so the AI days after that may only be late too.
+    await sync('run_late', '2026-12-10T05:00:00Z', '2026-12-02', corrected)
+    const kept = days('2026-05-18', '2026-12-02', corrected)
+    expect(stored()).toEqual(kept)
+
+    // Neither a sync that began earlier and ends now, nor a read that fails or comes back empty, takes a day back.
+    await sync('run_overtaken', '2026-12-04T05:00:00Z', '2026-12-02', corrected)
+    expect(stored()).toEqual(kept)
+    for (const [id, answer] of [['run_failed', new Error('Search Console refused the report')], ['run_empty', {}]] as const) {
+      expect(await sync(id, '2026-12-11T05:00:00Z', '2026-12-08', answer)).toMatchObject({ status: 'completed', syncSummary: { generativeAiDays: null } })
+      expect(stored(), id).toEqual(kept)
+    }
+
+    // Google keeps 16 months. The days before them stay as they were stored.
+    await sync('run_later', '2027-12-02T05:00:00Z', '2027-11-28', { '2027-11-28': [1, 8] })
+    expect(fetchGscReportMock.mock.lastCall?.[2]).toMatchObject({ startDate: '2026-08-08', endDate: '2027-12-01' })
+    expect(stored()).toEqual([...kept.filter(day => day.date < '2026-08-08'), ...days('2026-08-08', '2027-11-28', { '2027-11-28': [1, 8] })])
+    expect(db.select().from(gscAiDailyTotals).where(eq(gscAiDailyTotals.projectId, 'proj_other')).all()).toMatchObject([{ id: 'other', impressions: 90 }])
+  })
+
+  it('stores zeros for a site that Google shows only in search, and nothing for one that it never showed', async () => {
+    const { sync, stored } = setup()
+    expect(await sync('run_new_site', '2026-11-29T05:00:00Z', null, {})).toMatchObject({ status: 'completed', syncSummary: { generativeAiDays: 0 } })
+    expect(stored()).toEqual([])
+    await sync('run_in_search', '2026-11-29T05:00:00Z', '2026-11-20', {})
+    expect(stored()).toEqual(days('2026-05-18', '2026-11-20'))
   })
 })
 

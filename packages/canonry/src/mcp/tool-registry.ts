@@ -2306,7 +2306,10 @@ const rawCanonryMcpTools = [
     outputSchema: projectNotesListResponseSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/notes'],
-    handler: (client, { project, ...query }) => client.listProjectNotes(project, query),
+    handler: (client, { project, clientVisible, ...dates }) => client.listProjectNotes(project, {
+      ...dates,
+      ...(clientVisible !== undefined ? { clientVisible: clientVisible ? 'true' : 'false' } : {}),
+    }),
   }),
   defineTool({
     name: 'canonry_history_global',
@@ -3131,7 +3134,7 @@ const rawCanonryMcpTools = [
     requiredScope: WILDCARD_SCOPE, requiresInstance: true,
     name: 'canonry_seo_settings_get',
     title: 'Inspect SEO accounts and limits',
-    description: 'Read the accounts SEO data comes from without their credentials: provider, label, the reports each supplies, whose credentials it runs on, whether AI answers may use it, and how many projects read from it. Also the spending limits in microUSD and the vendors an account can be added for. Requires install administrator authority. Makes no provider calls.',
+    description: 'Read the accounts SEO data comes from without their credentials: provider, label, the reports each supplies, whose credentials it runs on, whether AI answers may use it, and how many projects read from it. Also the spending limits in microUSD and the vendors an account can be added for. Requires install administrator authority, and on a hosted install an operator key: without one, accounts and limits are left out. Makes no provider calls.',
     access: 'read',
     tier: 'setup',
     inputSchema: z.object({}).strict(),
@@ -3537,7 +3540,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_sync',
     title: 'Sync Search Console data',
-    description: 'Pass wait=false to return the run ID immediately and check it later with canonry_run_get. By default wait for Search Console sync to finish (up to 10 minutes): search rows by query, page, country and device, property daily totals, per-query daily totals and the sitemap list, stored for every GSC read. Calls Google for three reports and the sitemap list; usually seconds, longer with full. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_answerability search-console, or canonry_doctor gsc.data.recent-data). days refreshes 1 to 180 days (default 30); full re-reads the 16 months Google keeps, the backfill after connecting. A completed sync also queues the index-coverage refresh (URL Inspection over the sitemap, its own run) unless one is running or just ran. Returns the finished run with syncSummary, what it stored: days, startDate, endDate, searchRows, dailyTotals, queryTotals, sitemaps (null when the list could not be read) and dataThroughDate. syncSummary is null from a server too old to record it, which is not a sync that stored nothing. GOOGLE_SYNC_FAILED carries the run\'s reason; GOOGLE_SYNC_TIMEOUT means the run is still going, so read it with canonry_run_get instead of starting another. Without a Search Console connection it returns INTEGRATION_NOT_CONNECTED: connect with canonry_gsc_connect.',
+    description: 'Pass wait=false to return the run ID immediately and check it later with canonry_run_get. By default wait for Search Console sync to finish (up to 10 minutes): search rows by query, page, country and device, property daily totals, per-query daily totals, daily totals of Google\'s AI features and the sitemap list, stored for every GSC read. Calls Google for these reports and the sitemap list; usually seconds, longer with full. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_answerability search-console, or canonry_doctor gsc.data.recent-data). days refreshes 1 to 180 days (default 30); full re-reads the 16 months Google keeps, the backfill after connecting. A completed sync also queues the index-coverage refresh (URL Inspection over the sitemap, its own run) unless one is running or just ran. Returns the finished run with syncSummary, what it stored: days, startDate, endDate, searchRows, dailyTotals, queryTotals, generativeAiDays and sitemaps (null when they could not be read) and dataThroughDate. syncSummary is null from a server too old to record it, which is not a sync that stored nothing. GOOGLE_SYNC_FAILED carries the run\'s reason; GOOGLE_SYNC_TIMEOUT means the run is still going, so read it with canonry_run_get instead of starting another. Without a Search Console connection it returns INTEGRATION_NOT_CONNECTED: connect with canonry_gsc_connect.',
     access: 'write',
     tier: 'gsc',
     inputSchema: gscSyncInputSchema,
@@ -3572,7 +3575,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_performance_daily',
     title: 'Get GSC daily performance summary',
-    description: 'Get GSC search performance aggregated by date with window totals (clicks, impressions, CTR). Use this for charts and headline metrics — never recompute by summing the paged canonry_gsc_performance rows, which only cover one page.',
+    description: 'Get GSC search performance aggregated by date with window totals (clicks, impressions, CTR). Use this for charts and headline metrics — never recompute by summing the paged canonry_gsc_performance rows, which only cover one page. generativeAi holds the part from Google\'s AI features (AI Overviews and AI Mode), with its own daily values and change against the period before: totals already include it, so never add the two. Null is not zero: no sync has read these dates, or they are from before the first stored search day (canonry_gsc_sync with full reads older ones).',
     access: 'read',
     tier: 'gsc',
     inputSchema: gscPerformanceDailyInputSchema,

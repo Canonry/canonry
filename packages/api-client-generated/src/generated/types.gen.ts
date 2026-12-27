@@ -6355,6 +6355,7 @@ export type ProjectOverviews = Array<{
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
+                generativeAiDays?: number | null;
                 sitemaps: number | null;
                 dataThroughDate: string | null;
             } | {
@@ -11543,6 +11544,59 @@ export type GscPerformanceDailyDto = {
             position: number | null;
         };
     } | null;
+    generativeAi?: {
+        window: {
+            startDate: string;
+            endDate: string;
+        };
+        totals: {
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            days: number;
+        };
+        daily: Array<{
+            date: string;
+            clicks: number;
+            impressions: number;
+            ctr: number;
+        }>;
+        periodComparison: {
+            days: number;
+            basis?: 'prior-window' | 'split-window';
+            prior: {
+                startDate: string;
+                endDate: string;
+                clicks: number;
+                impressions: number;
+                ctr: number | null;
+                position: number | null;
+                source: 'property-daily' | 'dimensioned' | 'mixed' | 'empty';
+            };
+            trailing: {
+                startDate: string;
+                endDate: string;
+                clicks: number;
+                impressions: number;
+                ctr: number | null;
+                position: number | null;
+                source: 'property-daily' | 'dimensioned' | 'mixed' | 'empty';
+            };
+            comparable: boolean;
+            change: {
+                clicks: number | null;
+                impressions: number | null;
+                ctr: number | null;
+                position: number | null;
+            };
+            difference?: {
+                clicks: number | null;
+                impressions: number | null;
+                ctr: number | null;
+                position: number | null;
+            };
+        } | null;
+    } | null;
 };
 
 export type GscPerformanceResponseDto = {
@@ -12977,6 +13031,7 @@ export type LatestProjectRunDto = {
             searchRows: number;
             dailyTotals: number;
             queryTotals: number;
+            generativeAiDays?: number | null;
             sitemaps: number | null;
             dataThroughDate: string | null;
         } | {
@@ -13349,6 +13404,7 @@ export type TriggerAllRunsResponse = Array<{
         searchRows: number;
         dailyTotals: number;
         queryTotals: number;
+        generativeAiDays?: number | null;
         sitemaps: number | null;
         dataThroughDate: string | null;
     } | {
@@ -18493,6 +18549,7 @@ export type ProjectOverviewDto = {
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
+                generativeAiDays?: number | null;
                 sitemaps: number | null;
                 dataThroughDate: string | null;
             } | {
@@ -20616,6 +20673,7 @@ export type RunDetailDto = {
         searchRows: number;
         dailyTotals: number;
         queryTotals: number;
+        generativeAiDays?: number | null;
         sitemaps: number | null;
         dataThroughDate: string | null;
     } | {
@@ -20999,6 +21057,7 @@ export type RunDto = {
         searchRows: number;
         dailyTotals: number;
         queryTotals: number;
+        generativeAiDays?: number | null;
         sitemaps: number | null;
         dataThroughDate: string | null;
     } | {
@@ -21110,6 +21169,7 @@ export type RunsAttentionDto = {
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
+                generativeAiDays?: number | null;
                 sitemaps: number | null;
                 dataThroughDate: string | null;
             } | {
@@ -21197,9 +21257,13 @@ export type SeoSettingsDto = {
     enabled: boolean;
     editable: boolean;
     notEditableReason: string | null;
+    /**
+     * Whether an account here may also run AI answers. Never on a hosted install.
+     */
+    aiAnswersAllowed: boolean;
     revision: string;
     /**
-     * Null until someone sets them. No account can be added before.
+     * Null until someone sets them, and no account can be added before. Also null when a hosted install withholds them from the caller.
      */
     limits: {
         /**
@@ -24202,6 +24266,7 @@ export type TrafficSourceDetailDto = {
             searchRows: number;
             dailyTotals: number;
             queryTotals: number;
+            generativeAiDays?: number | null;
             sitemaps: number | null;
             dataThroughDate: string | null;
         } | {
@@ -24388,6 +24453,7 @@ export type TrafficStatusResponse = {
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
+                generativeAiDays?: number | null;
                 sitemaps: number | null;
                 dataThroughDate: string | null;
             } | {
@@ -36375,7 +36441,7 @@ export type PutApiV1SettingsSeoErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Install administrator authority and settings.write are required, and the host must allow edits.
+     * Install administrator authority and settings.write are required. A hosted install also requires an operator key or an account its host listed.
      */
     403: ErrorEnvelope;
     /**

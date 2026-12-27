@@ -401,7 +401,7 @@ describe('sentiment presentation', () => {
     )
     try {
       await screen.findByRole('columnheader', { name: 'Sentiment' })
-      const score = await screen.findByRole('button', { name: 'View Branded sentiment evidence for Is North Hall good?' })
+      const score = await screen.findByRole('button', { name: 'View Branded sentiment answers for Is North Hall good?' })
       expect(score.textContent).toContain('60.1%')
       const row = score.closest('tr')!
       const queryToggle = within(row).getByRole('button', { name: 'Is North Hall good?' })
@@ -411,7 +411,7 @@ describe('sentiment presentation', () => {
       expect(screen.queryByLabelText('Non-brand favorable share')).toBeNull()
       fireEvent.click(score)
       expect(queryToggle.getAttribute('aria-expanded')).toBe('false')
-      await screen.findByRole('dialog', { name: 'Sentiment evidence: Is North Hall good?' })
+      await screen.findByRole('dialog', { name: 'Sentiment: Is North Hall good?' })
     } finally { page.close() }
   })
   it('resolves deleted queries by exact source identity and location without per-row reads', async () => {
@@ -420,13 +420,13 @@ describe('sentiment presentation', () => {
     dto.queries = [{ queryId: 'deleted-query', queryText: 'Is North Hall good?', queryClass: 'branded', sourceSnapshotIds: ['snapshot'], state, reason, provisional, coverage, score, assessments: [], locations: [{ location: 'Chicago', sourceSnapshotIds: ['snapshot'], state, reason, provisional, coverage, score: { ...score, favorableDisplay: '31.7%' } }] }]
     const page = renderScope(<><SentimentQueryScore sourceSnapshotIds={['snapshot']} queryClass="branded" location="Chicago" /><SentimentQueryScore queryId="different-query" queryClass="branded" /><SentimentQueryScore queryId="deleted-query" sourceSnapshotIds={['newer-snapshot']} queryClass="branded" /></>, { branded: dto })
     try {
-      const button = await screen.findByRole('button', { name: 'View Branded sentiment evidence for Is North Hall good?' })
+      const button = await screen.findByRole('button', { name: 'View Branded sentiment answers for Is North Hall good?' })
       expect(button.textContent).toContain('31.7%')
       expect(button.textContent).toContain('10 judged')
       expect(button.textContent).toContain('Provisional')
       expect(screen.getAllByText('Unavailable')).toHaveLength(2)
       fireEvent.click(button)
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      await screen.findByText('No rated answers here.')
       expect(page.requests.filter(url => url.pathname.endsWith('/sentiment'))).toHaveLength(2)
       const requested = page.requests.find(url => url.pathname.endsWith('/evidence'))!
       expect(Object.fromEntries(requested.searchParams)).toMatchObject({ queryId: 'deleted-query', queryClass: 'branded', location: 'Chicago', runId: 'run', revision: '3', scope: 'property', scopeKey: 'north', marketKey: 'chicago', provider: 'openai', model: 'source-model', evaluationDefinitionId: 'definition-a' })
@@ -439,10 +439,10 @@ describe('sentiment presentation', () => {
     dto.queries = [row('node-a', '100%'), row('node-b', '0%')]
     const page = renderScope(<SentimentQueryScore queryId="q" sourceSnapshotIds={['snapshot-node-b']} queryClass="branded" />, { branded: dto })
     try {
-      const button = await screen.findByRole('button', { name: 'View Branded sentiment evidence for Is North Hall good?' })
+      const button = await screen.findByRole('button', { name: 'View Branded sentiment answers for Is North Hall good?' })
       expect(button.textContent).toContain('0%')
       fireEvent.click(button)
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      await screen.findByText('No rated answers here.')
       const requested = page.requests.find(url => url.pathname.endsWith('/evidence'))!
       expect(Object.fromEntries(requested.searchParams)).toMatchObject({ queryId: 'q', executionNodeKey: 'node-b' })
     } finally { page.close() }
@@ -467,8 +467,8 @@ describe('sentiment presentation', () => {
       branded: summaryWithAssessments([assessment({ assessmentId: 'a', sourceSnapshotId: 'snapshot' })]), evidence: [{ ...item, conclusion: [{ ...item.conclusion[0]!, text: 'North Hall is **excellent**.' }], sourceText: '## North Hall reviews\n\nNorth Hall is **excellent**. A factual follow-up mentions parking.' }],
     })
     try {
-      fireEvent.click(await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North Hall: Favorable' }))
-      const dialog = await screen.findByRole('dialog', { name: 'Sentiment evidence: Is North Hall good? · OpenAI · North Hall' })
+      fireEvent.click(await screen.findByRole('button', { name: 'View OpenAI sentiment answers for North Hall: Favorable' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Sentiment: Is North Hall good? · OpenAI · North Hall' })
       await within(dialog).findByText('definition-a')
       expect(within(dialog).getByText('Favorable', { selector: 'div' }).className).toContain('text-positive')
       expect([...dialog.querySelectorAll('blockquote')].map(node => node.textContent)).toEqual(['North Hall is excellent.'])
@@ -478,7 +478,7 @@ describe('sentiment presentation', () => {
       await waitFor(() => expect(answer.querySelector('h4')?.textContent).toBe('North Hall reviews'))
       expect(answer.querySelector('strong')?.textContent).toBe('excellent')
       expect(answer.textContent).not.toMatch(/##|\*\*/)
-      expect(dialog.textContent).toContain('No complaint was identified.')
+      expect(dialog.textContent).not.toContain('Complaints')
       expect(within(dialog).getByText('hash')).toBeTruthy()
       const requests = page.requests.filter(url => url.pathname.endsWith('/evidence'))
       expect(requests).toHaveLength(1)
@@ -509,14 +509,14 @@ describe('per-engine sentiment', () => {
     )
     try {
       await screen.findByRole('columnheader', { name: 'Sentiment' })
-      const favorable = await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North Hall: Favorable' })
-      const unfavorable = screen.getByRole('button', { name: 'View Gemini sentiment evidence for North Hall: Unfavorable' })
+      const favorable = await screen.findByRole('button', { name: 'View OpenAI sentiment answers for North Hall: Favorable' })
+      const unfavorable = screen.getByRole('button', { name: 'View Gemini sentiment answers for North Hall: Unfavorable' })
       expect(within(favorable.closest('tr')!).getByText('OpenAI')).toBeTruthy()
       expect(within(unfavorable.closest('tr')!).getByText('Gemini')).toBeTruthy()
       expect(page.requests.filter(url => url.pathname.endsWith('/sentiment'))).toHaveLength(2)
       expect(page.requests.filter(url => url.pathname.endsWith('/evidence'))).toHaveLength(0)
       fireEvent.click(unfavorable)
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      await screen.findByText('No rated answers here.')
       const evidence = page.requests.filter(url => url.pathname.endsWith('/evidence'))
       expect(evidence).toHaveLength(1)
       expect(evidence[0]!.searchParams.get('assessmentId')).toBe('assessment-gemini')
@@ -529,8 +529,8 @@ describe('per-engine sentiment', () => {
     const props = { queryId: 'q', sourceSnapshotIds: ['snapshot-openai'], queryClass: 'branded' as const, provider: 'openai', model: 'source-model', location: 'Chicago' }
     const page = renderScope(<><SentimentAnswerOutcome {...props} showSubjects /><SentimentAnswerOutcome {...props} sourceSnapshotIds={['older-snapshot']} /><SentimentAnswerOutcome {...props} model="other-model" /></>, { branded: dto })
     try {
-      expect((await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North Hall: Favorable' })).textContent).toBe('North Hall · Favorable')
-      expect(screen.getByRole('button', { name: 'View OpenAI sentiment evidence for South Hall: Unfavorable' }).textContent).toBe('South Hall · Unfavorable')
+      expect((await screen.findByRole('button', { name: 'View OpenAI sentiment answers for North Hall: Favorable' })).textContent).toBe('North Hall · Favorable')
+      expect(screen.getByRole('button', { name: 'View OpenAI sentiment answers for South Hall: Unfavorable' }).textContent).toBe('South Hall · Unfavorable')
       expect(screen.getAllByText('Unavailable')).toHaveLength(2)
       expect(screen.queryByText('Mixed')).toBeNull()
     } finally { page.close() }
@@ -551,7 +551,7 @@ describe('per-engine sentiment', () => {
     ])
     const page = renderScope(<SentimentAnswerOutcome queryId="q" sourceSnapshotIds={['snapshot-openai']} queryClass="branded" provider="openai" location="Chicago" showSubjects />, { branded })
     try {
-      await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North: ' + OUTCOME_COPY.factual })
+      await screen.findByRole('button', { name: 'View OpenAI sentiment answers for North: ' + OUTCOME_COPY.factual })
       const group = screen.getByLabelText('openai sentiment')
       expect([...group.children].map(item => item.textContent)).toEqual([
         `North · ${OUTCOME_COPY.factual}`, 'South · Not mentioned', 'East · Mixed',
@@ -1053,8 +1053,8 @@ describe('most criticized properties', () => {
     try {
       const panel = await openBrandedDetails()
       fireEvent.click(within(panel).getByRole('button', { name: 'View unfavorable and mixed answers for Property A' }))
-      expect(await screen.findByRole('dialog', { name: `Sentiment evidence: Property A, ${SENTIMENT_COPY.properties.evidence}` })).toBeTruthy()
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      expect(await screen.findByRole('dialog', { name: `Sentiment: Property A, ${SENTIMENT_COPY.properties.evidence}` })).toBeTruthy()
+      await screen.findByText('No rated answers here.')
       expect(evidenceParams(page)).toMatchObject({ queryClass: 'branded', scope: 'property', scopeKey: 'prop-a', marketKey: 'chicago', runId: 'run', revision: '3', provider: 'openai', model: 'source-model', evaluationDefinitionId: 'definition-a', outcome: ['mixed', 'unfavorable'] })
     } finally { page.close() }
   })
@@ -1064,7 +1064,7 @@ describe('most criticized properties', () => {
     try {
       const panel = await openBrandedDetails()
       fireEvent.click(within(panel).getByRole('button', { name: 'View unfavorable and mixed answers for Property C' }))
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      await screen.findByText('No rated answers here.')
       const params = evidenceParams(page)
       expect(params).toMatchObject({ queryClass: 'branded', scope: 'property', scopeKey: 'prop-c', marketKey: 'denver', outcome: ['mixed', 'unfavorable'] })
       expect(params.marketKey).not.toBe('chicago')
@@ -1076,14 +1076,14 @@ describe('most criticized properties', () => {
     try {
       const panel = await openBrandedDetails()
       fireEvent.click(within(panel).getByRole('button', { name: SENTIMENT_COPY.properties.viewAll }))
-      expect(await screen.findByRole('dialog', { name: `Sentiment evidence: ${SENTIMENT_COPY.properties.allEvidence}` })).toBeTruthy()
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      expect(await screen.findByRole('dialog', { name: `Sentiment: ${SENTIMENT_COPY.properties.allEvidence}` })).toBeTruthy()
+      await screen.findByText('No rated answers here.')
       // The view's own scope, never narrowed to a Property.
       expect(evidenceParams(page)).toMatchObject({ queryClass: 'branded', scope: 'group', scopeKey: 'north-group', marketKey: 'chicago', runId: 'run', outcome: ['mixed', 'unfavorable'] })
       const filter = screen.getByRole('combobox', { name: 'Criticized property' })
       expect(within(filter).getAllByRole('option').map(option => option.textContent)).toEqual(['All properties in this view', 'Property A', 'Property B', 'Property C'])
       fireEvent.change(filter, { target: { value: 'prop-c' } })
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      await screen.findByText('No rated answers here.')
       expect(evidenceParams(page)).toMatchObject({ queryClass: 'branded', scope: 'property', scopeKey: 'prop-c', marketKey: 'chicago', runId: 'run', outcome: ['mixed', 'unfavorable'] })
     } finally { page.close() }
   })
@@ -1118,8 +1118,8 @@ describe('non-brand unfavorable and mixed answers', () => {
       expect(group.textContent).not.toContain('40')
       expect(within(group).getByRole('button', { name: SENTIMENT_COPY.nonBrand.help })).toBeTruthy()
       fireEvent.click(within(group).getByRole('button', { name: SENTIMENT_COPY.nonBrand.view }))
-      expect(await screen.findByRole('dialog', { name: `Sentiment evidence: ${SENTIMENT_COPY.nonBrand.evidence}` })).toBeTruthy()
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      expect(await screen.findByRole('dialog', { name: `Sentiment: ${SENTIMENT_COPY.nonBrand.evidence}` })).toBeTruthy()
+      await screen.findByText('No rated answers here.')
       const request = page.requests.filter(url => url.pathname.endsWith('/evidence')).at(-1)!
       expect(Object.fromEntries(request.searchParams)).toMatchObject({ queryClass: 'non-brand', scope: 'property', scopeKey: 'north', marketKey: 'chicago', runId: 'run', revision: '3', provider: 'openai', model: 'source-model', evaluationDefinitionId: 'definition-a' })
       expect(request.searchParams.getAll('outcome')).toEqual(['mixed', 'unfavorable'])
@@ -1296,8 +1296,8 @@ describe('non-brand query rows', () => {
       expect(button.textContent).not.toContain('%')
       expect(button.textContent).not.toContain('judged')
       fireEvent.click(button)
-      expect(await screen.findByRole('dialog', { name: 'Sentiment evidence: apartments near transit, unfavorable and mixed' })).toBeTruthy()
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      expect(await screen.findByRole('dialog', { name: 'Sentiment: apartments near transit, unfavorable and mixed' })).toBeTruthy()
+      await screen.findByText('No rated answers here.')
       const request = page.requests.filter(url => url.pathname.endsWith('/evidence')).at(-1)!
       expect(Object.fromEntries(request.searchParams)).toMatchObject({ queryClass: 'non-brand', queryId: 'q', runId: 'run', revision: '3', scope: 'property', scopeKey: 'north', marketKey: 'chicago' })
       expect(request.searchParams.getAll('outcome')).toEqual(['mixed', 'unfavorable'])
@@ -1366,7 +1366,7 @@ describe('non-brand query rows', () => {
       const button = await screen.findByRole('button', { name: 'View unfavorable and mixed answers for apartments near transit' })
       expect([...button.children].map(child => child.textContent)).toEqual(['1 unfavorable'])
       fireEvent.click(button)
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      await screen.findByText('No rated answers here.')
       const request = page.requests.filter(url => url.pathname.endsWith('/evidence')).at(-1)!
       expect(request.searchParams.get('location')).toBe('Chicago')
       expect(request.searchParams.getAll('outcome')).toEqual(['mixed', 'unfavorable'])
@@ -1378,10 +1378,10 @@ describe('non-brand query rows', () => {
     dto.queries = [{ queryId: 'q', queryText: 'Is North Hall good?', queryClass: 'branded', sourceSnapshotIds: ['snapshot'], state, reason, provisional, coverage, score, assessments: [], locations: [] }]
     const page = renderScope(<SentimentQueryScore queryId="q" queryClass="branded" />, { branded: dto })
     try {
-      const button = await screen.findByRole('button', { name: 'View Branded sentiment evidence for Is North Hall good?' })
+      const button = await screen.findByRole('button', { name: 'View Branded sentiment answers for Is North Hall good?' })
       expect(button.textContent).toBe('60.1%10 judged')
       fireEvent.click(button)
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      await screen.findByText('No rated answers here.')
       // A branded row opens every judged answer, not only the criticism.
       expect(page.requests.filter(url => url.pathname.endsWith('/evidence')).at(-1)!.searchParams.has('outcome')).toBe(false)
     } finally { page.close() }
@@ -1418,11 +1418,11 @@ describe('sentiment outcome tones', () => {
       <SentimentQueryScore queryId="q" queryClass="branded" />
     </>, { branded: dto, evidence })
     try {
-      await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North Hall: Favorable' })
-      const tone = (subject: string, label: string) => screen.getByRole('button', { name: `View OpenAI sentiment evidence for ${subject}: ${label}` }).querySelector('div')!.className
+      await screen.findByRole('button', { name: 'View OpenAI sentiment answers for North Hall: Favorable' })
+      const tone = (subject: string, label: string) => screen.getByRole('button', { name: `View OpenAI sentiment answers for ${subject}: ${label}` }).querySelector('div')!.className
       for (const [subject, outcome, label] of subjects) expect(tone(subject, label)).toContain(TONE_CLASS[outcome])
-      fireEvent.click(screen.getByRole('button', { name: 'View Branded sentiment evidence for Is North Hall good?' }))
-      const dialog = await screen.findByRole('dialog', { name: 'Sentiment evidence: Is North Hall good?' })
+      fireEvent.click(screen.getByRole('button', { name: 'View Branded sentiment answers for Is North Hall good?' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Sentiment: Is North Hall good?' })
       const articles = await within(dialog).findAllByRole('article')
       expect(articles).toHaveLength(subjects.length)
       for (const [index, [subject, outcome, label]] of subjects.entries()) {
@@ -1586,17 +1586,17 @@ describe('sentiment cache identity', () => {
     try {
       const page = render(tree('chicago', 'definition-a'))
       const steps = [
-        ['chicago', 'definition-a', 'View OpenAI sentiment evidence for North Hall: Favorable', 'one', 'Chicago first assessment quotation.'],
-        ['chicago', 'definition-a', 'View OpenAI sentiment evidence for South Hall: Mixed', 'two', 'Chicago second assessment quotation.'],
-        ['madison', 'definition-a', 'View OpenAI sentiment evidence for North Hall: Favorable', 'one', 'Madison evaluator A quotation.'],
-        ['madison', 'definition-b', 'View OpenAI sentiment evidence for North Hall: Favorable', 'one', 'Madison evaluator B quotation.'],
+        ['chicago', 'definition-a', 'View OpenAI sentiment answers for North Hall: Favorable', 'one', 'Chicago first assessment quotation.'],
+        ['chicago', 'definition-a', 'View OpenAI sentiment answers for South Hall: Mixed', 'two', 'Chicago second assessment quotation.'],
+        ['madison', 'definition-a', 'View OpenAI sentiment answers for North Hall: Favorable', 'one', 'Madison evaluator A quotation.'],
+        ['madison', 'definition-b', 'View OpenAI sentiment answers for North Hall: Favorable', 'one', 'Madison evaluator B quotation.'],
       ] as const
       for (const [marketKey, evaluationDefinitionId, name, assessmentId, quotation] of steps) {
         page.rerender(tree(marketKey, evaluationDefinitionId))
         await waitFor(() => expect(client.isFetching()).toBe(0))
         fireEvent.click(await screen.findByRole('button', { name }))
         await waitFor(() => expect(pendingEvidence).toHaveLength(1))
-        expect(screen.queryByText('Loading sentiment evidence…')).not.toBeNull()
+        expect(screen.queryByText('Loading answers…')).not.toBeNull()
         expect(screen.queryByText(/(?:Chicago|Madison).+quotation\./, { selector: 'blockquote' })).toBeNull()
         await act(async () => { pendingEvidence.shift()!() })
         expect(await screen.findByText(quotation, { selector: 'blockquote' })).toBeTruthy()
@@ -1718,9 +1718,9 @@ describe('sentiment generated SDK and administrator flow', () => {
     const tree = (runId: string, revision: number) => <QueryClientProvider client={client}><SentimentScopeProvider waitForResolvedRun projectName="project" selection={{ mode: 'advanced', scope: 'property', scopeKey: 'north', queryClass: 'branded' }}><Resolved runId={runId} revision={revision} /></SentimentScopeProvider></QueryClientProvider>
     try {
       const view = render(tree('run-a', 7))
-      fireEvent.click(await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North Hall: Favorable' }))
-      await screen.findByRole('dialog', { name: 'Sentiment evidence: Is North Hall good? · OpenAI · North Hall' })
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      fireEvent.click(await screen.findByRole('button', { name: 'View OpenAI sentiment answers for North Hall: Favorable' }))
+      await screen.findByRole('dialog', { name: 'Sentiment: Is North Hall good? · OpenAI · North Hall' })
+      await screen.findByText('No rated answers here.')
       expect(requests.find(url => url.pathname.endsWith('/evidence'))?.searchParams.get('runId')).toBe('run-a')
       // Re-rendering an unchanged source must not dismiss the selected evidence.
       view.rerender(tree('run-a', 7))
@@ -1751,8 +1751,8 @@ describe('sentiment generated SDK and administrator flow', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     try {
       render(<QueryClientProvider client={client}><SentimentScopeProvider projectName="project" selection={{ mode: 'simple', scope: 'project', queryClass: 'branded', runIds: ['east-run', 'west-run'] }} runOptions={[{ id: 'east-run', label: 'East check' }]}><SentimentControls /><SentimentQueryScore queryId="q" queryClass="branded" /></SentimentScopeProvider></QueryClientProvider>)
-      fireEvent.click(await screen.findByRole('button', { name: 'View Branded sentiment evidence for Is North Hall good?' }))
-      await screen.findByText('No stored sentiment evidence for this query and scope.')
+      fireEvent.click(await screen.findByRole('button', { name: 'View Branded sentiment answers for Is North Hall good?' }))
+      await screen.findByText('No rated answers here.')
       const evidence = requests.find(url => url.pathname.endsWith('/evidence'))!
       expect(evidence.searchParams.getAll('runIds')).toEqual(['east-run', 'west-run'])
       expect(evidence.searchParams.has('runId')).toBe(false)

@@ -40,7 +40,7 @@ async function visit(project, extra = '') {
 }
 async function checkScore(value, queryText) {
   await page.getByLabel('Non-brand favorable share', { exact: true }).getByText(value.score.favorableDisplay, { exact: true }).waitFor()
-  const buttons = page.getByRole('button', { name: `View Non-brand sentiment evidence for ${queryText}`, exact: true })
+  const buttons = page.getByRole('button', { name: `View Non-brand sentiment answers for ${queryText}`, exact: true })
   await buttons.first().waitFor()
   const count = await buttons.count()
   for (let index = 0; index < count; index++) {
@@ -65,7 +65,7 @@ async function expandSimple() {
 }
 async function exactEvidence(row, scope, queryText, checkKeyboard = false) {
   const label = labels[row.outcome] ?? 'Not classified'
-  const button = scope.getByRole('button', { name: `View ${row.provider} sentiment evidence for ${row.subjectLabel}: ${label}`, exact: true })
+  const button = scope.getByRole('button', { name: `View ${row.provider} sentiment answers for ${row.subjectLabel}: ${label}`, exact: true })
   await button.waitFor()
   const responsePromise = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/sentiment/evidence'))
   await button.click()
@@ -82,7 +82,7 @@ async function exactEvidence(row, scope, queryText, checkKeyboard = false) {
   assert.equal(value.items[0].context.provider, row.provider)
   assert.equal(value.items[0].context.servedModel, row.servedModel)
   assert.equal(value.items[0].context.location, row.location)
-  const dialog = page.getByRole('dialog', { name: `Sentiment evidence: ${queryText} · ${row.provider} · ${row.subjectLabel}`, exact: true })
+  const dialog = page.getByRole('dialog', { name: `Sentiment: ${queryText} · ${row.provider} · ${row.subjectLabel}`, exact: true })
   await dialog.waitFor()
   if (row.outcome === 'favorable' || row.outcome === 'unfavorable') await dialog.locator('blockquote').first().waitFor()
   assert((await dialog.innerText()).includes(row.subjectLabel))
@@ -164,7 +164,7 @@ try {
   await checkScore(allAdvanced, advancedQuery)
   for (const row of allAdvanced.queries[0].assessments) {
     const cell = page.locator('.measurement-result-engine').getByLabel(`${row.provider} sentiment`, { exact: true })
-    await cell.getByRole('button', { name: `View ${row.provider} sentiment evidence for ${row.subjectLabel}: ${labels[row.outcome]}`, exact: true }).waitFor()
+    await cell.getByRole('button', { name: `View ${row.provider} sentiment answers for ${row.subjectLabel}: ${labels[row.outcome]}`, exact: true }).waitFor()
   }
   await exactEvidence(allAdvanced.queries[0].assessments.find(row => row.provider === 'openai' && row.subjectLabel === 'Bayside Homes'), page.locator('.measurement-result-engine').getByLabel('openai sentiment', { exact: true }), advancedQuery)
   await screenshot('advanced-shared-subjects')
