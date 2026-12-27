@@ -1078,6 +1078,7 @@ test('the Google picker sends its original review and refreshes the property aft
       connected: false, propertyId: null, authMethod: null, clientEmail: null, lastSyncedAt: null, revision: 'empty-selection',
     })
     if (path.endsWith('/google/connections')) return jsonResponse([{ connectionType: 'ga4', propertyId: null }])
+    if (path.endsWith('/settings')) return jsonResponse({ google: { configured: false, builtInSources: ['gsc', 'ga4'] } })
     if (init?.method === 'POST') {
       writes.push(JSON.parse(String(init.body)))
       return jsonResponse({ error: { code: 'CONFLICT', message: 'The GA4 connection changed.', details: { reason: 'ga4-connection-changed' } } }, 409)
@@ -1089,6 +1090,7 @@ test('the Google picker sends its original review and refreshes the property aft
   </QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Connect with Google' }))
   fireEvent.change(await screen.findByLabelText('GA4 Property ID'), { target: { value: '123456' } })
+  expect(await screen.findByRole('button', { name: /^Saves you a lot of time/ })).toBeTruthy()
   changed = true
   fireEvent.click(screen.getByRole('button', { name: 'Connect GA4' }))
   await waitFor(() => expect(writes).toEqual([{ propertyId: '123456', expectedRevision: 'empty-selection' }]))

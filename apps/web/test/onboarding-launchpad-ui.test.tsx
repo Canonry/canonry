@@ -66,6 +66,8 @@ function setupRead(project: ProjectFixture, aiVisibility: Partial<ProjectSetupDt
  */
 function mockSetupApi(options: {
   projects?: ProjectFixture[]
+  /** The settings offer the Google app built into Canonry. */
+  builtInGoogle?: boolean
   listProjects?: () => Response | Promise<Response>
   create?: (body: Record<string, unknown>) => Response | Promise<Response>
   /** Holds the create response until it settles, so the saving state can be seen. */
@@ -103,7 +105,7 @@ function mockSetupApi(options: {
     }
     const pathname = path.split('?')[0]!
     if (pathname === '/api/v1/projects') return options.listProjects?.() ?? jsonResponse(projects)
-    if (pathname === '/api/v1/settings') return jsonResponse({ providers: [], google: { configured: false }, bing: { configured: false } })
+    if (pathname === '/api/v1/settings') return jsonResponse({ providers: [], google: { configured: false, ...(options.builtInGoogle ? { builtInSources: ['gsc'] } : {}) }, bing: { configured: false } })
     const projectPath = /^\/api\/v1\/projects\/([^/?]+)(\/[^?]*)?/.exec(pathname)
     const project = projects.find(entry => entry.name === decodeURIComponent(projectPath?.[1] ?? ''))
     if (project && projectPath?.[2] === '/setup') return jsonResponse(setupRead(project))
@@ -418,7 +420,7 @@ test('queries edited after they were saved return on a reload without a false co
 })
 
 test('adding a project creates it and advances to Google without the first-run frame', async () => {
-  const api = mockSetupApi({ projects: [EXAMPLE] })
+  const api = mockSetupApi({ projects: [EXAMPLE], builtInGoogle: true })
   const { router } = await renderSetup('/setup?experience=platform', { dashboardProjects: [EXAMPLE.name] })
 
   expect(await screen.findByRole('heading', { level: 1, name: 'Add a project' })).toBeTruthy()
@@ -433,6 +435,8 @@ test('adding a project creates it and advances to Google without the first-run f
   expect(await within(rowOf('Google')).findByRole('button', { name: 'Skip' })).toBeTruthy()
   expect(within(rowOf('Website')).getByText('harbor.law, United States · English')).toBeTruthy()
   expect(nonTelemetryWrites(api.requests)).toEqual(['POST /api/v1/projects'])
+  // One click signs in here, so its help stands beside the button.
+  expect(within(rowOf('Google')).getByRole('button', { name: /^Saves you a lot of time/ })).toBeTruthy()
 })
 
 test('suggests the brand and project names from the website without typing them into the fields', async () => {

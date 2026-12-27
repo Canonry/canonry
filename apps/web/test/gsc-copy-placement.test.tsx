@@ -172,12 +172,14 @@ test('a page without a connection says so, and gives the one next step', async (
   expect(await screen.findByRole('button', { name: 'Connect Google Search Console' })).not.toBeNull()
   expect(screen.getByText(/^It brings the queries people search before they reach your site/)).not.toBeNull()
   expect(screen.queryByText(/OAuth|scope|authoriz/i)).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Saves you a lot of time/ })).toBeNull()
   cleanup()
 
   // The built-in sign-in needs no setup, and says what it cannot do.
   renderSection({ connected: false, googleConfigured: false, builtIn: true })
   expect(await screen.findByRole('button', { name: 'Connect Google Search Console' })).not.toBeNull()
   expect(screen.getByRole('link', { name: 'use your own Google app' }).getAttribute('href')).toBe('/settings#google')
+  expect(screen.getByRole('button', { name: /^Saves you a lot of time/ })).toBeTruthy()
   expect(screen.queryByText(/OAuth|scope|authoriz/i)).toBeNull()
 })
 

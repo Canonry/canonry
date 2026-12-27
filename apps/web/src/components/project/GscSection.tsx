@@ -64,7 +64,7 @@ import { GSC_STALE_MS } from '../../queries/query-client.js'
 import { invalidateProjectQueryDomain, PROJECT_QUERY_DOMAINS } from '../../queries/query-invalidation.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { googleSignInApp } from '../../lib/google-sign-in.js'
-import { GoogleAppSettingsLink, SignInServiceNote } from './GoogleSignIn.js'
+import { GoogleAppSettingsLink, OneClickSignInHelp, SignInServiceNote } from './GoogleSignIn.js'
 
 export const GSC_MANAGED_EMPTY_COPY = 'Search Console is not connected yet. Your Canonry team can set this up.'
 
@@ -679,7 +679,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
           {!gscConn && (
             <EmptyState
               title={`${engine} is not connected`}
-              action={!canQueryGoogle ? undefined : googleApp ? connect : <Button asChild size="lg"><Link to="/settings">Add the Google app details</Link></Button>}
+              action={!canQueryGoogle ? undefined : googleApp ? <div className="flex items-center gap-2">{connect}{googleApp === GoogleApps.canonry && <OneClickSignInHelp />}</div> : <Button asChild size="lg"><Link to="/settings">Add the Google app details</Link></Button>}
             >
               {!canQueryGoogle ? GSC_MANAGED_EMPTY_COPY
                 : googleApp ? <>

@@ -55,6 +55,7 @@ import {
   GA_SEARCH_LANDING_WINDOWS,
   gaSearchLandingHasSearchData,
   gaSearchLandingPageLabel,
+  GoogleApps,
   isGaOverviewWindow,
   RatioUnits,
   StatusIntegrations,
@@ -71,6 +72,7 @@ import {
   fetchGaProperties,
   fetchGaStatus,
   fetchGoogleConnections,
+  fetchSettings,
   heyClient,
   isEmbed,
   isPublicDemo,
@@ -101,6 +103,8 @@ import { TRAFFIC_STALE_MS } from '../../queries/query-client.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
+import { googleSignInApp } from '../../lib/google-sign-in.js'
+import { OneClickSignInHelp } from './GoogleSignIn.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
@@ -2451,6 +2455,7 @@ function GoogleAnalyticsSetup({ projectName, days, onConnected, onConflict, onCa
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const queryClient = useQueryClient()
+  const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000, retry: false })
   const revision = useRef(0)
 
   const checkGrant = useCallback(async () => {
@@ -2553,13 +2558,14 @@ function GoogleAnalyticsSetup({ projectName, days, onConnected, onConflict, onCa
       {stage === 'failed' && <Button size="sm" variant="outline" onClick={asyncHandler(checkGrant)}>Retry connection check</Button>}
       {(stage === 'ready' || stage === 'granted') && <>
         <p className="max-w-prose text-copy-14 text-secondary">Projects on this domain share Google access and the selected GA4 property. Changing the property puts their saved GA4 reports away until you select it again, unless they use a service account.</p>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {stage === 'granted' && <Button size="sm" variant="outline" disabled={busy} onClick={asyncHandler(listProperties)}>
             {listing ? 'Loading properties…' : 'List properties'}
           </Button>}
           <Button size="sm" variant="outline" disabled={busy} onClick={asyncHandler(authorize)}>
             {stage === 'granted' ? 'Reconnect Google account' : 'Sign in with Google'}
           </Button>
+          {googleSignInApp(settingsQuery.data?.google, 'ga4') === GoogleApps.canonry && <OneClickSignInHelp />}
         </div>
         {stage === 'granted' && <>
           {properties?.length === 0 && <p className="text-copy-14 text-secondary">No properties found. Check the Google account or enter a property ID.</p>}

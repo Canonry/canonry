@@ -121,7 +121,7 @@ test.each([
   { source: 'Google Analytics', type: 'ga4', link: '#analytics', other: ['Use a service account'] },
 ])('$source signs in with your own Google app, and says where to set one up when it is missing', async ({ source, type, link, other }) => {
   const row = async () => within(await screen.findByRole('region', { name: new RegExp(source) }))
-  const offered = async () => (await row()).getAllByRole('button').map(each => each.textContent).filter(name => name !== 'Copy prompt')
+  const offered = async () => (await row()).getAllByRole('button').map(each => each.textContent).filter(name => name !== 'Copy prompt' && name !== '')
   const ready = open({ 'POST /google/connect': refusal('Stop here.') }, null, link)
   const connect = await (await row()).findByRole('button', { name: 'Connect' })
   expect(await offered()).toEqual(['Connect', ...other])
@@ -146,10 +146,17 @@ test.each([
     fireEvent.click(await (await row()).findByRole('button', { name: 'Sign in with Google' }))
     await waitFor(() => expect(preview.writes()).toEqual([expect.stringContaining('"type":"ga4"')]))
     expect(await offered()).toEqual(['Sign in with Google', ...other])
+    expect((await row()).getByRole('button', { name: /^Saves you a lot of time/ })).toBeTruthy()
     expect((await row()).getByRole('link', { name: 'Privacy' }).getAttribute('href')).toBe('https://canonry.ai/privacy')
     expect((await row()).queryByRole('link', { name: 'use your own Google app' })).toBeNull()
     return
   }
+  // The help opens on focus and on a tap, and closes with Escape.
+  const help = await (await row()).findByRole('button', { name: /^Saves you a lot of time.*doesn't save your Google access or your data/ })
+  fireEvent.focus(help)
+  expect(help.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.keyDown(help, { key: 'Escape' })
+  expect(help.getAttribute('aria-expanded')).toBe('false')
   fireEvent.click(await (await row()).findByRole('button', { name: 'Sign in with Google' }))
   await waitFor(() => expect(builtIn.writes()).toEqual([expect.stringContaining('"type":"gsc"')]))
   expect((await row()).getByRole('link', { name: 'use your own Google app' }).getAttribute('href')).toBe('/settings#google')

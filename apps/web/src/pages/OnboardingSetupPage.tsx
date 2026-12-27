@@ -20,6 +20,7 @@ import {
   putApiV1TelemetryMutation,
 } from '@canonry/canonry-api-client/react-query'
 import {
+  GoogleApps,
   ONBOARDING_FLOW_VERSION,
   ProviderNames,
   RunKinds,
@@ -69,6 +70,7 @@ import {
 import { asyncHandler } from '../lib/async-handler.js'
 import { startGoogleOAuthPopup, type GoogleOAuthConnectionType } from '../lib/google-oauth-popup.js'
 import { googleSignInApp } from '../lib/google-sign-in.js'
+import { OneClickSignInHelp } from '../components/project/GoogleSignIn.js'
 import { clearOnboardingDraft, readOnboardingDraft, writeOnboardingDraft } from '../lib/onboarding-draft.js'
 import { markOnboardingRunLaunched, onboardingErrorReason } from '../lib/onboarding-telemetry.js'
 import { cn } from '../lib/utils.js'
@@ -1430,9 +1432,12 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
                 : handleContinueGoogle
             }
             cancel={
-              <Button type="button" variant="outline" disabled={oauthBusyType !== null} onClick={handleSkipGoogle}>
-                Skip
-              </Button>
+              <>
+                {nextGoogleType !== null && googleSignInApp(settingsQuery.data?.google, nextGoogleType) === GoogleApps.canonry ? <OneClickSignInHelp /> : null}
+                <Button type="button" variant="outline" disabled={oauthBusyType !== null} onClick={handleSkipGoogle}>
+                  Skip
+                </Button>
+              </>
             }
             status={
               nextGoogleType !== null && googleConfigured
