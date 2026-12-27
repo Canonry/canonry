@@ -75,7 +75,7 @@ One project, one card, for Simple and Advanced alike. Under the title stand the 
 - **Charts** shows how each project is doing and which one needs a look. One switch sets what every card counts: **Mentioned**, **Cited** or **Visits**. The next picks **Non-brand** or **Branded** queries. A card has the project’s name, the day of its latest check, the rate, its change in points and a small line of its last 90 days. The whole card opens the project. Each card compares a project with its own history. Never pool projects.
 - **A drop elsewhere gets its own line.** When the picked number held but another query class or signal really fell, name that one under the rate with its own value and change. It never reads as the change of the number above it.
 - **Biggest drop first** is the order until someone picks another. The menu also has the biggest gain, lowest, highest and A to Z. A search field appears once there are more than ten projects. The view, the signal, the query type and the order stay as they were left in this browser.
-- **Visits only** holds the projects without AI checks, as smaller cards that open Activity.
+- **Visits only** holds the projects without AI checks, as smaller cards that open Activity. The server refuses a client embed the visits, so there it has no Visits, and such a project stays among the others as **Not measured**.
 - **Table** puts the same projects in rows: Mentioned, Cited, Visits in 30 days and the latest check. A column header sorts.
 
 Say why a number is missing: **Not measured**, **Not checked**, **Could not load**, “Visits are not connected” or “Visits are not synced yet”. A measured zero reads 0%. If the list of projects itself cannot be read, say so and offer **Try again**.

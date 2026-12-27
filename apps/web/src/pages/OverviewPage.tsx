@@ -57,6 +57,11 @@ type OverviewView = typeof VIEW_VALUES[number]
 const METRIC_VALUES = ['mentioned', 'cited', 'visits'] as const
 type OverviewMetric = typeof METRIC_VALUES[number]
 
+/** The server refuses the visits to a client embed. */
+const metricsHere = (): readonly OverviewMetric[] => isEmbed() ? ['mentioned', 'cited'] : METRIC_VALUES
+
+const METRIC_LABELS: Record<OverviewMetric, string> = { mentioned: 'Mentioned', cited: 'Cited', visits: 'Visits' }
+
 /** The table's columns that hold a number, each one a metric of the cards. */
 const OVERVIEW_COLUMNS: readonly { metric: OverviewMetric; label: string }[] = [
   { metric: 'mentioned', label: 'Mentioned' },
@@ -121,7 +126,7 @@ function readStoredPrefs(searchStr: string): OverviewPrefs {
   const viewOverride = urlOverviewViewOverride(searchStr)
   return {
     view: viewOverride ?? pickAllowed(stored.view, VIEW_VALUES, DEFAULT_PREFS.view),
-    metric: pickAllowed(stored.metric, METRIC_VALUES, DEFAULT_PREFS.metric),
+    metric: pickAllowed(stored.metric, metricsHere(), DEFAULT_PREFS.metric),
     queryClass: pickAllowed(stored.queryClass, QUERY_CLASS_VALUES, DEFAULT_PREFS.queryClass),
     order: pickAllowed(stored.order, ORDER_VALUES, DEFAULT_PREFS.order),
   }
@@ -727,7 +732,7 @@ export function OverviewPage() {
       })
       return {
         ...options,
-        enabled: Boolean(safeDashboard) && wantsGa && !statusKnownDisconnected,
+        enabled: Boolean(safeDashboard) && !embedded && wantsGa && !statusKnownDisconnected,
         retry: false,
       }
     }),
@@ -814,7 +819,7 @@ export function OverviewPage() {
         && gaRead.isError
         && !(statusLoaded && !gaRow)
         && apiErrorDetails(gaRead.error)?.reason !== 'integration-not-connected'
-      // An embed cannot read the sources' status, and nobody there can fix one, so it only says how old the visits are.
+      // The public demo cannot read the sources' status, and nobody there can fix one, so it only says how old the visits are.
       const updates: SourceUpdates = statusReading ? { state: 'working', last: null, old: false } : sourceUpdates(gaRow ?? {
         integration: StatusIntegrations.ga,
         state: IntegrationStates.ok,
@@ -980,7 +985,8 @@ export function OverviewPage() {
   const measuredCount = rowVms.filter(row => row.isMeasured).length
   // A summary that did not load says nothing about whether the project has AI checks.
   const unloadedCount = rowVms.filter(row => row.item.missingOverview).length
-  const hasOrMayHaveChecks = (row: ProjectRowVm) => row.isMeasured || Boolean(row.item.missingOverview)
+  // An embed has no visits, so there a project without checks stays among the others.
+  const hasOrMayHaveChecks = (row: ProjectRowVm) => row.isMeasured || Boolean(row.item.missingOverview) || embedded
   const showSearch = projects.length > 10 || searchQuery.trim().length > 0
 
   const orderItems = ORDER_VALUES.map(value => ({
@@ -997,6 +1003,7 @@ export function OverviewPage() {
   const tableVisitsOnlyRows = prefs.order === 'biggest-drop' ? sortedRows.filter(row => !hasOrMayHaveChecks(row)) : []
 
   const showFavorable = sortedRows.some(row => showsSentimentOverview(row.item.sentiment))
+  const columnCount = 5 + Number(showFavorable) + Number(!embedded)
 
   // A column's own order: highest first, then lowest first. The menu's other orders belong to no column.
   const columnDir = (metric: OverviewMetric): SortDir | null =>
@@ -1066,11 +1073,7 @@ export function OverviewPage() {
                 label="Show"
                 value={prefs.metric}
                 onChange={metric => updatePrefs({ metric })}
-                options={[
-                  { value: 'mentioned', label: 'Mentioned' },
-                  { value: 'cited', label: 'Cited' },
-                  { value: 'visits', label: 'Visits' },
-                ]}
+                options={metricsHere().map(value => ({ value, label: METRIC_LABELS[value] }))}
               />
             )}
             {(prefs.view === 'table' || prefs.metric !== 'visits') && (
@@ -1152,7 +1155,7 @@ export function OverviewPage() {
                   <col className="w-[136px] @max-[920px]:w-[98px]" />
                   <col className="w-[128px] @max-[920px]:w-[98px]" />
                   {showFavorable && <col className="w-[128px] @max-[920px]:w-[98px]" />}
-                  <col className="w-[184px] @max-[920px]:w-[130px]" />
+                  {!embedded && <col className="w-[184px] @max-[920px]:w-[130px]" />}
                   <col className="w-[224px] @max-[920px]:w-[150px]" />
                   <col className="w-11" />
                 </colgroup>
@@ -1160,12 +1163,12 @@ export function OverviewPage() {
                   <tr className="border-b border-(--line-control)">
                     <SortableHeader label="Project" dir={prefs.order === 'name' ? 'asc' : null}
                       onClick={() => updatePrefs({ order: prefs.order === 'name' ? 'biggest-drop' : 'name' })} />
-                    {OVERVIEW_COLUMNS.map(({ metric, label }) => (
+                    {OVERVIEW_COLUMNS.filter(({ metric }) => metricsHere().includes(metric)).map(({ metric, label }) => (
                       <Fragment key={metric}>
-                        {metric === 'visits' && showFavorable && (
+                        <SortableHeader label={label} dir={columnDir(metric)} onClick={() => sortByColumn(metric)} />
+                        {metric === 'cited' && showFavorable && (
                           <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary" title="Of the ratings in answers to branded queries">Favorable</th>
                         )}
-                        <SortableHeader label={label} dir={columnDir(metric)} onClick={() => sortByColumn(metric)} />
                       </Fragment>
                     ))}
                     <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
@@ -1179,7 +1182,7 @@ export function OverviewPage() {
                 <tbody>
                   {sortedRows.length === 0 ? (
                     <tr>
-                      <td colSpan={showFavorable ? 7 : 6} className="h-[60px] border-b border-(--line-row) text-copy-15 text-secondary">
+                      <td colSpan={columnCount} className="h-[60px] border-b border-(--line-row) text-copy-15 text-secondary">
                         <span role="status">No matches</span>
                       </td>
                     </tr>
@@ -1200,7 +1203,7 @@ export function OverviewPage() {
                         <>
                           {tableMeasuredRows.length > 0 && (
                             <tr className="border-b border-(--line-control)">
-                              <td colSpan={showFavorable ? 7 : 6} className="h-[72px] pt-6 align-middle text-copy-14 text-secondary">
+                              <td colSpan={columnCount} className="h-[72px] pt-6 align-middle text-copy-14 text-secondary">
                                 Visits only
                               </td>
                             </tr>
@@ -1267,7 +1270,7 @@ function OverviewProjectCard({
   // Visits come from their own read, so they can still show when the summary did not load.
   const waiting = metric !== 'visits' && pendingSummary
   const unavailable = metric !== 'visits' && !pendingSummary && row.item.missingOverview
-  const isVisits = metric === 'visits' || !row.isMeasured
+  const isVisits = metric === 'visits' || (!row.isMeasured && !isEmbed())
   const showOtherDrop = !isVisits
     && row.otherRealDrop !== null
     && ((metric === 'mentioned' ? row.selectedMentionDelta : row.selectedCitationDelta)?.real !== true)
@@ -1298,7 +1301,7 @@ function OverviewProjectCard({
     <div className="relative grid min-w-0">
       <Link
         data-card=""
-        to={row.isMeasured || unavailable ? '/projects/$projectName' : '/projects/$projectName/activity'}
+        to={row.isMeasured || unavailable || isEmbed() ? '/projects/$projectName' : '/projects/$projectName/activity'}
         params={{ projectName: row.name }}
         search={linkSearch}
         className="group flex min-w-0 flex-col overflow-hidden rounded-2xl bg-(--card) transition-colors hover:bg-(--card-on) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
@@ -1457,7 +1460,7 @@ function OverviewTableRow({
     to: '/projects/$projectName' | '/projects/$projectName/activity'
     params: { projectName: string }
     search?: { queryClass: 'branded' }
-  } = row.isMeasured || unavailable
+  } = row.isMeasured || unavailable || isEmbed()
     ? {
         to: '/projects/$projectName',
         params: { projectName: row.name },
@@ -1571,38 +1574,40 @@ function OverviewTableRow({
         </td>
       )}
 
-      <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
-        {row.visits.isPending ? (
-          <div className="h-4 w-16 animate-pulse rounded bg-(--picked)" aria-busy="true" />
-        ) : row.visits.failed ? (
-          <span className="text-copy-14 text-caution">Could not load</span>
-        ) : lacksVisits(row) ? (
-          <div className="flex flex-col items-start gap-0.5">
-            <span className="text-copy-14 text-secondary">Not connected</span>
-            {canConnect && <ConnectLink row={row} short />}
-          </div>
-        ) : row.visits.sessions === null ? (
-          <span className="text-copy-14 text-secondary">
-            {visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Not synced yet'}
-          </span>
-        ) : (
-          <div className="flex flex-col gap-0.5 tabular-nums">
-            <span className="text-copy-15 font-medium text-primary" title={`${row.visits.sessions.toLocaleString('en-US')} visits`}>
-              {formatNumber(row.visits.sessions)}
+      {!isEmbed() && (
+        <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
+          {row.visits.isPending ? (
+            <div className="h-4 w-16 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+          ) : row.visits.failed ? (
+            <span className="text-copy-14 text-caution">Could not load</span>
+          ) : lacksVisits(row) ? (
+            <div className="flex flex-col items-start gap-0.5">
+              <span className="text-copy-14 text-secondary">Not connected</span>
+              {canConnect && <ConnectLink row={row} short />}
+            </div>
+          ) : row.visits.sessions === null ? (
+            <span className="text-copy-14 text-secondary">
+              {visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Not synced yet'}
             </span>
-            {visitsEnded(row.visits) ? (
-              <span className="text-copy-14 text-secondary"><VisitsEnded visits={row.visits} /></span>
-            ) : visitsDelta ? (
-              <DeltaBadge
-                direction={visitsDelta.direction}
-                text={visitsDelta.text}
-                real={visitsDelta.real}
-                title={visitsDelta.title}
-              />
-            ) : null}
-          </div>
-        )}
-      </td>
+          ) : (
+            <div className="flex flex-col gap-0.5 tabular-nums">
+              <span className="text-copy-15 font-medium text-primary" title={`${row.visits.sessions.toLocaleString('en-US')} visits`}>
+                {formatNumber(row.visits.sessions)}
+              </span>
+              {visitsEnded(row.visits) ? (
+                <span className="text-copy-14 text-secondary"><VisitsEnded visits={row.visits} /></span>
+              ) : visitsDelta ? (
+                <DeltaBadge
+                  direction={visitsDelta.direction}
+                  text={visitsDelta.text}
+                  real={visitsDelta.real}
+                  title={visitsDelta.title}
+                />
+              ) : null}
+            </div>
+          )}
+        </td>
+      )}
 
       <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
         {pendingSummary ? (

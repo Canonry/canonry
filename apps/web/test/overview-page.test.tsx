@@ -1,4 +1,4 @@
-import { afterEach, expect, onTestFinished, test } from 'vitest'
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
@@ -79,6 +79,7 @@ const BETA = projectDtoSchema.parse({ id: 'proj_beta', name: 'beta', displayName
 /** A compact response, valid against the server's schema, with separate class populations. */
 function overviewWith(project: ProjectDto, whatChanged: ProjectOverviewWhatChangedDto) {
   const revision = whatChanged.mode === 'advanced' ? 3 : null
+  const unanswered = { numerator: null, denominator: null, rate: null, reason: 'no-population' }
   return projectOverviewSummaryDtoSchema.parse({
     project, whatChanged,
     queryClassScope: { queryClass: 'all', figures: ['queryCounts', 'visibilitySummary', 'competitorPressure'], note: 'All queries' },
@@ -90,7 +91,9 @@ function overviewWith(project: ProjectDto, whatChanged: ProjectOverviewWhatChang
         measurement: { state: 'measured', activeRevision: revision, measuredRevision: revision, awaitingSweep: false, pendingAssignmentCount: 0, completedAt: '2026-09-08T00:00:00.000Z' },
         availability: { state: 'available' },
       },
-      populations: [
+      populations: !whatChanged.latestCheck ? [
+        { queryClass: 'non-brand', queryCount: 2, answerCount: 0, mentionCoverage: unanswered, citationCoverage: unanswered },
+      ] : [
         { queryClass: 'non-brand', queryCount: 2, answerCount: 4, mentionCoverage: { numerator: 1, denominator: 4, rate: 0.25 }, citationCoverage: { numerator: 1, denominator: 2, rate: 0.5, unchecked: 2 } },
         { queryClass: 'branded', queryCount: 1, answerCount: 2, mentionCoverage: { numerator: 2, denominator: 2, rate: 1 }, citationCoverage: { numerator: 1, denominator: 2, rate: 0.5 } },
       ],
@@ -563,7 +566,6 @@ test.each([
 test.each([
   { reader: 'someone who can change it', offered: '/projects/beta/settings#analytics' },
   { reader: 'a viewer', account: { name: 'Vera', role: 'viewer' } as const, offered: null },
-  { reader: 'a client embed', config: { embed: { enabled: true } }, offered: null },
   { reader: 'the public demo', config: { demo: { enabled: true, readOnly: true, sampleData: true } }, offered: null },
 ])('a project without Google Analytics says so to $reader, with the way to its setup: $offered', async ({ account, config, offered }) => {
   window.__CANONRY_CONFIG__ = config
@@ -580,6 +582,30 @@ test.each([
   const row = within(screen.getByRole('link', { name: 'Beta Roofing' }).closest('tr')!)
   expect(row.getByText('Not connected')).toBeTruthy()
   expect(row.queryByRole('link', { name: /^Connect / })?.getAttribute('href') ?? null).toBe(offered)
+})
+
+// The server refuses the visits to an embed, so its Overview offers none, whatever was last picked in this browser.
+test('a client embed has no visits, also for a project without AI checks', async () => {
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
+  window.localStorage.setItem('canonry:overview', JSON.stringify({ metric: 'visits' }))
+  const visits = vi.fn(NO_ANALYTICS)
+  const { cards } = await renderOverviewOf({
+    projects: [ACME, BETA],
+    visits,
+    runs: () => [],
+    whatChanged: project => project.id === ACME.id ? whatChanged(project)
+      : { ...whatChanged(project), latestCheck: null, comparison: { state: 'unavailable', reason: 'not-measured' } },
+  })
+  await waitFor(() => expect(cards().map(card => card.textContent)).toEqual([expect.stringContaining('25.0%'), expect.stringContaining('Not checkedNot measured')]))
+  expect(cards()[1]!.getAttribute('href')).toBe('/projects/beta')
+  expect(screen.getAllByRole('radio').map(radio => radio.textContent)).toEqual(['Charts', 'Table', 'Mentioned', 'Cited', 'Non-brand', 'Branded'])
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  const table = await screen.findByRole('table')
+  expect([...table.querySelectorAll('th')].map(th => th.textContent)).toEqual(['Project', 'Mentioned', 'Cited', 'Latest check', 'Open'])
+  expect([...table.querySelectorAll('tbody tr')].map(row => row.querySelectorAll('td').length)).toEqual([5, 5])
+  expect(document.body.textContent).not.toMatch(/visits/i)
+  expect(visits).not.toHaveBeenCalled()
 })
 
 test('an initial pending summary cannot turn missing evidence into unmeasured metrics', async () => {
