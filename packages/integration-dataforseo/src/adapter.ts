@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import {
   SeoAdapterOutcomes, SeoCapabilities, SeoKeywordGapModes, SeoProviders, SeoTargetKinds,
   dollarsToMicros, emptySeoResults, normalizeHostname, registrableDomain, seoDeviceSchema, seoKeywordGapModeSchema, seoProfileInputSchema, seoRankingSettingsSchema, validationError,
-  type SeoAdapter, type SeoAdapterEstimate, type SeoAdapterRequest, type SeoAdapterResult,
+  type SeoAdapter, type SeoCapability, type SeoAdapterEstimate, type SeoAdapterRequest, type SeoAdapterResult,
   type SeoResults, type SeoTarget,
 } from '@canonry/canonry-contracts'
 import { dataForSeoFetch, DataForSeoTransportError, type DataForSeoCredentials } from './client.js'
@@ -204,13 +204,15 @@ function appendResults(target: SeoResults, source: SeoResults): void {
 }
 
 /** Construction is local and free. Configuration never probes the account. */
+export const DATAFORSEO_SEO_REPORTS: readonly SeoCapability[] = seoProfileInputSchema.shape.capabilities.element.options
+
 export function createDataForSeoAdapter(credentials: DataForSeoCredentials): SeoAdapter {
   const auth = { login: credentials.login.trim(), password: credentials.password }
   const accountKey = createHash('sha256').update(`dataforseo:${credentials.login.trim().toLowerCase()}`).digest('hex')
   return {
     provider: SeoProviders.dataforseo,
     accountKey,
-    capabilities: seoProfileInputSchema.shape.capabilities.element.options,
+    capabilities: DATAFORSEO_SEO_REPORTS,
     locations: googleLabsLocations,
     estimate,
     async execute(request, options): Promise<SeoAdapterResult> {

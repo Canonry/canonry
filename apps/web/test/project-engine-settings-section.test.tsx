@@ -470,9 +470,58 @@ test('moves an engine to another connected provider in one step, and offers only
   const reader = within(openRow('g-gemini')).getByLabelText<HTMLSelectElement>('Read through')
   expect([...reader.options].map(option => option.text)).toEqual(['Gemini', 'Gemini · cloro'])
   fireEvent.change(reader, { target: { value: 'cloro:gemini' } })
+  // Nothing is saved before the person has read what changes.
+  const move = screen.getByRole('group', { name: 'Move to Gemini · cloro' })
+  expect(within(move).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+    'The next AI check asks Gemini · cloro and no longer asks Gemini.',
+    'New answers start their own history. Earlier ones stay, and the two are not compared.',
+    'Answers no longer depend on the location you check from.',
+  ])
+  expect(onSave).not.toHaveBeenCalled()
+  fireEvent.click(within(move).getByRole('button', { name: 'Move engine' }))
   // It takes the engine's place, and the model picked for the old one goes with it.
   await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['cloro:gemini', 'cdp:chatgpt'], providerModels: {} }))
   await waitFor(() => expect(rowTrigger('g-gemini').textContent).toContain('Off'))
+})
+
+test('moves ChatGPT from OpenAI to OpenRouter and back, on the model in use where OpenRouter has it', async () => {
+  const openai = { name: 'openai', displayName: 'OpenAI', mode: 'api', modelConfigurable: true, defaultModel: 'gpt-5.4', knownModels: [], modelValidationPattern: { source: '^gpt-', flags: '' }, modelValidationHint: 'Use a GPT model ID.' }
+  const [gemini, cdp, openrouter] = openRouterSettings.providerCatalog
+  const onSave = renderSection(undefined, { name: 'demo', providers: ['openai'], providerModels: {} }, {
+    ...settings,
+    providers: [{ name: 'openai', displayName: 'OpenAI', configured: true }, { name: 'openrouter', displayName: 'OpenRouter', configured: true }],
+    providerCatalog: [gemini, cdp, openai, { ...openrouter, knownModels: [
+      { id: 'openai/gpt-5.4', displayName: 'GPT-5.4', tier: 'standard' }, { id: 'openai/gpt-6-luna', displayName: 'GPT-6 Luna', tier: 'flagship' },
+    ] }],
+  } as typeof settings)
+  await waitFor(() => expect(rowTrigger('g-openai')).toBeTruthy())
+  const pick = (row: string, value: string) => {
+    const reader = within(openRow(row)).getByLabelText<HTMLSelectElement>('Read through')
+    fireEvent.change(reader, { target: { value } })
+    return reader
+  }
+  const reader = pick('g-openai', 'openrouter:openai/gpt-5.4')
+  expect([...reader.options].map(option => option.text)).toEqual(['OpenAI', 'GPT-5.4 via OpenRouter'])
+  const notes = () => screen.getAllByRole('listitem').map(item => item.textContent)
+  expect(notes()).toEqual([
+    'The next AI check asks GPT-5.4 via OpenRouter and no longer asks OpenAI.',
+    'New answers start their own history. Earlier ones stay, and the two are not compared.',
+    'Answers no longer depend on the location you check from.',
+    'Each answer uses one web search and up to five results, so it can cite fewer sources.',
+    'OpenRouter bills you for these answers.',
+  ])
+  // Dropping the choice leaves everything as it was.
+  fireEvent.click(within(screen.getByRole('group', { name: 'Move to GPT-5.4 via OpenRouter' })).getByRole('button', { name: 'Cancel' }))
+  expect(reader.value).toBe('openai')
+  fireEvent.change(reader, { target: { value: 'openrouter:openai/gpt-5.4' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Move engine' }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['openrouter:openai/gpt-5.4'], providerModels: {} }))
+
+  await waitFor(() => expect(rowTrigger('g-openai').textContent).toContain('Off'))
+  pick('g-openrouter:openai/gpt-5.4', 'openai')
+  expect(notes()).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: 'Move engine' }))
+  await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ expectedConfigRevision: 4, providers: ['openai'], providerModels: {} }))
 })
 
 test('groups connected services and keeps their profile order when choosing engines', async () => {

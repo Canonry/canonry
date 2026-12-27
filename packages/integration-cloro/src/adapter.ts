@@ -3,7 +3,7 @@ import { z } from 'zod'
 import {
   SeoAdapterOutcomes, SeoCapabilities, SeoMarketRankingSearchStatuses, SeoProviders, SeoTargetKinds,
   compareText, countryOfCriterion, countryOfName, emptySeoResults, normalizeHostname, registrableDomain, seoDeviceSchema, seoRankingSettingsSchema, validationError,
-  type SeoAdapter, type SeoAdapterEstimate, type SeoAdapterReceipt, type SeoAdapterRequest, type SeoAdapterResult, type SeoMarketRanking, type SeoTarget,
+  type SeoAdapter, type SeoCapability, type SeoAdapterEstimate, type SeoAdapterReceipt, type SeoAdapterRequest, type SeoAdapterResult, type SeoMarketRanking, type SeoTarget,
 } from '@canonry/canonry-contracts'
 import { cloroFetch, CloroTransportError, costMicros, REQUEST_DEADLINE_MS, type CloroCredentials } from './client.js'
 
@@ -264,6 +264,8 @@ async function resolveRedirect(auth: CloroCredentials, redirect: string, signal?
 }
 
 /** Construction is local and free. Configuration never probes the account. */
+export const CLORO_SEO_REPORTS: readonly SeoCapability[] = [SeoCapabilities['market-rankings']]
+
 export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter {
   const auth = { apiKey: credentials.apiKey.trim(), creditMicros: credentials.creditMicros }
   // cloro accounts have no login, so the funding identity is a hash of the key: a new key is a new ledger.
@@ -271,7 +273,7 @@ export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter
   return {
     provider: SeoProviders.cloro,
     accountKey,
-    capabilities: [SeoCapabilities['market-rankings']],
+    capabilities: CLORO_SEO_REPORTS,
     requestTimeoutMs: REQUEST_DEADLINE_MS,
     maxRankingDepth: MAX_DEPTH,
     estimate(request): SeoAdapterEstimate {

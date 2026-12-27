@@ -43,6 +43,7 @@ import { ApiKeysSection } from '../components/settings/ApiKeysSection.js'
 import { ConnectionMark } from '../components/settings/ConnectionMark.js'
 import { GoogleOAuthConfigForm } from '../components/settings/GoogleOAuthConfigForm.js'
 import { ProviderConnectionsSection } from '../components/settings/ProviderConfigForm.js'
+import { SeoAccountsPanel } from '../components/settings/SeoAccountsPanel.js'
 import { AdminOnly } from '../components/shared/AccessControls.js'
 import { AuditHistoryPanel } from '../components/shared/AuditHistoryPanel.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../components/shared/SegmentedRadioGroup.js'
@@ -55,7 +56,6 @@ import { asyncHandler } from '../lib/async-handler.js'
 import { DOCS_LINKS } from '../lib/docs-links.js'
 import { formatSweepDay } from '../lib/format-helpers.js'
 import { CHECKING_HEALTH_SNAPSHOT, serviceStatusTooltip } from '../lib/health-helpers.js'
-import { seoReportNames } from '../lib/seo-report-names.js'
 import { addToast } from '../lib/toast-store.js'
 import { toneFromService } from '../lib/tone-helpers.js'
 import { forgetProviderConnectionTests } from '../queries/provider-connection-tests.js'
@@ -168,7 +168,6 @@ function DataSourcesTab({
   const [backlinksError, setBacklinksError] = useState<string | null>(null)
 
   const seoAvailable = seoContextQuery.data?.available === true
-  const seoConnections = seoContextQuery.data?.connections ?? []
 
   const latestReadySync = useMemo(
     () => (backlinksSyncsQuery.data ?? []).find(sync => sync.status === 'ready') ?? (backlinksLatestQuery.data?.status === 'ready' ? backlinksLatestQuery.data : null),
@@ -292,26 +291,8 @@ function DataSourcesTab({
         onToggle={next => onToggleRow('s-seo', next)}
         buttonRef={el => registerButtonRef('s-seo', el)}
       >
-        <p>Rankings, search demand and gaps. The accounts and their spending limit are set in the configuration file of this install. Each project chooses between them in its own settings, under Connections.</p>
-        {seoContextQuery.isPending ? (
-          <p role="status" className="text-copy-14 text-secondary">Loading search data capabilities…</p>
-        ) : seoContextQuery.isError ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p role="alert" className="text-copy-14 text-negative">Could not load search data status.</p>
-            <Button type="button" size="sm" variant="outline" onClick={() => { void seoContextQuery.refetch() }}>Retry</Button>
-          </div>
-        ) : seoConnections.length > 0 ? (
-          <ul className="max-w-[640px] divide-y divide-(--line-row) border-y border-(--line-row)">
-            {seoConnections.map(connection => (
-              <li key={connection.id} className="py-2.5">
-                <p className="text-copy-14 text-primary">{connection.label}</p>
-                <p className="text-copy-13 text-secondary">{seoReportNames(connection.capabilities).join(', ')}</p>
-              </li>
-            ))}
-          </ul>
-        ) : shouldShowDashboardResourceLinks() ? (
-          <p><a href={DOCS_LINKS.searchData} target="_blank" rel="noopener noreferrer">See how to add an account</a></p>
-        ) : null}
+        <p>Rankings, search demand and gaps. Each project picks between these accounts in its own settings, under Connections.</p>
+        {isAdmin ? <SeoAccountsPanel /> : <p>View only</p>}
       </SettingRow>
 
       <SettingRow

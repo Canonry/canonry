@@ -199,6 +199,9 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'DELETE /api/v1/settings/providers/{name}': 'included',
   'POST /api/v1/settings/providers/reload': 'included',
   'POST /api/v1/settings/providers/{name}/test': 'included',
+  'GET /api/v1/settings/seo': 'included',
+  // MCP takes no credentials here either, only limits, labels and switches.
+  'PUT /api/v1/settings/seo': 'included',
   'PUT /api/v1/settings/google': 'deferred',
   'POST /api/v1/snapshot': 'included',
   'PUT /api/v1/settings/bing': 'deferred',

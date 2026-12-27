@@ -115,6 +115,7 @@ const AUDIT_ACTION_LABELS = {
   'indexnow.key-set': 'Added an IndexNow key',
   'indexnow.key-updated': 'Changed the IndexNow key',
   'indexnow.key-removed': 'Removed the IndexNow key',
+  'seo.settings.updated': 'Changed the search data accounts or their spending limits',
   'seo.profile.updated': 'Changed the search data settings',
   'seo.sync.requested': 'Started an update of search data',
   'seo.sync.cancelled': 'Cancelled an update of search data',

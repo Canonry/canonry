@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   ANSWER_ENGINE_IDENTITIES,
   aiReferralEngineSchema,
-  sameAnswerProviders,
+  engineReaders,
+  openRouterReader,
   PROVIDER_NAMES,
   SWEEP_PROVIDER_IDS,
 } from '../src/index.js'
@@ -44,10 +45,21 @@ describe('ANSWER_ENGINE_IDENTITIES', () => {
     expect(PROVIDER_NAMES.filter((provider) => !mapped.has(provider))).toEqual(['local', 'openrouter'])
   })
 
-  it('finds the other providers that read the same answers, also for a surface that is no engine', () => {
+  it('finds the providers that can stand in for an engine, also for a surface that is no engine', () => {
     const connected = ['openai', 'gemini', 'cdp:chatgpt', 'cloro:aimode', 'cloro:bing-aimode', 'dataforseo:aimode', 'dataforseo:chatgpt', 'openrouter:openai/gpt', 'openrouter:google/gemini', 'exa:standard', 'parallel:standard', 'local']
-    expect(sameAnswerProviders('openai', connected)).toEqual(['cdp:chatgpt', 'dataforseo:chatgpt'])
-    expect(sameAnswerProviders('dataforseo:aimode', connected)).toEqual(['cloro:aimode'])
-    for (const provider of ['gemini', 'cloro:bing-aimode', 'openrouter:openai/gpt', 'exa:standard', 'local']) expect(sameAnswerProviders(provider, connected)).toEqual([])
+    expect(engineReaders('openai', connected)).toEqual(['cdp:chatgpt', 'dataforseo:chatgpt', 'openrouter:openai/gpt'])
+    expect(engineReaders('openrouter:google/gemini', connected)).toEqual(['gemini'])
+    expect(engineReaders('dataforseo:aimode', connected)).toEqual(['cloro:aimode'])
+    for (const provider of ['cloro:bing-aimode', 'openrouter:mistralai/large', 'exa:standard', 'local']) expect(engineReaders(provider, connected)).toEqual([])
+  })
+
+  it('keeps the current model on OpenRouter where it is listed, else takes the recommended one', () => {
+    const listed = ['openai/gpt-5.4', 'openai/gpt-6-luna', 'anthropic/claude-sonnet-4.5', 'mistralai/large']
+    expect(openRouterReader('openai', 'gpt-5.4', listed)).toBe('openrouter:openai/gpt-5.4')
+    expect(openRouterReader('claude', 'claude-sonnet-4-5-20250929', listed)).toBe('openrouter:anthropic/claude-sonnet-4.5')
+    expect(openRouterReader('openai', 'gpt-4.1', listed)).toBe('openrouter:openai/gpt-6-luna')
+    expect(openRouterReader('cloro:chatgpt', null, listed)).toBe('openrouter:openai/gpt-6-luna')
+    // Nothing listed for the engine, a surface no model answers, and a route that is there already.
+    for (const [provider, model] of [['gemini', 'gemini-3'], ['cloro:aimode', null], ['muse', 'muse-spark'], ['openrouter:openai/gpt-5.4', null]] as const) expect(openRouterReader(provider, model, listed)).toBeNull()
   })
 })

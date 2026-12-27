@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link, useRouter } from '@tanstack/react-router'
 import {
   SeoCapabilities, SeoScopeKinds, SeoTargetKinds,
   type SeoCapability, type SeoContext, type SeoProfile,
@@ -9,6 +10,7 @@ import {
   putApiV1ProjectsByNameSeoProfilesByIdMutation,
 } from '@canonry/canonry-api-client/react-query'
 import { heyClient, shouldShowDashboardResourceLinks } from '../../api.js'
+import { useAccount } from '../../contexts/account-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { DOCS_LINKS } from '../../lib/docs-links.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
@@ -84,6 +86,8 @@ export function RankingsStart({ projectName, site, context, mayUpdate, onSaved }
   mayUpdate: boolean
   onSaved: (profile: SeoProfile) => void
 }) {
+  const { isAdmin } = useAccount()
+  const hasRouter = Boolean(useRouter({ warn: false }) as unknown)
   const [open, setOpen] = useState(false)
   const sources = siteSources(context)
   const step = rankingsStart(mayUpdate, context.access.canWrite, site !== null, sources.length > 0)
@@ -92,7 +96,9 @@ export function RankingsStart({ projectName, site, context, mayUpdate, onSaved }
       <EmptyState
         title="No search data yet"
         action={step === 'start' ? <Button type="button" size="lg" onClick={() => setOpen(true)}>Get search data</Button>
-          : step === 'add-account' && shouldShowDashboardResourceLinks() && (
+          : step === 'add-account' && isAdmin && hasRouter ? (
+            <Button asChild size="lg"><Link to="/settings" hash="seo-sources">Add an account</Link></Button>
+          ) : step === 'add-account' && shouldShowDashboardResourceLinks() && (
             <Button asChild size="lg" variant="outline">
               <a href={DOCS_LINKS.searchData} target="_blank" rel="noopener noreferrer">{sources.length ? 'See how to set it up' : 'See how to add an account'}</a>
             </Button>

@@ -5,12 +5,13 @@ import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SeoRepository, projects, queries } from '@canonry/canonry-db'
-import { SeoAdapterOutcomes, SeoCapabilities, SeoCompetitorSorts, SeoProviders, SeoKeywordGapKinds, SeoKeywordGapModes, SeoKeywordGapSorts, agentViewContextSchema, emptySeoResults, seoCompetitorListSchema, seoKeywordGapListSchema, seoKeywordMetricsListSchema, seoQuoteSchema, seoRunSchema, seoTrendsSchema, type SeoAdapter, type SeoMarketRanking } from '@canonry/canonry-contracts'
+import { SeoAdapterOutcomes, SeoCapabilities, SeoCompetitorSorts, SeoProviders, SeoKeywordGapKinds, SeoKeywordGapModes, SeoKeywordGapSorts, agentViewContextSchema, emptySeoResults, seoCompetitorListSchema, seoKeywordGapListSchema, seoKeywordMetricsListSchema, seoQuoteSchema, seoRunSchema, seoTrendsSchema, type SeoAdapter, type SeoMarketRanking, type SeoSettingsDto, type SeoSettingsUpdate } from '@canonry/canonry-contracts'
 import { eq } from 'drizzle-orm'
 import type { ApiRoutesOptions } from '@canonry/canonry-api-routes'
 import { createSeoHarness, seedSeoEvidence, seedSeoKey, seoProfileFixture } from '../../api-routes/test/seo-fixture.js'
 import { ApiClient } from '../src/client.js'
 import { SEO_CLI_COMMANDS } from '../src/cli-commands/seo.js'
+import { SETTINGS_CLI_COMMANDS } from '../src/cli-commands/settings.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 import { createCanonryMcpServer, type CanonryMcpScope } from '../src/mcp/server.js'
 import { readAeroViewEvidence } from '../src/agent/view-context.js'
@@ -97,6 +98,46 @@ describe('SEO public transport parity', () => {
     expect(await h.api(h.root).getSeoProfile('alpha', 'us')).toMatchObject({ ...seoProfileFixture, connectionId: 'second', revision: 2 })
     expect((await h.api(h.root).getSeoContext('alpha')).connections.map(item => item.maxRankingDepth)).toEqual([undefined, undefined, 30])
     expect(h.requested).toEqual([])
+  })
+
+  it('changes SEO limits and accounts from the CLI in dollars, and keeps credentials out of MCP', async () => {
+    const saved: SeoSettingsUpdate[] = []
+    const settings: SeoSettingsDto = {
+      enabled: true, editable: true, notEditableReason: null, revision: 'one',
+      limits: { maxRunCostMicros: 5_000_000, accountDailyLimitMicros: 10_000_000, accountMonthlyLimitMicros: 50_000_000, projectMonthlyLimitMicros: 25_500_000 },
+      accounts: [{ id: 'rankings', provider: 'cloro', label: 'Rankings', enabled: true, source: 'own', aiAnswers: false, savedFields: ['apiKey', 'creditMicros'], prices: { creditMicros: 800 }, reports: ['market-rankings'], projectCount: 2 }],
+      providers: [{ id: 'cloro', displayName: 'cloro', keyUrl: 'https://example.test', reports: ['market-rankings'], keySavedForAiAnswers: false, fields: [{ key: 'apiKey', label: 'API key', kind: 'secret' }, { key: 'creditMicros', label: 'Price', kind: 'usd-micros' }] }],
+    }
+    const h = await fixture({ getSeoSettings: () => settings, onSeoSettingsUpdate: input => { saved.push(input); return settings } })
+    const output = configureCli(h.url, h.root)
+    const run = (...args: string[]) => dispatchRegisteredCommand(['settings', 'seo', ...args], 'text', SETTINGS_CLI_COMMANDS)
+    await run()
+    const shown = output.mock.calls.map(call => String(call[0])).join('\n')
+    expect(shown).toContain('$5 per update · $10 per account a day · $50 per account a month · $25.5 per project a month')
+    expect(shown).toContain('Rankings (rankings, cloro): on · own credentials')
+    await run('limits', '--per-update', '2.5', '--if-revision', 'one')
+    await run('account', 'rankings', '--set', 'creditMicros=0.0009', '--set', 'apiKey=a=b', '--ai-answers', 'on')
+    await run('remove-account', 'rankings')
+    expect(saved.splice(0)).toEqual([
+      { limits: { maxRunCostMicros: 2_500_000 }, expectedRevision: 'one' },
+      { accounts: { rankings: { aiAnswers: true, values: { creditMicros: 900, apiKey: 'a=b' } } } },
+      { accounts: { rankings: null } },
+    ])
+    for (const args of [['limits'], ['limits', '--per-day', '0'], ['account', 'rankings', '--set', 'apiKey'], ['account', 'rankings', '--ai-answers', 'yes'], ['account', 'rankings', '--enable', '--disable']]) await expect(run(...args)).rejects.toThrow()
+
+    const server = createCanonryMcpServer({ tiers: ['core', 'setup'], credentialScopes: ['*'], scope: 'all', clientFactory: () => h.api(h.root) })
+    const client = new Client({ name: 'seo-settings', version: '1' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    await client.connect(clientTransport)
+    cleanup.push(async () => { await client.close(); await server.close() })
+    expect((await client.callTool({ name: 'canonry_seo_settings_get', arguments: {} })).structuredContent).toEqual(settings)
+    const refused = await client.callTool({ name: 'canonry_seo_settings_update', arguments: { accounts: { rankings: { values: { apiKey: 'secret' } } } } })
+    expect(refused.isError).toBe(true)
+    expect(saved).toEqual([])
+    // A key that only reads or writes one project cannot see or change them.
+    await expect(h.api(h.reader).getSeoSettings()).rejects.toThrow()
+    await expect(h.api(h.runner).updateSeoSettings({ enabled: false })).rejects.toThrow()
   })
 
   it('runs an exact narrow-grant refresh through MCP without widening authority', async () => {

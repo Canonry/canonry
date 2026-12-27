@@ -2,9 +2,29 @@
 
 Phase one adds stored keyword metrics, ranked keywords and domain intelligence through a provider-neutral adapter contract. DataForSEO Labs is the first adapter. Market rankings add the project's Google position for its tracked queries, searched from each market's location (DataForSEO's live Google results). Refresh runs on request or on a project schedule; this does not add Lighthouse, performance audits or a crawler.
 
+## Add an account
+
+On an install you run yourself, an administrator adds accounts in **Settings → Search data**: the provider, a name, its login or key, and four spending limits. The same settings are open to the CLI and to an API key with `settings.write`:
+
+```bash
+canonry settings seo                       # accounts, limits and the fields each provider takes
+canonry settings seo limits --per-update 5 --per-day 10 --per-month 50 --per-project-month 25
+canonry settings seo account search --provider dataforseo --label 'Search data' --set login='<login>' --set password='<password>'
+canonry settings seo account ranks --provider cloro --set creditMicros=0.0008   # runs on the key saved for AI answers
+canonry settings seo account search --ai-answers on
+canonry settings seo remove-account ranks
+```
+
+Amounts are US dollars here, including a price such as `creditMicros`. The API is `GET` and `PUT /api/v1/settings/seo`, where amounts are integer microUSD. Saving checks the shape of an account, not whether its provider accepts it: the first update shows that. It starts no update and spends nothing.
+
+- **Secrets go one way.** A read names the saved fields and never returns a login, password or key. MCP can read these settings, change limits, rename an account and turn things on or off (`canonry_seo_settings_get`, `canonry_seo_settings_update`), but takes no credential.
+- **An account keeps its provider.** Add a second account for another provider, then [move a report to it](#switching-the-source), so the two histories stay apart.
+- **Accepted updates finish first.** While an update is queued or running on an account, its credentials cannot change and it cannot be turned off or removed. The same holds for the AI answers key it runs on.
+- **Removing an account keeps its results.** Reports that read from it need another account before their next update.
+
 ## Host configuration
 
-Credentials and financial policy live in the host config file and reload when it changes. A temporary read or validation failure pauses dispatch without cancelling queued refreshes. Neither credentials nor financial policy appears in customer API, CLI, MCP, browser or Aero responses: a refusal names which limit refused it (the per-run cap, the account's daily or monthly budget, or the project's monthly budget) and when a budget resets, never an amount or a config key. Hosted administrators cannot change this policy.
+Settings writes to the `seo` section of the host config file. You can edit that file directly, and it reloads when it changes. A temporary read or validation failure pauses dispatch without cancelling queued refreshes. No credential appears in API, CLI, MCP, browser or Aero responses, and spending limits appear only in the settings above. A refused refresh names which limit refused it (the per-run cap, the account's daily or monthly budget, or the project's monthly budget) and when a budget resets, never an amount or a config key. A `hosted` install is set up in the file alone: its administrators can neither read an amount nor change anything here.
 
 ```yaml
 seo:
@@ -30,8 +50,8 @@ Amounts are integer microUSD: 1,000,000 equals one US dollar. These are example 
 
 DataForSEO and cloro sell both SEO data and [AI answers](providers/answer-services.md), so one account is enough for both. Save it in either place:
 
-- **With the AI engine keys.** Save it once in **Settings → Provider connections** or with `canonry settings provider dataforseo --api-key 'login:password'`, then leave `login` and `password` (or cloro's `apiKey`) out of the SEO connection.
-- **On the SEO connection**, as in the example above. Add `aiAnswers: true` to that connection to let a `self-hosted` install use it for AI answers too. Without it, AI answers never spend from that account. A `hosted` install ignores the setting, because that account pays for its customers' SEO data.
+- **With the AI engine keys.** Save it once in **Settings → Provider connections** or with `canonry settings provider dataforseo --api-key 'login:password'`. The SEO account then signs in with that key: leave `login` and `password` (or cloro's `apiKey`) out of it.
+- **On the SEO account.** Tick **Also use this account for AI answers**, or set `aiAnswers: true` on the connection, to let a `self-hosted` install use it for AI answers too. Without it, AI answers never spend from that account. A `hosted` install ignores the setting, because that account pays for its customers' SEO data.
 
 ```yaml
 providers:
@@ -48,9 +68,9 @@ seo:
   # policy as above
 ```
 
-Credentials saved where they are used always win, so two accounts still work side by side. Nothing is copied from one place to the other, and existing settings keep working unchanged. A connection with no account in either place is left out until one is saved. The spending limits in `seo.policy` cover SEO data only; AI answers follow the request limits of their own provider connection. While `aiAnswers` is on, disconnecting the provider in Settings removes only its own key; set it to `false` to stop AI answers on the shared account.
+Credentials saved where they are used always win, so two accounts still work side by side. Nothing is copied from one place to the other, and existing settings keep working unchanged. A connection with no account in either place is left out until one is saved. The spending limits in `seo.policy` cover SEO data only; AI answers follow the request limits of their own provider connection. While `aiAnswers` is on, disconnecting the provider in Settings removes only its own key; turn it off to stop AI answers on the shared account.
 
-Canonry recognizes a DataForSEO account by its login and a cloro account by its key. After a cloro key changes, SEO refreshes still queued on the old key are cancelled, and the account's daily and monthly spending limits start again from zero. The project's monthly limit carries on. Change the key when no SEO refresh is running.
+Canonry recognizes a DataForSEO account by its login and a cloro account by its key. After a cloro key changes, SEO refreshes still queued on the old key are cancelled, and the account's daily and monthly spending limits start again from zero. The project's monthly limit carries on. Settings refuses the change while an SEO refresh is queued or running.
 
 The dashboard and Aero name a source by its connection `label`, never by the vendor behind it. Provider ids and vendor dataset prefixes stay in API, CLI and MCP provenance for operators; choose the label you want clients to read.
 
@@ -103,6 +123,16 @@ canonry seo profile set example market-rankings --connection rankings
 Everything else in the profile stays, and its schedule now uses the new source. Switching reads and buys nothing: earlier results stay on the page until the next refresh. A connection is offered only when it supplies every dataset in the profile, so tracked queries can move to cloro while your rankings stay on DataForSEO. If the new source checks fewer results (`maxRankingDepth`), `depth` is shortened to that, and stays there after a switch back until you raise it. The save is refused, with the reason, when the source cannot use the profile's locations.
 
 Two sources count differently, so Canonry never compares them. The [trends read](#dashboard) returns the readings of the current source in `points` and `changes`, names it in `source`, and lists readings from before a switch in `earlierSources`. Switching back continues the first history. A new key or login on the same connection does not start a new history. Give a different vendor its own connection id: changing `provider` under the same id ends the comparison without keeping the earlier readings apart.
+
+### Adding a provider
+
+A provider needs code before anyone can pick it. Write an integration package that implements `SeoAdapter`, then add:
+
+1. Its id to `seoProviderSchema` in `packages/contracts`.
+2. Its connection fields to `packages/config/src/seo.ts`.
+3. One entry in `packages/canonry/src/seo-vendors.ts`: name, the reports it supplies, the fields Settings asks for and how to build the adapter.
+
+Settings, the CLI, the API, the source menus and the spending limits read that entry. A provider that also sells AI answers has a second, equally small step in [Answer services](providers/answer-services.md).
 
 ## Scheduled refresh
 

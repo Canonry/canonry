@@ -1,5 +1,7 @@
 import { SeoFundingModes } from '@canonry/canonry-config'
-import type { SeoAdapter, SeoProvider } from '@canonry/canonry-contracts'
+import { SeoRunStatuses, operationInProgress, type SeoAdapter, type SeoProvider } from '@canonry/canonry-contracts'
+import { seoJobs, type DatabaseClient } from '@canonry/canonry-db'
+import { and, inArray } from 'drizzle-orm'
 import type { CanonryConfig, ProviderConfigEntry } from './config.js'
 import { seoVendorOf, type SeoConnection } from './seo-vendors.js'
 
@@ -45,8 +47,18 @@ export function providerEntryWithAccount(name: string, config: AccountConfig): P
   return borrowed ? { ...entry, apiKey: borrowed.apiKey } : entry
 }
 
-/** Whether an enabled SEO connection runs on the key saved for this provider. */
-export function suppliesSeoAccount(name: string, config: AccountConfig): boolean {
-  return config.seo?.enabled === true && Object.values(config.seo.connections)
-    .some(connection => connection.provider === name && connection.enabled && seoVendorOf(connection).usesSavedKey(connection))
+/** The enabled SEO connections that run on the key saved for this provider. */
+export function seoAccountsOnKey(name: string, config: AccountConfig): string[] {
+  if (config.seo?.enabled !== true) return []
+  return Object.entries(config.seo.connections)
+    .filter(([, connection]) => connection.provider === name && connection.enabled && seoVendorOf(connection).usesSavedKey(connection))
+    .map(([id]) => id)
+}
+
+/** Accepted work keeps the account it was priced and started on, so nothing may change that account under it. */
+export function assertSeoAccountsIdle(db: DatabaseClient, connectionIds: readonly string[]): void {
+  if (connectionIds.length === 0) return
+  const active = db.select({ id: seoJobs.connectionId }).from(seoJobs)
+    .where(and(inArray(seoJobs.connectionId, [...connectionIds]), inArray(seoJobs.status, [SeoRunStatuses.queued, SeoRunStatuses.running]))).get()
+  if (active) throw operationInProgress('A search data update is running on this account. Wait until it ends, or cancel it, and save again.', { reason: 'seo-update-active', accountId: active.id })
 }

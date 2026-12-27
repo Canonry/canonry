@@ -1,5 +1,6 @@
 import { AiReferralEngines, type AiReferralEngine } from './ai-referral-engine.js'
 import { isSharedAnswerSurface } from './answer-service.js'
+import { OPENROUTER_RECOMMENDED_SWEEP_MODELS, isOpenRouterRoute, openRouterRouteModel, openRouterRouteName } from './provider.js'
 import { SweepProviderIds } from './providers.js'
 
 /**
@@ -93,20 +94,49 @@ export const ANSWER_ENGINE_IDENTITIES: Readonly<Record<AiReferralEngine, AnswerE
   },
 }
 
+/** The OpenRouter publisher whose models answer behind each engine. */
+const ENGINE_PUBLISHERS: Partial<Record<AiReferralEngine, string>> = {
+  [AiReferralEngines.chatgpt]: 'openai',
+  [AiReferralEngines.gemini]: 'google',
+  [AiReferralEngines.claude]: 'anthropic',
+  [AiReferralEngines.perplexity]: 'perplexity',
+}
+
 /**
- * What a sweep provider answers as, for finding other ways to read the same
- * answers: its engine, else the public surface an answer-service route reads
- * (`aimode` of `cloro:aimode`). Null for a provider that nothing else can stand in for.
+ * What a sweep provider can be swapped within: its engine, else the public
+ * surface an answer-service route reads (`aimode` of `cloro:aimode`). An
+ * OpenRouter route belongs to the engine of its model's publisher here and
+ * only here: reports still count it as no engine's product. Null for a
+ * provider that nothing else can stand in for.
  */
-function answerSurface(provider: string): string | null {
-  const identity = Object.values(ANSWER_ENGINE_IDENTITIES).find(entry => entry.sweepProviders.includes(provider))
+function swapGroup(provider: string): string | null {
+  const publisher = openRouterRouteModel(provider)?.split('/')[0]
+  const identity = Object.values(ANSWER_ENGINE_IDENTITIES)
+    .find(entry => entry.sweepProviders.includes(provider) || (publisher !== undefined && ENGINE_PUBLISHERS[entry.engine] === publisher))
   if (identity) return identity.engine
   const [, profile = '', ...rest] = provider.split(':')
   return rest.length === 0 && isSharedAnswerSurface(profile) ? `:${profile}` : null
 }
 
-/** The other providers in a list that read the same engine's answers as this one, in list order. */
-export function sameAnswerProviders(provider: string, candidates: readonly string[]): string[] {
-  const surface = answerSurface(provider)
-  return surface === null ? [] : candidates.filter(candidate => candidate !== provider && answerSurface(candidate) === surface)
+/** The other providers in a list that can take this one's place for the same engine, in list order. */
+export function engineReaders(provider: string, candidates: readonly string[]): string[] {
+  const group = swapGroup(provider)
+  return group === null ? [] : candidates.filter(candidate => candidate !== provider && swapGroup(candidate) === group)
+}
+
+/**
+ * The OpenRouter route that can take a provider's place: the model it answers
+ * with now where OpenRouter lists it, else the model recommended for that
+ * engine. Null when OpenRouter lists neither.
+ */
+export function openRouterReader(provider: string, model: string | null, listedModels: readonly string[]): string | null {
+  if (isOpenRouterRoute(provider)) return null
+  const group = swapGroup(provider)
+  const publisher = Object.entries(ENGINE_PUBLISHERS).find(([engine]) => engine === group)?.[1]
+  if (!publisher) return null
+  // One maker writes 4-5 where OpenRouter writes 4.5, and dates its ids.
+  const plain = (id: string) => id.replaceAll('.', '-').replace(/-\d{8}$/, '')
+  const listed = listedModels.find(id => model !== null && plain(id) === plain(`${publisher}/${model}`))
+    ?? OPENROUTER_RECOMMENDED_SWEEP_MODELS.find(({ id }) => id.startsWith(`${publisher}/`) && listedModels.includes(id))?.id
+  return listed ? openRouterRouteName(listed) : null
 }

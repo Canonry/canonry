@@ -21033,6 +21033,116 @@ export type SchedulePreviewDto = {
     nextRunAt: string | null;
 };
 
+export type SeoSettingsDto = {
+    enabled: boolean;
+    editable: boolean;
+    notEditableReason: string | null;
+    revision: string;
+    /**
+     * Null until someone sets them. No account can be added before.
+     */
+    limits: {
+        /**
+         * The most one update may cost.
+         */
+        maxRunCostMicros: number;
+        /**
+         * The most one account may spend in a day.
+         */
+        accountDailyLimitMicros: number;
+        /**
+         * The most one account may spend in a month.
+         */
+        accountMonthlyLimitMicros: number;
+        /**
+         * The most one project may spend in a month.
+         */
+        projectMonthlyLimitMicros: number;
+    } | null;
+    accounts: Array<{
+        id: string;
+        provider: 'dataforseo' | 'cloro';
+        label: string;
+        enabled: boolean;
+        source: 'own' | 'ai-answers' | 'missing';
+        /**
+         * Whether AI answers may run on this account's own credentials. That spending is outside `limits`.
+         */
+        aiAnswers: boolean;
+        savedFields: Array<string>;
+        /**
+         * Saved `usd-micros` fields by key.
+         */
+        prices: {
+            [key: string]: number;
+        };
+        reports: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
+        /**
+         * Projects with a saved SEO profile that reads from this account.
+         */
+        projectCount: number;
+    }>;
+    providers: Array<{
+        id: 'dataforseo' | 'cloro';
+        displayName: string;
+        keyUrl: string;
+        reports: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
+        fields: Array<{
+            key: string;
+            label: string;
+            kind: 'text' | 'secret' | 'usd-micros';
+            help?: string;
+        }>;
+        /**
+         * Whether an account can be added without credentials of its own.
+         */
+        keySavedForAiAnswers: boolean;
+    }>;
+};
+
+export type SeoSettingsUpdate = {
+    expectedRevision?: string;
+    enabled?: boolean;
+    limits?: {
+        /**
+         * The most one update may cost.
+         */
+        maxRunCostMicros?: number;
+        /**
+         * The most one account may spend in a day.
+         */
+        accountDailyLimitMicros?: number;
+        /**
+         * The most one account may spend in a month.
+         */
+        accountMonthlyLimitMicros?: number;
+        /**
+         * The most one project may spend in a month.
+         */
+        projectMonthlyLimitMicros?: number;
+    };
+    /**
+     * Accounts to add or change, by id. Null removes one; its saved results stay.
+     */
+    accounts?: {
+        [key: string]: {
+            /**
+             * Required for a new account, and fixed after that.
+             */
+            provider?: 'dataforseo' | 'cloro';
+            label?: string;
+            enabled?: boolean;
+            aiAnswers?: boolean;
+            /**
+             * Vendor fields by key, from `providers[].fields`. Null removes one. Credentials left out of a new account mean the key saved for AI answers.
+             */
+            values?: {
+                [key: string]: string | number | null;
+            };
+        } | null;
+    };
+};
+
 export type SettingsDto = {
     providers: Array<{
         name: string;
@@ -36032,6 +36142,76 @@ export type PostApiV1SettingsProvidersByNameTestResponses = {
 };
 
 export type PostApiV1SettingsProvidersByNameTestResponse = PostApiV1SettingsProvidersByNameTestResponses[keyof PostApiV1SettingsProvidersByNameTestResponses];
+
+export type GetApiV1SettingsSeoData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/settings/seo';
+};
+
+export type GetApiV1SettingsSeoErrors = {
+    /**
+     * The host could not read its saved configuration (error.details.reason config-unreadable).
+     */
+    400: ErrorEnvelope;
+    /**
+     * Install administrator authority is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * SEO accounts are not managed in this deployment.
+     */
+    501: ErrorEnvelope;
+};
+
+export type GetApiV1SettingsSeoError = GetApiV1SettingsSeoErrors[keyof GetApiV1SettingsSeoErrors];
+
+export type GetApiV1SettingsSeoResponses = {
+    /**
+     * SEO accounts and limits returned.
+     */
+    200: SeoSettingsDto;
+};
+
+export type GetApiV1SettingsSeoResponse = GetApiV1SettingsSeoResponses[keyof GetApiV1SettingsSeoResponses];
+
+export type PutApiV1SettingsSeoData = {
+    body: SeoSettingsUpdate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/settings/seo';
+};
+
+export type PutApiV1SettingsSeoErrors = {
+    /**
+     * Invalid account, field or limit.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Install administrator authority and settings.write are required, and the host must allow edits.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The settings changed, an update of the account is active, or outstanding batches need the current registration.
+     */
+    409: ErrorEnvelope;
+    /**
+     * SEO accounts are not managed in this deployment.
+     */
+    501: ErrorEnvelope;
+};
+
+export type PutApiV1SettingsSeoError = PutApiV1SettingsSeoErrors[keyof PutApiV1SettingsSeoErrors];
+
+export type PutApiV1SettingsSeoResponses = {
+    /**
+     * SEO accounts and limits saved.
+     */
+    200: SeoSettingsDto;
+};
+
+export type PutApiV1SettingsSeoResponse = PutApiV1SettingsSeoResponses[keyof PutApiV1SettingsSeoResponses];
 
 export type PutApiV1SettingsGoogleData = {
     body: {

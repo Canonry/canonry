@@ -470,6 +470,8 @@ import type {
   ProviderConnectionSettingsDto,
   ProviderSettingsUpdateRequest,
   ProviderDisconnectRequest,
+  SeoSettingsDto,
+  SeoSettingsUpdate,
   ProviderReloadRequest,
   ProviderReloadResponseDto,
   ProviderConnectionTestResultDto,
@@ -559,6 +561,8 @@ import {
   getApiV1Settings,
   putApiV1SettingsBing,
   putApiV1SettingsGoogle,
+  getApiV1SettingsSeo,
+  putApiV1SettingsSeo,
   putApiV1SettingsProvidersByName,
   getApiV1SettingsProvidersByName,
   deleteApiV1SettingsProvidersByName,
@@ -3153,6 +3157,14 @@ export class ApiClient {
     return this.invoke<ProviderConnectionSettingsDto>(() =>
       deleteApiV1SettingsProvidersByName({ client: this.heyClient, path: { name }, body }),
     )
+  }
+
+  async getSeoSettings(): Promise<SeoSettingsDto> {
+    return this.invoke<SeoSettingsDto>(() => getApiV1SettingsSeo({ client: this.heyClient }))
+  }
+
+  async updateSeoSettings(body: SeoSettingsUpdate): Promise<SeoSettingsDto> {
+    return this.invoke<SeoSettingsDto>(() => putApiV1SettingsSeo({ client: this.heyClient, body }))
   }
 
   async updateGoogleSettings(body: { clientId: string; clientSecret: string }): Promise<IntegrationSettingsSummaryDto> {

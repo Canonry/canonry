@@ -2905,6 +2905,8 @@ function V8AiVisibilitySection({
     } else if (evidenceTally?.matchedAnswers === 0 && collapsedChecks.slice(0, -1).every(check => check.answerCount === 0)) {
       // An engine or place that only the newest check has answers from. The queries are not new.
       primary = 'No earlier answers to compare with'
+    } else if (evidenceTally?.onlyEnginesChanged) {
+      primary = 'New AI engines, so no change is shown'
     } else if (evidenceTally && evidenceTally.matchedAnswers === 0) {
       const d1 = formatSweepDay(prevCheckPoint.createdAt)
       const d2 = formatSweepDay(latestCheckPoint.createdAt)
@@ -2917,7 +2919,7 @@ function V8AiVisibilitySection({
       const d1 = formatSweepDay(prevCheckPoint.createdAt)
       const d2 = formatSweepDay(latestCheckPoint.createdAt)
       primary = (
-        <InfoTooltip text={`Queries changed between ${d1} and ${d2}`}>
+        <InfoTooltip text={`Queries, locations or AI engines changed between ${d1} and ${d2}`}>
           New setup, so no change is shown
         </InfoTooltip>
       )

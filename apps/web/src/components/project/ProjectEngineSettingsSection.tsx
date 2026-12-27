@@ -4,15 +4,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Bot } from 'lucide-react'
 import {
   describeError,
+  engineReaders,
   formatModelName,
+  getProviderLocationHandling,
   isOpenRouterRoute,
+  OPENROUTER_RECOMMENDED_SWEEP_MODELS,
+  openRouterReader,
+  openRouterRouteModel,
+  openRouterRouteName,
   providerConnectionName,
   ProviderKinds,
   ProviderSelectionKinds,
   resolveProviderRoute,
   RunKinds,
   RunStatuses,
-  sameAnswerProviders,
   SITE_AUDIT_MAX_PAGE_LIMIT,
   SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
   siteAuditPageBudgetSchema,
@@ -94,6 +99,27 @@ export function ProjectEngineSettingsSection(props: EngineSettingsProps) {
   return <ProjectEngineEditor key={props.project.name} {...props} />
 }
 
+interface EngineReader {
+  name: string
+  /** What people read: "OpenAI", "GPT-5.4 via OpenRouter". */
+  label: string
+  /** The model it answers with, or null when the reader decides or nobody has said. */
+  model: string | null
+  takesLocation: boolean
+}
+
+/** What a move changes for the answers, in the order it matters. */
+function moveNotes(from: EngineReader, to: EngineReader): string[] {
+  const [before, after] = [from.model && formatModelName(from.model), to.model && formatModelName(to.model)]
+  return [
+    `The next AI check asks ${to.label} and no longer asks ${from.label}.`,
+    'New answers start their own history. Earlier ones stay, and the two are not compared.',
+    ...(before && after && before !== after ? [`The model changes from ${before} to ${after}.`] : []),
+    ...(from.takesLocation && !to.takesLocation ? ['Answers no longer depend on the location you check from.'] : []),
+    ...(isOpenRouterRoute(to.name) ? ['Each answer uses one web search and up to five results, so it can cite fewer sources.', 'OpenRouter bills you for these answers.'] : []),
+  ]
+}
+
 function routeHelp(provider: { name: string; kind?: string; defaultModel: string; profiles?: ReadonlyArray<{ description: string }> }): string {
   if (provider.kind === 'answer-service') return provider.profiles?.[0]?.description ?? 'Search answer service profile.'
   return isOpenRouterRoute(provider.name) ? provider.defaultModel : 'Model is detected/fixed for this browser engine.'
@@ -142,6 +168,8 @@ function ProjectEngineEditor({
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** The reader picked for one engine, until it is confirmed or dropped. */
+  const [move, setMove] = useState<{ from: string; to: string } | null>(null)
   const customInput = useRef<HTMLInputElement>(null)
   const fieldId = useId()
 
@@ -252,6 +280,7 @@ function ProjectEngineEditor({
     setAddedRoutes(project.providers.filter(isOpenRouterRoute))
     setModels(copyModels(project.providerModels))
     setError(null)
+    setMove(null)
     setRowOpen(rowId, false, true)
   }
 
@@ -293,6 +322,7 @@ function ProjectEngineEditor({
       setSelected(nextSel)
       setModels(copyModels(next.providerModels))
       setEditing(false)
+      setMove(null)
       setRowOpen(rowId, false, true)
       addToast({
         title: ENGINE_SETTINGS_COPY.saved,
@@ -439,9 +469,27 @@ function ProjectEngineEditor({
                     : `provider-${connName}`
 
                 const enginesOn = automatic ? automaticEngines : selected
+                const listedModels = openRouterAvailable ? openRouterCatalog?.knownModels ?? [] : []
+                const gateway = openRouterReader(provider.name, provider.modelConfigurable ? effectiveModel : null, listedModels.map(item => item.id))
+                const connected = visibleRows.filter(row => configured.has(rowConnection(row))).map(row => row.name)
                 const otherReaders = isOn
-                  ? sameAnswerProviders(provider.name, visibleRows.filter(row => configured.has(rowConnection(row)) && !enginesOn.includes(row.name)).map(row => row.name))
+                  ? engineReaders(provider.name, [...new Set([...connected, ...(gateway ? [gateway] : [])])]).filter(name => !enginesOn.includes(name))
                   : []
+                const unconnectedReaders = isOn && otherReaders.length === 0 ? engineReaders(provider.name, [
+                  ...catalog.filter(entry => !configured.has(rowConnection(entry))).map(entry => entry.name),
+                  ...(openRouterCatalog && !openRouterAvailable ? OPENROUTER_RECOMMENDED_SWEEP_MODELS.map(item => openRouterRouteName(item.id)) : []),
+                ]) : []
+                const readerOf = (name: string): EngineReader => {
+                  const row = rows.find(item => item.name === name)
+                  const profile = row && 'profiles' in row ? row.profiles?.[0] : undefined
+                  return {
+                    name,
+                    label: isOpenRouterRoute(name) ? providerDisplayName(name, catalog) : readerNames.get(name) ?? name,
+                    model: openRouterRouteModel(name)?.split('/')[1] ?? (row?.modelConfigurable ? models[name] || row.defaultModel || null : null),
+                    takesLocation: profile ? profile.locationGranularity === 'full' : getProviderLocationHandling(name).supportsLocationContext,
+                  }
+                }
+                const movingTo = move?.from === provider.name && otherReaders.includes(move.to) ? readerOf(move.to) : null
 
                 const handleToggleEngine = () => {
                   const baseList = automatic ? automaticEngines : selected
@@ -525,24 +573,47 @@ function ProjectEngineEditor({
                         <Field
                           label="Read through"
                           htmlFor={`${fieldId}-reader-${provider.name}`}
-                          help="Saves right away, and the next AI check uses it. Earlier answers stay, but are not compared with the new ones"
+                          help="Who Canonry asks for this engine’s answers"
                         >
                           <select
                             id={`${fieldId}-reader-${provider.name}`}
                             disabled={!editable || saving || hasUnsavedChanges}
-                            value={provider.name}
+                            value={movingTo?.name ?? provider.name}
                             onChange={event => {
-                              const reader = event.target.value
-                              startEditing()
-                              void save(rowId, { nextAutomatic: false, nextSelected: enginesOn.map(name => name === provider.name ? reader : name) })
+                              const to = event.target.value
+                              setError(null)
+                              setMove(to === provider.name ? null : { from: provider.name, to })
                             }}
                           >
                             {[provider.name, ...otherReaders].map(name => (
-                              <option key={name} value={name}>{readerNames.get(name)}</option>
+                              <option key={name} value={name}>{readerOf(name).label}</option>
                             ))}
                           </select>
                         </Field>
                       </Fields>
+                    ) : unconnectedReaders.length > 0 && editable && hasRouter ? (
+                      <p className="text-copy-14 text-secondary">
+                        To read this engine through another provider, <Link to="/settings" className="text-link hover:underline">connect it in Settings</Link>.
+                      </p>
+                    ) : null}
+
+                    {movingTo ? (
+                      <div role="group" aria-label={`Move to ${movingTo.label}`} className="grid gap-4">
+                        <ul className="grid list-disc gap-1 pl-5 text-copy-15 text-primary">
+                          {moveNotes(readerOf(provider.name), movingTo).map(note => <li key={note}>{note}</li>)}
+                        </ul>
+                        <Saves
+                          primaryLabel={saving ? 'Moving…' : 'Move engine'}
+                          saving={saving}
+                          onSave={() => {
+                            startEditing()
+                            void save(rowId, { nextAutomatic: false, nextSelected: enginesOn.map(name => name === provider.name ? movingTo.name : name) })
+                          }}
+                          onCancel={() => { setError(null); setMove(null) }}
+                          status={error}
+                          statusTone="negative"
+                        />
+                      </div>
                     ) : null}
 
                     {hasModelChange ? (
@@ -553,7 +624,7 @@ function ProjectEngineEditor({
                       </p>
                     ) : null}
 
-                    {editable ? (
+                    {editable && !movingTo ? (
                       <Saves
                         saving={saving}
                         disabled={!hasUnsavedChanges}

@@ -48,6 +48,8 @@ const expectedToolNames = new Set([
   'canonry_seo_refresh_intent',
   'canonry_seo_sync',
   'canonry_seo_runs',
+  'canonry_seo_settings_get',
+  'canonry_seo_settings_update',
   'canonry_seo_run',
   'canonry_seo_run_cancel',
   'canonry_seo_overview',

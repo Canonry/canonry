@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { seoSpendingLimitsSchema } from '@canonry/canonry-contracts'
 
 export const seoFundingModeSchema = z.enum(['self-hosted', 'hosted'])
 export const SeoFundingModes = seoFundingModeSchema.enum
@@ -8,12 +9,7 @@ const aiAnswersSchema = z.boolean().optional()
 export const seoInstallConfigSchema = z.object({
   enabled: z.boolean(),
   fundingMode: seoFundingModeSchema,
-  policy: z.object({
-    maxRunCostMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    accountDailyLimitMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    accountMonthlyLimitMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    projectMonthlyLimitMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  }).strict(),
+  policy: seoSpendingLimitsSchema,
   connections: z.record(z.string().min(1).max(100), z.discriminatedUnion('provider', [z.object({
     provider: z.literal('dataforseo'),
     label: z.string().min(1).max(120),

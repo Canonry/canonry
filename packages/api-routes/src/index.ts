@@ -296,6 +296,8 @@ export interface ApiRoutesOptions {
   getProviderConnections?: SettingsRoutesOptions['getProviderConnections']
   onProviderSettingsUpdate?: SettingsRoutesOptions['onProviderSettingsUpdate']
   onProviderDisconnect?: SettingsRoutesOptions['onProviderDisconnect']
+  getSeoSettings?: SettingsRoutesOptions['getSeoSettings']
+  onSeoSettingsUpdate?: SettingsRoutesOptions['onSeoSettingsUpdate']
   /** Reload the execution host's provider configuration without restarting it. */
   onProviderReload?: SettingsRoutesOptions['onProviderReload']
   /** Run a saved provider connection's healthcheck now (a live provider call). Absent: tests answer NOT_IMPLEMENTED. */
@@ -851,6 +853,8 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       getProviderConnections: opts.getProviderConnections,
       onProviderSettingsUpdate: opts.onProviderSettingsUpdate,
       onProviderDisconnect: opts.onProviderDisconnect,
+      getSeoSettings: opts.getSeoSettings,
+      onSeoSettingsUpdate: opts.onSeoSettingsUpdate,
       onProviderReload: opts.onProviderReload,
       onProviderTest: opts.onProviderTest,
       providerTestTimeoutMs: opts.providerTestTimeoutMs,

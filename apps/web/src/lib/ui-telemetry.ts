@@ -285,6 +285,7 @@ const ACTION_BY_ROUTE: ReadonlyArray<ActionRow> = [
   ['PUT', '/api/v1/projects/{name}/schedule', 'schedule.save'],
   ['DELETE', '/api/v1/projects/{name}/schedule', 'schedule.delete'],
   ['PUT', '/api/v1/settings/providers/{name}', 'provider.save'],
+  ['PUT', '/api/v1/settings/seo', 'settings.save'],
   ['PUT', '/api/v1/settings/google', 'settings.save'],
   ['PUT', '/api/v1/settings/bing', 'settings.save'],
   ['PUT', '/api/v1/settings/cdp', 'settings.save'],

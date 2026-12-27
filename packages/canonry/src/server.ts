@@ -121,6 +121,7 @@ import type {
   CloudflareTrafficConnectionConfigEntry,
 } from "./config.js";
 import { createProviderSettingsController } from "./provider-settings.js";
+import { createSeoSettingsController } from "./seo-settings.js";
 import { createProviderConnectionTestStore } from "./provider-connection-tests.js";
 import { resolveEmbedConfig, SERVER_ENFORCED_EMBED_PROJECT_TABS, unsupportedEmbedProjectTabs } from "./embed.js";
 import { resolveAgentAllowViewers, resolveAgentEnabled, resolveAgentProactiveEnabled } from "./agent-config.js";
@@ -3434,7 +3435,7 @@ export async function createServer(opts: {
   };
   // Keyed like the connection revision, with the install's own key.
   const connectionTests = createProviderConnectionTestStore(opts.db, opts.config.apiKey);
-  const providerSettings = createProviderSettingsController({
+  const settingsHost = {
     config: opts.config,
     configPath: persistedConfigPath,
     db: opts.db,
@@ -3442,12 +3443,19 @@ export async function createServer(opts: {
     apiAdapters: API_ADAPTERS,
     browserAdapter: cdpChatgptAdapter,
     executingBatches: () => jobRunner.getExecutingBatchRegistrations(),
+    refreshSummary: () => { providerSummary.splice(0, providerSummary.length, ...providerSummaries(registry, opts.config)); },
+  };
+  const seoSettings = createSeoSettingsController({
+    ...settingsHost,
+    persist: (seo) => persistConfigPatch(persistedConfigPath && fs.existsSync(persistedConfigPath) ? { seo } : { ...opts.config, seo }),
+  });
+  const providerSettings = createProviderSettingsController({
+    ...settingsHost,
     persist: (name, entry) => persistConfigPatch(
       persistedConfigPath && fs.existsSync(persistedConfigPath) ? {} : opts.config,
       { providerReplacement: { name, entry } },
     ),
     recordChange: recordProviderChange,
-    refreshSummary: () => { providerSummary.splice(0, providerSummary.length, ...providerSummaries(registry, opts.config)); },
     connectionTests,
   });
   const backlinkExtractQueue = createBacklinkExtractQueue((runId, projectId, release) =>
@@ -4032,6 +4040,8 @@ export async function createServer(opts: {
       providerSummary.splice(0, providerSummary.length, ...providerSummaries(registry, opts.config));
       return providerSummaries(registry, opts.config, true);
     },
+    getSeoSettings: seoSettings.read,
+    onSeoSettingsUpdate: seoSettings.update,
     getProviderConnections: providerSettings.connections,
     onProviderSettingsUpdate: (name, input, auditContext) => {
       providerSettings.update(name, input, auditContext);

@@ -177,6 +177,7 @@ export * from './trends.js'
 
 export * from './cli-catalog.js'
 export * from './seo.js'
+export * from './seo-settings.js'
 export * from './seo-market-rankings.js'
 export * from './seo-research-sort.js'
 export * from './gbp-local-posts.js'

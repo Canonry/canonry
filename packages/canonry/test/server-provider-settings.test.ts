@@ -6,14 +6,15 @@ import { parse, stringify } from 'yaml'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog, measurementPlans, measurementPlanVersions,
-  projects, providerBatches, querySnapshots, runs, type DatabaseClient,
+  projects, providerBatches, querySnapshots, runs, seoJobs, type DatabaseClient,
 } from '@canonry/canonry-db'
 import {
   CitationStates, ProviderBatchStatuses, ProviderConnectionsUnavailableReasons, RunKinds, RunStatuses,
-  type ProviderConnectionSettingsDto, type SeoContext, type SettingsDto,
+  type ProviderConnectionSettingsDto, type SeoContext, type SeoSettingsDto, type SettingsDto,
 } from '@canonry/canonry-contracts'
 import { createServer } from '../src/server.js'
 import { loadConfig, type CanonryConfig } from '../src/config.js'
+import { seedSeoEvidence, seoProfileFixture } from '../../api-routes/test/seo-fixture.js'
 import { seedPlannedProject } from './provider-batch-harness.js'
 
 let directory: string
@@ -164,6 +165,79 @@ describe('provider settings lifecycle through the running host', () => {
     config.seo.fundingMode = 'hosted'
     await start()
     expect(await connection('dataforseo')).toMatchObject({ configured: false, sharedAccount: null })
+  })
+
+  it('adds, changes and removes SEO accounts and their limits without a restart, and returns no credential', async () => {
+    await start()
+    const seo = (method: 'GET' | 'PUT', payload?: unknown) => app!.inject({ method, url: '/api/v1/settings/seo', headers: { authorization: `Bearer ${config.apiKey}` }, ...(payload === undefined ? {} : { payload }) })
+    const read = async () => (await seo('GET')).json<SeoSettingsDto>()
+    const limits = { maxRunCostMicros: 5_000_000, accountDailyLimitMicros: 10_000_000, accountMonthlyLimitMicros: 50_000_000, projectMonthlyLimitMicros: 25_000_000 }
+    const own = { provider: 'dataforseo', label: 'Search data', values: { login: 'ops@example.test', password: 'private-seo-password' } }
+    const first = await read()
+    expect(first).toMatchObject({ enabled: false, editable: true, limits: null, accounts: [] })
+
+    // Nothing may spend before someone has set all four limits.
+    for (const body of [{ accounts: { search: own } }, { accounts: { search: own }, limits: { maxRunCostMicros: 1 } }]) {
+      expect((await seo('PUT', body)).json()).toMatchObject({ error: { message: 'Set all four spending limits before the first account.' } })
+    }
+    const added = await seo('PUT', { limits, accounts: { search: own }, expectedRevision: first.revision })
+    expect(added.json()).toMatchObject({ enabled: true, limits, accounts: [{ id: 'search', source: 'own', aiAnswers: false, savedFields: ['login', 'password'], projectCount: 0 }] })
+    expect((await seo('PUT', { enabled: false, expectedRevision: first.revision })).statusCode).toBe(409)
+    expect(loadConfig(configPath).seo).toEqual({ enabled: true, fundingMode: 'self-hosted', policy: limits, connections: { search: { provider: 'dataforseo', label: 'Search data', enabled: true, login: 'ops@example.test', password: 'private-seo-password' } } })
+
+    // Projects read from it at once. AI answers join only when the switch is on, and leave with it.
+    db.insert(projects).values({ id: 'shared', name: 'shared', displayName: 'Shared', canonicalDomain: 'shared.example', country: 'US', language: 'en', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }).run()
+    const context = await app!.inject({ url: '/api/v1/projects/shared/seo/context', headers: { authorization: `Bearer ${config.apiKey}` } })
+    expect(context.json<SeoContext>().connections.map(item => item.label)).toEqual(['Search data'])
+    expect((await connection('dataforseo')).configured).toBe(false)
+    expect((await seo('PUT', { accounts: { search: { aiAnswers: true } } })).statusCode).toBe(200)
+    expect(await connection('dataforseo')).toMatchObject({ configured: true, sharedAccount: 'Search data' })
+    expect((await seo('PUT', { accounts: { search: { aiAnswers: false } } })).statusCode).toBe(200)
+    expect((await connection('dataforseo')).configured).toBe(false)
+
+    // A refused change saves nothing.
+    const saved = fs.readFileSync(configPath, 'utf8')
+    for (const [body, message] of [
+      [{ accounts: { search: { provider: 'cloro' } } }, 'Add another account for a different provider'],
+      [{ accounts: { search: { values: { apiKey: 'private-wrong-field' } } } }, 'has no field "apiKey"'],
+      [{ accounts: { search: { values: { password: null } } } }, 'Set both login and password, or neither'],
+      [{ accounts: { ranks: { provider: 'cloro', values: { apiKey: 'private-cloro-key' } } }, limits: { maxRunCostMicros: 1 } }, 'creditMicros'],
+      [{ accounts: { unknown: null } }, 'not found'],
+      [{ accounts: { 'two words': own } }, 'Use letters, digits'],
+    ] as const) {
+      const response = await seo('PUT', body)
+      expect(response.json<{ error: { message: string } }>().error.message).toContain(message)
+      expect(response.body).not.toContain('private-')
+    }
+    expect(fs.readFileSync(configPath, 'utf8')).toBe(saved)
+
+    // Accepted work keeps its account: no new login, removal or switch-off until it ends. A name can change.
+    seedSeoEvidence(db, { id: 'refresh', projectId: 'shared', profileId: 'us', profile: { ...seoProfileFixture, connectionId: 'search' }, createdAt: '2026-12-01T00:00:00.000Z', finishedAt: '2026-12-01T00:00:00.000Z', status: 'completed', tasks: [] })
+    db.update(seoJobs).set({ status: 'running' }).run()
+    for (const body of [{ accounts: { search: null } }, { accounts: { search: { values: { password: 'private-next' } } } }, { accounts: { search: { enabled: false } } }, { enabled: false }]) {
+      expect((await seo('PUT', body)).json()).toMatchObject({ error: { code: 'OPERATION_IN_PROGRESS', details: { reason: 'seo-update-active' } } })
+    }
+    expect((await seo('PUT', { accounts: { search: { label: 'Main account' } } })).json()).toMatchObject({ accounts: [{ label: 'Main account' }] })
+    db.update(seoJobs).set({ status: 'completed' }).run()
+    expect((await seo('PUT', { accounts: { search: null } })).json()).toMatchObject({ limits, accounts: [] })
+
+    // An account can also run on the key saved for AI answers, which then waits for its updates too.
+    expect((await request('PUT', 'cloro', { apiKey: 'private-cloro-key' })).statusCode).toBe(200)
+    expect((await seo('PUT', { accounts: { search: { provider: 'cloro', values: { creditMicros: 800 } } } })).json()).toMatchObject({ accounts: [{ source: 'ai-answers', prices: { creditMicros: 800 } }] })
+    db.update(seoJobs).set({ status: 'queued' }).run()
+    expect((await request('PUT', 'cloro', { apiKey: 'private-rotated-key' })).statusCode).toBe(409)
+    expect((await request('PUT', 'cloro', { quota: { maxConcurrency: 1 } })).statusCode).toBe(200)
+
+    expect(JSON.stringify([await read(), db.select().from(auditLog).all()])).not.toMatch(/private-|ops@example/)
+    expect(fetch).not.toHaveBeenCalled()
+
+    // A hosted install sets what its customers may spend.
+    await app!.close()
+    config = loadConfig(configPath)
+    config.seo!.fundingMode = 'hosted'
+    await start()
+    expect(await read()).toMatchObject({ editable: false, limits: null, accounts: [{ label: 'cloro', prices: {} }] })
+    expect((await seo('PUT', { limits: { maxRunCostMicros: 9 } })).statusCode).toBe(403)
   })
 
   it('removes legacy Gemini credentials so a restart cannot reconnect the provider', async () => {

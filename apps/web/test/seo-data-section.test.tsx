@@ -600,9 +600,9 @@ test.each([
     expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Get search data' })).toBeNull()
     expect(screen.queryByRole('table')).toBeNull()
-    // An administrator learns what is missing and where to read how to add it. Anyone else learns whom to ask.
-    const help = screen.queryByRole('link', { name: 'See how to add an account' })
-    expect(help?.getAttribute('href') ?? null).toBe(role === 'admin' ? 'https://docs.canonry.ai/seo-data/' : null)
+    // An administrator learns what is missing and gets the place to add it. Anyone else learns whom to ask.
+    const add = screen.queryByRole('link', { name: 'Add an account' })
+    expect(add?.getAttribute('href') ?? null).toBe(role === 'admin' ? '/settings#seo-sources' : null)
     expect(screen.queryByText(/this install has none/) !== null).toBe(role === 'admin')
     expect(screen.queryByText(/An administrator of this project can set it up/) !== null).toBe(role === 'viewer')
     expect(document.body.textContent).not.toContain('SEO execution')
@@ -646,7 +646,7 @@ test.each([
   expect(screen.queryByRole('button', { name: 'Update' }) !== null).toBe(update)
 })
 
-test('an install that hides its links to Canonry gives no guide either', async () => {
+test('an install that hides its links to Canonry still leads to its own Settings', async () => {
   window.__CANONRY_CONFIG__ = { dashboard: { showResourceLinks: false } }
   vi.stubGlobal('fetch', async (request: Request) => request.url.endsWith('/context')
     ? json({ ...context, available: false, connections: [] })
@@ -654,7 +654,7 @@ test('an install that hides its links to Canonry gives no guide either', async (
   await mount(null)
   await screen.findByRole('heading', { name: 'No search data yet' })
   expect(screen.getByText(/this install has none that covers a whole site/)).toBeTruthy()
-  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/settings#seo-sources'])
 })
 
 test('an ambiguous update retry reuses its idempotencyKey and a failed overview read keeps saved evidence visible', async () => {

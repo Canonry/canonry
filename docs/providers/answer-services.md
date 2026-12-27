@@ -72,4 +72,6 @@ Profiles on the same connection share its execution gate and daily quota. Canonr
 
 5. For a route that reads an engine's own app, such as ChatGPT or Gemini, add the route to that engine in `packages/contracts/src/answer-engine-identity.ts`. The answer-services tests fail until you do. It joins the engine's traffic report and the **Read through** choice.
 
+   **Read through** (Project settings, AI checks, AI engines) moves one engine to another connected provider. It lists what changes, and saves only after **Move engine**: the old provider goes off as the new one goes on, so nobody pays for both. It also offers OpenRouter for ChatGPT, Gemini, Claude and Perplexity, on the model in use when OpenRouter lists it, else on the recommended one. Answers from two providers keep separate histories and are never compared.
+
 Nothing else changes: settings, routes, eligibility, the dashboard pickers, the CLI and MCP, this page and the agent skill reference all read the descriptor or point at it. The shared conformance test runs the descriptor rules and the case matrix over every registered vendor and over a test-only fake service.

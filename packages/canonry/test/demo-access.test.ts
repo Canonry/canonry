@@ -7,7 +7,7 @@ import { isDemoApiReadAllowed, listDemoReadRoutes } from '../src/demo/access.js'
 const REFUSED_DASHBOARD_READS: Readonly<Record<string, readonly string[]>> = {
   'Belongs to setting up or running an installation': [
     '/api/v1/auth/chatgpt/models', '/api/v1/auth/chatgpt/status', '/api/v1/cdp/status', '/api/v1/settings',
-    '/api/v1/settings/providers/:name', '/api/v1/telemetry', '/api/v1/projects/:name/setup',
+    '/api/v1/settings/providers/:name', '/api/v1/settings/seo', '/api/v1/telemetry', '/api/v1/projects/:name/setup',
     '/api/v1/keys', '/api/v1/status', '/api/v1/web-analytics/providers', '/api/v1/projects/:name/web-analytics/status',
   ],
   'Asks Google, Bing or Common Crawl while the visitor waits': [
