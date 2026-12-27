@@ -6,7 +6,7 @@ import { emitJsonl } from '../cli-output.js'
 export interface NotesListOptions {
   since?: string
   until?: string
-  clientVisible?: boolean
+  clientVisible?: 'true' | 'false'
 }
 
 function audienceLabel(note: ProjectNote): string {

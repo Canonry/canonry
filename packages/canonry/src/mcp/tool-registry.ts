@@ -2306,7 +2306,10 @@ const rawCanonryMcpTools = [
     outputSchema: projectNotesListResponseSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/notes'],
-    handler: (client, { project, ...query }) => client.listProjectNotes(project, query),
+    handler: (client, { project, clientVisible, ...dates }) => client.listProjectNotes(project, {
+      ...dates,
+      ...(clientVisible !== undefined ? { clientVisible: clientVisible ? 'true' : 'false' } : {}),
+    }),
   }),
   defineTool({
     name: 'canonry_history_global',
