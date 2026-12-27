@@ -1,11 +1,9 @@
 import { eq, inArray } from 'drizzle-orm'
-import { OutcomeReasonCodes, SeoAdapterOutcomes, SeoProviders, SeoRunStatuses, type OutcomeReasonCode, type SeoAdapter, type SeoAdapterRequest, type SeoAdapterResult } from '@canonry/canonry-contracts'
-import { createCloroSeoAdapter } from '@canonry/canonry-integration-cloro'
-import { createDataForSeoAdapter } from '@canonry/canonry-integration-dataforseo'
+import { OutcomeReasonCodes, SeoAdapterOutcomes, SeoRunStatuses, type OutcomeReasonCode, type SeoAdapter, type SeoAdapterRequest, type SeoAdapterResult } from '@canonry/canonry-contracts'
 import { SeoRepository, emptySeoResults, seoJobs, seoTasks, type DatabaseClient } from '@canonry/canonry-db'
 import type { CanonryConfig } from './config.js'
 import { createLogger } from './logger.js'
-import { fundedSeoConnection } from './provider-accounts.js'
+import { seoAdapterFor } from './provider-accounts.js'
 import { trackFeatureCompleted } from './outcome-telemetry.js'
 import { claimSeoOutcome, readSeoOutcome, type SeoRoutesOptions } from '@canonry/canonry-api-routes'
 
@@ -52,12 +50,8 @@ export class SeoRuntime {
         policy: config.policy,
         // A connection with no account in either place is left out, as a disabled one is.
         connections: Object.entries(config.connections).flatMap(([id, value]) => {
-          const connection = value.enabled ? fundedSeoConnection(value, loaded) : null
-          switch (connection?.provider) {
-            case undefined: return []
-            case SeoProviders.dataforseo: return [{ id, label: connection.label, adapter: createDataForSeoAdapter(connection) }]
-            case SeoProviders.cloro: return [{ id, label: connection.label, adapter: createCloroSeoAdapter(connection) }]
-          }
+          const adapter = value.enabled ? seoAdapterFor(value, loaded) : null
+          return adapter ? [{ id, label: value.label, adapter }] : []
         }),
       } : null
       this.configUnavailable = false

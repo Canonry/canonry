@@ -12,6 +12,7 @@ import {
   resolveProviderRoute,
   RunKinds,
   RunStatuses,
+  sameAnswerProviders,
   SITE_AUDIT_MAX_PAGE_LIMIT,
   SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
   siteAuditPageBudgetSchema,
@@ -315,6 +316,7 @@ function ProjectEngineEditor({
     setSelected(nextSelected)
   }
 
+  const readerNames = new Map(rows.map(row => [row.name, row.displayName.replace(' (Browser)', ' in Chrome')]))
   const visibleRows = rows.filter(provider => configured.has(rowConnection(provider)) || selected.includes(provider.name))
 
   return (
@@ -436,6 +438,11 @@ function ProjectEngineEditor({
                     ? 'browser-connection'
                     : `provider-${connName}`
 
+                const enginesOn = automatic ? automaticEngines : selected
+                const otherReaders = isOn
+                  ? sameAnswerProviders(provider.name, visibleRows.filter(row => configured.has(rowConnection(row)) && !enginesOn.includes(row.name)).map(row => row.name))
+                  : []
+
                 const handleToggleEngine = () => {
                   const baseList = automatic ? automaticEngines : selected
                   const nextSelected = isOn
@@ -512,6 +519,31 @@ function ProjectEngineEditor({
                     ) : (
                       <p>{routeHelp(provider)}</p>
                     )}
+
+                    {otherReaders.length > 0 ? (
+                      <Fields>
+                        <Field
+                          label="Read through"
+                          htmlFor={`${fieldId}-reader-${provider.name}`}
+                          help="Saves right away, and the next AI check uses it. Earlier answers stay, but are not compared with the new ones"
+                        >
+                          <select
+                            id={`${fieldId}-reader-${provider.name}`}
+                            disabled={!editable || saving || hasUnsavedChanges}
+                            value={provider.name}
+                            onChange={event => {
+                              const reader = event.target.value
+                              startEditing()
+                              void save(rowId, { nextAutomatic: false, nextSelected: enginesOn.map(name => name === provider.name ? reader : name) })
+                            }}
+                          >
+                            {[provider.name, ...otherReaders].map(name => (
+                              <option key={name} value={name}>{readerNames.get(name)}</option>
+                            ))}
+                          </select>
+                        </Field>
+                      </Fields>
+                    ) : null}
 
                     {hasModelChange ? (
                       <p className="flex items-center gap-1.5 text-copy-14 text-caution">

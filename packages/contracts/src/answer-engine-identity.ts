@@ -1,4 +1,5 @@
 import { AiReferralEngines, type AiReferralEngine } from './ai-referral-engine.js'
+import { isSharedAnswerSurface } from './answer-service.js'
 import { SweepProviderIds } from './providers.js'
 
 /**
@@ -90,4 +91,22 @@ export const ANSWER_ENGINE_IDENTITIES: Readonly<Record<AiReferralEngine, AnswerE
     operator: 'You.com',
     sweepProviders: [],
   },
+}
+
+/**
+ * What a sweep provider answers as, for finding other ways to read the same
+ * answers: its engine, else the public surface an answer-service route reads
+ * (`aimode` of `cloro:aimode`). Null for a provider that nothing else can stand in for.
+ */
+function answerSurface(provider: string): string | null {
+  const identity = Object.values(ANSWER_ENGINE_IDENTITIES).find(entry => entry.sweepProviders.includes(provider))
+  if (identity) return identity.engine
+  const [, profile = '', ...rest] = provider.split(':')
+  return rest.length === 0 && isSharedAnswerSurface(profile) ? `:${profile}` : null
+}
+
+/** The other providers in a list that read the same engine's answers as this one, in list order. */
+export function sameAnswerProviders(provider: string, candidates: readonly string[]): string[] {
+  const surface = answerSurface(provider)
+  return surface === null ? [] : candidates.filter(candidate => candidate !== provider && answerSurface(candidate) === surface)
 }

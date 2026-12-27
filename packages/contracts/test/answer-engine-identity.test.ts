@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ANSWER_ENGINE_IDENTITIES,
   aiReferralEngineSchema,
+  sameAnswerProviders,
   PROVIDER_NAMES,
   SWEEP_PROVIDER_IDS,
 } from '../src/index.js'
@@ -41,5 +42,12 @@ describe('ANSWER_ENGINE_IDENTITIES', () => {
     expect([...mapped].filter((provider) => !(SWEEP_PROVIDER_IDS as readonly string[]).includes(provider))).toEqual(['cloro:chatgpt', 'dataforseo:chatgpt', 'cloro:gemini', 'dataforseo:gemini'])
     // A new provider fails here until someone decides which engine it answers as.
     expect(PROVIDER_NAMES.filter((provider) => !mapped.has(provider))).toEqual(['local', 'openrouter'])
+  })
+
+  it('finds the other providers that read the same answers, also for a surface that is no engine', () => {
+    const connected = ['openai', 'gemini', 'cdp:chatgpt', 'cloro:aimode', 'cloro:bing-aimode', 'dataforseo:aimode', 'dataforseo:chatgpt', 'openrouter:openai/gpt', 'openrouter:google/gemini', 'exa:standard', 'parallel:standard', 'local']
+    expect(sameAnswerProviders('openai', connected)).toEqual(['cdp:chatgpt', 'dataforseo:chatgpt'])
+    expect(sameAnswerProviders('dataforseo:aimode', connected)).toEqual(['cloro:aimode'])
+    for (const provider of ['gemini', 'cloro:bing-aimode', 'openrouter:openai/gpt', 'exa:standard', 'local']) expect(sameAnswerProviders(provider, connected)).toEqual([])
   })
 })

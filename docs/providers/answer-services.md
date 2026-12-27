@@ -70,4 +70,6 @@ Profiles on the same connection share its execution gate and daily quota. Canonr
 3. Add documentation-derived fixtures under `test/services/<vendor>/` and one entry in `test/services/index.ts`. Each fixture follows the vendor's documented response shape exactly, including fields the parser ignores, and says which documentation page it comes from. Cover every case in the shared matrix or declare it not applicable with the documented reason.
 4. Write `docs/providers/answer-services/<vendor>.md` and point the descriptor's `docsPath` at it.
 
+5. For a route that reads an engine's own app, such as ChatGPT or Gemini, add the route to that engine in `packages/contracts/src/answer-engine-identity.ts`. The answer-services tests fail until you do. It joins the engine's traffic report and the **Read through** choice.
+
 Nothing else changes: settings, routes, eligibility, the dashboard pickers, the CLI and MCP, this page and the agent skill reference all read the descriptor or point at it. The shared conformance test runs the descriptor rules and the case matrix over every registered vendor and over a test-only fake service.

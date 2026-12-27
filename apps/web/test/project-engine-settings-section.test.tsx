@@ -447,6 +447,34 @@ test('a connected answer service never joins automatic choices and offers its sw
   await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['gemini', 'fake-answers:cited'], providerModels: {} }))
 })
 
+test('moves an engine to another connected provider in one step, and offers only ones that read the same answers', async () => {
+  const profile = { id: 'gemini', route: 'cloro:gemini', displayName: 'Gemini', description: 'The Gemini app.', product: 'gemini', execution: 'sync', workflows: ['visibility-sweep'] }
+  const base = { mode: 'api', modelConfigurable: false, knownModels: [], modelValidationPattern: { source: '.', flags: '' }, modelValidationHint: 'Pinned.', kind: 'answer-service' }
+  const service = (connection: string, displayName: string) => [
+    { ...base, connection, name: connection, displayName, defaultModel: '', selectionKind: 'profile', profiles: [{ ...profile, route: `${connection}:gemini` }], workflows: [] },
+    { ...base, connection, name: `${connection}:gemini`, displayName: `Gemini · ${displayName}`, defaultModel: 'gemini', selectionKind: null, profiles: [{ ...profile, route: `${connection}:gemini` }], workflows: profile.workflows },
+  ]
+  const onSave = renderSection(undefined, { name: 'demo', providers: [], providerModels: { gemini: 'gemini-2.5-pro' } }, {
+    ...settings,
+    providers: [
+      ...settings.providers, { name: 'cdp:chatgpt', displayName: 'ChatGPT (Browser)', configured: true },
+      { name: 'cloro', displayName: 'cloro', configured: true }, { name: 'dataforseo', displayName: 'DataForSEO', configured: false },
+    ],
+    providerCatalog: [...settings.providerCatalog, ...service('cloro', 'cloro'), ...service('dataforseo', 'DataForSEO')],
+  } as typeof settings)
+  await waitFor(() => expect(rowTrigger('g-gemini')).toBeTruthy())
+  // Nothing else connected reads ChatGPT, and an engine that is off has nothing to move.
+  expect(within(openRow('g-cdp:chatgpt')).queryByLabelText('Read through')).toBeNull()
+  expect(within(openRow('g-cloro:gemini')).queryByLabelText('Read through')).toBeNull()
+
+  const reader = within(openRow('g-gemini')).getByLabelText<HTMLSelectElement>('Read through')
+  expect([...reader.options].map(option => option.text)).toEqual(['Gemini', 'Gemini · cloro'])
+  fireEvent.change(reader, { target: { value: 'cloro:gemini' } })
+  // It takes the engine's place, and the model picked for the old one goes with it.
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expectedConfigRevision: 4, providers: ['cloro:gemini', 'cdp:chatgpt'], providerModels: {} }))
+  await waitFor(() => expect(rowTrigger('g-gemini').textContent).toContain('Off'))
+})
+
 test('groups connected services and keeps their profile order when choosing engines', async () => {
   const profile = (connection: string, id: string, displayName: string) => ({
     id, route: `${connection}:${id}`, displayName, description: `${displayName} profile.`, product: 'answer', execution: 'sync', workflows: ['research', 'snapshot', 'visibility-sweep'],

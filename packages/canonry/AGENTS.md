@@ -1386,7 +1386,7 @@ catalog, not an unknown command.
 
 ## SEO dispatch
 
-`provider-accounts.ts` lets one vendor account serve SEO data and AI answers, whichever part of the config holds it. `seo-runtime.ts` executes durable SEO tasks after the listener binds. It reloads
+`provider-accounts.ts` lets one vendor account serve SEO data and AI answers, whichever part of the config holds it. `seo-vendors.ts` is the one list of SEO data vendors: how each connection's account is read and which adapter it gets. `seo-runtime.ts` executes durable SEO tasks after the listener binds. It reloads
 host configuration before submission, checks current policy and reserved pricing,
 renews task leases, and never resubmits uncertain requests. `JobRunner` skips
 `seo-sync` recovery; only `SeoRepository` owns those receipts and liabilities.
