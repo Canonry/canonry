@@ -57,7 +57,7 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
         'In AI Visibility, pick Mentioned, Cited or Share of voice to chart it beside the brands and AI engines. Competitors has its own page.',
         'Runs shows every project’s latest check, its answers and its schedule. Open a project there for its past checks.',
         'Backlinks shows a Domain authority score from 0 to 100, worked out from Common Crawl’s public link data.',
-        'SEO opens with your totals, where you rank, and short lists: searches just off the first page, competitors ahead of you, and searches where Google and AI answers disagree. Switch the source at the top.',
+        'SEO opens with your totals, where you rank, and short lists: your top searches and how they moved, your best pages, and competitors on Google. Switch the source at the top.',
         'Opportunities lists what to do next: queries where AI answers could cite you more often, searches just off Google’s first page, and fixes for your site. Find it under More reports.',
         'Agent Readiness starts with the fixes that could add the most points.',
         'AI Visibility shows the favorable share of what AI answers say about you, and quotes what they criticize, when sentiment is on.',

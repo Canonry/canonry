@@ -1,10 +1,8 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import {
-  SeoAiStandings,
-  type SeoAiStanding,
   type SeoOverview,
 } from '@canonry/canonry-contracts'
 import {
@@ -53,13 +51,6 @@ export function SeoReportLink({ projectName, target, children, className }: {
   )
 }
 
-const STANDINGS: Record<SeoAiStanding, { label: string; dot: string }> = {
-  [SeoAiStandings.both]: { label: 'Strong in both', dot: 'bg-positive-400' },
-  [SeoAiStandings['google-only']]: { label: 'On page one, rarely in AI answers', dot: 'bg-caution-400' },
-  [SeoAiStandings['ai-only']]: { label: 'In AI answers, not on page one', dot: 'bg-(--you)' },
-  [SeoAiStandings.neither]: { label: 'Weak in both', dot: 'bg-(--line-control)' },
-}
-
 export function ListSection({ title, note, action, children }: { title: string; note?: ReactNode; action?: ReactNode; children: (headingId: string) => ReactNode }) {
   const headingId = useId()
   return (
@@ -78,66 +69,6 @@ export function ListSection({ title, note, action, children }: { title: string; 
 
 const HEAD_ROW = 'border-b border-(--line-control) text-left text-copy-14 text-secondary'
 const BODY_ROW = 'h-12 border-b border-(--line-row) transition-colors hover:bg-(--picked)'
-
-/** Tracked searches with where Google puts the site and how often AI answers name it. */
-export function SeoAiAnswersList({ aiAnswers }: { aiAnswers: NonNullable<SeoOverview['aiAnswers']> }) {
-  const [all, setAll] = useState(false)
-  if (aiAnswers.items.length === 0) return null
-  const rows = all ? aiAnswers.items : aiAnswers.items.slice(0, SHORT_ROWS)
-  return (
-    <ListSection
-      title="On Google and in AI answers"
-      note={`Non-brand searches you also track in AI Visibility${aiAnswers.checkedAt ? `, checked ${formatSweepDay(aiAnswers.checkedAt)}` : ''}`}
-      action={aiAnswers.items.length > SHORT_ROWS && (
-        <button
-          type="button"
-          aria-expanded={all}
-          onClick={() => setAll(open => !open)}
-          className="shrink-0 text-copy-14 text-(--you) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
-        >
-          {all ? 'Show fewer' : aiAnswers.total > aiAnswers.items.length ? `Show ${INTEGER.format(aiAnswers.items.length)} of ${INTEGER.format(aiAnswers.total)}` : `All ${INTEGER.format(aiAnswers.total)}`}
-        </button>
-      )}
-    >
-      {headingId => (
-        <div className="stack-table overflow-x-auto">
-          <table aria-labelledby={headingId} className="w-full table-fixed border-collapse text-copy-15">
-            <thead>
-              <tr className={HEAD_ROW}>
-                <th scope="col" className="h-11 pr-4 font-normal">Search</th>
-                <th scope="col" className="h-11 w-[140px] pr-4 font-normal">Google position</th>
-                <th scope="col" className="h-11 w-[210px] pr-4 font-normal">AI answers that mention you</th>
-                <th scope="col" className="h-11 w-[290px] pr-0 font-normal">What it means</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(row => {
-                const standing = STANDINGS[row.standing]
-                return (
-                  <tr key={row.keyword} className={BODY_ROW}>
-                    <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.keyword}>{row.keyword}</td>
-                    <td data-label="Google position" className="pr-4 tabular-nums text-primary">
-                      {row.rankOrganic === null ? <span className="text-copy-14 text-secondary">Not found</span> : INTEGER.format(row.rankOrganic)}
-                    </td>
-                    <td data-label="AI answers that mention you" className="pr-4 tabular-nums text-primary">
-                      {INTEGER.format(row.mentionedCount)} <span className="text-secondary">of {INTEGER.format(row.answerCount)}</span>
-                    </td>
-                    <td data-label="What it means" className="pr-0 text-copy-14 text-primary">
-                      <span className="inline-flex items-center gap-2.5">
-                        <span className={cn('size-2 shrink-0 rounded-full', standing.dot)} aria-hidden="true" />
-                        {standing.label}
-                      </span>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </ListSection>
-  )
-}
 
 export function ShortTable({ headingId, columns, rows, empty }: {
   headingId: string

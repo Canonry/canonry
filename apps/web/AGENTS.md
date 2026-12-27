@@ -143,7 +143,7 @@ for free (`expectedRevision: 0`) and opens the priced panel. Everyone else reads
 can set it up, and an install without an account gets the link to the guide in
 `lib/docs-links.ts`. Other reports, sites and settings stay with the API, CLI and MCP.
 
-**The overview.** `SeoOverview.tsx` puts the site's AI answers beside its Google figures, then where it ranks and what else its results pages show beside two charts, then three short lists. Position moves (`rankChange`, `comparedWith`) and Search Console clicks (`searchConsole`) come from the server and are absent when there is nothing to compare; never work them out in the browser.
+**The overview.** `SeoOverview.tsx` opens on the site's Google figures, then where it ranks and what else its results pages show beside two charts, then three short lists. Position moves (`rankChange`, `comparedWith`) and Search Console clicks (`searchConsole`) come from the server and are absent when there is nothing to compare; never work them out in the browser. No SEO report shows a figure from Canonry's AI checks: AI Visibility is its own section. The API still returns `aiAnswers` and `trackedInAiVisibility` for agents.
 
 **No rankings.** The overview then shows difficulty, clicks a day and monthly volume in place of the ranking charts, and `SeoMissingRankings.tsx` stands inside On Google. It offers Add rankings when the account, the scope and the reader allow it, says when rankings are on their way or none were found, and otherwise shows nothing. No SEO copy talks about what is saved or stored. Adding saves the settings with the newest revision, keeps every report they had, and opens the priced panel. The Demand chart draws the server's `monthlyDemand`; never add up months in the browser.
 
