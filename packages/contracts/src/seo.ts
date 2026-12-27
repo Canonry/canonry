@@ -495,7 +495,22 @@ export const seoRankedKeywordPreviewSchema = z.object({
 }).strict()
 export type SeoRankedKeywordPreview = z.infer<typeof seoRankedKeywordPreviewSchema>
 
-export const seoKeywordMetricsListSchema = z.object({ ...seoPageShape, items: z.array(seoKeywordMetricsSchema) }).strict()
+const seoMonthlyTotalSchema = seoMonthlyVolumeSchema.extend({ searchVolume: z.number().int().nonnegative() }).strict()
+/** How often people made the saved searches each month, added up over the same searches in every month. */
+export const seoMonthlyDemandSchema = z.object({
+  points: z.array(seoMonthlyTotalSchema).describe('Oldest month first. Every month adds up the same searches, so the months compare.'),
+  searchCount: z.number().int().positive().describe('Saved searches with a figure for every month in points. Only these are added up.'),
+  totalSearchCount: z.number().int().positive().describe('All saved searches in the update, with or without monthly figures.'),
+  latest: seoMonthlyTotalSchema,
+  busiest: seoMonthlyTotalSchema.describe('The month with the highest total, the latest one on a tie.'),
+}).strict()
+export type SeoMonthlyDemand = z.infer<typeof seoMonthlyDemandSchema>
+
+export const seoKeywordMetricsListSchema = z.object({
+  ...seoPageShape, items: z.array(seoKeywordMetricsSchema),
+  /** Counts every saved search of the update, not only this page. Absent when the source gave no months that compare. */
+  monthlyDemand: seoMonthlyDemandSchema.optional(),
+}).strict()
 export const seoDomainIntelligenceListSchema = z.object({ ...seoPageShape, items: z.array(seoDomainIntelligenceSchema) }).strict()
 export const seoRankedKeywordListSchema = z.object({
   ...seoPageShape,

@@ -33,6 +33,7 @@ import {
   type SeoKeywordGapList,
   type SeoKeywordMetrics,
   type SeoKeywordMetricsList,
+  type SeoMonthlyDemand,
   type SeoMarketRankingFilterWithLower,
   type SeoMarketRankingList,
   type SeoMarketRankingCounts,
@@ -103,7 +104,7 @@ import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
-import { SortableHeader } from '../shared/SortableHeader.js'
+import { SortableHeader, compareNullsLast, nextSort, type TableSort } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { Button } from '../ui/button.js'
@@ -118,6 +119,7 @@ import { RankingsStart, languageChoices, supportedReports } from './RankingsSetu
 import { SeoOverviewLists, seoReportSearch } from './SeoOverviewLists.js'
 import { byFullestProfile } from '../../lib/seo-profiles.js'
 import { dailyReadings, seoTrendSeries, sourceChangeNote, type DomainTrendMetricKey } from '../../lib/seo-trend-series.js'
+import { SeoMissingRankings } from './SeoMissingRankings.js'
 import { OtherSourceReports, SeoSourceMenu, seoSourceLabel } from './SeoSourceMenu.js'
 
 const INITIAL_ROWS = 10
@@ -141,13 +143,6 @@ const REPORT_VIEW_LABELS: Record<RankingsReportView, string> = {
   demand: 'Demand',
   gaps: 'Gaps',
   rivals: 'Competitors',
-}
-
-const SEARCH_INTENT_LABELS: Record<string, string> = {
-  informational: 'To learn',
-  commercial: 'To compare',
-  transactional: 'To buy',
-  navigational: 'A certain site',
 }
 
 const UNRANKED_STATE_LABELS: Partial<Record<SeoMarketRankingRow['outcome'], string>> = {
@@ -216,8 +211,6 @@ function formatPathOnly(rawUrl: string | null | undefined): string {
 
 function formatIntent(intent: string | null): string {
   if (!intent) return ''
-  const mapped = SEARCH_INTENT_LABELS[intent.toLowerCase()]
-  if (mapped) return mapped
   return intent.charAt(0).toUpperCase() + intent.slice(1)
 }
 
@@ -240,7 +233,7 @@ function profileRefreshIssue(
 ): string | null {
   if (!context.available) return context.reason || 'Configure a search data source in Settings.'
   if (!connection) return 'This data source is unavailable.'
-  if (!scope) return 'The saved measurement scope is no longer available.'
+  if (!scope) return 'The part of the project this report covers no longer exists.'
   if (!scope.supported) return scope.reason || 'This scope is not supported for domain data.'
   if (scope.planRevision !== profile.scope.expectedPlanRevision) {
     return 'The measurement plan changed before this profile updated.'
@@ -366,7 +359,7 @@ function whereYouRank(overview: SeoOverview): { items: RankedListItem[]; footer:
       { key: '11-20', label: '11 to 20', value: INTEGER.format(b.pos11To20), ratio: b.pos11To20 / total },
       { key: '21+', label: '21 and lower', value: INTEGER.format(b.pos21Plus), ratio: b.pos21Plus / total },
     ] satisfies RankedListItem[],
-    footer: `${INTEGER.format(total)} saved ${total === 1 ? 'search' : 'searches'}`,
+    footer: `${INTEGER.format(total)} ${total === 1 ? 'search' : 'searches'}`,
     allTotal: total,
   }
 }
@@ -896,7 +889,7 @@ function RankingsWorkspace({
           </EmptyState>
         ) : (
           <EmptyState
-            title={selectedRunId ? 'This update saved no results' : 'No search data yet'}
+            title={selectedRunId ? 'No results in this update' : 'No search data yet'}
             action={canAdminRun && !selectedRunId && <Button type="button" size="lg" onClick={openUpdate}>Get search data</Button>}
           >
             {caveat ? caveat.text : 'See where this site ranks on Google, how many people make those searches, and which competitors rank beside it.'}
@@ -940,6 +933,19 @@ function RankingsWorkspace({
                 )}
               </div>
           </div>
+
+          {!views.some(view => view.value === 'overview') && (
+            <SeoMissingRankings
+              projectName={projectName}
+              site={siteLabel}
+              profile={profile}
+              context={context}
+              evidenceRun={overview.data.evidenceRun}
+              oldUpdate={selectedRunId !== undefined}
+              mayAdd={canAdminRun && canWriteProject && !activeRun}
+              onUpdate={openUpdate}
+            />
+          )}
 
           <div {...(views.length > 1 ? { id: `${viewTabsId}-panel`, role: 'tabpanel', 'aria-labelledby': `${viewTabsId}-${activeView}` } : {})}>
             {activeView === 'overview' && (
@@ -1442,7 +1448,7 @@ function SeoOverviewView({
         key: 'organicKeywords',
         label: 'Searches you rank for',
         value: INTEGER.format(overview.rankedKeywordCount),
-        detail: 'saved here',
+        detail: 'found so far',
         interactive: false,
       }]
     }
@@ -1483,7 +1489,7 @@ function SeoOverviewView({
   }, [adValue, baseFor, earlier?.points, latestPt, overview.rankedKeywordCount, trends?.points])
 
   const emptyTrendMessage = useMemo(() => {
-    if (!latestPt) return 'Only single searches are saved here, so there is no trend'
+    if (!latestPt) return 'No trend for this report'
     if (hasMultipleReadings) {
       return domainMeasured.length === 1 ? 'One reading in this period' : 'No readings in this period'
     }
@@ -1936,7 +1942,7 @@ function RankedSearchesAndPagesList({
                       onClick={() => toggleSort(SeoRankedKeywordSorts.rank, SeoRankedKeywordSorts['-rank'])}
                     />
                     <SortableHeader
-                      label="Searches a month"
+                      label="Volume"
                       className="w-[150px]"
                       dir={sort === SeoRankedKeywordSorts.volume ? 'asc' : sort === SeoRankedKeywordSorts['-volume'] ? 'desc' : null}
                       onClick={() => toggleSort(SeoRankedKeywordSorts.volume, SeoRankedKeywordSorts['-volume'], true)}
@@ -1979,7 +1985,7 @@ function RankedSearchesAndPagesList({
                           <td data-label="Position" className="pr-4 tabular-nums text-primary">
                             {row.rankOrganic != null ? INTEGER.format(row.rankOrganic) : ''}
                           </td>
-                          <td data-label="Searches a month" className="pr-4 tabular-nums text-primary">
+                          <td data-label="Volume" className="pr-4 tabular-nums text-primary">
                             {row.searchVolume != null ? INTEGER.format(row.searchVolume) : ''}
                           </td>
                           <td data-label="Visits a month" className="pr-4 tabular-nums text-primary">
@@ -2514,6 +2520,69 @@ function TrackedQueriesView({
 
 /* ---------- View 3: Search demand ---------- */
 
+const MONTH_NAME = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+
+function monthName({ year, month }: { year: number; month: number }): string {
+  return MONTH_NAME.format(Date.UTC(year, month - 1, 1))
+}
+
+/** The months the server added up: how often people made the same saved searches in each one. */
+function DemandByMonth({ demand }: { demand: SeoMonthlyDemand }) {
+  const { points, latest, busiest, searchCount, totalSearchCount } = demand
+  const figures: TrendCardFigure[] = [
+    {
+      key: 'volume',
+      label: 'Monthly volume',
+      value: formatShortNumber(latest.searchVolume),
+      exactValue: INTEGER.format(latest.searchVolume),
+      detail: `in ${monthName(latest)}${searchCount < totalSearchCount ? `, ${INTEGER.format(searchCount)} of ${INTEGER.format(totalSearchCount)} searches` : ''}`,
+      series: points.map(point => ({
+        date: `${point.year}-${String(point.month).padStart(2, '0')}-01`,
+        label: monthName(point),
+        current: point.searchVolume,
+      })),
+      formatValue: formatShortNumber,
+      formatExact: value => INTEGER.format(value),
+      allowDecimals: false,
+    },
+    {
+      key: 'busiest',
+      label: 'Busiest month',
+      value: monthName(busiest),
+      detail: `${INTEGER.format(busiest.searchVolume)} searches`,
+      interactive: false,
+    },
+  ]
+  return (
+    <TrendCard
+      name="Volume by month"
+      variant="v8"
+      frame="none"
+      mode="single"
+      cadence="month"
+      chartHeight={280}
+      showChartData={false}
+      hideSpan
+      groups={[{ key: 'demand', figures }]}
+      selected={['volume']}
+      onSelect={() => {}}
+      emptyChartMessage="The trend starts with a second month"
+    />
+  )
+}
+
+type DemandSortKey = 'volume' | 'cpc' | 'difficulty'
+const DEMAND_VALUES: Record<DemandSortKey, (row: SeoKeywordMetrics) => number | null> = {
+  volume: row => row.searchVolume,
+  cpc: row => row.cpcUsd,
+  difficulty: row => row.keywordDifficulty,
+}
+const DEMAND_COLUMNS: ReadonlyArray<{ key: DemandSortKey; label: string; title: string; className: string }> = [
+  { key: 'volume', label: 'Volume', title: 'How often people search this on Google in an average month', className: 'w-[120px]' },
+  { key: 'cpc', label: 'CPC', title: 'Cost per click: what advertisers pay for one click on this search', className: 'w-[110px]' },
+  { key: 'difficulty', label: 'Difficulty', title: 'How hard it is to reach the first page, from 0 to 100', className: 'w-[120px]' },
+]
+
 function SearchDemandView({
   projectName,
   profileId,
@@ -2528,6 +2597,8 @@ function SearchDemandView({
   const needle = searchInput.trim().toLowerCase()
   const [loadedRows, setLoadedRows] = useState<SeoKeywordMetrics[]>([])
   const [total, setTotal] = useState(0)
+  const [monthlyDemand, setMonthlyDemand] = useState<SeoMonthlyDemand>()
+  const [sort, setSort] = useState<TableSort<DemandSortKey>>({ key: 'volume', dir: 'desc' })
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_ROWS)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -2560,11 +2631,13 @@ function SearchDemandView({
         if (cancelled) return
         setLoadedRows(all)
         setTotal(res.total)
+        setMonthlyDemand(res.monthlyDemand)
       })
       .catch(cause => {
         if (cancelled) return
         setLoadedRows([])
         setTotal(0)
+        setMonthlyDemand(undefined)
         setError(extractErrorMessage(cause))
       })
       .finally(() => {
@@ -2574,9 +2647,9 @@ function SearchDemandView({
   }, [projectName, profileId, runId, retryKey])
 
   const filtered = useMemo(() => {
-    if (!needle) return loadedRows
-    return loadedRows.filter(item => item.keyword.toLowerCase().includes(needle))
-  }, [loadedRows, needle])
+    const matching = needle ? loadedRows.filter(item => item.keyword.toLowerCase().includes(needle)) : [...loadedRows]
+    return matching.sort(compareNullsLast(DEMAND_VALUES[sort.key], sort.dir))
+  }, [loadedRows, needle, sort])
 
   const visibleRows = useMemo(() => filtered.slice(0, visibleLimit), [filtered, visibleLimit])
   const { tbodyRef, buttonRef, expectRevealAt, restoreControlFocus } = useRowRevealFocus(visibleRows.length)
@@ -2596,94 +2669,106 @@ function SearchDemandView({
   }
 
   return (
-    <div className="list first space-y-4">
-      <div className="listhead flex flex-wrap items-center gap-4">
-        <h2 id={headingId} className="text-heading-18 text-primary">
-          {loadedRows.length === 0 && (loading || error)
-            ? 'Searches'
-            : `${INTEGER.format(total || loadedRows.length)} ${(total || loadedRows.length) === 1 ? 'search' : 'searches'}`}
-        </h2>
-        <div className="max-sm:w-full sm:ml-auto">
-          <DataTableSearch
-            value={searchInput}
-            onChange={value => {
-              setSearchInput(value.slice(0, 200))
-              setVisibleLimit(INITIAL_ROWS)
-            }}
-            label="Find a search"
-            placeholder="Find a search"
-          />
+    <div className="space-y-12">
+      {monthlyDemand ? <DemandByMonth demand={monthlyDemand} /> : loadedRows.length > 0 && (
+        <p className="text-copy-14 text-secondary">This update has no month-by-month volume to chart.</p>
+      )}
+      <div className="list first space-y-4">
+        <div className="listhead flex flex-wrap items-center gap-4">
+          <h2 id={headingId} className="text-heading-18 text-primary">
+            {loadedRows.length === 0 && (loading || error)
+              ? 'Searches'
+              : `${INTEGER.format(total || loadedRows.length)} ${(total || loadedRows.length) === 1 ? 'search' : 'searches'}`}
+          </h2>
+          <div className="max-sm:w-full sm:ml-auto">
+            <DataTableSearch
+              value={searchInput}
+              onChange={value => {
+                setSearchInput(value.slice(0, 200))
+                setVisibleLimit(INITIAL_ROWS)
+              }}
+              label="Find a search"
+              placeholder="Find a search"
+            />
+          </div>
         </div>
-      </div>
 
-      {error && <RankingsError what="search demand" error={error} retry={() => setRetryKey(key => key + 1)} />}
+        {error && <RankingsError what="search demand" error={error} retry={() => setRetryKey(key => key + 1)} />}
 
-      <div className="stack-table overflow-x-auto">
-        <table aria-labelledby={headingId} className="w-full table-fixed border-collapse text-copy-15">
-          <thead>
-            <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-              <th scope="col" className="h-11 pr-4 font-normal">Search</th>
-              <th scope="col" className="h-11 w-[150px] pr-4 font-normal">Searches a month</th>
-              <th scope="col" className="h-11 w-[132px] pr-4 font-normal">Price of a click</th>
-              <th scope="col" className="h-11 w-[142px] pr-4 font-normal">How hard to rank</th>
-              <th scope="col" className="h-11 w-[160px] pr-0 font-normal">What people want</th>
-            </tr>
-          </thead>
-          <tbody ref={tbodyRef}>
-            {visibleRows.map((row, index) => (
-              <tr
-                key={`${row.keyword}:${index}`}
-                className="h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)"
-              >
-                <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.keyword}>
-                  {row.keyword}
-                </td>
-                <td data-label="Searches a month" className="pr-4 tabular-nums">
-                  {row.searchVolume != null ? (
-                    <span className="text-primary">{INTEGER.format(row.searchVolume)}</span>
-                  ) : (
-                    <span className="text-copy-14 text-secondary">Not known</span>
-                  )}
-                </td>
-                <td data-label="Price of a click" className="pr-4 tabular-nums">
-                  {row.cpcUsd != null ? (
-                    <span className="text-primary">{USD.format(row.cpcUsd)}</span>
-                  ) : (
-                    <span className="text-copy-14 text-secondary">Not known</span>
-                  )}
-                </td>
-                <td data-label="How hard to rank" className="pr-4 tabular-nums">
-                  {row.keywordDifficulty != null ? (
-                    <span className="text-primary">{INTEGER.format(row.keywordDifficulty)} of 100</span>
-                  ) : (
-                    <span className="text-copy-14 text-secondary">Not known</span>
-                  )}
-                </td>
-                <td data-label="What people want" className="pr-0 text-copy-14 text-secondary">
-                  {formatIntent(row.searchIntent)}
-                </td>
+        <div className="stack-table overflow-x-auto">
+          <table aria-labelledby={headingId} className="w-full table-fixed border-collapse text-copy-15">
+            <thead>
+              <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
+                <th scope="col" className="h-11 pr-4 font-normal">Search</th>
+                {DEMAND_COLUMNS.map(column => (
+                  <SortableHeader
+                    key={column.key}
+                    label={column.label}
+                    title={column.title}
+                    className={column.className}
+                    dir={sort.key === column.key ? sort.dir : null}
+                    onClick={() => setSort(current => nextSort(current, column.key))}
+                  />
+                ))}
+                <th scope="col" className="h-11 w-[150px] pr-0 font-normal" title="What the person searching is after">Intent</th>
               </tr>
-            ))}
-            {!loading && !error && visibleRows.length === 0 && (
-              <tr className="h-15 border-b border-(--line-row)">
-                <td colSpan={5} className="text-copy-14 text-secondary">No matching searches</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody ref={tbodyRef}>
+              {visibleRows.map((row, index) => (
+                <tr
+                  key={`${row.keyword}:${index}`}
+                  className="h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)"
+                >
+                  <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.keyword}>
+                    {row.keyword}
+                  </td>
+                  <td data-label="Volume" className="pr-4 tabular-nums">
+                    {row.searchVolume != null ? (
+                      <span className="text-primary">{INTEGER.format(row.searchVolume)}</span>
+                    ) : (
+                      <span className="text-copy-14 text-secondary">Not known</span>
+                    )}
+                  </td>
+                  <td data-label="CPC" className="pr-4 tabular-nums">
+                    {row.cpcUsd != null ? (
+                      <span className="text-primary">{USD.format(row.cpcUsd)}</span>
+                    ) : (
+                      <span className="text-copy-14 text-secondary">Not known</span>
+                    )}
+                  </td>
+                  <td data-label="Difficulty" className="pr-4 tabular-nums">
+                    {row.keywordDifficulty != null ? (
+                      <span className="text-primary">{INTEGER.format(row.keywordDifficulty)}</span>
+                    ) : (
+                      <span className="text-copy-14 text-secondary">Not known</span>
+                    )}
+                  </td>
+                  <td data-label="Intent" className="pr-0 text-copy-14 text-secondary">
+                    {formatIntent(row.searchIntent)}
+                  </td>
+                </tr>
+              ))}
+              {!loading && !error && visibleRows.length === 0 && (
+                <tr className="h-15 border-b border-(--line-row)">
+                  <td colSpan={5} className="text-copy-14 text-secondary">No matching searches</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
 
-      <ShowMoreRows
-        visibleCount={visibleRows.length}
-        totalCount={filtered.length}
-        itemLabel="searches"
-        initialLimit={INITIAL_ROWS}
-        step={BATCH_STEP}
-        disabled={loading || loadingMore}
-        buttonRef={buttonRef}
-        onShowMore={handleShowMore}
-        onShowFewer={handleShowFewer}
-      />
+        <ShowMoreRows
+          visibleCount={visibleRows.length}
+          totalCount={filtered.length}
+          itemLabel="searches"
+          initialLimit={INITIAL_ROWS}
+          step={BATCH_STEP}
+          disabled={loading || loadingMore}
+          buttonRef={buttonRef}
+          onShowMore={handleShowMore}
+          onShowFewer={handleShowFewer}
+        />
+      </div>
     </div>
   )
 }
@@ -2864,13 +2949,13 @@ function KeywordGapsView({
             <thead>
               <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
                 <th scope="col" className="h-11 pr-4 font-normal">Search</th>
-                <th scope="col" className="h-11 w-[140px] pr-4 font-normal">Searches a month</th>
+                <th scope="col" className="h-11 w-[140px] pr-4 font-normal">Volume</th>
                 <th scope="col" className="h-11 w-[190px] pr-4 font-normal">Competitor</th>
                 <th scope="col" className="h-11 w-[116px] pr-4 font-normal">Their position</th>
                 {!isMissingTab && (
                   <th scope="col" className="h-11 w-[112px] pr-4 font-normal">Your position</th>
                 )}
-                <th scope="col" className="h-11 w-[130px] pr-0 font-normal">How hard to rank</th>
+                <th scope="col" className="h-11 w-[130px] pr-0 font-normal">Difficulty</th>
               </tr>
             </thead>
             <tbody ref={tbodyRef}>
@@ -2882,7 +2967,7 @@ function KeywordGapsView({
                   <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.keyword}>
                     {row.keyword}
                   </td>
-                  <td data-label="Searches a month" className="pr-4 tabular-nums">
+                  <td data-label="Volume" className="pr-4 tabular-nums">
                     {row.searchVolume != null ? (
                       <span className="text-primary">{INTEGER.format(row.searchVolume)}</span>
                     ) : (
@@ -2900,9 +2985,9 @@ function KeywordGapsView({
                       {row.targetRankOrganic != null ? INTEGER.format(row.targetRankOrganic) : ''}
                     </td>
                   )}
-                  <td data-label="How hard to rank" className="pr-0 tabular-nums">
+                  <td data-label="Difficulty" className="pr-0 tabular-nums">
                     {row.keywordDifficulty != null ? (
-                      <span className="text-primary">{INTEGER.format(row.keywordDifficulty)} of 100</span>
+                      <span className="text-primary">{INTEGER.format(row.keywordDifficulty)}</span>
                     ) : (
                       <span className="text-copy-14 text-secondary">Not known</span>
                     )}

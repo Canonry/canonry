@@ -224,7 +224,7 @@ function GapList({ projectName, profileId, runId, kind }: { projectName: string;
       {headingId => (
         <ShortTable
           headingId={headingId}
-          columns={[{ label: 'Search' }, missing ? { label: 'Searches a month', className: 'w-[136px] max-sm:w-[84px]' } : { label: 'You', className: 'w-[64px]' }, { label: 'Best competitor', className: missing ? 'w-[38%] max-sm:w-[34%]' : 'w-[44%] max-sm:w-[36%]' }]}
+          columns={[{ label: 'Search' }, missing ? { label: 'Volume', className: 'w-[136px] max-sm:w-[84px]' } : { label: 'You', className: 'w-[64px]' }, { label: 'Best competitor', className: missing ? 'w-[38%] max-sm:w-[34%]' : 'w-[44%] max-sm:w-[36%]' }]}
           rows={rows}
           empty={gaps.error ? `Could not load this list: ${extractErrorMessage(gaps.error)}` : 'Loading…'}
         />
@@ -298,7 +298,7 @@ export function SeoOverviewLists({ projectName, profileId, runId, overview }: {
               {headingId => (
                 <ShortTable
                   headingId={headingId}
-                  columns={[{ label: 'Search' }, { label: 'Position', className: 'w-[84px] max-sm:w-[72px]' }, { label: 'Searches a month', className: 'w-[136px] max-sm:w-[84px]' }]}
+                  columns={[{ label: 'Search' }, { label: 'Position', className: 'w-[84px] max-sm:w-[72px]' }, { label: 'Volume', className: 'w-[136px] max-sm:w-[84px]' }]}
                   rows={close.slice(0, SHORT_ROWS).map(row => ({
                     key: row.keyword,
                     cells: [<span key="search" title={row.keyword}>{row.keyword}</span>, row.rankOrganic === null ? '' : INTEGER.format(row.rankOrganic), volume(row.searchVolume)],

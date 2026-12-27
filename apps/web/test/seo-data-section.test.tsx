@@ -333,7 +333,7 @@ test('SEO keeps the period menu when a 30d window has no rankings and recovers w
   // Switch to 30d: no measured reading in window, yet PeriodMenu stays visible.
   fireEvent.click(screen.getByRole('button', { name: 'Last 180 days' }))
   fireEvent.click(within(screen.getByRole('menu', { name: 'Time period' })).getByRole('menuitemradio', { name: 'Last 30 days' }))
-  await screen.findByText('Only single searches are saved here, so there is no trend')
+  await screen.findByText('No trend for this report')
 
   const periodTrigger = screen.getByRole('button', { name: 'Last 30 days' })
   fireEvent.click(periodTrigger)
@@ -400,8 +400,8 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
   const table = await screen.findByRole('table', { name: '27 searches' })
   expect(await within(table).findByText('example keyword')).toBeTruthy()
   expect((await within(table).findAllByText('$1.50')).length).toBeGreaterThanOrEqual(1)
-  expect(within(table).getAllByText('32 of 100').length).toBeGreaterThanOrEqual(1)
-  expect(within(table).getAllByText('To learn').length).toBeGreaterThanOrEqual(1)
+  expect(within(table).getAllByText('32').length).toBeGreaterThanOrEqual(1)
+  expect(within(table).getAllByText('Informational').length).toBeGreaterThanOrEqual(1)
 
   const read = reads.find(url => url.pathname.endsWith('/keyword-metrics'))!
   expect(Object.fromEntries(read.searchParams)).toMatchObject({ profileId: 'simple', runId: 'saved-simple' })
@@ -418,6 +418,80 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
   selectReport('Searches')
   await screen.findByRole('table', { name: 'Searches you rank for' })
   expect(router.state.location.search.seoRunId).toBe(saved.id)
+})
+
+test('a project with only search demand charts it by month and offers rankings only to a reader who can add them', async () => {
+  pinClockIn2026()
+  let profile: SeoProfile = { ...simple, capabilities: ['keyword-metrics'], targets: [] }
+  let mayWrite = false
+  let mayRead = true
+  const writes: { path: string; body: unknown }[] = []
+  const row = (keyword: string, searchVolume: number | null, keywordDifficulty: number | null): SeoKeywordMetrics => ({
+    keyword, searchVolume, cpcUsd: null, adCompetition: null, keywordDifficulty, searchIntent: 'commercial', coreKeyword: null, monthlySearches: [], provenance: source,
+  })
+  const month = (number: number, searchVolume: number) => ({ year: 2026, month: number, searchVolume })
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    if (request.method !== 'GET') {
+      const body = await request.json() as { profile: SeoProfile }
+      writes.push({ path: url.pathname, body })
+      if (request.method === 'PUT') {
+        profile = { ...profile, ...body.profile, revision: 2 }
+        return json(profile)
+      }
+      return json({ token: 'size', profileRevision: profile.revision, profileId: profile.id, taskCount: 3, capabilities: profile.capabilities, availability: 'ready', reason: null, expiresAt: '2026-12-31T00:00:00Z' })
+    }
+    if (url.pathname.endsWith('/context')) return json({
+      ...context, access: { canRun: mayWrite, canWrite: mayWrite },
+      connections: context.connections.map(item => ({ ...item, capabilities: mayRead ? item.capabilities : ['keyword-metrics'] })),
+    })
+    if (url.pathname.endsWith('/profiles')) return json({ profiles: [profile] })
+    if (url.pathname.endsWith('/profiles/simple')) return json(profile)
+    if (url.pathname.endsWith('/overview')) return json({ ...overview({ ...profile, capabilities: ['keyword-metrics'] }), keywordMetricsCount: 3 })
+    if (url.pathname.endsWith('/keyword-metrics')) return json({
+      runId: saved.id, total: 3, limit: 100, offset: 0,
+      items: [row('quiet search', 10, 60), row('unknown search', null, null), row('busy search', 900, 5)],
+      monthlyDemand: { points: [month(7, 1200), month(8, 400), month(9, 910)], searchCount: 2, totalSearchCount: 3, latest: month(9, 910), busiest: month(7, 1200) },
+    })
+    throw new Error(`Unexpected demand-only request ${request.method} ${url.pathname}`)
+  })
+
+  await mount()
+  // The server's months and totals, with the searches they cover.
+  expect(await screen.findByRole('img', { name: 'Monthly volume per month' })).toBeTruthy()
+  expect(screen.getByText('in Sep 2026, 2 of 3 searches')).toBeTruthy()
+  expect(screen.getByText('1,200 searches')).toBeTruthy()
+  // What we have not read is not the reader's concern when they cannot change it.
+  expect(document.body.textContent).not.toMatch(/ranking/i)
+  // Strongest first, a missing value last in either direction.
+  const names = () => within(screen.getByRole('table', { name: '3 searches' })).getAllByRole('row').slice(1).map(item => within(item).getAllByRole('cell')[0]!.textContent)
+  expect(names()).toEqual(['busy search', 'quiet search', 'unknown search'])
+  fireEvent.click(screen.getByRole('button', { name: 'Volume' }))
+  expect(names()).toEqual(['quiet search', 'busy search', 'unknown search'])
+  fireEvent.click(screen.getByRole('button', { name: 'Difficulty' }))
+  expect(names()).toEqual(['quiet search', 'busy search', 'unknown search'])
+  cleanup()
+
+  mayWrite = true
+  mayRead = false
+  await mount()
+  await screen.findByRole('table', { name: '3 searches' })
+  expect(screen.queryByRole('button', { name: 'Add rankings' })).toBeNull()
+  cleanup()
+
+  mayRead = true
+  await mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Add rankings' }))
+  expect(writes).toEqual([])
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'Add rankings' })).getByRole('button', { name: 'Continue' }))
+  // Saved for free with the demand report kept, and the priced panel follows. Nothing has started.
+  await screen.findByText('Search demand, Your rankings')
+  expect(writes[0]).toMatchObject({
+    path: '/api/v1/projects/example/seo/profiles/simple',
+    body: { expectedRevision: 1, profile: { capabilities: ['keyword-metrics', 'ranked-keywords', 'domain-intelligence'], targets: [{ kind: 'domain', value: 'example.com', includeSubdomains: true }] } },
+  })
+  expect(writes.map(write => write.path.split('/').at(-1))).toEqual(['simple', 'refresh-intents'])
+  expect(screen.getByText('Google rankings arrive with the next update')).toBeTruthy()
 })
 
 test('organic research reads Search competitors and Gaps without write controls or mutations', async () => {
@@ -1236,8 +1310,8 @@ test('a failed trend read leaves Where you rank and the Gaps investigation usabl
   await mount('research')
 
   const rail = await screen.findByRole('complementary', { name: 'Where you rank' })
-  expect(within(rail).getByText('8 saved searches')).toBeTruthy()
-  expect(screen.getByText('Only single searches are saved here, so there is no trend')).toBeTruthy()
+  expect(within(rail).getByText('8 searches')).toBeTruthy()
+  expect(screen.getByText('No trend for this report')).toBeTruthy()
 
   selectReport('Gaps')
   const outrankedTab = await screen.findByRole('tab', { name: /^They rank higher\s*3$/ })
@@ -1281,7 +1355,7 @@ test('Update follows the saved scope revision and capabilities while prior evide
   await screen.findByText('saved keyword')
 
   const cases: [Partial<SeoContext>, string][] = [
-    [{ scopes: [context.scopes[0]!] }, 'The saved measurement scope is no longer available.'],
+    [{ scopes: [context.scopes[0]!] }, 'The part of the project this report covers no longer exists.'],
     [{ scopes: [{ ...property, label: 'Different site', planRevision: 8 }] }, 'The measurement plan changed before this profile updated.'],
     [{ scopes: [{ ...property, capabilities: ['keyword-metrics'] }] }, 'This source and scope no longer support every part of this update.'],
     [{ connections: [{ ...connection, capabilities: ['market-rankings'] }] }, 'This source and scope no longer support every part of this update.'],

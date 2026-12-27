@@ -1120,7 +1120,7 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get', path: '/api/v1/projects/{name}/seo/keyword-metrics',
     summary: 'Read stored keyword metrics', tags: ['seo'],
-    description: "Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.",
+    description: "Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope. `monthlyDemand` adds up the monthly volume of every saved search that has a figure for each charted month, over the whole update and not only this page. It is absent when the source supplied no comparable months.",
     parameters: [nameParameter, ...seoEvidenceParameters],
     responses: {
       200: jsonResponse('SEO response.', 'SeoKeywordMetricsList'),

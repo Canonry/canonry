@@ -383,7 +383,7 @@ export function TrendCard({
   /** The dates the chart covers, always this and nothing else. */
   span?: string
   /** What one reading is, for the chart's accessible name: "per day", "per scan". */
-  cadence?: 'day' | 'scan' | 'release' | 'refresh'
+  cadence?: 'day' | 'scan' | 'release' | 'refresh' | 'month'
   /** The points' dates are moments (scans): plot them on a time scale and label them in the viewer's timezone, never as UTC days. */
   instants?: boolean
   currentLabel?: string
