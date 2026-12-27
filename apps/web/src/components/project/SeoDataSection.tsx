@@ -1357,12 +1357,7 @@ type RankedColumn = ReportColumn<SeoRankedKeywordRow> & {
 }
 const RANKED_COLUMNS: readonly RankedColumn[] = [
   { key: 'keyword', label: 'Search', sorts: [SeoRankedKeywordSorts.keyword, SeoRankedKeywordSorts['-keyword']], value: row => row.keyword,
-    render: row => (
-      <div className="who flex items-center gap-x-3 gap-y-0 overflow-hidden">
-        <span className="truncate font-medium text-primary" title={row.keyword}>{row.keyword}</span>
-        {row.trackedInAiVisibility && <span className="shrink-0 text-copy-14 text-secondary">In AI Visibility</span>}
-      </div>
-    ) },
+    render: row => <span className="block truncate font-medium text-primary" title={row.keyword}>{row.keyword}</span> },
   { key: 'rank', label: 'Position', width: 'w-[92px]', number: true, sorts: [SeoRankedKeywordSorts.rank, SeoRankedKeywordSorts['-rank']], value: row => row.rankOrganic },
   { key: 'change', label: 'Change', width: 'w-[92px]', number: true, help: 'Places moved since the update before. Empty when that update did not list the search', value: row => row.rankChange,
     render: row => row.rankChange === 0 ? <span className="text-copy-14 text-secondary">Same</span> : <PlacesMoved change={row.rankChange} /> },

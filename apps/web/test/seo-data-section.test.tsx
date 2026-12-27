@@ -123,23 +123,13 @@ function trendEvidence(url: URL, overrides: Partial<SeoTrends> = {}) {
   }
   return json(data)
 }
-const rate = (numerator: number, denominator: number) => ({ numerator, denominator, rate: numerator / denominator })
-const aiAnswers = {
-  selection: { measurement: { completedAt: source.collectedAt } },
-  populations: [{
-    queryClass: 'non-brand', summary: { answerCount: 24, mentionCoverage: rate(14, 24), citationCoverage: rate(10, 24) },
-    comparison: { state: 'available', mentionCoverage: { state: 'available', previous: rate(12, 24), delta: 0.0833 }, citationCoverage: { state: 'unavailable', reason: 'incomplete' } },
-    breakdown: { providers: [{ provider: 'openai', queryCount: 8, answerCount: 8, mentionCoverage: rate(6, 8), citationCoverage: rate(5, 8) }] },
-  }],
-}
 /** What the overview borrows from the other pages: nothing, unless a test hands some over. */
-type Around = Partial<Record<'visibility' | 'clicks' | 'links' | 'queries' | 'pages', unknown>>
+type Around = Partial<Record<'clicks' | 'links' | 'queries' | 'pages', unknown>>
 function stubAround(around: Around) {
   const own = globalThis.fetch
   const page = { rows: [], totalMatching: 0, truncated: false, window: { startDate: null, endDate: null, latestDataDate: null, daysSinceLatestData: null } }
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url)
-    if (url.pathname.endsWith('/visibility-report')) return json(around.visibility ?? { selection: { measurement: { completedAt: null } }, populations: [] })
     if (url.pathname.endsWith('/gsc/performance/daily')) return json(around.clicks ?? { totals: { clicks: 0, impressions: 0, ctr: 0, position: null, positionDays: 0, days: 0 }, daily: [] })
     if (url.pathname.endsWith('/gsc/query-totals')) return json(around.queries ?? page)
     if (url.pathname.endsWith('/gsc/top-pages')) return json(around.pages ?? page)
@@ -270,7 +260,6 @@ test('SEO opens on Overview trends and keeps detail reads pinned to the selected
   // This source does not split its searches by position, so their total stands in.
   expect(within(screen.getByRole('table', { name: 'Searches you rank for over time' })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['488', '721'])
   // Nothing on this page speaks of figures the site does not have.
-  expect(screen.queryByRole('region', { name: 'In AI answers' })).toBeNull()
   expect(within(google).queryByText('Clicks')).toBeNull()
 
   // Period menu switches to 30d and shows the single-reading note.
@@ -491,7 +480,7 @@ test('a project with only search demand charts it by month and offers rankings o
     throw new Error(`Unexpected demand-only request ${request.method} ${url.pathname}`)
   })
 
-  await mount('simple', undefined, {}, { around: { visibility: aiAnswers, clicks: {
+  await mount('simple', undefined, {}, { around: { clicks: {
     totals: { clicks: 749, impressions: 11501, ctr: 0.065, position: 8.2, positionDays: 2, days: 2 },
     daily: [{ date: '2026-10-18', clicks: 20, impressions: 300, ctr: 0.06, position: 8 }, { date: '2026-10-19', clicks: 28, impressions: 320, ctr: 0.08, position: 8.4 }],
   }, queries: { rows: [{ query: 'roof cost', clicks: 378, impressions: 900, ctr: 0.4, position: 7.34, days: 9, source: 'google' }], totalMatching: 1, truncated: false } } })
@@ -500,10 +489,6 @@ test('a project with only search demand charts it by month and offers rankings o
   await within(google).findByText('749')
   expect(within(google).getAllByRole('term').map(term => term.textContent)).toEqual(['Clicks', 'Impressions', 'Monthly volume', 'Average position'])
   expect(google.textContent).toContain('Monthly volume910in Sep')
-  const answers = screen.getByRole('region', { name: 'In AI answers' })
-  expect(answers.textContent).toContain('Mentioned58.3%')
-  expect(answers.textContent).toContain('8.3 pts')
-  expect(within(answers).getByRole('table').textContent).toContain('OpenAI75.0%62.5%')
   expect(within(screen.getByRole('table', { name: 'Monthly volume of your searches' })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['1,200', '400', '910'])
   expect(within(screen.getByRole('table', { name: 'Clicks from Google each day' })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['20', '28'])
   expect(within(screen.getByRole('complementary', { name: 'How hard your searches are' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Easy1', 'Medium0', 'Hard1'])
@@ -1235,7 +1220,7 @@ test('a scope with nothing off page 1 opens on every query and omits Place when 
   expect(within(table).queryByRole('columnheader', { name: 'Place' })).toBeNull()
 })
 
-test('Searches and Pages show Where you rank, In AI Visibility notes, Any position menu, sorting, and Pages expansion', async () => {
+test('Searches and Pages show Where you rank, Any position menu, sorting, and Pages expansion', async () => {
   pinClockIn2026()
   const reads: URL[] = []
   let failing = true
@@ -1299,12 +1284,13 @@ test('Searches and Pages show Where you rank, In AI Visibility notes, Any positi
   expect(within(rail).getByText('All 200 searches')).toBeTruthy()
 
   selectReport('Searches')
-  // Searches table shows 'In AI Visibility' and 'Under 1' visits for 0.25.
+  // Searches table shows 'Under 1' visits for 0.25.
   const table = await screen.findByRole('table', { name: 'Searches you rank for' })
   await screen.findByText('Could not load this list: Database is busy')
   await retryList('this list', () => { failing = false })
   expect(await within(table).findByText('best aeo platform')).toBeTruthy()
-  expect(within(table).getByText('In AI Visibility')).toBeTruthy()
+  // AI Visibility is a section of its own, so a search it also tracks looks like any other here.
+  expect(within(table).queryByText(/AI Visibility/)).toBeNull()
   expect(within(table).getByText('Under 1')).toBeTruthy()
 
   // Any position ActionMenu lists only non-empty bands without counts.
@@ -2042,8 +2028,9 @@ test('Overview shows positions, the results page, moves, pages and competitors, 
   const { router } = await mount('research')
 
   expect(await screen.findByText('$4,200')).toBeTruthy()
-  const answers = await screen.findByRole('table', { name: 'On Google and in AI answers' })
-  expect(within(answers).getByText('asked everywhere').closest('tr')!.textContent).toBe('asked everywhere31 of 8On page one, rarely in AI answers')
+  await screen.findByRole('table', { name: 'Searches by position' })
+  // The server still compares Google with AI answers for agents. What AI answers say stays on AI Visibility.
+  expect(document.body.textContent).not.toMatch(/asked everywhere|AI answers/)
   expect(within(screen.getByRole('table', { name: 'Searches by position' })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['20', '80', '90', '298', '28', '95', '120', '478'])
   expect(within(screen.getByRole('complementary', { name: 'Also on the results page' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(['People also ask6', 'Map and local results3'])
   // A search the update before did not hold shows no move, and nothing calls it new.

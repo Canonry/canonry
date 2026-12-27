@@ -2,26 +2,23 @@ import { useId, useMemo, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
-  formatCalendarDay, formatPercent, formatPointDelta, normalizeCompetitorDomain, QueryClasses, rankedDomain, RatioUnits, SeoResultsFeatures, SeoScopeKinds,
-  type SeoOverview, type SeoProfile, type SeoResultsFeature, type SeoTrends, type VisibilityReportPopulation, type VisibilityReportRate, type VisibilityReportRateChange,
+  formatCalendarDay, normalizeCompetitorDomain, rankedDomain, SeoResultsFeatures, SeoScopeKinds,
+  type SeoOverview, type SeoProfile, type SeoResultsFeature, type SeoTrends,
 } from '@canonry/canonry-contracts'
 import {
   getApiV1ProjectsByNameGoogleGscPerformanceDailyOptions,
   getApiV1ProjectsByNameGoogleGscQueryTotalsOptions,
   getApiV1ProjectsByNameGoogleGscTopPagesOptions,
   getApiV1ProjectsByNameTrendsOptions,
-  getApiV1ProjectsByNameVisibilityReportOptions,
 } from '@canonry/canonry-api-client/react-query'
 import { heyClient, isEmbed } from '../../api.js'
-import { formatSweepDay } from '../../lib/format-helpers.js'
 import { dailyReadings, disagreementNote, sourceChangeNote, type DomainTrendMetricKey } from '../../lib/seo-trend-series.js'
 import { cn } from '../../lib/utils.js'
-import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { FailedReads } from '../shared/FailedReads.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { levelTrendChange } from '../shared/TrendCard.js'
 import { OneLineChart, PositionsChart, positionReadings, SiteTotalChart } from './SeoOverviewCharts.js'
-import { ListSection, pathOf, SeoAiAnswersList, SeoRankingLists, SeoReportLink, ShortLists, ShortTable, volume } from './SeoOverviewLists.js'
+import { ListSection, pathOf, SeoRankingLists, SeoReportLink, ShortLists, ShortTable, volume } from './SeoOverviewLists.js'
 
 const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const WHOLE_USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
@@ -63,14 +60,11 @@ const FEATURE_NAMES: Record<SeoResultsFeature, string> = {
 }
 export const resultsFeatureName = (feature: SeoResultsFeature): string => FEATURE_NAMES[feature]
 
-function Block({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function Block({ title, children }: { title: string; children: ReactNode }) {
   const headingId = useId()
   return (
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-6 rounded-xl border border-(--line-row) p-6 max-sm:p-5">
-      <div className="flex items-baseline justify-between gap-4">
-        <h2 id={headingId} className="text-heading-18 text-primary">{title}</h2>
-        {action}
-      </div>
+      <h2 id={headingId} className="text-heading-18 text-primary">{title}</h2>
       {children}
     </section>
   )
@@ -94,74 +88,17 @@ function Figures({ figures, className }: { figures: readonly Figure[]; className
   )
 }
 
-const rateText = ({ rate }: VisibilityReportRate) => rate === null ? 'Not measured' : formatPercent(rate, RatioUnits.fraction)
-
-function rateChange(change: VisibilityReportRateChange | undefined): ReactNode {
-  if (change?.state !== 'available') return undefined
-  const { direction, magnitude } = formatPointDelta(change.delta)
-  if (direction === 'none') return 'No change'
-  return <span className={direction === 'up' ? 'text-positive' : 'text-negative'}><span aria-hidden="true">{direction === 'up' ? '↑' : '↓'}</span><span className="sr-only">{direction}</span> {magnitude} pts</span>
-}
-
-/** Non-brand answers say most about discovery. A project without them shows the class it has. */
-function answersToShow(populations: readonly VisibilityReportPopulation[]): VisibilityReportPopulation | undefined {
-  return ([QueryClasses['non-brand'], 'unknown', QueryClasses.branded] as const)
-    .map(queryClass => populations.find(population => population.queryClass === queryClass))
-    .find(population => population && population.summary.answerCount > 0)
-}
-const CLASS_NAMES = { [QueryClasses['non-brand']]: 'Non-brand queries', [QueryClasses.branded]: 'Branded queries', unknown: 'Tracked queries' }
-
-function AiAnswersBlock({ projectName, population, checkedAt }: { projectName: string; population: VisibilityReportPopulation; checkedAt: string | null }) {
-  const { summary, comparison, breakdown } = population
-  const compared = comparison?.state === 'available' ? comparison : undefined
-  const engines = (breakdown.providers ?? []).filter(engine => engine.answerCount > 0)
-  return (
-    <Block
-      title="In AI answers"
-      action={!isEmbed() && (
-        <Link to="/projects/$projectName" params={{ projectName }} className="shrink-0 text-copy-14 text-(--you) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)">AI Visibility</Link>
-      )}
-    >
-      <Figures className="grid-cols-2" figures={[
-        { label: 'Mentioned', value: rateText(summary.mentionCoverage), detail: rateChange(compared?.mentionCoverage) },
-        { label: 'Cited', value: rateText(summary.citationCoverage), detail: rateChange(compared?.citationCoverage) },
-      ]} />
-      {engines.length > 0 && (
-        <table aria-label="Mentioned and cited by engine" className="w-full table-fixed border-collapse text-copy-15">
-          <thead>
-            <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-              <th scope="col" className="h-9 font-normal">Engine</th>
-              <th scope="col" className="h-9 w-[104px] text-right font-normal">Mentioned</th>
-              <th scope="col" className="h-9 w-[104px] text-right font-normal">Cited</th>
-            </tr>
-          </thead>
-          <tbody>{engines.map(engine => (
-            <tr key={engine.provider} className="h-10 border-b border-(--line-row)">
-              <th scope="row" className="truncate text-left font-medium text-primary">{providerDisplayName(engine.provider)}</th>
-              <td className="text-right tabular-nums text-primary">{rateText(engine.mentionCoverage)}</td>
-              <td className="text-right tabular-nums text-primary">{rateText(engine.citationCoverage)}</td>
-            </tr>
-          ))}</tbody>
-        </table>
-      )}
-      <p className="mt-auto text-copy-14 text-secondary">{CLASS_NAMES[population.queryClass]}{checkedAt && `, checked ${formatSweepDay(checkedAt)}`}</p>
-    </Block>
-  )
-}
-
 /** What the rest of the dashboard knows about the site today. An old update shows only itself, so it reads none of this. */
 function useSiteToday(projectName: string, profile: SeoProfile, enabled: boolean, withLists: boolean) {
   const common = { client: heyClient, path: { name: projectName } }
-  const { kind, key } = profile.scope
   const options = { enabled, retry: false } as const
-  const answers = useQuery({ ...getApiV1ProjectsByNameVisibilityReportOptions({ ...common, query: { queryClass: 'all', scope: kind, scopeKey: key, limit: 1 } }), ...options })
   // Search Console and the link index cover the whole site, never one part of it.
-  const wholeSite = enabled && kind === SeoScopeKinds.project
+  const wholeSite = enabled && profile.scope.kind === SeoScopeKinds.project
   const clicks = useQuery({ ...getApiV1ProjectsByNameGoogleGscPerformanceDailyOptions({ ...common, query: MONTH_OF_CLICKS }), ...options, enabled: wholeSite })
   const links = useQuery({ ...getApiV1ProjectsByNameTrendsOptions({ ...common, query: { surface: 'backlinks' } }), ...options, enabled: wholeSite })
   const queries = useQuery({ ...getApiV1ProjectsByNameGoogleGscQueryTotalsOptions({ ...common, query: { ...MONTH_OF_CLICKS, limit: SHORT_ROWS } }), ...options, enabled: wholeSite && withLists })
   const pages = useQuery({ ...getApiV1ProjectsByNameGoogleGscTopPagesOptions({ ...common, query: { ...MONTH_OF_CLICKS, limit: SHORT_ROWS } }), ...options, enabled: wholeSite && withLists })
-  return { answers, clicks, links, queries, pages, failed: [answers, clicks, links, queries, pages].filter(read => read.isError) }
+  return { clicks, links, queries, pages, failed: [clicks, links, queries, pages].filter(read => read.isError) }
 }
 
 function SearchConsoleLists({ projectName, queries, pages, demand }: {
@@ -222,8 +159,8 @@ function ChartSection({ title, note, children }: { title: string; note?: ReactNo
 }
 
 /**
- * The site on Google and in AI answers on one page: the figures, how they moved, and short lists that open the
- * report they come from. Every part shows only when there is something in it, so a site without rankings gets the
+ * The site on Google on one page: the figures, how they moved, and short lists that open the report they come
+ * from. What AI answers say belongs to AI Visibility. Every part shows only when there is something in it, so a site without rankings gets the
  * same page from Search Console and search demand.
  */
 export function SeoOverviewView({ projectName, projectDomain, profile, runId, overview, trends, trendsFailed, hasMultipleReadings, oldUpdate, offer, trackedOutcomes, otherSources }: {
@@ -285,7 +222,6 @@ export function SeoOverviewView({ projectName, projectDomain, profile, runId, ov
     : ['authority', 'linking', 'clicks', 'shown', 'volume', 'position']
   const onGoogle = order.flatMap(key => figures[key] || [])
 
-  const answers = today.answers.data && answersToShow(today.answers.data.populations)
   const bands = useMemo(() => positionReadings(trends), [trends])
   const where = whereYouRank(overview)
   const features = overview.resultsFeatures ?? []
@@ -312,16 +248,11 @@ export function SeoOverviewView({ projectName, projectDomain, profile, runId, ov
     <div className="@container space-y-14">
       {today.failed.length > 0 && !isEmbed() && <FailedReads reads={today.failed}>Could not load every figure on this page.</FailedReads>}
 
-      {(answers || onGoogle.length > 0 || offer) && (
-        <div className={cn('grid grid-cols-1 gap-5', answers && '@min-[860px]:grid-cols-[minmax(0,37fr)_minmax(0,63fr)]')}>
-          {answers && <AiAnswersBlock projectName={projectName} population={answers} checkedAt={today.answers.data?.selection.measurement.completedAt ?? null} />}
-          {(onGoogle.length > 0 || offer) && (
-            <Block title="On Google">
-              {onGoogle.length > 0 && <Figures className="grid-cols-2 @min-[620px]:grid-cols-4" figures={onGoogle} />}
-              {offer}
-            </Block>
-          )}
-        </div>
+      {(onGoogle.length > 0 || offer) && (
+        <Block title="On Google">
+          {onGoogle.length > 0 && <Figures className="grid-cols-2 @min-[620px]:grid-cols-4" figures={onGoogle} />}
+          {offer}
+        </Block>
       )}
 
       {trackedOutcomes}
@@ -371,7 +302,6 @@ export function SeoOverviewView({ projectName, projectDomain, profile, runId, ov
       {hasRankings
         ? <SeoRankingLists projectName={projectName} profileId={profile.id} runId={runId} overview={overview} />
         : !trackedOutcomes && <SearchConsoleLists projectName={projectName} queries={today.queries.data} pages={today.pages.data} demand={demand} />}
-      {overview.aiAnswers && <SeoAiAnswersList aiAnswers={overview.aiAnswers} />}
       {otherSources}
     </div>
   )
