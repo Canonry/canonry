@@ -192,7 +192,7 @@ async function retryList(what: string, recover: () => void) {
   fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
 }
 
-test('SEO opens on Your rankings trends and keeps detail reads pinned to the selected site and refresh', async () => {
+test('SEO opens on Overview trends and keeps detail reads pinned to the selected site and refresh', async () => {
   pinClockIn2026()
   const reads: URL[] = []
   const aeroContexts: AgentViewContext[] = []
@@ -233,7 +233,7 @@ test('SEO opens on Your rankings trends and keeps detail reads pinned to the sel
   const { router } = await mount(null, undefined, {}, { onAeroContext: ctx => aeroContexts.push(ctx) })
 
   await screen.findByText('example.com · Google, United States · Updated Oct 20')
-  expect(screen.getByRole('tab', { name: 'Your rankings', selected: true })).toBeTruthy()
+  expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeTruthy()
 
   // Numbers + chart table (unbroken line across measured readings only).
   expect(await screen.findByRole('tab', { name: /Searches you rank for 721 Was 488 on Jul 20/, selected: true })).toBeTruthy()
@@ -252,7 +252,7 @@ test('SEO opens on Your rankings trends and keeps detail reads pinned to the sel
     { profileId: 'simple', days: '180' },
     { profileId: 'simple', days: '30' },
   ])
-  await waitForState(() => expect(aeroContexts.at(-1)).toEqual({ view: 'seo', seoProfileId: 'simple', seoView: 'ranks' }))
+  await waitForState(() => expect(aeroContexts.at(-1)).toEqual({ view: 'seo', seoProfileId: 'simple', seoView: 'overview' }))
 
   // Where you rank side rail from overview.summary.
   const rail = screen.getByRole('complementary', { name: 'Where you rank' })
@@ -260,7 +260,8 @@ test('SEO opens on Your rankings trends and keeps detail reads pinned to the sel
   expect(within(rail).getByText('28')).toBeTruthy()
   expect(within(rail).getByText('All 721 searches')).toBeTruthy()
 
-  // Searches you rank for table.
+  // The searches have a report of their own.
+  selectReport('Searches')
   const table = await screen.findByRole('table', { name: 'Searches you rank for' })
   expect(within(table).getByText('saved keyword')).toBeTruthy()
   expect(within(table).getByText('/saved')).toBeTruthy()
@@ -272,6 +273,9 @@ test('SEO opens on Your rankings trends and keeps detail reads pinned to the sel
   fireEvent.click(within(screen.getByRole('menu', { name: 'Site' })).getByRole('menuitemradio', { name: 'fr.example.com' }))
   await waitForState(() => expect(router.state.location.search.seoProfileId).toBe('advanced'))
   expect(await screen.findByText('fr.example.com · Google, France · Updated Oct 20')).toBeTruthy()
+  // Another site opens on its own overview.
+  expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeTruthy()
+  selectReport('Searches')
   const advancedTable = await screen.findByRole('table', { name: 'Searches you rank for' })
   expect(await within(advancedTable).findByText('mot clé français')).toBeTruthy()
   expect(within(advancedTable).queryByText('saved keyword')).toBeNull()
@@ -389,8 +393,8 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
 
   const { router } = await mount('simple', saved.id)
 
-  await screen.findByRole('tab', { name: 'Search demand' })
-  selectReport('Search demand')
+  await screen.findByRole('tab', { name: 'Demand' })
+  selectReport('Demand')
   await retryList('search demand', () => { failing = false })
 
   const table = await screen.findByRole('table', { name: '27 searches' })
@@ -411,7 +415,7 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
   expect(within(table).getByText('solar installer')).toBeTruthy()
   expect(within(table).queryByText('example keyword')).toBeNull()
 
-  selectReport('Your rankings')
+  selectReport('Searches')
   await screen.findByRole('table', { name: 'Searches you rank for' })
   expect(router.state.location.search.seoRunId).toBe(saved.id)
 })
@@ -467,8 +471,8 @@ test('organic research reads Search competitors and Gaps without write controls 
 
   await mount('research')
 
-  await screen.findByRole('tab', { name: 'Search competitors' })
-  selectReport('Search competitors')
+  await screen.findByRole('tab', { name: 'Competitors' })
+  selectReport('Competitors')
   const competitors = await screen.findByRole('table', { name: 'Rank for the same searches' })
   await retryList('the search competitors', () => { failing = false })
   expect(await within(competitors).findByText('rival.com')).toBeTruthy()
@@ -578,7 +582,7 @@ test.each([
     throw new Error(`Unexpected unconfigured-source request ${request.method} ${url.pathname}`)
   })
 
-  await mount(hasSavedProfile ? simple.id : null, undefined, {}, { accountRole: role })
+  await mount(hasSavedProfile ? simple.id : null, undefined, { seoView: 'searches' }, { accountRole: role })
 
   if (hasSavedProfile) {
     await screen.findByText('saved keyword')
@@ -637,7 +641,7 @@ test.each([
   cleanup()
 
   profiles = [simple]
-  await mount(simple.id, undefined, {}, { accountRole })
+  await mount(simple.id, undefined, { seoView: 'searches' }, { accountRole })
   await screen.findByText('saved keyword')
   expect(screen.queryByRole('button', { name: 'Update' }) !== null).toBe(update)
 })
@@ -747,7 +751,7 @@ test('read-only access keeps source evidence available and never exposes write a
     throw new Error(`Unexpected request ${request.method} ${url.pathname}`)
   })
 
-  await mount('advanced')
+  await mount('advanced', undefined, { seoView: 'searches' })
 
   const table = await screen.findByRole('table', { name: 'Searches you rank for' })
   expect(within(table).getByText('saved keyword')).toBeTruthy()
@@ -779,7 +783,7 @@ test.each([404, 503])('an unavailable refresh (%s) keeps navigation and waits fo
     throw new Error(`Unexpected refresh recovery request ${request.method} ${url.pathname}`)
   })
 
-  const { client, router } = await mount(simple.id, 'missing')
+  const { client, router } = await mount(simple.id, 'missing', { seoView: 'searches' })
 
   await screen.findByRole('button', { name: 'Try again' })
   await waitForState(() => expect(client.isFetching()).toBe(0))
@@ -806,7 +810,7 @@ test('editing a profile preserves the datasets and locale of its prior saved evi
     throw new Error(`Unexpected current-profile dataset read ${url.pathname}`)
   })
 
-  await mount()
+  await mount('simple', undefined, { seoView: 'searches' })
 
   const table = await screen.findByRole('table', { name: 'Searches you rank for' })
   expect(within(table).getByText('saved keyword')).toBeTruthy()
@@ -837,7 +841,7 @@ test('a historical link with seoRunId opens SEO on that refresh evidence and let
     throw new Error(`Unexpected request ${url.pathname}`)
   })
 
-  const { router } = await mount(null, historic.id)
+  const { router } = await mount(null, historic.id, { seoView: 'searches' })
 
   await screen.findByRole('table', { name: 'Searches you rank for' })
   expect(screen.queryByRole('dialog', { name: 'Refresh history' })).toBeNull()
@@ -903,7 +907,7 @@ const summary = (values: Partial<SeoMarketRankingSummary> = {}): SeoMarketRankin
 test('Tracked queries leads with server outcome counts, header caveat, and filter tabs', async () => {
   pinClockIn2026()
   const { lastRead } = stubMarkets(() => summary())
-  await mount('markets')
+  await mount('markets', undefined, { seoView: 'tracked' })
 
   await screen.findByText('example.com · Google, United States · Updated Oct 25')
   expect(screen.getByText('2 searches failed')).toBeTruthy()
@@ -945,7 +949,7 @@ test('Tracked queries leads with server outcome counts, header caveat, and filte
   ] as const) {
     cleanup()
     stubMarkets(() => summary({ depth, totals: counts({ queries: 18, ranks11To20, partlyChecked, notRanked: 18 - ranks11To20 - partlyChecked }) }))
-    await mount('markets')
+    await mount('markets', undefined, { seoView: 'tracked' })
     const other = (await screen.findByRole('heading', { name: 'Tracked query outcomes' })).closest('section')!
     expect(within(other).queryAllByText(/^in the first/).map(line => line.textContent)).toEqual(depth ? [`in the first ${depth}`] : [])
     expect(within(other).getAllByRole('term').map(term => term.textContent)).toEqual(labels)
@@ -956,7 +960,7 @@ test('Tracked queries tabs and search box issue exact API reads', async () => {
   pinClockIn2026()
   let failing = false
   const { lastRead } = stubMarkets(() => summary(), (_request, url) => failing && url.pathname.endsWith('/market-rankings') ? Promise.resolve(busy()) : null)
-  await mount('markets')
+  await mount('markets', undefined, { seoView: 'tracked' })
 
   const table = await screen.findByRole('table', { name: 'Queries' })
   expect(await within(table).findByText('apartments near the harbor')).toBeTruthy()
@@ -1054,17 +1058,17 @@ test('more rows asked for one list never land in the next one, and Show fewer lo
   const all = (list: string, count: number) => Array.from({ length: count }, (_, index) => `${list} row ${index + 1}`)
 
   const views = [
-    { profile: 'simple', table: 'Searches you rank for', first: 'first', more: 'Show all 12 searches', next: '11-20', pick: () => {
+    { profile: 'simple', view: 'searches', table: 'Searches you rank for', first: 'first', more: 'Show all 12 searches', next: '11-20', pick: () => {
       fireEvent.click(screen.getByRole('button', { name: 'Any position' }))
       fireEvent.click(screen.getByRole('menuitemradio', { name: '11 to 20' }))
     } },
-    { profile: 'markets', table: 'Queries', first: 'first', more: 'Show all 12 queries', next: 'not-ranked', pick: () => { fireEvent.click(screen.getByRole('tab', { name: /^Not found/ })) } },
-    { profile: 'research', table: 'Search gaps', first: 'missing', more: 'Show all 12 searches', next: 'outranked', pick: () => { fireEvent.click(screen.getByRole('tab', { name: /^They rank higher/ })) } },
+    { profile: 'markets', view: 'tracked', table: 'Queries', first: 'first', more: 'Show all 12 queries', next: 'not-ranked', pick: () => { fireEvent.click(screen.getByRole('tab', { name: /^Not found/ })) } },
+    { profile: 'research', view: 'gaps', table: 'Search gaps', first: 'missing', more: 'Show all 12 searches', next: 'outranked', pick: () => { fireEvent.click(screen.getByRole('tab', { name: /^They rank higher/ })) } },
   ]
   for (const view of views) {
     secondPage = new Promise(resolve => { answer = resolve })
     reads.length = 0
-    await mount(view.profile)
+    await mount(view.profile, undefined, { seoView: view.view })
     await waitFor(() => expect(shown(view.table)).toEqual(all(view.first, 10)))
     fireEvent.click(screen.getByRole('button', { name: view.more }))
     view.pick()
@@ -1094,7 +1098,7 @@ test('a scope with nothing off page 1 opens on every query and omits Place when 
       : null,
   )
 
-  await mount('markets')
+  await mount('markets', undefined, { seoView: 'tracked' })
 
   const table = await screen.findByRole('table', { name: 'Queries' })
   expect(await within(table).findByText('project query')).toBeTruthy()
@@ -1104,7 +1108,7 @@ test('a scope with nothing off page 1 opens on every query and omits Place when 
   expect(within(table).queryByRole('columnheader', { name: 'Place' })).toBeNull()
 })
 
-test('Your rankings shows Where you rank, In AI Visibility notes, Any position menu, sorting, and Pages expansion', async () => {
+test('Searches and Pages show Where you rank, In AI Visibility notes, Any position menu, sorting, and Pages expansion', async () => {
   pinClockIn2026()
   const reads: URL[] = []
   let failing = true
@@ -1167,11 +1171,10 @@ test('Your rankings shows Where you rank, In AI Visibility notes, Any position m
   expect(within(rail).getByText('110')).toBeTruthy()
   expect(within(rail).getByText('All 200 searches')).toBeTruthy()
 
+  selectReport('Searches')
   // Searches table shows 'In AI Visibility' and 'Under 1' visits for 0.25.
   const table = await screen.findByRole('table', { name: 'Searches you rank for' })
   await screen.findByText('Could not load this list: Database is busy')
-  // Nobody has counted the pages yet, so their tab has no number.
-  expect(screen.getByRole('tab', { name: 'Pages' })).toBeTruthy()
   await retryList('this list', () => { failing = false })
   expect(await within(table).findByText('best aeo platform')).toBeTruthy()
   expect(within(table).getByText('In AI Visibility')).toBeTruthy()
@@ -1195,8 +1198,8 @@ test('Your rankings shows Where you rank, In AI Visibility notes, Any position m
   expect(document.activeElement).toBe(posBtn)
 
   // Switching to Pages tab requests includePages=true and expands a page's searches.
-  fireEvent.click(screen.getByRole('tab', { name: /^Pages\s*1$/ }))
-  const pagesTable = await screen.findByRole('table', { name: 'Ranking pages' })
+  fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
+  const pagesTable = await screen.findByRole('table', { name: 'Pages that rank' })
   expect(within(pagesTable).getByText('/platform')).toBeTruthy()
   fireEvent.click(within(pagesTable).getByRole('button', { name: 'Searches for /platform' }))
   await within(pagesTable).findByText('Position 2')
@@ -1612,7 +1615,7 @@ test('a new country is not for sale until its own size is known', async () => {
 test('settings changed elsewhere are shown before a size is named for them', async () => {
   pinClockIn2026()
   const api = savedSettings()
-  await mount()
+  await mount('simple', undefined, { seoView: 'searches' })
   await screen.findByText('saved keyword')
   api.change({ locationCode: 2250 })
 
@@ -1722,7 +1725,7 @@ test('a start that arrived although its answer was lost shows as running and is 
 test('an update that somebody else started is seen before a second one can start', async () => {
   pinClockIn2026()
   const api = savedSettings()
-  await mount()
+  await mount('simple', undefined, { seoView: 'searches' })
   await screen.findByText('saved keyword')
   api.run()
   api.once['GET /overview'] = busy
@@ -1825,4 +1828,77 @@ test('a refused start is not sent again: the size is checked first', async () =>
   const starts = api.bodies('POST /sync')
   expect(new Set(starts.map(start => start.quoteToken)).size).toBe(3)
   expect(new Set(starts.map(start => start.idempotencyKey)).size).toBe(3)
+})
+
+test('Overview lists AI answers, searches close to page one, gaps and pages, and each opens its report', async () => {
+  pinClockIn2026()
+  const profile: SeoProfile = { ...research, capabilities: [...research.capabilities, 'ranked-keywords', 'domain-intelligence'] }
+  const gap = (keyword: string, competitor: string, position: number, kind: string) => ({
+    target: profile.targets[0], competitor: { kind: 'domain', value: competitor, includeSubdomains: true }, keyword,
+    targetRankOrganic: kind === 'missing' ? null : 12, competitorRankOrganic: position, targetUrl: null, competitorUrl: null,
+    searchVolume: 900, keywordDifficulty: null, cpcUsd: null, kind, rankGap: null, provenance: source,
+  })
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    if (url.pathname.endsWith('/context')) return json(context)
+    if (url.pathname.endsWith('/profiles')) return json({ profiles: [profile] })
+    if (url.pathname.endsWith('/overview')) {
+      return json({
+        ...overview(profile),
+        summary: { ...overview(simple).summary!, estimatedOrganicTrafficValueUsd: 4200 },
+        rankedKeywordCount: 9,
+        rankedKeywordBands: { top3: 2, pos4To10: 3, pos11To20: 4, pos21Plus: 0, unranked: 0 },
+        closeToPage1Keywords: [{ ...ranked, keyword: 'nearly there', rankOrganic: 12, searchVolume: 700 }],
+        keywordGapCount: 3,
+        keywordGapCounts: { missing: 1, outranked: 2, shared: 0 },
+        aiAnswers: { checkedAt: source.collectedAt, total: 1, items: [{ keyword: 'asked everywhere', rankOrganic: 3, answerCount: 8, mentionedCount: 1, standing: 'google-only' }] },
+      } satisfies SeoOverview)
+    }
+    if (url.pathname.endsWith('/trends')) return trendEvidence(url)
+    if (url.pathname.endsWith('/keyword-gaps')) {
+      const items = url.searchParams.get('kind') === 'missing'
+        ? [gap('never seen', 'rival.com', 5, 'missing')]
+        : [gap('beaten twice', 'rival.com', 7, 'outranked'), gap('beaten twice', 'closest.com', 2, 'outranked')]
+      return json({ runId: 'saved-research', total: items.length, limit: 50, offset: 0, items })
+    }
+    if (url.pathname.endsWith('/ranked-keywords')) {
+      return json({
+        runId: 'saved-research', total: 9, limit: 1, offset: 0, items: [ranked], totalPages: 2,
+        pages: [
+          { url: 'https://example.com/small', keywordCount: 6, top3Count: 0, top10Count: 1, bestRank: 4, totalEstimatedTraffic: 5, topKeyword: 'a' },
+          { url: 'https://example.com/big', keywordCount: 3, top3Count: 1, top10Count: 1, bestRank: 1, totalEstimatedTraffic: 80, topKeyword: 'b' },
+        ],
+      })
+    }
+    throw new Error(`Unexpected request ${request.method} ${url.pathname}`)
+  })
+
+  const { router } = await mount('research')
+
+  expect(await screen.findByText('$4,200')).toBeTruthy()
+  const answers = await screen.findByRole('table', { name: 'On Google and in AI answers' })
+  expect(within(answers).getByText('asked everywhere').closest('tr')!.textContent).toBe('asked everywhere31 of 8On page one, rarely in AI answers')
+  expect(within(screen.getByRole('table', { name: 'Almost on the first page' })).getByText('nearly there').closest('tr')!.textContent).toBe('nearly there12700')
+  // One row for the search, against the competitor that ranks highest.
+  const ahead = screen.getByRole('table', { name: 'Competitors ahead of you' })
+  await waitFor(() => expect(within(ahead).getAllByRole('row').slice(1).map(row => row.textContent)).toEqual(['beaten twice12closest.comat 2']))
+  const pages = screen.getByRole('table', { name: 'Your best pages' })
+  await waitFor(() => expect(within(pages).getAllByRole('row').slice(1).map(row => row.querySelector('td')!.textContent)).toEqual(['/big', '/small']))
+
+  fireEvent.click(screen.getByRole('link', { name: 'All 4' }))
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ seoProfileId: 'research', seoView: 'searches', seoBand: '11-20' }))
+  expect(await screen.findByRole('button', { name: 'Position 11 to 20' })).toBeTruthy()
+})
+
+test.each([
+  ['ranks', {}, 'Overview'],
+  ['ranked-keywords', {}, 'Searches'],
+  ['ranks', { seoGroup: 'pages' }, 'Pages'],
+  ['ranks', { seoBand: '11-20' }, 'Searches'],
+  ['nothing-known', {}, 'Overview'],
+])('an older address with the view %s %o opens %s', async (seoView, extra, tab) => {
+  pinClockIn2026()
+  savedSettings()
+  await mount('simple', undefined, { seoView, ...extra })
+  expect(await screen.findByRole('tab', { name: tab, selected: true })).toBeTruthy()
 })

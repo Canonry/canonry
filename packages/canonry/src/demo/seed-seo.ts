@@ -9,6 +9,25 @@ import { harborProperties } from './portfolio.js'
 import { SUMMIT_COMPETITORS } from './summit-sweeps.js'
 import type { DemoSeedContext } from './types.js'
 
+/** Fictional Summit searches at the newest reading. The ones AI Visibility also tracks use its exact words. */
+const SUMMIT_SEARCHES: ReadonlyArray<{ keyword: string; path: string; rank: number; volume: number; visits: number }> = [
+  { keyword: 'roof repair near me', path: '/services/roof-repair/', rank: 2, volume: 4400, visits: 520 },
+  { keyword: 'emergency roof leak repair', path: '/services/roof-repair/leak-repair/', rank: 3, volume: 1900, visits: 214 },
+  { keyword: 'asphalt shingle roof replacement', path: '/services/roof-replacement/asphalt-shingles/', rank: 4, volume: 1600, visits: 128 },
+  { keyword: 'roof repair contractor near me', path: '/services/roof-repair/', rank: 5, volume: 1300, visits: 82 },
+  { keyword: 'storm damage roof repair', path: '/services/roof-repair/storm-damage/', rank: 6, volume: 1300, visits: 66 },
+  { keyword: 'roof inspection', path: '/services/roof-inspection/', rank: 7, volume: 1900, visits: 61 },
+  { keyword: 'seamless gutter installation', path: '/services/gutters/seamless-gutters/', rank: 8, volume: 1000, visits: 31 },
+  { keyword: 'storm damage roof repair and insurance claims', path: '/guides/filing-a-roof-insurance-claim/', rank: 9, volume: 390, visits: 11 },
+  { keyword: 'how much does a roof replacement cost', path: '/guides/how-much-does-a-roof-replacement-cost/', rank: 11, volume: 6600, visits: 58 },
+  { keyword: 'roof replacement cost', path: '/guides/how-much-does-a-roof-replacement-cost/', rank: 12, volume: 5400, visits: 44 },
+  { keyword: 'best metal roof installer', path: '/services/roof-replacement/metal-roofing/', rank: 14, volume: 880, visits: 7 },
+  { keyword: 'metal vs asphalt shingles', path: '/guides/metal-vs-asphalt-shingles/', rank: 15, volume: 1200, visits: 8 },
+  { keyword: 'emergency roof tarping', path: '/services/roof-repair/emergency-tarping/', rank: 17, volume: 720, visits: 4 },
+  { keyword: 'gutter guards installed', path: '/services/gutters/gutter-guards/', rank: 19, volume: 590, visits: 2 },
+  { keyword: 'flat roof repair', path: '/services/flat-roofing/', rank: 24, volume: 1900, visits: 3 },
+]
+
 /** Fictional searches and Google positions for each market's non-brand queries, one search per query. */
 function demoMarketRankings(plan: MeasurementPlanV2, input: SeoProfileInput, target: SeoTarget, capturedAt: string, daysAgo: number): Array<{ request: SeoAdapterRequest; row: SeoMarketRanking }> {
   const settings = input.rankings!
@@ -49,15 +68,18 @@ export function seedDemoSeo(db: DatabaseClient, context: DemoSeedContext): void 
       const properties = harborProperties()
       const keywords = plan
         ? properties.map(property => `luxury resorts in ${property.market.label.toLowerCase()} with ${['oceanfront pools', 'family suites', 'spa packages', 'waterfront dining'][property.number - 1]}`)
-        : ['roof repair near me', 'roof replacement cost', 'metal roofing contractors', 'emergency roof repair', 'shingle roof installation', 'storm damage roof repair', 'roof inspection', 'flat roof repair']
-      const rankedPaths = plan ? properties.map(property => property.path) : ['/services/roof-repair/', '/services/roof-replacement/', '/services/metal-roofing/', '/services/emergency-roof-repair/', '/services/shingle-roofing/', '/services/storm-damage/', '/services/roof-inspection/', '/services/flat-roofing/']
+        : SUMMIT_SEARCHES.map(search => search.keyword)
+      // The newest reading: Harbor's figures step down its property list, Summit's come from its own table.
+      const searches = plan
+        ? properties.map((property, index) => ({ path: property.path, rank: index + 2, volume: 2400 + index * 320, visits: 420 - index * 25 }))
+        : SUMMIT_SEARCHES
       const competitors: SeoTarget[] = (plan
         ? [...new Set(plan.groups.flatMap(group => group.competitors.map(competitor => competitor.domain)))].sort()
         : SUMMIT_COMPETITORS.map(competitor => competitor.domain)
       ).map(value => ({ kind: SeoTargetKinds.domain, value, includeSubdomains: true }))
       const missingKeywords = plan
         ? ['pet friendly resorts in key west', 'coastal maine resorts with private beaches']
-        : ['tile roof repair', 'solar panel roof preparation']
+        : ['tile roof repair', 'solar panel roof preparation', 'roof financing no credit check', 'cedar shake roof repair', 'skylight replacement cost', 'attic ventilation installer']
       const base: SeoProfileInput = {
         name: 'Whole site', connectionId: 'demo-seo',
         capabilities: [SeoCapabilities['keyword-metrics'], SeoCapabilities['domain-intelligence'], SeoCapabilities['ranked-keywords']],
@@ -117,9 +139,9 @@ export function seedDemoSeo(db: DatabaseClient, context: DemoSeedContext): void 
           const target = input.targets[0] ?? null
           // Shared-gap observations and ranked searches use the same saved target positions and pages.
           const ranked = target ? input.keywords.map((keyword, index) => ({
-            target, keyword, url: `https://${project.domain}${rankedPaths[index]}`,
-            rankOrganic: index + (daysAgo === 1 ? 2 : 4), rankAbsolute: index + (daysAgo === 1 ? 4 : 6), searchVolume: 2400 + index * 320,
-            estimatedTraffic: 420 - index * 25, cpcUsd: 2.4 + index * 0.65, keywordDifficulty: 28 + index * 3,
+            target, keyword, url: `https://${project.domain}${searches[index]!.path}`,
+            rankOrganic: searches[index]!.rank + (daysAgo === 1 ? 0 : 2), rankAbsolute: searches[index]!.rank + (daysAgo === 1 ? 2 : 4), searchVolume: searches[index]!.volume,
+            estimatedTraffic: searches[index]!.visits, cpcUsd: 2.4 + index * 0.65, keywordDifficulty: 28 + index * 3,
             serpFeatures: index % 2 === 0 ? ['local_pack', 'people_also_ask'] : ['people_also_ask'],
           })) : []
           for (const capability of input.capabilities) {
@@ -130,10 +152,10 @@ export function seedDemoSeo(db: DatabaseClient, context: DemoSeedContext): void 
               for (const [rivalIndex, competitor] of (input.competitors ?? []).entries()) {
                 for (const mode of Object.values(SeoKeywordGapModes)) {
                   const rows = mode === SeoKeywordGapModes.shared ? ranked : missingKeywords.map((keyword, index) => ({
-                    keyword, rankOrganic: null, url: null, searchVolume: 720 + index * 360, keywordDifficulty: 34 + index * 8, cpcUsd: 3.2 + index * 0.8,
+                    keyword, rankOrganic: null, url: null, searchVolume: 720 + index * 360, keywordDifficulty: 34 + index * 6, cpcUsd: 3.2 + index * 0.8,
                   }))
                   const keywordGaps = rows.map((row, index) => {
-                    const competitorRankOrganic = row.rankOrganic === null ? 3 + index + rivalIndex : index % 2 === 0 ? Math.max(1, row.rankOrganic - 1 - rivalIndex) : row.rankOrganic + 2 + rivalIndex
+                    const competitorRankOrganic = row.rankOrganic === null ? 3 + index + rivalIndex : index % 2 === 0 ? Math.max(1, Math.floor(row.rankOrganic / 2) - rivalIndex) : row.rankOrganic + 2 + rivalIndex
                     return {
                       target, competitor, keyword: row.keyword, targetRankOrganic: row.rankOrganic, competitorRankOrganic,
                       targetUrl: row.url, competitorUrl: `https://${competitor.value}/guides/${row.keyword.replaceAll(' ', '-')}/`,
@@ -154,12 +176,13 @@ export function seedDemoSeo(db: DatabaseClient, context: DemoSeedContext): void 
             if (capability === SeoCapabilities['keyword-metrics']) {
               results.keywordMetrics = input.keywords.map(keyword => {
                 const index = keywords.indexOf(keyword)
+                const volume = searches[index]!.volume
                 return {
-                  keyword, searchVolume: 2400 + index * 320, cpcUsd: 2.4 + index * 0.65, adCompetition: 0.52,
+                  keyword, searchVolume: volume, cpcUsd: 2.4 + index * 0.65, adCompetition: 0.52,
                   keywordDifficulty: 28 + index * 3, searchIntent: 'commercial', coreKeyword: null, provenance,
                   monthlySearches: Array.from({ length: 6 }, (_, month) => {
                     const date = new Date(Date.UTC(context.now.getUTCFullYear(), context.now.getUTCMonth() - 6 + month, 1))
-                    return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, searchVolume: 2000 + index * 320 + month * 80 }
+                    return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, searchVolume: Math.round(volume * (0.82 + month * 0.03)) }
                   }),
                 }
               })

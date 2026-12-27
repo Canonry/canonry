@@ -371,6 +371,7 @@ export function TrendCard({
   basisInNotice = false,
   variant = 'classic',
   aside,
+  rail,
 }: {
   /** Accessible name of the card and of its figure tabs. */
   name: string
@@ -415,6 +416,8 @@ export function TrendCard({
   variant?: 'classic' | 'v8'
   /** Right-aligned note beside the v8 numbers strip (e.g. `"Change since Nov 25"`). */
   aside?: ReactNode
+  /** A list beside the v8 chart, under figures that keep the full width. It moves below the chart on a narrow container. */
+  rail?: ReactNode
 }) {
   const isV8 = variant === 'v8'
   const resolvedChartHeight = chartHeight ?? (isV8 ? 336 : 240)
@@ -722,6 +725,112 @@ export function TrendCard({
     </div>
   )
 
+  const panel = !numbersOnly && (
+    <div
+      id={`${id}-panel`}
+      {...(mode === 'single' && lead && interactiveKeys.length > 0 && (!compact || figures.length > 1) ? { role: 'tabpanel', 'aria-labelledby': `${id}-tab-${lead.key}` } : { role: 'region', 'aria-label': `${name} chart` })}
+      className={isV8 ? 'pt-8' : `border-t border-default px-4 ${compact ? 'py-2' : 'pb-3 pt-4'}`}
+    >
+      {notice && <div className={`${compact && !isV8 ? 'mb-1.5 text-copy-13' : 'mb-3 text-copy-14'} text-secondary`}>{notice}</div>}
+      {mode === 'compare' ? chart : !lead || !drawable || !enoughReadings ? (
+        <p className={isV8 ? 'solo grid min-h-[280px] place-items-center px-6 text-center text-copy-15 text-secondary' : 'flex min-h-20 items-center justify-center px-6 text-center text-copy-14 text-secondary'}>{emptyChartMessage}</p>
+      ) : (
+          <div role="img" aria-label={summary} style={{ height: resolvedChartHeight }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={[...chartRows]} margin={{ top: 8, right: 0, bottom: 0, left: 4 }}>
+                <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
+                {instants ? (
+                  <XAxis dataKey="at" type="number" scale="time" domain={['dataMin', 'dataMax']} tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={timeTick} minTickGap={32} padding={{ left: 12, right: 12 }} />
+                ) : (
+                  <XAxis
+                    dataKey="date"
+                    tick={CHART_AXIS_TICK}
+                    tickLine={false}
+                    axisLine={{ stroke: CHART_AXIS_STROKE }}
+                    tickFormatter={(value: string) => tickLabels.get(value) ?? formatChartDateTick(value)}
+                    minTickGap={32}
+                    // A label ("May-Jul 2026") is wider than a date, and the edge ticks centre on the first and last points.
+                    padding={tickLabels.size > 0 ? { left: 40, right: 40 } : { left: 12, right: 12 }}
+                  />
+                )}
+                <YAxis
+                  orientation="right"
+                  reversed={lead.reverseValueAxis}
+                  domain={lead.reverseValueAxis ? [1, 'auto'] : undefined}
+                  tick={CHART_AXIS_TICK}
+                  tickLine={false}
+                  axisLine={false}
+                  width={52}
+                  allowDecimals={lead.allowDecimals ?? false}
+                  tickFormatter={(value: number) => lead.formatValue?.(value) ?? value.toLocaleString()}
+                />
+                <RechartsTooltip
+                  cursor={{ stroke: CHART_NEUTRAL.textFaint, strokeWidth: 1 }}
+                  wrapperStyle={{ outline: 'none' }}
+                  content={<TrendTooltip figure={lead} previousLabel={hasPrevious ? previous?.label : undefined} rowLabel={rowLabel} variant={variant} />}
+                />
+                {showPrevious && (
+                  <Line type={lineType} dataKey={SERIES.previous} stroke={previousStroke} strokeOpacity={isV8 ? 0.85 : 0.65} strokeWidth={1.5} strokeDasharray="4 4"
+                        dot={false} activeDot={{ r: 3, strokeWidth: 0, fill: previousStroke }} connectNulls
+                        isAnimationActive={animate} animationDuration={320} animationEasing="ease-out" />
+                )}
+                {showCurrent && (
+                  <Line type={lineType} dataKey={SERIES.current} stroke={lineStroke} strokeWidth={2.25}
+                        dot={lineType === 'linear' ? { r: 3, strokeWidth: 0, fill: lineStroke } : false}
+                        activeDot={{ r: 5, strokeWidth: 2, stroke: lineStroke, fill: 'var(--color-bg)' }}
+                        connectNulls isAnimationActive={animate} animationDuration={320} animationEasing="ease-out" />
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+      )}
+
+      {(mode === 'single' && lead && drawable && (currentLabel || showChartData)) || legendExtra || (span && !hideSpan) || controls ? (
+        <div className={compact ? `flex flex-wrap items-center justify-between gap-x-4 border-t ${isV8 ? 'border-(--line-row)' : 'border-subtle'} pt-1` : 'mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1'}>
+          {showChartData && lead && drawable && <button type="button" aria-expanded={dataOpen} aria-controls={`${id}-chart-data`} className={isV8 ? 'min-h-8 rounded-sm text-copy-14 font-medium text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11' : 'min-h-8 rounded-sm text-button-14 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 pointer-coarse:min-h-11'} onClick={() => setDataOpen(open => !open)}>Chart data</button>}
+          {(hasPrevious || legendExtra || !compact) && <fieldset className="flex flex-wrap gap-x-5 text-label-13 text-secondary">
+            <legend className="sr-only">{lead ? `${lead.label} series` : `${name} options`}</legend>
+            {mode === 'single' && lead && drawable && currentLabel && previous && (
+              <>
+                <SeriesToggle label={currentLabel} checked={showCurrent} disabled={!hasPrevious || (showCurrent && !showPrevious)} onChange={() => toggleSeries(SERIES.current)} dash={undefined} stroke={lineStroke} variant={variant} />
+                <SeriesToggle label={hasPrevious ? previous.label : `${previous.label}: no earlier data`} checked={showPrevious} disabled={!hasPrevious || (showPrevious && !showCurrent)} onChange={() => toggleSeries(SERIES.previous)} dash="4 3" stroke={previousStroke} variant={variant} />
+              </>
+            )}
+            {legendExtra}
+          </fieldset>}
+          <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
+            {span && !hideSpan && <p className={isV8 ? 'text-copy-14 text-secondary' : 'text-copy-13 text-secondary'}>{span}</p>}
+            {controls}
+          </div>
+        </div>
+      ) : null}
+
+      {mode === 'single' && lead && drawable && (
+          <div id={`${id}-chart-data`} className={showChartData && dataOpen ? `border-t ${isV8 ? 'border-(--line-row)' : 'border-subtle'} pt-2` : 'sr-only'}>
+            <table className={showChartData && dataOpen ? `w-full text-label-13 [&_td]:py-2 [&_td]:text-right [&_td]:tabular-nums [&_th:first-child]:text-left [&_th:not(:first-child)]:text-right [&_tr]:border-b ${isV8 ? '[&_tr]:border-(--line-row)' : '[&_tr]:border-subtle'}` : undefined}>
+              <caption className={showChartData && dataOpen ? 'sr-only' : undefined}>{summary}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{rows.some(row => row.label) ? 'Release' : 'Date'}</th>
+                  <th scope="col">{lead.label}</th>
+                  {hasPrevious && <th scope="col">{previous!.label}</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(row => (
+                  <tr key={row.date}>
+                    <th scope="row">{rowLabel(row)}</th>
+                    <td>{row.current === null ? 'Not recorded' : exactReading(lead, row.current)}</td>
+                    {hasPrevious && <td>{hasValue(row.previous) ? exactReading(lead, row.previous) : 'Not recorded'}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+      )}
+    </div>
+  )
+
   return (
     <div className={isV8
       ? `transition-opacity duration-200 ${refreshing ? 'opacity-60' : ''}`
@@ -766,109 +875,12 @@ export function TrendCard({
         </div>
       )}
 
-      {!numbersOnly && <div
-        id={`${id}-panel`}
-        {...(mode === 'single' && lead && interactiveKeys.length > 0 && (!compact || figures.length > 1) ? { role: 'tabpanel', 'aria-labelledby': `${id}-tab-${lead.key}` } : { role: 'region', 'aria-label': `${name} chart` })}
-        className={isV8 ? 'pt-8' : `border-t border-default px-4 ${compact ? 'py-2' : 'pb-3 pt-4'}`}
-      >
-        {notice && <div className={`${compact && !isV8 ? 'mb-1.5 text-copy-13' : 'mb-3 text-copy-14'} text-secondary`}>{notice}</div>}
-        {mode === 'compare' ? chart : !lead || !drawable || !enoughReadings ? (
-          <p className={isV8 ? 'solo grid min-h-[280px] place-items-center px-6 text-center text-copy-15 text-secondary' : 'flex min-h-20 items-center justify-center px-6 text-center text-copy-14 text-secondary'}>{emptyChartMessage}</p>
-        ) : (
-            <div role="img" aria-label={summary} style={{ height: resolvedChartHeight }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={[...chartRows]} margin={{ top: 8, right: 0, bottom: 0, left: 4 }}>
-                  <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
-                  {instants ? (
-                    <XAxis dataKey="at" type="number" scale="time" domain={['dataMin', 'dataMax']} tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={timeTick} minTickGap={32} padding={{ left: 12, right: 12 }} />
-                  ) : (
-                    <XAxis
-                      dataKey="date"
-                      tick={CHART_AXIS_TICK}
-                      tickLine={false}
-                      axisLine={{ stroke: CHART_AXIS_STROKE }}
-                      tickFormatter={(value: string) => tickLabels.get(value) ?? formatChartDateTick(value)}
-                      minTickGap={32}
-                      // A label ("May-Jul 2026") is wider than a date, and the edge ticks centre on the first and last points.
-                      padding={tickLabels.size > 0 ? { left: 40, right: 40 } : { left: 12, right: 12 }}
-                    />
-                  )}
-                  <YAxis
-                    orientation="right"
-                    reversed={lead.reverseValueAxis}
-                    domain={lead.reverseValueAxis ? [1, 'auto'] : undefined}
-                    tick={CHART_AXIS_TICK}
-                    tickLine={false}
-                    axisLine={false}
-                    width={52}
-                    allowDecimals={lead.allowDecimals ?? false}
-                    tickFormatter={(value: number) => lead.formatValue?.(value) ?? value.toLocaleString()}
-                  />
-                  <RechartsTooltip
-                    cursor={{ stroke: CHART_NEUTRAL.textFaint, strokeWidth: 1 }}
-                    wrapperStyle={{ outline: 'none' }}
-                    content={<TrendTooltip figure={lead} previousLabel={hasPrevious ? previous?.label : undefined} rowLabel={rowLabel} variant={variant} />}
-                  />
-                  {showPrevious && (
-                    <Line type={lineType} dataKey={SERIES.previous} stroke={previousStroke} strokeOpacity={isV8 ? 0.85 : 0.65} strokeWidth={1.5} strokeDasharray="4 4"
-                          dot={false} activeDot={{ r: 3, strokeWidth: 0, fill: previousStroke }} connectNulls
-                          isAnimationActive={animate} animationDuration={320} animationEasing="ease-out" />
-                  )}
-                  {showCurrent && (
-                    <Line type={lineType} dataKey={SERIES.current} stroke={lineStroke} strokeWidth={2.25}
-                          dot={lineType === 'linear' ? { r: 3, strokeWidth: 0, fill: lineStroke } : false}
-                          activeDot={{ r: 5, strokeWidth: 2, stroke: lineStroke, fill: 'var(--color-bg)' }}
-                          connectNulls isAnimationActive={animate} animationDuration={320} animationEasing="ease-out" />
-                  )}
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-        )}
-
-        {(mode === 'single' && lead && drawable && (currentLabel || showChartData)) || legendExtra || (span && !hideSpan) || controls ? (
-          <div className={compact ? `flex flex-wrap items-center justify-between gap-x-4 border-t ${isV8 ? 'border-(--line-row)' : 'border-subtle'} pt-1` : 'mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1'}>
-            {showChartData && lead && drawable && <button type="button" aria-expanded={dataOpen} aria-controls={`${id}-chart-data`} className={isV8 ? 'min-h-8 rounded-sm text-copy-14 font-medium text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11' : 'min-h-8 rounded-sm text-button-14 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 pointer-coarse:min-h-11'} onClick={() => setDataOpen(open => !open)}>Chart data</button>}
-            {(hasPrevious || legendExtra || !compact) && <fieldset className="flex flex-wrap gap-x-5 text-label-13 text-secondary">
-              <legend className="sr-only">{lead ? `${lead.label} series` : `${name} options`}</legend>
-              {mode === 'single' && lead && drawable && currentLabel && previous && (
-                <>
-                  <SeriesToggle label={currentLabel} checked={showCurrent} disabled={!hasPrevious || (showCurrent && !showPrevious)} onChange={() => toggleSeries(SERIES.current)} dash={undefined} stroke={lineStroke} variant={variant} />
-                  <SeriesToggle label={hasPrevious ? previous.label : `${previous.label}: no earlier data`} checked={showPrevious} disabled={!hasPrevious || (showPrevious && !showCurrent)} onChange={() => toggleSeries(SERIES.previous)} dash="4 3" stroke={previousStroke} variant={variant} />
-                </>
-              )}
-              {legendExtra}
-            </fieldset>}
-            <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
-              {span && !hideSpan && <p className={isV8 ? 'text-copy-14 text-secondary' : 'text-copy-13 text-secondary'}>{span}</p>}
-              {controls}
-            </div>
-          </div>
-        ) : null}
-
-        {mode === 'single' && lead && drawable && (
-            <div id={`${id}-chart-data`} className={showChartData && dataOpen ? `border-t ${isV8 ? 'border-(--line-row)' : 'border-subtle'} pt-2` : 'sr-only'}>
-              <table className={showChartData && dataOpen ? `w-full text-label-13 [&_td]:py-2 [&_td]:text-right [&_td]:tabular-nums [&_th:first-child]:text-left [&_th:not(:first-child)]:text-right [&_tr]:border-b ${isV8 ? '[&_tr]:border-(--line-row)' : '[&_tr]:border-subtle'}` : undefined}>
-                <caption className={showChartData && dataOpen ? 'sr-only' : undefined}>{summary}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">{rows.some(row => row.label) ? 'Release' : 'Date'}</th>
-                    <th scope="col">{lead.label}</th>
-                    {hasPrevious && <th scope="col">{previous!.label}</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map(row => (
-                    <tr key={row.date}>
-                      <th scope="row">{rowLabel(row)}</th>
-                      <td>{row.current === null ? 'Not recorded' : exactReading(lead, row.current)}</td>
-                      {hasPrevious && <td>{hasValue(row.previous) ? exactReading(lead, row.previous) : 'Not recorded'}</td>}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-        )}
-      </div>}
+      {isV8 && rail ? (
+        <div className="grid grid-cols-1 gap-8 @min-[860px]:grid-cols-[minmax(0,1fr)_344px] @min-[860px]:gap-x-14">
+          <div className="min-w-0">{panel}</div>
+          <div className="min-w-0 @min-[860px]:pt-8">{rail}</div>
+        </div>
+      ) : panel}
     </div>
   )
 }

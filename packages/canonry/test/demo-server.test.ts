@@ -99,11 +99,11 @@ describe('populated demo integration', () => {
     expect(profiles).toHaveLength(advanced ? 20 : 1)
     expect(profiles[0]!.scope.kind).toBe('project')
     const overview = seoOverviewSchema.parse(await read('overview?profileId=all-site'))
-    expect(overview).toMatchObject({ keywordMetricsCount: advanced ? 12 : 8, rankedKeywordCount: advanced ? 12 : 8, domainIntelligenceCount: 1, competitorCount: 2, keywordGapCount: advanced ? 28 : 20, summary: { organicKeywords: advanced ? 3240 : 486, inTop10: advanced ? 1222 : 176, estimatedOrganicTraffic: advanced ? 18400 : 2750 } })
+    expect(overview).toMatchObject({ keywordMetricsCount: advanced ? 12 : 15, rankedKeywordCount: advanced ? 12 : 15, domainIntelligenceCount: 1, competitorCount: 2, keywordGapCount: advanced ? 28 : 42, summary: { organicKeywords: advanced ? 3240 : 486, inTop10: advanced ? 1222 : 176, estimatedOrganicTraffic: advanced ? 18400 : 2750 } })
     const run = seoRunDetailSchema.parse(await read(`runs/${overview.evidenceRunId}`))
     expect(run).toMatchObject({ status: 'completed', failedTasks: 0, profileId: 'all-site' })
     const ranked = seoRankedKeywordListSchema.parse(await read(`ranked-keywords?profileId=all-site&runId=${run.id}&limit=2&offset=1`))
-    expect(ranked).toMatchObject({ total: advanced ? 12 : 8, offset: 1, limit: 2 })
+    expect(ranked).toMatchObject({ total: advanced ? 12 : 15, offset: 1, limit: 2 })
     expect(ranked.items.map(item => item.rankOrganic)).toEqual([3, 4])
     expect(ranked.items.every(item => new URL(item.url!).hostname === `${name}.example`)).toBe(true)
     const expectedCompetitors = advanced ? ['coastal-stays.example', 'seaside-collection.example'] : ['everlast-roofing.example', 'roofcraft.example']

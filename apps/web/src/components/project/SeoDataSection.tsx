@@ -15,6 +15,7 @@ import {
   SeoRankedKeywordBands,
   SeoRankedKeywordSorts,
   SeoRunStatuses,
+  SeoScopeKinds,
   SEO_MARKET_RANKING_LOWER_FILTER,
   SEO_TREND_DEFAULT_DAYS,
   formatCalendarDay,
@@ -35,6 +36,7 @@ import {
   type SeoKeywordMetricsList,
   type SeoMarketRankingFilterWithLower,
   type SeoMarketRankingList,
+  type SeoMarketRankingCounts,
   type SeoMarketRankingRow,
   type SeoOverview,
   type SeoProfile,
@@ -114,6 +116,8 @@ import {
   SheetTitle,
 } from '../ui/sheet.js'
 import { RankingsStart, languageChoices, supportedReports } from './RankingsSetup.js'
+import { SeoOverviewLists, seoReportSearch } from './SeoOverviewLists.js'
+import { OtherSourceReports, SeoSourceMenu, seoSourceLabel } from './SeoSourceMenu.js'
 
 const INITIAL_ROWS = 10
 const BATCH_STEP = DEFAULT_SHOW_MORE_STEP
@@ -122,18 +126,20 @@ const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const NUMBER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
 const COMPACT_NUMBER = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
+const WHOLE_USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
 
-type RankingsReportView = 'ranks' | 'tracked' | 'demand' | 'gaps' | 'rivals'
-type RankedSubTab = 'searches' | 'pages'
+type RankingsReportView = 'overview' | 'searches' | 'tracked' | 'pages' | 'demand' | 'gaps' | 'rivals'
 type TrackedFilterTab = 'all' | 'first' | 'lower' | 'none' | 'ahead'
 type RivalsTab = 'sites' | 'found'
 
 const REPORT_VIEW_LABELS: Record<RankingsReportView, string> = {
-  ranks: 'Your rankings',
-  tracked: 'Tracked queries',
-  demand: 'Search demand',
+  overview: 'Overview',
+  searches: 'Searches',
+  tracked: 'Tracked',
+  pages: 'Pages',
+  demand: 'Demand',
   gaps: 'Gaps',
-  rivals: 'Search competitors',
+  rivals: 'Competitors',
 }
 
 const SEARCH_INTENT_LABELS: Record<string, string> = {
@@ -291,28 +297,76 @@ function hasSummaryBands(summary: SeoOverview['summary']): boolean {
     .some(value => value != null && value > 0)
 }
 
-function mapLegacyView(seoView: string | undefined): RankingsReportView | null {
+/**
+ * The report an address asks for. Links saved while one view held the totals and both lists say `ranks`:
+ * the ones that filtered a list open that list.
+ */
+function requestedView({ seoView, seoGroup, seoBand, seoQ, seoSort }: RankingsSearchParams): RankingsReportView | null {
   switch (seoView) {
-    case 'ranks':
     case 'overview':
-    case 'ranked-keywords':
-    case 'latest-rankings':
-      return 'ranks'
+    case 'searches':
     case 'tracked':
+    case 'pages':
+    case 'demand':
+    case 'gaps':
+    case 'rivals':
+      return seoView
     case 'market-rankings':
       return 'tracked'
-    case 'demand':
     case 'keyword-metrics':
       return 'demand'
-    case 'gaps':
     case 'keyword-gaps':
       return 'gaps'
-    case 'rivals':
     case 'competitor-discovery':
     case 'domain-intelligence':
       return 'rivals'
+    case 'ranked-keywords':
+      return seoGroup === 'pages' ? 'pages' : 'searches'
+    case 'ranks':
+    case 'latest-rankings':
+    case undefined:
+      if (seoGroup === 'pages') return 'pages'
+      if (seoBand || (seoView && (seoQ || seoSort))) return 'searches'
+      return seoView ? 'overview' : null
     default:
       return null
+  }
+}
+
+/** How many searches sit in each range of positions: the site's totals, else the saved searches. */
+function whereYouRank(overview: SeoOverview): { items: RankedListItem[]; footer: string; allTotal: number } | null {
+  const s = overview.summary
+  if (s && hasSummaryBands(s)) {
+    const top3 = (s.top1 ?? 0) + (s.top2To3 ?? 0)
+    const b4To10 = s.top4To10 ?? 0
+    const b11To20 = s.top11To20 ?? 0
+    const b21Plus = s.beyond20 ?? 0
+    const total = top3 + b4To10 + b11To20 + b21Plus
+    if (total === 0) return null
+    return {
+      items: [
+        { key: 'top3', label: 'Top 3', value: INTEGER.format(top3), ratio: top3 / total },
+        { key: '4-10', label: '4 to 10', value: INTEGER.format(b4To10), ratio: b4To10 / total },
+        { key: '11-20', label: '11 to 20', value: INTEGER.format(b11To20), ratio: b11To20 / total },
+        { key: '21+', label: '21 and lower', value: INTEGER.format(b21Plus), ratio: b21Plus / total },
+      ] satisfies RankedListItem[],
+      footer: `All ${INTEGER.format(total)} ${total === 1 ? 'search' : 'searches'}`,
+      allTotal: total,
+    }
+  }
+  const b = overview.rankedKeywordBands
+  if (!b || overview.rankedKeywordCount === 0) return null
+  const total = b.top3 + b.pos4To10 + b.pos11To20 + b.pos21Plus
+  if (total === 0) return null
+  return {
+    items: [
+      { key: 'top3', label: 'Top 3', value: INTEGER.format(b.top3), ratio: b.top3 / total },
+      { key: '4-10', label: '4 to 10', value: INTEGER.format(b.pos4To10), ratio: b.pos4To10 / total },
+      { key: '11-20', label: '11 to 20', value: INTEGER.format(b.pos11To20), ratio: b.pos11To20 / total },
+      { key: '21+', label: '21 and lower', value: INTEGER.format(b.pos21Plus), ratio: b.pos21Plus / total },
+    ] satisfies RankedListItem[],
+    footer: `${INTEGER.format(total)} saved ${total === 1 ? 'search' : 'searches'}`,
+    allTotal: total,
   }
 }
 
@@ -358,6 +412,13 @@ function mayUpdateRankings(isAdmin: boolean, canRun: boolean, embedded: boolean,
   return isAdmin && canRun && !embedded && !publicDemo
 }
 
+/** Settings for the whole project first, then the ones that read more reports, then the newest. */
+export function byFullestProfile(a: SeoProfile, b: SeoProfile): number {
+  return Number(b.scope.kind === SeoScopeKinds.project) - Number(a.scope.kind === SeoScopeKinds.project)
+    || b.capabilities.length - a.capabilities.length
+    || b.updatedAt.localeCompare(a.updatedAt)
+}
+
 export function SeoDataSection({
   projectName,
   projectDomain,
@@ -383,7 +444,7 @@ export function SeoDataSection({
     enabled: Boolean(search.seoRunId),
   })
 
-  // Group profiles by distinct target site, project's own domain first, choosing the most recently updated profile per site.
+  // Group profiles by distinct target site, project's own domain first, the fullest profile of each site leading.
   const sites = useMemo(() => {
     const allProfiles = profiles.data?.profiles ?? []
     const bySite = new Map<string, SeoProfile[]>()
@@ -395,7 +456,7 @@ export function SeoDataSection({
     }
     const ownSite = normalizeHost(projectDomain)
     const entries = [...bySite.entries()].map(([site, list]) => {
-      const sorted = [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      const sorted = [...list].sort(byFullestProfile)
       return { site, primary: sorted[0]!, profiles: sorted }
     })
     entries.sort((a, b) => {
@@ -429,7 +490,7 @@ export function SeoDataSection({
     }
   }, [navigate, projectName, search.seoProfileId, search.seoRunId, selectedProfile])
 
-  const selectSiteProfile = useCallback((profileId: string) => {
+  const selectSiteProfile = useCallback((profileId: string, view?: string) => {
     void navigate({
       to: '/projects/$projectName/seo-data',
       params: { projectName },
@@ -437,7 +498,7 @@ export function SeoDataSection({
         ...previous,
         seoProfileId: profileId,
         seoRunId: undefined,
-        seoView: undefined,
+        seoView: view,
         seoRegion: undefined,
         seoMarket: undefined,
         seoShow: undefined,
@@ -553,6 +614,7 @@ export function SeoDataSection({
       projectDomain={projectDomain}
       profile={selectedProfile}
       sites={sites.map(entry => ({ site: entry.site, profileId: entry.primary.id }))}
+      profiles={profiles.data.profiles}
       context={context.data}
       selectedRunId={search.seoRunId}
       canAdminRun={canAdminRun}
@@ -572,6 +634,7 @@ function RankingsWorkspace({
   projectDomain,
   profile,
   sites,
+  profiles,
   context,
   selectedRunId,
   canAdminRun,
@@ -587,6 +650,7 @@ function RankingsWorkspace({
   projectDomain?: string | null
   profile: SeoProfile
   sites: ReadonlyArray<{ site: string; profileId: string }>
+  profiles: readonly SeoProfile[]
   context: SeoContext
   selectedRunId?: string
   canAdminRun: boolean
@@ -596,7 +660,7 @@ function RankingsWorkspace({
   canWriteProject: boolean
   embedded: boolean
   hasPageTitle?: boolean
-  onSelectSiteProfile: (profileId: string) => void
+  onSelectSiteProfile: (profileId: string, view?: string) => void
   onReturnToLatest: () => void
 }) {
   const queryClient = useQueryClient()
@@ -658,11 +722,17 @@ function RankingsWorkspace({
     const data = overview.data
     if (!data) return []
     const items: Array<{ value: RankingsReportView; label: string }> = []
-    if (data.summary !== null || data.rankedKeywordCount > 0) {
-      items.push({ value: 'ranks', label: REPORT_VIEW_LABELS.ranks })
+    if (data.summary !== null || data.rankedKeywordCount > 0 || data.marketRankingCount > 0) {
+      items.push({ value: 'overview', label: REPORT_VIEW_LABELS.overview })
+    }
+    if (data.rankedKeywordCount > 0) {
+      items.push({ value: 'searches', label: REPORT_VIEW_LABELS.searches })
     }
     if (data.marketRankingCount > 0) {
       items.push({ value: 'tracked', label: REPORT_VIEW_LABELS.tracked })
+    }
+    if (data.rankedKeywordCount > 0) {
+      items.push({ value: 'pages', label: REPORT_VIEW_LABELS.pages })
     }
     if (data.keywordMetricsCount > 0) {
       items.push({ value: 'demand', label: REPORT_VIEW_LABELS.demand })
@@ -677,7 +747,7 @@ function RankingsWorkspace({
   }, [overview.data])
 
   const hasMarketLegacyParams = Boolean(search.seoRegion || search.seoMarket || search.seoShow)
-  const mappedRequested = mapLegacyView(search.seoView)
+  const mappedRequested = requestedView(search)
   const activeView: RankingsReportView | null = useMemo(() => {
     if (views.length === 0) return null
     if (mappedRequested && views.some(v => v.value === mappedRequested)) return mappedRequested
@@ -691,18 +761,7 @@ function RankingsWorkspace({
     void navigate({
       to: '/projects/$projectName/seo-data',
       params: { projectName },
-      search: previous => ({
-        ...previous,
-        seoView: nextView,
-        seoQ: undefined,
-        seoBand: undefined,
-        seoGroup: undefined,
-        seoGapKind: undefined,
-        seoShow: undefined,
-        seoRegion: undefined,
-        seoMarket: undefined,
-        seoSort: undefined,
-      }),
+      search: previous => seoReportSearch(previous, { seoView: nextView }),
       resetScroll: false,
     })
   }, [navigate, projectName])
@@ -767,7 +826,23 @@ function RankingsWorkspace({
     ...(activeView ? { seoView: activeView } : {}),
   })
 
-  const showControlsBar = sites.length > 1 || views.length > 1 || (activeView === 'ranks' && hasMultipleReadings && !selectedRunId)
+  const showPeriod = activeView === 'overview' && hasMultipleReadings && !selectedRunId && hasTrendCap
+  const siteProfiles = useMemo(
+    () => profiles.filter(item => profileSiteHost(item, projectDomain, projectName) === siteLabel
+      && item.scope.kind === profile.scope.kind && item.scope.key === profile.scope.key),
+    [profile.scope.key, profile.scope.kind, profiles, projectDomain, projectName, siteLabel],
+  )
+  // The saved settings an old update came from are what the page shows, so its source is not a choice.
+  const sourceMenu = selectedRunId ? null : (
+    <SeoSourceMenu
+      projectName={projectName}
+      profile={profile}
+      siteProfiles={siteProfiles}
+      context={context}
+      canSave={canWriteProject && canAdminRun}
+      onOpenProfile={onSelectSiteProfile}
+    />
+  )
 
   return (
     <section aria-label="SEO" className="min-w-0 space-y-8">
@@ -835,8 +910,7 @@ function RankingsWorkspace({
         )
       ) : overview.data && activeView ? (
         <>
-          {showControlsBar && (
-            <div className="controls flex flex-wrap items-center gap-3">
+          <div className="controls flex flex-wrap items-center gap-3 empty:hidden">
               {sites.length > 1 && (
                 <ActionMenu
                   icon={<Earth className="size-4" />}
@@ -860,31 +934,48 @@ function RankingsWorkspace({
                   menuOnPhone
                 />
               )}
-              {activeView === 'ranks' && hasMultipleReadings && !selectedRunId && (
-                <div className="sm:ml-auto">
+              <div className="flex flex-wrap items-center gap-3 empty:hidden sm:ml-auto">
+                {sourceMenu}
+                {showPeriod && (
                   <PeriodMenu
                     presets={SEO_TREND_PRESETS}
                     value={`${days}d`}
                     onChange={setDays}
                     label="Time period"
                   />
-                </div>
-              )}
-            </div>
-          )}
+                )}
+              </div>
+          </div>
 
           <div {...(views.length > 1 ? { id: `${viewTabsId}-panel`, role: 'tabpanel', 'aria-labelledby': `${viewTabsId}-${activeView}` } : {})}>
-            {activeView === 'ranks' && (
-              <YourRankingsView
+            {activeView === 'overview' && (
+              <SeoOverviewView
                 projectName={projectName}
                 profile={profile}
                 runId={overview.data.evidenceRunId}
-                selectedRunId={selectedRunId}
                 overview={overview.data}
                 trends={trends.data}
                 trendsFetching={trends.isFetching}
-                days={days}
                 hasMultipleReadings={hasMultipleReadings}
+                otherSources={selectedRunId ? [] : siteProfiles
+                  .filter(item => item.id !== profile.id && item.connectionId !== profile.connectionId)
+                  .map(item => ({ profile: item, label: seoSourceLabel(context, item) }))}
+                onOpenSource={onSelectSiteProfile}
+              />
+            )}
+
+            {(activeView === 'searches' || activeView === 'pages') && overview.data.evidenceRunId && (
+              <RankedSearchesAndPagesList
+                key={`${activeView}:${overview.data.evidenceRunId}`}
+                projectName={projectName}
+                profileId={profile.id}
+                runId={overview.data.evidenceRunId}
+                selectedRunId={selectedRunId}
+                byPage={activeView === 'pages'}
+                rankedTotal={overview.data.rankedKeywordCount}
+                allSearchesTotal={whereYouRank(overview.data)?.allTotal ?? overview.data.summary?.organicKeywords ?? overview.data.rankedKeywordCount}
+                hasPastReadings={hasMultipleReadings}
+                days={days}
               />
             )}
 
@@ -1289,35 +1380,34 @@ function UpdateRankingsSheet({
   )
 }
 
-/* ---------- View 1: Your rankings ---------- */
+/* ---------- Overview ---------- */
 
 type DomainTrendMetricKey = 'organicKeywords' | 'inTop10' | 'estimatedOrganicTraffic'
 
-function YourRankingsView({
+function SeoOverviewView({
   projectName,
   profile,
   runId,
-  selectedRunId,
   overview,
   trends,
   trendsFetching,
-  days,
   hasMultipleReadings,
+  otherSources,
+  onOpenSource,
 }: {
   projectName: string
   profile: SeoProfile
   runId: string | null
-  selectedRunId?: string
   overview: SeoOverview
   trends: SeoTrends | undefined
   trendsFetching: boolean
-  days: SeoTrendDays
   hasMultipleReadings: boolean
+  otherSources: readonly { profile: SeoProfile; label: string }[]
+  onOpenSource: (profileId: string, view: string) => void
 }) {
   const navigate = useNavigate()
   const search = useSearch({ strict: false }) as RankingsSearchParams
   const whereHeadingId = useId()
-  const tabsId = useId()
 
   const [selectedMetric, setSelectedMetric] = useState<DomainTrendMetricKey>(() => {
     const req = search.seoTrendMetric
@@ -1360,6 +1450,7 @@ function YourRankingsView({
     return `Was ${INTEGER.format(Math.round(firstVal))} on ${firstDay}`
   }, [domainMeasured.length, firstPt, hasMultipleReadings, latestPt])
 
+  const adValue = overview.summary?.estimatedOrganicTrafficValueUsd
   const trendFigures: TrendCardFigure[] = useMemo(() => {
     if (!latestPt) {
       return [{
@@ -1377,7 +1468,7 @@ function YourRankingsView({
       { key: 'estimatedOrganicTraffic', label: 'Estimated visits a month' },
     ]
 
-    return specs.map(spec => {
+    const figures: TrendCardFigure[] = specs.map(spec => {
       const val = latestPt.pt[spec.key]
       const series = dailyPoints
         .filter(entry => entry.pt[spec.key] != null)
@@ -1399,7 +1490,17 @@ function YourRankingsView({
         formatExact: n => INTEGER.format(Math.round(n)),
       }
     })
-  }, [baseFor, dailyPoints, latestPt, overview.rankedKeywordCount])
+    if (adValue != null) {
+      figures.push({
+        key: 'adValue',
+        label: 'Worth in ads',
+        value: WHOLE_USD.format(adValue),
+        detail: 'a month, to buy these visits',
+        interactive: false,
+      })
+    }
+    return figures
+  }, [adValue, baseFor, dailyPoints, latestPt, overview.rankedKeywordCount])
 
   const emptyTrendMessage = useMemo(() => {
     if (!latestPt) return 'Only single searches are saved here, so there is no trend'
@@ -1409,80 +1510,55 @@ function YourRankingsView({
     return 'The trend starts with the next reading'
   }, [domainMeasured.length, hasMultipleReadings, latestPt])
 
-  // "Where you rank" side rail from overview.summary or fallback rankedKeywordBands.
-  const whereRank = useMemo(() => {
-    const s = overview.summary
-    if (s && hasSummaryBands(s)) {
-      const top3 = (s.top1 ?? 0) + (s.top2To3 ?? 0)
-      const b4To10 = s.top4To10 ?? 0
-      const b11To20 = s.top11To20 ?? 0
-      const b21Plus = s.beyond20 ?? 0
-      const total = top3 + b4To10 + b11To20 + b21Plus
-      if (total === 0) return null
-      return {
-        items: [
-          { key: 'top3', label: 'Top 3', value: INTEGER.format(top3), ratio: top3 / total },
-          { key: '4-10', label: '4 to 10', value: INTEGER.format(b4To10), ratio: b4To10 / total },
-          { key: '11-20', label: '11 to 20', value: INTEGER.format(b11To20), ratio: b11To20 / total },
-          { key: '21+', label: '21 and lower', value: INTEGER.format(b21Plus), ratio: b21Plus / total },
-        ] satisfies RankedListItem[],
-        footer: `All ${INTEGER.format(total)} ${total === 1 ? 'search' : 'searches'}`,
-        allTotal: total,
-      }
-    }
-    const b = overview.rankedKeywordBands
-    if (!b || overview.rankedKeywordCount === 0) return null
-    const total = b.top3 + b.pos4To10 + b.pos11To20 + b.pos21Plus
-    if (total === 0) return null
-    return {
-      items: [
-        { key: 'top3', label: 'Top 3', value: INTEGER.format(b.top3), ratio: b.top3 / total },
-        { key: '4-10', label: '4 to 10', value: INTEGER.format(b.pos4To10), ratio: b.pos4To10 / total },
-        { key: '11-20', label: '11 to 20', value: INTEGER.format(b.pos11To20), ratio: b.pos11To20 / total },
-        { key: '21+', label: '21 and lower', value: INTEGER.format(b.pos21Plus), ratio: b.pos21Plus / total },
-      ] satisfies RankedListItem[],
-      footer: `${INTEGER.format(total)} saved ${total === 1 ? 'search' : 'searches'}`,
-      allTotal: total,
-    }
-  }, [overview.rankedKeywordBands, overview.summary, overview.rankedKeywordCount])
-
+  const whereRank = useMemo(() => whereYouRank(overview), [overview])
   const activeTrendTitle = trendFigures.find(f => f.key === selectedMetric)?.label ?? 'Searches you rank for'
+
+  // A source that only checks tracked queries has no site totals to lead with.
+  const tracked = overview.summary === null && overview.rankedKeywordCount === 0 ? overview.marketRankingSummary : null
 
   return (
     <div className="@container space-y-16">
-      <div className={cn('grid grid-cols-1 gap-8', whereRank && '@min-[860px]:grid-cols-[minmax(0,1fr)_344px] @min-[860px]:gap-x-14')}>
-        <div className="min-w-0">
-          <TrendCard
-            name={`${activeTrendTitle} at each reading`}
-            variant="v8"
-            frame="none"
-            mode="single"
-            chartHeight={348}
-            minimumReadings={2}
-            showChartData={false}
-            hideSpan
-            refreshing={trendsFetching}
-            groups={[{ key: 'rankings', figures: trendFigures }]}
-            selected={[selectedMetric]}
-            onSelect={key => {
-              if (key === 'organicKeywords' || key === 'inTop10' || key === 'estimatedOrganicTraffic') {
-                setSelectedMetric(key)
-                void navigate({
-                  to: '/projects/$projectName/seo-data',
-                  params: { projectName },
-                  search: previous => ({ ...previous, seoTrendMetric: key }),
-                  replace: true,
-                  resetScroll: false,
-                })
-                trackUiFilterChange('other')
-              }
-            }}
-            emptyChartMessage={emptyTrendMessage}
-          />
-        </div>
-
-        {whereRank && (
-          <aside className="rail min-w-0 pt-8" aria-labelledby={whereHeadingId}>
+      {tracked ? (
+        <TrendCard
+          name="Tracked query outcomes"
+          variant="v8"
+          frame="none"
+          mode="single"
+          showChartData={false}
+          groups={[{ key: 'tracked', figures: trackedFigures(tracked.totals, tracked.depth) }]}
+          selected={[]}
+          onSelect={() => {}}
+          minimumReadings={999999}
+        />
+      ) : (
+        <TrendCard
+          name={`${activeTrendTitle} at each reading`}
+          variant="v8"
+          frame="none"
+          mode="single"
+          chartHeight={348}
+          minimumReadings={2}
+          showChartData={false}
+          hideSpan
+          refreshing={trendsFetching}
+          groups={[{ key: 'rankings', figures: trendFigures }]}
+          selected={[selectedMetric]}
+          onSelect={key => {
+            if (key === 'organicKeywords' || key === 'inTop10' || key === 'estimatedOrganicTraffic') {
+              setSelectedMetric(key)
+              void navigate({
+                to: '/projects/$projectName/seo-data',
+                params: { projectName },
+                search: previous => ({ ...previous, seoTrendMetric: key }),
+                replace: true,
+                resetScroll: false,
+              })
+              trackUiFilterChange('other')
+            }
+          }}
+          emptyChartMessage={emptyTrendMessage}
+          rail={whereRank && (
+          <aside aria-labelledby={whereHeadingId}>
             <h2 id={whereHeadingId} className="mb-4 text-heading-18 text-primary">
               Where you rank
             </h2>
@@ -1492,22 +1568,15 @@ function YourRankingsView({
               footer={<span>{whereRank.footer}</span>}
             />
           </aside>
-        )}
-      </div>
-
-      {runId && overview.rankedKeywordCount > 0 && (
-        <RankedSearchesAndPagesList
-          key={`${tabsId}:${profile.id}:${runId}`}
-          projectName={projectName}
-          profileId={profile.id}
-          runId={runId}
-          selectedRunId={selectedRunId}
-          rankedTotal={overview.rankedKeywordCount}
-          allSearchesTotal={whereRank?.allTotal ?? overview.summary?.organicKeywords ?? overview.rankedKeywordCount}
-          hasPastReadings={hasMultipleReadings}
-          days={days}
+          )}
         />
       )}
+
+      <SeoOverviewLists projectName={projectName} profileId={profile.id} runId={runId} overview={overview} />
+
+      {otherSources.map(other => (
+        <OtherSourceReports key={other.profile.id} projectName={projectName} profile={profile} other={other.profile} label={other.label} onOpen={onOpenSource} />
+      ))}
     </div>
   )
 }
@@ -1517,6 +1586,7 @@ function RankedSearchesAndPagesList({
   profileId,
   runId,
   selectedRunId,
+  byPage,
   rankedTotal,
   allSearchesTotal,
   hasPastReadings,
@@ -1526,6 +1596,8 @@ function RankedSearchesAndPagesList({
   profileId: string
   runId: string
   selectedRunId?: string
+  /** The pages these searches lead to, in place of the searches. */
+  byPage: boolean
   rankedTotal: number
   allSearchesTotal: number
   hasPastReadings: boolean
@@ -1533,8 +1605,6 @@ function RankedSearchesAndPagesList({
 }) {
   const search = useSearch({ strict: false }) as RankingsSearchParams
   const navigate = useNavigate()
-  const subTab: RankedSubTab = search.seoGroup === 'pages' ? 'pages' : 'searches'
-  const byPage = subTab === 'pages'
   const activeBand = seoRankedKeywordBandSchema.safeParse(search.seoBand).data
   const sort: SeoRankedKeywordSort = seoRankedKeywordSortSchema.safeParse(search.seoSort).data ?? SeoRankedKeywordSorts['-traffic']
 
@@ -1739,6 +1809,7 @@ function RankedSearchesAndPagesList({
   // With rows on screen, only "Show more" failed.
   const listFailed = error !== null && (byPage ? pages : rows).length === 0
 
+  const listCount = byPage ? totalPages ?? undefined : !debouncedQuery && !activeBand ? rankedTotal : listFailed ? undefined : filteredTotal
   const partNote = allSearchesTotal > rankedTotal
     ? byPage
       ? `From the ${INTEGER.format(rankedTotal)} searches with most visits of ${INTEGER.format(allSearchesTotal)}`
@@ -1748,23 +1819,10 @@ function RankedSearchesAndPagesList({
   return (
     <div className="list space-y-4">
       <div className="listhead flex flex-wrap items-center gap-4">
-        <CountTabs
-          id={listId}
-          label="Ranked items"
-          value={subTab}
-          onChange={next => {
-            setSearchInput('')
-            updateSearchParams({
-              seoGroup: next === 'pages' ? 'pages' : undefined,
-              seoQ: undefined,
-              seoBand: undefined,
-            })
-          }}
-          tabs={[
-            { key: 'searches', label: 'Searches', count: !debouncedQuery || byPage ? rankedTotal : listFailed ? undefined : filteredTotal },
-            { key: 'pages', label: 'Pages', count: totalPages ?? undefined },
-          ]}
-        />
+        <h2 className="text-heading-18 text-primary">
+          <span id={listId}>{byPage ? 'Pages that rank' : 'Searches you rank for'}</span>
+          {listCount !== undefined && <span className="ml-2 font-normal tabular-nums text-secondary">{INTEGER.format(listCount)}</span>}
+        </h2>
         <div className="flex flex-wrap items-center gap-3 max-sm:w-full sm:ml-auto">
           {!byPage && (
             <ActionMenu
@@ -1782,14 +1840,13 @@ function RankedSearchesAndPagesList({
         </div>
       </div>
 
-      <div id={`${listId}-panel`} role="tabpanel" aria-labelledby={`${listId}-${subTab}`} className="space-y-4">
+      <div className="space-y-4">
         {error && <RankingsError what="this list" error={error} retry={() => { if (listFailed) setRetryKey(key => key + 1); else void handleShowMoreSearches() }} />}
 
         {byPage ? (
           <>
             <div className="stack-table overflow-x-auto">
-              <table className="w-full table-fixed border-collapse text-copy-15">
-                <caption className="sr-only">Ranking pages</caption>
+              <table aria-labelledby={listId} className="w-full table-fixed border-collapse text-copy-15">
                 <thead>
                   <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
                     <th scope="col" className="h-11 pr-4 font-normal">Page</th>
@@ -1881,8 +1938,7 @@ function RankedSearchesAndPagesList({
         ) : (
           <>
             <div className="stack-table overflow-x-auto">
-              <table className="w-full table-fixed border-collapse text-copy-15">
-                <caption className="sr-only">Searches you rank for</caption>
+              <table aria-labelledby={listId} className="w-full table-fixed border-collapse text-copy-15">
                 <thead>
                   <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
                     <SortableHeader
@@ -2142,6 +2198,53 @@ function ExpandedPageSearches({
 
 /* ---------- View 2: Tracked queries ---------- */
 
+/** Where the tracked queries landed, for a check that read `depth` results. */
+function trackedFigures(totals: SeoMarketRankingCounts, depth: number | null): TrendCardFigure[] {
+  const lowerCount = totals.ranks11To20 + totals.ranks21Plus
+  const notReadCount = totals.failed + totals.cancelled
+  const readCount = Math.max(0, totals.queries - notReadCount)
+  return [
+    {
+      key: 'page1',
+      label: 'On the first page',
+      value: INTEGER.format(totals.page1),
+      detail: `of ${INTEGER.format(readCount)} ${readCount === 1 ? 'query' : 'queries'}`,
+      interactive: false,
+    },
+    // A check that read only the first 10 results never looked lower, as `marketRankingBands` says.
+    ...(depth === null || depth > 10 || lowerCount > 0 ? [{
+      key: 'lower',
+      label: 'Lower',
+      value: INTEGER.format(lowerCount),
+      detail: 'position 11 and below',
+      interactive: false,
+    }] : []),
+    {
+      key: 'notRanked',
+      label: 'Not found',
+      value: INTEGER.format(totals.notRanked),
+      detail: depth ? `in the first ${INTEGER.format(depth)}` : undefined,
+      interactive: false,
+    },
+    {
+      key: 'rivalAhead',
+      label: 'Competitor ahead',
+      value: INTEGER.format(totals.rivalAhead),
+      detail: 'a tracked one is higher',
+      interactive: false,
+    },
+    // With a search read only in part, as the list calls it. Without it the outcomes don't add up to every query.
+    ...(notReadCount + totals.partlyChecked > 0 ? [{
+      key: 'notRead',
+      label: totals.partlyChecked > 0 ? 'Not finished' : 'Not read',
+      value: INTEGER.format(notReadCount + totals.partlyChecked),
+      detail: totals.partlyChecked === 0 ? 'update stopped early'
+        : notReadCount === 0 ? 'read only in part' : `${INTEGER.format(notReadCount)} not read at all`,
+      interactive: false,
+    } satisfies TrendCardFigure] : []),
+  ]
+}
+
 function TrackedQueriesView({
   projectName,
   profileId,
@@ -2183,8 +2286,6 @@ function TrackedQueriesView({
   const totals = summary.data?.totals
   const depth = summary.data?.depth ?? null
   const lowerCount = totals ? totals.ranks11To20 + totals.ranks21Plus : 0
-  const notReadCount = totals ? totals.failed + totals.cancelled : 0
-  const readCount = totals ? Math.max(0, totals.queries - notReadCount) : 0
 
   const filterTabs = useMemo<ReadonlyArray<{ key: TrackedFilterTab; label: string; count: number }>>(() => {
     if (!totals) return []
@@ -2310,46 +2411,7 @@ function TrackedQueriesView({
     return <p role="status" className="text-copy-14 text-secondary">Loading tracked queries…</p>
   }
 
-  const figures: TrendCardFigure[] = [
-    {
-      key: 'page1',
-      label: 'On the first page',
-      value: INTEGER.format(totals.page1),
-      detail: `of ${INTEGER.format(readCount)} ${readCount === 1 ? 'query' : 'queries'}`,
-      interactive: false,
-    },
-    // A check that read only the first 10 results never looked lower, as `marketRankingBands` says.
-    ...(depth === null || depth > 10 || lowerCount > 0 ? [{
-      key: 'lower',
-      label: 'Lower',
-      value: INTEGER.format(lowerCount),
-      detail: 'position 11 and below',
-      interactive: false,
-    }] : []),
-    {
-      key: 'notRanked',
-      label: 'Not found',
-      value: INTEGER.format(totals.notRanked),
-      detail: depth ? `in the first ${INTEGER.format(depth)}` : undefined,
-      interactive: false,
-    },
-    {
-      key: 'rivalAhead',
-      label: 'Competitor ahead',
-      value: INTEGER.format(totals.rivalAhead),
-      detail: 'a tracked one is higher',
-      interactive: false,
-    },
-    // With a search read only in part, as the list calls it. Without it the outcomes don't add up to every query.
-    ...(notReadCount + totals.partlyChecked > 0 ? [{
-      key: 'notRead',
-      label: totals.partlyChecked > 0 ? 'Not finished' : 'Not read',
-      value: INTEGER.format(notReadCount + totals.partlyChecked),
-      detail: totals.partlyChecked === 0 ? 'update stopped early'
-        : notReadCount === 0 ? 'read only in part' : `${INTEGER.format(notReadCount)} not read at all`,
-      interactive: false,
-    } satisfies TrendCardFigure] : []),
-  ]
+  const figures = trackedFigures(totals, depth)
 
   return (
     <div className="space-y-16">
