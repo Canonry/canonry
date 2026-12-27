@@ -1,6 +1,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
+  classifyMissingPath,
   classifyTrafficPath,
   segmentCrawlerHits,
   sumInfraHits,
@@ -199,5 +200,15 @@ describe('pathWithoutQuery', () => {
     expect(pathWithoutQuery('/rooms/two-bedroom-suite?utm_source=chatgpt.com#book')).toBe('/rooms/two-bedroom-suite')
     expect(pathWithoutQuery('/index-isr')).toBe('/index-isr')
     expect(pathWithoutQuery('')).toBe('/')
+  })
+})
+
+describe('classifyMissingPath', () => {
+  it.each([
+    ['page', ['/contact-us', '/', '/blog/storm-season', '/guide.pdf', '/old.html', '/services.php', '/blog/how-to-backup', '/env', '/configuration', '(path not recorded)']],
+    ['site-file', ['/favicon.ico', '/apple-touch-icon.png', '/ads.txt', '/robots.txt', '/sitemap.xml', '/.well-known/security.txt', '/app.js', '/blog/feed/']],
+    ['probe', ['/.env', '/.git/config', '/app/.env.production', '/wp-config.php.bak', '/wp-login.php', '/wp-admin/', '/backup.sql', '/backup.zip', '/db.tar.gz', '/vendor/phpunit/x.php', '/.ENV?x=1']],
+  ])('reads a missing address as a %s', (kind, paths) => {
+    for (const path of paths) expect(classifyMissingPath(path), path).toBe(kind)
   })
 })

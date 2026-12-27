@@ -883,8 +883,9 @@ export function parseTrafficEventKindFilter(value: string): TrafficEventKind[] |
  * `kind` too, because the three kinds count different things. `agent` is the
  * bot ID on crawler and AI user-fetch rows and the AI product on AI-referral
  * rows; `path` is the fetched path, or the landing path on AI-referral rows.
+ * `verification` splits crawler and AI user-fetch rows; referrals carry none.
  */
-export const trafficEventGroupFieldSchema = z.enum(['agent', 'operator', 'path', 'status', 'source'])
+export const trafficEventGroupFieldSchema = z.enum(['agent', 'operator', 'path', 'status', 'source', 'verification'])
 export type TrafficEventGroupField = z.infer<typeof trafficEventGroupFieldSchema>
 export const TrafficEventGroupFields = trafficEventGroupFieldSchema.enum
 
@@ -930,6 +931,24 @@ export function parseTrafficEventStatusFilter(value: string): number[] | null {
   return statuses.length > 0 ? statuses : null
 }
 
+/** What the events read's `verification` filter accepts, for error messages. */
+export const TRAFFIC_EVENT_VERIFICATION_FILTER_HINT = `one or more (comma-separated) of: ${verificationStatusSchema.options.join(', ')}`
+
+/**
+ * Reads the events read's `verification` filter: a comma-separated list of
+ * verification states. Returns each once, in the order given, or null when the
+ * list is empty or a member is not a state. Routes, CLI and MCP tools share it.
+ */
+export function parseTrafficEventVerificationFilter(value: string): VerificationStatus[] | null {
+  const states: VerificationStatus[] = []
+  for (const member of value.split(',').map((part) => part.trim()).filter(Boolean)) {
+    const parsed = verificationStatusSchema.safeParse(member)
+    if (!parsed.success) return null
+    if (!states.includes(parsed.data)) states.push(parsed.data)
+  }
+  return states.length > 0 ? states : null
+}
+
 /** One total from the events read's `groupBy`, over the whole filtered window. */
 export const trafficEventGroupSchema = z.object({
   kind: trafficEventKindSchema,
@@ -943,6 +962,8 @@ export const trafficEventGroupSchema = z.object({
   status: z.number().int().optional(),
   /** Present when grouped by source. */
   sourceId: z.string().optional(),
+  /** Present on crawler and AI user-fetch groups when grouped by verification. Referral visits are people, so they carry none. */
+  verification: verificationStatusSchema.optional(),
   /** Sum of `hits` over the group's rows, the same count the detail rows carry. */
   hits: z.number().int().nonnegative(),
   /**
@@ -1240,6 +1261,10 @@ export const trafficEventsResponseSchema = z.object({
     pathClasses: z.array(trafficPathClassSchema).optional(),
     /** HTTP status codes kept when `status` was passed. Omitted when `status` was not passed. */
     statuses: z.array(z.number().int().min(0).max(599)).optional(),
+    /** Company kept when `operator` was passed. Omitted when it was not. */
+    operator: z.string().optional(),
+    /** Verification states kept when `verification` was passed. Omitted when it was not. */
+    verifications: z.array(verificationStatusSchema).optional(),
   }).optional(),
   eventRows: z.object({
     /** Total detail rows matching every filter, across all pages. */

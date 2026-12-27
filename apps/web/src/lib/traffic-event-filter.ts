@@ -72,6 +72,25 @@ export function trafficResultLabel(status: number): { label: string; quiet: bool
   return { label: `HTTP ${status}`, quiet: false }
 }
 
+const STATUS_WORDS: Readonly<Record<number, string>> = {
+  0: 'Not recorded', 200: 'OK', 206: 'Part of a file', 301: 'Moved', 302: 'Moved for now', 304: 'Not changed', 307: 'Moved for now', 308: 'Moved',
+  400: 'Bad request', 401: 'Needs a login', 403: 'Blocked', 404: 'Not found', 405: 'Not allowed', 410: 'Removed', 429: 'Too many requests',
+  500: 'Server error', 502: 'Bad gateway', 503: 'Unavailable', 504: 'Too slow',
+}
+
+/** The code the server answered with, and what it means: "404 Not found". */
+export function statusCodeLabel(status: number): string {
+  const words = STATUS_WORDS[status] ?? (Math.floor(status / 100) === 5 ? 'Server error' : undefined)
+  if (status === 0) return STATUS_WORDS[0]!
+  return words ? `${status} ${words}` : String(status)
+}
+
+/** Whether a bot is who it says: its address is on its company's list, or only its name says so. */
+export function verificationLabel(verification: string | null | undefined): string {
+  if (!verification) return ''
+  return verification === VerificationStatuses.verified ? 'Yes' : 'Not proven'
+}
+
 /**
  * `'5xx'` → `5`. Returns null when the filter is `'all'` so callers can
  * skip the check entirely.

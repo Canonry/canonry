@@ -62,6 +62,8 @@ export interface ServerTrafficEventsFilters {
   agent?: string
   pathClass?: string
   status?: string
+  operator?: string
+  verification?: string
   cursor?: string
 }
 
@@ -82,6 +84,8 @@ function paramsForFilters(filters: ServerTrafficEventsFilters): {
   agent?: string
   pathClass?: string
   status?: string
+  operator?: string
+  verification?: string
   cursor?: string
 } {
   const params: {
@@ -96,6 +100,8 @@ function paramsForFilters(filters: ServerTrafficEventsFilters): {
     agent?: string
     pathClass?: string
     status?: string
+  operator?: string
+  verification?: string
     cursor?: string
   } = {}
   if (filters.kind && filters.kind !== 'all') params.kind = filters.kind
@@ -113,6 +119,8 @@ function paramsForFilters(filters: ServerTrafficEventsFilters): {
   if (filters.agent) params.agent = filters.agent
   if (filters.pathClass) params.pathClass = filters.pathClass
   if (filters.status) params.status = filters.status
+  if (filters.operator) params.operator = filters.operator
+  if (filters.verification) params.verification = filters.verification
   if (filters.cursor) params.cursor = filters.cursor
   return params
 }
@@ -240,6 +248,8 @@ export function useServerTrafficEvents(
       filters.agent,
       filters.pathClass,
       filters.status,
+      filters.operator,
+      filters.verification,
       filters.cursor,
     ],
   )
@@ -275,6 +285,8 @@ export function useServerTrafficEventsInfinite(
       filters.agent,
       filters.pathClass,
       filters.status,
+      filters.operator,
+      filters.verification,
     ],
   )
   const input = {

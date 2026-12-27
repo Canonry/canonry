@@ -21,9 +21,9 @@ import {
   TrafficSeriesGranularities,
   TrafficSourceStatuses,
   TrafficSourceTypes,
+  VerificationStatuses,
   type CloudRunTrafficSetup,
   type IntegrationStatusRow,
-  type TrafficEventEntry,
   type TrafficPageEntry,
   type TrafficPagesSort,
   type TrafficSeriesGranularity,
@@ -43,14 +43,12 @@ import { likelyFakeAgentHitsNote } from '../../lib/agent-trust-copy.js'
 import { formatSweepDay, formatSweepHour, formatSweepInstant } from '../../lib/format-helpers.js'
 import { prefersReducedMotion } from '../../lib/reduced-motion.js'
 import { sourceUpdates } from '../../lib/source-updates.js'
-import {
-  eventKindLabel,
-  filterTrafficEvents,
-  identityOf,
-  pathOf,
-  trafficResultLabel,
-} from '../../lib/traffic-event-filter.js'
 import { cn } from '../../lib/utils.js'
+import type { ReportColumn } from './GscReportTable.js'
+import { ColumnsMenu, ExportRows, useReportColumns } from './ReportTools.js'
+import { ServerTrafficByBot } from './ServerTrafficByBot.js'
+import { missingPages, ServerTrafficMissingPages } from './ServerTrafficMissingPages.js'
+import { BOT_KINDS, ServerTrafficRequests } from './ServerTrafficRequests.js'
 import {
   LatestSyncSection,
   SyncNowButton,
@@ -58,7 +56,6 @@ import {
 } from '../../pages/TrafficSourceDetailPage.js'
 import {
   useServerTrafficEvents,
-  useServerTrafficEventsInfinite,
   useServerTrafficPagesInfinite,
   useServerTrafficStatus,
   useSyncServerTrafficSource,
@@ -91,11 +88,12 @@ import {
 import { CountTabs, type CountTab } from '../shared/CountTabs.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { EmptyState } from '../shared/EmptyState.js'
+import { FailedReads } from '../shared/FailedReads.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
-import { SortableHeader, nextSort, type TableSort } from '../shared/SortableHeader.js'
+import { SortableHeader, compareNullsLast, nextSort, type TableSort } from '../shared/SortableHeader.js'
 import type { TrendCardChange } from '../shared/TrendCard.js'
 import { Button } from '../ui/button.js'
 
@@ -108,9 +106,10 @@ export type ServerTrafficMetricKey =
   | 'aiReferralLandedHits'
 
 type ServerTrafficListTab = 'pages' | 'missing' | 'requests'
-type PagesCountKey = 'crawls' | 'fetches' | 'arrivals'
+type PagesCountKey = 'crawls' | 'aiCrawls' | 'provenCrawls' | 'searchCrawls' | 'fetches' | 'arrivals' | 'cited'
 type PagesSortKey = 'path' | PagesCountKey
-type MissingSortKey = 'path' | 'hits'
+type RailSplit = 'companies' | 'bots' | 'verified'
+type ChartLines = 'total' | 'bots'
 
 export interface ServerTrafficReportProps {
   projectName: string
@@ -122,9 +121,9 @@ export interface ServerTrafficReportProps {
 }
 
 const HOUR_MS = 3_600_000
+const RAIL_SPLITS: readonly RailSplit[] = ['companies', 'bots', 'verified']
 const TWO_DAYS_MS = 2 * 86_400_000
 const INITIAL_VISIBLE_ROWS = 10
-const REQUESTS_PAGE_SIZE = 100
 const RAIL_COLLAPSED_COUNT = 5
 
 const AI_TRAFFIC_KINDS = [
@@ -177,25 +176,6 @@ function formatHourTick(iso: string): string {
 
 function formatPagePath(path: string): string {
   return path === '(not set)' ? 'Page not recorded' : path
-}
-
-function formatCrawlerVerification(status: string, operator: string): string {
-  if (status === 'verified') return `IP on ${operator}’s published list`
-  if (status === 'claimed_unverified') return 'Unverified user-agent claim'
-  return 'Unverified AI-like behavior'
-}
-
-function describeRequestWho(event: TrafficEventEntry): string {
-  switch (event.kind) {
-    case TrafficEventKinds.crawler:
-      return `${event.operator}’s crawler · ${formatCrawlerVerification(event.verificationStatus, event.operator)}`
-    case TrafficEventKinds['ai-user-fetch']:
-      return `${event.operator}, opening the page to answer someone`
-    case TrafficEventKinds['ai-referral']:
-      return `A person who clicked a link in ${event.product}`
-    case TrafficEventKinds['social-referral']:
-      return `A person who clicked a link in ${event.platform}`
-  }
 }
 
 function buildNumberChange(options: {
@@ -258,17 +238,27 @@ function buildNumberChange(options: {
   }
 }
 
-/** The three counts of a page's row, as the table shows them. */
-const PAGE_COUNTS: Record<PagesCountKey, (row: TrafficPageEntry) => number> = {
+/** What the pages table counts. A `null` was not measured, and sorts last. */
+const PAGE_COUNTS: Record<PagesCountKey, (row: TrafficPageEntry) => number | null> = {
   crawls: (row) => (row.aiCrawlerHits ?? 0) + (row.searchEngineCrawlerHits ?? 0),
+  aiCrawls: (row) => row.aiCrawlerHits,
+  provenCrawls: (row) => row.aiCrawlerVerifiedHits,
+  searchCrawls: (row) => row.searchEngineCrawlerHits,
   fetches: (row) => row.aiUserFetchHits ?? 0,
   arrivals: (row) => row.aiReferralArrivals ?? 0,
+  cited: (row) => row.citedAnswers?.nonBrand ?? null,
 }
-const PAGE_COLUMNS: readonly { key: PagesSortKey; label: string }[] = [
-  { key: 'path', label: 'Page' },
-  { key: 'crawls', label: 'Read by crawlers' },
-  { key: 'fetches', label: 'Opened for an answer' },
-  { key: 'arrivals', label: 'Arrivals' },
+const pageCount = (key: PagesCountKey, label: string, more?: Pick<ReportColumn<TrafficPageEntry>, 'more' | 'help'>): ReportColumn<TrafficPageEntry> & { key: PagesCountKey } =>
+  ({ key, label, number: true, align: 'right', value: PAGE_COUNTS[key], ...more })
+const PAGE_COLUMNS: readonly (ReportColumn<TrafficPageEntry> & { key: PagesSortKey })[] = [
+  { key: 'path', label: 'Page', value: (row) => formatPagePath(row.path) },
+  pageCount('crawls', 'Read by crawlers'),
+  pageCount('aiCrawls', 'AI crawlers', { more: true, help: 'The part of the crawls that AI companies made' }),
+  pageCount('provenCrawls', 'Verified', { more: true, help: 'AI crawls from an address the bot’s company publishes' }),
+  pageCount('searchCrawls', 'Search engines', { more: true, help: 'The part of the crawls that Google, Bing and other search engines made' }),
+  pageCount('fetches', 'Opened for an answer'),
+  pageCount('arrivals', 'Arrivals'),
+  pageCount('cited', 'Cited in answers', { more: true, help: 'Answers to your non-brand queries that link to this page' }),
 ]
 
 /** The pages list opens on the number picked above it. */
@@ -286,11 +276,10 @@ function comparePaths(a: { path: string }, b: { path: string }, dir: 'asc' | 'de
 
 /** Strongest first. Pages that tie rank by everything AI companies and their readers did there, then by address. */
 function comparePages({ key, dir }: TableSort<PagesSortKey>) {
-  const all = (row: TrafficPageEntry) => PAGE_COUNTS.crawls(row) + PAGE_COUNTS.fetches(row) + PAGE_COUNTS.arrivals(row)
+  const all = (row: TrafficPageEntry) => (PAGE_COUNTS.crawls(row) ?? 0) + (PAGE_COUNTS.fetches(row) ?? 0) + (PAGE_COUNTS.arrivals(row) ?? 0)
   return (a: TrafficPageEntry, b: TrafficPageEntry): number => {
     if (key === 'path') return comparePaths(a, b, dir)
-    const count = PAGE_COUNTS[key]
-    return (dir === 'asc' ? count(a) - count(b) : count(b) - count(a)) || all(b) - all(a) || comparePaths(a, b)
+    return compareNullsLast(PAGE_COUNTS[key], dir)(a, b) || all(b) - all(a) || comparePaths(a, b)
   }
 }
 
@@ -526,7 +515,8 @@ export function ServerTrafficReport({
   const [searchQuery, setSearchQuery] = useState('')
   const [visibleRowsLimit, setVisibleRowsLimit] = useState(INITIAL_VISIBLE_ROWS)
   const [pickedPagesSort, setPickedPagesSort] = useState<TableSort<PagesSortKey> | null>(null)
-  const [missingSort, setMissingSort] = useState<TableSort<MissingSortKey>>({ key: 'hits', dir: 'desc' })
+  const [railSplit, setRailSplit] = useState<RailSplit>('companies')
+  const [chartLines, setChartLines] = usePageChoice<ChartLines>('trafficLines', 'total', ['total', 'bots'])
   const [connectOpen, setConnectOpen] = useState(initialCloudRunTarget !== undefined)
 
   const connectOpener = useRef<HTMLButtonElement | null>(null)
@@ -653,25 +643,20 @@ export function ServerTrafficReport({
     { enabled: activeSources.length > 0 && hasRecordedEarlierWindow },
   )
 
-  // Rail group query: `groupBy=operator` for crawlers (with pathClass=content) & user fetches;
-  // `groupBy=agent` for AI-assistant arrivals so "Where they came from" lists assistants.
+  // One read splits the chosen number three ways: by company, by bot and by proof. Crawls count content pages only.
   const railKind = selectedMetric === 'crawlerContentHits'
     ? TrafficEventKinds.crawler
     : selectedMetric === 'aiUserFetchHits'
       ? TrafficEventKinds['ai-user-fetch']
       : TrafficEventKinds['ai-referral']
-  const railGroupBy = selectedMetric === 'aiReferralLandedHits'
-    ? TrafficEventGroupFields.agent
-    : TrafficEventGroupFields.operator
-
   const railQuery = useServerTrafficEvents(
     projectName,
     {
       kind: railKind,
-      groupBy: railGroupBy,
+      groupBy: [TrafficEventGroupFields.agent, TrafficEventGroupFields.operator, TrafficEventGroupFields.verification].join(','),
       ...(selectedMetric === 'crawlerContentHits' ? { pathClass: 'content' } : {}),
       range: currentRange,
-      limit: 500,
+      limit: 5000,
     },
     { enabled: activeSources.length > 0, keepPreviousData: true },
   )
@@ -691,21 +676,11 @@ export function ServerTrafficReport({
   const missingQuery = useServerTrafficEvents(
     projectName,
     {
-      kind: `${TrafficEventKinds.crawler},${TrafficEventKinds['ai-user-fetch']}`,
+      kind: BOT_KINDS,
       status: '404,410',
-      groupBy: `${TrafficEventGroupFields.path},${TrafficEventGroupFields.status}`,
+      groupBy: [TrafficEventGroupFields.path, TrafficEventGroupFields.status, TrafficEventGroupFields.agent, TrafficEventGroupFields.verification].join(','),
       range: currentRange,
       limit: 5000,
-    },
-    { enabled: activeSources.length > 0 },
-  )
-
-  const requestsQuery = useServerTrafficEventsInfinite(
-    projectName,
-    {
-      kind: AI_TRAFFIC_KINDS,
-      range: currentRange,
-      limit: REQUESTS_PAGE_SIZE,
     },
     { enabled: activeSources.length > 0 },
   )
@@ -731,11 +706,6 @@ export function ServerTrafficReport({
 
   const sortPagesBy = (key: PagesSortKey) => {
     setPickedPagesSort(nextSort(pagesSort, key, key === 'path' ? 'asc' : 'desc'))
-    setVisibleRowsLimit(INITIAL_VISIBLE_ROWS)
-  }
-
-  const sortMissingBy = (key: MissingSortKey) => {
-    setMissingSort((current) => nextSort(current, key, key === 'path' ? 'asc' : 'desc'))
     setVisibleRowsLimit(INITIAL_VISIBLE_ROWS)
   }
 
@@ -915,22 +885,27 @@ export function ServerTrafficReport({
   }, [granularity, chartPoints, projectNotes])
 
   // Build Rail items
-  const railEntries = useMemo(() => {
-    const entries = railQuery.data?.groups?.entries ?? []
-    const tally = new Map<string, number>()
-    for (const entry of entries) {
-      const name = selectedMetric === 'aiReferralLandedHits'
-        ? (entry.agent || entry.operator || 'Unknown')
-        : (entry.operator || entry.agent || 'Unknown')
-      const count = selectedMetric === 'aiReferralLandedHits'
-        ? (entry.landedHits ?? entry.hits)
-        : entry.hits
+  const railTallies = useMemo(() => {
+    const tallies: Record<RailSplit, Map<string, number>> = { companies: new Map(), bots: new Map(), verified: new Map() }
+    for (const entry of railQuery.data?.groups?.entries ?? []) {
+      const count = selectedMetric === 'aiReferralLandedHits' ? (entry.landedHits ?? entry.hits) : entry.hits
       if (count <= 0) continue
-      tally.set(name, (tally.get(name) ?? 0) + count)
+      const names: Record<RailSplit, string | undefined> = {
+        companies: entry.operator || entry.agent || 'Unknown',
+        bots: entry.agent || entry.operator || 'Unknown',
+        verified: entry.verification && (entry.verification === VerificationStatuses.verified ? 'Verified' : 'Not proven'),
+      }
+      for (const split of RAIL_SPLITS) {
+        const name = names[split]
+        if (name) tallies[split].set(name, (tallies[split].get(name) ?? 0) + count)
+      }
     }
-    return [...tally.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    const ranked = (tally: Map<string, number>) => [...tally].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    return { companies: ranked(tallies.companies), bots: ranked(tallies.bots), verified: ranked(tallies.verified) }
   }, [railQuery.data?.groups?.entries, selectedMetric])
+  // People who arrived came from an assistant. They have no company to prove.
+  const railShows: RailSplit = selectedMetric === 'aiReferralLandedHits' ? 'bots' : railSplit
+  const railEntries = railTallies[railShows]
 
   const railMaxCount = railEntries[0]?.[1] ?? 0
   const railItems = useMemo<RankedListItem[]>(() => {
@@ -975,35 +950,11 @@ export function ServerTrafficReport({
     ? `Sorted within the ${allLoadedPages.length.toLocaleString('en-US')} pages read so far`
     : undefined
 
-  const missingPagesData = useMemo(() => {
-    const groups = missingQuery.data?.groups
-    const map = new Map<string, number>()
-    for (const entry of groups?.entries ?? []) {
-      if (entry.status !== 404 && entry.status !== 410) continue
-      const path = entry.path ?? '(not set)'
-      map.set(path, (map.get(path) ?? 0) + entry.hits)
-    }
-    const rows = [...map.entries()]
-      .map(([path, hits]) => ({ path, hits }))
-      .sort((a, b) => b.hits - a.hits || a.path.localeCompare(b.path))
-    const totalRequests = rows.reduce((sum, row) => sum + row.hits, 0)
-    return {
-      rows,
-      totalRequests,
-      truncated: Boolean(groups?.truncated),
-      totalGroups: groups?.total ?? rows.length,
-    }
-  }, [missingQuery.data?.groups])
-
-  const loadedRequestRows = useMemo(
-    () => requestsQuery.data?.pages.flatMap((page) => page.events) ?? [],
-    [requestsQuery.data?.pages],
-  )
-  const firstRequestsBatch = requestsQuery.data?.pages[0]
+  const missing = useMemo(() => missingPages(missingQuery.data?.groups?.entries ?? []), [missingQuery.data?.groups?.entries])
 
   const pagesTotalCount = firstPagesBatch?.total ?? allLoadedPages.length
-  const missingTotalCount = missingPagesData.rows.length
-  const requestsTotalCount = firstRequestsBatch?.eventRows.total ?? loadedRequestRows.length
+  const missingTotalCount = missing.length
+  const requestsTotalCount = report?.eventRows.total ?? 0
 
   const availableTabs = useMemo(() => {
     const tabs: CountTab<ServerTrafficListTab>[] = []
@@ -1017,6 +968,15 @@ export function ServerTrafficReport({
     ? activeTab
     : (availableTabs[0]?.key ?? 'pages')
 
+  const pageColumns = useReportColumns('server-pages', PAGE_COLUMNS)
+  /** The rest of the pages, for a file that holds them all. */
+  const everyPage = async () => {
+    let read = await pagesQuery.fetchNextPage({ throwOnError: true })
+    for (let more = 0; read.hasNextPage && more < 20; more += 1) read = await read.fetchNextPage({ throwOnError: true })
+    const rows = (read.data?.pages.flatMap((page) => page.pages) ?? []).sort(comparePages(pagesSort))
+    return { rows, total: read.data?.pages[0]?.total ?? rows.length }
+  }
+
   // Filtered rows for the active tab
   const filteredPages = useMemo(() => {
     const needle = searchQuery.trim().toLocaleLowerCase()
@@ -1027,84 +987,22 @@ export function ServerTrafficReport({
     )
   }, [allLoadedPages, searchQuery])
 
-  const filteredMissing = useMemo(() => {
-    const needle = searchQuery.trim().toLocaleLowerCase()
-    const { key, dir } = missingSort
-    return missingPagesData.rows
-      .filter((row) => !needle
-        || row.path.toLocaleLowerCase().includes(needle)
-        || formatPagePath(row.path).toLocaleLowerCase().includes(needle))
-      .sort((a, b) => key === 'path'
-        ? comparePaths(a, b, dir)
-        : (dir === 'asc' ? a.hits - b.hits : b.hits - a.hits) || comparePaths(a, b))
-  }, [missingPagesData.rows, missingSort, searchQuery])
-
-  const filteredRequests = useMemo(
-    () => filterTrafficEvents(loadedRequestRows, { query: searchQuery }, granularity),
-    [loadedRequestRows, searchQuery, granularity],
-  )
-
-  const activeRowsCount = currentTab === 'pages'
-    ? filteredPages.length
-    : currentTab === 'missing'
-      ? filteredMissing.length
-      : filteredRequests.length
-
-  const activeUnfilteredCount = currentTab === 'pages'
-    ? pagesTotalCount
-    : currentTab === 'missing'
-      ? missingTotalCount
-      : requestsTotalCount
-
   const visiblePages = filteredPages.slice(0, visibleRowsLimit)
-  const visibleMissing = filteredMissing.slice(0, visibleRowsLimit)
-  const visibleRequests = filteredRequests.slice(0, visibleRowsLimit)
-
-  const activeVisibleCount = currentTab === 'pages'
-    ? visiblePages.length
-    : currentTab === 'missing'
-      ? visibleMissing.length
-      : visibleRequests.length
 
   useEffect(() => {
     if (pendingFocusNewRowRef.current !== null && firstNewRowRef.current) {
       firstNewRowRef.current.focus()
       pendingFocusNewRowRef.current = null
     }
-  }, [activeVisibleCount, currentTab])
+  }, [visiblePages.length])
 
-  const activeHasMoreServer = currentTab === 'pages'
-    ? (!searchQuery.trim() && Boolean(pagesQuery.hasNextPage))
-    : currentTab === 'requests'
-      ? (!searchQuery.trim() && Boolean(requestsQuery.hasNextPage))
-      : false
-
-  const activeLoadingMore = currentTab === 'pages'
-    ? pagesQuery.isFetchingNextPage
-    : currentTab === 'requests'
-      ? requestsQuery.isFetchingNextPage
-      : false
+  const activeHasMoreServer = !searchQuery.trim() && Boolean(pagesQuery.hasNextPage)
 
   const handleShowMore = () => {
-    const currentVisible = activeVisibleCount
-    pendingFocusNewRowRef.current = currentVisible
-    if (visibleRowsLimit >= activeRowsCount) {
-      if (currentTab === 'pages' && pagesQuery.hasNextPage) {
-        setVisibleRowsLimit((current) => current + 100)
-        void pagesQuery.fetchNextPage()
-      } else if (currentTab === 'requests' && requestsQuery.hasNextPage) {
-        setVisibleRowsLimit((current) => current + 100)
-        void requestsQuery.fetchNextPage()
-      }
-      return
-    }
+    pendingFocusNewRowRef.current = visiblePages.length
     const nextLimit = visibleRowsLimit + 100
     setVisibleRowsLimit(nextLimit)
-    if (currentTab === 'pages' && nextLimit > allLoadedPages.length && pagesQuery.hasNextPage) {
-      void pagesQuery.fetchNextPage()
-    } else if (currentTab === 'requests' && nextLimit > loadedRequestRows.length && requestsQuery.hasNextPage) {
-      void requestsQuery.fetchNextPage()
-    }
+    if (nextLimit > allLoadedPages.length && pagesQuery.hasNextPage) void pagesQuery.fetchNextPage()
   }
 
   const handleShowFewer = () => {
@@ -1145,18 +1043,25 @@ export function ServerTrafficReport({
   )
 
   const latestSyncedAt = pickLatestSyncInstant(activeSources)
-  const showSearch = activeUnfilteredCount > 10 || searchQuery.trim().length > 0
+  const showSearch = pagesTotalCount > 10 || searchQuery.trim().length > 0
 
   const chartMetricTitle = `${METRIC_LABELS[selectedMetric]} per ${granularity === TrafficSeriesGranularities.hour ? 'hour' : 'day'}`
-  const railHeading = selectedMetric === 'aiReferralLandedHits' ? 'Where they came from' : 'Companies'
-  const railEmptyLabel = selectedMetric === 'aiReferralLandedHits' ? 'assistants' : 'companies'
-  const railSubtext = selectedMetric === 'crawlerContentHits'
-    ? verifiedShareInfo
-    : { text: `${METRIC_LABELS[selectedMetric]}, ${WINDOW_WORDS[effectiveWindow]}`, help: undefined }
+  const railHeading = selectedMetric === 'aiReferralLandedHits' ? 'Where they came from' : railShows === 'companies' ? 'Companies' : railShows === 'bots' ? 'Bots' : 'Is it really that bot?'
+  const railEmptyLabel = selectedMetric === 'aiReferralLandedHits' ? 'assistants' : railShows
+  const railSubtext = railShows === 'verified'
+    ? { text: 'Verified means the request came from an address its company publishes. The rest only use its name.', help: undefined }
+    : selectedMetric === 'crawlerContentHits'
+      ? verifiedShareInfo
+      : { text: `${METRIC_LABELS[selectedMetric]}, ${WINDOW_WORDS[effectiveWindow]}`, help: undefined }
+  const canSplitChart = railTallies.bots.length > 1
 
-  const listEmptyMessage = currentTab === 'requests' && firstRequestsBatch?.eventRows.truncated && searchQuery.trim()
-    ? 'No matches in the rows loaded so far. More rows exist beyond the load limit, so narrow the time window to search them.'
-    : 'No matches'
+  const listTabs = availableTabs.length > 1 ? (
+    <CountTabs id={listTabId} label="Server traffic lists" tabs={availableTabs} value={currentTab} onChange={handleTabChange} />
+  ) : (
+    <h2 className="text-heading-18 text-primary">
+      {currentTab === 'missing' ? 'Missing pages' : currentTab === 'requests' ? 'Requests' : 'Pages'}
+    </h2>
+  )
 
   return (
     <section aria-label="Server traffic" className="min-w-0">
@@ -1334,8 +1239,19 @@ export function ServerTrafficReport({
                 className="mt-8 grid grid-cols-1 gap-10 min-[960px]:grid-cols-[minmax(0,1fr)_344px] min-[960px]:gap-16"
               >
                 <div className="min-w-0">
-                  <h2 className="mb-4 text-heading-18 text-primary">{chartMetricTitle}</h2>
-                  {measuredCount === 0 ? (
+                  <div className="mb-4 flex min-h-9 flex-wrap items-center justify-between gap-3">
+                    <h2 className="text-heading-18 text-primary">{chartMetricTitle}</h2>
+                    {canSplitChart && measuredCount > 1 ? (
+                      <CountTabs label="Lines in the chart" value={chartLines} onChange={setChartLines} tabs={[
+                        { key: 'total', label: 'Total' },
+                        { key: 'bots', label: selectedMetric === 'aiReferralLandedHits' ? 'By assistant' : 'By bot' },
+                      ]} />
+                    ) : null}
+                  </div>
+                  {chartLines === 'bots' && canSplitChart && measuredCount > 1 ? (
+                    <ServerTrafficByBot project={projectName} kind={railKind} metric={selectedMetric} bots={railTallies.bots}
+                      range={currentRange} granularity={granularity} title={chartMetricTitle} partialBuckets={partialBucketSet} />
+                  ) : measuredCount === 0 ? (
                     <p className="solo text-copy-15 text-secondary">
                       Traffic was not measured in this period
                     </p>
@@ -1473,6 +1389,11 @@ export function ServerTrafficReport({
                 {/* RankedList Rail */}
                 <aside aria-label={railHeading} className="min-w-0">
                   <h2 className="text-heading-18 text-primary">{railHeading}</h2>
+                  {selectedMetric !== 'aiReferralLandedHits' && railTallies.verified.length > 0 ? (
+                    <CountTabs className="-ml-3 mt-1" label="Split by" value={railShows} onChange={next => { setRailSplit(next); setRailExpanded(false) }} tabs={[
+                      { key: 'companies', label: 'Companies' }, { key: 'bots', label: 'Bots' }, { key: 'verified', label: 'Verified' },
+                    ]} />
+                  ) : null}
                   {railSubtext ? (
                     <p className="mt-1 mb-4 text-copy-14 text-secondary">
                       {railSubtext.help ? (
@@ -1513,43 +1434,21 @@ export function ServerTrafficReport({
 
               {/* Bottom List: Pages | Missing pages | Requests */}
               <div className="mt-14">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex flex-wrap items-center gap-4">
-                    {availableTabs.length > 1 ? (
-                      <CountTabs id={listTabId} label="Server traffic lists" tabs={availableTabs} value={currentTab} onChange={handleTabChange} />
-                    ) : (
-                      <h2 className="text-heading-18 text-primary">
-                        {currentTab === 'missing'
-                          ? 'Missing pages'
-                          : currentTab === 'requests'
-                            ? 'Requests'
-                            : 'Pages'}
-                      </h2>
-                    )}
-                    {currentTab === 'missing' && missingPagesData.totalRequests > 0 ? (
-                      <span className="text-copy-14 text-secondary tabular-nums">
-                        {missingPagesData.totalRequests.toLocaleString('en-US')}{' '}
-                        {missingPagesData.totalRequests === 1 ? 'request' : 'requests'} in all
-                      </span>
-                    ) : null}
-                  </div>
-                  {showSearch ? (
-                    <DataTableSearch
-                      value={searchQuery}
-                      onChange={handleSearchChange}
-                      label={currentTab === 'requests' ? 'Find a page or a crawler' : 'Find a page'}
-                      placeholder={currentTab === 'requests' ? 'Find a page or a crawler' : 'Find a page'}
-                    />
-                  ) : null}
-                </div>
-
                 <div
                   role={availableTabs.length > 1 ? 'tabpanel' : undefined}
                   id={`${listTabId}-panel`}
                   aria-labelledby={availableTabs.length > 1 ? `${listTabId}-${currentTab}` : undefined}
                 >
-                  {currentTab === 'pages' ? (
-                    pagesQuery.isError ? (
+                  {currentTab === 'pages' ? (<>
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+                      {listTabs}
+                      <div className="flex flex-wrap items-center gap-3 max-sm:w-full">
+                        {showSearch ? <DataTableSearch value={searchQuery} onChange={handleSearchChange} label="Find a page" placeholder="Find a page" /> : null}
+                        <ColumnsMenu columns={pageColumns} />
+                        <ExportRows project={projectName} name="server-traffic-pages" columns={PAGE_COLUMNS} rows={filteredPages} load={pagesQuery.hasNextPage && !searchQuery.trim() ? everyPage : undefined} />
+                      </div>
+                    </div>
+                    {pagesQuery.isError ? (
                       <div role="alert" className="flex items-center gap-3 py-6">
                         <p className="text-copy-14 text-negative">
                           Could not load pages. {extractErrorMessage(pagesQuery.error)}
@@ -1560,23 +1459,19 @@ export function ServerTrafficReport({
                       </div>
                     ) : (
                       <>
-                        <div className="stack-table thirds overflow-x-auto">
+                        <div className={cn('stack-table thirds overflow-x-auto', pageColumns.shown.length > 6 && 'wide')}>
                           <table className="w-full border-collapse table-fixed text-left">
-                            <colgroup>
-                              <col />
-                              <col className="w-[170px]" />
-                              <col className="w-[200px]" />
-                              <col className="w-[160px]" />
-                            </colgroup>
                             <thead>
                               <tr>
-                                {PAGE_COLUMNS.map(({ key, label }) => (
+                                {pageColumns.shown.map(({ key, label, align, help }) => (
                                   <SortableHeader
                                     key={key}
                                     label={label}
-                                    align={key === 'path' ? 'left' : 'right'}
+                                    title={help}
+                                    align={align}
+                                    className={key === 'path' ? undefined : pageColumns.shown.length > 4 ? 'w-[140px]' : 'w-[180px]'}
                                     dir={pagesSort.key === key ? pagesSort.dir : null}
-                                    onClick={() => sortPagesBy(key)}
+                                    onClick={() => sortPagesBy(key as PagesSortKey)}
                                   />
                                 ))}
                               </tr>
@@ -1584,16 +1479,12 @@ export function ServerTrafficReport({
                             <tbody>
                               {visiblePages.length === 0 ? (
                                 <tr>
-                                  <td colSpan={4} className="h-15 text-copy-15 text-secondary">
-                                    {pagesQuery.isLoading ? 'Loading pages…' : listEmptyMessage}
+                                  <td colSpan={pageColumns.shown.length} className="h-15 text-copy-15 text-secondary">
+                                    {pagesQuery.isLoading ? 'Loading pages…' : 'No matches'}
                                   </td>
                                 </tr>
                               ) : (
                                 visiblePages.map((row, idx) => {
-                                  const displayPath = formatPagePath(row.path)
-                                  const crawls = PAGE_COUNTS.crawls(row)
-                                  const fetches = PAGE_COUNTS.fetches(row)
-                                  const arrivals = PAGE_COUNTS.arrivals(row)
                                   const isFirstNew = pendingFocusNewRowRef.current !== null && idx === pendingFocusNewRowRef.current
                                   return (
                                     <tr
@@ -1602,20 +1493,18 @@ export function ServerTrafficReport({
                                       tabIndex={isFirstNew ? -1 : undefined}
                                       className="h-15 items-end border-b border-(--line-row) text-copy-15 text-primary"
                                     >
-                                      <td className="pr-4">
-                                        <span data-quote="" title={displayPath} className="block truncate">
-                                          {displayPath}
-                                        </span>
-                                      </td>
-                                      <td data-label="Read by crawlers" className={cn('pl-4 text-right tabular-nums', crawls === 0 && 'text-secondary')}>
-                                        {crawls.toLocaleString('en-US')}
-                                      </td>
-                                      <td data-label="Opened for an answer" className={cn('pl-4 text-right tabular-nums', fetches === 0 && 'text-secondary')}>
-                                        {fetches.toLocaleString('en-US')}
-                                      </td>
-                                      <td data-label="Arrivals" className={cn('pl-4 text-right tabular-nums', arrivals === 0 && 'text-secondary')}>
-                                        {arrivals.toLocaleString('en-US')}
-                                      </td>
+                                      {pageColumns.shown.map((column) => {
+                                        const value = column.value(row)
+                                        return column.key === 'path' ? (
+                                          <td key={column.key} className="pr-4">
+                                            <span data-quote="" title={String(value)} className="block truncate">{value}</span>
+                                          </td>
+                                        ) : (
+                                          <td key={column.key} data-label={column.label} className={cn('pl-4 text-right tabular-nums', !value && 'text-secondary')}>
+                                            {value == null ? 'Not measured' : value.toLocaleString('en-US')}
+                                          </td>
+                                        )
+                                      })}
                                     </tr>
                                   )
                                 })
@@ -1630,173 +1519,18 @@ export function ServerTrafficReport({
                           itemLabel="pages"
                           hasMore={activeHasMoreServer}
                           note={pagesSortNote}
-                          disabled={activeLoadingMore}
+                          disabled={pagesQuery.isFetchingNextPage}
                           onShowMore={handleShowMore}
                           onShowFewer={handleShowFewer}
                         />
                       </>
-                    )
-                  ) : currentTab === 'missing' ? (
-                    missingQuery.isError ? (
-                      <div role="alert" className="flex items-center gap-3 py-6">
-                        <p className="text-copy-14 text-negative">
-                          Could not load missing pages. {extractErrorMessage(missingQuery.error)}
-                        </p>
-                        <Button type="button" variant="outline" size="sm" onClick={() => { void missingQuery.refetch() }}>
-                          Retry
-                        </Button>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="overflow-x-auto">
-                          <table className="w-full border-collapse table-fixed text-left">
-                            <colgroup>
-                              <col />
-                              <col className="w-[110px] sm:w-[180px]" />
-                            </colgroup>
-                            <thead>
-                              <tr>
-                                <SortableHeader label="Page that doesn’t load" dir={missingSort.key === 'path' ? missingSort.dir : null} onClick={() => sortMissingBy('path')} />
-                                <SortableHeader label="Requests" align="right" dir={missingSort.key === 'hits' ? missingSort.dir : null} onClick={() => sortMissingBy('hits')} />
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {visibleMissing.length === 0 ? (
-                                <tr>
-                                  <td colSpan={2} className="h-15 text-copy-15 text-secondary">
-                                    {missingQuery.isLoading ? 'Loading missing pages…' : listEmptyMessage}
-                                  </td>
-                                </tr>
-                              ) : (
-                                visibleMissing.map((row, idx) => {
-                                  const displayPath = formatPagePath(row.path)
-                                  const isFirstNew = pendingFocusNewRowRef.current !== null && idx === pendingFocusNewRowRef.current
-                                  return (
-                                    <tr
-                                      key={row.path}
-                                      ref={isFirstNew ? firstNewRowRef : undefined}
-                                      tabIndex={isFirstNew ? -1 : undefined}
-                                      className="h-15 border-b border-(--line-row) text-copy-15 text-primary"
-                                    >
-                                      <td className="pr-4">
-                                        <span data-quote="" title={displayPath} className="block truncate">
-                                          {displayPath}
-                                        </span>
-                                      </td>
-                                      <td className="text-right tabular-nums">
-                                        {row.hits.toLocaleString('en-US')}
-                                      </td>
-                                    </tr>
-                                  )
-                                })
-                              )}
-                            </tbody>
-                          </table>
-                        </div>
-                        <ShowMoreRows
-                          buttonRef={showMoreBtnRef}
-                          visibleCount={visibleMissing.length}
-                          totalCount={filteredMissing.length}
-                          itemLabel="pages"
-                          note={missingPagesData.truncated
-                            ? `The ${missingPagesData.rows.length.toLocaleString('en-US')} most requested of ${missingPagesData.totalGroups.toLocaleString('en-US')}`
-                            : undefined}
-                          onShowMore={handleShowMore}
-                          onShowFewer={handleShowFewer}
-                        />
-                      </>
-                    )
-                  ) : requestsQuery.isError ? (
-                    <div role="alert" className="flex items-center gap-3 py-6">
-                      <p className="text-copy-14 text-negative">
-                        Could not load requests. {extractErrorMessage(requestsQuery.error)}
-                      </p>
-                      <Button type="button" variant="outline" size="sm" onClick={() => { void requestsQuery.refetch() }}>
-                        Retry
-                      </Button>
-                    </div>
+                    )}
+                  </>) : currentTab === 'missing' ? (
+                    missingQuery.isError
+                      ? <>{listTabs}<FailedReads reads={[missingQuery]}>Could not load missing pages.</FailedReads></>
+                      : <ServerTrafficMissingPages project={projectName} pages={missing} truncated={Boolean(missingQuery.data?.groups?.truncated)} tabs={listTabs} />
                   ) : (
-                    <>
-                      <div className="stack-table overflow-x-auto">
-                        <table className="w-full border-collapse table-fixed text-left">
-                          <colgroup>
-                            <col className="w-[170px]" />
-                            <col className="w-[180px]" />
-                            <col className="w-[180px]" />
-                            <col />
-                            <col className="w-[130px]" />
-                            <col className="w-[120px]" />
-                          </colgroup>
-                          <thead>
-                            <tr className="h-11 border-b border-(--line-control) text-copy-14 text-secondary">
-                              <th scope="col" className="pr-4 font-normal">When</th>
-                              <th scope="col" className="pr-4 font-normal">Who</th>
-                              <th scope="col" className="pr-4 font-normal">What</th>
-                              <th scope="col" className="pr-4 font-normal">Page</th>
-                              <th scope="col" className="pr-4 font-normal">Result</th>
-                              <th scope="col" className="text-right font-normal">Requests</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {visibleRequests.length === 0 ? (
-                              <tr>
-                                <td colSpan={6} className="h-15 text-copy-15 text-secondary">
-                                  {requestsQuery.isLoading ? 'Loading requests…' : listEmptyMessage}
-                                </td>
-                              </tr>
-                            ) : (
-                              visibleRequests.map((event, idx) => {
-                                const who = identityOf(event)
-                                const whoTitle = describeRequestWho(event)
-                                const what = eventKindLabel(event.kind)
-                                const displayPath = formatPagePath(pathOf(event))
-                                const result = trafficResultLabel(event.status)
-                                const isFirstNew = pendingFocusNewRowRef.current !== null && idx === pendingFocusNewRowRef.current
-                                return (
-                                  <tr
-                                    key={`${event.kind}:${event.sourceId}:${event.tsHour}:${idx}`}
-                                    ref={isFirstNew ? firstNewRowRef : undefined}
-                                    tabIndex={isFirstNew ? -1 : undefined}
-                                    className="h-15 border-b border-(--line-row) text-copy-15 text-primary"
-                                  >
-                                    <td className="pr-4 text-secondary whitespace-nowrap">
-                                      {formatSweepHour(event.tsHour)}
-                                    </td>
-                                    <td data-label="Who" className="pr-4">
-                                      <span data-quote="" title={whoTitle} className="block truncate">
-                                        {who}
-                                      </span>
-                                    </td>
-                                    <td data-label="What" className="pr-4 text-secondary whitespace-nowrap">{what}</td>
-                                    <td data-label="Page" className="pr-4">
-                                      <span data-quote="" title={displayPath} className="block truncate">
-                                        {displayPath}
-                                      </span>
-                                    </td>
-                                    <td data-label="Result" className={cn('pr-4 whitespace-nowrap', result.quiet && 'text-secondary')}>
-                                      {result.label}
-                                    </td>
-                                    <td data-label="Requests" className="text-right tabular-nums">
-                                      {event.hits.toLocaleString('en-US')}
-                                    </td>
-                                  </tr>
-                                )
-                              })
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-                      <ShowMoreRows
-                        buttonRef={showMoreBtnRef}
-                        visibleCount={visibleRequests.length}
-                        totalCount={filteredRequests.length}
-                        itemLabel="requests"
-                        hasMore={activeHasMoreServer}
-                        disabled={activeLoadingMore}
-                        onShowMore={handleShowMore}
-                        onShowFewer={handleShowFewer}
-                      />
-                    </>
+                    <ServerTrafficRequests project={projectName} kinds={AI_TRAFFIC_KINDS} range={currentRange} tabs={listTabs} />
                   )}
                 </div>
               </div>

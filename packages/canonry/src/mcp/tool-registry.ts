@@ -133,7 +133,9 @@ import {
   citedSocialLookupRequestSchema,
   sourceOwnerSetRequestSchema,
   parseTrafficEventGroupBy,
+  parseTrafficEventVerificationFilter,
   TRAFFIC_EVENT_GROUP_BY_HINT,
+  TRAFFIC_EVENT_VERIFICATION_FILTER_HINT,
   trafficSeriesGranularitySchema,
   measurementPlanAuthoringSchema,
   measurementPlanPublishRequestSchema,
@@ -1276,11 +1278,16 @@ const trafficEventsInputSchema = z.object({
   agent: z.string().min(1).optional().describe('Exact bot ID such as "openai-searchbot" or "openai-chatgpt-user", the AI product on AI-referral rows, or the social platform ID (e.g. "facebook", "linkedin", "instagram") on social-referral rows. Totals, series, rows and groups all honor it.'),
   pathClass: z.string().min(1).optional().describe('`all` or a comma-separated list of path classes: content, sitemap, robots, asset, other. Totals, series, rows and groups all honor it.'),
   status: z.string().min(1).optional().describe('Comma-separated HTTP status codes (integers 0-599, where 0 is unobserved), for example `404,410`. Totals, series, rows and groups all honor it.'),
-  cursor: z.string().min(1).optional().describe('eventRows.nextCursor from the previous page. Repeat the same kind, sourceId, path and agent; the cursor keeps the first page\'s window.'),
+  operator: z.string().min(1).optional().describe('Exact company name as the rows carry it, such as "OpenAI". Totals, series, rows and groups all honor it.'),
+  verification: z.string()
+    .refine((value) => parseTrafficEventVerificationFilter(value) !== null, { message: `verification must be ${TRAFFIC_EVENT_VERIFICATION_FILTER_HINT}` })
+    .optional()
+    .describe('Comma-separated: verified, claimed_unverified, unknown_ai_like. Referral rows carry no state, so any value leaves them out.'),
+  cursor: z.string().min(1).optional().describe('eventRows.nextCursor from the previous page. Repeat the same filters; the cursor keeps the first page\'s window.'),
   groupBy: z.string()
     .refine((value) => parseTrafficEventGroupBy(value) !== null, { message: `groupBy must be ${TRAFFIC_EVENT_GROUP_BY_HINT}` })
     .optional()
-    .describe('Totals over the whole filtered window, split by kind plus any of: agent, path, status, source (comma-separated). Use it to answer "which bots read this page" or "which pages did this bot read" in one call.'),
+    .describe('Totals over the whole filtered window, split by kind plus any of: agent, operator, path, status, source, verification (comma-separated). Use it to answer "which bots read this page" or "which pages did this bot read" in one call.'),
 })
 // ai-referral rows and totals split sessions into paid / organic / unclassified.
 // `unclassified` are rows ingested before the classifier shipped; their UTM tags
@@ -4527,6 +4534,8 @@ const rawCanonryMcpTools = [
       if (input.agent) params.agent = input.agent
       if (input.pathClass) params.pathClass = input.pathClass
       if (input.status) params.status = input.status
+      if (input.operator) params.operator = input.operator
+      if (input.verification) params.verification = input.verification
       if (input.cursor) params.cursor = input.cursor
       if (input.groupBy) params.groupBy = input.groupBy
       return client.trafficListEvents(input.project, params)

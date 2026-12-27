@@ -12,7 +12,7 @@ export const PAGE_CHOICES = [
   'visibilityPlace', 'visibilityPeriod', 'visibilityShow', 'visibilityPair', 'visibilityList', 'visibilityQueries',
   'competitorsPeriod', 'competitorsShow', 'competitorsList',
   'activityList', 'activityPagesBy', 'activityShow',
-  'trafficPeriod', 'trafficShow', 'trafficList',
+  'trafficPeriod', 'trafficShow', 'trafficLines', 'trafficList',
   'conversionsReport', 'conversionsWindow', 'conversionsList', 'conversionsShow',
   'searchEngine', 'googlePeriod', 'googleShow', 'googleRows', 'googleList', 'bingPeriod', 'bingReport', 'bingShow', 'bingList', 'bingIndexList',
   'opportunitiesList',

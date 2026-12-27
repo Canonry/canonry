@@ -61,9 +61,12 @@
 /* A wide table in a narrow space stacks: a row's name takes the first line, each number stands under its column's name. */
 /* Positioned, so a hidden label in a scrolled column cannot widen the page. */
 .stack-table { position: relative; container-type: inline-size; }
+/* Every column picked: the table keeps room for each and scrolls inside its own frame. */
+.stack-table.wide > table { min-width: 1080px; }
 @container (max-width: 760px) {
   .stack-table > table, .stack-table > table > tbody { display: block; }
   .stack-table > table > thead:not(:has(button)), .stack-table > table > thead > tr > th:not(:has(button)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .stack-table.wide > table { min-width: 0; }
   /* A table that sorts keeps its sort buttons, in one row above the rows. */
   .stack-table > table > thead:has(button) { display: block; }
   .stack-table > table > thead:has(button) > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; border-bottom: 1px solid var(--line-control); }

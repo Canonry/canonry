@@ -5,6 +5,7 @@ import { aiReferralEventsHourly, aiUserFetchEventsHourly, crawlerEventsHourly, s
 import {
   classifyTrafficPath,
   socialPlatformLabel,
+  socialPlatformSchema,
   TrafficEventGroupFields,
   TrafficEventKinds,
   validationError,
@@ -13,6 +14,7 @@ import {
   type TrafficEventGroupField,
   type TrafficEventKind,
   type TrafficPathClass,
+  type VerificationStatus,
 } from '@canonry/canonry-contracts'
 import {
   countableReferralCondition,
@@ -44,6 +46,8 @@ export interface TrafficEventTable {
   status: SQLiteColumn
   sourceId: SQLiteColumn
   hits: SQLiteColumn
+  /** Whether the sender's address is on its company's list. Referral tables keep none. */
+  verification?: SQLiteColumn
 }
 
 /**
@@ -71,6 +75,7 @@ export const TRAFFIC_EVENT_TABLES: Record<TrafficEventKind, TrafficEventTable> =
     status: crawlerEventsHourly.status,
     sourceId: crawlerEventsHourly.sourceId,
     hits: crawlerEventsHourly.hits,
+    verification: crawlerEventsHourly.verificationStatus,
   },
   [TrafficEventKinds['ai-user-fetch']]: {
     kind: TrafficEventKinds['ai-user-fetch'],
@@ -84,6 +89,7 @@ export const TRAFFIC_EVENT_TABLES: Record<TrafficEventKind, TrafficEventTable> =
     status: aiUserFetchEventsHourly.status,
     sourceId: aiUserFetchEventsHourly.sourceId,
     hits: aiUserFetchEventsHourly.hits,
+    verification: aiUserFetchEventsHourly.verificationStatus,
   },
   [TrafficEventKinds['ai-referral']]: {
     kind: TrafficEventKinds['ai-referral'],
@@ -122,6 +128,10 @@ export interface TrafficEventFilters {
   pathClasses?: TrafficPathClass[] | null
   /** HTTP status codes to keep; omitted, null or empty keeps every status. */
   statuses?: number[] | null
+  /** Companies to keep, as the rows name them; omitted, null or empty keeps every company. */
+  operator?: string | null
+  /** Verification states to keep. Referral rows carry none, so any state leaves them out. */
+  verifications?: VerificationStatus[] | null
 }
 
 /** Max parameter count pushed into a SQL `IN` / `NOT IN` list (below SQLite's 32766 limit). */
@@ -225,15 +235,24 @@ export function trafficEventPathPredicate(column: SQLiteColumn, path: string): S
   return or(sql`${column} = ${page}`, sql`substr(cast(${column} as blob), 1, length(cast(${under} as blob))) = cast(${under} as blob)`)!
 }
 
-/** The path, agent and status predicates for one table; the route adds project, window, source and pathClass. */
+/** The path, agent, status, operator and verification predicates for one table; the route adds project, window, source and pathClass. */
 export function trafficEventFilterPredicates(
   table: TrafficEventTable,
-  filters: Pick<TrafficEventFilters, 'path' | 'agent' | 'statuses'>,
+  filters: Pick<TrafficEventFilters, 'path' | 'agent' | 'statuses' | 'operator' | 'verifications'>,
 ): SQL[] {
   const predicates: SQL[] = []
   if (filters.path !== null) predicates.push(trafficEventPathPredicate(table.path, filters.path))
   if (filters.agent !== null) predicates.push(eq(table.agent, filters.agent))
   if (filters.statuses && filters.statuses.length > 0) predicates.push(inArray(table.status, filters.statuses))
+  if (filters.operator) {
+    // Social rows store the platform's ID, and every answer names it by its label.
+    predicates.push(table.kind === TrafficEventKinds['social-referral']
+      ? inArray(table.operator, socialPlatformSchema.options.filter((platform) => socialPlatformLabel(platform) === filters.operator))
+      : eq(table.operator, filters.operator))
+  }
+  if (filters.verifications && filters.verifications.length > 0) {
+    predicates.push(table.verification ? inArray(table.verification, filters.verifications) : sql`0`)
+  }
   return predicates
 }
 
@@ -270,6 +289,8 @@ function filterDigest(filters: TrafficEventFilters, since: string, until: string
   // Preserve the existing digest whenever the newer filters are inactive so
   // cursors issued before pathClass/status existed stay valid.
   if (pathClasses.length > 0 || statuses.length > 0) base.push(pathClasses, statuses)
+  const verifications = [...(filters.verifications ?? [])].sort()
+  if (filters.operator || verifications.length > 0) base.push({ operator: filters.operator ?? null, verifications })
   return crypto.createHash('sha256').update(JSON.stringify(base)).digest('hex').slice(0, 16)
 }
 
@@ -297,7 +318,7 @@ export function readTrafficEventCursorWindow(raw: string): { since: string; unti
 export function decodeTrafficEventCursor(raw: string, filters: TrafficEventFilters, since: string, until: string): TrafficEventCursor {
   const body = parseCursor(raw)
   if (body.w[0] !== since || body.w[1] !== until || body.f !== filterDigest(filters, since, until)) {
-    throw validationError('"cursor" belongs to a read with different filters or a different window. Repeat the first page\'s kind, sourceId, path, agent, pathClass and status (since and until may be left out).')
+    throw validationError('"cursor" belongs to a read with different filters or a different window. Repeat the first page\'s kind, sourceId, path, agent, pathClass, status, operator and verification (since and until may be left out).')
   }
   return { since, until, tsHour: body.t, rank: body.r, keys: body.k }
 }
@@ -374,6 +395,7 @@ interface GroupRow {
   path?: string
   status?: number
   sourceId?: string
+  verification?: string
   hits: number
   landedHits?: number
   nonHopHits?: number
@@ -390,6 +412,7 @@ export function trafficEventGroupColumns(table: TrafficEventTable, by: TrafficEv
   if (by.includes(TrafficEventGroupFields.path)) columns.path = table.path
   if (by.includes(TrafficEventGroupFields.status)) columns.status = table.status
   if (by.includes(TrafficEventGroupFields.source)) columns.sourceId = table.sourceId
+  if (by.includes(TrafficEventGroupFields.verification) && table.verification) columns.verification = table.verification
   return columns
 }
 
@@ -432,6 +455,7 @@ export function toTrafficEventGroup(kind: TrafficEventKind, row: GroupRow): Traf
   if (row.path !== undefined) group.path = row.path
   if (row.status !== undefined) group.status = Number(row.status)
   if (row.sourceId !== undefined) group.sourceId = row.sourceId
+  if (row.verification !== undefined) group.verification = row.verification as VerificationStatus
   if (row.landedHits !== undefined) group.landedHits = Number(row.landedHits)
   if (row.nonHopHits !== undefined) group.redirectedHits = Math.max(0, Number(row.hits) - Number(row.nonHopHits))
   return group
@@ -468,7 +492,7 @@ export function mergeTrafficEventGroups(groups: readonly TrafficEventGroup[], by
 export function compareTrafficEventGroups(a: TrafficEventGroup, b: TrafficEventGroup): number {
   if (a.hits !== b.hits) return b.hits - a.hits
   if (a.kind !== b.kind) return TRAFFIC_EVENT_TABLES[a.kind].rank - TRAFFIC_EVENT_TABLES[b.kind].rank
-  for (const field of ['agent', 'operator', 'path', 'sourceId'] as const) {
+  for (const field of ['agent', 'operator', 'path', 'sourceId', 'verification'] as const) {
     const left = a[field] ?? ''
     const right = b[field] ?? ''
     if (left !== right) return left < right ? -1 : 1

@@ -32,8 +32,17 @@ export type ReportColumn<Row> = {
   first?: SortDir
   /** A width class. The columns without one share the space that is left. */
   width?: string
+  /** Stands behind the Columns menu until someone picks it. */
+  more?: boolean
+  align?: 'right'
+  /** Says what the column counts, on its name. */
+  help?: string
+  /** `false` where the rows on screen are only the newest of many, so an order of their own would mislead. */
+  sortable?: boolean
   value: (row: Row) => number | string | null | undefined
   render?: (row: Row) => ReactNode
+  /** What a CSV file holds, where that is not `value`. */
+  csv?: (row: Row) => number | string | null | undefined
 }
 
 /**
@@ -83,14 +92,19 @@ export function useReportTable<Row>(rows: readonly Row[], columns: readonly Repo
 
 /** The column names of a report list, each of which sorts it. */
 export function ReportHeadings<Row>({ columns, order, sortBy }: Pick<ReturnType<typeof useReportTable<Row>>, 'columns' | 'order' | 'sortBy'>) {
-  return columns.map(column => (
-    <SortableHeader key={column.key} label={column.label} title={column.title} className={column.width}
+  return columns.map(column => column.sortable === false ? (
+    <th key={column.key} scope="col" title={column.help ?? column.title}
+      className={cn('h-11 border-b border-(--line-control) text-copy-14 font-normal whitespace-nowrap text-secondary', column.align === 'right' ? 'pl-4 text-right' : 'pr-4 text-left', column.width)}>
+      {column.label}
+    </th>
+  ) : (
+    <SortableHeader key={column.key} label={column.label} title={column.help ?? column.title} className={column.width} align={column.align}
       dir={order?.key === column.key ? order.dir : null} onClick={() => sortBy(column)} />
   ))
 }
 
 /** One report list: sortable columns, one line a row, cards on a phone. With `itemLabel` it grows in steps below its rows. */
-export function ReportRows<Row>({ table, label, itemLabel, rowKey, actions, note }: {
+export function ReportRows<Row>({ table, label, itemLabel, rowKey, actions, note, further }: {
   table: ReturnType<typeof useReportTable<Row>>
   label: string
   /** Plural, for "Show all 24 pages". Leave it out where the caller pages the rows. */
@@ -99,10 +113,18 @@ export function ReportRows<Row>({ table, label, itemLabel, rowKey, actions, note
   actions?: (row: Row) => ReactNode
   /** Says what the rows leave out ("The 500 queries with the most clicks of 2,340"). */
   note?: ReactNode
+  /** Rows the server still holds: Show more reads on once the loaded ones run out. */
+  further?: { loading: boolean; load: () => void }
 }) {
+  // Columns with a set width would press the first one flat, so a wide table scrolls inside its own frame.
+  const wide = table.columns.length > 6
+  function showMore() {
+    if (further && table.rows.length + DEFAULT_SHOW_MORE_STEP > table.totalRows) further.load()
+    table.showMore()
+  }
   return (
     <>
-      <div className="stack-table overflow-x-auto">
+      <div className={cn('stack-table overflow-x-auto', wide && 'wide')}>
         <table aria-label={label} className="w-full table-fixed border-collapse text-copy-15">
           <thead>
             <tr className="border-b border-(--line-control)">
@@ -114,7 +136,7 @@ export function ReportRows<Row>({ table, label, itemLabel, rowKey, actions, note
             <tr key={rowKey(row, index)} className="h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked) focus-within:bg-(--picked)">
               {table.columns.map((column, position) => (
                 <td key={column.key} data-label={position === 0 ? undefined : column.label}
-                  className={cn('py-2 pr-4 [overflow-wrap:anywhere]', position === 0 ? 'font-medium text-primary' : column.number ? 'tabular-nums text-primary' : 'text-copy-14 text-secondary')}>
+                  className={cn('py-2 [overflow-wrap:anywhere]', column.align === 'right' ? 'pl-4 text-right max-sm:pl-0 max-sm:text-left' : 'pr-4', position === 0 ? 'font-medium text-primary' : column.number ? 'tabular-nums text-primary' : 'text-copy-14 text-secondary')}>
                   {column.render ? column.render(row) : column.value(row) ?? 'Unknown'}
                 </td>
               ))}
@@ -124,7 +146,7 @@ export function ReportRows<Row>({ table, label, itemLabel, rowKey, actions, note
         </table>
       </div>
       {itemLabel && <ShowMoreRows visibleCount={table.rows.length} totalCount={table.totalRows} itemLabel={itemLabel} initialLimit={REPORT_ROWS}
-        buttonRef={table.buttonRef} onShowMore={table.showMore} onShowFewer={table.showFewer} note={note} />}
+        buttonRef={table.buttonRef} hasMore={Boolean(further)} disabled={further?.loading} onShowMore={showMore} onShowFewer={table.showFewer} note={note} />}
     </>
   )
 }

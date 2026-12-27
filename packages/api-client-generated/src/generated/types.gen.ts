@@ -23454,6 +23454,8 @@ export type TrafficEventsResponse = {
         agent: string | null;
         pathClasses?: Array<'content' | 'sitemap' | 'robots' | 'asset' | 'other'>;
         statuses?: Array<number>;
+        operator?: string;
+        verifications?: Array<'verified' | 'claimed_unverified' | 'unknown_ai_like'>;
     };
     eventRows: {
         total: number;
@@ -23533,7 +23535,7 @@ export type TrafficEventsResponse = {
         unknownHits: number;
     }>;
     groups?: {
-        by: Array<'agent' | 'operator' | 'path' | 'status' | 'source'>;
+        by: Array<'agent' | 'operator' | 'path' | 'status' | 'source' | 'verification'>;
         total: number;
         returned: number;
         truncated: boolean;
@@ -23544,6 +23546,7 @@ export type TrafficEventsResponse = {
             path?: string;
             status?: number;
             sourceId?: string;
+            verification?: 'verified' | 'claimed_unverified' | 'unknown_ai_like';
             hits: number;
             landedHits?: number;
             redirectedHits?: number;
@@ -50328,11 +50331,19 @@ export type GetApiV1ProjectsByNameTrafficEventsData = {
          */
         status?: string;
         /**
-         * The previous page's `eventRows.nextCursor`. Repeat the first page's kind, sourceId, path, agent, pathClass (other than `all`) and status; the cursor keeps the first page's window.
+         * Exact company name as the rows carry it (for example OpenAI), or the social platform label on social-referral rows. Totals, series, rows and groups all honor it.
+         */
+        operator?: string;
+        /**
+         * Comma-separated verification states: verified (the address is on the list the company publishes), claimed_unverified (only the user agent says so), unknown_ai_like. Referral rows carry no state, so any value leaves them out. Totals, series, rows and groups all honor it.
+         */
+        verification?: string;
+        /**
+         * The previous page's `eventRows.nextCursor`. Repeat the first page's kind, sourceId, path, agent, pathClass (other than `all`), status, operator and verification; the cursor keeps the first page's window.
          */
         cursor?: string;
         /**
-         * Comma-separated totals over the whole filtered window: agent, operator, path, status, source. Groups are always split by kind, sorted most hits first and capped by `limit`. `ai-referral` and `social-referral` groups also carry `landedHits` and `redirectedHits`.
+         * Comma-separated totals over the whole filtered window: agent, operator, path, status, source, verification. Groups are always split by kind, sorted most hits first and capped by `limit`. `ai-referral` and `social-referral` groups also carry `landedHits` and `redirectedHits`.
          */
         groupBy?: string;
     };

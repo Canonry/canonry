@@ -60,7 +60,9 @@ import {
   TRAFFIC_EVENT_GROUP_BY_HINT,
   TrafficEventGroupFields,
   parseTrafficEventStatusFilter,
+  parseTrafficEventVerificationFilter,
   TRAFFIC_EVENT_STATUS_FILTER_HINT,
+  TRAFFIC_EVENT_VERIFICATION_FILTER_HINT,
   parseTrafficPagesPathClasses,
   TRAFFIC_PAGES_PATH_CLASS_HINT,
   TrafficSeriesGranularities,
@@ -5522,7 +5524,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     Params: { name: string }
     Querystring: {
       since?: string; until?: string; kind?: string; limit?: string; sourceId?: string; granularity?: string; sinceMinutes?: string
-      path?: string; agent?: string; pathClass?: string; status?: string; cursor?: string; groupBy?: string
+      path?: string; agent?: string; pathClass?: string; status?: string; operator?: string; verification?: string; cursor?: string; groupBy?: string
     }
   }>('/projects/:name/traffic/events', async (request) => {
     const project = resolveProject(app.db, request.params.name)
@@ -5594,6 +5596,12 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     if (statusParam !== null && !statusFilter) {
       throw validationError(`"status" must be ${TRAFFIC_EVENT_STATUS_FILTER_HINT}`)
     }
+    const operatorFilter = optionalQueryString(request.query?.operator, 'operator')
+    const verificationParam = optionalQueryString(request.query?.verification, 'verification')
+    const verificationFilter = verificationParam === null ? null : parseTrafficEventVerificationFilter(verificationParam)
+    if (verificationParam !== null && !verificationFilter) {
+      throw validationError(`"verification" must be ${TRAFFIC_EVENT_VERIFICATION_FILTER_HINT}`)
+    }
     const groupByParam = optionalQueryString(request.query?.groupBy, 'groupBy')
     const groupBy = groupByParam === null ? null : parseTrafficEventGroupBy(groupByParam)
     if (groupByParam !== null && !groupBy) {
@@ -5631,6 +5639,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       agent: agentFilter,
       ...(pathClasses.length > 0 ? { pathClasses } : {}),
       ...(statusFilter ? { statuses: statusFilter } : {}),
+      ...(operatorFilter !== null ? { operator: operatorFilter } : {}),
+      ...(verificationFilter ? { verifications: verificationFilter } : {}),
     }
     const responseFilters = {
       kinds: kindList,
@@ -5639,6 +5649,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       agent: agentFilter,
       ...(pathClassParam !== null ? { pathClasses } : {}),
       ...(statusFilter ? { statuses: statusFilter } : {}),
+      ...(operatorFilter !== null ? { operator: operatorFilter } : {}),
+      ...(verificationFilter ? { verifications: verificationFilter } : {}),
     }
     const cursor = cursorParam === null ? null : decodeTrafficEventCursor(cursorParam, readFilters, sinceIso, untilIso)
     const planForTable = (table: TrafficEventTable, baseWhere: SQL | undefined): TrafficEventPathClassPlan => {

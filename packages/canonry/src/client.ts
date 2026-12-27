@@ -5016,7 +5016,7 @@ export class ApiClient {
     project: string,
     params?: {
       since?: string; until?: string; kind?: string; limit?: number; sourceId?: string; granularity?: TrafficSeriesGranularity
-      path?: string; agent?: string; pathClass?: string; status?: string; cursor?: string; groupBy?: string
+      path?: string; agent?: string; pathClass?: string; status?: string; operator?: string; verification?: string; cursor?: string; groupBy?: string
     },
   ): Promise<TrafficEventsResponse> {
     return this.invoke<TrafficEventsResponse>(() =>

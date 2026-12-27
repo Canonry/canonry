@@ -17,7 +17,7 @@ import type {
   TrafficStatusResponse,
   TrafficSyncResponse,
 } from '@canonry/canonry-contracts'
-import { AgentTrustLevels, aiReferralEngineSchema, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_PAGES_PATH_CLASS_HINT, TrafficPagesQueryClassBases, TrafficPagesScopeModes, parseTrafficPagesPathClasses, trafficPagesSortSchema, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
+import { AgentTrustLevels, aiReferralEngineSchema, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_EVENT_STATUS_FILTER_HINT, TRAFFIC_EVENT_VERIFICATION_FILTER_HINT, TRAFFIC_PAGES_PATH_CLASS_HINT, TrafficPagesQueryClassBases, TrafficPagesScopeModes, parseTrafficPagesPathClasses, trafficPagesSortSchema, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, parseTrafficEventStatusFilter, parseTrafficEventVerificationFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import { getCloudflareTrafficConnectionBySourceId } from '../cloudflare-traffic-config.js'
 import {
@@ -1206,6 +1206,9 @@ export async function trafficEvents(project: string, opts: {
   granularity?: string
   path?: string
   agent?: string
+  operator?: string
+  status?: string
+  verification?: string
   cursor?: string
   groupBy?: string
   format?: string
@@ -1240,13 +1243,34 @@ export async function trafficEvents(project: string, opts: {
     })
   }
 
+  if (opts.status !== undefined && !parseTrafficEventStatusFilter(opts.status)) {
+    throw new CliError({
+      code: 'TRAFFIC_INVALID_STATUS',
+      message: `--status must be ${TRAFFIC_EVENT_STATUS_FILTER_HINT}`,
+      displayMessage: `Error: --status must be ${TRAFFIC_EVENT_STATUS_FILTER_HINT}`,
+      details: { project, status: opts.status },
+    })
+  }
+
+  if (opts.verification !== undefined && !parseTrafficEventVerificationFilter(opts.verification)) {
+    throw new CliError({
+      code: 'TRAFFIC_INVALID_VERIFICATION',
+      message: `--verification must be ${TRAFFIC_EVENT_VERIFICATION_FILTER_HINT}`,
+      displayMessage: `Error: --verification must be ${TRAFFIC_EVENT_VERIFICATION_FILTER_HINT}`,
+      details: { project, verification: opts.verification },
+    })
+  }
+
   const params: {
     since?: string; until?: string; kind?: string; limit?: number; sourceId?: string; granularity?: TrafficSeriesGranularity
-    path?: string; agent?: string; cursor?: string; groupBy?: string
+    path?: string; agent?: string; operator?: string; status?: string; verification?: string; cursor?: string; groupBy?: string
   } = {}
   if (opts.kind && opts.kind !== 'all') params.kind = opts.kind
   if (opts.path) params.path = opts.path
   if (opts.agent) params.agent = opts.agent
+  if (opts.operator) params.operator = opts.operator
+  if (opts.status) params.status = opts.status
+  if (opts.verification) params.verification = opts.verification
   if (opts.cursor) params.cursor = opts.cursor
   if (opts.groupBy) params.groupBy = opts.groupBy
   if (opts.source) params.sourceId = opts.source
@@ -1293,6 +1317,9 @@ export async function trafficEvents(project: string, opts: {
   const filterNotes = [
     result.filters?.path ? `path ${result.filters.path}*` : null,
     result.filters?.agent ? `agent ${result.filters.agent}` : null,
+    result.filters?.operator ? `company ${result.filters.operator}` : null,
+    result.filters?.statuses ? `status ${result.filters.statuses.join(', ')}` : null,
+    result.filters?.verifications ? `verification ${result.filters.verifications.join(', ')}` : null,
   ].filter((note): note is string => note !== null)
   if (filterNotes.length > 0) console.log(`  Filtered to ${filterNotes.join(' · ')} (totals, rows and groups)`)
   console.log(`  Content crawls (window):       ${result.totals.crawlerContentHits}`)
@@ -1323,7 +1350,7 @@ export async function trafficEvents(project: string, opts: {
     console.log(`  Totals by ${['kind', ...result.groups.by].join(', ')} (whole window, most hits first)`)
     if (result.groups.entries.length === 0) console.log('  No matching hits in this window.')
     for (const group of result.groups.entries) {
-      const parts = [group.kind, group.agent, group.path, group.status === undefined ? undefined : String(group.status), group.sourceId]
+      const parts = [group.kind, group.agent, group.operator, group.path, group.status === undefined ? undefined : String(group.status), group.sourceId, group.verification]
         .filter((part): part is string => part !== undefined)
       console.log(`  ${parts.join('  ')}  ${group.hits} hits  (${group.rows} hourly rows, ${group.firstHour} to ${group.lastHour})`)
     }

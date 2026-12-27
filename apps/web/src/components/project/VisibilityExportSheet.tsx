@@ -10,6 +10,7 @@ import {
   windowCutoff,
   type QueryClassFilter,
 } from '@canonry/canonry-contracts'
+import { buildCsv, downloadCsvFile, safeFileSlug } from '../../lib/csv.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { formatSweepInstant } from '../../lib/format-helpers.js'
 
@@ -48,38 +49,6 @@ const CLASS_OPTIONS: readonly SegmentedRadioOption<QueryClassFilter>[] = [
   { value: 'branded', label: 'Branded' },
   { value: 'all', label: 'Both' },
 ]
-
-function csvCell(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) return ''
-  const text = String(value)
-  if (/[",\n\r]/.test(text)) {
-    return `"${text.replaceAll('"', '""')}"`
-  }
-  return text
-}
-
-function buildCsv(headers: readonly string[], rows: ReadonlyArray<ReadonlyArray<string | number | null | undefined>>): string {
-  return [
-    headers.map(csvCell).join(','),
-    ...rows.map((row) => row.map(csvCell).join(',')),
-  ].join('\n')
-}
-
-function downloadCsvFile(filename: string, content: string): void {
-  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  document.body.appendChild(anchor)
-  anchor.click()
-  document.body.removeChild(anchor)
-  URL.revokeObjectURL(url)
-}
-
-function safeFileSlug(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'project'
-}
 
 /**
  * Side panel for exporting AI Visibility checks, competitors, and saved answers as CSV files.

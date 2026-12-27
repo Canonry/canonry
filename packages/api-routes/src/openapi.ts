@@ -9823,7 +9823,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/traffic/events',
     summary: 'List rolled-up crawler hits, AI user-fetch hits, AI-referral sessions, and social-referral sessions within a window',
     description:
-      'Returns full-window hourly or daily chart series plus newest-first detail rows from `crawler_events_hourly`, `ai_user_fetch_events_hourly`, `ai_referral_events_hourly`, and `social_referral_events_hourly`. Defaults to the last 24h. Totals and `series.points` reflect the full window; only the `events` array is capped by `limit` (default 500, max 5000). `eventRows` reports the true row count, and `eventRows.nextCursor` reads the next page. `path` and `agent` narrow totals, series, rows and groups alike. `groupBy` adds totals per agent, path, status or source over the whole filtered window, so one call can answer which bots or platforms read a page.',
+      'Returns full-window hourly or daily chart series plus newest-first detail rows from `crawler_events_hourly`, `ai_user_fetch_events_hourly`, `ai_referral_events_hourly`, and `social_referral_events_hourly`. Defaults to the last 24h. Totals and `series.points` reflect the full window; only the `events` array is capped by `limit` (default 500, max 5000). `eventRows` reports the true row count, and `eventRows.nextCursor` reads the next page. `path` and `agent` narrow totals, series, rows and groups alike. `groupBy` adds totals per agent, operator, path, status, source or verification over the whole filtered window, so one call can answer which bots or platforms read a page.',
     tags: ['traffic'],
     parameters: [
       nameParameter,
@@ -9837,8 +9837,10 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'agent', in: 'query', description: 'Exact bot ID (for example openai-searchbot), AI product on AI-referral rows, or social platform ID on social-referral rows. Totals, series, rows and groups all honor it.', schema: stringSchema },
       { name: 'pathClass', in: 'query', description: '`all` or a comma-separated list of path classes: content, sitemap, robots, asset, other. Totals, series, rows and groups all honor it.', schema: stringSchema },
       { name: 'status', in: 'query', description: 'Comma-separated HTTP status codes (integers 0-599, where 0 is unobserved), for example `404,410`. Totals, series, rows and groups all honor it.', schema: stringSchema },
-      { name: 'cursor', in: 'query', description: 'The previous page\'s `eventRows.nextCursor`. Repeat the first page\'s kind, sourceId, path, agent, pathClass (other than `all`) and status; the cursor keeps the first page\'s window.', schema: stringSchema },
-      { name: 'groupBy', in: 'query', description: 'Comma-separated totals over the whole filtered window: agent, operator, path, status, source. Groups are always split by kind, sorted most hits first and capped by `limit`. `ai-referral` and `social-referral` groups also carry `landedHits` and `redirectedHits`.', schema: stringSchema },
+      { name: 'operator', in: 'query', description: 'Exact company name as the rows carry it (for example OpenAI), or the social platform label on social-referral rows. Totals, series, rows and groups all honor it.', schema: stringSchema },
+      { name: 'verification', in: 'query', description: 'Comma-separated verification states: verified (the address is on the list the company publishes), claimed_unverified (only the user agent says so), unknown_ai_like. Referral rows carry no state, so any value leaves them out. Totals, series, rows and groups all honor it.', schema: stringSchema },
+      { name: 'cursor', in: 'query', description: 'The previous page\'s `eventRows.nextCursor`. Repeat the first page\'s kind, sourceId, path, agent, pathClass (other than `all`), status, operator and verification; the cursor keeps the first page\'s window.', schema: stringSchema },
+      { name: 'groupBy', in: 'query', description: 'Comma-separated totals over the whole filtered window: agent, operator, path, status, source, verification. Groups are always split by kind, sorted most hits first and capped by `limit`. `ai-referral` and `social-referral` groups also carry `landedHits` and `redirectedHits`.', schema: stringSchema },
     ],
     responses: {
       200: jsonResponse('Events returned with windowed totals.', 'TrafficEventsResponse'),

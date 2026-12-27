@@ -12,6 +12,8 @@ export interface ActionMenuItem {
   onSelect: () => void
   /** Marks a selectable choice with a subtle Check icon on the right and aria-checked. */
   selected?: boolean
+  /** One of several that can be on together, so choosing it turns it on or off. */
+  toggle?: boolean
   /** Optional leading icon or logo shown to the left of the label. */
   icon?: ReactNode
   /** Optional section header divider rendered when the section changes. */
@@ -188,13 +190,13 @@ export function ActionMenu({
                 )}
                 <button
                   type="button"
-                  role={hasSelection ? 'menuitemradio' : 'menuitem'}
+                  role={!hasSelection ? 'menuitem' : item.toggle ? 'menuitemcheckbox' : 'menuitemradio'}
                   aria-checked={hasSelection ? item.selected : undefined}
                   tabIndex={-1}
                   disabled={item.disabled}
                   className={cn(
                     'flex min-h-10 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:bg-(--picked) focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11',
-                    item.selected && 'bg-(--picked)',
+                    item.selected && !item.toggle && 'bg-(--picked)',
                   )}
                   onClick={() => {
                     if (!item.keepOpen) setOpen(false)
