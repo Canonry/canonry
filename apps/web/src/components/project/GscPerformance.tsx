@@ -561,8 +561,8 @@ function GscLists({ projectName, report }: { projectName: string; report: GscPer
               description: `${reading.clicks.toLocaleString('en-US')} clicks, shown ${reading.impressions.toLocaleString('en-US')} times`,
             })).reverse(),
           ]} />
-          {list !== 'pages' && <DataTableSearch value={find.query} onChange={query => narrow(() => report.setFind({ ...find, query }))} label="Find a query" placeholder="Find a query" />}
-          {list !== 'queries' && <DataTableSearch value={find.page} onChange={next => narrow(() => report.setFind({ ...find, page: next }))} label="Find a page" placeholder="Find a page" />}
+          {list !== 'pages' && <DataTableSearch value={find.query} onChange={query => narrow(() => report.setFind({ ...find, query }))} label="Find a query" placeholder="Find a query" className={list === 'queries' ? undefined : 'w-44'} />}
+          {list !== 'queries' && <DataTableSearch value={find.page} onChange={next => narrow(() => report.setFind({ ...find, page: next }))} label="Find a page" placeholder="Find a page" className={list === 'pages' ? undefined : 'w-44'} />}
           {list === 'queries' && <ColumnsMenu columns={queryView} />}
           {list === 'pairs' && <ColumnsMenu columns={pairView} />}
           {list === 'days' && <ColumnsMenu columns={dayView} />}

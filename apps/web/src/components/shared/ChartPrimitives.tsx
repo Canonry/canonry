@@ -675,7 +675,7 @@ export function MultiAxisTrendChart({
           minTickGap={32}
           tickMargin={8}
           height={36}
-          padding={{ left: 12, right: 12 }}
+          padding={{ left: 20, right: 20 }}
         />
         {axisIds.map((axisId, index) => {
           const owner = series.find((s) => s.axisId === axisId)!

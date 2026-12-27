@@ -115,7 +115,7 @@ export function PositionsChart({ label, readings }: { label: string; readings: r
       <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
         <ComposedChart data={rows} accessibilityLayer aria-label={label} margin={{ top: 8, right: 0, bottom: 0, left: 4 }}>
           <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
-          <XAxis dataKey="day" tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={formatChartDateTick} minTickGap={32} tickMargin={8} height={36} padding={{ left: 12, right: 12 }} />
+          <XAxis dataKey="day" tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={formatChartDateTick} minTickGap={32} tickMargin={8} height={36} padding={{ left: 20, right: 20 }} />
           <YAxis orientation="right" tick={CHART_AXIS_TICK} tickLine={false} axisLine={false} width={52} allowDecimals={false} tickFormatter={formatAxisNumber} />
           <RechartsTooltip
             cursor={{ stroke: CHART_NEUTRAL.textFaint, strokeWidth: 1 }}

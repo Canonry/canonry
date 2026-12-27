@@ -1046,7 +1046,7 @@ export function ServerTrafficReport({
   const showSearch = pagesTotalCount > 10 || searchQuery.trim().length > 0
 
   const chartMetricTitle = `${METRIC_LABELS[selectedMetric]} per ${granularity === TrafficSeriesGranularities.hour ? 'hour' : 'day'}`
-  const railHeading = selectedMetric === 'aiReferralLandedHits' ? 'Where they came from' : railShows === 'companies' ? 'Companies' : railShows === 'bots' ? 'Bots' : 'Is it really that bot?'
+  const railHeading = selectedMetric === 'aiReferralLandedHits' ? 'Where they came from' : railShows !== 'verified' ? 'Who read your pages' : 'Is it really that bot?'
   const railEmptyLabel = selectedMetric === 'aiReferralLandedHits' ? 'assistants' : railShows
   const railSubtext = railShows === 'verified'
     ? { text: 'Verified means the request came from an address its company publishes. The rest only use its name.', help: undefined }

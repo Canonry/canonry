@@ -1358,7 +1358,7 @@ type RankedColumn = ReportColumn<SeoRankedKeywordRow> & {
 const RANKED_COLUMNS: readonly RankedColumn[] = [
   { key: 'keyword', label: 'Search', sorts: [SeoRankedKeywordSorts.keyword, SeoRankedKeywordSorts['-keyword']], value: row => row.keyword,
     render: row => (
-      <div className="who flex items-center gap-3 overflow-hidden">
+      <div className="who flex items-center gap-x-3 gap-y-0 overflow-hidden">
         <span className="truncate font-medium text-primary" title={row.keyword}>{row.keyword}</span>
         {row.trackedInAiVisibility && <span className="shrink-0 text-copy-14 text-secondary">In AI Visibility</span>}
       </div>
@@ -1777,7 +1777,7 @@ function RankedSearchesAndPagesList({
           </>
         ) : (
           <>
-            <div className={cn('stack-table overflow-x-auto', searchColumns.shown.length > 6 && 'wide')}>
+            <div className={cn('stack-table overflow-x-auto', searchColumns.shown.length > 7 ? 'widest' : searchColumns.shown.length > 6 && 'wide')}>
               <table aria-labelledby={listId} className="w-full table-fixed border-collapse text-copy-15">
                 <thead>
                   <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">

@@ -63,10 +63,16 @@
 .stack-table { position: relative; container-type: inline-size; }
 /* Every column picked: the table keeps room for each and scrolls inside its own frame. */
 .stack-table.wide > table { min-width: 1080px; }
+.stack-table.widest > table { min-width: 1600px; }
+/* The row's name stays in sight while its numbers scroll past. */
+@container (min-width: 760.02px) {
+  .stack-table:is(.wide, .widest) > table > :is(thead, tbody) > tr > :is(th, td):first-child:not([colspan]) { position: sticky; left: 0; z-index: 1; background-color: var(--ds-background-100); }
+  .stack-table:is(.wide, .widest) > table > tbody > tr:hover > td:first-child:not([colspan]) { background-image: linear-gradient(var(--picked), var(--picked)); }
+}
 @container (max-width: 760px) {
   .stack-table > table, .stack-table > table > tbody { display: block; }
   .stack-table > table > thead:not(:has(button)), .stack-table > table > thead > tr > th:not(:has(button)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .stack-table.wide > table { min-width: 0; }
+  .stack-table:is(.wide, .widest) > table { min-width: 0; }
   /* A table that sorts keeps its sort buttons, in one row above the rows. */
   .stack-table > table > thead:has(button) { display: block; }
   .stack-table > table > thead:has(button) > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; border-bottom: 1px solid var(--line-control); }

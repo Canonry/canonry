@@ -14,7 +14,6 @@ import { heyClient } from '../../api.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { cn } from '../../lib/utils.js'
-import { MiddleTruncatedText } from '../shared/DataTableControls.js'
 
 const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const SHORT_ROWS = 5
@@ -159,7 +158,7 @@ export function ShortTable({ headingId, columns, rows, empty }: {
         {rows.map(row => (
           <tr key={row.key} className={BODY_ROW}>
             {row.cells.map((cell, index) => (
-              <td key={columns[index]!.label} className={cn('min-w-0 truncate text-primary', index === 0 ? 'font-medium max-sm:whitespace-normal max-sm:py-2' : 'text-right tabular-nums', index < columns.length - 1 && 'pr-4')}>{cell}</td>
+              <td key={columns[index]!.label} className={cn('min-w-0 text-primary', index === 0 ? 'py-2.5 font-medium [overflow-wrap:anywhere]' : 'text-right tabular-nums', index < columns.length - 1 && 'pr-4')}>{cell}</td>
             ))}
           </tr>
         ))}
@@ -243,7 +242,7 @@ function BestPagesList({ projectName, profileId, runId }: { projectName: string;
           rows={pages.slice(0, SHORT_ROWS).map((page, index) => ({
             key: page.url ?? `page-${index}`,
             cells: [
-              <MiddleTruncatedText key="page" value={pathOf(page.url)} headLength={20} tailLength={12} title={page.url ?? undefined} />,
+              <span key="page" title={page.url ?? undefined}>{pathOf(page.url)}</span>,
               page.totalEstimatedTraffic === null ? <span className="text-copy-14 text-secondary">Not known</span> : INTEGER.format(Math.round(page.totalEstimatedTraffic)),
             ],
           }))}

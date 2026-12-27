@@ -157,7 +157,9 @@ export function PastChecks({ projectName, checks, shares }: {
     mentioned: check.mentionCoverage, cited: check.citationCoverage, share: shares.get(check.createdAt) ?? null, changed: check.setupReason,
   })), [checks, shares])
   // A project with no competitors has no share of voice at any check.
-  const known = useMemo(() => rows.some(row => row.share !== null) ? CHECK_COLUMNS : CHECK_COLUMNS.filter(column => column.key !== 'share'), [rows])
+  // A setup that never changed has nothing to say about changes.
+  const known = useMemo(() => CHECK_COLUMNS.filter(({ key }) => key === 'share' ? rows.some(row => row.share !== null)
+    : key === 'changed' ? rows.some(row => row.changed) : true), [rows])
   const columns = useReportColumns('past-checks', known)
   const table = useReportTable(rows, columns.shown, { initialOrder: { key: 'date', dir: 'desc' } })
   if (rows.length < 2) return null

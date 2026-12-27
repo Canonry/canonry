@@ -103,6 +103,8 @@ export function ReportHeadings<Row>({ columns, order, sortBy }: Pick<ReturnType<
   ))
 }
 
+const plainCell = (value: number | string | null | undefined) => typeof value === 'number' ? value.toLocaleString('en-US') : value ?? 'Unknown'
+
 /** One report list: sortable columns, one line a row, cards on a phone. With `itemLabel` it grows in steps below its rows. */
 export function ReportRows<Row>({ table, label, itemLabel, rowKey, actions, note, further }: {
   table: ReturnType<typeof useReportTable<Row>>
@@ -137,7 +139,7 @@ export function ReportRows<Row>({ table, label, itemLabel, rowKey, actions, note
               {table.columns.map((column, position) => (
                 <td key={column.key} data-label={position === 0 ? undefined : column.label}
                   className={cn('py-2 [overflow-wrap:anywhere]', column.align === 'right' ? 'pl-4 text-right max-sm:pl-0 max-sm:text-left' : 'pr-4', position === 0 ? 'font-medium text-primary' : column.number ? 'tabular-nums text-primary' : 'text-copy-14 text-secondary')}>
-                  {column.render ? column.render(row) : column.value(row) ?? 'Unknown'}
+                  {column.render ? column.render(row) : plainCell(column.value(row))}
                 </td>
               ))}
               {actions && <td className="text-right">{actions(row)}</td>}

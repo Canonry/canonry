@@ -55,6 +55,12 @@ and opens the setup drawer when a writer asks for it. The global Traffic sources
 and infrastructure crawls. Activity shows total crawler hits. In the report,
 the event time filter selects the same hour or UTC day as its chart bar.
 
+The panel beside the chart switches between companies, bots and verified requests
+(`ServerTrafficByBot.tsx`). Missing pages say which bots asked and with which status
+code, behind Columns. Requests filter by bot, company, status code, proof and reason,
+and the server does the filtering. Every list has Columns and Export CSV from
+`ReportTools.tsx`: put a new technical figure behind Columns, never in the first view.
+
 ### Journeys
 
 Journeys is a project tab (`/projects/$projectName/journeys`, `JourneysSection`)
@@ -137,7 +143,9 @@ for free (`expectedRevision: 0`) and opens the priced panel. Everyone else reads
 can set it up, and an install without an account gets the link to the guide in
 `lib/docs-links.ts`. Other reports, sites and settings stay with the API, CLI and MCP.
 
-**No rankings.** Without rankings there is no Overview, and `SeoMissingRankings.tsx` stands in its place. It offers Add rankings when the account, the scope and the reader allow it, says when rankings are on their way or none were found, and otherwise shows nothing. No SEO copy talks about what is saved or stored. Adding saves the settings with the newest revision, keeps every report they had, and opens the priced panel. The Demand chart draws the server's `monthlyDemand`; never add up months in the browser.
+**The overview.** `SeoOverview.tsx` puts the site's AI answers beside its Google figures, then where it ranks and what else its results pages show beside two charts, then three short lists. Position moves (`rankChange`, `comparedWith`) and Search Console clicks (`searchConsole`) come from the server and are absent when there is nothing to compare; never work them out in the browser.
+
+**No rankings.** The overview then shows difficulty, clicks a day and monthly volume in place of the ranking charts, and `SeoMissingRankings.tsx` stands inside On Google. It offers Add rankings when the account, the scope and the reader allow it, says when rankings are on their way or none were found, and otherwise shows nothing. No SEO copy talks about what is saved or stored. Adding saves the settings with the newest revision, keeps every report they had, and opens the priced panel. The Demand chart draws the server's `monthlyDemand`; never add up months in the browser.
 
 **Updates.** Every paid update starts in `UpdateRankingsSheet`; Project settings only links
 here. The panel shows the number of searches for one revision of the saved settings, so a
@@ -576,7 +584,8 @@ Both engines share the lists in `components/project/GscReportTable.tsx`. `useRep
 searches, sorts and cuts the rows, with missing readings last in either direction.
 `ReportRows` draws them on one line each: ten at first, then more below them. A row's
 details open in a `RowSheet`, never in extra columns. `GscPerformance.tsx` lists one row a
-query (`/gsc/query-totals`), one row a page (`/gsc/top-pages`), or the saved rows by day.
+query (`/gsc/query-totals`), one row a page (`/gsc/top-pages`), one row a query and page
+(`/gsc/query-pages`), or the saved rows by day.
 Only that last list goes page by page, because the server cuts it. A day picked on the
 chart narrows the lists and leaves the figures alone.
 

@@ -52,7 +52,7 @@ export function LandingPagesBySource({ projectName, traffic, dates }: { projectN
   return (
     <Fold strong lazy summary="Landing pages by source">
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        {dates && <p className="text-copy-14 text-secondary">Visits, {dates}. The {count(pages.length)} most visited pages.</p>}
+        {dates && <p className="text-copy-14 text-secondary">Visits, {dates}. {pages.length > REPORT_ROWS && `The ${count(pages.length)} most visited pages.`}</p>}
         <div className="ml-auto flex flex-wrap items-center gap-3 max-sm:ml-0">
           {(pages.length > REPORT_ROWS || search) && <DataTableSearch value={search} onChange={setSearch} label="Find a landing page" placeholder="Find a page" />}
           <ColumnsMenu columns={columns} />
