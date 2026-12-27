@@ -262,9 +262,10 @@ describe('provider settings lifecycle through the running host', () => {
 
     // A customer who administers the install, and the install's own key, learn neither account nor amount.
     for (const headers of [customer, root]) {
-      const read = await seo(headers)
-      expect(read.json()).toMatchObject({ editable: false, limits: null, accounts: [], providers: [] })
-      expect(read.body).not.toMatch(/House account|000000|800/)
+      expect((await seo(headers)).json()).toEqual({
+        enabled: true, editable: false, notEditableReason: 'This hosted install manages its own search data accounts.',
+        aiAnswersAllowed: false, revision: expect.any(String), limits: null, accounts: [], providers: [],
+      })
       expect((await seo(headers, { limits: { maxRunCostMicros: 9_000_000 } })).json()).toMatchObject({ error: { code: 'FORBIDDEN', message: 'This hosted install manages its own search data accounts.' } })
     }
     // Being listed never makes an administrator of a view-only account.
