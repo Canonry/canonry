@@ -116,7 +116,9 @@ export const contractsRules = [
     '(outcome === "missing") === (!ownApp && !canonryApp)',
   ]),
   contract('google.ts', 'googleAppOfConnection(connected, usedApp, ownApp)', [
-    '(outcome === "canonry") === (connected ? usedApp === "canonry" : !ownApp)',
+    '!connected || usedApp === undefined || outcome === usedApp',
+    '!connected || usedApp !== undefined || outcome === "own"',
+    'connected || outcome === (ownApp ? "own" : "canonry")',
   ], { strings: ['GoogleApp'] }),
   contract('ga.ts', 'gaSearchLandingHasSearchData(total)', [
     '!outcome === (total.organicGoogleSearchClicks <= 0 && total.organicGoogleSearchImpressions <= 0)',

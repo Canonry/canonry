@@ -1,14 +1,14 @@
 {
-  "proofs": {"rules": 353, "lemmas": 168},
+  "proofs": {"rules": 355, "lemmas": 168},
   "projects": {
     "api": {"files": 3, "tests": 14, "isolatedFiles": 0, "cpuSeconds": 3.99},
     "api-client-generated": {"files": 1, "tests": 9, "isolatedFiles": 0, "cpuSeconds": 0.06},
     "api-routes:isolated": {"files": 1, "tests": 21, "isolatedFiles": 1, "cpuSeconds": 4.39},
-    "api-routes:shared": {"files": 368, "tests": 6064, "isolatedFiles": 0, "cpuSeconds": 128.32},
+    "api-routes:shared": {"files": 368, "tests": 6066, "isolatedFiles": 0, "cpuSeconds": 128.32},
     "canonry (isolated)": {"files": 1, "tests": 63, "isolatedFiles": 1, "cpuSeconds": 1.35},
     "canonry (runtime)": {"files": 155, "tests": 1702, "isolatedFiles": 0, "cpuSeconds": 103.15},
     "canonry (sandbox)": {"files": 31, "tests": 312, "isolatedFiles": 31, "cpuSeconds": 33.52},
-    "canonry (shared)": {"files": 334, "tests": 3729, "isolatedFiles": 0, "cpuSeconds": 65.81},
+    "canonry (shared)": {"files": 334, "tests": 3731, "isolatedFiles": 0, "cpuSeconds": 65.81},
     "config": {"files": 6, "tests": 27, "isolatedFiles": 0, "cpuSeconds": 1.99},
     "contracts": {"files": 159, "tests": 2420, "isolatedFiles": 0, "cpuSeconds": 4.56},
     "db": {"files": 69, "tests": 267, "isolatedFiles": 0, "cpuSeconds": 29.58},

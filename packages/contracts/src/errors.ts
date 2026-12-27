@@ -364,14 +364,16 @@ export function canonryGoogleAppMissing(target: GoogleOAuthTarget): AppError {
   })
 }
 
-/**
- * The built-in Google sign-in only reads Search Console. `action` says what
- * was refused. Once an own app is saved, connecting again is all that is left.
- */
-export function googleOwnAppNeeded(action: string, projectName: string, ownAppSaved: boolean): AppError {
-  const remediation = ownAppSaved
+/** How a project moves to an own Google app. Once one is saved, connecting again is all that is left. */
+function ownGoogleAppSteps(projectName: string, ownAppSaved: boolean): string {
+  return ownAppSaved
     ? connectSteps('gsc', projectName, { reconnect: true })
     : `Use your own Google app. ${googleOAuthSetupSteps('gsc')}`
+}
+
+/** The built-in Google sign-in only reads Search Console. `action` says what was refused. */
+export function googleOwnAppNeeded(action: string, projectName: string, ownAppSaved: boolean): AppError {
+  const remediation = ownGoogleAppSteps(projectName, ownAppSaved)
   return validationError(`The built-in Google sign-in can only read Search Console, so it cannot ${action}. ${remediation}`, {
     reason: 'google-own-app-needed',
     remediation,
