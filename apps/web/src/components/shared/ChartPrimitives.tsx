@@ -572,6 +572,20 @@ export interface TrendChartSeries {
 }
 
 /**
+ * An x axis that spaces calendar days by date, for readings that come at uneven intervals. Rows carry the
+ * day's `chartDayTime` under the axis key, and only days with a reading are labeled.
+ */
+export function dayTimeAxis(days: readonly string[]) {
+  return {
+    type: 'number', scale: 'time', domain: ['dataMin', 'dataMax'], ticks: days.map(chartDayTime), interval: 'preserveStartEnd',
+    tickFormatter: (time: number) => formatChartDateTick(chartTimeDay(time)),
+  } as const
+}
+/** A calendar day's place on a time scale. No timezone applied, so `chartTimeDay` always gives the same day back. */
+export const chartDayTime = (day: string) => Date.parse(`${day}T00:00:00Z`)
+export const chartTimeDay = (time: number) => new Date(time).toISOString().slice(0, 10)
+
+/**
  * Multi-metric time-series chart where each metric may carry its own scale and
  * its own straight-line fit.
  *
@@ -597,9 +611,12 @@ export function MultiAxisTrendChart({
   selectedX,
   accessibilityLayer = true,
   ariaLabel,
+  byDate = false,
 }: {
   data: readonly Record<string, unknown>[]
   xKey: string
+  /** Space the rows by date, for readings at uneven intervals. `xKey` must hold a calendar day (YYYY-MM-DD). */
+  byDate?: boolean
   series: readonly TrendChartSeries[]
   height?: number
   xTickFormatter?: (value: string) => string
@@ -615,6 +632,7 @@ export function MultiAxisTrendChart({
 }) {
   const axisIds = [...new Set(series.map((s) => s.axisId))]
   const formatters = new Map(series.map((s) => [s.label, s.formatValue]))
+  const xValue = (label: string | number) => byDate ? chartTimeDay(Number(label)) : String(label)
   // Every reading shows as a point until they would run into one another.
   const everyPoint = data.length <= 45
 
@@ -622,7 +640,7 @@ export function MultiAxisTrendChart({
   // synthetic fields interpolated across the row count. A straight segment
   // needs only its endpoints, so this cannot drift from the server's fit.
   const rows = data.map((row, index) => {
-    const withTrend: Record<string, unknown> = { ...row }
+    const withTrend: Record<string, unknown> = byDate ? { ...row, __time: chartDayTime(String(row[xKey])) } : { ...row }
     for (const s of series) {
       if (!s.trend) continue
       const from = s.trend.startIndex ?? 0
@@ -650,7 +668,7 @@ export function MultiAxisTrendChart({
         // Recharts reports the active row on the CHART, not per-dot, so a click
         // anywhere in a day's column selects it — a 2px dot is not a target.
         onClick={onSelectX ? (state?: { activeLabel?: string | number } | null) => {
-          if (state?.activeLabel !== undefined) onSelectX(String(state.activeLabel))
+          if (state?.activeLabel !== undefined) onSelectX(xValue(state.activeLabel))
         } : undefined}
         style={onSelectX ? { cursor: 'pointer' } : undefined}
       >
@@ -659,7 +677,7 @@ export function MultiAxisTrendChart({
             about what is being shown. */}
         {selectedX != null && (
           <ReferenceLine
-            x={selectedX}
+            x={byDate ? chartDayTime(selectedX) : selectedX}
             yAxisId={axisIds[0]}
             stroke={CHART_NEUTRAL.text}
             strokeDasharray="2 3"
@@ -667,11 +685,12 @@ export function MultiAxisTrendChart({
           />
         )}
         <XAxis
-          dataKey={xKey}
+          dataKey={byDate ? '__time' : xKey}
           tick={CHART_AXIS_TICK}
           tickLine={false}
           axisLine={{ stroke: CHART_AXIS_STROKE }}
           tickFormatter={xTickFormatter}
+          {...(byDate ? dayTimeAxis(data.map(row => String(row[xKey]))) : {})}
           minTickGap={32}
           tickMargin={8}
           height={36}
@@ -707,7 +726,7 @@ export function MultiAxisTrendChart({
           wrapperStyle={{ outline: 'none' }}
           content={({ active, payload, label }) => {
             if (!active || !payload.length) return null
-            const day = typeof label === 'string' || typeof label === 'number' ? String(label) : ''
+            const day = typeof label === 'string' || typeof label === 'number' ? xValue(label) : ''
             return (
               <div className={v8TooltipClassName}>
                 <p className="mb-1.5 font-semibold text-primary">{labelFormatter ? labelFormatter(day) : day}</p>

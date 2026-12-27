@@ -47,7 +47,7 @@ async function assertScore(summary) {
   if (!(await headline.innerText()).includes(summary.score.favorableDisplay)) throw new Error('Headline differs from the exact API display')
   const query = summary.queries[0]
   if (!query) throw new Error('Synthetic selected class has no query score')
-  const opener = page.getByRole('button', { name: `View ${classLabel} sentiment evidence for ${query.queryText}`, exact: true })
+  const opener = page.getByRole('button', { name: `View ${classLabel} sentiment answers for ${query.queryText}`, exact: true })
   await opener.waitFor({ timeout: 30_000 })
   if (!(await opener.innerText()).includes(query.score.favorableDisplay) || !(await opener.innerText()).includes(`${query.coverage.judged} judged`)) throw new Error('Query score differs from stored API values')
   return opener
@@ -145,7 +145,7 @@ try {
   report.assertions.push('Simple Query evidence uses separate class headlines and exact per-query stored Favorable values; empty sibling class stays Unavailable')
   await capture('simple-wide')
   await simpleOpener.click()
-  const simpleDialog = page.getByRole('dialog', { name: `Sentiment evidence: ${simpleSummary.queries[0].queryText}`, exact: true })
+  const simpleDialog = page.getByRole('dialog', { name: `Sentiment: ${simpleSummary.queries[0].queryText}`, exact: true })
   await simpleDialog.waitFor()
   await simpleDialog.locator('blockquote').first().waitFor()
   await page.keyboard.press('Tab')
@@ -173,7 +173,7 @@ try {
   const advancedOpener = await assertScore(advancedSummary)
   await capture('advanced-harbor')
   await advancedOpener.click()
-  const advancedDialog = page.getByRole('dialog', { name: `Sentiment evidence: ${advancedSummary.queries[0].queryText}`, exact: true })
+  const advancedDialog = page.getByRole('dialog', { name: `Sentiment: ${advancedSummary.queries[0].queryText}`, exact: true })
   await advancedDialog.waitFor()
   await advancedDialog.getByText('Harbor Homes', { exact: true }).first().waitFor()
   if (await advancedDialog.getByText('Bayside Homes', { exact: true }).count()) throw new Error('Advanced property/market scope leaked sibling evidence')
@@ -204,7 +204,7 @@ try {
   for (const [key, value] of Object.entries({ queryClass, scope: 'property', scopeKey: 'harbor', marketKey: 'market-harbor', runId: 'advanced-run', provider: source.provider, location: source.location ?? 'none', ...(source.servedModel ? { model: source.servedModel } : {}) })) {
     if (scopedReadUrl.searchParams.get(key) !== value) throw new Error(`Evidence dropped active ${key} scope`)
   }
-  await page.getByRole('dialog', { name: `Sentiment evidence: ${advancedSummary.queries[0].queryText}`, exact: true }).waitFor()
+  await page.getByRole('dialog', { name: `Sentiment: ${advancedSummary.queries[0].queryText}`, exact: true }).waitFor()
   await capture('advanced-source-filtered')
   await page.keyboard.press('Escape')
   report.assertions.push('Advanced source engine, served model, location, Property, market, class and saved run reach exact query evidence')
