@@ -76,6 +76,13 @@ describe('sentiment CLI transport contract', () => {
     const text = (await invoke(flags, page, 'getSentimentEvidence', 'text')).split('\n')
     expect(text).toEqual(['branded sentiment evidence: complete · definition definition-fixture · outcomes mixed, unfavorable'])
     expect(JSON.parse(await invoke(flags, page, 'getSentimentEvidence'))).toEqual(page)
+    // A person reads the quote without the answer's Markdown; JSON keeps the stored text.
+    const span = { id: 's1', text: '**Slow replies:** callers wait a week.', start: 0, end: 38 }
+    const quoted = { ...page, items: [{ subject: { displayName: 'Demo' }, outcome: 'mixed', context: { provider: 'gemini' }, runId: 'run', reason: null, sourceText: span.text, conclusion: [span], complaint: [span] }] }
+    const printed = await invoke(flags, quoted, 'getSentimentEvidence', 'text')
+    expect(printed).toContain('Conclusion [0:38]: Slow replies: callers wait a week.')
+    expect(printed).toContain('Complaint [0:38]: Slow replies: callers wait a week.')
+    expect(JSON.parse(await invoke(flags, quoted, 'getSentimentEvidence')).items[0].conclusion[0].text).toBe(span.text)
     // An unfiltered page prints no outcome clause.
     const unfiltered = { ...page, selection: sentimentFixtureSummary.selection }
     expect((await invoke(['evidence', 'demo'], unfiltered, 'getSentimentEvidence', 'text')).split('\n')).toEqual(['branded sentiment evidence: complete · definition definition-fixture'])

@@ -1,4 +1,4 @@
-import { HEALTH_NO_LONGER_URGENT, googleBusinessReviewUrl, shellQuote } from '@canonry/canonry-contracts'
+import { HEALTH_NO_LONGER_URGENT, googleBusinessReviewUrl, plainSentimentQuote, shellQuote } from '@canonry/canonry-contracts'
 import { z } from 'zod'
 import { HEALTH_FIXED_LINES, firstSentence, plainHealthCopy } from './health-copy.js'
 import type {
@@ -418,7 +418,7 @@ function sentimentView(payload: SentimentWebhookPayload): AlertView {
   const { project, answers } = payload
   const line = (answer: SentimentWebhookPayload['answers'][number]) => {
     const subject = answer.property ? ` (${answer.property.label})` : ''
-    const quote = answer.conclusion[0] ? `: "${answer.conclusion[0]}"` : ''
+    const quote = answer.conclusion[0] ? `: "${plainSentimentQuote(answer.conclusion[0])}"` : ''
     return `${answer.provider}: ${answer.query}${subject} · ${answer.queryClass}, was ${answer.previousOutcome}${quote}`
   }
   return {

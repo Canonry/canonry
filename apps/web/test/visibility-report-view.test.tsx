@@ -771,7 +771,7 @@ describe('shared production visibility view', () => {
 
     it('shows the page\'s own check\'s branded share and criticism outside an embed, before anyone opens Queries', async () => {
       const outcomes = [...Array.from({ length: 9 }, () => 'favorable' as const), 'unfavorable' as const]
-      const quote = 'Some customers report slow replies.'
+      const quote = '- **Slow replies:** some customers wait a week.'
       const reads: URL[] = []
       onTestFinished(mockFetch(url => {
         const request = new URL(url)
@@ -803,7 +803,7 @@ describe('shared production visibility view', () => {
       // The figure stands beside non-brand ones, so it names its own queries.
       expect(screen.getByText('9 of 10 ratings, branded queries')).toBeTruthy()
       const criticism = within(await screen.findByRole('table', { name: 'Unfavorable and mixed answers to branded queries' }))
-      expect(criticism.getByText(quote)).toBeTruthy()
+      expect(criticism.getByText('Slow replies: some customers wait a week.')).toBeTruthy()
       expect(criticism.getByText('Unfavorable')).toBeTruthy()
       expect(new Set(reads.map(request => request.searchParams.get('runId')))).toEqual(new Set(['run-older']))
       expect(reads.find(request => request.pathname.endsWith('/evidence'))!.searchParams.getAll('outcome').join()).toBe('mixed,unfavorable')

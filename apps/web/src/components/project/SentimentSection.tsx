@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tan
 import { lazyRouteComponent } from '@tanstack/react-router'
 import { ChevronDown } from 'lucide-react'
 import type { SentimentEvidenceItem, SentimentJobSummary, SentimentOutcome, SentimentSettings, SentimentSummary, SentimentSelection, SentimentBackfillPreview, SentimentBackfillSelection, SentimentHeadline, SentimentAssessmentSummary, SentimentEvidenceSelection } from '@canonry/canonry-contracts'
-import { describeError, formatPercent, RatioUnits } from '@canonry/canonry-contracts'
+import { describeError, formatPercent, plainSentimentQuote, RatioUnits } from '@canonry/canonry-contracts'
 import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
@@ -514,7 +514,8 @@ const QUOTES_SHOWN = 3
 
 /** The words a rating rests on: the complaint where the evaluator marked one, else its conclusion. */
 export function sentimentQuote(item: Pick<SentimentEvidenceItem, 'conclusion' | 'complaint'>): string | null {
-  return (item.complaint?.[0] ?? item.conclusion[0])?.text.trim() || null
+  const span = item.complaint?.[0] ?? item.conclusion[0]
+  return span ? plainSentimentQuote(span.text) || null : null
 }
 
 /**
@@ -642,8 +643,8 @@ function SentimentEvidenceContent({ item }: { item: SentimentEvidenceItem }) {
     <h3 className="text-heading-18 text-primary">{item.context.queryText}</h3>
     <div className="flex flex-wrap items-center gap-2"><strong className="text-primary">{item.subject.displayName}</strong><ToneBadge tone={outcomeTone(item.outcome)}>{outcomeLabel(item.outcome)}</ToneBadge><span>{CLASS_LABEL[item.context.queryClass]}</span><span>Answered by <span className="text-primary">{engine}</span>{item.context.servedModel && item.context.servedModel !== openRouterRouteModel(item.context.provider) ? ` (${openRouterRouteModel(item.context.provider) ? formatModelName(item.context.servedModel) : item.context.servedModel})` : ''}</span><span>{item.context.location ?? 'No location'}</span></div>
     {item.reason && <p>{item.reason}</p>}
-    <section><h3 className="mb-2 text-copy-15-strong text-primary">Conclusion evidence</h3>{item.conclusion.length ? item.conclusion.map(span => <blockquote className="mb-2 border-l border-(--line-control) pl-3 text-primary" key={`${span.id}:${span.start}`}>{span.text}</blockquote>) : <p>No valid conclusion evidence is available.</p>}</section>
-    <section><h3 className="mb-2 text-copy-15-strong text-primary">Complaint evidence</h3>{item.complaint?.length ? item.complaint.map(span => <blockquote className="mb-2 border-l border-(--line-control) pl-3 text-primary" key={`${span.id}:${span.start}`}>{span.text}</blockquote>) : <p>No complaint was identified.</p>}</section>
+    <section><h3 className="mb-2 text-copy-15-strong text-primary">Conclusion evidence</h3>{item.conclusion.length ? item.conclusion.map(span => <blockquote className="mb-2 border-l border-(--line-control) pl-3 text-primary" key={`${span.id}:${span.start}`}>{plainSentimentQuote(span.text)}</blockquote>) : <p>No valid conclusion evidence is available.</p>}</section>
+    <section><h3 className="mb-2 text-copy-15-strong text-primary">Complaint evidence</h3>{item.complaint?.length ? item.complaint.map(span => <blockquote className="mb-2 border-l border-(--line-control) pl-3 text-primary" key={`${span.id}:${span.start}`}>{plainSentimentQuote(span.text)}</blockquote>) : <p>No complaint was identified.</p>}</section>
     <details>
       <summary className="cursor-pointer py-2 text-copy-14 font-medium text-primary">Original answer from {engine}</summary>
       <div className="mt-2 break-words text-primary">

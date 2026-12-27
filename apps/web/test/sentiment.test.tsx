@@ -523,10 +523,10 @@ describe('sentiment presentation', () => {
       expect(requests.filter(url => url.pathname.endsWith('/sentiment'))).toHaveLength(0)
     } finally { cleanup(); client.clear(); restore() }
   })
-  it('shows verbatim quotations and a truthful empty complaint in the evidence drawer', async () => {
+  it('shows quotations without Markdown marks and a truthful empty complaint in the evidence drawer', async () => {
     const item = evidenceItem()
     const page = renderScope(<SentimentAnswerOutcome queryId="q" sourceSnapshotIds={['snapshot']} queryClass="branded" provider="openai" location="Chicago" />, {
-      branded: summaryWithAssessments([assessment({ assessmentId: 'a', sourceSnapshotId: 'snapshot' })]), evidence: [{ ...item, sourceText: '## North Hall reviews\n\nNorth Hall is **excellent**. A factual follow-up mentions parking.' }],
+      branded: summaryWithAssessments([assessment({ assessmentId: 'a', sourceSnapshotId: 'snapshot' })]), evidence: [{ ...item, conclusion: [{ ...item.conclusion[0]!, text: 'North Hall is **excellent**.' }], sourceText: '## North Hall reviews\n\nNorth Hall is **excellent**. A factual follow-up mentions parking.' }],
     })
     try {
       fireEvent.click(await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North Hall: Favorable' }))
