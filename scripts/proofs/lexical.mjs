@@ -18,7 +18,7 @@ const registry = Object.entries({
   'apps/web/src/components/project/DiscoverySection.tsx': { contextKey: 1 },
   'apps/web/src/components/project/JourneysSection.tsx': { VisitorSummary: 1 },
   'apps/web/src/components/project/ProjectEngineSettingsSection.tsx': { sameModels: 2 },
-  'apps/web/src/components/project/SeoDataSection.tsx': { YourRankingsView: 1 },
+  'apps/web/src/lib/seo-trend-series.ts': { dailyReadings: 1, seoTrendSeries: 1 },
   'apps/web/src/components/project/TechnicalAeoSection.tsx': { TechnicalAeoSection: 1 },
   'apps/web/src/components/project/VisibilityScopePicker.tsx': { VisibilityScopePicker: [false, true] },
   'apps/web/src/components/project/VisibilityTrendSection.tsx': {
