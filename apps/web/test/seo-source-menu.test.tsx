@@ -39,6 +39,7 @@ test('settings on a source that was removed stay open, and name no account', () 
 test('tracked queries are saved for the site and country these settings already use', () => {
   const saved = trackedQueriesProfile(site, context.connections[2]!)
   expect(saved).toMatchObject({ connectionId: 'positions', capabilities: ['market-rankings'], targets: site.targets, locationCode: 2840, rankings: { locations: [{ locationCode: 2840, label: 'United States' }], depth: 30 } })
+  expect(trackedQueriesProfile(site, { ...context.connections[2]!, maxRankingDepth: 10 }).rankings!.depth).toBe(10)
 })
 
 test('an install that lists no accounts names the saved settings instead', () => {

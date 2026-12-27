@@ -387,7 +387,8 @@ export function TrendCard({
   /** The points' dates are moments (scans): plot them on a time scale and label them in the viewer's timezone, never as UTC days. */
   instants?: boolean
   currentLabel?: string
-  previous?: { label: string; available: boolean }
+  /** The dashed second line. `spoken` names it in the chart's accessible name when it is not the previous period. */
+  previous?: { label: string; available: boolean; spoken?: string }
   /** Compare mode: the caller's multi-axis chart for the toggled figures. */
   chart?: ReactNode
   /** Extra legend items after the series checkboxes, such as a trend line toggle. */
@@ -450,7 +451,7 @@ export function TrendCard({
   const lineType = 'linear'
   const per = `per ${cadence}`
   const chartScope = currentLabel ? lowerFirst(currentLabel) : span
-  const summary = lead ? `${lead.label} ${per}${chartScope ? `, ${chartScope}` : ''}${hasPrevious ? ' and the previous period' : ''}` : ''
+  const summary = lead ? `${lead.label} ${per}${chartScope ? `, ${chartScope}` : ''}${hasPrevious ? ` and ${previous?.spoken ?? 'the previous period'}` : ''}` : ''
 
   const interactiveKeys = figures.filter(isTrendFigureInteractive).map(figure => figure.key)
   // Numbers that never chart, with nothing to say about it, end at the numbers.

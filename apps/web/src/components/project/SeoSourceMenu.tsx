@@ -7,6 +7,7 @@ import {
   SeoDevices,
   SeoScopeKinds,
   SeoSearchTexts,
+  seoProfileForConnection,
   type SeoCapability,
   type SeoContext,
   type SeoOverview,
@@ -25,6 +26,7 @@ import { addToast } from '../../lib/toast-store.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
 import { supportedReports } from './RankingsSetup.js'
+import { useMoveSeoProfile } from './SeoReportSources.js'
 
 type SeoConnection = SeoContext['connections'][number]
 
@@ -61,7 +63,7 @@ export function seoSourceChoices({ profile, siteProfiles, context, canSave }: {
   const used = new Set(siteProfiles.map(saved => saved.connectionId))
   const offered = context.connections.filter(connection => !used.has(connection.id)).flatMap((connection): SeoSourceChoice[] => {
     const supported = supportedReports(connection, scope)
-    if (profile.capabilities.every(report => supported.includes(report))) {
+    if (profile.capabilities.every(report => supported.includes(report)) && seoProfileForConnection(profile, connection)) {
       return [{ kind: 'switch', key: `connection:${connection.id}`, label: connection.label, reports: profile.capabilities, connection }]
     }
     return profile.scope.kind === SeoScopeKinds.project && supported.includes(SeoCapabilities['market-rankings'])
@@ -86,15 +88,18 @@ export function trackedQueriesProfile(profile: SeoProfile, connection: SeoConnec
     scope: profile.scope,
     rankings: {
       locations: country ? [{ key: SEO_PROJECT_MARKET_KEY, locationCode: profile.locationCode, label: country }] : [],
-      depth: 30,
+      depth: Math.min(30, connection.maxRankingDepth ?? 30),
       device: SeoDevices.desktop,
       searchText: SeoSearchTexts.query,
     },
   }
 }
 
-function settingsOf({ id: _id, revision: _revision, createdAt: _createdAt, updatedAt: _updatedAt, ...input }: SeoProfile): SeoProfileInput {
-  return input
+/** What the reader gives up when the account reads fewer results for each tracked query. */
+function shorterDepth(profile: SeoProfile, connection: SeoConnection): string {
+  const depth = seoProfileForConnection(profile, connection)?.rankings?.depth
+  return depth !== undefined && profile.rankings && depth < profile.rankings.depth
+    ? `Checks the first ${depth} results instead of ${profile.rankings.depth}. ` : ''
 }
 
 /** Which account the page reads from. Picking another one never starts a paid update. */
@@ -108,6 +113,7 @@ export function SeoSourceMenu({ projectName, profile, siteProfiles, context, can
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const { move, moving, error: moveError } = useMoveSeoProfile(projectName)
   const [failure, setFailure] = useState<string | null>(null)
   const save = useMutation({ ...putApiV1ProjectsByNameSeoProfilesByIdMutation({ client: heyClient }), meta: { skipGlobalErrorToast: true } })
   const choices = seoSourceChoices({ profile, siteProfiles, context, canSave })
@@ -119,33 +125,34 @@ export function SeoSourceMenu({ projectName, profile, siteProfiles, context, can
       if (choice.profile.id !== profile.id) onOpenProfile(choice.profile.id)
       return
     }
+    if (choice.kind === 'switch') {
+      await move(profile, choice.connection)
+      return
+    }
     try {
-      const saved = await save.mutateAsync(choice.kind === 'switch'
-        ? {
-            path: { name: projectName, id: profile.id },
-            body: { expectedRevision: profile.revision, profile: { ...settingsOf(profile), connectionId: choice.connection.id } },
-          }
-        : {
-            path: { name: projectName, id: `tracked-${choice.connection.id}`.slice(0, 100) },
-            body: { expectedRevision: 0, profile: trackedQueriesProfile(profile, choice.connection) },
-          })
+      const saved = await save.mutateAsync({
+        path: { name: projectName, id: `tracked-${choice.connection.id}`.slice(0, 100) },
+        body: { expectedRevision: 0, profile: trackedQueriesProfile(profile, choice.connection) },
+      })
       await invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
-      addToast({ tone: 'positive', title: `Source changed to ${choice.label}`, detail: 'Nothing was charged. Its results start with the next update.' })
-      if (saved.id !== profile.id) onOpenProfile(saved.id)
+      addToast({ tone: 'positive', title: `Tracked queries now come from ${choice.label}`, detail: 'Nothing was charged. The first results come with the next update.' })
+      onOpenProfile(saved.id)
     } catch (cause) {
       setFailure(extractErrorMessage(cause))
     }
   }
 
   const label = seoSourceLabel(context, profile)
+  const busy = save.isPending || moving
+  const problem = failure ?? moveError
   const twice = (choice: SeoSourceChoice) => choice.kind === 'open' && choices.some(other => other !== choice && other.kind === 'open'
     && other.label === choice.label && other.reports.join() === choice.reports.join())
   const items: ActionMenuItem[] = choices.map(choice => ({
     key: choice.key,
     label: choice.label,
-    description: `${choice.kind === 'open' && twice(choice) ? `${choice.profile.name}: ` : ''}${seoReportNames(choice.reports).join(', ')}${choice.kind === 'open' ? '' : '. Not in use yet'}`,
+    description: `${choice.kind === 'open' && twice(choice) ? `${choice.profile.name}: ` : ''}${seoReportNames(choice.reports).join(', ')}${choice.kind === 'open' ? '' : `. ${choice.kind === 'switch' ? shorterDepth(profile, choice.connection) : ''}Not in use yet`}`,
     selected: choice.kind === 'open' && choice.profile.id === profile.id,
-    disabled: save.isPending,
+    disabled: busy,
     onSelect: () => { void pick(choice) },
   }))
   if (canSave) {
@@ -158,11 +165,11 @@ export function SeoSourceMenu({ projectName, profile, siteProfiles, context, can
         label={<><span className="font-normal text-secondary">Source</span> {label}</>}
         menuLabel="Source"
         align="right"
-        disabled={save.isPending}
+        disabled={busy}
         items={items}
         menuClassName="max-w-[min(420px,calc(100vw-2rem))]"
       />
-      {failure && <p role="alert" className="basis-full text-copy-14 text-negative">{failure}</p>}
+      {problem && <p role="alert" className="basis-full text-copy-14 text-negative">{problem}</p>}
     </>
   )
 }

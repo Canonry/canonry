@@ -117,6 +117,7 @@ import {
 } from '../ui/sheet.js'
 import { RankingsStart, languageChoices, supportedReports } from './RankingsSetup.js'
 import { SeoOverviewLists, seoReportSearch } from './SeoOverviewLists.js'
+import { dailyReadings, seoTrendSeries, sourceChangeNote, type DomainTrendMetricKey } from '../../lib/seo-trend-series.js'
 import { OtherSourceReports, SeoSourceMenu, seoSourceLabel } from './SeoSourceMenu.js'
 
 const INITIAL_ROWS = 10
@@ -797,7 +798,7 @@ function RankingsWorkspace({
     const source = days === SEO_TREND_DEFAULT_DAYS ? trends.data : (fullTrends.data ?? trends.data)
     if (!source?.points) return 0
     const seenDays = new Set<string>()
-    for (const pt of source.points) {
+    for (const pt of [...source.points, ...(source.earlierSources ?? []).flatMap(item => item.points)]) {
       if (pt.organicKeywords != null || pt.inTop10 != null || pt.estimatedOrganicTraffic != null) {
         seenDays.add(viewerIsoDay(pt.observedAt))
       }
@@ -1382,7 +1383,6 @@ function UpdateRankingsSheet({
 
 /* ---------- Overview ---------- */
 
-type DomainTrendMetricKey = 'organicKeywords' | 'inTop10' | 'estimatedOrganicTraffic'
 
 function SeoOverviewView({
   projectName,
@@ -1415,17 +1415,9 @@ function SeoOverviewView({
     return 'organicKeywords'
   })
 
-  // One point per calendar day, chronological oldest first.
-  const dailyPoints = useMemo(() => {
-    if (!trends?.points) return []
-    const byDay = new Map<string, (typeof trends.points)[number]>()
-    for (const pt of trends.points) {
-      byDay.set(viewerIsoDay(pt.observedAt), pt)
-    }
-    return [...byDay.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([day, pt]) => ({ day, pt }))
-  }, [trends?.points])
+  const dailyPoints = useMemo(() => dailyReadings(trends?.points ?? []), [trends?.points])
+  // Readings from the source used before this one. They get a line of their own and never a change.
+  const earlier = trends?.earlierSources?.[0]
 
   const domainMeasured = useMemo(
     () => dailyPoints.filter(entry => entry.pt.organicKeywords != null || entry.pt.inTop10 != null || entry.pt.estimatedOrganicTraffic != null),
@@ -1470,12 +1462,7 @@ function SeoOverviewView({
 
     const figures: TrendCardFigure[] = specs.map(spec => {
       const val = latestPt.pt[spec.key]
-      const series = dailyPoints
-        .filter(entry => entry.pt[spec.key] != null)
-        .map(entry => ({
-          date: entry.day,
-          current: entry.pt[spec.key] ?? null,
-        }))
+      const series = seoTrendSeries(trends?.points ?? [], earlier?.points ?? [], spec.key)
       return {
         key: spec.key,
         label: spec.label,
@@ -1500,7 +1487,7 @@ function SeoOverviewView({
       })
     }
     return figures
-  }, [adValue, baseFor, dailyPoints, latestPt, overview.rankedKeywordCount])
+  }, [adValue, baseFor, earlier?.points, latestPt, overview.rankedKeywordCount, trends?.points])
 
   const emptyTrendMessage = useMemo(() => {
     if (!latestPt) return 'Only single searches are saved here, so there is no trend'
@@ -1537,7 +1524,10 @@ function SeoOverviewView({
           frame="none"
           mode="single"
           chartHeight={348}
-          minimumReadings={2}
+          minimumReadings={earlier ? 1 : 2}
+          currentLabel={earlier ? trends?.source?.label ?? 'Current source' : undefined}
+          previous={earlier && { label: earlier.label ?? 'Removed source', available: true, spoken: 'the source used before' }}
+          notice={trends && sourceChangeNote(trends)}
           showChartData={false}
           hideSpan
           refreshing={trendsFetching}

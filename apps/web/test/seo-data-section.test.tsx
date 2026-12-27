@@ -1902,3 +1902,20 @@ test.each([
   await mount('simple', undefined, { seoView, ...extra })
   expect(await screen.findByRole('tab', { name: tab, selected: true })).toBeTruthy()
 })
+
+test('after a change of source the earlier readings are a line of their own and no change is stated across it', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  api.once['GET /trends'] = () => json({
+    kind: 'domain', profileId: simple.id, profileRevision: 2, target: simple.targets[0]!, scope: simple.scope, locationCode: 2840, languageCode: 'en',
+    days: 180, marketQueryCount: null, points: [lastTrendPoint], source: { connectionId: 'managed', label: 'Managed SEO source' },
+    earlierSources: [{ connectionId: 'before', label: 'Former account', points: [firstTrendPoint] }],
+    changes: { organicKeywords: null, inTop10: null, estimatedOrganicTraffic: null, page1: null },
+  } satisfies SeoTrends)
+  await mount()
+  await screen.findByText('This report changed source. Earlier readings are from Former account. Two sources count differently, so they are not compared.')
+  const table = screen.getByRole('table', { name: /^Searches you rank for per day.*the source used before$/ })
+  expect(within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').map(cell => cell.textContent))).toEqual([['Not recorded', '488'], ['721', 'Not recorded']])
+  expect(screen.getByRole('checkbox', { name: 'Former account' })).toBeTruthy()
+  expect(screen.queryByText(/^Was /)).toBeNull()
+})
