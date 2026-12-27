@@ -86,6 +86,7 @@ const expectedToolNames = new Set([
   'canonry_content_dismiss',
   'canonry_content_restore',
   'canonry_topics_list',
+  'canonry_notes_list',
   'canonry_schedule_preview',
   'canonry_provider_settings_get',
   'canonry_provider_disconnect',
@@ -177,6 +178,9 @@ const expectedToolNames = new Set([
   'canonry_measurement_query_template_delete',
   'canonry_measurement_query_template_apply',
   'canonry_feedback',
+  'canonry_note_add',
+  'canonry_note_update',
+  'canonry_note_delete',
   'canonry_topics_create',
   'canonry_topics_update',
   'canonry_topics_delete',
@@ -1047,6 +1051,8 @@ describe('MCP tool registry', () => {
       'canonry_doctor.check': 'checks',
       'canonry_content_targets.include-in-progress': 'includeInProgress',
       'canonry_content_targets.winnability-class': 'winnabilityClass',
+      'canonry_notes_list.from': 'since',
+      'canonry_notes_list.to': 'until',
     }
     function fields(schema: unknown, names = new Set<string>()): Set<string> {
       if (!schema || typeof schema !== 'object') return names

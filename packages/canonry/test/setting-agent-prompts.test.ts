@@ -70,7 +70,7 @@ test('a prompt fits its install, keeps secrets out of the chat and never offers 
       expect(remote.prompt, id).toContain(`${hosted.instanceUrl}/settings?report=agents`)
     }
   }
-  expect(settingAgentHelp('v-notes', { ...local, projectName: PROJECT })).toMatchObject({ available: false })
+  expect(settingAgentHelp('v-look', { ...local, projectName: PROJECT })).toMatchObject({ available: false })
   for (const id of ROWS_WITHOUT_AGENT_HELP) expect(settingAgentHelp(id, local)).toBeNull()
   expect(settingAgentTask('p-name', 'my shop; rm')!.commands[0]).toBe('cnry project show \'my shop; rm\' --format json')
   expect(settingAgentHelp('c-ga', { ...local, projectName: 'my shop' })).toMatchObject({ prompt: expect.stringContaining('/projects/my%20shop/settings?report=connections&open=c-ga') as string })

@@ -61,6 +61,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Projects",
     "summary": "Group tracked queries into topics you choose"
   },
+  "notes": {
+    "section": "Projects",
+    "summary": "Team notes that mark a day on the charts"
+  },
   "run": {
     "section": "Monitoring",
     "summary": "Trigger visibility sweeps"

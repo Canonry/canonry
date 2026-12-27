@@ -201,6 +201,17 @@ function projectTasks(project: string): Record<string, SettingAgentTask> {
       tools: ['canonry_settings_get', ...projectTools],
       steps: ['The list replaces the present one, so include the engines that stay.', 'More engines mean more requests in every check. Tell me the difference.'],
     },
+    'v-notes': {
+      ask: 'List the team notes, then add, edit or delete the ones I name',
+      commands: [
+        `cnry notes list ${project} --format json`,
+        `cnry notes add ${project} <text> --date <YYYY-MM-DD>`,
+        `cnry notes edit ${project} <note-id> --text <text>`,
+        `cnry notes delete ${project} <note-id>`,
+      ],
+      tools: ['canonry_notes_list', 'canonry_note_add', 'canonry_note_update', 'canonry_note_delete'],
+      steps: ['Keep each note for the team only, unless I say the client should see it. Tell me which notes the client sees now.'],
+    },
     'm-tone': {
       ask: 'Turn sentiment on or off, or rate past checks',
       commands: [
@@ -345,7 +356,6 @@ const DASHBOARD_ONLY: Record<string, string> = {
   'v-pages': 'Your agent can’t change this yet. It is set in Canonry Embed.',
   'v-queries': 'Your agent can’t change this yet. It is set in Canonry Embed.',
   'v-look': 'Your agent can’t change this yet. It is set in Canonry Embed.',
-  'v-notes': 'Your agent can’t read or change team notes yet.',
 }
 const HOSTED_ONLY_HERE = 'Your agent can’t change this on a hosted Canonry yet. Change it here.'
 
@@ -363,7 +373,7 @@ export function settingAgentRowIds(projectName?: string): string[] {
   return Object.keys(projectName === undefined ? WORKSPACE_TASKS : projectTasks(projectName))
 }
 
-const PROJECT_TAB_BY_PREFIX: Record<string, string> = { p: 'project', g: 'checks', m: 'checks', c: 'connections', t: 'alerts', w: 'alerts' }
+const PROJECT_TAB_BY_PREFIX: Record<string, string> = { p: 'project', g: 'checks', m: 'checks', c: 'connections', t: 'alerts', w: 'alerts', v: 'client' }
 const WORKSPACE_TAB_BY_PREFIX: Record<string, string> = { e: 'engines', s: 'sources', k: 'agents', y: 'system' }
 
 function rowUrl(rowId: string, { projectName, instanceUrl }: SettingAgentScope): string {

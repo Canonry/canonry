@@ -784,6 +784,24 @@ cnry topics delete <project> "Behavioral health"               # its queries ret
 
 MCP: `canonry_topics_list` (read); `canonry_topics_create`, `canonry_topics_update`, `canonry_topics_delete`, `canonry_topics_assign` (writes, `topic: null` unassigns); by-topic rates through `canonry_visibility_stats` with `groupBy: "topic"`.
 
+### Team notes
+
+A team note says what changed on the site or in the work on a given day. It marks that day on the project's charts. Only the team sees it unless it is marked for the client view.
+
+```bash
+cnry notes list <project> --since 2026-10-01 --until 2026-10-31        # newest date first; JSONL: one record per note
+cnry notes list <project> --client-visible                             # only what the client sees; --internal for the rest
+cnry notes add <project> "New pricing page went live" --date 2026-10-14  # today without --date; team only
+cnry notes edit <project> <note-id> --text "New pricing pages went live" # --date, --client-visible and --internal too
+cnry notes delete <project> <note-id>                                  # change history keeps what it said
+```
+
+- A note holds up to 500 characters. Quote its text.
+- Pass `--client-visible` only when the user asked for the client to see that note. Editing a note the client already sees changes what they read.
+- These are not Aero's memory notes (`cnry agent memory`).
+
+MCP: `canonry_notes_list` (read); `canonry_note_add`, `canonry_note_update`, `canonry_note_delete` (writes).
+
 ### Tracking assignments
 
 ```bash

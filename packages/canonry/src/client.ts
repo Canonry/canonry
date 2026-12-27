@@ -398,6 +398,10 @@ import type {
   ContentSourcesResponseDto,
   ContentGapsResponseDto,
   ContentTargetDismissalDto,
+  CreateProjectNoteBody,
+  ProjectNote,
+  ProjectNotesListResponse,
+  UpdateProjectNoteBody,
   ContentTargetDismissalsResponseDto,
   ContentTargetDismissRequest,
   DomainClassificationsResponseDto,
@@ -523,6 +527,10 @@ import {
   deleteApiV1ProjectsByNameKeywords,
   postApiV1ProjectsByNameKeywordsGenerate,
   getApiV1ProjectsByNameCompetitors,
+  getApiV1ProjectsByNameNotes,
+  postApiV1ProjectsByNameNotes,
+  patchApiV1ProjectsByNameNotesByNoteId,
+  deleteApiV1ProjectsByNameNotesByNoteId,
   getApiV1ProjectsByNameTopics,
   postApiV1ProjectsByNameTopics,
   patchApiV1ProjectsByNameTopicsByTopic,
@@ -1910,6 +1918,36 @@ export class ApiClient {
   async setQueryTopicAssignments(project: string, topic: string | null, queries: string[]): Promise<QueryTopicAssignmentsResultDto> {
     return this.invoke<QueryTopicAssignmentsResultDto>(() =>
       putApiV1ProjectsByNameTopicAssignments({ client: this.heyClient, path: { name: project }, body: { topic, queries } }),
+    )
+  }
+
+  /** Team notes, newest date first. `since` and `until` are inclusive YYYY-MM-DD dates. */
+  async listProjectNotes(project: string, query: { since?: string; until?: string; clientVisible?: boolean } = {}): Promise<ProjectNotesListResponse> {
+    const { clientVisible, ...dates } = query
+    return this.invoke<ProjectNotesListResponse>(() =>
+      getApiV1ProjectsByNameNotes({
+        client: this.heyClient,
+        path: { name: project },
+        query: { ...dates, ...(clientVisible !== undefined ? { clientVisible: clientVisible ? 'true' : 'false' } : {}) },
+      }),
+    )
+  }
+
+  async createProjectNote(project: string, body: CreateProjectNoteBody): Promise<ProjectNote> {
+    return this.invoke<ProjectNote>(() =>
+      postApiV1ProjectsByNameNotes({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async updateProjectNote(project: string, noteId: string, body: UpdateProjectNoteBody): Promise<ProjectNote> {
+    return this.invoke<ProjectNote>(() =>
+      patchApiV1ProjectsByNameNotesByNoteId({ client: this.heyClient, path: { name: project, noteId }, body }),
+    )
+  }
+
+  async deleteProjectNote(project: string, noteId: string): Promise<void> {
+    await this.invoke<unknown>(() =>
+      deleteApiV1ProjectsByNameNotesByNoteId({ client: this.heyClient, path: { name: project, noteId } }),
     )
   }
 
