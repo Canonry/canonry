@@ -41,6 +41,8 @@ import {
   OutcomeStatuses,
   RunKinds,
   RunStatuses,
+  latestPageInspections,
+  lostIndexing,
 } from '@canonry/canonry-contracts'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import { computeGscPeriodComparison, type GscComparisonBasis } from './gsc-period-comparison.js'
@@ -294,17 +296,17 @@ function isOnProjectDomain(url: string, projectDomain: string): boolean {
   return urlHost !== null && projectHost !== null && urlHost === projectHost
 }
 
-/** Newest inspections first. Keep the same preferred URL for coverage and bulk indexing. */
-function coverageInspections(allInspections: (typeof gscUrlInspections.$inferSelect)[], domain: string) {
+/**
+ * The addresses that bulk indexing sends to Google, newest inspections first.
+ * Coverage counts pages, but Google is asked about addresses: two queries of
+ * one path can be two real pages, so only http and https are merged here.
+ */
+function unindexedAddresses(allInspections: (typeof gscUrlInspections.$inferSelect)[], domain: string) {
   const latestByUrl = new Map<string, typeof allInspections[number]>()
-  const historyByUrl = new Map<string, typeof allInspections>()
   for (const row of allInspections) {
     const key = row.url.replace(/^http:\/\//, 'https://')
     const existing = latestByUrl.get(key)
     if (!existing || (existing.url.startsWith('http://') && row.url.startsWith('https://'))) latestByUrl.set(key, row)
-    const history = historyByUrl.get(key)
-    if (history) history.push(row)
-    else historyByUrl.set(key, [row])
   }
   // Site migrations and domain properties can leave inspections on other hosts.
   const projectDomain = normalizeProjectDomain(domain)
@@ -315,7 +317,7 @@ function coverageInspections(allInspections: (typeof gscUrlInspections.$inferSel
     if (isOnProjectDomain(row.url, projectDomain)) indexingUrls.push(row.url)
     else skippedOtherHost++
   }
-  return { latestByUrl, historyByUrl, indexingUrls, skippedOtherHost }
+  return { indexingUrls, skippedOtherHost }
 }
 
 /**
@@ -1903,7 +1905,6 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   app.get<{ Params: { name: string } }>('/projects/:name/google/gsc/coverage', async (request) => {
     const project = resolveProject(app.db, request.params.name)
 
-    // Get the latest inspection per URL
     const allInspections = app.db
       .select()
       .from(gscUrlInspections)
@@ -1911,13 +1912,14 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       .orderBy(desc(gscUrlInspections.inspectedAt))
       .all()
 
-    const { latestByUrl, historyByUrl, indexingUrls } = coverageInspections(allInspections, project.canonicalDomain)
+    const pages = [...latestPageInspections(allInspections, project.canonicalDomain).values()]
+    const { indexingUrls } = unindexedAddresses(allInspections, project.canonicalDomain)
 
     const indexedUrls: typeof allInspections = []
     const notIndexedUrls: typeof allInspections = []
     let lastInspectedAt: string | null = null
 
-    for (const [, row] of latestByUrl) {
+    for (const { latest: row } of pages) {
       if (row.indexingState === 'INDEXING_ALLOWED') {
         indexedUrls.push(row)
       } else {
@@ -1935,24 +1937,17 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       currentState: string | null
       transitionDate: string
     }> = []
-    for (const [url, history] of historyByUrl) {
-      if (history.length < 2) continue
-      const latest = history[0]!
-      const previous = history[1]!
-      if (
-        previous.indexingState === 'INDEXING_ALLOWED' &&
-        latest.indexingState !== 'INDEXING_ALLOWED'
-      ) {
-        deindexedUrls.push({
-          url,
-          previousState: previous.indexingState,
-          currentState: latest.indexingState,
-          transitionDate: latest.inspectedAt,
-        })
-      }
+    for (const page of pages) {
+      if (!lostIndexing(page)) continue
+      deindexedUrls.push({
+        url: page.latest.url,
+        previousState: page.previous?.indexingState ?? null,
+        currentState: page.latest.indexingState,
+        transitionDate: page.latest.inspectedAt,
+      })
     }
 
-    const total = latestByUrl.size
+    const total = pages.length
     const indexed = indexedUrls.length
     const notIndexed = notIndexedUrls.length
 
@@ -2381,7 +2376,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         .orderBy(desc(gscUrlInspections.inspectedAt))
         .all()
 
-      const { indexingUrls: unindexedUrls, skippedOtherHost } = coverageInspections(allInspections, project.canonicalDomain)
+      const { indexingUrls: unindexedUrls, skippedOtherHost } = unindexedAddresses(allInspections, project.canonicalDomain)
       if (unindexedUrls.length === 0) {
         const remediation = `If the sitemap has not been inspected recently, inspect it from the project's Search Console section first. From the CLI: \`canonry google inspect-sitemap ${shellQuote(project.name)}\`.`
         throw validationError(
