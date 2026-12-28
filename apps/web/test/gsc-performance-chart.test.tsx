@@ -327,6 +327,8 @@ test('adds indexed pages from the stored coverage trend as figures that chart in
   // A standing count changes from the first reading in the window, and says so.
   expect(google.getAttribute('aria-label')).toBe('Google 44, up 4 since Jul 1, an improvement')
   expect(screen.getByText('since Jul 1')).not.toBeNull()
+  // It counts more than Index coverage does, and the label says why.
+  expect(screen.getByRole('button', { name: /^Google counts pages that passed an inspection and pages that appeared in its results/ })).not.toBeNull()
   expect(google.getAttribute('aria-pressed')).toBe('false')
   fireEvent.click(google)
   expect(google.getAttribute('aria-pressed')).toBe('true')

@@ -202,6 +202,11 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const coverage = coverageRead.data
   const indexingUrls = coverage?.indexingUrls ?? []
   const snapshots = historyRead.data ?? []
+  // Snapshots also count a page as indexed when Google showed it in search;
+  // the figures here count inspections only. Explain it when the two differ.
+  const latestSnapshot = snapshots.at(-1)
+  const coverageCountsDiffer = latestSnapshot !== undefined && coverage !== undefined
+    && latestSnapshot.derivedFromImpressions > 0 && latestSnapshot.indexed !== coverage.summary.indexed
   const groups = coverage?.reasonGroups ?? []
   const group = groups.find(entry => entry.reason === selectedReason)
   const coverageRows = [
@@ -730,6 +735,11 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                             <Button type="button" variant="ghost" size="sm" disabled={coverageRead.isFetching} onClick={reloadCoverage}>Reload saved coverage</Button>
                           )}
                         />
+                        {coverageCountsDiffer && (
+                          <p className="mt-3 text-copy-14 text-secondary">
+                            {snapshots.length > 1 ? 'The chart and the Performance tab' : 'The Performance tab'} can show a different number of indexed pages, because {snapshots.length > 1 ? 'they also count' : 'it also counts'} pages that appeared in Google results in the last 30 days.
+                          </p>
+                        )}
                         {historyRead.isError && <p role="alert" className="mt-2 text-copy-14 text-negative">Coverage history unavailable.</p>}
                       </div>
                       <div className="space-y-4">

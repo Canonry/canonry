@@ -2,7 +2,7 @@ import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { GscCoverageSummaryDto } from '@canonry/canonry-contracts'
+import type { GscCoverageSnapshotDto, GscCoverageSummaryDto } from '@canonry/canonry-contracts'
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
@@ -48,7 +48,7 @@ const COVERAGE: GscCoverageSummaryDto = {
   reasonGroups: [],
 }
 
-function renderSection(coverage: GscCoverageSummaryDto, requests: unknown[] = []) {
+function renderSection(coverage: GscCoverageSummaryDto, requests: unknown[] = [], history: GscCoverageSnapshotDto[] = []) {
   const restoreFetch = mockFetch((url, init) => {
     const path = pathOf(url)
     if (path.split('?')[0]?.endsWith('/runs')) return jsonResponse([])
@@ -66,7 +66,8 @@ function renderSection(coverage: GscCoverageSummaryDto, requests: unknown[] = []
     if (path.includes('/google/properties')) return jsonResponse({ sites: [{ siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner' }] })
     if (path.includes('/google/gsc/performance/daily')) return jsonResponse({ totals: { clicks: 0, impressions: 0, ctr: 0 }, daily: [] })
     if (path.includes('/google/gsc/performance')) return jsonResponse({ rows: [], totalMatching: 0, truncated: false, latestAvailableDate: null })
-    if (path.includes('/google/gsc/inspections') || path.includes('/google/gsc/deindexed') || path.includes('/google/gsc/coverage/history')) return jsonResponse([])
+    if (path.includes('/google/gsc/coverage/history')) return jsonResponse(history)
+    if (path.includes('/google/gsc/inspections') || path.includes('/google/gsc/deindexed')) return jsonResponse([])
     if (path.endsWith('/google/indexing/request')) {
       requests.push(JSON.parse(String(init?.body)))
       return jsonResponse({ summary: { succeeded: 1, failed: 0, total: 1 }, results: [] })
@@ -87,6 +88,19 @@ test('the coverage summary prints both server shares, never the counts divided h
   expect(await screen.findByText('>99.9% of 4 inspected pages')).toBeTruthy()
   expect(screen.getByText('<0.1%')).toBeTruthy()
   expect(screen.queryByText(/75(?:\.0)?%/)).toBeNull()
+})
+
+test.each([
+  { indexed: 5, derivedFromImpressions: 4, explained: true },
+  { indexed: 3, derivedFromImpressions: 3, explained: false },
+])('the coverage tab explains a different Performance count only when there is one: $indexed', async ({ indexed, derivedFromImpressions, explained }) => {
+  renderSection(COVERAGE, [], [{
+    date: '2026-07-25', indexed, notIndexed: 1, unknownPages: 0, verifiedByInspection: 4, derivedFromImpressions, reasonBreakdown: {},
+  }])
+  fireEvent.click(await screen.findByRole('tab', { name: 'Index coverage' }))
+  await screen.findByText('>99.9% of 4 inspected pages')
+  if (explained) expect(await screen.findByText(/The Performance tab can show a different number of indexed pages/)).toBeTruthy()
+  else expect(screen.queryByText(/can show a different number/)).toBeNull()
 })
 
 test('bulk indexing sends only the project URLs in the displayed preview, and stands where unindexed pages are listed', async () => {
