@@ -35,7 +35,7 @@ const dejaVuSans: Typeface = async doc => {
 
 class PdfWriter {
   private readonly usableWidth = PAGE_WIDTH - (MARGIN * 2)
-  /** What the report asked for and the typeface does not have. */
+  /** What the typeface does not have, of the report's own characters and of those they are taken apart into. */
   readonly missing = new Set<string>()
   private readonly letters: ReadonlySet<number>
   private readonly companyName: string
@@ -62,9 +62,9 @@ class PdfWriter {
   /** The text in lines the typeface can print. A letter it lacks makes Helvetica throw and DejaVu Sans draw an empty box, so none may get past here. */
   private wrap(font: PDFFont, text: string, size: number, maxWidth: number): string[] {
     const clean = cleanText(text)
-    for (const letter of lackingLetters(clean, this.letters)) this.missing.add(letter)
-    // The reader has to know whose report this is, so the name gives way to the domain and not to a label.
     const spelled = spellOut(clean, this.letters)
+    for (const letter of lackingLetters(clean + spelled, this.letters)) this.missing.add(letter)
+    // The reader has to know whose report this is, so the name gives way to the domain and not to a label.
     const named = this.canPrint(this.companyName) ? spelled : spelled.replaceAll(this.companyName, this.report.domain)
     const printable = labelGaps(named, this.letters)
     const lines = wrapText(font, printable, size, maxWidth)

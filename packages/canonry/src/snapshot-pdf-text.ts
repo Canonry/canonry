@@ -40,9 +40,16 @@ export function lackingLetters(text: string, letters: ReadonlySet<number>): stri
   return [...new Set(text)].filter(letter => !letters.has(letter.codePointAt(0)!))
 }
 
+/** Signs in a circle or a box, such as \u246A and \u24C7. */
+const ENCLOSED = /[\u2460-\u24FF\u3200-\u32FF\u{1F100}-\u{1F2FF}]/u
+
 /** The text with each character the typeface lacks taken apart into plain ones: the rial sign \uFDFC into a word, wide \uFF21 into A. */
 export function spellOut(text: string, letters: ReadonlySet<number>): string {
-  return Array.from(text, letter => letters.has(letter.codePointAt(0)!) ? letter : letter.normalize('NFKD')).join('')
+  return Array.from(text, letter => {
+    const plain = letters.has(letter.codePointAt(0)!) ? letter : letter.normalize('NFKD')
+    // Brackets take the place of the circle, or $5 with footnote 11 would read $511.
+    return plain !== letter && ENCLOSED.test(letter) && !plain.startsWith('(') ? `(${plain})` : plain
+  }).join('')
 }
 
 /** The text with what the typeface cannot print replaced by what it is, such as "[Japanese text]". */
@@ -50,7 +57,8 @@ export function labelGaps(text: string, letters: ReadonlySet<number>): string {
   const lacking = lackingLetters(text, letters)
   if (lacking.length === 0) return text
   const word = `[${lacking.map(letter => `\\u{${letter.codePointAt(0)!.toString(16)}}`).join('')}]+`
-  return text.replace(new RegExp(`${ARABIC_PHRASE}|${word}(?: ${word})*`, 'gu'), (gap, at: number) => {
+  // Chinese and Japanese put no space after a comma, so theirs is part of the gap. A list, with spaces, keeps a label for each entry.
+  return text.replace(new RegExp(`${ARABIC_PHRASE}|${word}(?:(?: |\\p{Po}+)${word})*`, 'gu'), (gap, at: number) => {
     if (lackingLetters(gap, letters).length === 0) return gap
     const label = SCRIPT_LABELS.find(([script]) => script.test(gap))?.[1] ?? 'symbol'
     // The rest of a word that was only partly replaced must not run into the label.

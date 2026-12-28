@@ -448,6 +448,16 @@ describe('snapshot command', () => {
       fonts: DEJAVU,
     },
     {
+      companyName: 'Acme Corp',
+      // Neither typeface has these units. Only DejaVu Sans has the Greek letter that one is made of.
+      // Without its circle, the footnote sign would turn $5 into $511.
+      query: 'widgets below 50 ㎍/㎥ for $5⑪',
+      competitor: 'WidgetCoⓇ ㈜ 🇰🇷',
+      cover: ['Acme Corp', 'acme.example.com'],
+      printed: ['widgets below 50 μg/m3 for $5(11)', 'recommended instead: WidgetCo(R) ([Korean text]) [symbol]'],
+      fonts: DEJAVU,
+    },
+    {
       companyName: 'Łódź Dental',
       // Wider than the page, so it has to continue on a second line.
       // The styled digits of 24/7 are in the regular weight only, and a query is printed in bold. PRO is the other way round.
@@ -477,14 +487,14 @@ describe('snapshot command', () => {
       // Persian: the invisible mark between the halves only stops the letters around it from joining.
       // Urdu: the typeface lacks two of its letters, and a joined word with a hole in it cannot be read.
       // Hebrew first: its rules join no letters, and must not be applied to the Arabic word after it.
-      // The rial sign is one character that the typeface lacks. It stands for a word, which prints instead.
-      competitor: 'نمونه\u200Cسازان نمونه / بہترین کلینک ہے / פרי/خوخ at ۵۰ \uFDFC',
+      // The typeface lacks the letter \u06C0 and has its two parts. The rial sign is one character that stands for a word.
+      competitor: 'نمونه\u200Cسازان نمون\u06C0 / بہترین کلینک ہے / פרי/خوخ at ۵۰ \uFDFC',
       cover: [fromTheLeft('شركة المثال'), 'acme.example.com'],
       printed: [
         // An English sentence keeps its order around an Arabic name, and an Arabic query around an English one.
         `${fromTheLeft('شركة المثال')} ${MENTIONED}`,
         `${fromTheLeft('في دبي \u2215 الشارقة')} (HubSpot Marketing Hub) ${fromTheLeft('أفضل بديل')}`,
-        `recommended instead: ${fromTheLeft('نمونهسازان نمونه')} / [Arabic-script text] / ${fromTheLeft('פרי/خوخ')} at ۵۰ ${fromTheLeft('ریال')}`,
+        `recommended instead: ${fromTheLeft('نمونهسازان نمون\u06D5\u0654')} / [Arabic-script text] / ${fromTheLeft('פרי/خوخ')} at ۵۰ ${fromTheLeft('ریال')}`,
       ],
       // A joined letter has a shape for each place in a word. The mark above leaves the first word its last-letter shape.
       shapes: [['ل', 2], ['ا', 2], ['خ', 2], ['ه', 1]],
@@ -508,12 +518,13 @@ describe('snapshot command', () => {
     {
       // No typeface in the package has these letters. The domain stands in for the name.
       companyName: '東京ウィジェット',
-      query: '東京で一番おすすめの ウィジェット会社、2026年版',
+      // The wide comma turns into a plain one, which must not cut a sentence into a row of labels.
+      query: '東京で，一番おすすめの ウィジェット会社、2026年版！',
       competitor: 'ウィジェット商会 (Widget\u2011Shokai) ✅ / 위젯 / วิดเจ็ต / ᏣᎳᎩ / ＡＣＭＥ',
       cover: ['acme.example.com'],
       printed: [
         `acme.example.com ${MENTIONED}`,
-        'Query 1: [Japanese text] 2026 [Chinese or Japanese text]',
+        'Query 1: [Japanese text] 2026 [Chinese or Japanese text]!',
         'recommended instead: [Japanese text] (Widget-Shokai) [symbol] / [Korean text] / [Thai text] / [text in another script] / ACME',
       ],
       fonts: HELVETICA,
