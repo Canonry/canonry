@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import { promisify } from 'node:util'
@@ -234,6 +234,13 @@ describe('snapshot command', () => {
       expect(mdFile).toBeDefined()
       const content = fs.readFileSync(path.join(tmpDir, mdFile), 'utf-8')
       expect(content).toContain('# AI Perception Snapshot: Acme Corp')
+
+      // A file name keeps the letters of every script, but only as many as fit.
+      const long = await invokeCli(['snapshot', 'विजेट 24 '.repeat(20), '--domain', 'acme.example.com', '--md', '--format', 'json'])
+      expect(long.exitCode).toBeUndefined()
+      const names = fs.readdirSync(tmpDir).filter(f => f.startsWith('विजेट'))
+      expect(names).toEqual([expect.stringMatching(/^(विजेट-24-){5}विजेट-snapshot-[\d-]+\.md$/)])
+      expect(long.stderr.trim()).toBe(`Saved markdown: ${path.resolve(names[0]!)}`)
     } finally {
       process.chdir(originalCwd)
     }
@@ -301,45 +308,104 @@ describe('snapshot command', () => {
     }
   })
 
-  it('keeps the paid answers when a file cannot be saved', async () => {
-    const taken = path.join(tmpDir, 'taken.pdf')
-    fs.mkdirSync(taken)
-    const args = ['snapshot', 'Acme Corp', '--domain', 'acme.example.com', '--output', taken]
-
+  it('keeps the paid answers when a file or stdout cannot be written', async () => {
     const originalCwd = process.cwd()
     process.chdir(tmpDir)
     try {
-      for (const { files, saved } of [
-        { files: ['--pdf'], saved: [] },
-        // With both, `--output` names the Markdown file, and the PDF is saved under a name of its own.
-        { files: ['--md', '--pdf'], saved: [expect.stringMatching(/acme-corp-snapshot-[\d-]+\.pdf$/)] },
-      ]) {
-        const json = await invokeCli([...args, ...files, '--format', 'json'])
-        expect(json.exitCode).toBe(1)
-        expect(JSON.parse(json.stdout)).toEqual(SNAPSHOT_FIXTURE)
-        // stderr is this one JSON object, so it also has to name the file that was saved.
-        expect(JSON.parse(json.stderr)).toMatchObject({
-          error: { code: 'SNAPSHOT_SAVE_FAILED', message: expect.stringContaining(taken), details: { saved } },
+      fs.mkdirSync('taken.pdf')
+      const args = ['snapshot', 'Acme Corp', '--domain', 'acme.example.com']
+      const kept = path.resolve('taken-20260329T120000000Z.json')
+      const pdfFailed = { file: path.resolve('taken.pdf'), error: expect.stringContaining('EISDIR') }
+
+      // The report is on stdout too, but a filter behind it may keep one field only, so it always gets a file of its own.
+      // With `--md` and `--pdf`, `--output` names the Markdown file, and the PDF is saved under a name of its own.
+      const json = await invokeCli([...args, '--md', '--pdf', '--output', 'taken.pdf', '--format', 'json'])
+      expect(json.exitCode).toBe(1)
+      expect(JSON.parse(json.stdout)).toEqual(SNAPSHOT_FIXTURE)
+      expect(JSON.parse(fs.readFileSync(kept, 'utf-8'))).toEqual(SNAPSHOT_FIXTURE)
+      // stderr is this one JSON object, so it also has to name the files that were saved.
+      expect(JSON.parse(json.stderr)).toEqual({
+        error: {
+          code: 'SNAPSHOT_SAVE_FAILED',
+          message: expect.stringMatching(/taken\.pdf: EISDIR.*The full report is in \S+\/taken-20260329T120000000Z\.json\. Running the command again would pay for new answers\.$/),
+          details: { failed: [pdfFailed], saved: [expect.stringMatching(/acme-corp-snapshot-[\d-]+\.pdf$/), kept] },
+        },
+      })
+
+      // An earlier report is never overwritten. This one is printed instead: as JSON it already was, and text is only a summary.
+      fs.writeFileSync(kept, 'earlier answers')
+      const again = await invokeCli([...args, '--pdf', '--output', 'taken.pdf', '--format', 'json'])
+      expect(again.exitCode).toBe(1)
+      expect(JSON.parse(again.stdout)).toEqual(SNAPSHOT_FIXTURE)
+      expect(JSON.parse(again.stderr)).toMatchObject({
+        error: {
+          message: expect.stringContaining('The full report is printed above as JSON.'),
+          details: { failed: [pdfFailed, { file: kept, error: expect.stringContaining('EEXIST') }], saved: [] },
+        },
+      })
+      const text = await invokeCli([...args, '--pdf', '--output', 'taken.pdf', '--format', 'text'])
+      expect(text.exitCode).toBe(1)
+      expect(text.stdout).toContain('AEO audit: 58/100')
+      expect(parseJsonOutput(text.stdout)).toEqual(SNAPSHOT_FIXTURE)
+      expect(text.stderr).toContain('The full report is printed above as JSON.')
+      expect(fs.readFileSync(kept, 'utf-8')).toBe('earlier answers')
+
+      // A full disk behind stdout, or a reader that has gone. Node says so only to those who listen for it.
+      const pdf = path.resolve('acme.pdf')
+      let pdfCameFirst = false
+      const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(((_text: string, done: () => void) => {
+        pdfCameFirst ||= fs.existsSync(pdf)
+        process.stdout.emit('error', new Error('ENOSPC: no space left on device, write'))
+        done()
+        return false
+      }) as typeof process.stdout.write)
+      try {
+        const report = path.resolve('acme-20260329T120000000Z.json')
+        const stdoutFailed = { file: 'stdout', error: 'ENOSPC: no space left on device, write' }
+        const full = await invokeCli([...args, '--pdf', '--output', 'acme.pdf', '--format', 'json'])
+        expect(full.exitCode).toBe(1)
+        expect(JSON.parse(full.stderr)).toMatchObject({
+          error: { message: expect.stringContaining(`The full report is in ${report}.`), details: { failed: [stdoutFailed], saved: [pdf, report] } },
         })
+        expect(JSON.parse(fs.readFileSync(report, 'utf-8'))).toEqual(SNAPSHOT_FIXTURE)
+        expect(pdfCameFirst).toBe(false)
+
+        // That file exists now, so stderr is the only place left, for the line about the PDF too.
+        const last = await invokeCli([...args, '--pdf', '--output', 'acme.pdf', '--format', 'text'])
+        expect(last.stderr).toContain(`PDF saved: ${pdf}`)
+        expect(parseJsonOutput(last.stderr)).toEqual(SNAPSHOT_FIXTURE)
+        expect(last.stderr).toContain(`Could not write ${report}: EEXIST`)
+
+        // The summary can still fit on the disk when the whole report no longer does.
+        stdout.mockImplementationOnce(((_text: string, done: () => void) => { done(); return true }) as typeof process.stdout.write)
+        const nearlyFull = await invokeCli([...args, '--pdf', '--output', 'taken.pdf', '--format', 'text'])
+        expect(parseJsonOutput(nearlyFull.stderr)).toEqual(SNAPSHOT_FIXTURE)
+      } finally {
+        stdout.mockRestore()
+      }
+
+      // stdout sent to a file: Node leaves half a report there when the disk fills up, and says nothing at all.
+      const { fstatSync, writeFileSync } = fs
+      const redirected: string[] = []
+      const stat = vi.spyOn(fs, 'fstatSync').mockImplementation(((file: number) => file === 1 ? { isFile: () => true } : fstatSync(file)) as typeof fs.fstatSync)
+      const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, text, options) => {
+        if (file !== 1) return writeFileSync(file, text, options)
+        if (redirected.push(String(text)) > 1) throw new Error('ENOSPC: no space left on device, write')
+      })
+      try {
+        const whole = await invokeCli([...args, '--format', 'json'])
+        expect(whole).toMatchObject({ exitCode: undefined, stdout: '' })
+        expect(redirected).toEqual([`${JSON.stringify(SNAPSHOT_FIXTURE)}\n`])
+        const half = await invokeCli([...args, '--output', 'half.md', '--format', 'json'])
+        expect(half.exitCode).toBe(1)
+        expect(JSON.parse(half.stderr)).toMatchObject({ error: { details: { failed: [{ file: 'stdout' }], saved: [path.resolve('half.md'), path.resolve('half-20260329T120000000Z.json')] } } })
+      } finally {
+        stat.mockRestore()
+        write.mockRestore()
       }
     } finally {
       process.chdir(originalCwd)
     }
-
-    // Text shows a summary, so the whole report goes to a file of its own.
-    const text = await invokeCli([...args, '--pdf', '--format', 'text'])
-    expect(text.exitCode).toBe(1)
-    expect(text.stdout).toContain('AEO audit: 58/100')
-    const kept = path.join(tmpDir, 'taken-20260329T120000000Z.json')
-    expect(text.stderr).toContain(kept)
-    expect(JSON.parse(fs.readFileSync(kept, 'utf-8'))).toEqual(SNAPSHOT_FIXTURE)
-
-    // An earlier report is never overwritten: this one is printed instead.
-    fs.writeFileSync(kept, 'earlier answers')
-    const again = await invokeCli([...args, '--pdf', '--format', 'text'])
-    expect(again.exitCode).toBe(1)
-    expect(parseJsonOutput(again.stdout)).toEqual(SNAPSHOT_FIXTURE)
-    expect(fs.readFileSync(kept, 'utf-8')).toBe('earlier answers')
   })
 
   it.each([

@@ -12,10 +12,9 @@ function getClient() {
 
 /** Keeps the letters of every script, so companies named in Japanese or Arabic do not all share one file name. */
 function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
-    .replace(/^-|-$/g, '')
+  const words = value.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+  // A file name holds 255 bytes, and a letter can take four of them.
+  return [...words].slice(0, 50).join('').replace(/^-|-$/g, '')
 }
 
 function autoOutputPath(companyName: string, ext: string): string {
@@ -45,49 +44,59 @@ export async function createSnapshotReport(
     ...(opts.competitors && opts.competitors.length > 0 ? { competitors: opts.competitors } : {}),
   })
 
-  // The answers are paid for, so they are printed before any file is tried: a
-  // file that cannot be drawn or written must not take them with it.
   const machine = isMachineFormat(opts.format)
-  if (machine) printJson(report)
-  else console.log(formatSnapshotText(report))
-
-  const saved: Array<{ kind: 'Markdown' | 'PDF'; file: string }> = []
-  const failed: Array<{ file: string; reason: string }> = []
-  const save = async (kind: 'Markdown' | 'PDF', file: string, write: () => string | Promise<string>) => {
+  const saved: Array<{ kind: 'Markdown' | 'PDF' | 'JSON'; file: string }> = []
+  const failed: Array<{ file: string; error: string }> = []
+  const save = async (kind: 'Markdown' | 'PDF' | 'JSON', wanted: string, write: (file: string) => unknown): Promise<boolean> => {
+    const file = path.resolve(wanted)
     try {
-      saved.push({ kind, file: await write() })
+      await write(file)
+      saved.push({ kind, file })
+      return true
     } catch (err) {
-      failed.push({ file: path.resolve(file), reason: describeError(err) })
+      failed.push({ file, error: describeError(err) })
+      return false
     }
   }
 
+  // The answers are paid for, so they are printed before any file is tried: a
+  // file that cannot be drawn or written must not take them with it.
+  const whole = JSON.stringify(report)
+  const printError = machine ? await tryPrint(whole, () => printJson(report)) : await tryPrint(formatSnapshotText(report))
+  if (printError !== undefined) failed.push({ file: 'stdout', error: printError })
+
   if (opts.md) {
-    const mdPath = opts.outputPath ?? autoOutputPath(companyName, 'md')
-    await save('Markdown', mdPath, () => writeSnapshotMarkdown(report, mdPath))
+    await save('Markdown', opts.outputPath ?? autoOutputPath(companyName, 'md'), file => writeSnapshotMarkdown(report, file))
   }
 
   if (opts.pdf) {
-    const pdfPath = opts.outputPath && !opts.md
-      ? opts.outputPath
-      : autoOutputPath(companyName, 'pdf')
-    await save('PDF', pdfPath, async () => {
+    await save('PDF', opts.outputPath && !opts.md ? opts.outputPath : autoOutputPath(companyName, 'pdf'), async file => {
       const { writeSnapshotPdf } = await import('../snapshot-pdf.js')
-      return writeSnapshotPdf(report, pdfPath)
+      await writeSnapshotPdf(report, file)
     })
   }
 
+  // Node ends the process when something is printed to a stdout that has failed before.
+  const print = printError === undefined ? console.log : console.error
   for (const { kind, file } of saved) {
-    if (!machine) console.log(`\n${kind} saved: ${file}`)
+    if (!machine) print(`\n${kind} saved: ${file}`)
     // After a failure the error lists them instead, so that stderr is one JSON object.
     else if (failed.length === 0) process.stderr.write(`Saved ${kind === 'PDF' ? kind : 'markdown'}: ${file}\n`)
   }
 
   if (failed.length > 0) {
+    // Text is a summary, and a filter behind stdout may keep one field, so the whole report gets a file of its own.
+    const { dir, name } = path.parse(path.resolve(opts.outputPath ?? autoOutputPath(companyName, 'json')))
+    const file = path.join(dir, `${name}-${report.generatedAt.replace(/\W/g, '')}.json`)
+    // `wx` refuses to replace a file, which could hold earlier paid answers.
+    const kept = await save('JSON', file, () => fs.writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' }))
+    const printed = machine && printError === undefined
+    if (!kept && !printed && await tryPrint(whole) !== undefined) console.error(whole)
     throw new CliError({
       code: 'SNAPSHOT_SAVE_FAILED',
       message: [
-        ...failed.map(({ file, reason }) => `Could not save ${file}: ${reason}.`),
-        machine ? 'The full report is on stdout.' : keepReport(report, failed[0]!.file),
+        ...failed.map(({ file, error }) => `Could not write ${file}: ${error}.`),
+        `The full report is ${kept ? `in ${file}` : 'printed above as JSON'}.`,
         // Exit 1, never 2: an agent reads 2 as "retry", and a retry is not free.
         'Running the command again would pay for new answers.',
       ].join(' '),
@@ -96,18 +105,25 @@ export async function createSnapshotReport(
   }
 }
 
-/** Puts the whole report where the caller can still get it, and says where. The printed text is only a summary. */
-function keepReport(report: SnapshotReportDto, failedFile: string): string {
-  const { dir, name } = path.parse(failedFile)
-  const kept = path.join(dir, `${name}-${report.generatedAt.replace(/\W/g, '')}.json`)
-  try {
-    // `wx` refuses to replace a file, which could hold earlier paid answers.
-    fs.writeFileSync(kept, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' })
-    return `The full report is in ${kept}.`
-  } catch {
-    printJson(report)
-    return 'The full report is printed above as JSON.'
+/**
+ * Prints a text, and returns why that failed. Node keeps quiet about it:
+ * `console.log` hides a full disk and a reader that has gone, and a file
+ * simply ends where the disk was full.
+ */
+async function tryPrint(text: string, print = () => console.log(text)): Promise<string | undefined> {
+  let error: string | undefined
+  const onError = (err: unknown) => { error ??= describeError(err) }
+  if (fs.fstatSync(1).isFile()) {
+    // Unlike `process.stdout`, this carries on after a part was written, and throws when the rest does not fit.
+    try { fs.writeFileSync(1, `${text}\n`) } catch (err) { onError(err) }
+    return error
   }
+  process.stdout.on('error', onError)
+  print()
+  // Its callback runs once everything printed so far has been written or has failed.
+  await new Promise(resolve => { process.stdout.write('', resolve) })
+  process.stdout.off('error', onError)
+  return error
 }
 
 export function writeSnapshotMarkdown(report: SnapshotReportDto, outputPath: string): string {
