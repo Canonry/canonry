@@ -4,7 +4,7 @@ Canonry can read a Google Analytics 4 property through Google OAuth or a service
 
 ## Connect with MCP and Google OAuth
 
-Use a write-capable MCP connection to an instance with Google OAuth configured.
+Use a write-capable MCP connection to an instance with your own Google app saved in Settings. The built-in Google sign-in covers Search Console only.
 
 1. Call `canonry_ga_oauth_start` with the project name. Open the returned
    `authUrl` in your browser and grant access.

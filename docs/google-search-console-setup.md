@@ -130,7 +130,8 @@ canonry bootstrap
 ### MCP
 
 1. Call `canonry_gsc_connect` with the project name and open the returned
-   `authUrl` in your browser to grant Google access.
+   `authUrl` in your browser to grant Google access. Without a saved Google app
+   this is the [built-in sign-in](#quick-path-sign-in-with-google).
 2. With an instance administrator credential, call `canonry_gsc_properties`.
    Pass the exact `siteUrl` you want to `canonry_gsc_set_property`.
 3. Check the saved selection with `canonry_google_connections_list`.

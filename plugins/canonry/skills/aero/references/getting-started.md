@@ -99,8 +99,8 @@ to the project dashboard.
 | Source | What it adds | Who connects it |
 |---|---|---|
 | AI engine keys | The AI visibility check itself (`openai` measures ChatGPT) | Operator: dashboard Settings, or `cnry settings provider <name>` in their terminal |
-| Google Search Console | Searches, clicks and indexing | Give the operator the consent link from `canonry_gsc_connect`. List sites with `canonry_gsc_properties` and select the approved site with `canonry_gsc_set_property`. |
-| GA4 | Visits from search and AI assistants | Use `canonry_ga_oauth_start` when Google consent is needed. After sign-in, use `canonry_ga_properties` and `canonry_ga_connect` to select the approved property. |
+| Google Search Console | Searches, clicks and indexing | Give the operator the consent link from `canonry_gsc_connect`. They need no Google app of their own (see below). List sites with `canonry_gsc_properties` and select the approved site with `canonry_gsc_set_property`. |
+| GA4 | Visits from search and AI assistants | Use `canonry_ga_oauth_start` when Google consent is needed. If it answers `google-oauth-not-configured`, the operator first saves their own Google app in Settings. After sign-in, use `canonry_ga_properties` and `canonry_ga_connect` to select the approved property. |
 | Bing Webmaster Tools | Bing's index and searches | Use `canonry_bing_connect` with the key saved in Canonry Settings. Choose the approved site from the result with `canonry_bing_set_site`. The operator enters a missing key in the dashboard. Without a key, give the operator the address from `canonry_bing_sign_in`. |
 | Cloud Run logs | AI crawlers and AI referral visits | Use `canonry_traffic_connect_cloud_run` with the saved credential for the project's GCP project, service and region. For first-time credential entry, the operator uses **Traffic → Connect a source** in the dashboard. |
 | Other server-side traffic | AI crawlers and AI referral visits from logs | Use the setup instructions for the site's log source in the server-side traffic reference. |
@@ -109,6 +109,15 @@ to the project dashboard.
 
 - Connect Search Console for every project. Skipping it should be the user's
   stated choice, since the plan then cannot see real searches.
+- Without a saved Google app, Search Console sign-in uses Canonry's own. It is
+  read-only: submitting sitemaps and requesting indexing need the operator's own
+  app. It works when Canonry is open at `https` or `http://localhost`. The
+  operator opens the link, picks a Google account and allows access; at an
+  `https` address they first confirm the server's name. Check the result with
+  `canonry_google_connections_list`: `googleApp: canonry` means Canonry's app.
+- Listing and choosing the Search Console site or GA4 property needs an instance
+  administrator key. With a narrower key, ask an administrator to choose it in
+  **Project settings → Connections**.
 - A short first Search Console sync can start on an unusual week. Before
   reading any trend, propose a longer backfill: `canonry_gsc_sync` with
   `days: 180` (CLI: `cnry google sync <project> --days 180 --wait`).

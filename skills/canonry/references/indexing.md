@@ -87,7 +87,8 @@ cnry google request-indexing <project> <url>
 ```
 
 **Requirements:**
-- "Web Search Indexing API" enabled in the GCP project
+- Your own Google app, saved in Settings, and the project connected with it. Canonry's built-in Google sign-in is read-only and cannot request indexing or submit sitemaps. `cnry google status <project>` shows "Sign-in: built in, read-only" for it
+- "Web Search Indexing API" enabled in that app's Google Cloud project
 - OAuth connection set up in canonry (`cnry settings` shows Google connection)
 - The URL has eligible `JobPosting` or livestream `BroadcastEvent` structured data
 
