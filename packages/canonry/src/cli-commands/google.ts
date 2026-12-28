@@ -29,7 +29,7 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
     help: `Prints a Google sign-in link. A person opens it and allows access.
 Search Console needs no Google app of your own: without one saved, Canonry's own
 app is used. It is read-only and needs Canonry at https or http://localhost.
-Analytics needs your own app (canonry settings google).
+Analytics needs your own app, saved in Settings.
 Then pick the site: canonry google properties <project>, and
 canonry google set-property <project> <url>. Both need an administrator key.`,
     options: {

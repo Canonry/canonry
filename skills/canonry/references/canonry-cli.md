@@ -1183,6 +1183,15 @@ cnry key whoami [--format json]                # introspect the CURRENT key (nam
 
 ## Google Search Console
 
+Without a saved Google app, sign-in uses Canonry's own. It works when Canonry is
+open at `https` or `http://localhost`, and it is read-only: submitting sitemaps
+and requesting indexing need your own app. A person opens the link, picks a
+Google account and allows access. At an `https` address they first confirm the
+server's name. `googleApp: canonry` in `google status --format json` (MCP:
+`canonry_google_connections_list`) means the project uses Canonry's app. With a
+key narrower than administrator, ask an administrator to choose the site in
+**Project settings → Connections**.
+
 ```bash
 cnry google connect <project>                          # initiate OAuth flow; without a saved Google app, signs in read-only with Canonry's own (https or localhost)
 cnry google disconnect <project>                       # disconnect GSC
