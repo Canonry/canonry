@@ -62,7 +62,7 @@ export async function createSnapshotReport(
   // The answers are paid for, so they are printed before any file is tried: a
   // file that cannot be drawn or written must not take them with it.
   const whole = JSON.stringify(report)
-  const printError = machine ? await tryPrint(whole, () => printJson(report)) : await tryPrint(formatSnapshotText(report))
+  const printError = machine ? await tryPrint(() => whole, () => printJson(report)) : await tryPrint(() => formatSnapshotText(report))
   if (printError !== undefined) failed.push({ file: 'stdout', error: printError })
 
   if (opts.md) {
@@ -91,7 +91,7 @@ export async function createSnapshotReport(
     // `wx` refuses to replace a file, which could hold earlier paid answers.
     const kept = await save('JSON', file, () => fs.writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' }))
     const printed = machine && printError === undefined
-    if (!kept && !printed && await tryPrint(whole) !== undefined) console.error(whole)
+    if (!kept && !printed && await tryPrint(() => whole) !== undefined) console.error(whole)
     throw new CliError({
       code: 'SNAPSHOT_SAVE_FAILED',
       message: [
@@ -110,18 +110,22 @@ export async function createSnapshotReport(
  * `console.log` hides a full disk and a reader that has gone, and a file
  * simply ends where the disk was full.
  */
-async function tryPrint(text: string, print = () => console.log(text)): Promise<string | undefined> {
+async function tryPrint(text: () => string, print = () => console.log(text())): Promise<string | undefined> {
   let error: string | undefined
   const onError = (err: unknown) => { error ??= describeError(err) }
-  if (fs.fstatSync(1).isFile()) {
-    // Unlike `process.stdout`, this carries on after a part was written, and throws when the rest does not fit.
-    try { fs.writeFileSync(1, `${text}\n`) } catch (err) { onError(err) }
-    return error
-  }
   process.stdout.on('error', onError)
-  print()
-  // Its callback runs once everything printed so far has been written or has failed.
-  await new Promise(resolve => { process.stdout.write('', resolve) })
+  try {
+    if (fs.fstatSync(1).isFile()) {
+      // Unlike `process.stdout`, this carries on after a part was written, and throws when the rest does not fit.
+      fs.writeFileSync(1, `${text()}\n`)
+    } else {
+      print()
+      // Its callback runs once everything printed so far has been written or has failed.
+      await new Promise(resolve => { process.stdout.write('', resolve) })
+    }
+  } catch (err) {
+    onError(err)
+  }
   process.stdout.off('error', onError)
   return error
 }

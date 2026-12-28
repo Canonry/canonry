@@ -397,8 +397,15 @@ describe('snapshot command', () => {
         expect(whole).toMatchObject({ exitCode: undefined, stdout: '' })
         expect(redirected).toEqual([`${JSON.stringify(SNAPSHOT_FIXTURE)}\n`])
         const half = await invokeCli([...args, '--output', 'half.md', '--format', 'json'])
-        expect(half.exitCode).toBe(1)
-        expect(JSON.parse(half.stderr)).toMatchObject({ error: { details: { failed: [{ file: 'stdout' }], saved: [path.resolve('half.md'), path.resolve('half-20260329T120000000Z.json')] } } })
+        // Windows can start a program without any stdout at all.
+        stat.mockImplementationOnce(() => { throw new Error('EBADF: bad file descriptor, fstat') })
+        const none = await invokeCli([...args, '--output', 'none.md', '--format', 'json'])
+        for (const [name, { exitCode, stderr }] of Object.entries({ half, none })) {
+          expect(exitCode).toBe(1)
+          expect(JSON.parse(stderr)).toMatchObject({
+            error: { details: { failed: [{ file: 'stdout' }], saved: [path.resolve(`${name}.md`), path.resolve(`${name}-20260329T120000000Z.json`)] } },
+          })
+        }
       } finally {
         stat.mockRestore()
         write.mockRestore()
