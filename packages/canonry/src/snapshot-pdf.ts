@@ -4,7 +4,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf
 import type { SnapshotReportDto } from '@canonry/canonry-contracts'
 import { factorStatusFromScore } from '@canonry/canonry-contracts'
 import { formatAuditFactorScore } from './snapshot-format.js'
-import { bidiFontkit, cleanText, labelGaps, lackingLetters, readsRightToLeft, RIGHT_TO_LEFT } from './snapshot-pdf-text.js'
+import { bidiFontkit, cleanText, labelGaps, lackingLetters, readsRightToLeft, RIGHT_TO_LEFT, spellOut } from './snapshot-pdf-text.js'
 
 const PAGE_WIDTH = 612
 const PAGE_HEIGHT = 792
@@ -50,21 +50,22 @@ class PdfWriter {
   ) {
     const inBold = new Set(bold.getCharacterSet())
     this.letters = new Set(regular.getCharacterSet().filter(letter => inBold.has(letter)))
-    this.companyName = cleanText(report.companyName)
+    this.companyName = spellOut(cleanText(report.companyName), this.letters)
     this.addPage()
   }
 
   /** Whether the typeface has every letter of the text. */
   canPrint(text: string): boolean {
-    return lackingLetters(cleanText(text), this.letters).length === 0
+    return lackingLetters(spellOut(cleanText(text), this.letters), this.letters).length === 0
   }
 
-  /** The text in lines the typeface can print. pdf-lib throws on a letter its font lacks, so none may get past here. */
+  /** The text in lines the typeface can print. A letter it lacks makes Helvetica throw and DejaVu Sans draw an empty box, so none may get past here. */
   private wrap(font: PDFFont, text: string, size: number, maxWidth: number): string[] {
     const clean = cleanText(text)
     for (const letter of lackingLetters(clean, this.letters)) this.missing.add(letter)
     // The reader has to know whose report this is, so the name gives way to the domain and not to a label.
-    const named = this.canPrint(this.companyName) ? clean : clean.replaceAll(this.companyName, () => this.report.domain)
+    const spelled = spellOut(clean, this.letters)
+    const named = this.canPrint(this.companyName) ? spelled : spelled.replaceAll(this.companyName, this.report.domain)
     const printable = labelGaps(named, this.letters)
     const lines = wrapText(font, printable, size, maxWidth)
     return readsRightToLeft(printable, this.companyName) ? lines.map(line => `${RIGHT_TO_LEFT}${line}`) : lines

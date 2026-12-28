@@ -8,6 +8,8 @@ export interface PrintedPdf {
   fonts: string[]
   /** Where the longest line ends, in points from the left. Only an embedded font says how wide it is. */
   rightEdge: number
+  /** Where the lowest line stands, in points from the bottom. */
+  bottomEdge: number
   /** How many shapes a letter is printed in. A joined script needs several; loose letters have one. */
   shapesOf: (letter: string) => number
 }
@@ -60,6 +62,7 @@ export async function readPrintedPdf(bytes: Uint8Array): Promise<PrintedPdf> {
   const shapes = new Map<string, Set<string>>()
   const lines: string[] = []
   let rightEdge = 0
+  let bottomEdge = Number.POSITIVE_INFINITY
 
   for (const page of pdf.getPages()) {
     const resources = page.node.Resources()!.lookup(PDFName.of('Font'), PDFDict)
@@ -77,6 +80,7 @@ export async function readPrintedPdf(bytes: Uint8Array): Promise<PrintedPdf> {
         shapes.set(id, (shapes.get(id) ?? new Set()).add(hex!.slice(index * 4, index * 4 + 4)))
       })
       rightEdge = Math.max(rightEdge, Number(x) + font.width(hex!) * Number(size) / 1000)
+      bottomEdge = Math.min(bottomEdge, Number(y))
       rows.set(Number(y), [...(rows.get(Number(y)) ?? []), { x: Number(x), text: letters.join('') }])
     }
     for (const [, row] of [...rows].sort(([a], [b]) => b - a)) {
@@ -89,6 +93,7 @@ export async function readPrintedPdf(bytes: Uint8Array): Promise<PrintedPdf> {
     lines,
     fonts: [...fonts].sort(),
     rightEdge,
+    bottomEdge,
     shapesOf: letter => Math.max(0, ...[...shapes].filter(([id]) => id.endsWith(` ${letter}`)).map(([, codes]) => codes.size)),
   }
 }

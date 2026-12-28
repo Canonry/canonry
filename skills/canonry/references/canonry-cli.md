@@ -300,9 +300,10 @@ that pays for new answers. `details.failed` lists each `file` with its `error`,
 `details.saved` the files that were written.
 
 The PDF prints the Latin, Greek, Cyrillic, Arabic, Hebrew, Armenian and
-Georgian alphabets. Text it has no letters for, such as Chinese, Japanese and
-Korean, shows as a label like `[Japanese text]`, and such a company name shows
-as the domain. JSON and Markdown always keep the original text.
+Georgian alphabets. Text it has no letters for, such as Chinese, Japanese,
+Korean and most Urdu, shows as a label like `[Japanese text]`, and such a
+company name shows as the domain. JSON and Markdown always keep the original
+text.
 
 `run list <project>` and `runs <project>` read the same stored history. Filters
 include `--kind`, `--status`, `--since`, `--exclude-kind`, and repeatable or

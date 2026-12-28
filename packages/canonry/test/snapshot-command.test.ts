@@ -411,22 +411,33 @@ describe('snapshot command', () => {
   it.each([
     {
       companyName: 'Café Müller',
-      query: 'best café near the old town',
+      // As pasted from elsewhere: a two-part é, a line break, a typographic hyphen and an invisible space.
+      query: 'best cafe\u0301\nin the old\u2010town, with wid\u200Bgets',
       competitor: 'Bäckerei Groß',
       cover: ['Café Müller', 'acme.example.com'],
-      printed: [`Café Müller ${MENTIONED}`, 'best café near the old town', 'Bäckerei Groß'],
+      printed: [`Café Müller ${MENTIONED}`, 'Provider Comparison best café in the old-town, with widgets', 'Bäckerei Groß'],
       fonts: HELVETICA,
+    },
+    {
+      companyName: 'Acme Corp',
+      // Helvetica has no raised 6. Spelled out there, a million would read as 106.
+      query: 'widgets that last 10⁶ cycles',
+      competitor: 'WidgetCo',
+      cover: ['Acme Corp', 'acme.example.com'],
+      printed: ['widgets that last 10⁶ cycles'],
+      fonts: DEJAVU,
     },
     {
       companyName: 'Łódź Dental',
       // Wider than the page, so it has to continue on a second line.
-      query: 'gdzie w Łodzi znaleźć dobrego dentystę, który przyjmuje dzieci i pracuje także w sobotę rano',
-      competitor: 'Zdrowy Uśmiech Żoliborz',
+      // The styled digits of 24/7 are in the regular weight only, and a query is printed in bold. PRO is the other way round.
+      query: 'gdzie w Łodzi znaleźć dobrego dentystę, który przyjmuje dzieci i pracuje także w sobotę rano, \u{1D7E4}\u{1D7E6}/\u{1D7E9}',
+      competitor: 'Zdrowy Uśmiech \u{1D5E3}\u{1D5E5}\u{1D5E2}',
       cover: ['Łódź Dental', 'acme.example.com'],
       printed: [
         `Łódź Dental ${MENTIONED}`,
-        'gdzie w Łodzi znaleźć dobrego dentystę, który przyjmuje dzieci i pracuje także w sobotę rano',
-        'Zdrowy Uśmiech Żoliborz',
+        'gdzie w Łodzi znaleźć dobrego dentystę, który przyjmuje dzieci i pracuje także w sobotę rano, 24/7',
+        'Zdrowy Uśmiech PRO',
       ],
       fonts: DEJAVU,
     },
@@ -446,47 +457,71 @@ describe('snapshot command', () => {
       // Persian: the invisible mark between the halves only stops the letters around it from joining.
       // Urdu: the typeface lacks two of its letters, and a joined word with a hole in it cannot be read.
       // Hebrew first: its rules join no letters, and must not be applied to the Arabic word after it.
-      competitor: 'نمونه\u200Cسازان / بہترین کلینک ہے / פרי خوخ',
+      // The rial sign is one character that the typeface lacks. It stands for a word, which prints instead.
+      competitor: 'نمونه\u200Cسازان نمونه / بہترین کلینک ہے / פרי/خوخ at ۵۰ \uFDFC',
       cover: [fromTheLeft('شركة المثال'), 'acme.example.com'],
       printed: [
         // An English sentence keeps its order around an Arabic name, and an Arabic query around an English one.
         `${fromTheLeft('شركة المثال')} ${MENTIONED}`,
         `${fromTheLeft('في دبي \u2215 الشارقة')} (HubSpot Marketing Hub) ${fromTheLeft('أفضل بديل')}`,
-        `recommended instead: ${fromTheLeft('نمونهسازان')} / [Urdu or Pashto text] / ${fromTheLeft('פרי خوخ')}`,
+        `recommended instead: ${fromTheLeft('نمونهسازان نمونه')} / [Arabic-script text] / ${fromTheLeft('פרי/خوخ')} at ۵۰ ${fromTheLeft('ریال')}`,
       ],
-      joined: ['ل', 'ا', 'خ'],
+      // A joined letter has a shape for each place in a word. The mark above leaves the first word its last-letter shape.
+      shapes: [['ل', 2], ['ا', 2], ['خ', 2], ['ه', 1]],
+      fonts: DEJAVU,
+    },
+    {
+      // A paragraph with nothing but the name goes by the name's own first letter, the sentence about it by the sentence's.
+      // Wide letters are characters of their own. The typeface lacks them and has the plain ones.
+      companyName: 'מרפאת חיוך (Smile ＴＬＶ)',
+      // The same two signs in both directions: they swap places here, and must not in the English name below.
+      query: 'מרפאה (Smile Tel Aviv) מומלצת 24 ?!',
+      competitor: 'Smile & Co ?!',
+      cover: [`(Smile TLV) ${fromTheLeft('מרפאת חיוך')}`, 'acme.example.com'],
+      printed: [
+        `${fromTheLeft('מרפאת חיוך')} (Smile TLV) ${MENTIONED}`,
+        `!? 24 ${fromTheLeft('מומלצת')} (Smile Tel Aviv) ${fromTheLeft('מרפאה')}`,
+        'recommended instead: Smile & Co ?!',
+      ],
       fonts: DEJAVU,
     },
     {
       // No typeface in the package has these letters. The domain stands in for the name.
       companyName: '東京ウィジェット',
       query: '東京で一番おすすめの ウィジェット会社、2026年版',
-      competitor: 'ウィジェット商会 (Widget\u2011Shokai) ✅',
+      competitor: 'ウィジェット商会 (Widget\u2011Shokai) ✅ / 위젯 / วิดเจ็ต / ᏣᎳᎩ / ＡＣＭＥ',
       cover: ['acme.example.com'],
       printed: [
         `acme.example.com ${MENTIONED}`,
         'Query 1: [Japanese text] 2026 [Chinese or Japanese text]',
-        'recommended instead: [Japanese text] (Widget-Shokai) [symbol]',
+        'recommended instead: [Japanese text] (Widget-Shokai) [symbol] / [Korean text] / [Thai text] / [text in another script] / ACME',
       ],
       fonts: HELVETICA,
     },
-  ])('prints a report about $companyName', async ({ companyName, query, competitor, cover, printed, joined = [], fonts }) => {
-    // The long link has no space to break at, and must still stay on the page.
-    const answer = { ...SNAPSHOT_FIXTURE.queryResults[0]!.providerResults[0]!, accuracyNotes: `See https://acme.example.com/${'reviews/'.repeat(20)}` }
+  ])('prints a report about $companyName', async ({ companyName, query, competitor, cover, printed, shapes = [], fonts }) => {
+    const answer = { ...SNAPSHOT_FIXTURE.queryResults[0]!.providerResults[0]!, recommendedCompetitors: [competitor] }
     const file = await writeSnapshotPdf({
       ...SNAPSHOT_FIXTURE,
       companyName,
       queries: [query],
-      queryResults: [{ query, providerResults: [{ ...answer, recommendedCompetitors: [competitor] }] }],
+      queryResults: Array.from({ length: 12 }, (_, index) => ({
+        query,
+        // A link has no space to break at, and must still stay on the page. Its length makes the page breaks fall in different places.
+        providerResults: [{ ...answer, accuracyNotes: `See https://acme.example.com/${'reviews/'.repeat(5 * index)}` }],
+      })),
       summary: { ...SNAPSHOT_FIXTURE.summary, visibilityGap: `${companyName} ${MENTIONED}`, topCompetitors: [{ name: competitor, count: 1 }] },
     }, path.join(tmpDir, 'printed', `${companyName}.pdf`))
-    const page = await readPrintedPdf(fs.readFileSync(file))
+    const bytes = fs.readFileSync(file)
+    const page = await readPrintedPdf(bytes)
 
     expect(page.title).toBe(`${companyName} AI Perception Snapshot`)
     expect(page.lines.slice(1, page.lines.findIndex(line => line.startsWith('Generated:')))).toEqual(cover)
     for (const text of printed) expect(page.lines.join(' ')).toContain(text)
-    for (const letter of joined) expect(page.shapesOf(letter)).toBeGreaterThan(1)
+    expect(shapes.map(([letter]) => [letter, page.shapesOf(letter as string)])).toEqual(shapes)
     expect(page.rightEdge).toBeLessThanOrEqual(612 - 48)
+    expect(page.bottomEdge).toBeGreaterThanOrEqual(48)
     expect(page.fonts).toEqual(fonts)
+    // Only the letters it uses go into the file. The whole typeface would make it 1.5 MB.
+    expect(bytes.length).toBeLessThan(200_000)
   })
 })

@@ -16,8 +16,8 @@ const SCRIPT_LABELS: ReadonlyArray<readonly [letters: RegExp, label: string]> = 
   [/\p{sc=Han}/u, 'Chinese or Japanese text'],
   ...['Thai', 'Devanagari', 'Bengali', 'Tamil', 'Telugu', 'Gujarati', 'Kannada', 'Malayalam', 'Khmer']
     .map(script => [new RegExp(`\\p{sc=${script}}`, 'u'), `${script} text`] as const),
-  // DejaVu Sans has every letter of Arabic and Persian, and lacks a few that only these two use.
-  [/\p{sc=Arab}/u, 'Urdu or Pashto text'],
+  // DejaVu Sans has the letters of Arabic and Persian, and lacks some of Urdu, Pashto and the Quran.
+  [/\p{sc=Arab}/u, 'Arabic-script text'],
   [/\p{L}/u, 'text in another script'],
 ]
 /** Words in the Arabic script. Their letters join, so a word with one missing cannot be read: a phrase is printed whole or not at all. */
@@ -38,6 +38,11 @@ export function cleanText(text: string): string {
 /** The characters of a text that a typeface with these letters cannot print, each once. */
 export function lackingLetters(text: string, letters: ReadonlySet<number>): string[] {
   return [...new Set(text)].filter(letter => !letters.has(letter.codePointAt(0)!))
+}
+
+/** The text with each character the typeface lacks taken apart into plain ones: the rial sign \uFDFC into a word, wide \uFF21 into A. */
+export function spellOut(text: string, letters: ReadonlySet<number>): string {
+  return Array.from(text, letter => letters.has(letter.codePointAt(0)!) ? letter : letter.normalize('NFKD')).join('')
 }
 
 /** The text with what the typeface cannot print replaced by what it is, such as "[Japanese text]". */
@@ -95,7 +100,7 @@ function stretchesOf(line: string, font: Font): Stretch[] {
 }
 
 /** fontkit also takes a script, a language and a direction here. Its type declaration leaves them out. */
-type Layout = (text: string, features: [], script: 'latn' | undefined, language: undefined, direction: Stretch['direction']) => ReturnType<Font['layout']>
+type Layout = (text: string, features: [], script: 'latn' | 'arab' | undefined, language: undefined, direction: Stretch['direction']) => ReturnType<Font['layout']>
 
 /**
  * fontkit for pdf-lib, with right-to-left text in its place. pdf-lib measures
@@ -107,13 +112,14 @@ export const bidiFontkit = {
   create(file: Uint8Array): Font {
     const font = fontkit.create(file)
     const layout = font.layout.bind(font) as Layout
-    // Each word is shaped once and by itself. pdf-lib asks for a line again each time a word is added to it, which is slow,
-    // and fontkit takes one script for all it is given, which would leave an Arabic word after a Hebrew one unjoined.
+    // Each word is shaped once. pdf-lib asks for a line again each time a word is added to it, which is slow.
     const shaped = new Map<string, ReturnType<Font['layout']>['glyphs']>()
     const glyphsOf = ({ text, direction }: Stretch) => {
       const key = `${direction} ${text}`
       // Only the right-to-left scripts need their own rules. fontkit's rules for Berber crash, so the rest goes in as Latin.
-      const glyphs = shaped.get(key) ?? layout(text, [], direction === 'rtl' ? undefined : 'latn', undefined, direction).glyphs
+      // It goes by the first letter, which would leave Arabic after a Hebrew letter unjoined.
+      const script = direction === 'ltr' ? 'latn' : /\p{sc=Arab}/u.test(text) ? 'arab' : undefined
+      const glyphs = shaped.get(key) ?? layout(text, [], script, undefined, direction).glyphs
       shaped.set(key, glyphs)
       return glyphs
     }
