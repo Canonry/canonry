@@ -1,19 +1,20 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { SnapshotProviderResultDto, SnapshotReportDto, SnapshotRequestInput } from '@canonry/canonry-contracts'
-import { factorStatusFromScore } from '@canonry/canonry-contracts'
+import { describeError, factorStatusFromScore } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
-import { isMachineFormat } from '../cli-error.js'
+import { CliError, isMachineFormat } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
 }
 
+/** Keeps the letters of every script, so companies named in Japanese or Arabic do not all share one file name. */
 function slugify(value: string): string {
   return value
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
     .replace(/^-|-$/g, '')
 }
 
@@ -44,31 +45,69 @@ export async function createSnapshotReport(
     ...(opts.competitors && opts.competitors.length > 0 ? { competitors: opts.competitors } : {}),
   })
 
-  let savedMdPath: string | undefined
-  if (opts.md) {
-    const mdPath = opts.outputPath ?? autoOutputPath(companyName, 'md')
-    savedMdPath = writeSnapshotMarkdown(report, mdPath)
+  // The answers are paid for, so they are printed before any file is tried: a
+  // file that cannot be drawn or written must not take them with it.
+  const machine = isMachineFormat(opts.format)
+  if (machine) printJson(report)
+  else console.log(formatSnapshotText(report))
+
+  const saved: Array<{ kind: 'Markdown' | 'PDF'; file: string }> = []
+  const failed: Array<{ file: string; reason: string }> = []
+  const save = async (kind: 'Markdown' | 'PDF', file: string, write: () => string | Promise<string>) => {
+    try {
+      saved.push({ kind, file: await write() })
+    } catch (err) {
+      failed.push({ file: path.resolve(file), reason: describeError(err) })
+    }
   }
 
-  let savedPdfPath: string | undefined
+  if (opts.md) {
+    const mdPath = opts.outputPath ?? autoOutputPath(companyName, 'md')
+    await save('Markdown', mdPath, () => writeSnapshotMarkdown(report, mdPath))
+  }
+
   if (opts.pdf) {
-    const { writeSnapshotPdf } = await import('../snapshot-pdf.js')
     const pdfPath = opts.outputPath && !opts.md
       ? opts.outputPath
       : autoOutputPath(companyName, 'pdf')
-    savedPdfPath = await writeSnapshotPdf(report, pdfPath)
+    await save('PDF', pdfPath, async () => {
+      const { writeSnapshotPdf } = await import('../snapshot-pdf.js')
+      return writeSnapshotPdf(report, pdfPath)
+    })
   }
 
-  if (isMachineFormat(opts.format)) {
+  for (const { kind, file } of saved) {
+    if (!machine) console.log(`\n${kind} saved: ${file}`)
+    // After a failure the error lists them instead, so that stderr is one JSON object.
+    else if (failed.length === 0) process.stderr.write(`Saved ${kind === 'PDF' ? kind : 'markdown'}: ${file}\n`)
+  }
+
+  if (failed.length > 0) {
+    throw new CliError({
+      code: 'SNAPSHOT_SAVE_FAILED',
+      message: [
+        ...failed.map(({ file, reason }) => `Could not save ${file}: ${reason}.`),
+        machine ? 'The full report is on stdout.' : keepReport(report, failed[0]!.file),
+        // Exit 1, never 2: an agent reads 2 as "retry", and a retry is not free.
+        'Running the command again would pay for new answers.',
+      ].join(' '),
+      details: { failed, saved: saved.map(({ file }) => file) },
+    })
+  }
+}
+
+/** Puts the whole report where the caller can still get it, and says where. The printed text is only a summary. */
+function keepReport(report: SnapshotReportDto, failedFile: string): string {
+  const { dir, name } = path.parse(failedFile)
+  const kept = path.join(dir, `${name}-${report.generatedAt.replace(/\W/g, '')}.json`)
+  try {
+    // `wx` refuses to replace a file, which could hold earlier paid answers.
+    fs.writeFileSync(kept, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' })
+    return `The full report is in ${kept}.`
+  } catch {
     printJson(report)
-    if (savedMdPath) process.stderr.write(`Saved markdown: ${savedMdPath}\n`)
-    if (savedPdfPath) process.stderr.write(`Saved PDF: ${savedPdfPath}\n`)
-    return
+    return 'The full report is printed above as JSON.'
   }
-
-  console.log(formatSnapshotText(report))
-  if (savedMdPath) console.log(`\nMarkdown saved: ${savedMdPath}`)
-  if (savedPdfPath) console.log(`\nPDF saved: ${savedPdfPath}`)
 }
 
 export function writeSnapshotMarkdown(report: SnapshotReportDto, outputPath: string): string {

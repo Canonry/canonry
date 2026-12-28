@@ -866,6 +866,10 @@ Registered via `src/cli-commands/measurement-plan.ts`.
 
 `src/snapshot-service.ts` — one-shot prospect reports. `snapshot --provider <name>...` / `--provider-mode all|api|browser` map to API `providers` / `providerMode` and `canonry_snapshot` in the discovery toolkit. Selection constrains answers AND analysis. Browser-only selection requires manual queries. Reject unavailable providers and mode conflicts before external work.
 
+`src/commands/snapshot.ts` prints the report before it writes `--md` or `--pdf`, so no export can lose answers that were paid for. A failed export throws `SNAPSHOT_SAVE_FAILED` (exit 1: a retry would pay again) and says where the full report is.
+
+`src/snapshot-pdf.ts` sets a whole report in Helvetica, or in DejaVu Sans (`fonts/`, shipped in the package) when that prints letters Helvetica lacks. pdf-lib throws on a letter its font lacks, so report text reaches the page only through `PdfWriter.wrap`, which puts a label such as `[Japanese text]` in its place. `src/snapshot-pdf-text.ts` joins and orders Arabic and Hebrew inside fontkit's `layout`, so the page code can treat every line as left to right. After a change there, look at a printed Arabic page: `test/snapshot-command.test.ts` checks which letters print and in what order, not how they look.
+
 ### Discovery
 
 `src/discovery-run.ts`:

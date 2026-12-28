@@ -9,7 +9,9 @@ import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 import type { SnapshotReportDto, SnapshotRequestDto } from '@canonry/canonry-contracts'
-import { invokeCli } from './cli-test-utils.js'
+import { writeSnapshotPdf } from '../src/snapshot-pdf.js'
+import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
+import { readPrintedPdf } from './helpers/printed-pdf.js'
 
 const SNAPSHOT_FIXTURE: SnapshotReportDto = {
   companyName: 'Acme Corp',
@@ -101,6 +103,13 @@ const SNAPSHOT_FIXTURE: SnapshotReportDto = {
   },
 }
 
+/** Right-to-left text as a reader who goes from left to right meets it. */
+const fromTheLeft = (text: string) => [...text].reverse().join('')
+
+const HELVETICA = ['Helvetica', 'Helvetica-Bold']
+const DEJAVU = ['DejaVuSans', 'DejaVuSans-Bold']
+const MENTIONED = 'was mentioned in 1/1 provider responses and cited in 1/1.'
+
 describe('snapshot command', () => {
   let tmpDir: string
   let app: ReturnType<typeof Fastify>
@@ -133,7 +142,7 @@ describe('snapshot command', () => {
       skipAuth: true,
       onSnapshotRequested: async (input: SnapshotRequestDto) => {
         snapshotInputs.push(input)
-        return SNAPSHOT_FIXTURE
+        return { ...SNAPSHOT_FIXTURE, companyName: input.companyName }
       },
     })
     await app.listen({ host: '127.0.0.1', port: 0 })
@@ -267,7 +276,8 @@ describe('snapshot command', () => {
     const originalCwd = process.cwd()
     process.chdir(tmpDir)
     try {
-      const args = ['snapshot', 'Acme Corp', '--domain', 'acme.example.com', '--pdf', '--format', 'text']
+      // The built-in PDF font has no Ł, so this also needs the font file the package ships.
+      const args = ['snapshot', 'Łódź Dental', '--domain', 'acme.example.com', '--pdf', '--format', 'text']
       const packageRoot = process.env.CANONRY_SMOKE_PACKAGE_ROOT
       // The packaging job exercises the installed lazy chunk against the same local fixture.
       const result = packageRoot
@@ -278,17 +288,138 @@ describe('snapshot command', () => {
       if ('exitCode' in result) expect(result.exitCode).toBeUndefined()
       const pdfFiles = fs.readdirSync(tmpDir).filter(f => f.endsWith('.pdf'))
       expect(pdfFiles).toHaveLength(1)
-      expect(pdfFiles[0]).toContain('acme-corp-snapshot')
-      const { PDFDocument } = await import('pdf-lib')
+      expect(pdfFiles[0]).toMatch(/^łódź-dental-snapshot-/)
       const pdfPath = path.join(tmpDir, pdfFiles[0]!)
       const contents = fs.readFileSync(pdfPath)
       expect(contents.subarray(0, 5).toString('utf-8')).toBe('%PDF-')
-      const pdf = await PDFDocument.load(contents)
-      expect(pdf.getTitle()).toBe('Acme Corp AI Perception Snapshot')
-      expect(pdf.getPageCount()).toBeGreaterThan(0)
+      const printed = await readPrintedPdf(contents)
+      expect(printed.title).toBe('Łódź Dental AI Perception Snapshot')
+      expect(printed.lines).toContain('Łódź Dental')
       expect(result.stdout).toContain(`PDF saved: ${fs.realpathSync(pdfPath)}`)
     } finally {
       process.chdir(originalCwd)
     }
+  })
+
+  it('keeps the paid answers when a file cannot be saved', async () => {
+    const taken = path.join(tmpDir, 'taken.pdf')
+    fs.mkdirSync(taken)
+    const args = ['snapshot', 'Acme Corp', '--domain', 'acme.example.com', '--output', taken]
+
+    const originalCwd = process.cwd()
+    process.chdir(tmpDir)
+    try {
+      for (const { files, saved } of [
+        { files: ['--pdf'], saved: [] },
+        // With both, `--output` names the Markdown file, and the PDF is saved under a name of its own.
+        { files: ['--md', '--pdf'], saved: [expect.stringMatching(/acme-corp-snapshot-[\d-]+\.pdf$/)] },
+      ]) {
+        const json = await invokeCli([...args, ...files, '--format', 'json'])
+        expect(json.exitCode).toBe(1)
+        expect(JSON.parse(json.stdout)).toEqual(SNAPSHOT_FIXTURE)
+        // stderr is this one JSON object, so it also has to name the file that was saved.
+        expect(JSON.parse(json.stderr)).toMatchObject({
+          error: { code: 'SNAPSHOT_SAVE_FAILED', message: expect.stringContaining(taken), details: { saved } },
+        })
+      }
+    } finally {
+      process.chdir(originalCwd)
+    }
+
+    // Text shows a summary, so the whole report goes to a file of its own.
+    const text = await invokeCli([...args, '--pdf', '--format', 'text'])
+    expect(text.exitCode).toBe(1)
+    expect(text.stdout).toContain('AEO audit: 58/100')
+    const kept = path.join(tmpDir, 'taken-20260329T120000000Z.json')
+    expect(text.stderr).toContain(kept)
+    expect(JSON.parse(fs.readFileSync(kept, 'utf-8'))).toEqual(SNAPSHOT_FIXTURE)
+
+    // An earlier report is never overwritten: this one is printed instead.
+    fs.writeFileSync(kept, 'earlier answers')
+    const again = await invokeCli([...args, '--pdf', '--format', 'text'])
+    expect(again.exitCode).toBe(1)
+    expect(parseJsonOutput(again.stdout)).toEqual(SNAPSHOT_FIXTURE)
+    expect(fs.readFileSync(kept, 'utf-8')).toBe('earlier answers')
+  })
+
+  it.each([
+    {
+      companyName: 'Café Müller',
+      query: 'best café near the old town',
+      competitor: 'Bäckerei Groß',
+      cover: ['Café Müller', 'acme.example.com'],
+      printed: [`Café Müller ${MENTIONED}`, 'best café near the old town', 'Bäckerei Groß'],
+      fonts: HELVETICA,
+    },
+    {
+      companyName: 'Łódź Dental',
+      // Wider than the page, so it has to continue on a second line.
+      query: 'gdzie w Łodzi znaleźć dobrego dentystę, który przyjmuje dzieci i pracuje także w sobotę rano',
+      competitor: 'Zdrowy Uśmiech Żoliborz',
+      cover: ['Łódź Dental', 'acme.example.com'],
+      printed: [
+        `Łódź Dental ${MENTIONED}`,
+        'gdzie w Łodzi znaleźć dobrego dentystę, który przyjmuje dzieci i pracuje także w sobotę rano',
+        'Zdrowy Uśmiech Żoliborz',
+      ],
+      fonts: DEJAVU,
+    },
+    {
+      companyName: 'Şişli Klinik',
+      query: 'İstanbul’da en iyi diş kliniği hangisi?',
+      // Berber comes first here, because fontkit picks a script from the first letter and its rules for this one crash.
+      competitor: 'ⴰⵣⵓⵍ Ağız ve Diş Sağlığı',
+      cover: ['Şişli Klinik', 'acme.example.com'],
+      printed: [`Şişli Klinik ${MENTIONED}`, 'İstanbul’da en iyi diş kliniği hangisi?', 'ⴰⵣⵓⵍ Ağız ve Diş Sağlığı'],
+      fonts: DEJAVU,
+    },
+    {
+      companyName: 'شركة المثال',
+      // Brackets turn around in a right-to-left line. So would this slash, but the typeface has no mirror image of it.
+      query: 'أفضل بديل (HubSpot Marketing Hub) في دبي \u2215 الشارقة',
+      // Persian: the invisible mark between the halves only stops the letters around it from joining.
+      // Urdu: the typeface lacks two of its letters, and a joined word with a hole in it cannot be read.
+      competitor: 'نمونه\u200Cسازان / بہترین کلینک ہے',
+      cover: [fromTheLeft('شركة المثال'), 'acme.example.com'],
+      printed: [
+        // An English sentence keeps its order around an Arabic name, and an Arabic query around an English one.
+        `${fromTheLeft('شركة المثال')} ${MENTIONED}`,
+        `${fromTheLeft('في دبي \u2215 الشارقة')} (HubSpot Marketing Hub) ${fromTheLeft('أفضل بديل')}`,
+        `recommended instead: ${fromTheLeft('نمونهسازان')} / [Urdu or Pashto text]`,
+      ],
+      joined: ['ل', 'ا'],
+      fonts: DEJAVU,
+    },
+    {
+      // No typeface in the package has these letters. The domain stands in for the name.
+      companyName: '東京ウィジェット',
+      query: '東京で一番おすすめの ウィジェット会社、2026年版',
+      competitor: 'ウィジェット商会 (Widget\u2011Shokai) ✅',
+      cover: ['acme.example.com'],
+      printed: [
+        `acme.example.com ${MENTIONED}`,
+        'Query 1: [Japanese text] 2026 [Chinese or Japanese text]',
+        'recommended instead: [Japanese text] (Widget-Shokai) [symbol]',
+      ],
+      fonts: HELVETICA,
+    },
+  ])('prints a report about $companyName', async ({ companyName, query, competitor, cover, printed, joined = [], fonts }) => {
+    // The long link has no space to break at, and must still stay on the page.
+    const answer = { ...SNAPSHOT_FIXTURE.queryResults[0]!.providerResults[0]!, accuracyNotes: `See https://acme.example.com/${'reviews/'.repeat(20)}` }
+    const file = await writeSnapshotPdf({
+      ...SNAPSHOT_FIXTURE,
+      companyName,
+      queries: [query],
+      queryResults: [{ query, providerResults: [{ ...answer, recommendedCompetitors: [competitor] }] }],
+      summary: { ...SNAPSHOT_FIXTURE.summary, visibilityGap: `${companyName} ${MENTIONED}`, topCompetitors: [{ name: competitor, count: 1 }] },
+    }, path.join(tmpDir, 'printed', `${companyName}.pdf`))
+    const page = await readPrintedPdf(fs.readFileSync(file))
+
+    expect(page.title).toBe(`${companyName} AI Perception Snapshot`)
+    expect(page.lines.slice(1, page.lines.findIndex(line => line.startsWith('Generated:')))).toEqual(cover)
+    for (const text of printed) expect(page.lines.join(' ')).toContain(text)
+    for (const letter of joined) expect(page.shapesOf(letter)).toBeGreaterThan(1)
+    expect(page.rightEdge).toBeLessThanOrEqual(612 - 48)
+    expect(page.fonts).toEqual(fonts)
   })
 })
