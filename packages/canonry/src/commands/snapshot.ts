@@ -87,7 +87,7 @@ export async function createSnapshotReport(
   if (failed.length > 0) {
     // Text is a summary, and a filter behind stdout may keep one field, so the whole report gets a file of its own.
     const { dir, name } = path.parse(path.resolve(opts.outputPath ?? autoOutputPath(companyName, 'json')))
-    const file = path.join(dir, `${name}-${report.generatedAt.replace(/\W/g, '')}.json`)
+    const file = path.join(dir, `${name}-${String(report.generatedAt).replace(/\W/g, '')}.json`)
     // `wx` refuses to replace a file, which could hold earlier paid answers.
     const kept = await save('JSON', file, () => fs.writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' }))
     const printed = machine && printError === undefined

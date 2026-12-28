@@ -293,11 +293,12 @@ cnry activity [--since <iso>] --format json     # jobs needing attention across 
 
 `snapshot` prints its report before it writes a file, because its answers were
 paid for. A file or a stdout that cannot be written ends the command with exit
-`1` and `SNAPSHOT_SAVE_FAILED`. The full report then gets a JSON file of its
-own, which the message names, or is printed when that cannot be written either
-(on stderr if stdout failed). Do not run the command again for the missing file:
-that pays for new answers. `details.failed` lists each `file` with its `error`,
-`details.saved` the files that were written.
+`1` and `SNAPSHOT_SAVE_FAILED`. That includes a pipe whose reader, such as
+`head`, leaves before the whole report is written. The full report then gets a
+JSON file of its own, which the message names, or is printed when that cannot be
+written either (on stderr if stdout failed). Do not run the command again for
+the missing file: that pays for new answers. `details.failed` lists each `file`
+with its `error`, `details.saved` the files that were written.
 
 The PDF prints the Latin, Greek, Cyrillic, Arabic, Hebrew, Armenian and
 Georgian alphabets. Text it has no letters for, such as Chinese, Japanese,

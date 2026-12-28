@@ -103,6 +103,9 @@ const SNAPSHOT_FIXTURE: SnapshotReportDto = {
   },
 }
 
+/** What a server of another version could send: the answers, without fields that the command reads. */
+const LACKING_FIELDS = { companyName: 'Half a Report', queryResults: SNAPSHOT_FIXTURE.queryResults }
+
 /** Right-to-left text as a reader who goes from left to right meets it. */
 const fromTheLeft = (text: string) => [...text].reverse().join('')
 
@@ -142,7 +145,8 @@ describe('snapshot command', () => {
       skipAuth: true,
       onSnapshotRequested: async (input: SnapshotRequestDto) => {
         snapshotInputs.push(input)
-        return { ...SNAPSHOT_FIXTURE, companyName: input.companyName }
+        const { companyName } = input
+        return companyName === LACKING_FIELDS.companyName ? LACKING_FIELDS as SnapshotReportDto : { ...SNAPSHOT_FIXTURE, companyName }
       },
     })
     await app.listen({ host: '127.0.0.1', port: 0 })
@@ -327,7 +331,7 @@ describe('snapshot command', () => {
       expect(JSON.parse(json.stderr)).toEqual({
         error: {
           code: 'SNAPSHOT_SAVE_FAILED',
-          message: expect.stringMatching(/taken\.pdf: EISDIR.*The full report is in \S+\/taken-20260329T120000000Z\.json\. Running the command again would pay for new answers\.$/),
+          message: expect.stringMatching(/taken\.pdf: EISDIR.*The full report is in .+\/taken-20260329T120000000Z\.json\. Running the command again would pay for new answers\.$/),
           details: { failed: [pdfFailed], saved: [expect.stringMatching(/acme-corp-snapshot-[\d-]+\.pdf$/), kept] },
         },
       })
@@ -350,13 +354,20 @@ describe('snapshot command', () => {
       expect(text.stderr).toContain('The full report is printed above as JSON.')
       expect(fs.readFileSync(kept, 'utf-8')).toBe('earlier answers')
 
+      const lacking = await invokeCli(['snapshot', LACKING_FIELDS.companyName, '--domain', 'acme.example.com', '--output', 'lacking.md', '--format', 'text'])
+      expect(lacking.exitCode).toBe(1)
+      const answers = fs.readdirSync(tmpDir).filter(name => name.startsWith('lacking-'))
+      expect(answers.map(name => JSON.parse(fs.readFileSync(name, 'utf-8')))).toEqual([LACKING_FIELDS])
+
       // A full disk behind stdout, or a reader that has gone. Node says so only to those who listen for it.
       const pdf = path.resolve('acme.pdf')
       let pdfCameFirst = false
       const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(((_text: string, done: () => void) => {
         pdfCameFirst ||= fs.existsSync(pdf)
-        process.stdout.emit('error', new Error('ENOSPC: no space left on device, write'))
-        done()
+        process.nextTick(() => {
+          process.stdout.emit('error', new Error('ENOSPC: no space left on device, write'))
+          done()
+        })
         return false
       }) as typeof process.stdout.write)
       try {
