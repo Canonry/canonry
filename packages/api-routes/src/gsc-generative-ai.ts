@@ -1,11 +1,14 @@
-import { inclusiveDayCount, shiftIsoCalendarDate, type GscGenerativeAiPerformance } from '@canonry/canonry-contracts'
+import {
+  GscReportScopes, GscReportTypes, inclusiveDayCount, roundRatio, shiftIsoCalendarDate, type GscGenerativeAiPerformance,
+} from '@canonry/canonry-contracts'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { computeGscPeriodComparison } from './gsc-period-comparison.js'
-import { readGscAiDailyTotals } from './gsc-totals.js'
+import { readGscReportDays } from './gsc-totals.js'
 
 /**
- * How often Google showed the site in its generative AI features, over the days
- * of an inclusive window that a sync has read. Null when it has read none.
+ * How often Google showed the site in its generative AI features in web search
+ * (AI Overviews and AI Mode), over the days of an inclusive window that a sync
+ * has read. Null when it has read none.
  *
  * `earliestDataDate` is the project's first stored Search Console day. The first
  * sync reads every AI day Google has, but only a month of the search figures these
@@ -18,7 +21,7 @@ export function readGscGenerativeAi(
   endDate: string,
   earliestDataDate: string | null,
 ): GscGenerativeAiPerformance | null {
-  const read = readGscAiDailyTotals(db, projectId, '', endDate)
+  const read = readGscReportDays(db, projectId, { scope: GscReportScopes.generativeAi, type: GscReportTypes.web }, '', endDate)
   const from = earliestDataDate !== null && earliestDataDate > startDate ? earliestDataDate : startDate
   const daily = read.filter(day => day.date >= from)
   const [first] = daily
@@ -35,7 +38,7 @@ export function readGscGenerativeAi(
   return {
     window,
     totals: { clicks, impressions, ctr: clickRate(clicks, impressions), days: daily.length },
-    daily: daily.map(day => ({ ...day, ctr: clickRate(day.clicks, day.impressions) })),
+    daily: daily.map(({ date, clicks, impressions }) => ({ date, clicks, impressions, ctr: clickRate(clicks, impressions) })),
     periodComparison: comparesAiPeriods(span * 2 - bothPeriods.length, hadData)
       ? computeGscPeriodComparison(
           bothPeriods.map(day => ({ ...day, position: null, fromPropertyTotals: true })),
@@ -53,6 +56,16 @@ function comparesAiPeriods(unreadDays: number, hadData: boolean): boolean {
   return unreadDays === 0 && hadData
 }
 
-function clickRate(clicks: number, impressions: number): number {
+/** The part of all traffic that came from AI features. Null when the two cannot be compared. */
+export function gscAiShare(ai: number, overall: number, countedAlike: boolean): number | null {
+  return isPartOfTraffic(ai, overall, countedAlike) ? roundRatio(ai / overall, 'fraction') : null
+}
+
+/** A share needs some traffic, counted the same way as the part. A part larger than it was counted another way too. */
+function isPartOfTraffic(ai: number, overall: number, countedAlike: boolean): boolean {
+  return countedAlike && overall > 0 && ai <= overall
+}
+
+export function clickRate(clicks: number, impressions: number): number {
   return impressions > 0 ? clicks / impressions : 0
 }

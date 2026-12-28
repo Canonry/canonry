@@ -52,6 +52,15 @@ export interface GscReportResponse {
   responseAggregationType?: string
 }
 
+/** One page, country or device on one day. */
+export interface GscReportBreakdownRow {
+  date: string
+  value: string
+  clicks: number
+  impressions: number
+  position: number | null
+}
+
 export interface GscUrlInspectionResult {
   inspectionResult: {
     inspectionResultLink?: string

@@ -108,6 +108,12 @@ export const rules = [
     '!hadData ==> !outcome',
     'unreadDays === 0 && hadData ==> outcome',
   ]),
+  // Google counts a site once per search, or each of its pages. A share across the two would be made up.
+  rule(routes + 'gsc-generative-ai.ts', 'isPartOfTraffic(ai, overall, countedAlike)', [
+    '!countedAlike ==> !outcome',
+    'overall <= 0 || ai > overall ==> !outcome',
+    'countedAlike && overall > 0 && ai <= overall ==> outcome',
+  ]),
   rule(routes + 'analytics.ts', 'bucketSizeForSpan(spanDays)', [
     '(outcome === 1) === (spanDays <= 14)',
     '(outcome === 7) === (spanDays > 14 && spanDays <= 60)',

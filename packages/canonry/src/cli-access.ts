@@ -234,6 +234,7 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'google-ads.snapshots': 'stored',
   'google-ads.status': 'stored',
   'google-ads.sync': 'write',
+  'google.ai-performance': 'stored',
   'google.connect': 'write',
   'google.coverage': 'stored',
   'google.coverage-history': 'stored',

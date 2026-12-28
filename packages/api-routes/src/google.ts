@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import { gbpLocalPostsRoutes } from './gbp-local-posts.js'
 import { eq, and, desc, sql, inArray } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import type { ZodType } from 'zod'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
   parseDecimalInteger,
@@ -24,7 +25,8 @@ import {
   gscSubmitSitemapsRequestDtoSchema,
   gscPerformanceOrderBySchema, gscPositionBandSchema, GscPositionBands, reportMonthSchema,
   GSC_AI_START_DATE, GSC_DASHBOARD_MAX_DAYS, GscReportScopes, GscReportTypes, GscReportDimensions,
-  gscReportTextParamsSchema, gscReportValidationError, isGscPlatformProperty, type GscReportDto,
+  gscAiPerformanceTextParamsSchema, gscReportTextParamsSchema, gscReportValidationError, isGscPlatformProperty,
+  type GscAiPerformanceDto, type GscReportDto,
   formatIsoDateInTimeZone,
   linearTrend,
   calendarDateRange,
@@ -46,6 +48,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import { computeGscPeriodComparison, type GscComparisonBasis } from './gsc-period-comparison.js'
+import { readGscAiPerformance } from './gsc-ai-performance.js'
 import { readGscGenerativeAi } from './gsc-generative-ai.js'
 import { readGscReport } from './gsc-report.js'
 import { parseGbpMetricsDays, readGbpDailyMetrics } from './gbp-daily-metrics.js'
@@ -1092,15 +1095,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       requireAdminSession(request)
       requirePaidReadScope(request, [], 'Live Search Console reports require full-instance authority.')
       const project = resolveProject(app.db, request.params.name)
-      const parsed = gscReportTextParamsSchema.safeParse(request.query)
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0]!
-        throw validationError(`Invalid Search Console report ${issue.path.join('.') || 'parameters'}: ${issue.message}`)
-      }
       const {
         startDate, endDate, siteUrl: platform, scope = GscReportScopes.generativeAi, view,
         type = GscReportTypes.web, dimension = GscReportDimensions.date, limit = 100, offset = 0,
-      } = parsed.data
+      } = parseGscReportParams(gscReportTextParamsSchema, request.query)
       assertForwardRange(startDate, endDate)
       if (scope === GscReportScopes.generativeAi && startDate < GSC_AI_START_DATE) {
         throw validationError(`Generative AI data starts on ${GSC_AI_START_DATE}. Choose a later start date.`)
@@ -1123,6 +1121,24 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       } catch (err) {
         throw gscErrorToAppError(err, 'Failed to read Search Console performance', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
       }
+    },
+  )
+
+  // The same report as every sync saves it, for the website the project follows.
+  app.get<{ Params: { name: string }; Querystring: Record<string, unknown> }>(
+    '/projects/:name/google/gsc/ai-performance', async (request): Promise<GscAiPerformanceDto> => {
+      const project = resolveProject(app.db, request.params.name)
+      const {
+        window = 'all', startDate, endDate, scope = GscReportScopes.generativeAi, type = GscReportTypes.web,
+        dimension = GscReportDimensions.page, limit = 100, offset = 0,
+      } = parseGscReportParams(gscAiPerformanceTextParamsSchema, request.query)
+      assertForwardRange(startDate, endDate)
+      const problem = gscReportValidationError({ scope, type, dimension })
+      if (problem) throw validationError(problem)
+      // Every saved day includes those past the last one with search data.
+      const latest = window === 'all' ? null : readLatestGscDataDate(app.db, project.id)
+      const range = resolveGscRequestWindow(window, latest, gscToday(), startDate, endDate)
+      return readGscAiPerformance(app.db, project.id, range, { scope, type, dimension, limit, offset })
     },
   )
 
@@ -3324,6 +3340,13 @@ function reviewIdentity(review: { locationName: string; reviewerName: string | n
   const created = review.createTime === null ? Number.NaN : Date.parse(review.createTime)
   if (!reviewer || !Number.isFinite(created)) return null
   return `${review.locationName}\n${reviewer}\n${Math.floor(created / 1000)}`
+}
+
+function parseGscReportParams<Params>(schema: ZodType<Params>, query: Record<string, unknown>): Params {
+  const parsed = schema.safeParse(query)
+  if (parsed.success) return parsed.data
+  const issue = parsed.error.issues[0]!
+  throw validationError(`Invalid Search Console report ${issue.path.join('.') || 'parameters'}: ${issue.message}`)
 }
 
 /** Large decimal page bounds mean all rows or a page beyond the end. */

@@ -1,7 +1,7 @@
 import { and, asc, eq, sql, max, min } from 'drizzle-orm'
-import { gscAiDailyTotals, gscDailyTotals, gscQueryDailyTotals, gscSearchData, gscDataWatermarks } from '@canonry/canonry-db'
+import { gscDailyTotals, gscQueryDailyTotals, gscReportDays, gscSearchData, gscDataWatermarks } from '@canonry/canonry-db'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { shiftIsoCalendarDate, type MetricsWindow } from '@canonry/canonry-contracts'
+import { shiftIsoCalendarDate, type GscAiPerformanceDto, type MetricsWindow } from '@canonry/canonry-contracts'
 
 export interface GscDailyTotal {
   date: string
@@ -305,34 +305,33 @@ export function readGscDailyTotals(
   })
 }
 
-export type GscAiDailyTotal = Omit<GscDailyTotal, 'position'>
+export type GscReportDay = typeof gscReportDays.$inferSelect
 
 /**
- * Read the daily totals of Google's generative AI features over an inclusive
- * window, ordered by date. `readGscDailyTotals` already includes them. A day
+ * Read the saved days of one report over an inclusive window, ordered by date:
+ * Google's generative AI features, or all traffic, in one search type. A day
  * without an impression has a row with zeros; a day without a row was not read.
  */
-export function readGscAiDailyTotals(
+export function readGscReportDays(
   db: DatabaseClient,
   projectId: string,
+  { scope, type }: Pick<GscAiPerformanceDto, 'scope' | 'type'>,
   startDate: string,
   endDate: string,
-): GscAiDailyTotal[] {
+): GscReportDay[] {
   return db
-    .select({
-      date: gscAiDailyTotals.date,
-      clicks: gscAiDailyTotals.clicks,
-      impressions: gscAiDailyTotals.impressions,
-    })
-    .from(gscAiDailyTotals)
+    .select()
+    .from(gscReportDays)
     .where(
       and(
-        eq(gscAiDailyTotals.projectId, projectId),
-        sql`${gscAiDailyTotals.date} >= ${startDate}`,
-        sql`${gscAiDailyTotals.date} <= ${endDate}`,
+        eq(gscReportDays.projectId, projectId),
+        eq(gscReportDays.scope, scope),
+        eq(gscReportDays.searchType, type),
+        sql`${gscReportDays.date} >= ${startDate}`,
+        sql`${gscReportDays.date} <= ${endDate}`,
       ),
     )
-    .orderBy(asc(gscAiDailyTotals.date))
+    .orderBy(asc(gscReportDays.date))
     .all()
 }
 

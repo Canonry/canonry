@@ -33,7 +33,7 @@ export const indexes = {
     ['GbpSection', 'evidenceLocationSet', 'evidenceLocations', 'locationName'],
     ['buildProfileRows', 'lodgingByLocation', 'lodging', 'locationName', '*'],
   ],
-  'apps/web/src/components/project/GscLiveReport.tsx': [
+  'apps/web/src/components/project/GscAiPerformance.tsx': [
     ['PerformanceChart', 'byDate', 'daily', 'date', '*'],
   ],
   'apps/web/src/components/project/ResearchQueriesSection.tsx': [

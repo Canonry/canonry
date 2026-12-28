@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createDemoServer } from '../src/demo-server.js'
-import { gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, trafficPagesResponseSchema, aiReferralEngineSchema } from '@canonry/canonry-contracts'
+import { gscAiPerformanceDtoSchema, gscPerformanceDailyDtoSchema, gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, trafficPagesResponseSchema, aiReferralEngineSchema } from '@canonry/canonry-contracts'
 
 const dir = mkdtempSync(join(tmpdir(), 'canonry-demo-integration-'))
 // The sample is seeded relative to this instant, so its dates stay fixed.
@@ -61,6 +61,35 @@ describe('populated demo integration', () => {
     expect(day.nextOffset).toBeNull()
     const empty = await report({ startDate: '2026-12-07', endDate: '2026-12-09' })
     expect(empty).toMatchObject({ rows: [], nextOffset: null, dashboard: { totals: null, daily: [], overall: null, clickShare: null, impressionShare: null } })
+    expect(network).not.toHaveBeenCalled()
+  })
+  it.each(['summit-roofing', 'harbor-resorts'])('serves the saved report on AI features for %s with the figures of its other Search Console pages', async name => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+    const read = async (path: string) => {
+      const response = await app.inject(`/api/v1/projects/${name}/google/gsc/${path}`)
+      expect(response.statusCode, response.body).toBe(200)
+      return response.json()
+    }
+    const saved = async (query = '') => gscAiPerformanceDtoSchema.parse(await read(`ai-performance?window=7d${query}`))
+    const daily = gscPerformanceDailyDtoSchema.parse(await read('performance/daily?window=7d'))
+    const [ai, all] = [await saved(), await saved('&scope=overall')]
+    expect(ai.siteUrl).toBe(`sc-domain:${name}.example`)
+    expect(ai.dashboard.daily).toHaveLength(7)
+    // Overview shows the same part of the same search traffic, and the Performance tab all of it.
+    const { clicks, impressions } = ai.dashboard.totals!
+    expect(daily.generativeAi!.totals).toMatchObject({ clicks, impressions })
+    expect(all.dashboard.totals).toMatchObject({ clicks: daily.totals.clicks, impressions: daily.totals.impressions })
+    expect(ai.dashboard.overall).toEqual(all.dashboard.totals)
+    expect(ai.dashboard.impressionShare).toBeCloseTo(impressions / daily.totals.impressions, 5)
+    // Every page, country and device adds up to the period.
+    for (const query of ['', '&dimension=country', '&dimension=device', '&type=discover', '&type=webMultimodal&scope=overall']) {
+      const { rows, dashboard, totalRows } = await saved(query)
+      expect(rows.length, query).toBe(totalRows)
+      expect(rows.reduce((sum, row) => sum + row.clicks, 0), query).toBe(dashboard.totals!.clicks)
+      expect(rows.reduce((sum, row) => sum + row.impressions, 0), query).toBe(dashboard.totals!.impressions)
+    }
+    expect((await saved('&scope=overall&dimension=query')).rows.length).toBeGreaterThan(0)
     expect(network).not.toHaveBeenCalled()
   })
   it('refuses unsupported AI evidence and another project’s platform while keeping valid Google reads available', async () => {

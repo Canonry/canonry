@@ -50,6 +50,7 @@ export const numberRules = [
   rule(contracts + 'money.ts', 'microsToDollars', `(divide micros ${fp(1e6)})`, ['MICROS_PER_UNIT']),
   rule(contracts + 'ads.ts', 'adsCtr', rate('clicks', 'impressions', 'none')),
   rule('packages/api-routes/src/bing-data.ts', 'ctrOf', rate('clicks', 'impressions', zero)),
+  rule('packages/api-routes/src/gsc-generative-ai.ts', 'clickRate', rate('clicks', 'impressions', zero)),
   rule(intel + 'health.ts', 'citedRateOver', rate('cited', 'measured', 'none')),
   rule(contracts + 'ratio-unit.ts', 'clamp01', clamp),
   rule(intel + 'movement-summary.ts', 'movementTone',

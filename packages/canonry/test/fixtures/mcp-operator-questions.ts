@@ -10,6 +10,8 @@ export const operatorQuestions = [
   ['Show GSC queries and pages together.', 'canonry_gsc_query_pages'],
   ['What was our total CTR in GSC?', 'canonry_gsc_performance_daily'],
   ['Show daily Search Console impressions.', 'canonry_gsc_performance_daily'],
+  ['How many clicks did Google AI Overviews send us?', 'canonry_gsc_ai_performance'],
+  ['Show our Search Console impressions in AI Mode.', 'canonry_gsc_ai_performance'],
   ['Which GSC URLs were de-indexed?', 'canonry_gsc_deindexed'],
   ['Show saved GSC URL inspections.', 'canonry_gsc_inspections'],
   ['How does GSC coverage trend?', 'canonry_gsc_coverage_history'],

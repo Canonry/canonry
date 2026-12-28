@@ -45,7 +45,7 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
         'Open project reports from the sidebar or the menu on your phone.',
         'Activity has Visitors, Pages and Social reports. When Amplitude is connected too, choose the source at the top. Each keeps its own units.',
         'In Activity → Social, see the visits each platform sends, ads included.',
-        'In Search engines, choose a Google or Bing report and filter its results.',
+        'In Search engines, choose a Google or Bing report and filter its results. AI performance is open to everyone who can see the project: which pages, countries and devices bring clicks from Google’s AI answers.',
         'In AI Visibility, pick Mentioned, Cited or Share of voice to chart it beside the brands and AI engines. Competitors has its own page.',
         'Runs shows every project’s latest check, its answers and its schedule. Open a project there for its past checks.',
         'Backlinks shows a Domain authority score from 0 to 100, worked out from Common Crawl’s public link data.',

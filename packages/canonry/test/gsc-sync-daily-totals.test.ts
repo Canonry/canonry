@@ -1,13 +1,14 @@
 import * as google from '@canonry/canonry-integration-google'
 import { describe, it, test, expect, beforeEach, onTestFinished, vi } from 'vitest'
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
   projects,
   runs,
   gscSearchData,
-  gscAiDailyTotals,
+  gscReportBreakdowns,
+  gscReportDays,
   gscDailyTotals,
   gscQueryDailyTotals,
   gscDataWatermarks,
@@ -19,12 +20,14 @@ import { executeGscSync } from '../src/gsc-sync.js'
 // --- mock the integration HTTP clients (no network in unit tests) ---
 const fetchSearchAnalyticsMock = vi.fn()
 const fetchGscReportMock = vi.fn<typeof google.fetchGscReport>()
+const fetchGscReportBreakdownMock = vi.fn<typeof google.fetchGscReportBreakdown>()
 const inspectUrlMock = vi.fn()
 const refreshAccessTokenMock = vi.fn()
 
 beforeEach(() => {
   vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(fetchSearchAnalyticsMock)
   vi.spyOn(google, 'fetchGscReport').mockImplementation(fetchGscReportMock)
+  vi.spyOn(google, 'fetchGscReportBreakdown').mockImplementation(fetchGscReportBreakdownMock)
   vi.spyOn(google, 'inspectUrl').mockImplementation(inspectUrlMock)
   vi.spyOn(google, 'refreshAccessToken').mockImplementation(refreshAccessTokenMock)
   vi.spyOn(google, 'listSitemaps').mockResolvedValue([])
@@ -103,6 +106,7 @@ function testConfig(): CanonryConfig {
 beforeEach(() => {
   vi.clearAllMocks()
   fetchGscReportMock.mockResolvedValue({})
+  fetchGscReportBreakdownMock.mockResolvedValue([])
   // No URL inspections (keeps the secondary inspection pass a no-op).
   inspectUrlMock.mockResolvedValue({
     inspectionResult: { indexStatusResult: { indexingState: 'INDEXING_ALLOWED' } },
@@ -304,8 +308,15 @@ describe('executeGscSync — days since the last sync', () => {
   })
 })
 
-describe('executeGscSync — Google AI daily totals', () => {
+describe('executeGscSync — Google AI performance', () => {
   type Days = Record<string, [clicks: number, impressions: number]>
+  /** What Google answers for each report, by scope and search type. A report left out has no days. */
+  type Reports = Record<string, Days | Error>
+  const HOME = `https://${DOMAIN}/`
+  const refused = new google.GoogleApiError('Search Console refused the report', 403)
+  /** What the run says of its reports: the days each covers, null for one that Google did not give. */
+  const covered = (run: Pick<typeof runs.$inferSelect, 'syncSummary'>) => run.syncSummary?.type === 'gsc'
+    ? Object.fromEntries(run.syncSummary.aiPerformance!.map(({ scope, type, days }) => [`${scope} ${type}`, days])) : undefined
 
   function setup() {
     const db = createTestDatabase()
@@ -315,27 +326,46 @@ describe('executeGscSync — Google AI daily totals', () => {
       db.$client.close()
     })
     seedProject(db)
+    const ofReport = (report: string) => {
+      const [scope, type] = report.split(' ')
+      return and(eq(gscReportDays.projectId, 'proj_gsc'), eq(gscReportDays.scope, scope as 'overall'), eq(gscReportDays.searchType, type as 'web'))
+    }
     return {
       db,
       /** `searchThrough` is the last day Google has search figures for. */
-      async sync(id: string, now: string, searchThrough: string | null, answer: Days | Error) {
+      async sync(id: string, now: string, searchThrough: string | null, answers: Reports, full = false) {
         vi.setSystemTime(new Date(now))
         fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, { dimensions, startDate, endDate }: { dimensions?: string[]; startDate: string; endDate: string }) =>
           dimensions?.join() === 'date' && searchThrough !== null && startDate <= searchThrough && searchThrough <= endDate
             ? [{ keys: [searchThrough], clicks: 5, impressions: 100, ctr: 0.05, position: 4 }] : [])
-        fetchGscReportMock.mockReset().mockImplementation(async () => {
-          if (answer instanceof Error) throw answer
-          const rows = Object.entries(answer).map(([date, [clicks, impressions]]) => ({ keys: [date], clicks, impressions, ctr: clicks / impressions }))
-          return rows.length > 0 ? { rows } : {}
+        const answer = ({ scope, type }: { scope: string; type: string }): Days => {
+          const days = answers[`${scope} ${type}`] ?? {}
+          if (days instanceof Error) throw days
+          return days
+        }
+        fetchGscReportMock.mockReset().mockImplementation(async (_token, _property, report) => {
+          const rows = Object.entries(answer(report)).map(([date, [clicks, impressions]]) => ({
+            keys: [date], clicks, impressions, ctr: clicks / impressions, ...(report.scope === 'overall' && { position: 3.5 }),
+          }))
+          return { responseAggregationType: 'byProperty', ...(rows.length > 0 && { rows }) }
         })
+        // One page, one country and one device have all of a day.
+        fetchGscReportBreakdownMock.mockReset().mockImplementation(async (_token, _property, report) =>
+          Object.entries(answer(report)).filter(([date]) => date >= report.startDate && date <= report.endDate).map(([date, [clicks, impressions]]) => ({
+            date, value: { page: HOME, country: 'usa', device: 'MOBILE' }[report.dimension], clicks, impressions, position: report.scope === 'overall' ? 3.5 : null,
+          })))
         seedRun(db, id)
-        await executeGscSync(db, id, 'proj_gsc', { config: testConfig(), days: 7 })
+        await executeGscSync(db, id, 'proj_gsc', { config: testConfig(), days: 7, full })
         return db.select().from(runs).where(eq(runs.id, id)).get()!
       },
-      stored: () => db.select().from(gscAiDailyTotals).where(eq(gscAiDailyTotals.projectId, 'proj_gsc')).orderBy(asc(gscAiDailyTotals.date)).all()
+      stored: (report = AI) => db.select().from(gscReportDays).where(ofReport(report)).orderBy(asc(gscReportDays.date)).all()
         .map(({ date, clicks, impressions }) => ({ date, clicks, impressions })),
+      /** The days each breakdown was asked for, in the order of the requests. */
+      asked: (dimension: string, report = AI) => fetchGscReportBreakdownMock.mock.calls
+        .filter(([, , opts]) => `${opts.scope} ${opts.type}` === report && opts.dimension === dimension).map(([, , opts]) => [opts.startDate, opts.endDate]),
     }
   }
+  const AI = 'generativeAi web'
 
   /** One row for each day of the range, zero unless named. */
   const days = (from: string, through: string, named: Days = {}) =>
@@ -347,47 +377,149 @@ describe('executeGscSync — Google AI daily totals', () => {
       id: 'proj_other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example.com', country: 'US', language: 'en',
       createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z',
     }).run()
-    db.insert(gscAiDailyTotals).values({ id: 'other', projectId: 'proj_other', date: '2026-11-20', clicks: 9, impressions: 90, createdAt: '2026-11-21T00:00:00Z' }).run()
+    db.insert(gscReportDays).values({ projectId: 'proj_other', scope: 'generativeAi', searchType: 'web', date: '2026-11-20', clicks: 9, impressions: 90, createdAt: '2026-11-21T00:00:00Z' }).run()
 
     // The evening of the 28th on Google's Pacific calendar. Google already has the 27th, a day earlier than usual.
-    const first = await sync('run_first', '2026-11-29T05:00:00Z', '2026-11-27', { '2026-05-20': [0, 5], '2026-11-27': [2, 40] })
-    expect(fetchGscReportMock).toHaveBeenCalledExactlyOnceWith('tok', PROPERTY, {
-      startDate: GSC_AI_START_DATE, endDate: '2026-11-28', scope: 'generativeAi', type: 'web', dimension: 'date', limit: 1000, offset: 0,
-    })
+    const first = await sync('run_first', '2026-11-29T05:00:00Z', '2026-11-27', { [AI]: { '2026-05-20': [0, 5], '2026-11-27': [2, 40] } })
     expect(stored()).toEqual(days('2026-05-18', '2026-11-27', { '2026-05-20': [0, 5], '2026-11-27': [2, 40] }))
-    expect(first.syncSummary).toMatchObject({ generativeAiDays: 194 })
+    expect(covered(first)).toMatchObject({ [AI]: 194 })
 
     // Five days later it has corrected the 27th. It gave nothing since: zeros up to its usual three days, unread after them.
     const corrected: Days = { '2026-05-20': [0, 5], '2026-11-27': [3, 44] }
-    await sync('run_second', '2026-12-04T05:00:00Z', '2026-12-02', corrected)
+    await sync('run_second', '2026-12-04T05:00:00Z', '2026-12-02', { [AI]: corrected })
     expect(stored()).toEqual(days('2026-05-18', '2026-11-30', corrected))
 
     // Now Google is late. Its search figures stop at the 2nd, so the AI days after that may only be late too.
-    await sync('run_late', '2026-12-10T05:00:00Z', '2026-12-02', corrected)
+    await sync('run_late', '2026-12-10T05:00:00Z', '2026-12-02', { [AI]: corrected })
     const kept = days('2026-05-18', '2026-12-02', corrected)
     expect(stored()).toEqual(kept)
 
     // Neither a sync that began earlier and ends now, nor a read that fails or comes back empty, takes a day back.
-    await sync('run_overtaken', '2026-12-04T05:00:00Z', '2026-12-02', corrected)
+    await sync('run_overtaken', '2026-12-04T05:00:00Z', '2026-12-02', { [AI]: corrected })
     expect(stored()).toEqual(kept)
-    for (const [id, answer] of [['run_failed', new Error('Search Console refused the report')], ['run_empty', {}]] as const) {
-      expect(await sync(id, '2026-12-11T05:00:00Z', '2026-12-08', answer)).toMatchObject({ status: 'completed', syncSummary: { generativeAiDays: null } })
+    for (const [id, answer] of [['run_failed', refused], ['run_empty', {}]] as const) {
+      const run = await sync(id, '2026-12-11T05:00:00Z', '2026-12-08', { [AI]: answer })
+      expect(run.status).toBe('completed')
+      expect(covered(run)).toMatchObject({ [AI]: null, 'overall web': 204 })
       expect(stored(), id).toEqual(kept)
     }
 
     // Google keeps 16 months. The days before them stay as they were stored.
-    await sync('run_later', '2027-12-02T05:00:00Z', '2027-11-28', { '2027-11-28': [1, 8] })
+    await sync('run_later', '2027-12-02T05:00:00Z', '2027-11-28', { [AI]: { '2027-11-28': [1, 8] } })
     expect(fetchGscReportMock.mock.lastCall?.[2]).toMatchObject({ startDate: '2026-08-08', endDate: '2027-12-01' })
     expect(stored()).toEqual([...kept.filter(day => day.date < '2026-08-08'), ...days('2026-08-08', '2027-11-28', { '2027-11-28': [1, 8] })])
-    expect(db.select().from(gscAiDailyTotals).where(eq(gscAiDailyTotals.projectId, 'proj_other')).all()).toMatchObject([{ id: 'other', impressions: 90 }])
+    expect(db.select().from(gscReportDays).where(eq(gscReportDays.projectId, 'proj_other')).all()).toMatchObject([{ date: '2026-11-20', impressions: 90 }])
   })
 
   it('stores zeros for a site that Google shows only in search, and nothing for one that it never showed', async () => {
     const { sync, stored } = setup()
-    expect(await sync('run_new_site', '2026-11-29T05:00:00Z', null, {})).toMatchObject({ status: 'completed', syncSummary: { generativeAiDays: 0 } })
+    expect(covered(await sync('run_new_site', '2026-11-29T05:00:00Z', null, {}))).toMatchObject({ [AI]: 0, 'overall web': 0 })
     expect(stored()).toEqual([])
     await sync('run_in_search', '2026-11-29T05:00:00Z', '2026-11-20', {})
     expect(stored()).toEqual(days('2026-05-18', '2026-11-20'))
+    // A day without an impression has no pages to ask for.
+    expect(fetchGscReportBreakdownMock).not.toHaveBeenCalled()
+  })
+
+  it('saves the AI figures and all traffic of Web, Multimodal search and Discover, with the parts Google has for each', async () => {
+    const { db, sync, stored } = setup()
+    const saved = ['web', 'webMultimodal', 'discover'].flatMap(type => [`generativeAi ${type}`, `overall ${type}`])
+    // One that Google refuses keeps none of the others back.
+    const run = await sync('run_all', '2026-11-29T05:00:00Z', '2026-11-26', Object.fromEntries(saved.map((report, i) =>
+      [report, report === 'overall webMultimodal' ? refused : { '2026-11-26': [i, 100 + i] }])))
+    expect(run.status).toBe('completed')
+    expect(covered(run)).toEqual(Object.fromEntries(saved.map(report => [report, report === 'overall webMultimodal' ? null : 193])))
+    // One request reads the total of every day.
+    expect(fetchGscReportMock.mock.calls.map(([token, property, report]) => [token, property, report])).toEqual(saved.map(report => ['tok', PROPERTY, {
+      startDate: GSC_AI_START_DATE, endDate: '2026-11-28', scope: report.split(' ')[0], type: report.split(' ')[1], dimension: 'date', limit: 1000, offset: 0,
+    }]))
+    expect(saved.map(report => stored(report).at(-1))).toEqual(saved.map((report, i) =>
+      report === 'overall webMultimodal' ? undefined : { date: '2026-11-26', clicks: i, impressions: 100 + i }))
+    expect(db.select().from(gscReportDays).where(eq(gscReportDays.date, '2026-11-26')).all().filter(day => day.searchType === 'web')).toEqual([
+      { projectId: 'proj_gsc', scope: 'generativeAi', searchType: 'web', date: '2026-11-26', clicks: 0, impressions: 100, position: null, aggregation: 'byProperty', createdAt: expect.any(String) },
+      { projectId: 'proj_gsc', scope: 'overall', searchType: 'web', date: '2026-11-26', clicks: 1, impressions: 101, position: 3.5, aggregation: 'byProperty', createdAt: expect.any(String) },
+    ])
+    // Discover has no devices.
+    expect(db.select().from(gscReportBreakdowns).all().map(({ scope, searchType, dimension, value, date, clicks, position }) => [`${scope} ${searchType}`, dimension, value, date, clicks, position]).sort())
+      .toEqual(saved.flatMap((report, i) => report === 'overall webMultimodal' ? [] : [
+        ['country', 'usa'], ...(report.endsWith('discover') ? [] : [['device', 'MOBILE']]), ['page', HOME],
+      ].map(([dimension, value]) => [report, dimension, value, '2026-11-26', i, report.startsWith('overall') ? 3.5 : null])).sort())
+  })
+
+  it('reads again only the days that are new or that Google corrected', async () => {
+    const { db, sync, asked } = setup()
+    const first: Days = { '2026-07-01': [1, 10], '2026-11-25': [2, 20], '2026-11-26': [3, 30] }
+    await sync('run_first', '2026-11-29T05:00:00Z', '2026-11-26', { [AI]: first })
+    // One request reads at most 30 days, the newest first, and none asks for a stretch without an impression.
+    expect(asked('page')).toEqual([['2026-10-28', '2026-11-26'], ['2026-06-30', '2026-07-29']])
+    expect(asked('device')).toEqual(asked('page'))
+
+    const pages = () => db.select().from(gscReportBreakdowns).where(eq(gscReportBreakdowns.dimension, 'page')).orderBy(asc(gscReportBreakdowns.date)).all()
+      .map(({ date, value, clicks, impressions }) => [date, value, clicks, impressions])
+    // The 25th now belongs to another page. Its own figures changed, so it is read again, and July is not.
+    const second: Days = { ...first, '2026-11-25': [4, 40], '2026-11-27': [5, 50] }
+    const read = fetchGscReportBreakdownMock
+    const answers = sync('run_second', '2026-11-30T05:00:00Z', '2026-11-27', { [AI]: second })
+    read.mockImplementation(async (_token, _property, { dimension, startDate, endDate }) => Object.entries(second)
+      .filter(([date]) => date >= startDate && date <= endDate)
+      .map(([date, [clicks, impressions]]) => ({ date, value: dimension === 'page' ? `${HOME}new` : 'usa', clicks, impressions, position: null })))
+    await answers
+    expect(asked('page')).toEqual([['2026-11-25', '2026-11-27']])
+    expect(pages()).toEqual([
+      ['2026-07-01', HOME, 1, 10], ['2026-11-25', `${HOME}new`, 4, 40], ['2026-11-26', `${HOME}new`, 3, 30], ['2026-11-27', `${HOME}new`, 5, 50],
+    ])
+
+    await sync('run_same', '2026-11-30T06:00:00Z', '2026-11-27', { [AI]: second })
+    expect(fetchGscReportBreakdownMock).not.toHaveBeenCalled()
+
+    // A full sync asks for every day again, because Google can move clicks to another page and leave the day's total as it was.
+    await sync('run_full', '2026-11-30T07:00:00Z', '2026-11-27', { [AI]: second }, true)
+    expect(asked('page')).toEqual([['2026-10-29', '2026-11-27'], ['2026-07-01', '2026-07-30']])
+    expect(pages()).toEqual(Object.entries(second).map(([date, [clicks, impressions]]) => [date, HOME, clicks, impressions]))
+  })
+
+  it('keeps one of a row that Google repeats, as it can when an answer has several pages', async () => {
+    const { db, sync } = setup()
+    const answers = sync('run_repeated', '2026-11-29T05:00:00Z', '2026-11-26', { [AI]: { '2026-11-26': [3, 30] } })
+    fetchGscReportBreakdownMock.mockImplementation(async () => ['a', 'b', 'a'].map(value => ({ date: '2026-11-26', value, clicks: 1, impressions: 10, position: null })))
+    expect(covered(await answers)).toMatchObject({ [AI]: 193 })
+    expect(db.select().from(gscReportBreakdowns).where(eq(gscReportBreakdowns.dimension, 'page')).all().map(row => row.value).sort()).toEqual(['a', 'b'])
+  })
+
+  it('leaves the other reports to the next sync when Google does not answer at all', async () => {
+    const { sync, stored } = setup()
+    const silent = new Error('Could not reach www.googleapis.com')
+    const day: Days = { '2026-11-26': [1, 10] }
+    const run = await sync('run_silent', '2026-11-29T05:00:00Z', '2026-11-26', { [AI]: day, 'overall web': silent, 'generativeAi discover': day })
+    // Each would take minutes to fail as well. The search figures of this sync stay.
+    expect(run.status).toBe('completed')
+    expect(fetchGscReportMock).toHaveBeenCalledTimes(2)
+    expect(covered(run)).toEqual({
+      [AI]: 193, 'overall web': null, 'generativeAi webMultimodal': null, 'overall webMultimodal': null, 'generativeAi discover': null, 'overall discover': null,
+    })
+    expect(covered(await sync('run_next', '2026-11-29T06:00:00Z', '2026-11-26', { [AI]: day, 'generativeAi discover': day }))).toMatchObject({ 'overall web': 192, 'generativeAi discover': 193 })
+    expect(stored('generativeAi discover').at(-1)).toEqual({ date: '2026-11-26', clicks: 1, impressions: 10 })
+  })
+
+  it('keeps the newest stretches of a history that breaks off, and the next sync reads the rest', async () => {
+    const { sync, stored, asked } = setup()
+    const busy = (through: string): Days => Object.fromEntries(calendarDateRange('2026-05-18', through).map(date => [date, [1, 10]]))
+    const refuse = (after: number) => {
+      const answer = fetchGscReportBreakdownMock.getMockImplementation()!
+      let pages = 0
+      fetchGscReportBreakdownMock.mockImplementation(async (...args) => {
+        if (args[2].dimension === 'page' && ++pages > after) throw refused
+        return answer(...args)
+      })
+    }
+    const broken = sync('run_broken', '2026-11-29T05:00:00Z', '2026-11-26', { [AI]: busy('2026-11-26') })
+    refuse(2)
+    expect(covered(await broken)).toMatchObject({ [AI]: null, 'overall web': 192 })
+    expect(stored()).toEqual(days('2026-09-28', '2026-11-26', busy('2026-11-26')))
+
+    expect(covered(await sync('run_rest', '2026-12-01T05:00:00Z', '2026-11-28', { [AI]: busy('2026-11-28') }))).toMatchObject({ [AI]: 195 })
+    expect(stored()).toEqual(days('2026-05-18', '2026-11-28', busy('2026-11-28')))
+    expect(asked('page')).toEqual([['2026-11-27', '2026-11-28'], ['2026-08-29', '2026-09-27'], ['2026-07-30', '2026-08-28'], ['2026-06-30', '2026-07-29'], ['2026-05-31', '2026-06-29'], ['2026-05-18', '2026-05-30']])
   })
 })
 

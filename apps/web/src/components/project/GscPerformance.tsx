@@ -534,7 +534,7 @@ function GscLists({ projectName, report }: { projectName: string; report: GscPer
   const notes = {
     queries: [
       totals?.truncated && `The ${LIST_LIMIT} queries with the most clicks of ${totals.totalMatching.toLocaleString('en-US')}. Search and sorting cover these.`,
-      !day && queriesFrom && measuredDays[0] && measuredDays[0].date < queriesFrom && `Saved queries start ${formatChartDateLabel(queriesFrom)}.`,
+      !day && queriesFrom && measuredDays[0] && measuredDays[0].date < queriesFrom && `Queries start ${formatChartDateLabel(queriesFrom)}.`,
       totals?.rows.some(row => row.source !== 'google') && 'On days without Google’s own total for a query, one search that showed two pages counts twice.',
     ].filter(Boolean).join(' '),
     pairs: report.pairs.data?.truncated ? `The ${LIST_LIMIT} with the most clicks of ${report.pairs.data.totalMatching.toLocaleString('en-US')}. Sorting covers these, and the filters cover all.` : '',

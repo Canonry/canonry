@@ -41,14 +41,20 @@ cnry google performance <project> --start 2026-06-01 --end 2026-06-30 --order-by
 cnry google query-totals <project> --window 30d        # one row per named query (not a property total)
 ```
 
-### Read live AI and platform performance
+### Read performance in Google's AI features
 
-With administrator access, use `cnry google report <project> --start 2026-11-01 --end 2026-11-30 --dashboard --dimension page`.
-For MCP, call `canonry_gsc_report` with `view: "dashboard"` and `dimension: "page"`.
-Use the full-period totals and daily results in `dashboard`. Only the breakdown in `rows` uses pagination.
+Every sync saves how the website does in AI Overviews and AI Mode, Lens and Circle to Search, and Discover. Read it without a request to Google:
+
+```bash
+cnry google ai-performance <project> --window 30d                           # pages in AI Overviews and AI Mode
+cnry google ai-performance <project> --type discover --dimension country    # another search type and breakdown
+```
+
+For MCP, call `canonry_gsc_ai_performance`. Use the period totals and daily results in `dashboard`. Only the breakdown in `rows` uses pagination.
 Overall includes AI. Use `clickShare` and `impressionShare` for the AI fractions of overall traffic. Leave unavailable shares blank.
-Each sync also saves the website's daily AI figures. Read them without a request to Google as `generativeAi` in `cnry google performance-daily <project>` or `canonry_gsc_performance_daily`.
+`saved: null` means that no sync has read the report, not zero. Run `cnry google sync <project> --wait`.
 
+For what a sync does not save, an administrator can ask Google live: `cnry google report <project> --start 2026-11-01 --end 2026-11-30 --dashboard --dimension page`, or `canonry_gsc_report` with `view: "dashboard"`.
 For a social or video profile, pass the exact `sc-creator-profile:` ID from `cnry google properties` as `--site-url`.
 Keep the website selected for sync. For Google's total alone, use `--dimension total` without `--dashboard`.
 Never infer AI queries, average position, mentions or citations from these clicks and impressions.

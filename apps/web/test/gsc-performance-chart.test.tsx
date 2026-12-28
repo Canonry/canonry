@@ -604,7 +604,7 @@ test('says what the list of queries leaves out, and nothing when it is whole', a
   pinClockIn2026()
   renderSection(performanceDaily(), { queries: { rows: QUERY_TOTALS } })
   await screen.findByRole('table', { name: 'Queries' })
-  expect(screen.queryByText(/most clicks of|Saved queries start|counts twice/)).toBeNull()
+  expect(screen.queryByText(/most clicks of|Queries start|counts twice/)).toBeNull()
   cleanup()
 
   renderSection(performanceDaily(), { queries: {
@@ -612,7 +612,7 @@ test('says what the list of queries leaves out, and nothing when it is whole', a
     window: { startDate: '2026-07-01', endDate: '2026-07-04', earliestDataDate: '2026-07-03' },
   } })
   await screen.findByRole('tab', { name: 'Queries 1,240' })
-  expect(screen.getByText(/The 500 queries with the most clicks of 1,240\. Search and sorting cover these\. Saved queries start Jul 3\. On days without Google’s own total for a query, one search that showed two pages counts twice\./)).not.toBeNull()
+  expect(screen.getByText(/The 500 queries with the most clicks of 1,240\. Search and sorting cover these\. Queries start Jul 3\. On days without Google’s own total for a query, one search that showed two pages counts twice\./)).not.toBeNull()
 })
 
 // Where the rest of the section's explanatory copy lives is asserted in

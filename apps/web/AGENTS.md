@@ -743,17 +743,21 @@ property may load that picker on mount. The latest stored GSC sync failure
 supplies the initial error signal, and live property errors appear on opening
 setup or refreshing properties. Sitemap lists are stored by the syncs, never loaded live.
 
-Selecting AI performance in `GscLiveReport` requests the dashboard and platform list.
+AI performance (`GscAiPerformance`) reads what the syncs saved, for everyone who
+can see the project. A failed read says so and never falls back to Google. Only an
+administrator goes on to a live report (`GscLiveReport`): for a social or video
+account, a search type or dates that a sync does not save, or a website that no
+sync has read yet. The accounts load when their menu opens. Live reads start with a
+plain query key, so a refresh of stored Google data never repeats them.
 Use the server's ungrouped totals and matched AI shares, never sums of page rows.
 Dates and Total reuse the dashboard. Each additional property comparison needs
-an explicit click. The Overview tab makes no live requests on mount. Platform
-properties belong in this report and never in the website sync picker. Stored
-refreshes and token rotation keep the open report. Changing the project, website,
-OAuth grant, access, or report inputs discards prior live results. A website
-change clears stored sitemap rows even while their replacement read is pending. Keep these
-property-wide figures separate from synced performance and portfolio measurements.
-The public demo exposes the same report controls through synthetic report and
-property handlers; it never invokes Google's live reads or grants write access.
+an explicit click. Platform properties belong in this report and never in the
+website sync picker. Stored refreshes and token rotation keep the open report.
+Changing the project, website, OAuth grant, access, or report inputs discards prior
+live results. A website change clears stored sitemap rows even while their
+replacement read is pending. Keep these property-wide figures separate from
+portfolio measurements. The public demo reads its saved figures and has synthetic
+handlers for the accounts; it never invokes Google's live reads or grants write access.
 
 **Every web call into the canonry API MUST flow through the generated
 `@canonry/canonry-api-client` SDK.** Raw `fetch()` and `XMLHttpRequest` are

@@ -6439,6 +6439,39 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_gsc_ai_daily_totals_project_date ON gsc_ai_daily_totals (project_id, date)`,
     ],
   },
+  {
+    version: 250,
+    name: 'gsc-report-days',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS gsc_report_days (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL,
+        search_type TEXT NOT NULL,
+        date TEXT NOT NULL,
+        clicks INTEGER NOT NULL,
+        impressions INTEGER NOT NULL,
+        position REAL,
+        aggregation TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, scope, search_type, date)
+      ) WITHOUT ROWID`,
+      `CREATE TABLE IF NOT EXISTS gsc_report_breakdowns (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL,
+        search_type TEXT NOT NULL,
+        dimension TEXT NOT NULL,
+        date TEXT NOT NULL,
+        value TEXT NOT NULL,
+        clicks INTEGER NOT NULL,
+        impressions INTEGER NOT NULL,
+        position REAL,
+        PRIMARY KEY (project_id, scope, search_type, dimension, date, value)
+      ) WITHOUT ROWID`,
+      // v249's table, which only v8 previews had. Its days are not copied: a saved day
+      // stands for its pages, countries and devices too, so the next sync reads them all.
+      `DROP TABLE IF EXISTS gsc_ai_daily_totals`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

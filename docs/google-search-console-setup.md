@@ -129,7 +129,7 @@ Projects with the same connection domain share their selected property. Selectin
 4. Sign in and grant access
 5. The popup closes automatically and the page refreshes with your connection status
 
-In **Performance**, choose **Custom** to set a date range and select **Apply dates**. Clearing table filters keeps that range. Open **AI performance** beside Performance when available to compare AI clicks and impressions with total Web traffic.
+In **Performance**, choose **Custom** to set a date range and select **Apply dates**. Clearing table filters keeps that range. Open **AI performance** beside Performance to compare AI clicks and impressions with all traffic.
 
 > If the popup is blocked by your browser, canonry falls back to a full-page redirect. Allow popups for your canonry server URL for the smoothest experience.
 
@@ -150,7 +150,7 @@ canonry google connect <project> --public-url https://your-server.com
 
 ## Step 5 — Set Your GSC Property
 
-Select a website for scheduled sync and indexing. For a social or video profile, go to [AI and platform performance](#ai-and-platform-performance) and use its ID for that report only.
+Select a website for scheduled sync and indexing. For a social or video profile, go to [Live and platform reports](#live-and-platform-reports) and use its ID for that report only.
 
 ### Web UI
 
@@ -217,25 +217,55 @@ more files and Canonry batches them in groups of 50.
 
 ## Usage
 
-### AI and platform performance
+### AI performance
 
-Open **Search engines → Google → AI performance**. Select 7, 28 or 90 days, or choose a custom date range.
-Select clicks, impressions or click-through rate (CTR) to change the chart.
+Open **Search engines → Google → AI performance** to see how your website does in Google's AI features.
+Select clicks, impressions or click-through rate (CTR) to change the chart. The table lists pages, countries or devices.
+Choose the last 7, 30 or 90 days, everything since May 18, 2026, or your own dates.
 
-The tab requests the list of platform properties and a live report for the connected website.
-The default period covers 28 days and ends three days ago. The table starts with the top pages.
+Each Search Console update saves this report day by day, by page, country and device, so opening it does not call Google.
+Everyone who can see the project can open it. It covers three search types:
 
-The dashboard shows how much of your Google traffic comes from AI features.
-Each share compares AI clicks or impressions with the overall total for the same property, search type and dates.
-Google supplies the totals separately. A page of results can omit some traffic.
+- **Web**: AI Overviews and AI Mode together.
+- **Multimodal search**: Google Lens and Circle to Search.
+- **Discover**, which has no devices.
 
-Each Search Console update also saves the connected website's daily AI figures, back to May 18, 2026.
-**Overview → Impressions** shows them under the site's impressions, with their own line and change.
+**Overall traffic** shows all traffic of the same search type. It already includes AI, so do not add the two.
+The shares compare AI clicks or impressions with that total for the same property and dates.
+Google never says which searches led to its AI features, and gives them no position.
+Pages can add up to more than the total: when Google shows two of your pages at once, each counts, and the property counts once.
+
+Google's AI figures begin on May 18, 2026, and your report on the first day Google showed your site, if that is later.
+The first update that saves the report reads every day and takes longer.
+Later updates read the days that are new or that Google corrected. Add `--full` to read them all again.
+`canonry google sync <project> --wait` starts one now. Until it has run, administrators see the report live from Google.
+
+**Overview → Impressions** shows the AI impressions in web search under the site's own, with their line and change.
 `canonry google performance-daily <project>` prints them too, and the API returns them as `generativeAi`.
-The site's figures already include them, so do not add the two.
+
+```bash
+# Pages in AI Overviews and AI Mode over the last 30 days, with totals and shares
+canonry google ai-performance <project> --window 30d
+
+# Countries in Discover over every saved day
+canonry google ai-performance <project> --type discover --dimension country
+```
+
+The API is `GET /api/v1/projects/{name}/google/gsc/ai-performance` and the MCP tool is `canonry_gsc_ai_performance`.
+`startDate` and `endDate` in the answer are the days it covers, and `saved` is every day there is.
+When `saved` is null, no update has read the report. That is not a zero.
+
+### Live and platform reports
+
+An administrator can also read a report from Google at that moment. The page then says **Live**.
+Use it for what an update does not save:
+
+- A verified YouTube, Instagram, TikTok or X profile, from the property menu.
+- All traffic of the News tab, Google News, image and video search.
+- Overall traffic before May 18, 2026.
 
 If your connected website and a verified platform profile are available, open **Compare properties** below the chart.
-Choose **Compare** beside the connected website or a verified YouTube, Instagram, TikTok or X profile.
+Choose **Compare** beside the connected website or a profile.
 Canonry requests that property's total for the same dates, scope and search type.
 Google measures how that profile appears on Google surfaces. The platform's own views and engagement are separate.
 

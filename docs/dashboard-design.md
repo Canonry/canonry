@@ -235,16 +235,16 @@ Two counts live on this page, so give them two names. **Key events** is Google A
 
 ## Search engines
 
-Keep **AI performance** beside **Performance**. Apply custom dates to the Google report from its period selector. Clearing table filters preserves the dates. Keep the selector available after an empty range.
+Keep **AI performance** beside **Performance**, for everyone who can see the project. Apply custom dates to the Google report from its period selector. Clearing table filters preserves the dates. Keep the selector available after an empty range.
 
-Keep Google Search Console and Bing discoverable under the existing Search engines route. Follow [GscSection](../apps/web/src/components/project/GscSection.tsx) for stored data and [GscLiveReport](../apps/web/src/components/project/GscLiveReport.tsx) for explicit live reads. The page opens **one report and one results list at a time**: tabs on desktop, a menu on a phone. A site that is not connected gets one sentence on what it is missing and one button, never the names of our own settings. The connection, the sync and the site picker sit in **Setup** at the end of the page.
+Keep Google Search Console and Bing discoverable under the existing Search engines route. Follow [GscSection](../apps/web/src/components/project/GscSection.tsx) and [GscAiPerformance](../apps/web/src/components/project/GscAiPerformance.tsx) for stored data and [GscLiveReport](../apps/web/src/components/project/GscLiveReport.tsx) for explicit live reads. The page opens **one report and one results list at a time**: tabs on desktop, a menu on a phone. A site that is not connected gets one sentence on what it is missing and one button, never the names of our own settings. The connection, the sync and the site picker sit in **Setup** at the end of the page.
 
 Every list shows **one row per thing it is about**. A query that appeared in ten countries, devices and pages is one row with its totals. Open the row, or **By day**, for the parts.
 
 | Report | Landing view | How the operator finds evidence |
 | --- | --- | --- |
 | [Performance](images/dashboard-patterns/search-console.webp) | Clicks, impressions, click rate and average position over the selected window. A figure switches the chart. Name the covered dates under the title. | **Queries** and **Pages** have one row each. **By day** keeps the date, query and page rows. Find a query or a page, narrow by position, or pick a day from the chart or the Day menu. |
-| AI performance | Property-specific traffic and matched AI shares, loaded only on selection | Show pages and supported dimensions. Never manufacture search queries. Keep live reads, comparisons and site-wide scope explicit. |
+| AI performance | Clicks, impressions and click rate in Google’s AI features over the selected window, with their share of all traffic. Name the covered dates under the title. | Pages first, then countries and devices, one row each. Never manufacture search queries. A failed read says so and never asks Google instead. Only an administrator can go on to a live report, for a social or video account or for traffic an update does not save. Mark it **Live**. |
 | [Index coverage](images/dashboard-patterns/index-coverage.webp) | Indexed pages over time with status counts | Find a page, choose Indexed, Not indexed or Deindexed, filter by reason. Put recent losses under Deindexed with the lost date. Keep the indexing actions with the pages they send. |
 | Sitemaps | Stored sitemap list with last sync | Filter by status or path, sort by dates and URL count. Open index children on demand. Keep submission explicit. |
 | Inspections | Dated inspection log | Filter by URL, status and source. Keep exact URL matching distinct from text search. Separate saved results from a new inspection. |

@@ -1,6 +1,9 @@
 import type {
   GscGenerativeAiPerformance,
   GscPerformanceDailyDto,
+  GscAiPerformanceDto,
+  GscAiPerformanceParams,
+  GscReportDto,
   GscReportParams,
   GscQueryPagesDto,
   GscQueryTotalsDto,
@@ -234,10 +237,35 @@ export async function googleReport(project: string, params: GscReportParams, for
   const { rows, ...report } = data
   if (format === 'jsonl') return emitJsonlPage({ kind: 'gsc-report', project, ...report }, rows)
 
+  printGscReport(data)
+  if (rows.length === 0) console.log(`Google returned no rows at offset ${report.offset}.`)
+}
+
+export async function googleAiPerformance(project: string, params: GscAiPerformanceParams, format?: string): Promise<void> {
+  const data = await getClient().gscAiPerformance(project, params)
+  if (format === 'json') return printJson(data)
+  const { rows, ...report } = data
+  if (format === 'jsonl') return emitJsonlPage({ kind: 'gsc-ai-performance', project, ...report }, rows)
+
+  if (!report.saved) {
+    console.log(`No sync has read this report yet. Run "canonry google sync ${shellQuote(project)} --wait".`)
+    return
+  }
+  if (!report.startDate) {
+    console.log(`Nothing was read for these dates. The report has ${report.saved.startDate} to ${report.saved.endDate}.`)
+    return
+  }
+  printGscReport(data)
+  if (rows.length === 0) console.log(`No rows at offset ${report.offset}.`)
+  else if (report.rowsFrom && report.rowsFrom > report.startDate) console.log(`These rows start on ${report.rowsFrom}, the first day with saved queries.`)
+}
+
+/** Totals, shares and one page of rows, for the live report and the saved one. */
+function printGscReport({ rows, dashboard, ...report }: GscReportDto | GscAiPerformanceDto): void {
   const scope = report.scope === GscReportScopes.generativeAi ? 'Generative AI' : 'Overall (includes generative AI)'
-  console.log(`${scope} · ${report.type} · ${report.siteUrl} · ${report.startDate} to ${report.endDate} (Pacific)`)
-  if (report.dashboard) {
-    const { totals, overall, clickShare, impressionShare } = report.dashboard
+  console.log(`${[scope, report.type, report.siteUrl].filter(Boolean).join(' · ')} · ${report.startDate} to ${report.endDate} (Pacific)`)
+  if (dashboard) {
+    const { totals, overall, clickShare, impressionShare } = dashboard
     const summarize = (value: typeof totals) => value
       ? `${value.clicks.toLocaleString()} clicks · ${value.impressions.toLocaleString()} impressions · ${formatPercent(value.ctr, 'fraction')} CTR`
       : 'Unavailable'
@@ -248,10 +276,7 @@ export async function googleReport(project: string, params: GscReportParams, for
       console.log(`AI share of overall · Clicks ${formatPercent(clickShare, 'fraction')} · Impressions ${formatPercent(impressionShare, 'fraction')}`)
     }
   }
-  if (rows.length === 0) {
-    console.log(`Google returned no rows at offset ${report.offset}.`)
-    return
-  }
+  if (rows.length === 0) return
   const position = rows.some(row => row.position !== null)
   console.log(`    CLICKS  IMPRESSIONS       CTR${position ? '  POSITION' : ''}  ${report.dimension.toUpperCase()}`)
   for (const row of rows) {

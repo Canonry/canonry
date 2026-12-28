@@ -81,6 +81,25 @@ export const OPERATIONS_GUIDE = {
     {
       "workflow": "integrations",
       "subject": [
+        "ai overviews",
+        "ai overview",
+        "ai mode",
+        "ai features",
+        "generative ai",
+        "google ai"
+      ],
+      "reads": {
+        "canonry_gsc_ai_performance": [
+          "clicks",
+          "ctr",
+          "impressions"
+        ]
+      },
+      "guidance": "Use the saved Search Console report on Google's AI features. These figures are part of all search traffic, so never add the two. Google never says which searches led to them."
+    },
+    {
+      "workflow": "integrations",
+      "subject": [
         "gsc",
         "search console",
         "google index",
