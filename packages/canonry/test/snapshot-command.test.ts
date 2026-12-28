@@ -375,6 +375,8 @@ describe('snapshot command', () => {
         expect(last.stderr).toContain(`PDF saved: ${pdf}`)
         expect(parseJsonOutput(last.stderr)).toEqual(SNAPSHOT_FIXTURE)
         expect(last.stderr).toContain(`Could not write ${report}: EEXIST`)
+        const records = (await invokeCli([...args, '--output', 'acme.pdf', '--pdf', '--format', 'json'])).stderr.trim().split('\n')
+        expect(records.map(record => JSON.parse(record))).toEqual([SNAPSHOT_FIXTURE, { error: expect.objectContaining({ code: 'SNAPSHOT_SAVE_FAILED' }) }])
 
         // The summary can still fit on the disk when the whole report no longer does.
         stdout.mockImplementationOnce(((_text: string, done: () => void) => { done(); return true }) as typeof process.stdout.write)
