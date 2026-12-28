@@ -323,8 +323,25 @@ and Google Inc. (Copyright 2013). The Apache License is reproduced above.
 - pdf-lib Copyright (c) 2019 Andrew Dillon
 - @pdf-lib/standard-fonts Copyright (c) 2018 Andrew Dillon
 - @pdf-lib/upng Copyright (c) 2017 Photopea
-- @pdf-lib/fontkit by Andrew Dillon, a fork of fontkit by Devon Govett
-- string_decoder Copyright Joyent, Inc. and other Node contributors
+- @pdf-lib/fontkit by Andrew Dillon, a fork of fontkit Copyright (c)
+  2014-present Devon Govett, with these libraries built into it:
+  - restructure and tiny-inflate Copyright (c) 2015-present Devon Govett
+  - unicode-properties, unicode-trie, dfa and brotli.js by Devon Govett
+  - iconv-lite Copyright (c) 2011 Alexander Shtuchkin
+  - safer-buffer Copyright (c) 2018 Nikita Skovoroda
+  - buffer Copyright (c) Feross Aboukhadijeh, and other contributors
+  - base64-js Copyright (c) 2014 Jameson Little
+  - clone Copyright (c) 2011-2015 Paul Vorbach
+  - deep-equal Copyright (c) 2012, 2013, 2014 James Halliday, 2009 Thomas
+    Robinson
+  - object-keys, is-arguments, is-regex, object-is, RegExp.prototype.flags,
+    define-properties, is-date-object, has-symbols, call-bind and
+    get-intrinsic Copyright (c) 2013-2020 Jordan Harband
+  - function-bind Copyright (c) 2013 Raynos
+  - has by Thiago de Arruda
+  - process Copyright (c) 2013 Roman Shtylman
+  - events, stream, string_decoder and util Copyright Joyent, Inc. and other
+    Node contributors
 - bidi-js Copyright (c) 2021 Jason Johnston
 - SVG paths Copyright (c) 2014 Devon Govett
 - Base64 Copyright (c) 2012 Niklas von Hertzen
@@ -408,6 +425,82 @@ LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
 OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 
+### inherits
+
+Built into @pdf-lib/fontkit.
+
+Copyright (c) Isaac Z. Schlueter
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+### ieee754
+
+Built into @pdf-lib/fontkit.
+
+Copyright 2008 Fair Oaks Labs, Inc.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+this list of conditions and the following disclaimer in the documentation
+and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+may be used to endorse or promote products derived from this software without
+specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+### browser-process-hrtime
+
+Built into @pdf-lib/fontkit.
+
+Copyright 2014 kumavis
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+this list of conditions and the following disclaimer in the documentation
+and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 ### Adobe Font Metrics (AFM) for PDF Core 14 Fonts
 
 @pdf-lib/standard-fonts converts the original Adobe metrics into compressed JSON.
@@ -422,9 +515,9 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ### DejaVu Sans
 
-DejaVuSans.ttf and DejaVuSans-Bold.ttf, version 2.37, are unmodified copies
-from the DejaVu fonts project (https://dejavu-fonts.github.io/). This is the
-license they carry:
+DejaVuSans.ttf and DejaVuSans-Bold.ttf, version 2.37 of the DejaVu fonts
+project (https://dejavu-fonts.github.io/), are unmodified copies from the
+Debian package fonts-dejavu-core 2.37-8. This is the license they carry:
 
 ```text
 Fonts are (c) Bitstream (see below). DejaVu changes are in public domain. Glyphs imported from Arev fonts are (c) Tavmjung Bah (see below)
