@@ -67,7 +67,7 @@ export function readsRightToLeft(text: string, companyName: string): boolean {
 
 interface Stretch { text: string; direction: 'ltr' | 'rtl' }
 
-/** A line cut into stretches of one direction, in the order they stand on the page from left to right. */
+/** A line cut into words, and those into stretches of one direction, in the order they stand on the page from left to right. */
 function stretchesOf(line: string, font: Font): Stretch[] {
   const rightToLeft = line.startsWith(RIGHT_TO_LEFT)
   const text = rightToLeft ? line.slice(RIGHT_TO_LEFT.length) : line
@@ -82,7 +82,8 @@ function stretchesOf(line: string, font: Font): Stretch[] {
     const mirrored = direction === 'rtl' ? bidi.getMirroredCharacter(text[index]!) : null
     const letter = mirrored !== null && font.hasGlyphForCodePoint(mirrored.codePointAt(0)!) ? mirrored : text[index]!
     const last = stretches.at(-1)
-    if (last?.direction === direction && index === previous + (direction === 'rtl' ? -1 : 1)) {
+    const sameWord = letter !== ' ' && last?.text !== ' ' && index === previous + (direction === 'rtl' ? -1 : 1)
+    if (last?.direction === direction && sameWord) {
       // On the page a right-to-left stretch starts with its last letter. fontkit wants it as it is read.
       last.text = direction === 'rtl' ? letter + last.text : last.text + letter
     } else {
@@ -106,13 +107,17 @@ export const bidiFontkit = {
   create(file: Uint8Array): Font {
     const font = fontkit.create(file)
     const layout = font.layout.bind(font) as Layout
-    font.layout = line => ({
-      glyphs: stretchesOf(line, font).flatMap(({ text, direction }) => {
-        // Only the right-to-left scripts need their own rules. fontkit's rules for Berber crash, so the rest goes in as Latin.
-        const script = direction === 'rtl' ? undefined : 'latn'
-        return layout(text, [], script, undefined, direction).glyphs
-      }),
-    }) as ReturnType<Font['layout']>
+    // Each word is shaped once and by itself. pdf-lib asks for a line again each time a word is added to it, which is slow,
+    // and fontkit takes one script for all it is given, which would leave an Arabic word after a Hebrew one unjoined.
+    const shaped = new Map<string, ReturnType<Font['layout']>['glyphs']>()
+    const glyphsOf = ({ text, direction }: Stretch) => {
+      const key = `${direction} ${text}`
+      // Only the right-to-left scripts need their own rules. fontkit's rules for Berber crash, so the rest goes in as Latin.
+      const glyphs = shaped.get(key) ?? layout(text, [], direction === 'rtl' ? undefined : 'latn', undefined, direction).glyphs
+      shaped.set(key, glyphs)
+      return glyphs
+    }
+    font.layout = line => ({ glyphs: stretchesOf(line, font).flatMap(glyphsOf) }) as ReturnType<Font['layout']>
     return font
   },
 }

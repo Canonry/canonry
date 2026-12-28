@@ -379,15 +379,16 @@ describe('snapshot command', () => {
       query: 'أفضل بديل (HubSpot Marketing Hub) في دبي \u2215 الشارقة',
       // Persian: the invisible mark between the halves only stops the letters around it from joining.
       // Urdu: the typeface lacks two of its letters, and a joined word with a hole in it cannot be read.
-      competitor: 'نمونه\u200Cسازان / بہترین کلینک ہے',
+      // Hebrew first: its rules join no letters, and must not be applied to the Arabic word after it.
+      competitor: 'نمونه\u200Cسازان / بہترین کلینک ہے / פרי خوخ',
       cover: [fromTheLeft('شركة المثال'), 'acme.example.com'],
       printed: [
         // An English sentence keeps its order around an Arabic name, and an Arabic query around an English one.
         `${fromTheLeft('شركة المثال')} ${MENTIONED}`,
         `${fromTheLeft('في دبي \u2215 الشارقة')} (HubSpot Marketing Hub) ${fromTheLeft('أفضل بديل')}`,
-        `recommended instead: ${fromTheLeft('نمونهسازان')} / [Urdu or Pashto text]`,
+        `recommended instead: ${fromTheLeft('نمونهسازان')} / [Urdu or Pashto text] / ${fromTheLeft('פרי خوخ')}`,
       ],
-      joined: ['ل', 'ا'],
+      joined: ['ل', 'ا', 'خ'],
       fonts: DEJAVU,
     },
     {
