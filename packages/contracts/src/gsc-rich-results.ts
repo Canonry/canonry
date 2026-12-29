@@ -131,9 +131,11 @@ export function parseRichResultIssues(
       }
     }
   }
-  // Google calls the page invalid and names no reason: there is a problem this cannot say.
-  if (issues.size === 0) return richResultsResult['verdict'] === 'FAIL' ? null : none
   if (issues.size > MAX_ISSUES_PER_PAGE) return null
+  // Only an error fails a page. A FAIL that names none has a problem this cannot say.
+  const verdict = richResultsResult['verdict']
+  if (verdict === 'FAIL' && ![...issues.values()].some(issue => issue.severity === 'ERROR')) return null
+  if (issues.size === 0) return verdict === 'PASS' || verdict === 'NEUTRAL' ? none : null
   return [...issues.values()].sort((a, b) => richResultSeverityRank(b.severity) - richResultSeverityRank(a.severity)
     || compareText(a.richResultType, b.richResultType) || compareText(a.message, b.message))
 }

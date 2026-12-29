@@ -27,7 +27,8 @@ describe('parseRichResultIssues', () => {
     const many = Array.from({ length: 101 }, (_, i) => ({ ...warning, issueMessage: `Problem ${i}` }))
     const unknown = [
       [undefined, undefined], [answer(), {}], [undefined, { ...CRAWLED, pageFetchState: 'SERVER_ERROR' }],
-      [undefined, { lastCrawlTime: CRAWLED.lastCrawlTime }], [{ verdict: 'FAIL' }, CRAWLED], [{ verdict: 'FAIL', detectedItems: [{ richResultType: 'FAQ' }] }, CRAWLED],
+      [undefined, { lastCrawlTime: CRAWLED.lastCrawlTime }], [{ verdict: 'FAIL' }, CRAWLED], [{ verdict: {} }, CRAWLED],
+      [{ ...answer({ items: [item('A', warning)] }), verdict: 'FAIL' }, CRAWLED], [{ verdict: 'FAIL', detectedItems: [{ richResultType: 'FAQ' }] }, CRAWLED],
       ['PASS', CRAWLED], [{ detectedItems: {} }, CRAWLED], [answer(null), CRAWLED],
       [answer({ items: 'x' }), CRAWLED], [answer({ items: [null] }), CRAWLED], [answer({ items: [{ issues: {} }] }), CRAWLED],
       [answer({ items: [item('A', { severity: 'ERROR' })] }), CRAWLED], [answer({ items: [item('A', ...many)] }), CRAWLED],
