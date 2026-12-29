@@ -2,8 +2,10 @@ import { buildCliCatalog } from '../../packages/canonry/src/cli-catalog.ts'
 import { REGISTERED_CLI_COMMANDS } from '../../packages/canonry/src/cli-commands.ts'
 import { canonryMcpTools, toolOperationAccess } from '../../packages/canonry/src/mcp/tool-registry.ts'
 import { buildOpenApiDocument } from '../../packages/api-routes/src/openapi.ts'
+import { NOTIFICATION_EVENT_DESCRIPTIONS, notificationEventSchema } from '../../packages/contracts/src/notification.ts'
 import { slug } from 'github-slugger'
 
+export const webhookEvents = notificationEventSchema.options
 const cli = buildCliCatalog(REGISTERED_CLI_COMMANDS)
 export const version = cli.version
 const spec = buildOpenApiDocument({ includeCanonryLocal: true, version })
@@ -41,7 +43,11 @@ export function references(add, asset) {
       'Access **' + c.access + '**' + (c.supportsDryRun ? ' · Supports `--dry-run`' : ''),
       c.options.length ? '**Options** ' + options(c.options) : '',
     ].filter(Boolean).join('\n\n')).join('\n\n')
-    add(path, 'cnry ' + root, source, [summary, accessNote, body].join('\n\n'), '/cli')
+    const events = root === 'notify' && [
+      '## Webhook events', 'See [Notifications](/handbook#notifications) for when each one is sent and what it carries.',
+      webhookEvents.map(event => `- ${literal(event)}: ${NOTIFICATION_EVENT_DESCRIPTIONS[event]}`).join('\n'),
+    ].join('\n\n')
+    add(path, 'cnry ' + root, source, [summary, accessNote, body, events].filter(Boolean).join('\n\n'), '/cli')
   }
   add('/cli', 'CLI reference', source, [
     'Use `cnry` or `canonry` in a terminal. See the [CLI handbook](/handbook) for workflows or download the [command catalog](/cli.json) as JSON.',
