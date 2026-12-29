@@ -76,15 +76,25 @@ function plainText(value: unknown, max: number): string {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** The rich result types Google detected on the page. An entry it did not name is left out. */
+export function parseRichResultTypes(richResultsResult: unknown): string[] {
+  const detected = isObject(richResultsResult) ? richResultsResult['detectedItems'] : null
+  if (!Array.isArray(detected)) return []
+  return (detected as unknown[]).flatMap(group => isObject(group) && typeof group['richResultType'] === 'string' ? [group['richResultType']] : [])
+}
+
 /**
  * The problems in one URL Inspection's `richResultsResult`, worst first, or null
  * when the answer does not say. Google omits the block when it found no rich
- * result on a page it crawled, so that reads as no problems; on a page it never
- * crawled it proves nothing.
+ * result on the page, so that reads as no problems, but only where Google
+ * fetched the page: one it never crawled, or could not read, proves nothing.
  */
-export function parseRichResultIssues(richResultsResult: unknown, crawlTime: string | null | undefined): GscRichResultIssue[] | null {
-  if (!crawlTime) return null
-  if (richResultsResult === undefined || richResultsResult === null) return []
+export function parseRichResultIssues(
+  richResultsResult: unknown,
+  indexStatus: { lastCrawlTime?: string; pageFetchState?: string } | undefined,
+): GscRichResultIssue[] | null {
+  const none = indexStatus?.lastCrawlTime && indexStatus.pageFetchState === 'SUCCESSFUL' ? [] : null
+  if (richResultsResult === undefined || richResultsResult === null) return none
   if (!isObject(richResultsResult)) return null
   const detected = richResultsResult['detectedItems'] ?? []
   if (!Array.isArray(detected)) return null
@@ -121,6 +131,8 @@ export function parseRichResultIssues(richResultsResult: unknown, crawlTime: str
       }
     }
   }
+  // Google calls the page invalid and names no reason: there is a problem this cannot say.
+  if (issues.size === 0) return richResultsResult['verdict'] === 'FAIL' ? null : none
   if (issues.size > MAX_ISSUES_PER_PAGE) return null
   return [...issues.values()].sort((a, b) => richResultSeverityRank(b.severity) - richResultSeverityRank(a.severity)
     || compareText(a.richResultType, b.richResultType) || compareText(a.message, b.message))

@@ -42,6 +42,7 @@ import {
   RunKinds,
   RunStatuses,
   parseRichResultIssues,
+  parseRichResultTypes,
 } from '@canonry/canonry-contracts'
 import { buildRichResultIssues } from './gsc-rich-result-issues.js'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
@@ -1685,7 +1686,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const mob = ir.mobileUsabilityResult
     const rich = ir.richResultsResult
 
-    const richResultIssues = parseRichResultIssues(rich, idx?.lastCrawlTime)
+    const richResultIssues = parseRichResultIssues(rich, idx)
 
     const now = new Date().toISOString()
     const id = crypto.randomUUID()
@@ -1703,7 +1704,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       crawlTime: idx?.lastCrawlTime ?? null,
       lastCrawlResult: idx?.crawlResult ?? null,
       isMobileFriendly: mob?.verdict === 'PASS' ? true : mob?.verdict === 'FAIL' ? false : null,
-      richResults: rich?.detectedItems?.map((d: { richResultType: string }) => d.richResultType) ?? [],
+      richResults: parseRichResultTypes(rich),
       richResultIssues,
       referringUrls: idx?.referringUrls ?? [],
       inspectedAt: now,
@@ -1722,7 +1723,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       crawlTime: idx?.lastCrawlTime,
       lastCrawlResult: idx?.crawlResult,
       isMobileFriendly: mob?.verdict === 'PASS',
-      richResults: rich?.detectedItems?.map((d: { richResultType: string }) => d.richResultType) ?? [],
+      richResults: parseRichResultTypes(rich),
       richResultIssues,
       referringUrls: idx?.referringUrls ?? [],
       inspectedAt: now,

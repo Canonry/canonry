@@ -676,8 +676,9 @@ function richResultSeverityLabel(severity: GscRichResultSeverity | null): string
 export async function googleRichResultIssues(project: string, format?: string): Promise<void> {
   const result = await getClient().gscRichResultIssues(project)
   if (format === 'jsonl') {
+    // With no problems there are no rows, so the header says whether the pages were checked or unknown.
     const { issues, ...context } = result
-    emitJsonl(issues.map((issue) => ({ project, ...context, ...issue })))
+    emitJsonlPage({ kind: 'gsc-rich-result-issues', project, ...context }, issues)
     return
   }
   if (isMachineFormat(format)) {

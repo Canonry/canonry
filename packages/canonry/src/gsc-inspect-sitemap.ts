@@ -12,7 +12,7 @@ import { checkSiteBlocks } from './discoverability.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
 import { createLogger } from './logger.js'
 import { inspectUrlsPaced, isRetryableGscInspectError, INSPECT_FAILFAST_THRESHOLD, INSPECT_SWEEP_MAX_URLS, INSPECT_DAILY_QUOTA } from './gsc-inspect-paced.js'
-import { defaultSearchSitemapUrl, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, parseRichResultIssues, RunStatuses, SearchCrawlers } from '@canonry/canonry-contracts'
+import { defaultSearchSitemapUrl, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, parseRichResultIssues, parseRichResultTypes, RunStatuses, SearchCrawlers } from '@canonry/canonry-contracts'
 import { claimSyncRun, isRunningSync, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
 import { googleRunFailure, startRunOutcome, syncFinalStatus, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
@@ -144,8 +144,8 @@ export async function executeInspectSitemap(
               crawlTime: idx?.lastCrawlTime ?? null,
               lastCrawlResult: idx?.crawlResult ?? null,
               isMobileFriendly: mob?.verdict === 'PASS' ? true : mob?.verdict === 'FAIL' ? false : null,
-              richResults: rich?.detectedItems?.map((d) => d.richResultType) ?? [],
-              richResultIssues: parseRichResultIssues(rich, idx?.lastCrawlTime),
+              richResults: parseRichResultTypes(rich),
+              richResultIssues: parseRichResultIssues(rich, idx),
               referringUrls: idx?.referringUrls ?? [],
               inspectedAt,
               createdAt: inspectedAt,

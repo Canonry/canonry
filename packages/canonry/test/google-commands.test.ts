@@ -361,6 +361,7 @@ describe('google CLI commands', () => {
     const answers = [
       { pagesChecked: 9, pagesUnknown: 2, lastInspectedAt: page.inspectedAt, issues: [issue] },
       { pagesChecked: 0, pagesUnknown: 4, lastInspectedAt: page.inspectedAt, issues: [] },
+      { pagesChecked: 0, pagesUnknown: 4, lastInspectedAt: page.inspectedAt, issues: [] },
     ]
     const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => (input instanceof Request ? input.url : String(input)).includes('/rich-result-issues')
       ? Response.json(answers.shift())
@@ -379,6 +380,10 @@ describe('google CLI commands', () => {
     output.mockClear()
     await googleRichResultIssues('test-proj')
     expect(output.mock.calls.flat().join('\n')).toMatch(/^Not known yet for 4 inspected pages/)
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    onTestFinished(() => stdout.mockRestore())
+    await googleRichResultIssues('test-proj', 'jsonl')
+    expect(JSON.parse(stdout.mock.calls.flat().join(''))).toMatchObject({ kind: 'gsc-rich-result-issues', project: 'test-proj', pagesChecked: 0, pagesUnknown: 4 })
   })
 
   it('googleSync --wait ends with the reason the run recorded, or with what the finished run saved', async () => {

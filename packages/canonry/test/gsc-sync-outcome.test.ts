@@ -423,7 +423,7 @@ describe('search_console inspect outcome', () => {
     db.insert(gscUrlInspections).values({ id: 'earlier', projectId: 'proj_gsc', url: page('hidden'), inspectedAt: '2026-01-01', createdAt: '2026-01-01' }).run()
     fetchAndParseSitemapMock.mockResolvedValue(['hidden', 'open', 'gone'].map(page))
     const issues = [{ issueMessage: 'Bad date', severity: 'WARNING' }]
-    const crawled = { indexStatusResult: { ...indexed.inspectionResult.indexStatusResult, lastCrawlTime: '2026-01-01T00:00:00Z' } }
+    const crawled = { indexStatusResult: { ...indexed.inspectionResult.indexStatusResult, lastCrawlTime: '2026-01-01T00:00:00Z', pageFetchState: 'SUCCESSFUL' } }
     // Google named a problem on one page, none on another, and never crawled the third.
     inspectUrlMock.mockImplementation(async (_token: string, url: string) => url.endsWith('/hidden')
       ? { inspectionResult: { ...crawled, richResultsResult: { detectedItems: [{ richResultType: 'FAQ', items: [{ issues }] }] } } }

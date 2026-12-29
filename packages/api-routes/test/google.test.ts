@@ -815,6 +815,12 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
 
       const res = await isolated.app.inject('/projects/issues/google/gsc/rich-result-issues')
       expect(res.statusCode).toBe(200)
+      // The two page lists carry the same field, null included.
+      const saved = new Map([['/a', [bad('WARNING', ['Ana'])]], ['/unknown', null]])
+      const [inspected, coverage] = await Promise.all(['inspections', 'coverage'].map(async path => (await isolated.app.inject(`/projects/issues/google/gsc/${path}`)).json()))
+      const listed = [...coverage.indexed, ...coverage.notIndexed]
+      for (const [path, issues] of saved) for (const rows of [inspected, listed])
+        expect(rows.find((entry: { url: string }) => entry.url.endsWith(path))).toHaveProperty('richResultIssues', issues)
       const page = (path: string, day: number, itemNames: string[] = []) => ({
         url: `https://issues.example.com${path}`, itemCount: 1, itemNames, crawlTime: `2026-05-0${day}T01:00:00Z`, inspectedAt: `2026-05-0${day}T08:00:00.000Z`,
       })

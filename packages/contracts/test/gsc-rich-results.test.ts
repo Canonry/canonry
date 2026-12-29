@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { parseRichResultIssues } from '../src/index.js'
+import { parseRichResultIssues, parseRichResultTypes } from '../src/index.js'
 
-const CRAWLED = '2026-12-01T08:00:00Z'
+const CRAWLED = { lastCrawlTime: '2026-12-01T08:00:00Z', pageFetchState: 'SUCCESSFUL' }
 const answer = (...detectedItems: unknown[]) => ({ verdict: 'PASS', detectedItems })
 const item = (name: string | undefined, ...issues: unknown[]) => ({ name, issues })
 const warning = { issueMessage: 'Invalid datetime value for "dateModified"', severity: 'WARNING' }
@@ -21,16 +21,22 @@ describe('parseRichResultIssues', () => {
     ])
   })
 
-  it('reads no problems only from an answer about a crawled page, and anything unreadable as unknown', () => {
+  it('reads no problems only from an answer about a page Google fetched, and anything unreadable as unknown', () => {
     expect(parseRichResultIssues(undefined, CRAWLED)).toEqual([])
     expect(parseRichResultIssues({ verdict: 'PASS' }, CRAWLED)).toEqual([])
     const many = Array.from({ length: 101 }, (_, i) => ({ ...warning, issueMessage: `Problem ${i}` }))
     const unknown = [
-      [undefined, undefined], [answer(), null], ['PASS', CRAWLED], [{ detectedItems: {} }, CRAWLED], [answer(null), CRAWLED],
+      [undefined, undefined], [answer(), {}], [undefined, { ...CRAWLED, pageFetchState: 'SERVER_ERROR' }],
+      [undefined, { lastCrawlTime: CRAWLED.lastCrawlTime }], [{ verdict: 'FAIL' }, CRAWLED], [{ verdict: 'FAIL', detectedItems: [{ richResultType: 'FAQ' }] }, CRAWLED],
+      ['PASS', CRAWLED], [{ detectedItems: {} }, CRAWLED], [answer(null), CRAWLED],
       [answer({ items: 'x' }), CRAWLED], [answer({ items: [null] }), CRAWLED], [answer({ items: [{ issues: {} }] }), CRAWLED],
       [answer({ items: [item('A', { severity: 'ERROR' })] }), CRAWLED], [answer({ items: [item('A', ...many)] }), CRAWLED],
     ] as const
     expect(unknown.map(([block, crawled]) => parseRichResultIssues(block, crawled))).toEqual(unknown.map(() => null))
+    // A problem Google does name is kept, whatever else the answer leaves out.
+    expect(parseRichResultIssues(answer({ items: [item('A', warning)] }), undefined)).toHaveLength(1)
+    // The types beside it never fail on the same shapes.
+    expect(unknown.map(([block]) => parseRichResultTypes(block)).flat()).toEqual(['FAQ'])
   })
 
   it('bounds long text without splitting a character', () => {
