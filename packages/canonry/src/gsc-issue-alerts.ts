@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { and, eq, inArray, isNotNull, lte } from 'drizzle-orm'
+import { and, eq, inArray, lte } from 'drizzle-orm'
 import { latestInspectionByPage, richResultIssueKey, type RichResultInspection } from '@canonry/canonry-api-routes'
 import type { DatabaseClient, GscIssuePageState } from '@canonry/canonry-db'
 import { gscIssueNotifyState, gscUrlInspections } from '@canonry/canonry-db'
@@ -25,13 +25,12 @@ export function readSweepInspections(db: DatabaseClient, projectId: string, runI
     inspectedAt: gscUrlInspections.inspectedAt,
     richResultIssues: gscUrlInspections.richResultIssues,
   }).from(gscUrlInspections)
-    .where(and(
-      eq(gscUrlInspections.projectId, projectId),
-      eq(gscUrlInspections.syncRunId, runId),
-      isNotNull(gscUrlInspections.richResultIssues),
-    ))
+    .where(and(eq(gscUrlInspections.projectId, projectId), eq(gscUrlInspections.syncRunId, runId)))
     .all()
-  return [...latestInspectionByPage(rows).values()].sort((a, b) => compareText(a.url, b.url))
+  // Pick each page's address first: an http answer must not stand in for an https one that does not say.
+  return [...latestInspectionByPage(rows).values()]
+    .filter(row => row.richResultIssues !== null)
+    .sort((a, b) => compareText(a.url, b.url))
 }
 
 /** Of these pages, the ones already inspected before the project's baseline: their problems may be old. */
@@ -63,8 +62,9 @@ export interface GscIssueSweep {
  *
  * | Page in this sweep                             | Its problem           | Result                         |
  * | any, and the project has no state yet          | any                   | baseline: remember, not new    |
- * | first readable answer, inspected before that   | any                   | baseline for this page         |
- * | first readable answer, first seen after that   | any                   | new                            |
+ * | first readable answer, inspected before that,  |                       |                                |
+ * | or about a crawl before that                   | any                   | baseline for this page         |
+ * | first readable answer, otherwise               | any                   | new                            |
  * | known                                          | not remembered        | new                            |
  * | known                                          | remembered            | nothing                        |
  * | known                                          | gone on a newer crawl | forgotten, so a return is new  |
@@ -82,6 +82,7 @@ export function applyGscIssueSweep(db: DatabaseClient, input: {
     const state = tx.select().from(gscIssueNotifyState).where(eq(gscIssueNotifyState.projectId, projectId)).get()
     const pages: PageStates = { ...state?.pages }
     const unknownPages = state ? inspections.filter(row => !pages[gscIssuePageKey(row.url)]).map(row => row.url) : []
+    const baseline = state ? Date.parse(state.baselineAt) : null
     const old = state ? inspectedBefore(tx, projectId, unknownPages, state.baselineAt) : null
     const groups = new Map<string, SearchConsoleIssueAlert>()
     const owed: Record<string, string[]> = {}
@@ -89,24 +90,28 @@ export function applyGscIssueSweep(db: DatabaseClient, input: {
     for (const row of inspections) {
       const page = gscIssuePageKey(row.url)
       const known = pages[page]
-      if (known?.crawlTime && row.crawlTime && row.crawlTime < known.crawlTime) continue
+      const crawled = row.crawlTime ? Date.parse(row.crawlTime) : null
+      const knownCrawl = known?.crawlTime ? Date.parse(known.crawlTime) : null
       const problems = new Map((row.richResultIssues ?? []).map(issue => [richResultIssueKey(issue.richResultType, issue.message), issue]))
-      if (!known && (old === null || old.has(page))) {
-        pages[page] = { crawlTime: row.crawlTime, issues: [...problems.keys()].sort(compareText) }
-        continue
-      }
-      const recrawled = !!known?.crawlTime && !!row.crawlTime && row.crawlTime > known.crawlTime
-      const remembered = (known?.issues ?? []).filter(key => !recrawled || problems.has(key))
-      pages[page] = { crawlTime: row.crawlTime ?? known?.crawlTime ?? null, issues: remembered }
       for (const [key, issue] of problems) {
-        const isNew = !remembered.includes(key)
         const group = groups.get(key) ?? {
           key, richResultType: issue.richResultType, message: issue.message, severity: issue.severity, affectedPages: 0, newPages: 0, examples: [],
         }
         groups.set(key, group)
         group.severity = worseRichResultSeverity(group.severity, issue.severity)
         group.affectedPages += 1
-        if (!isNew) continue
+      }
+      if (knownCrawl !== null && crawled !== null && crawled < knownCrawl) continue
+      if (!known && (old === null || baseline === null || old.has(page) || (crawled !== null && crawled <= baseline))) {
+        pages[page] = { crawlTime: row.crawlTime, issues: [...problems.keys()].sort(compareText) }
+        continue
+      }
+      const recrawled = crawled !== null && (knownCrawl === null || crawled > knownCrawl)
+      const remembered = (known?.issues ?? []).filter(key => !recrawled || problems.has(key))
+      pages[page] = { crawlTime: row.crawlTime ?? known?.crawlTime ?? null, issues: remembered }
+      for (const key of problems.keys()) {
+        if (remembered.includes(key)) continue
+        const group = groups.get(key)!
         group.newPages += 1
         if (group.examples.length < MAX_EXAMPLES) group.examples.push(row.url)
         owed[page] = [...(owed[page] ?? []), key]

@@ -599,6 +599,8 @@ test('a Search Console alert names each new problem, the pages it reached and th
       + '• Invalid datetime value for "dateModified": 1 page new, 4 in all, e.g. https://harborline.test/about',
     fields: [{ label: AlertFieldLabels.next, value: 'cnry google rich-result-issues harborline' }],
   })
+  const hostile = toAlertView({ ...payload, issues: [{ ...issue, message: '<!channel> [login](https://evil.test)' }] })
+  expect(hostile.body).toContain('‹!channel› [login] (https://evil.test)')
   expect(toAlertView({ ...payload, issues: [issue] })).toMatchObject({ severity: AlertSeverities.warning, title: 'harborline: new structured data problem' })
 })
 

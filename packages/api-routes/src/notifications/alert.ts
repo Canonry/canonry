@@ -412,12 +412,14 @@ function siteHealthView(payload: SiteHealthIssueWebhookPayload): AlertView {
 
 function searchConsoleIssueView(payload: SearchConsoleIssueWebhookPayload): AlertView {
   const { project, issues } = payload
+  // Google's text, which can quote the page: no chat mention or link may come out of it.
+  const quoted = (text: string, max?: number) => snippet(text, max).replace(/</g, '‹').replace(/>/g, '›').replace(/\]\(/g, '] (')
   const pages = (count: number) => `${count} page${count === 1 ? '' : 's'}`
   const line = (issue: SearchConsoleIssueWebhookPayload['issues'][number]): string => {
-    const type = issue.richResultType ? ` (${snippet(issue.richResultType, 60)})` : ''
+    const type = issue.richResultType ? ` (${quoted(issue.richResultType, 60)})` : ''
     const total = issue.affectedPages > issue.newPages ? `, ${issue.affectedPages} in all` : ''
     const example = issue.examples[0] ? `, e.g. ${snippet(issue.examples[0], 120)}` : ''
-    return `${snippet(issue.message)}${type}: ${pages(issue.newPages)} new${total}${example}`
+    return `${quoted(issue.message)}${type}: ${pages(issue.newPages)} new${total}${example}`
   }
   const single = issues.length === 1 ? issues[0]! : null
   return {

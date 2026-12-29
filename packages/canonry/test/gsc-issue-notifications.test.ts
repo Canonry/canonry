@@ -21,25 +21,28 @@ function harness(events: string[] = [EVENT]) {
     id: projectId, name: 'harborline', displayName: 'Harborline', canonicalDomain: 'harborline.example.com',
     country: 'US', language: 'en', providers: [], createdAt, updatedAt: createdAt,
   }).run()
-  const subscribe = (list: string[]) => db.insert(notifications).values({
-    id: crypto.randomUUID(), projectId, channel: 'webhook', config: { url: 'https://hooks.example/gsc', events: list }, enabled: true, createdAt, updatedAt: createdAt,
+  const subscribe = (list: string[], enabled = true) => db.insert(notifications).values({
+    id: crypto.randomUUID(), projectId, channel: 'webhook', config: { url: 'https://hooks.example/gsc', events: list }, enabled, createdAt, updatedAt: createdAt,
   } as never).run()
   subscribe(events)
   const notifier = new Notifier(db, 'https://canonry.test')
   const sent: SearchConsoleIssueWebhookPayload[] = []
   const accept = { value: true }
+  const slow: { until?: Promise<void> } = {}
   vi.spyOn(notifier as never, 'sendWebhook').mockImplementation(async (...args: unknown[]) => {
     sent.push(args[1] as SearchConsoleIssueWebhookPayload)
+    await slow.until
     return accept.value
   })
   /** Save inspections a day after the last ones. A page is crawled at that moment unless `crawl` says otherwise; null does not say. */
   const save = (pages: Record<string, GscRichResultIssue[] | null>, opts: { runId?: string; crawl?: string } = {}) => {
     vi.setSystemTime(Date.now() + 86_400_000)
     const at = new Date().toISOString()
+    const crawlTime = opts.crawl ?? at
     for (const [path, richResultIssues] of Object.entries(pages)) {
       db.insert(gscUrlInspections).values({
         id: crypto.randomUUID(), projectId, syncRunId: opts.runId ?? null, url: path.startsWith('http') ? path : site + path,
-        crawlTime: opts.crawl ?? at, richResultIssues, inspectedAt: at, createdAt: at,
+        crawlTime, richResultIssues, inspectedAt: at, createdAt: at,
       }).run()
     }
   }
@@ -54,7 +57,7 @@ function harness(events: string[] = [EVENT]) {
     return sent.slice(before).flatMap(payload => payload.issues.map(issue => `${issue.message}: ${issue.newPages}`))
   }
   const state = () => db.select().from(gscIssueNotifyState).where(eq(gscIssueNotifyState.projectId, projectId)).get()
-  return { save, sweep, sent, accept, subscribe, state }
+  return { save, sweep, sent, accept, slow, subscribe, state }
 }
 
 test('the first sweep is silent, then each problem is sent once per page, worst first', async () => {
@@ -71,18 +74,26 @@ test('the first sweep is silent, then each problem is sent once per page, worst 
     ],
     dashboardUrl: 'https://canonry.test/projects/harborline/search-console',
   }])
+  // At most five examples, however many pages are new.
+  expect(await h.sweep(Object.fromEntries(['/1', '/2', '/3', '/4', '/5', '/6'].map(path => [path, [DATE]])))).toEqual(['Bad date: 6'])
+  expect(h.sent[1]!.issues[0]!.examples).toHaveLength(5)
   // An http address is the same page, not a new one.
   expect(await h.sweep({ [`${site.replace('https', 'http')}/b`]: [DATE, PRICE] }, { status: 'partial' })).toEqual([])
 })
 
 test('a page inspected before the baseline is silent on its first readable answer; one first seen later is not', async () => {
   const h = harness()
-  h.save({ '/old': null })
+  h.save({ '/old': null, '/older': null })
   await h.sweep({ '/a': [], '/unread': null })
   // A single inspection sends nothing, and does not use up the page's silent baseline.
   h.save({ '/old': [DATE] })
   expect(await h.sweep({ '/old': [DATE], '/unread': [DATE], '/later': null })).toEqual([])
   expect(await h.sweep({ '/old': [DATE, PRICE], '/later': [DATE] })).toEqual(['Missing price: 1', 'Bad date: 1'])
+  // The first sweep failed on this page and saved nothing, but Google crawled it before that sweep.
+  expect(await h.sweep({ '/failed': [DATE] }, { crawl: '2026-10-20T00:00:00Z' })).toEqual([])
+  // Every page with the problem counts, this silent one included.
+  expect(await h.sweep({ '/older': [DATE], '/later': [DATE], '/newest': [DATE] })).toEqual(['Bad date: 1'])
+  expect(h.sent.at(-1)!.issues[0]).toMatchObject({ affectedPages: 3, newPages: 1 })
 })
 
 test('an unknown answer neither sends nor clears; only a newer crawl clears, and then a return is sent', async () => {
@@ -99,6 +110,23 @@ test('an unknown answer neither sends nor clears; only a newer crawl clears, and
   expect(await h.sweep({ '/a': [DATE] }, { crawl: '2026-11-01T00:00:00Z' })).toEqual([])
   expect(await h.sweep({ '/a': [DATE] }, { crawl: '2026-11-08T00:00:00Z' })).toEqual(['Bad date: 1'])
   expect(await h.sweep({ '/a': [DATE] })).toEqual([])
+  // Its https answer does not say, so a clean http one proves nothing.
+  await h.sweep({ '/a': null, [`${site.replace('https', 'http')}/a`]: [] })
+  expect(await h.sweep({ '/a': [DATE] })).toEqual([])
+})
+
+test('a sweep that ends during a slow delivery waits, so nothing is sent twice or forgotten', async () => {
+  const h = harness()
+  await h.sweep({ '/a': [] })
+  const delivery = Promise.withResolvers<void>()
+  h.slow.until = delivery.promise
+  const runs = [h.sweep({ '/a': [DATE] }), h.sweep({ '/a': [DATE] }), h.sweep({ '/a': [] })]
+  await vi.waitFor(() => expect(h.sent).toHaveLength(1))
+  delivery.resolve()
+  await Promise.allSettled(runs)
+  expect(h.sent).toHaveLength(1)
+  // The last of them saw the fix, so a return is news.
+  expect(await h.sweep({ '/a': [DATE] })).toEqual(['Bad date: 1'])
 })
 
 test('a refused alert is owed after the next sweep that still finds the problem', async () => {
@@ -117,6 +145,8 @@ test('only webhooks that list the event receive it, and a new one hears only wha
   const h = harness(['run.completed', 'site-health.issue.new'])
   await h.sweep({ '/a': [] })
   expect(await h.sweep({ '/a': [DATE] })).toEqual([])
+  h.subscribe([EVENT], false)
+  expect(await h.sweep({ '/a': [DATE], '/b': [DATE] })).toEqual([])
   h.subscribe([EVENT])
   expect(await h.sweep({ '/a': [DATE] })).toEqual([])
   expect(await h.sweep({ '/a': [DATE, PRICE] })).toEqual(['Missing price: 1'])

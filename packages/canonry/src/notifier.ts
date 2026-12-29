@@ -314,6 +314,8 @@ export class Notifier {
   /** The sentiment install's readiness; without it no sentiment alert is read. */
   private sentimentInstall: (() => SentimentInstallState) | null
   /** Set while a {@link dispatchSentimentAlerts} pass runs, so passes never overlap. */
+  /** The Search Console alert each project is working on. */
+  private readonly sitemapAlerts = new Map<string, Promise<unknown>>()
   private sentimentDispatchInFlight = false
   /**
    * Answers of sweeps no webhook accepted yet, by run id, so a refused alert
@@ -1862,6 +1864,21 @@ export class Notifier {
    * Returns the event sent, or null when nothing was sent.
    */
   async onSitemapInspected(runId: string, projectId: string): Promise<'search-console.issue.new' | null> {
+    // One sweep of a project at a time: the next must see what this one's webhooks accepted.
+    const earlier = this.sitemapAlerts.get(projectId)
+    const alert = (async () => {
+      await earlier?.catch(() => undefined)
+      return this.alertSitemapIssues(runId, projectId)
+    })()
+    this.sitemapAlerts.set(projectId, alert)
+    try {
+      return await alert
+    } finally {
+      if (this.sitemapAlerts.get(projectId) === alert) this.sitemapAlerts.delete(projectId)
+    }
+  }
+
+  private async alertSitemapIssues(runId: string, projectId: string): Promise<'search-console.issue.new' | null> {
     const run = this.db.select().from(runs).where(eq(runs.id, runId)).get()
     if (!run || run.kind !== RunKinds['inspect-sitemap']) return null
     if (run.status !== RunStatuses.completed && run.status !== RunStatuses.partial) return null
