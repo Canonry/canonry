@@ -296,7 +296,7 @@ test('operator reconciliation invalidates pinned ranking inputs even when comple
   seedSeoEvidence(db, {
     id: 'ranking', projectId: scope.projectId, profileId: 'ranking-profile',
     profile: { ...seoProfileFixture, capabilities: [capability], targets: [target] },
-    createdAt: time, finishedAt: time, status: SeoRunStatuses['reconciliation-required'],
+    createdAt: time, finishedAt: time, status: SeoRunStatuses.completed,
     tasks: [{
       request: { capability, target, keywords: [], locationCode: 2840, languageCode: 'en', limit: 1, tag: 'ranking' },
       results: { ...emptySeoResults(), rankedKeywords: [{
@@ -308,17 +308,18 @@ test('operator reconciliation invalidates pinned ranking inputs even when comple
       }] },
     }],
   })
-  db.update(seoTasks).set({ collectionOutcome: SeoAdapterOutcomes.completed }).run()
+  // The rankings arrived without a reported charge; the operator then finds the provider failed the task.
+  db.update(seoTasks).set({ collectionOutcome: SeoAdapterOutcomes.completed, actualMicros: null }).run()
   const revision = () => webflowSnapshotSourceRevision(db, scope.projectId, later)
   const rankings = () => captureWebflowSeoSignals(db, { projectId: scope.projectId, capturedAt: later, urls: [counted] })[counted]!.rankings.rows
   const before = revision()
-  expect(rankings()).toEqual([])
+  expect(rankings()).toEqual([expect.objectContaining({ observedAt: time, result: expect.objectContaining({ rankOrganic: 3 }) })])
 
   new SeoRepository(db).reconcile('ranking-task-0', {
-    actualCostMicros: 100, remoteTaskId: 'upstream', outcome: SeoAdapterOutcomes.completed, note: 'Verified provider receipt',
+    actualCostMicros: 100, remoteTaskId: 'upstream', outcome: SeoAdapterOutcomes.failed, note: 'Verified provider receipt',
   })
 
-  expect(rankings()).toEqual([expect.objectContaining({ observedAt: time, result: expect.objectContaining({ rankOrganic: 3 }) })])
+  expect(rankings()).toEqual([])
   expect(revision()).not.toBe(before)
 })
 
