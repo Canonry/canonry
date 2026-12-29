@@ -10,6 +10,10 @@ export interface PrintedPdf {
   rightEdge: number
   /** Where the lowest line stands, in points from the bottom. */
   bottomEdge: number
+  /** Texts so close to a drawn line that the tallest or the deepest letters of the typeface, Ẳ and ڸ, would touch it. */
+  struck: string[]
+  /** Pages without any text. */
+  blankPages: number
   /** How many shapes a letter is printed in. A joined script needs several; loose letters have one. */
   shapesOf: (letter: string) => number
 }
@@ -61,18 +65,25 @@ export async function readPrintedPdf(bytes: Uint8Array): Promise<PrintedPdf> {
   const fonts = new Set<string>()
   const shapes = new Map<string, Set<string>>()
   const lines: string[] = []
+  const struck: string[] = []
   let rightEdge = 0
   let bottomEdge = Number.POSITIVE_INFINITY
+  let blankPages = 0
 
   for (const page of pdf.getPages()) {
-    const resources = page.node.Resources()!.lookup(PDFName.of('Font'), PDFDict)
     const contents = page.node.Contents()
     const streams = contents instanceof PDFArray ? contents.asArray().map(ref => pdf.context.lookup(ref)) : [contents]
     const drawing = streams.map(stream => Buffer.from(decodePDFRawStream(stream as PDFRawStream).decode()).toString('latin1')).join('\n')
 
+    // Lines across the page, and the top and the bottom of every table cell.
+    const drawnLines = [
+      ...[...drawing.matchAll(/ m\s+\S+ (\S+) l\s+S/g)].map(([, y]) => Number(y)),
+      ...[...drawing.matchAll(/ (\S+) cm(?:\s+1 0 0 1 0 0 cm)*\s+0 0 m\s+0 (\S+) l/g)].flatMap(([, y, height]) => [Number(y), Number(y) + Number(height)]),
+    ]
+
     const rows = new Map<number, Array<{ x: number; text: string }>>()
     for (const [, key, size, x, y, hex] of drawing.matchAll(/\/(\S+) ([\d.]+) Tf[\s\S]*?1 0 0 1 (\S+) (\S+) Tm\s+<([0-9A-F]*)> Tj/gi)) {
-      const font = readFont(resources.lookup(PDFName.of(key!), PDFDict))
+      const font = readFont(page.node.Resources()!.lookup(PDFName.of('Font'), PDFDict).lookup(PDFName.of(key!), PDFDict))
       const letters = font.letters(hex!)
       fonts.add(font.name)
       letters.forEach((letter, index) => {
@@ -81,8 +92,10 @@ export async function readPrintedPdf(bytes: Uint8Array): Promise<PrintedPdf> {
       })
       rightEdge = Math.max(rightEdge, Number(x) + font.width(hex!) * Number(size) / 1000)
       bottomEdge = Math.min(bottomEdge, Number(y))
+      if (drawnLines.some(line => line > Number(y) - Number(size) * 0.4 && line < Number(y) + Number(size) * 1.15)) struck.push(letters.join(''))
       rows.set(Number(y), [...(rows.get(Number(y)) ?? []), { x: Number(x), text: letters.join('') }])
     }
+    if (rows.size === 0) blankPages++
     for (const [, row] of [...rows].sort(([a], [b]) => b - a)) {
       lines.push(row.sort((a, b) => a.x - b.x).map(part => part.text).join(' '))
     }
@@ -94,6 +107,8 @@ export async function readPrintedPdf(bytes: Uint8Array): Promise<PrintedPdf> {
     fonts: [...fonts].sort(),
     rightEdge,
     bottomEdge,
+    struck,
+    blankPages,
     shapesOf: letter => Math.max(0, ...[...shapes].filter(([id]) => id.endsWith(` ${letter}`)).map(([, codes]) => codes.size)),
   }
 }

@@ -112,6 +112,8 @@ const fromTheLeft = (text: string) => [...text].reverse().join('')
 const HELVETICA = ['Helvetica', 'Helvetica-Bold']
 const DEJAVU = ['DejaVuSans', 'DejaVuSans-Bold']
 const MENTIONED = 'was mentioned in 1/1 provider responses and cited in 1/1.'
+/** Too long for one line of a table. */
+const TWO_LINES = 'Widget Repair and Overnight Maintenance Partners of the Old Town, the Harbour, the Lower Valley and the Islands'
 
 describe('snapshot command', () => {
   let tmpDir: string
@@ -521,6 +523,8 @@ describe('snapshot command', () => {
       // The wide comma turns into a plain one, which must not cut a sentence into a row of labels.
       query: '東京で，一番おすすめの ウィジェット会社、2026年版！',
       competitor: 'ウィジェット商会 (Widget\u2011Shokai) ✅ / 위젯 / วิดเจ็ต / ᏣᎳᎩ / ＡＣＭＥ',
+      // Two answers end just above the foot of a page, where the line after them has no room.
+      answers: 2,
       cover: ['acme.example.com'],
       printed: [
         `acme.example.com ${MENTIONED}`,
@@ -529,18 +533,18 @@ describe('snapshot command', () => {
       ],
       fonts: HELVETICA,
     },
-  ])('prints a report about $companyName', async ({ companyName, query, competitor, cover, printed, shapes = [], fonts }) => {
+  ])('prints a report about $companyName', async ({ companyName, query, competitor, answers = 12, cover, printed, shapes = [], fonts }) => {
     const answer = { ...SNAPSHOT_FIXTURE.queryResults[0]!.providerResults[0]!, recommendedCompetitors: [competitor] }
     const file = await writeSnapshotPdf({
       ...SNAPSHOT_FIXTURE,
       companyName,
       queries: [query],
-      queryResults: Array.from({ length: 12 }, (_, index) => ({
+      queryResults: Array.from({ length: answers }, (_, index) => ({
         query,
         // A link has no space to break at, and must still stay on the page. Its length makes the page breaks fall in different places.
         providerResults: [{ ...answer, accuracyNotes: `See https://acme.example.com/${'reviews/'.repeat(5 * index)}` }],
       })),
-      summary: { ...SNAPSHOT_FIXTURE.summary, visibilityGap: `${companyName} ${MENTIONED}`, topCompetitors: [{ name: competitor, count: 1 }] },
+      summary: { ...SNAPSHOT_FIXTURE.summary, visibilityGap: `${companyName} ${MENTIONED}`, topCompetitors: [{ name: competitor, count: 1 }, { name: TWO_LINES, count: 1 }] },
     }, path.join(tmpDir, 'printed', `${companyName}.pdf`))
     const bytes = fs.readFileSync(file)
     const page = await readPrintedPdf(bytes)
@@ -551,6 +555,8 @@ describe('snapshot command', () => {
     expect(shapes.map(([letter]) => [letter, page.shapesOf(letter as string)])).toEqual(shapes)
     expect(page.rightEdge).toBeLessThanOrEqual(612 - 48)
     expect(page.bottomEdge).toBeGreaterThanOrEqual(48)
+    expect(page.struck).toEqual([])
+    expect(page.blankPages).toBe(0)
     expect(page.fonts).toEqual(fonts)
     // Only the letters it uses go into the file. The whole typeface would make it 1.5 MB.
     expect(bytes.length).toBeLessThan(200_000)

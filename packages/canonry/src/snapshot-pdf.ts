@@ -155,15 +155,17 @@ class PdfWriter {
     this.y -= 2
   }
 
-  rule() {
-    this.ensureSpace(8)
+  /** A line across the page. Letters stand on `y` and reach up from it, so the text below the line needs its own size in room. */
+  rule(nextSize = 18) {
+    // Without room here, the page break separates the two parts, and a new page for the line could stay empty.
+    if (this.y - 8 < MARGIN) return
     this.page.drawLine({
       start: { x: MARGIN, y: this.y },
       end: { x: PAGE_WIDTH - MARGIN, y: this.y },
       thickness: 1,
       color: LINE,
     })
-    this.y -= 10
+    this.y -= nextSize + 8
   }
 
   keyValue(label: string, value: string) {
@@ -240,7 +242,7 @@ class PdfWriter {
           borderWidth: 0.5,
         })
         const lines = this.wrap(this.regular, row[i]!, 9, width - 8)
-        let lineY = this.y - 10
+        let lineY = this.y - 8
         for (const line of lines) {
           this.page.drawText(line, {
             x: cellX + 4,
@@ -297,7 +299,7 @@ function renderCover(pdf: PdfWriter, report: SnapshotReportDto) {
   pdf.paragraph(report.companyName, { size: 15, color: INK, lineHeight: 18 })
   // A name that cannot be printed already stands there as the domain.
   if (pdf.canPrint(report.companyName)) pdf.paragraph(report.domain, { size: 11, color: MUTED, lineHeight: 14 })
-  pdf.rule()
+  pdf.rule(10)
   pdf.keyValue('Generated', new Date(report.generatedAt).toLocaleString('en-US', {
     year: 'numeric',
     month: 'long',
@@ -394,7 +396,7 @@ function renderQueries(pdf: PdfWriter, report: SnapshotReportDto) {
         pdf.paragraph(result.accuracyNotes, { size: 9, color, lineHeight: 12 })
       }
     }
-    pdf.rule()
+    pdf.rule(11)
   }
 }
 
