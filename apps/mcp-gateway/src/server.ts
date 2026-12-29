@@ -10,6 +10,8 @@ import { consentFont, consentFontPath, renderConsentPage, renderWorkspaceHandoff
 import { discoverTenant, exchangeUpstream, readProfile, revokeUpstream, UpstreamError, TenantHttpPool, type Discovery, type UpstreamTokens, type UpstreamErrorCode } from './upstream.js'
 
 interface UpstreamAuthorization {
+  /** Absent on pre-existing read grants. Enabling a workspace never upgrades one. */
+  actions?: boolean
   tenantId: string; discovery: Discovery; tokens: UpstreamTokens; upstreamClientId: string
 }
 interface Connection extends UpstreamAuthorization {
@@ -17,7 +19,7 @@ interface Connection extends UpstreamAuthorization {
 }
 interface PendingAuthorization extends UpstreamAuthorization { grantId?: string }
 interface GatewayIdentity { tenantId: string; userId: string; profileId: string }
-interface LoginState { uid: string; tenantId: string; verifier: string; nonce: string; discovery: Discovery; upstreamClientId: string }
+interface LoginState { actions?: boolean; uid: string; tenantId: string; verifier: string; nonce: string; discovery: Discovery; upstreamClientId: string }
 interface BrowserState { csrf: string; nonce: string }
 /** An accepted workspace choice. A resent copy of the same form gets the same handoff. */
 interface StartedLogin { csrf: string; nonce: string; selection: string; authorize?: string }
@@ -38,8 +40,24 @@ export interface GatewayAuditEvent extends Partial<ErrorDiagnostic> {
   event: string; status: number; durationMs: number; method: string
 }
 
-function permitsGatewayScopes(requested: readonly string[]): boolean {
-  return !requested.some(scope => scope !== 'read' && scope !== 'offline_access')
+const readScopes = 'read offline_access'
+const actionScopes = 'read write offline_access'
+
+function permitsGatewayScopes(requested: readonly string[], actions: boolean): boolean {
+  return !requested.some(scope => scope !== 'read' && scope !== 'offline_access' && scope !== 'write')
+    && requested.includes('write') === actions && (!actions || requested.includes('read'))
+}
+
+function matchesActionGrant(address: boolean, scope: boolean, grant: boolean): boolean {
+  return address === grant && scope === grant
+}
+
+function actionAddress(address: string | null | undefined): boolean {
+  return address?.endsWith('/actions') === true
+}
+
+function workspaceOf(address: string | null): string | null {
+  return address?.split('/')[0] ?? null
 }
 
 // Undefined workspace denotes disconnect, null denotes the shared address.
@@ -75,12 +93,12 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
   // A workspace's own address, `${resource}/<tenant id>`, for clients that keep one connection per
   // URL. Its tokens work only there and its consent asks only for that workspace. The ID in it is a
   // registry lookup at consent, never a destination, and no address answers whether a workspace exists.
-  const workspaceId = /^[a-z0-9][\w-]{0,127}$/i
+  const workspaceAddress = /^[a-zA-Z0-9][\w-]{0,127}(?:\/actions)?$/
   /** The workspace an MCP resource names: null for the shared address, undefined when it is not ours. */
   const addressedWorkspace = (identifier: string): string | null | undefined => {
     if (identifier === resource) return null
     const id = identifier.startsWith(`${resource}/`) ? identifier.slice(resource.length + 1) : ''
-    return workspaceId.test(id) ? id : undefined
+    return workspaceAddress.test(id) ? id : undefined
   }
   /** The workspace an authorization asked for by its resource, as `addressedWorkspace` reads it. */
   const askedWorkspace = (asked: unknown): string | null | undefined => {
@@ -129,6 +147,11 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     if (!current?.enabled) throw new UpstreamError(403)
     return current
   }
+  function transportFor(current: GatewayTenant, actions = false) {
+    if (!actions) return current
+    if (!current.actions) throw new UpstreamError(403)
+    return current.actions
+  }
   // IDs never silently move to another origin, issuer or resource on configuration reload.
   for (const entry of config.tenants) {
     const previous = store.get<GatewayTenant>('tenant', entry.id)
@@ -148,17 +171,19 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
 
   async function disconnect(grantId: string): Promise<void> {
     const connection = store.get<Connection>('connection', grantId)
-    if (!connection) return
+    if (!connection || (connection.revoked && store.get('revocation', grantId))) return
+    // Save the denial and its cleanup before any await can yield to a token rotation.
     store.put('connection', grantId, { ...connection, revoked: true })
-    await proxy.disconnect(grantId)
-    // Queue survives outages/restarts. Local denial takes effect before network work.
     store.put('revocation', grantId, connection)
+    await proxy.disconnect(grantId)
     await drainRevocation(grantId, connection)
   }
   async function drainRevocation(id: string, connection: Connection): Promise<void> {
     const started = Date.now()
     try {
       await revokeAuthorization(connection)
+      // A late answer for a spent token cannot complete a newer token's cleanup.
+      if (store.get<Connection>('revocation', id)?.tokens.refresh_token !== connection.tokens.refresh_token) return
       store.delete('revocation', id)
       store.delete('connection', id)
     } catch (error) { reportBackgroundError(error, started, connection.tenantId) }
@@ -197,12 +222,16 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
         const fresh = store.get<Connection>('connection', connection.grantId)
         if (!fresh || fresh.revoked) throw new UpstreamError(401)
         if (fresh.tokens.access_token !== connection.tokens.access_token) return fresh
-        const tokens = await exchangeUpstream({ ...tenant(fresh.tenantId), upstreamClientId: fresh.upstreamClientId }, fresh.discovery, { grant_type: 'refresh_token', refresh_token: fresh.tokens.refresh_token }, config.requestTimeoutMs, network)
+        const { tokens, permitted } = await exchangeUpstream({ ...tenant(fresh.tenantId), upstreamClientId: fresh.upstreamClientId }, fresh.discovery, { grant_type: 'refresh_token', refresh_token: fresh.tokens.refresh_token }, config.requestTimeoutMs, network, fresh.actions)
+        const grant = await provider.Grant.find(connection.grantId)
         const latest = store.get<Connection>('connection', connection.grantId)
-        if (!latest || latest.revoked || !await provider.Grant.find(connection.grantId)) {
+        if (!permitted || !latest || latest.revoked || !grant) {
           const abandoned = { ...fresh, tokens, revoked: true }
+          if (latest) store.put('connection', connection.grantId, abandoned)
           store.put('revocation', connection.grantId, abandoned)
+          await proxy.disconnect(connection.grantId)
           await drainRevocation(connection.grantId, abandoned)
+          if (!permitted) throw new UpstreamError(403, 'upstream_scope_mismatch', fresh.tenantId)
           throw new UpstreamError(401)
         }
         const updated = { ...fresh, tokens }
@@ -220,18 +249,25 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     try { return await promise } finally { activeRefresh.delete(connection.grantId) }
   }
   async function authorizeConnection(grantId: string): Promise<Connection & { displayName: string; authorityFingerprint: string }> {
+    const grant = await provider.Grant.find(grantId)
     let connection = store.get<Connection>('connection', grantId)
-    if (!connection || connection.revoked || !await provider.Grant.find(grantId)) throw new UpstreamError(401)
+    if (!connection || connection.revoked || !grant) throw new UpstreamError(401)
     const current = tenant(connection.tenantId)
+    transportFor(current, connection.actions)
     if (connection.tokens.expiresAt <= Date.now() + 10_000) connection = await refresh(connection)
     let profile
-    try { profile = await readProfile(current, connection.tokens.access_token, config.requestTimeoutMs, network) }
+    try { profile = await readProfile(current, connection.tokens.access_token, config.requestTimeoutMs, network, connection.actions) }
     catch (error) {
       if (!(error instanceof UpstreamError) || error.status !== 401) throw error
       connection = await refresh(connection)
-      profile = await readProfile(current, connection.tokens.access_token, config.requestTimeoutMs, network)
+      profile = await readProfile(current, connection.tokens.access_token, config.requestTimeoutMs, network, connection.actions)
     }
     if (profile.userId !== connection.userId) throw new UpstreamError(403)
+    // A local disconnect can complete while the upstream profile request is in flight.
+    if (connection.actions) {
+      const saved = store.get<Connection>('connection', grantId)
+      if (!saved || saved.revoked || saved.tokens.access_token !== connection.tokens.access_token) throw new UpstreamError(401)
+    }
     return { ...connection, displayName: profile.displayName, authorityFingerprint: fingerprint(JSON.stringify([profile.userId, [...profile.scopes].sort()])) }
   }
 
@@ -245,12 +281,16 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
       useGrantedResource: () => true,
       getResourceServerInfo: (ctx, identifier) => {
         const requested = typeof ctx.oidc.params?.scope === 'string' ? ctx.oidc.params.scope.split(/\s+/) : []
-        if (!permitsGatewayScopes(requested)) throw new errors.InvalidScope('Unsupported scope', 'read offline_access')
-        if (addressedWorkspace(identifier) === undefined) throw new errors.InvalidTarget()
-        return { scope: 'read offline_access', audience: identifier, accessTokenFormat: 'opaque', accessTokenTTL: 600 }
+        const address = addressedWorkspace(identifier)
+        if (address === undefined) throw new errors.InvalidTarget()
+        const actions = actionAddress(address)
+        const scope = actions ? actionScopes : readScopes
+        // A token exchange can omit scope and inherit it from the grant.
+        if ((ctx.oidc.route === 'authorization' || requested.length) && !permitsGatewayScopes(requested, actions)) throw new errors.InvalidScope('Unsupported scope', scope)
+        return { scope, audience: identifier, accessTokenFormat: 'opaque', accessTokenTTL: 600 }
       },
     } },
-    scopes: ['read', 'offline_access'], responseTypes: ['code'],
+    scopes: ['read', 'write', 'offline_access'], responseTypes: ['code'],
     pkce: { required: () => true },
     rotateRefreshToken: true, revokeGrantPolicy: () => true,
     ttl: { AccessToken: 600, AuthorizationCode: 60, RefreshToken: 30 * 24 * 3600, Interaction: 600, Session: 600, Grant: 30 * 24 * 3600 },
@@ -284,8 +324,8 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     if (typeof body !== 'object' || body === null || !('scopes_supported' in body)) return
     const scopes = body.scopes_supported
     if (!Array.isArray(scopes)) return
-    const index = scopes.indexOf('openid')
-    if (index >= 0) scopes.splice(index, 1)
+    // The extra scope is advertised only on the action resource's own metadata.
+    body.scopes_supported = scopes.filter(scope => scope !== 'openid' && scope !== 'write')
   })
   // Reverse proxy must overwrite forwarding headers; direct access is loopback/private only.
   provider.proxy = !config.development
@@ -339,7 +379,8 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     const connection = store.get<Connection>('connection', token.grantId)
     if (!connection || connection.revoked || !await provider.Grant.find(token.grantId)) throw new UpstreamError(401)
     if (connection.accountId !== token.accountId || connection.clientId !== token.clientId) throw new UpstreamError(401)
-    if (audience !== null && connection.tenantId !== audience) throw new UpstreamError(401)
+    if (audience === undefined || (audience !== null && connection.tenantId !== workspaceOf(audience))) throw new UpstreamError(401)
+    if (!matchesActionGrant(actionAddress(audience), token.scopes.has('write'), connection.actions === true)) throw new UpstreamError(401)
     requestTenants.set(req, connection.tenantId)
     return { raw: match[1], connection }
   }
@@ -374,9 +415,10 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
       json(res, 200, { resource, authorization_servers: [config.issuer], scopes_supported: ['read', 'offline_access'], bearer_methods_supported: ['header'], resource_name: 'Canonry' }); return
     }
     // Any well-formed workspace address has metadata, registered or not, so none reveals a workspace.
-    const metadataFor = /^\/\.well-known\/oauth-protected-resource\/mcp\/([^/]+)$/.exec(url.pathname)?.[1]
-    if (metadataFor !== undefined && workspaceId.test(metadataFor)) {
-      json(res, 200, { resource: `${resource}/${metadataFor}`, authorization_servers: [config.issuer], scopes_supported: ['read', 'offline_access'], bearer_methods_supported: ['header'], resource_name: 'Canonry' }); return
+    const prefix = '/.well-known/oauth-protected-resource'
+    const metadataFor = url.pathname.startsWith(prefix + '/') ? addressedWorkspace(config.issuer + url.pathname.slice(prefix.length)) : undefined
+    if (metadataFor !== undefined && metadataFor !== null) {
+      json(res, 200, { resource: `${resource}/${metadataFor}`, authorization_servers: [config.issuer], scopes_supported: (actionAddress(metadataFor) ? actionScopes : readScopes).split(' '), bearer_methods_supported: ['header'], resource_name: 'Canonry' }); return
     }
     if (url.pathname === '/disconnect') {
       if (req.method !== 'POST') throw new UpstreamError(405)
@@ -385,13 +427,14 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
       await disconnect(connection.grantId)
       json(res, 200, { disconnected: true }); return
     }
-    const addressed = url.pathname === '/mcp' ? null : /^\/mcp\/([^/]+)$/.exec(url.pathname)?.[1]
-    if (addressed === null || (addressed !== undefined && workspaceId.test(addressed))) {
+    const addressed = addressedWorkspace(config.issuer + url.pathname)
+    if (addressed !== undefined) {
       let authenticated
       try { authenticated = await bearer(req, addressed) }
       catch (error) { if (error instanceof UpstreamError && error.status === 401) res.setHeader('www-authenticate', `Bearer resource_metadata="${config.issuer}/.well-known/oauth-protected-resource/mcp${addressed === null ? '' : `/${addressed}`}"`); throw error }
       const { connection, raw } = authenticated
       const current = tenant(connection.tenantId)
+      const transport = transportFor(current, connection.actions)
       const identity = store.get<GatewayIdentity>('identity', connection.accountId)
       if (typeof identity?.profileId !== 'string' || !identity.profileId.trim()) throw new UpstreamError(401)
       if (req.headers.origin && req.headers.origin !== config.issuer) throw new UpstreamError(403)
@@ -404,12 +447,15 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
       await proxy.handle(req, res, body, {
         grantId: connection.grantId, tenantId: connection.tenantId, userId: connection.userId,
         profile: { id: identity.profileId, name: connection.displayName, nickname: current.displayName },
-        tokenFingerprint: fingerprint(raw), authorityFingerprint: connection.authorityFingerprint, accessToken: connection.tokens.access_token, mcpUrl: current.mcpUrl,
+        tokenFingerprint: fingerprint(raw), authorityFingerprint: connection.authorityFingerprint, accessToken: connection.tokens.access_token, mcpUrl: transport.mcpUrl,
         origin: current.origin, allowPrivateNetwork: current.allowPrivateNetwork,
-        protocolVersions: current.protocolVersions, catalogVersion: current.catalogVersion,
+        protocolVersions: current.protocolVersions, catalogVersion: transport.catalogVersion,
       }, async options => {
         // Admission already read current authority. Long-lived delivery explicitly rechecks it.
-        if (options?.fresh) await bearer(req, addressed)
+        if (options?.fresh) {
+          const fresh = await bearer(req, addressed)
+          if (connection.actions && (fresh.connection.tokens.access_token !== connection.tokens.access_token || fresh.connection.authorityFingerprint !== connection.authorityFingerprint)) throw new UpstreamError(403)
+        }
       }, error => recordRequestError(req, error))
       return
     }
@@ -419,8 +465,12 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
       const details = await provider.interactionDetails(req, res)
       if (details.uid !== uid) throw new UpstreamError(403)
       // A workspace's own address fixes the workspace; the shared address lets the person type one.
-      const fixedWorkspace = askedWorkspace(details.params.resource)
-      if (fixedWorkspace === undefined) throw new UpstreamError(400)
+      const address = askedWorkspace(details.params.resource)
+      if (address === undefined) throw new UpstreamError(400)
+      const fixedWorkspace = workspaceOf(address)
+      const actions = actionAddress(address)
+      const requested = typeof details.params.scope === 'string' ? details.params.scope.split(/\s+/) : []
+      if (!permitsGatewayScopes(requested, actions)) throw new UpstreamError(403)
       const cookieName = `gateway_${uid}`
       const action = `${config.issuer}/interaction/${uid}`
       const showConsent = async (status = 200, unavailable = false) => {
@@ -438,7 +488,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
         res.end(renderConsentPage({ nonce, clientName: client?.clientName ?? String(details.params.client_id),
           redirectUri: String(details.params.redirect_uri), action: `${action}/start`, csrf: browser.csrf,
           ...(fixedWorkspace === null ? {} : { workspace: fixedWorkspace }),
-          unavailable,
+          unavailable, actions,
         }))
       }
       const showHandoff = (target: string) => {
@@ -471,7 +521,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
         if (form.get('approve') !== 'yes') { await provider.interactionFinished(req, res, { error: 'access_denied' }); return }
         const matches = store.list<GatewayTenant>('tenant').filter(item => item.id === selection || new URL(item.value.origin).host.toLowerCase() === selection.toLowerCase())
         const current = matches.length === 1 ? matches[0]?.value : undefined
-        if (!current?.enabled || !current.upstreamClientId) { await showConsent(400, true); return }
+        if (!current?.enabled || !current.upstreamClientId || (actions && !current.actions)) { await showConsent(400, true); return }
         requestTenants.set(req, current.id)
         const accepted = { csrf: browser.csrf, nonce: browser.nonce, selection }
         store.put('started-login', uid, accepted satisfies StartedLogin, 600)
@@ -479,7 +529,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
         startingLogins.set(uid, new Promise<number | undefined>(resolve => { settle = resolve }))
         try {
           let discovery: Discovery
-          try { discovery = await discoverTenant(current, config.requestTimeoutMs, network) }
+          try { discovery = await discoverTenant({ ...current, mcpUrl: transportFor(current, actions).mcpUrl }, config.requestTimeoutMs, network) }
           catch (error) {
             store.delete('started-login', uid)
             recordRequestError(req, error)
@@ -487,9 +537,9 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
             await showConsent(errorStatus(error), true); return
           }
           const state = secret(), verifier = secret()
-          store.put('upstream-login', state, { uid, tenantId: current.id, verifier, nonce: browser.nonce, discovery, upstreamClientId: current.upstreamClientId } satisfies LoginState, 600)
+          store.put('upstream-login', state, { uid, actions, tenantId: current.id, verifier, nonce: browser.nonce, discovery, upstreamClientId: current.upstreamClientId } satisfies LoginState, 600)
           const authorize = new URL(discovery.authorization_endpoint)
-          authorize.search = new URLSearchParams({ response_type: 'code', client_id: current.upstreamClientId, redirect_uri: `${action}/callback`, resource: current.resource, scope: 'read offline_access', state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' }).toString()
+          authorize.search = new URLSearchParams({ response_type: 'code', client_id: current.upstreamClientId, redirect_uri: `${action}/callback`, resource: current.resource, scope: actions ? actionScopes : readScopes, state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' }).toString()
           // Upstream redirect URI is fixed; interaction UID travels in durable state, not client registration.
           authorize.searchParams.set('redirect_uri', `${config.issuer}/upstream/callback`)
           store.put('started-login', uid, { ...accepted, authorize: authorize.toString() } satisfies StartedLogin, 600)
@@ -504,23 +554,26 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
         if (!state || state.uid !== uid || state.nonce !== cookie(req, cookieName)) throw new UpstreamError(403)
         const current = { ...tenant(state.tenantId), upstreamClientId: state.upstreamClientId }
         requestTenants.set(req, current.id)
-        if (fixedWorkspace !== null && fixedWorkspace !== current.id) throw new UpstreamError(403)
+        if ((fixedWorkspace !== null && fixedWorkspace !== current.id) || (state.actions === true) !== actions) throw new UpstreamError(403)
+        transportFor(current, actions)
         if (url.searchParams.has('error') || !url.searchParams.get('code') || (url.searchParams.has('iss') && url.searchParams.get('iss') !== current.issuer) || (state.discovery.authorization_response_iss_parameter_supported && url.searchParams.get('iss') !== current.issuer)) throw new UpstreamError(403)
-        const tokens = await exchangeUpstream(current, state.discovery, { grant_type: 'authorization_code', code: url.searchParams.get('code')!, code_verifier: state.verifier, redirect_uri: `${config.issuer}/upstream/callback` }, config.requestTimeoutMs, network)
-        const authorization: PendingAuthorization = { tenantId: current.id, discovery: state.discovery, tokens, upstreamClientId: current.upstreamClientId }
+        const { tokens, permitted } = await exchangeUpstream(current, state.discovery, { grant_type: 'authorization_code', code: url.searchParams.get('code')!, code_verifier: state.verifier, redirect_uri: `${config.issuer}/upstream/callback` }, config.requestTimeoutMs, network, actions)
+        const authorization: PendingAuthorization = { actions, tenantId: current.id, discovery: state.discovery, tokens, upstreamClientId: current.upstreamClientId }
         activeAuthorizations.add(uid)
         try {
           // Persist before profile/setup I/O so failures and process restarts retain revocation authority.
           store.put('pending-authorization', uid, authorization)
-          const profile = await readProfile(current, tokens.access_token, config.requestTimeoutMs, network)
+          if (!permitted) throw new UpstreamError(403, 'upstream_scope_mismatch', current.id)
+          const profile = await readProfile(current, tokens.access_token, config.requestTimeoutMs, network, actions)
           const accountId = JSON.stringify([current.id, profile.userId])
           const previousIdentity = store.get<GatewayIdentity>('identity', accountId)
           if (previousIdentity && (typeof previousIdentity.profileId !== 'string' || !previousIdentity.profileId.trim())) throw new UpstreamError(401)
           store.put('identity', accountId, { tenantId: current.id, userId: profile.userId, profileId: previousIdentity?.profileId ?? secret() } satisfies GatewayIdentity)
           const clientId = String(details.params.client_id)
           const grant = new provider.Grant({ accountId, clientId })
-          grant.addOIDCScope('read offline_access')
-          grant.addResourceScope(fixedWorkspace === null ? resource : `${resource}/${fixedWorkspace}`, 'read offline_access')
+          const scope = actions ? (requested.includes('offline_access') ? actionScopes : 'read write') : readScopes
+          grant.addOIDCScope(scope)
+          grant.addResourceScope(address === null ? resource : `${resource}/${address}`, scope)
           const grantId = await grant.save()
           authorization.grantId = grantId
           store.put('pending-authorization', uid, authorization)

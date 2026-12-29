@@ -38,7 +38,7 @@ async function close(server: HttpServer): Promise<void> {
  * real engine has no paginated MCP catalog or subscription/progress producer.
  * SDK endpoints exercise those wire contracts without adding production hooks.
  */
-async function fixture(options: { upstreamModern?: boolean; upstreamV1?: boolean; clientModern?: boolean; emptyToolCursor?: boolean; timeoutMs?: number } = {}) {
+async function fixture(options: { actions?: boolean; upstreamModern?: boolean; upstreamV1?: boolean; clientModern?: boolean; emptyToolCursor?: boolean; timeoutMs?: number } = {}) {
   const transports = new Map<string, { server: Server | LegacyServer; transport: NodeStreamableHTTPServerTransport | LegacyServerTransport }>()
   const subscriptions = new WeakMap<Server, Set<string>>()
   let upstreamBearer = 'initial-upstream-bearer'
@@ -49,6 +49,7 @@ async function fixture(options: { upstreamModern?: boolean; upstreamV1?: boolean
   let discoveries = 0
   let catalogPages = 0
   let calls = 0
+  let lostSession: string | undefined
   let diagnostics = 0
   let backgroundErrors = 0
   let receivedCalls = 0
@@ -63,7 +64,9 @@ async function fixture(options: { upstreamModern?: boolean; upstreamV1?: boolean
     subscriptions.set(server, subscribed)
     server.setRequestHandler('tools/list', async request => {
       const result = {
-        tools: [{ name: request.params?.cursor !== undefined ? 'paged_read' : 'first_read', description: 'Synthetic stored read.', inputSchema: { type: 'object' as const }, annotations }],
+        tools: options.actions && request.params?.cursor !== undefined
+          ? [{ name: 'mutate', annotations: { readOnlyHint: false, destructiveHint: true }, inputSchema: { type: 'object' as const } }]
+          : [{ name: request.params?.cursor !== undefined ? 'paged_read' : 'first_read', description: 'Synthetic stored read.', inputSchema: { type: 'object' as const }, annotations }],
         ...(request.params?.cursor !== undefined ? {} : { nextCursor: options.emptyToolCursor ? '' : 'tools-page-2' }),
       }
       if (blockedCatalog && request.params?.cursor !== undefined) {
@@ -128,13 +131,38 @@ async function fixture(options: { upstreamModern?: boolean; upstreamV1?: boolean
       const body = await bodyOf(req)
       const method = (body as { method?: string } | undefined)?.method
       if (method === 'initialize' || method === 'server/discover') discoveries++
-      if (method === 'tools/list') catalogPages++
-      if (method === 'tools/call') calls++
+      if (method === 'tools/list') {
+        catalogPages++
+        if ((body as { params?: { cursor?: string } }).params?.cursor === 'invalid-json') {
+          res.writeHead(200, { 'content-type': 'application/json' }).end('fixture-private-invalid-json')
+          return
+        }
+      }
+      if (method === 'tools/call') {
+        calls++
+        if (options.actions && options.upstreamModern && calls === 1) {
+          // Returning only requestState is enough to trigger the SDK's default automatic retry.
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: (body as { id: number }).id, result: { resultType: 'input_required', requestState: 'pending' } }))
+          return
+        }
+        if (options.actions && options.upstreamModern && calls === 3) {
+          res.writeHead(200, { 'content-type': 'application/json' }).end('fixture-private-invalid-json')
+          return
+        }
+        if (options.actions && !options.upstreamModern && calls === 2) {
+          // The peer accepted the mutation but lost the session before returning a result.
+          lostSession = String(req.headers['mcp-session-id'])
+          writes++
+          res.writeHead(404).end('fixture-private-upstream-body')
+          return
+        }
+      }
       if (options.upstreamModern) { await toNodeHandler(modernHandler)(req, res, body); return }
       const id = req.headers['mcp-session-id']
       if (typeof id === 'string') {
         const existing = transports.get(id)
-        if (!existing) { res.writeHead(404).end(); return }
+        if (!existing || id === lostSession) { res.writeHead(404).end(); return }
         await existing.transport.handleRequest(req, res, body)
         return
       }
@@ -165,8 +193,8 @@ async function fixture(options: { upstreamModern?: boolean; upstreamV1?: boolean
     tenantId: 'tenant-one', userId: 'local-user', grantId: 'outer-grant', tokenFingerprint: 'outer-bearer-fingerprint',
     authorityFingerprint: 'instance-read-authority',
     profile: { id: 'stable-tenant-user', name: 'Synthetic User', nickname: 'Synthetic' },
-    accessToken: upstreamBearer, mcpUrl: `${upstreamOrigin}/api/v1/mcp/readonly`, origin: upstreamOrigin,
-    allowPrivateNetwork: true, protocolVersions: options.upstreamModern || options.upstreamV1 ? ['2026-07-28', '2025-11-25'] : ['2025-11-25', '2025-06-18'], catalogVersion: 'canonry-readonly-v1',
+    accessToken: upstreamBearer, mcpUrl: `${upstreamOrigin}/api/v1/mcp/${options.actions ? 'actions' : 'readonly'}`, origin: upstreamOrigin,
+    allowPrivateNetwork: true, protocolVersions: options.upstreamModern || options.upstreamV1 ? ['2026-07-28', '2025-11-25'] : ['2025-11-25', '2025-06-18'], catalogVersion: options.actions ? 'canonry-actions-v1' : 'canonry-readonly-v1',
   }
   let authorized = true
   let proxy = new GatewayProxy(options.timeoutMs ?? 2_000, undefined, () => { backgroundErrors++ })
@@ -250,6 +278,49 @@ async function peer(origin: string, modern: boolean) {
   await client.connect(transport)
   return { client, transport }
 }
+
+it('applies the action catalog on later pages and never repeats a mutation after session loss', async () => {
+  const built = await setup({ actions: true })
+  const first = await built.pages.tools()
+  const second = await built.pages.tools({ cursor: first.nextCursor })
+  const securitySchemes = [{ type: 'oauth2', scopes: ['read', 'write'] }]
+  expect(first.tools.map(tool => tool._meta?.securitySchemes)).toEqual([securitySchemes, securitySchemes])
+  expect(second.tools[0]).toMatchObject({ name: 'mutate', _meta: { securitySchemes } })
+  await expect(built.client.callTool({ name: 'unlisted' })).rejects.toMatchObject({ code: -32602 })
+  expect(await built.client.callTool({ name: 'mutate' })).toMatchObject({ content: [{ text: 'mutated' }] })
+  built.rotate()
+  const refused = built.client.callTool({ name: 'mutate' })
+  await expect(refused).rejects.toMatchObject({ code: -32603 })
+  await refused.catch((error: unknown) => {
+    expect(JSON.stringify(error)).not.toContain('fixture-private-upstream-body')
+    expect(String(error)).not.toContain('fixture-private-upstream-body')
+  })
+  expect(built.counts()).toEqual({ reads: 0, writes: 2 })
+  expect(built.traffic().calls).toBe(2)
+  expect(await built.client.callTool({ name: 'mutate' })).toMatchObject({ content: [{ text: 'mutated' }] })
+  expect(built.traffic().calls).toBe(3)
+})
+
+it('requires a new call for input_required and refuses revocation during action catalog lookup', async () => {
+  const built = await setup({ actions: true, upstreamModern: true, clientModern: true })
+  await expect(built.client.callTool({ name: 'mutate' })).rejects.toThrow()
+  expect(built.traffic().calls).toBe(1)
+  expect(await built.client.callTool({ name: 'mutate' })).toMatchObject({ content: [{ text: 'mutated' }] })
+  await expect(built.client.callTool({ name: 'mutate' })).rejects.toMatchObject({
+    code: -32603, message: 'Action outcome unconfirmed. Check the saved state before trying again.',
+  })
+  await expect(built.pages.tools({ cursor: 'invalid-json' })).rejects.toMatchObject({
+    code: -32603, message: 'The upstream request failed.',
+  })
+  await built.pages.tools()
+  const held = built.holdCatalogPage()
+  const pending = built.client.callTool({ name: 'mutate' })
+  await held.started
+  built.revoke()
+  held.release()
+  await expect(pending).rejects.toThrow()
+  expect(built.traffic().calls).toBe(3)
+})
 
 describe.each([['legacy', 'legacy'], ['modern', 'legacy'], ['legacy', 'modern'], ['modern', 'modern']] as const)('%s client → %s upstream MCP', (outer, upstream) => {
   it('preserves catalog pagination, read outputs, and progress while denying unlisted execution', async () => {

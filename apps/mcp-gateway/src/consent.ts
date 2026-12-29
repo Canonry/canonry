@@ -81,6 +81,7 @@ interface ConsentPage {
   action: string
   csrf: string
   unavailable?: boolean
+  actions?: boolean
   /** The workspace a workspace's own address names; shown filled in and not editable. */
   workspace?: string
 }
@@ -96,18 +97,18 @@ export function renderConsentPage(input: ConsentPage): string {
 <div class="brand"><span class="brand-icon" aria-hidden="true">${mark}</span><span>Canonry</span></div>
 <section class="panel" aria-labelledby="consent-title">
 <header><h1 id="consent-title">Connect a workspace</h1>
-<p class="intro"><strong>${html(input.clientName)}</strong> requests read-only access.</p></header>
+<p class="intro"><strong>${html(input.clientName)}</strong> requests ${input.actions ? 'read and write' : 'read-only'} access.</p></header>
 <form method="post" action="${html(input.action)}">
 <input type="hidden" name="csrf" value="${html(input.csrf)}">
 <label for="workspace">Workspace</label>
 <input id="workspace" type="text" name="tenant" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Workspace slug or domain"${input.workspace === undefined ? '' : ` value="${html(input.workspace)}" readonly`}${input.unavailable ? ' aria-invalid="true" aria-describedby="workspace-error"' : ''}>
 ${input.unavailable ? '<p id="workspace-error" class="hint" role="alert">Unable to connect. Check your workspace and try again.</p>' : ''}
 <div class="permissions">
-<p>Can read stored data. Cannot make changes or start paid work.</p>
+<p>${input.actions ? 'Can read data and make changes as you, within your workspace permissions.' : 'Can read stored data. Cannot make changes or start paid work.'}</p>
 <p>Access lasts until you disconnect or it expires.</p>
 </div>
 <details><summary>Connection details</summary><dl><dt>Return address</dt><dd>${html(input.redirectUri)}</dd></dl></details>
-<div class="actions"><button class="primary" type="submit" name="approve" value="yes">Approve read access</button><button class="secondary" type="submit" name="approve" value="no" formnovalidate>Cancel</button></div>
+<div class="actions"><button class="primary" type="submit" name="approve" value="yes">Approve ${input.actions ? 'read and write' : 'read'} access</button><button class="secondary" type="submit" name="approve" value="no" formnovalidate>Cancel</button></div>
 </form></section>
 </div></main></body></html>`
 }
