@@ -57,13 +57,49 @@ test('verified failed reconciliation overrides collected success without chargin
   const { db, repo, admission, policy } = setup()
   repo.admit(admission)
   const task = repo.claim('run', policy)!
-  repo.settle(task.id, receipt(150), task.leaseOwner!)
-  const input = { actualCostMicros: 150, remoteTaskId: 'upstream', outcome: SeoAdapterOutcomes.failed, note: 'Provider verified the task failed' }
+  // More than twice the reservation, so it waits for an operator, also across a restart.
+  repo.settle(task.id, receipt(201), task.leaseOwner!)
+  repo.recover()
+  expect(db.select().from(seoJobs).get()?.status).toBe(SeoRunStatuses['reconciliation-required'])
+  const input = { actualCostMicros: 201, remoteTaskId: 'upstream', outcome: SeoAdapterOutcomes.failed, note: 'Provider verified the task failed' }
   repo.reconcile(task.id, input)
   repo.reconcile(task.id, input)
-  expect(db.select().from(seoTasks).get()).toMatchObject({ status: SeoRunStatuses.failed, actualMicros: 150, reconciliation: input, error: 'The upstream task was reconciled as failed.' })
+  expect(db.select().from(seoTasks).get()).toMatchObject({ status: SeoRunStatuses.failed, actualMicros: 201, reconciliation: input, error: 'The upstream task was reconciled as failed.' })
   expect(db.select().from(seoJobs).get()?.status).toBe(SeoRunStatuses.failed)
-  expect(db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[0, 150], [0, 150], [0, 150]])
+  expect(holds(db)).toEqual([[0, 201], [0, 201], [0, 201]])
+})
+
+test('a small known overage settles in full, keeps the refresh going and still counts against the limits', () => {
+  const { db, repo, admission, policy } = setup()
+  repo.admit(searches(admission, 'solar installer', 'home battery', 'heat pump'))
+  const first = repo.claim('run', policy)!
+  repo.settle(first.id, receipt(200), first.leaseOwner!, policy)
+  expect(db.select().from(seoTasks).where(eq(seoTasks.id, first.id)).get()).toMatchObject({ status: SeoRunStatuses.completed, actualMicros: 200, error: null })
+  expect(holds(db)).toEqual([[200, 200], [200, 200], [200, 200]])
+  const second = repo.claim('run', policy)!
+  repo.settle(second.id, receipt(200), second.leaseOwner!, policy)
+  // 400 spent and 100 held no longer fit a 450 limit: the last search is not sent.
+  expect(repo.claim('run', { ...policy, accountDailyLimitMicros: 450 })).toBeNull()
+  expect(db.select().from(seoJobs).get()?.status).toBe(SeoRunStatuses.partial)
+  expect(holds(db)).toEqual([[0, 400], [0, 400], [0, 400]])
+})
+
+test('a restart releases a small overage an earlier version held, without charging it again', () => {
+  const { db, repo, admission, policy } = setup()
+  repo.admit(searches(admission, 'solar installer', 'home battery'))
+  const task = repo.claim('run', policy)!
+  repo.settle(task.id, receipt(150), task.leaseOwner!)
+  db.update(seoTasks).set({ status: SeoRunStatuses['reconciliation-required'], error: 'held' }).where(eq(seoTasks.id, task.id)).run()
+  // The earlier version also cancelled the searches that had not run yet.
+  repo.cancel('run')
+  expect(db.select().from(seoJobs).get()?.status).toBe(SeoRunStatuses['reconciliation-required'])
+  repo.recover()
+  expect(db.select().from(seoTasks).where(eq(seoTasks.id, task.id)).get()).toMatchObject({ status: SeoRunStatuses.completed, actualMicros: 150, reconciliation: null, error: null })
+  expect(db.select().from(seoJobs).get()).toMatchObject({ status: SeoRunStatuses.partial, error: null })
+  expect(holds(db)).toEqual([[0, 150], [0, 150], [0, 150]])
+  // The account accepts and runs the next refresh.
+  repo.admit({ ...admission, id: 'second', requestHash: 'intent-2', idempotencyKey: 'second', tasks: [{ ...admission.tasks[0]!, id: 'second-task' }] })
+  expect(repo.claim('second', policy)?.id).toBe('second-task')
 })
 
 test('a recovered task accepts its original late receipt but cannot overwrite operator settlement', () => {

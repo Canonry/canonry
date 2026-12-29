@@ -135,7 +135,11 @@ export class SeoRuntime {
           entry.settled = true
         }
         this.reportFinishedJob(entry.jobId)
-        if (entry.result.outcome === SeoAdapterOutcomes.unknown || entry.result.tasks.some(receipt => receipt.costMicros === null) || this.db.select().from(seoTasks).where(eq(seoTasks.id, id)).get()?.status === SeoRunStatuses['reconciliation-required']) {
+        const task = this.db.select().from(seoTasks).where(eq(seoTasks.id, id)).get()
+        if (task && task.actualMicros !== null && task.actualMicros > task.reservedMicros) {
+          createLogger('SeoRuntime').warn('seo.charge.above-estimate', { taskId: id, message: 'The SEO provider charged more than Canonry reserved. Its price may have changed.' })
+        }
+        if (entry.result.outcome === SeoAdapterOutcomes.unknown || entry.result.tasks.some(receipt => receipt.costMicros === null) || task?.status === SeoRunStatuses['reconciliation-required']) {
           this.repository.cancel(entry.jobId)
           this.reportFinishedJob(entry.jobId)
         }

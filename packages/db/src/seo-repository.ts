@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { RunKinds, RunStatuses, RunTriggers, SeoAdapterOutcomes, SeoRunStatuses, seoBudgetExhausted, seoEstimateUnusable, seoReconciliationRequired, validationError, type RunStatus, type RunTrigger, type SeoAdapterResult, type SeoProfileInput, type SeoRunStatus, emptySeoResults } from '@canonry/canonry-contracts'
 import type { DatabaseClient } from './client.js'
 import { measurementPlans, runs } from './schema.js'
@@ -76,6 +76,19 @@ function acceptsSeoReceipt(status: SeoRunStatus, leaseOwner: string | null, owne
   return !reconciled && leaseOwner === owner && (status === SeoRunStatuses.running || status === SeoRunStatuses['reconciliation-required'])
 }
 
+/** The most one receipted charge may pass its reservation by without an operator: one US cent. */
+const MAX_ACCEPTED_OVERAGE_MICROS = 10_000
+
+/**
+ * Whether a charge the provider reported settles on its own. A provider price change puts a known
+ * charge slightly over its reservation; stopping the whole account for that blocks every project. A
+ * charge above twice its reservation, or more than a cent over it, still waits for an operator. The
+ * full charge counts as spent either way, so the next claim holds the refresh to the host limits.
+ */
+function acceptsSeoCharge(actual: number, reserved: number): boolean {
+  return actual <= reserved || (actual - reserved <= reserved && actual - reserved <= MAX_ACCEPTED_OVERAGE_MICROS)
+}
+
 interface SeoSettlement {
   status: SeoRunStatus
   postCharge: boolean
@@ -86,13 +99,13 @@ interface SeoSettlement {
  * reconciliation must post only missing charges and cannot invent results.
  */
 function seoSettlement(
-  collected: SeoAdapterResult['outcome'] | null, actual: number | null, reserved: number,
+  collected: SeoAdapterResult['outcome'] | null, actual: number | null, accepted: boolean,
   reconciliation: 'automatic' | 'completed' | 'failed',
 ): SeoSettlement {
   const postCharge = reconciliation === 'automatic'
     ? actual !== null && collected !== SeoAdapterOutcomes.unknown
     : actual === null
-  if (reconciliation === 'automatic' && (!postCharge || actual === null || !(actual <= reserved))) {
+  if (reconciliation === 'automatic' && (!postCharge || actual === null || !accepted)) {
     return { status: SeoRunStatuses['reconciliation-required'], postCharge }
   }
   if (reconciliation === SeoAdapterOutcomes.failed) return { status: SeoRunStatuses.failed, postCharge }
@@ -227,7 +240,8 @@ export class SeoRepository {
       const job = tx.select().from(seoJobs).where(eq(seoJobs.id, task.jobId)).get()!
       const costs = result.tasks.map(receipt => receipt.costMicros)
       const actual = costs.length > 0 && costs.every(cost => cost !== null && Number.isSafeInteger(cost) && cost >= 0) ? costs.reduce<number>((sum, cost) => sum + (cost ?? 0), 0) : null
-      const { status, postCharge } = seoSettlement(result.outcome, Number.isSafeInteger(actual) ? actual : null, task.reservedMicros, 'automatic')
+      const charge = Number.isSafeInteger(actual) ? actual : null
+      const { status, postCharge } = seoSettlement(result.outcome, charge, charge !== null && acceptsSeoCharge(charge, task.reservedMicros), 'automatic')
       if (postCharge) for (const bucket of job.buckets) tx.update(seoBudgets).set({ reservedMicros: sql`${seoBudgets.reservedMicros} - ${task.reservedMicros}`, spentMicros: sql`${seoBudgets.spentMicros} + ${actual}` }).where(and(eq(seoBudgets.scope, bucket.scope), eq(seoBudgets.period, bucket.period))).run()
       const error = status === SeoRunStatuses['reconciliation-required'] ? 'The upstream outcome needs operator reconciliation. This request will not be retried.' : status === SeoRunStatuses.failed ? 'The SEO provider could not complete this task.' : null
       tx.update(seoTasks).set({ status, collectionOutcome: result.outcome, actualMicros: postCharge ? actual : null, receipts: result.tasks, results: result.results, error, leaseOwner: null, leaseUntil: null, finishedAt: new Date().toISOString() }).where(eq(seoTasks.id, taskId)).run()
@@ -291,7 +305,7 @@ export class SeoRepository {
       const knownRemote = task.receipts.find(receipt => receipt.remoteTaskId)?.remoteTaskId
       if (knownRemote && knownRemote !== input.remoteTaskId) throw validationError('Reconciliation must identify the recorded upstream task.')
       const job = tx.select().from(seoJobs).where(eq(seoJobs.id, task.jobId)).get()!
-      const { status, postCharge } = seoSettlement(task.collectionOutcome, task.actualMicros, task.reservedMicros, input.outcome)
+      const { status, postCharge } = seoSettlement(task.collectionOutcome, task.actualMicros, true, input.outcome)
       if (postCharge) for (const bucket of job.buckets) tx.update(seoBudgets).set({ reservedMicros: sql`${seoBudgets.reservedMicros} - ${task.reservedMicros}`, spentMicros: sql`${seoBudgets.spentMicros} + ${input.actualCostMicros}` }).where(and(eq(seoBudgets.scope, bucket.scope), eq(seoBudgets.period, bucket.period))).run()
       const error = input.outcome === SeoAdapterOutcomes.failed ? 'The upstream task was reconciled as failed.' : status === SeoRunStatuses.failed ? 'Upstream billing was reconciled, but results were not collected.' : null
       tx.update(seoTasks).set({ status, actualMicros: input.actualCostMicros, reconciliation: input, error }).where(eq(seoTasks.id, taskId)).run()
@@ -305,6 +319,15 @@ export class SeoRepository {
       for (const task of stale) {
         tx.update(seoTasks).set({ status: SeoRunStatuses['reconciliation-required'], error: 'Server restarted during the upstream request; it will not be resubmitted.', finishedAt: new Date().toISOString() }).where(eq(seoTasks.id, task.id)).run()
         this.cancel(task.jobId)
+      }
+      // Tasks held before small overages settled on their own. Their charge is already in the budgets.
+      const held = tx.select().from(seoTasks).where(and(eq(seoTasks.status, SeoRunStatuses['reconciliation-required']), isNotNull(seoTasks.actualMicros), isNull(seoTasks.reconciliation))).all()
+      for (const task of held) {
+        if (task.actualMicros === null || !acceptsSeoCharge(task.actualMicros, task.reservedMicros)) continue
+        const { status } = seoSettlement(task.collectionOutcome, task.actualMicros, true, 'automatic')
+        if (status === SeoRunStatuses['reconciliation-required']) continue
+        tx.update(seoTasks).set({ status, error: status === SeoRunStatuses.failed ? 'The SEO provider could not complete this task.' : null }).where(eq(seoTasks.id, task.id)).run()
+        this.finish(task.jobId)
       }
       for (const job of tx.select().from(seoJobs).where(and(inArray(seoJobs.status, [SeoRunStatuses.queued, SeoRunStatuses.running]), sql`(${seoJobs.projectId} IS NULL OR ${seoJobs.runId} IS NULL)`)).all()) this.cancel(job.id)
     }, { behavior: 'immediate' })

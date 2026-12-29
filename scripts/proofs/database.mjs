@@ -13,7 +13,7 @@ function decision(file, name, ensures, options = {}) {
 
 const replay = '(allowReplay && (status === "failed" || status === "canceled"))'
 const rotated = '(reason === "provider-authorization" && previous !== current)'
-const unresolved = '(reconciliation === "automatic" && (actual === null || collected === "unknown" || actual > reserved))'
+const unresolved = '(reconciliation === "automatic" && (actual === null || collected === "unknown" || !accepted))'
 const settled = '(!' + unresolved + ' && reconciliation !== "failed")'
 const terminal = '(!input.unknown && !input.pending)'
 const sameHost = '(host === null || (run.resolvedHost === null ? host === run.host : host === run.resolvedHost))'
@@ -73,7 +73,11 @@ export const databaseRules = [
   decision(seo, 'acceptsSeoReceipt(status, leaseOwner, owner, reconciled)', [
     '!outcome === (leaseOwner !== owner || reconciled || (status !== "running" && status !== "reconciliation-required"))',
   ], { strings: ['SeoRunStatus'] }),
-  decision(seo, 'seoSettlement(collected, actual, reserved, reconciliation)', [
+  decision(seo, 'acceptsSeoCharge(actual, reserved)', [
+    '!outcome === (actual > reserved && (actual > 2 * reserved || actual > reserved + 10000))',
+    'outcome && reserved >= 0 ? actual <= 2 * reserved : true',
+  ]),
+  decision(seo, 'seoSettlement(collected, actual, accepted, reconciliation)', [
     'reconciliation !== "automatic" ? outcome.postCharge === (actual === null) : (!outcome.postCharge) === (actual === null || collected === "unknown")',
     '(outcome.status === "reconciliation-required") === ' + unresolved,
     '(outcome.status === "completed") === (' + settled + ' && collected === "completed")',
