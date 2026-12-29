@@ -4,6 +4,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf
 import type { SnapshotReportDto } from '@canonry/canonry-contracts'
 import { factorStatusFromScore } from '@canonry/canonry-contracts'
 import { formatAuditFactorScore } from './snapshot-format.js'
+import { bidiFontkit, cleanText, labelGaps, lackingLetters, readsRightToLeft, RIGHT_TO_LEFT, spellOut } from './snapshot-pdf-text.js'
 
 const PAGE_WIDTH = 612
 const PAGE_HEIGHT = 792
@@ -16,8 +17,28 @@ const PASS = rgb(0.18, 0.49, 0.31)
 const CAUTION = rgb(0.72, 0.45, 0.2)
 const FAIL = rgb(0.7, 0.15, 0.15)
 
+/** The regular and the bold weight a report is set in. */
+type Typeface = (doc: PDFDocument) => Promise<[regular: PDFFont, bold: PDFFont]>
+
+/** Every PDF reader has it, but only with the letters of Western Europe. */
+const helvetica: Typeface = async doc => [
+  await doc.embedFont(StandardFonts.Helvetica),
+  await doc.embedFont(StandardFonts.HelveticaBold),
+]
+
+/** Has the rest of the Latin alphabet, Greek, Cyrillic, Arabic, Hebrew, Armenian and Georgian. No Chinese, Japanese or Korean. */
+const dejaVuSans: Typeface = async doc => {
+  doc.registerFontkit(bidiFontkit)
+  const embed = (file: string) => doc.embedFont(fs.readFileSync(new URL(`../fonts/${file}`, import.meta.url)), { subset: true })
+  return [await embed('DejaVuSans.ttf'), await embed('DejaVuSans-Bold.ttf')]
+}
+
 class PdfWriter {
   private readonly usableWidth = PAGE_WIDTH - (MARGIN * 2)
+  /** What the typeface does not have, of the report's own characters and of those they are taken apart into. */
+  readonly missing = new Set<string>()
+  private readonly letters: ReadonlySet<number>
+  private readonly companyName: string
   private page!: PDFPage
   private y = 0
 
@@ -25,8 +46,29 @@ class PdfWriter {
     private readonly doc: PDFDocument,
     private readonly regular: PDFFont,
     private readonly bold: PDFFont,
+    private readonly report: Pick<SnapshotReportDto, 'companyName' | 'domain'>,
   ) {
+    const inBold = new Set(bold.getCharacterSet())
+    this.letters = new Set(regular.getCharacterSet().filter(letter => inBold.has(letter)))
+    this.companyName = spellOut(cleanText(report.companyName), this.letters)
     this.addPage()
+  }
+
+  /** Whether the typeface has every letter of the text. */
+  canPrint(text: string): boolean {
+    return lackingLetters(spellOut(cleanText(text), this.letters), this.letters).length === 0
+  }
+
+  /** The text in lines the typeface can print. A letter it lacks makes Helvetica throw and DejaVu Sans draw an empty box, so none may get past here. */
+  private wrap(font: PDFFont, text: string, size: number, maxWidth: number): string[] {
+    const clean = cleanText(text)
+    const spelled = spellOut(clean, this.letters)
+    for (const letter of lackingLetters(clean + spelled, this.letters)) this.missing.add(letter)
+    // The reader has to know whose report this is, so the name gives way to the domain and not to a label.
+    const named = this.canPrint(this.companyName) ? spelled : spelled.replaceAll(this.companyName, this.report.domain)
+    const printable = labelGaps(named, this.letters)
+    const lines = wrapText(font, printable, size, maxWidth)
+    return readsRightToLeft(printable, this.companyName) ? lines.map(line => `${RIGHT_TO_LEFT}${line}`) : lines
   }
 
   addPage() {
@@ -53,22 +95,27 @@ class PdfWriter {
   }
 
   subheading(text: string, size = 12) {
-    this.ensureSpace(size + 8)
-    this.page.drawText(text, {
-      x: MARGIN,
-      y: this.y,
-      size,
-      font: this.bold,
-      color: INK,
-    })
-    this.y -= size + 6
+    const lineHeight = size + 3
+    const lines = this.wrap(this.bold, text, size, this.usableWidth)
+    this.ensureSpace((lines.length * lineHeight) + 5)
+    for (const line of lines) {
+      this.page.drawText(line, {
+        x: MARGIN,
+        y: this.y,
+        size,
+        font: this.bold,
+        color: INK,
+      })
+      this.y -= lineHeight
+    }
+    this.y -= 3
   }
 
   paragraph(text: string, opts?: { size?: number; color?: ReturnType<typeof rgb>; lineHeight?: number }) {
     const size = opts?.size ?? 10
     const color = opts?.color ?? INK
     const lineHeight = opts?.lineHeight ?? size + 4
-    const lines = wrapText(this.regular, text, size, this.usableWidth)
+    const lines = this.wrap(this.regular, text, size, this.usableWidth)
     this.ensureSpace((lines.length * lineHeight) + 4)
     for (const line of lines) {
       this.page.drawText(line, {
@@ -84,7 +131,7 @@ class PdfWriter {
   }
 
   bullet(text: string) {
-    const lines = wrapText(this.regular, text, 10, this.usableWidth - 14)
+    const lines = this.wrap(this.regular, text, 10, this.usableWidth - 14)
     this.ensureSpace((lines.length * 14) + 2)
     this.page.drawText('-', {
       x: MARGIN,
@@ -130,7 +177,7 @@ class PdfWriter {
       font: this.bold,
       color: INK,
     })
-    const lines = wrapText(this.regular, value, size, this.usableWidth - labelWidth - 4)
+    const lines = this.wrap(this.regular, value, size, this.usableWidth - labelWidth - 4)
     let currentY = this.y
     for (const line of lines) {
       this.page.drawText(line, {
@@ -160,7 +207,7 @@ class PdfWriter {
         height: headerHeight,
         color: BRAND,
       })
-      const lines = wrapText(this.bold, headers[i]!, 9, width - 8)
+      const lines = this.wrap(this.bold, headers[i]!, 9, width - 8)
       let lineY = this.y - 10
       for (const line of lines) {
         this.page.drawText(line, {
@@ -177,7 +224,7 @@ class PdfWriter {
     this.y -= headerHeight + 4
 
     for (const row of rows) {
-      const lineCounts = row.map((cell, index) => wrapText(this.regular, cell, 9, columnWidths[index]! - 8).length)
+      const lineCounts = row.map((cell, index) => this.wrap(this.regular, cell, 9, columnWidths[index]! - 8).length)
       const rowHeight = Math.max(18, Math.max(...lineCounts) * 11 + 6)
       this.ensureSpace(rowHeight + 4)
 
@@ -192,7 +239,7 @@ class PdfWriter {
           borderColor: LINE,
           borderWidth: 0.5,
         })
-        const lines = wrapText(this.regular, row[i]!, 9, width - 8)
+        const lines = this.wrap(this.regular, row[i]!, 9, width - 8)
         let lineY = this.y - 10
         for (const line of lines) {
           this.page.drawText(line, {
@@ -214,22 +261,10 @@ class PdfWriter {
 }
 
 export async function writeSnapshotPdf(report: SnapshotReportDto, outputPath: string): Promise<string> {
-  const doc = await PDFDocument.create()
-  doc.setTitle(`${report.companyName} AI Perception Snapshot`)
-  doc.setAuthor('Canonry')
-  doc.setSubject('AEO snapshot report')
-  doc.setProducer('Canonry')
-  doc.setCreator('Canonry')
-
-  const regular = await doc.embedFont(StandardFonts.Helvetica)
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
-  const pdf = new PdfWriter(doc, regular, bold)
-
-  renderCover(pdf, report)
-  renderSummary(pdf, report)
-  renderAudit(pdf, report)
-  renderCompetitors(pdf, report)
-  renderQueries(pdf, report)
+  const usual = await drawReport(report, helvetica)
+  const wider = usual.missing.size > 0 ? await drawReport(report, dejaVuSans) : usual
+  // One typeface for the whole report, and the usual one unless the other prints something it cannot.
+  const { doc } = wider.missing.size < usual.missing.size ? wider : usual
 
   const bytes = await doc.save()
   const resolvedPath = path.resolve(outputPath)
@@ -238,10 +273,30 @@ export async function writeSnapshotPdf(report: SnapshotReportDto, outputPath: st
   return resolvedPath
 }
 
+async function drawReport(report: SnapshotReportDto, typeface: Typeface): Promise<{ doc: PDFDocument; missing: ReadonlySet<string> }> {
+  const doc = await PDFDocument.create()
+  doc.setTitle(`${report.companyName} AI Perception Snapshot`)
+  doc.setAuthor('Canonry')
+  doc.setSubject('AEO snapshot report')
+  doc.setProducer('Canonry')
+  doc.setCreator('Canonry')
+
+  const [regular, bold] = await typeface(doc)
+  const pdf = new PdfWriter(doc, regular, bold, report)
+
+  renderCover(pdf, report)
+  renderSummary(pdf, report)
+  renderAudit(pdf, report)
+  renderCompetitors(pdf, report)
+  renderQueries(pdf, report)
+  return { doc, missing: pdf.missing }
+}
+
 function renderCover(pdf: PdfWriter, report: SnapshotReportDto) {
   pdf.heading('AI Perception Snapshot', 24)
   pdf.paragraph(report.companyName, { size: 15, color: INK, lineHeight: 18 })
-  pdf.paragraph(report.domain, { size: 11, color: MUTED, lineHeight: 14 })
+  // A name that cannot be printed already stands there as the domain.
+  if (pdf.canPrint(report.companyName)) pdf.paragraph(report.domain, { size: 11, color: MUTED, lineHeight: 14 })
   pdf.rule()
   pdf.keyValue('Generated', new Date(report.generatedAt).toLocaleString('en-US', {
     year: 'numeric',
@@ -308,8 +363,10 @@ function renderCompetitors(pdf: PdfWriter, report: SnapshotReportDto) {
 
 function renderQueries(pdf: PdfWriter, report: SnapshotReportDto) {
   pdf.heading('Provider Comparison')
-  for (const queryResult of report.queryResults) {
-    pdf.subheading(queryResult.query, 11)
+  for (const [index, queryResult] of report.queryResults.entries()) {
+    const { query } = queryResult
+    // Queries that end up as the same label are told apart by their place in the report.
+    pdf.subheading(pdf.canPrint(query) ? query : `Query ${index + 1}: ${query}`, 11)
     for (const result of queryResult.providerResults) {
       // Sources not tied to the answer: citation was not measured, never reported as missing.
       const citation = result.citationMeasured === false ? ' (citation not measured)' : ''
@@ -342,10 +399,9 @@ function renderQueries(pdf: PdfWriter, report: SnapshotReportDto) {
 }
 
 function wrapText(font: PDFFont, text: string, size: number, maxWidth: number): string[] {
-  const normalized = text.replace(/\s+/g, ' ').trim()
-  if (!normalized) return ['']
+  if (!text) return ['']
 
-  const words = normalized.split(' ')
+  const words = text.split(' ')
   const lines: string[] = []
   let current = ''
 
@@ -356,12 +412,8 @@ function wrapText(font: PDFFont, text: string, size: number, maxWidth: number): 
       continue
     }
 
-    if (current) {
-      lines.push(current)
-      current = word
-      continue
-    }
-
+    // A word wider than the line, such as a link, is cut. Any other word comes out of the loop whole.
+    if (current) lines.push(current)
     let chunk = ''
     for (const char of word) {
       const candidate = `${chunk}${char}`

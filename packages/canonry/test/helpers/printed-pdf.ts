@@ -1,0 +1,99 @@
+import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib'
+
+export interface PrintedPdf {
+  title: string | undefined
+  /** Each printed line from left to right, so a right-to-left word comes out last letter first. */
+  lines: string[]
+  /** The typefaces used, without the random suffix an embedded font gets. */
+  fonts: string[]
+  /** Where the longest line ends, in points from the left. Only an embedded font says how wide it is. */
+  rightEdge: number
+  /** Where the lowest line stands, in points from the bottom. */
+  bottomEdge: number
+  /** How many shapes a letter is printed in. A joined script needs several; loose letters have one. */
+  shapesOf: (letter: string) => number
+}
+
+interface PrintedFont {
+  name: string
+  /** The letters a drawn string stands for, one entry per glyph. */
+  letters: (hex: string) => string[]
+  /** The drawn string's width, in thousandths of the type size. */
+  width: (hex: string) => number
+}
+
+const glyphsOf = (hex: string) => (hex.match(/.{4}/g) ?? []).map(code => Number.parseInt(code, 16))
+
+/** Reads a font through the letter map and widths stored with it, or as Windows-1252 when it is a built-in one. */
+function readFont(font: PDFDict): PrintedFont {
+  const name = font.lookup(PDFName.of('BaseFont'), PDFName).decodeText().replace(/-\d+$/, '')
+  const map = font.lookup(PDFName.of('ToUnicode'))
+  if (!(map instanceof PDFRawStream)) {
+    return { name, letters: hex => [...new TextDecoder('windows-1252').decode(Buffer.from(hex, 'hex'))], width: () => 0 }
+  }
+
+  const letters = new Map<number, string>()
+  const source = Buffer.from(decodePDFRawStream(map).decode()).toString('latin1')
+  for (const [, glyph, utf16] of source.matchAll(/<([0-9A-F]{4})> <([0-9A-F]+)>/gi)) {
+    letters.set(Number.parseInt(glyph!, 16), Buffer.from(utf16!, 'hex').swap16().toString('utf16le'))
+  }
+  const widths = new Map<number, number>()
+  const stored = font.lookup(PDFName.of('DescendantFonts'), PDFArray).lookup(0, PDFDict).lookup(PDFName.of('W'), PDFArray)
+  for (let index = 0; index < stored.size(); index += 2) {
+    const first = stored.lookup(index, PDFNumber).asNumber()
+    const run = stored.lookup(index + 1, PDFArray)
+    for (let glyph = 0; glyph < run.size(); glyph++) widths.set(first + glyph, run.lookup(glyph, PDFNumber).asNumber())
+  }
+  return {
+    name,
+    letters: hex => glyphsOf(hex).map(glyph => letters.get(glyph) ?? '\uFFFD'),
+    width: hex => glyphsOf(hex).reduce((total, glyph) => total + (widths.get(glyph) ?? 0), 0),
+  }
+}
+
+/**
+ * Reads a PDF back the way a PDF reader does, from the finished pages and the
+ * fonts inside the file, so a test sees what is printed and not what the
+ * writer meant to print.
+ */
+export async function readPrintedPdf(bytes: Uint8Array): Promise<PrintedPdf> {
+  const pdf = await PDFDocument.load(bytes)
+  const fonts = new Set<string>()
+  const shapes = new Map<string, Set<string>>()
+  const lines: string[] = []
+  let rightEdge = 0
+  let bottomEdge = Number.POSITIVE_INFINITY
+
+  for (const page of pdf.getPages()) {
+    const resources = page.node.Resources()!.lookup(PDFName.of('Font'), PDFDict)
+    const contents = page.node.Contents()
+    const streams = contents instanceof PDFArray ? contents.asArray().map(ref => pdf.context.lookup(ref)) : [contents]
+    const drawing = streams.map(stream => Buffer.from(decodePDFRawStream(stream as PDFRawStream).decode()).toString('latin1')).join('\n')
+
+    const rows = new Map<number, Array<{ x: number; text: string }>>()
+    for (const [, key, size, x, y, hex] of drawing.matchAll(/\/(\S+) ([\d.]+) Tf[\s\S]*?1 0 0 1 (\S+) (\S+) Tm\s+<([0-9A-F]*)> Tj/gi)) {
+      const font = readFont(resources.lookup(PDFName.of(key!), PDFDict))
+      const letters = font.letters(hex!)
+      fonts.add(font.name)
+      letters.forEach((letter, index) => {
+        const id = `${font.name} ${letter}`
+        shapes.set(id, (shapes.get(id) ?? new Set()).add(hex!.slice(index * 4, index * 4 + 4)))
+      })
+      rightEdge = Math.max(rightEdge, Number(x) + font.width(hex!) * Number(size) / 1000)
+      bottomEdge = Math.min(bottomEdge, Number(y))
+      rows.set(Number(y), [...(rows.get(Number(y)) ?? []), { x: Number(x), text: letters.join('') }])
+    }
+    for (const [, row] of [...rows].sort(([a], [b]) => b - a)) {
+      lines.push(row.sort((a, b) => a.x - b.x).map(part => part.text).join(' '))
+    }
+  }
+
+  return {
+    title: pdf.getTitle(),
+    lines,
+    fonts: [...fonts].sort(),
+    rightEdge,
+    bottomEdge,
+    shapesOf: letter => Math.max(0, ...[...shapes].filter(([id]) => id.endsWith(` ${letter}`)).map(([, codes]) => codes.size)),
+  }
+}

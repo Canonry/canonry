@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import { promisify } from 'node:util'
@@ -9,7 +9,9 @@ import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 import type { SnapshotReportDto, SnapshotRequestDto } from '@canonry/canonry-contracts'
-import { invokeCli } from './cli-test-utils.js'
+import { writeSnapshotPdf } from '../src/snapshot-pdf.js'
+import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
+import { readPrintedPdf } from './helpers/printed-pdf.js'
 
 const SNAPSHOT_FIXTURE: SnapshotReportDto = {
   companyName: 'Acme Corp',
@@ -101,6 +103,16 @@ const SNAPSHOT_FIXTURE: SnapshotReportDto = {
   },
 }
 
+/** What a server of another version could send: the answers, without fields that the command reads. */
+const LACKING_FIELDS = { companyName: 'Half a Report', queryResults: SNAPSHOT_FIXTURE.queryResults }
+
+/** Right-to-left text as a reader who goes from left to right meets it. */
+const fromTheLeft = (text: string) => [...text].reverse().join('')
+
+const HELVETICA = ['Helvetica', 'Helvetica-Bold']
+const DEJAVU = ['DejaVuSans', 'DejaVuSans-Bold']
+const MENTIONED = 'was mentioned in 1/1 provider responses and cited in 1/1.'
+
 describe('snapshot command', () => {
   let tmpDir: string
   let app: ReturnType<typeof Fastify>
@@ -133,7 +145,8 @@ describe('snapshot command', () => {
       skipAuth: true,
       onSnapshotRequested: async (input: SnapshotRequestDto) => {
         snapshotInputs.push(input)
-        return SNAPSHOT_FIXTURE
+        const { companyName } = input
+        return companyName === LACKING_FIELDS.companyName ? LACKING_FIELDS as SnapshotReportDto : { ...SNAPSHOT_FIXTURE, companyName }
       },
     })
     await app.listen({ host: '127.0.0.1', port: 0 })
@@ -225,6 +238,13 @@ describe('snapshot command', () => {
       expect(mdFile).toBeDefined()
       const content = fs.readFileSync(path.join(tmpDir, mdFile), 'utf-8')
       expect(content).toContain('# AI Perception Snapshot: Acme Corp')
+
+      // A file name keeps the letters of every script, but only as many as fit.
+      const long = await invokeCli(['snapshot', 'विजेट 24 '.repeat(20), '--domain', 'acme.example.com', '--md', '--format', 'json'])
+      expect(long.exitCode).toBeUndefined()
+      const names = fs.readdirSync(tmpDir).filter(f => f.startsWith('विजेट'))
+      expect(names).toEqual([expect.stringMatching(/^(विजेट-24-){5}विजेट-snapshot-[\d-]+\.md$/)])
+      expect(long.stderr.trim()).toBe(`Saved markdown: ${path.resolve(names[0]!)}`)
     } finally {
       process.chdir(originalCwd)
     }
@@ -267,7 +287,8 @@ describe('snapshot command', () => {
     const originalCwd = process.cwd()
     process.chdir(tmpDir)
     try {
-      const args = ['snapshot', 'Acme Corp', '--domain', 'acme.example.com', '--pdf', '--format', 'text']
+      // The built-in PDF font has no Ł, so this also needs the font file the package ships.
+      const args = ['snapshot', 'Łódź Dental', '--domain', 'acme.example.com', '--pdf', '--format', 'text']
       const packageRoot = process.env.CANONRY_SMOKE_PACKAGE_ROOT
       // The packaging job exercises the installed lazy chunk against the same local fixture.
       const result = packageRoot
@@ -278,17 +299,260 @@ describe('snapshot command', () => {
       if ('exitCode' in result) expect(result.exitCode).toBeUndefined()
       const pdfFiles = fs.readdirSync(tmpDir).filter(f => f.endsWith('.pdf'))
       expect(pdfFiles).toHaveLength(1)
-      expect(pdfFiles[0]).toContain('acme-corp-snapshot')
-      const { PDFDocument } = await import('pdf-lib')
+      expect(pdfFiles[0]).toMatch(/^łódź-dental-snapshot-/)
       const pdfPath = path.join(tmpDir, pdfFiles[0]!)
       const contents = fs.readFileSync(pdfPath)
       expect(contents.subarray(0, 5).toString('utf-8')).toBe('%PDF-')
-      const pdf = await PDFDocument.load(contents)
-      expect(pdf.getTitle()).toBe('Acme Corp AI Perception Snapshot')
-      expect(pdf.getPageCount()).toBeGreaterThan(0)
+      const printed = await readPrintedPdf(contents)
+      expect(printed.title).toBe('Łódź Dental AI Perception Snapshot')
+      expect(printed.lines).toContain('Łódź Dental')
       expect(result.stdout).toContain(`PDF saved: ${fs.realpathSync(pdfPath)}`)
     } finally {
       process.chdir(originalCwd)
     }
+  })
+
+  it('keeps the paid answers when a file or stdout cannot be written', async () => {
+    const originalCwd = process.cwd()
+    process.chdir(tmpDir)
+    try {
+      fs.mkdirSync('taken.pdf')
+      const args = ['snapshot', 'Acme Corp', '--domain', 'acme.example.com']
+      const kept = path.resolve('taken-20260329T120000000Z.json')
+      const pdfFailed = { file: path.resolve('taken.pdf'), error: expect.stringContaining('EISDIR') }
+
+      // The report is on stdout too, but a filter behind it may keep one field only, so it always gets a file of its own.
+      // With `--md` and `--pdf`, `--output` names the Markdown file, and the PDF is saved under a name of its own.
+      const json = await invokeCli([...args, '--md', '--pdf', '--output', 'taken.pdf', '--format', 'json'])
+      expect(json.exitCode).toBe(1)
+      expect(JSON.parse(json.stdout)).toEqual(SNAPSHOT_FIXTURE)
+      expect(JSON.parse(fs.readFileSync(kept, 'utf-8'))).toEqual(SNAPSHOT_FIXTURE)
+      // stderr is this one JSON object, so it also has to name the files that were saved.
+      expect(JSON.parse(json.stderr)).toEqual({
+        error: {
+          code: 'SNAPSHOT_SAVE_FAILED',
+          message: expect.stringMatching(/taken\.pdf: EISDIR.*The full report is in .+\/taken-20260329T120000000Z\.json\. Running the command again would pay for new answers\.$/),
+          details: { failed: [pdfFailed], saved: [expect.stringMatching(/acme-corp-snapshot-[\d-]+\.pdf$/), kept] },
+        },
+      })
+
+      // An earlier report is never overwritten. This one is printed instead: as JSON it already was, and text is only a summary.
+      fs.writeFileSync(kept, 'earlier answers')
+      const again = await invokeCli([...args, '--pdf', '--output', 'taken.pdf', '--format', 'json'])
+      expect(again.exitCode).toBe(1)
+      expect(JSON.parse(again.stdout)).toEqual(SNAPSHOT_FIXTURE)
+      expect(JSON.parse(again.stderr)).toMatchObject({
+        error: {
+          message: expect.stringContaining('The full report is printed above as JSON.'),
+          details: { failed: [pdfFailed, { file: kept, error: expect.stringContaining('EEXIST') }], saved: [] },
+        },
+      })
+      const text = await invokeCli([...args, '--pdf', '--output', 'taken.pdf', '--format', 'text'])
+      expect(text.exitCode).toBe(1)
+      expect(text.stdout).toContain('AEO audit: 58/100')
+      expect(parseJsonOutput(text.stdout)).toEqual(SNAPSHOT_FIXTURE)
+      expect(text.stderr).toContain('The full report is printed above as JSON.')
+      expect(fs.readFileSync(kept, 'utf-8')).toBe('earlier answers')
+
+      const lacking = await invokeCli(['snapshot', LACKING_FIELDS.companyName, '--domain', 'acme.example.com', '--output', 'lacking.md', '--format', 'text'])
+      expect(lacking.exitCode).toBe(1)
+      const answers = fs.readdirSync(tmpDir).filter(name => name.startsWith('lacking-'))
+      expect(answers.map(name => JSON.parse(fs.readFileSync(name, 'utf-8')))).toEqual([LACKING_FIELDS])
+
+      // A full disk behind stdout, or a reader that has gone. Node says so only to those who listen for it.
+      const pdf = path.resolve('acme.pdf')
+      let pdfCameFirst = false
+      const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(((_text: string, done: () => void) => {
+        pdfCameFirst ||= fs.existsSync(pdf)
+        process.nextTick(() => {
+          process.stdout.emit('error', new Error('ENOSPC: no space left on device, write'))
+          done()
+        })
+        return false
+      }) as typeof process.stdout.write)
+      try {
+        const report = path.resolve('acme-20260329T120000000Z.json')
+        const stdoutFailed = { file: 'stdout', error: 'ENOSPC: no space left on device, write' }
+        const full = await invokeCli([...args, '--pdf', '--output', 'acme.pdf', '--format', 'json'])
+        expect(full.exitCode).toBe(1)
+        expect(JSON.parse(full.stderr)).toMatchObject({
+          error: { message: expect.stringContaining(`The full report is in ${report}.`), details: { failed: [stdoutFailed], saved: [pdf, report] } },
+        })
+        expect(JSON.parse(fs.readFileSync(report, 'utf-8'))).toEqual(SNAPSHOT_FIXTURE)
+        expect(pdfCameFirst).toBe(false)
+
+        // That file exists now, so stderr is the only place left, for the line about the PDF too.
+        const last = await invokeCli([...args, '--pdf', '--output', 'acme.pdf', '--format', 'text'])
+        expect(last.stderr).toContain(`PDF saved: ${pdf}`)
+        expect(parseJsonOutput(last.stderr)).toEqual(SNAPSHOT_FIXTURE)
+        expect(last.stderr).toContain(`Could not write ${report}: EEXIST`)
+        const records = (await invokeCli([...args, '--output', 'acme.pdf', '--pdf', '--format', 'json'])).stderr.trim().split('\n')
+        expect(records.map(record => JSON.parse(record))).toEqual([SNAPSHOT_FIXTURE, { error: expect.objectContaining({ code: 'SNAPSHOT_SAVE_FAILED' }) }])
+
+        // The summary can still fit on the disk when the whole report no longer does.
+        stdout.mockImplementationOnce(((_text: string, done: () => void) => { done(); return true }) as typeof process.stdout.write)
+        const nearlyFull = await invokeCli([...args, '--pdf', '--output', 'taken.pdf', '--format', 'text'])
+        expect(parseJsonOutput(nearlyFull.stderr)).toEqual(SNAPSHOT_FIXTURE)
+      } finally {
+        stdout.mockRestore()
+      }
+
+      // stdout sent to a file: Node leaves half a report there when the disk fills up, and says nothing at all.
+      const { fstatSync, writeFileSync } = fs
+      const redirected: string[] = []
+      const stat = vi.spyOn(fs, 'fstatSync').mockImplementation(((file: number) => file === 1 ? { isFile: () => true } : fstatSync(file)) as typeof fs.fstatSync)
+      const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, text, options) => {
+        if (file !== 1) return writeFileSync(file, text, options)
+        if (redirected.push(String(text)) > 1) throw new Error('ENOSPC: no space left on device, write')
+      })
+      try {
+        const whole = await invokeCli([...args, '--format', 'json'])
+        expect(whole).toMatchObject({ exitCode: undefined, stdout: '' })
+        expect(redirected).toEqual([`${JSON.stringify(SNAPSHOT_FIXTURE)}\n`])
+        const half = await invokeCli([...args, '--output', 'half.md', '--format', 'json'])
+        // Windows can start a program without any stdout at all.
+        stat.mockImplementationOnce(() => { throw new Error('EBADF: bad file descriptor, fstat') })
+        const none = await invokeCli([...args, '--output', 'none.md', '--format', 'json'])
+        for (const [name, { exitCode, stderr }] of Object.entries({ half, none })) {
+          expect(exitCode).toBe(1)
+          expect(JSON.parse(stderr)).toMatchObject({
+            error: { details: { failed: [{ file: 'stdout' }], saved: [path.resolve(`${name}.md`), path.resolve(`${name}-20260329T120000000Z.json`)] } },
+          })
+        }
+      } finally {
+        stat.mockRestore()
+        write.mockRestore()
+      }
+    } finally {
+      process.chdir(originalCwd)
+    }
+  })
+
+  it.each([
+    {
+      companyName: 'Café Müller',
+      // As pasted from elsewhere: a two-part é, a line break, a typographic hyphen and an invisible space.
+      query: 'best cafe\u0301\nin the old\u2010town, with wid\u200Bgets',
+      competitor: 'Bäckerei Groß',
+      cover: ['Café Müller', 'acme.example.com'],
+      printed: [`Café Müller ${MENTIONED}`, 'Provider Comparison best café in the old-town, with widgets', 'Bäckerei Groß'],
+      fonts: HELVETICA,
+    },
+    {
+      companyName: 'Acme Corp',
+      // Helvetica has no raised 6. Spelled out there, a million would read as 106.
+      query: 'widgets that last 10⁶ cycles',
+      competitor: 'WidgetCo',
+      cover: ['Acme Corp', 'acme.example.com'],
+      printed: ['widgets that last 10⁶ cycles'],
+      fonts: DEJAVU,
+    },
+    {
+      companyName: 'Acme Corp',
+      // Neither typeface has these units. Only DejaVu Sans has the Greek letter that one is made of.
+      // Without its circle, the footnote sign would turn $5 into $511.
+      query: 'widgets below 50 ㎍/㎥ for $5⑪',
+      competitor: 'WidgetCoⓇ ㈜ 🇰🇷',
+      cover: ['Acme Corp', 'acme.example.com'],
+      printed: ['widgets below 50 μg/m3 for $5(11)', 'recommended instead: WidgetCo(R) ([Korean text]) [symbol]'],
+      fonts: DEJAVU,
+    },
+    {
+      companyName: 'Łódź Dental',
+      // Wider than the page, so it has to continue on a second line.
+      // The styled digits of 24/7 are in the regular weight only, and a query is printed in bold. PRO is the other way round.
+      query: 'gdzie w Łodzi znaleźć dobrego dentystę, który przyjmuje dzieci i pracuje także w sobotę rano, \u{1D7E4}\u{1D7E6}/\u{1D7E9}',
+      competitor: 'Zdrowy Uśmiech \u{1D5E3}\u{1D5E5}\u{1D5E2}',
+      cover: ['Łódź Dental', 'acme.example.com'],
+      printed: [
+        `Łódź Dental ${MENTIONED}`,
+        'gdzie w Łodzi znaleźć dobrego dentystę, który przyjmuje dzieci i pracuje także w sobotę rano, 24/7',
+        'Zdrowy Uśmiech PRO',
+      ],
+      fonts: DEJAVU,
+    },
+    {
+      companyName: 'Şişli Klinik',
+      query: 'İstanbul’da en iyi diş kliniği hangisi?',
+      // Berber comes first here, because fontkit picks a script from the first letter and its rules for this one crash.
+      competitor: 'ⴰⵣⵓⵍ Ağız ve Diş Sağlığı',
+      cover: ['Şişli Klinik', 'acme.example.com'],
+      printed: [`Şişli Klinik ${MENTIONED}`, 'İstanbul’da en iyi diş kliniği hangisi?', 'ⴰⵣⵓⵍ Ağız ve Diş Sağlığı'],
+      fonts: DEJAVU,
+    },
+    {
+      companyName: 'شركة المثال',
+      // Brackets turn around in a right-to-left line. So would this slash, but the typeface has no mirror image of it.
+      query: 'أفضل بديل (HubSpot Marketing Hub) في دبي \u2215 الشارقة',
+      // Persian: the invisible mark between the halves only stops the letters around it from joining.
+      // Urdu: the typeface lacks two of its letters, and a joined word with a hole in it cannot be read.
+      // Hebrew first: its rules join no letters, and must not be applied to the Arabic word after it.
+      // The typeface lacks the letter \u06C0 and has its two parts. The rial sign is one character that stands for a word.
+      competitor: 'نمونه\u200Cسازان نمون\u06C0 / بہترین کلینک ہے / פרי/خوخ at ۵۰ \uFDFC',
+      cover: [fromTheLeft('شركة المثال'), 'acme.example.com'],
+      printed: [
+        // An English sentence keeps its order around an Arabic name, and an Arabic query around an English one.
+        `${fromTheLeft('شركة المثال')} ${MENTIONED}`,
+        `${fromTheLeft('في دبي \u2215 الشارقة')} (HubSpot Marketing Hub) ${fromTheLeft('أفضل بديل')}`,
+        `recommended instead: ${fromTheLeft('نمونهسازان نمون\u06D5\u0654')} / [Arabic-script text] / ${fromTheLeft('פרי/خوخ')} at ۵۰ ${fromTheLeft('ریال')}`,
+      ],
+      // A joined letter has a shape for each place in a word. The mark above leaves the first word its last-letter shape.
+      shapes: [['ل', 2], ['ا', 2], ['خ', 2], ['ه', 1]],
+      fonts: DEJAVU,
+    },
+    {
+      // A paragraph with nothing but the name goes by the name's own first letter, the sentence about it by the sentence's.
+      // Wide letters are characters of their own. The typeface lacks them and has the plain ones.
+      companyName: 'מרפאת חיוך (Smile ＴＬＶ)',
+      // The same two signs in both directions: they swap places here, and must not in the English name below.
+      query: 'מרפאה (Smile Tel Aviv) מומלצת 24 ?!',
+      competitor: 'Smile & Co ?!',
+      cover: [`(Smile TLV) ${fromTheLeft('מרפאת חיוך')}`, 'acme.example.com'],
+      printed: [
+        `${fromTheLeft('מרפאת חיוך')} (Smile TLV) ${MENTIONED}`,
+        `!? 24 ${fromTheLeft('מומלצת')} (Smile Tel Aviv) ${fromTheLeft('מרפאה')}`,
+        'recommended instead: Smile & Co ?!',
+      ],
+      fonts: DEJAVU,
+    },
+    {
+      // No typeface in the package has these letters. The domain stands in for the name.
+      companyName: '東京ウィジェット',
+      // The wide comma turns into a plain one, which must not cut a sentence into a row of labels.
+      query: '東京で，一番おすすめの ウィジェット会社、2026年版！',
+      competitor: 'ウィジェット商会 (Widget\u2011Shokai) ✅ / 위젯 / วิดเจ็ต / ᏣᎳᎩ / ＡＣＭＥ',
+      cover: ['acme.example.com'],
+      printed: [
+        `acme.example.com ${MENTIONED}`,
+        'Query 1: [Japanese text] 2026 [Chinese or Japanese text]!',
+        'recommended instead: [Japanese text] (Widget-Shokai) [symbol] / [Korean text] / [Thai text] / [text in another script] / ACME',
+      ],
+      fonts: HELVETICA,
+    },
+  ])('prints a report about $companyName', async ({ companyName, query, competitor, cover, printed, shapes = [], fonts }) => {
+    const answer = { ...SNAPSHOT_FIXTURE.queryResults[0]!.providerResults[0]!, recommendedCompetitors: [competitor] }
+    const file = await writeSnapshotPdf({
+      ...SNAPSHOT_FIXTURE,
+      companyName,
+      queries: [query],
+      queryResults: Array.from({ length: 12 }, (_, index) => ({
+        query,
+        // A link has no space to break at, and must still stay on the page. Its length makes the page breaks fall in different places.
+        providerResults: [{ ...answer, accuracyNotes: `See https://acme.example.com/${'reviews/'.repeat(5 * index)}` }],
+      })),
+      summary: { ...SNAPSHOT_FIXTURE.summary, visibilityGap: `${companyName} ${MENTIONED}`, topCompetitors: [{ name: competitor, count: 1 }] },
+    }, path.join(tmpDir, 'printed', `${companyName}.pdf`))
+    const bytes = fs.readFileSync(file)
+    const page = await readPrintedPdf(bytes)
+
+    expect(page.title).toBe(`${companyName} AI Perception Snapshot`)
+    expect(page.lines.slice(1, page.lines.findIndex(line => line.startsWith('Generated:')))).toEqual(cover)
+    for (const text of printed) expect(page.lines.join(' ')).toContain(text)
+    expect(shapes.map(([letter]) => [letter, page.shapesOf(letter as string)])).toEqual(shapes)
+    expect(page.rightEdge).toBeLessThanOrEqual(612 - 48)
+    expect(page.bottomEdge).toBeGreaterThanOrEqual(48)
+    expect(page.fonts).toEqual(fonts)
+    // Only the letters it uses go into the file. The whole typeface would make it 1.5 MB.
+    expect(bytes.length).toBeLessThan(200_000)
   })
 })
