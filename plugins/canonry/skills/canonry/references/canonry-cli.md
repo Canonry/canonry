@@ -291,6 +291,12 @@ cnry run show <id>                             # show run details
 cnry activity [--since <iso>] --format json     # jobs needing attention across projects: each job's latest failed, partial, cancelled, queued or running run (the dashboard's Activity)
 ```
 
+Without `--output`, `snapshot --md` and `--pdf` save to the current folder as
+`acme-corp-snapshot-2026-12-28.md` and `.pdf`, with the UTC date. A later report
+of that day gets `-2`, then `-3`, before the extension: an earlier one is never
+replaced. The command prints the path, so read it there. A name from `--output`
+is used as it is, and a file of that name is replaced.
+
 `snapshot` prints its report before it writes a file, because its answers were
 paid for. A file or a stdout that cannot be written ends the command with exit
 `1` and `SNAPSHOT_SAVE_FAILED`. That includes a pipe whose reader, such as

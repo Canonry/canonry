@@ -6,10 +6,11 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
+import { PDFDocument } from 'pdf-lib'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 import type { SnapshotReportDto, SnapshotRequestDto } from '@canonry/canonry-contracts'
-import { writeSnapshotPdf } from '../src/snapshot-pdf.js'
+import { drawSnapshotPdf } from '../src/snapshot-pdf.js'
 import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
 import { readPrintedPdf } from './helpers/printed-pdf.js'
 
@@ -221,39 +222,81 @@ describe('snapshot command', () => {
     expect(snapshotInputs).toEqual([])
   })
 
-  it('creates a markdown report when --md is provided', async () => {
+  it('saves every report under a name of its own', async () => {
     const originalCwd = process.cwd()
-    process.chdir(tmpDir)
+    process.chdir(fs.mkdtempSync(path.join(tmpDir, 'names-')))
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T12:00:00.000Z') })
+    const run = (...flags: string[]) => invokeCli(['snapshot', 'Acme Corp', '--domain', 'acme.example.com', ...flags])
+    const named = (rest: string) => `acme-corp-snapshot-2026-12-28${rest}`
+    const files = () => fs.readdirSync('.').sort()
     try {
-      const result = await invokeCli([
-        'snapshot',
-        'Acme Corp',
-        '--domain',
-        'acme.example.com',
-        '--md',
-      ])
+      // The first report of a day gets the usual name, which scripts may look for.
+      const first = await run('--md')
+      expect(first.exitCode).toBeUndefined()
+      expect(first.stdout).toContain(`Markdown saved: ${path.resolve(named('.md'))}`)
+      expect(fs.readFileSync(named('.md'), 'utf-8')).toContain('# AI Perception Snapshot: Acme Corp')
+      fs.writeFileSync(named('.md'), 'earlier answers')
 
-      expect(result.exitCode).toBe(undefined)
-      expect(result.stdout).toContain('Markdown saved:')
-      const files = fs.readdirSync(tmpDir).filter(f => f.endsWith('.md'))
-      const mdFile = files.find(f => f.includes('acme-corp-snapshot'))!
-      expect(mdFile).toBeDefined()
-      const content = fs.readFileSync(path.join(tmpDir, mdFile), 'utf-8')
-      expect(content).toContain('# AI Perception Snapshot: Acme Corp')
+      // Both files of the next one get the same number. A lone PDF gets one too: under the usual name it would pass for the first report.
+      const second = await run('--md', '--pdf', '--format', 'json')
+      expect(second.stderr).toContain(`Saved markdown: ${path.resolve(named('-2.md'))}\n`)
+      expect(second.stderr).toContain(`Saved PDF: ${path.resolve(named('-2.pdf'))}\n`)
+      await run('--pdf')
+      expect(files()).toEqual([named('-2.md'), named('-2.pdf'), named('-3.pdf'), named('.md')])
+
+      // The disk fills up halfway. What is left of that file must not keep the name.
+      const { writeFileSync } = fs
+      const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+        if (!String(data).startsWith('# ')) return writeFileSync(file, data, options)
+        writeFileSync(file, '# AI Perc', options)
+        throw new Error('ENOSPC: no space left on device, write')
+      })
+      try {
+        expect((await run('--md')).exitCode).toBe(1)
+      } finally {
+        write.mockRestore()
+      }
+      const kept = named('-20260329T120000000Z.json')
+      expect(files()).toEqual([named('-2.md'), named('-2.pdf'), kept, named('-3.pdf'), named('.md')])
+
+      // One run saves its Markdown file while this one draws its PDF, and the two must not look like one report.
+      // Another takes the next name in the last moment before the PDF gets it.
+      const draw = vi.spyOn(PDFDocument.prototype, 'save').mockImplementationOnce(function (this: PDFDocument) {
+        fs.writeFileSync(named('-4.md'), 'answers of another run')
+        return this.save()
+      })
+      const create = vi.spyOn(fs, 'openSync').mockImplementationOnce((file, flags) => {
+        fs.writeFileSync(file as string, 'answers of another run')
+        return fs.openSync(file, flags)
+      })
+      try {
+        expect((await run('--pdf')).stdout).toContain(`PDF saved: ${path.resolve(named('-6.pdf'))}`)
+      } finally {
+        draw.mockRestore()
+        create.mockRestore()
+      }
+      expect(files()).toEqual([named('-2.md'), named('-2.pdf'), kept, named('-3.pdf'), named('-4.md'), named('-5.pdf'), named('-6.pdf'), named('.md')])
+      expect(fs.readFileSync(named('-5.pdf'), 'utf-8')).toBe('answers of another run')
+
+      // Only a name from `--output` may replace a file.
+      expect(fs.readFileSync(named('.md'), 'utf-8')).toBe('earlier answers')
+      await run('--output', named('.md'))
+      expect(fs.readFileSync(named('.md'), 'utf-8')).toContain('# AI Perception Snapshot: Acme Corp')
 
       // A file name keeps the letters of every script, but only as many as fit.
       const long = await invokeCli(['snapshot', 'विजेट 24 '.repeat(20), '--domain', 'acme.example.com', '--md', '--format', 'json'])
       expect(long.exitCode).toBeUndefined()
-      const names = fs.readdirSync(tmpDir).filter(f => f.startsWith('विजेट'))
-      expect(names).toEqual([expect.stringMatching(/^(विजेट-24-){5}विजेट-snapshot-[\d-]+\.md$/)])
-      expect(long.stderr.trim()).toBe(`Saved markdown: ${path.resolve(names[0]!)}`)
+      const [name] = files().filter(file => file.startsWith('विजेट'))
+      expect(name).toBe(`${'विजेट-24-'.repeat(5)}विजेट-snapshot-2026-12-28.md`)
+      expect(long.stderr.trim()).toBe(`Saved markdown: ${path.resolve(name!)}`)
     } finally {
+      vi.useRealTimers()
       process.chdir(originalCwd)
     }
   })
 
   it('creates a markdown report at --output path', async () => {
-    const mdPath = path.join(tmpDir, 'acme-report.md')
+    const mdPath = path.join(tmpDir, 'new-folder', 'acme-report.md')
     const result = await invokeCli([
       'snapshot',
       'Acme Corp',
@@ -535,7 +578,7 @@ describe('snapshot command', () => {
     },
   ])('prints a report about $companyName', async ({ companyName, query, competitor, answers = 12, cover, printed, shapes = [], fonts }) => {
     const answer = { ...SNAPSHOT_FIXTURE.queryResults[0]!.providerResults[0]!, recommendedCompetitors: [competitor] }
-    const file = await writeSnapshotPdf({
+    const bytes = await drawSnapshotPdf({
       ...SNAPSHOT_FIXTURE,
       companyName,
       queries: [query],
@@ -545,8 +588,7 @@ describe('snapshot command', () => {
         providerResults: [{ ...answer, accuracyNotes: `See https://acme.example.com/${'reviews/'.repeat(5 * index)}` }],
       })),
       summary: { ...SNAPSHOT_FIXTURE.summary, visibilityGap: `${companyName} ${MENTIONED}`, topCompetitors: [{ name: competitor, count: 1 }, { name: TWO_LINES, count: 1 }] },
-    }, path.join(tmpDir, 'printed', `${companyName}.pdf`))
-    const bytes = fs.readFileSync(file)
+    })
     const page = await readPrintedPdf(bytes)
 
     expect(page.title).toBe(`${companyName} AI Perception Snapshot`)

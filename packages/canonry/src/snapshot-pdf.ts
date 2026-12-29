@@ -1,5 +1,4 @@
 import fs from 'node:fs'
-import path from 'node:path'
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import type { SnapshotReportDto } from '@canonry/canonry-contracts'
 import { factorStatusFromScore } from '@canonry/canonry-contracts'
@@ -262,17 +261,12 @@ class PdfWriter {
   }
 }
 
-export async function writeSnapshotPdf(report: SnapshotReportDto, outputPath: string): Promise<string> {
+export async function drawSnapshotPdf(report: SnapshotReportDto): Promise<Uint8Array> {
   const usual = await drawReport(report, helvetica)
   const wider = usual.missing.size > 0 ? await drawReport(report, dejaVuSans) : usual
   // One typeface for the whole report, and the usual one unless the other prints something it cannot.
   const { doc } = wider.missing.size < usual.missing.size ? wider : usual
-
-  const bytes = await doc.save()
-  const resolvedPath = path.resolve(outputPath)
-  fs.mkdirSync(path.dirname(resolvedPath), { recursive: true })
-  fs.writeFileSync(resolvedPath, bytes)
-  return resolvedPath
+  return doc.save()
 }
 
 async function drawReport(report: SnapshotReportDto, typeface: Typeface): Promise<{ doc: PDFDocument; missing: ReadonlySet<string> }> {
