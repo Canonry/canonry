@@ -254,14 +254,14 @@ describe('durable SEO runtime with the real upstream adapter', () => {
 })
 
 // A Google results page for one search, and what comes back when Google itself errors on it (status 40101).
-const ranked = (keyword: string) => Response.json({ status_code: 20000, cost: 0.002, tasks: [{ id: `serp-${keyword}`, status_code: 20000, cost: 0.002, result: [{
+const ranked = (keyword: string) => Response.json({ status_code: 20000, cost: 0.004, tasks: [{ id: `serp-${keyword}`, status_code: 20000, cost: 0.004, result: [{
   keyword, type: 'organic', se_domain: 'google.com', location_code: 2840, language_code: 'en', datetime: '2026-10-25 17:10:11 +00:00', item_types: ['organic'],
   se_results_count: 1000, pages_count: 1, items_count: 1, items: [{ type: 'organic', rank_group: 3, rank_absolute: 3, domain: 'www.alpha.com', url: 'https://www.alpha.com/solar' }],
 }] }] })
 const googleError = (keyword: string, cost = 0) => Response.json({ status_code: 20000, cost, tasks: [{ id: `serp-${keyword}`, status_code: 40101, cost, result: null }] })
 
 describe('market-rankings retries with the real upstream adapter', () => {
-  /** A market-rankings refresh of two tracked queries at depth 10 (2,000 microUSD a search), answered by `answer`. */
+  /** A market-rankings refresh of two tracked queries at depth 10 (4,000 microUSD a search: one results page and the poisoned-results check), answered by `answer`. */
   async function rankingRefresh(answer: (keyword: string, attempt: number) => Response, policy: Partial<SeoInstallConfig['policy']> = {}) {
     const config: SeoInstallConfig = { enabled: true, fundingMode: 'hosted', policy: { maxRunCostMicros: 100_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000, ...policy }, connections: { primary: { provider: 'dataforseo', label: 'SEO data', enabled: true, login: 'operator@example.com', password: 'test-secret' } } }
     const attempts = new Map<string, number>()
@@ -313,8 +313,8 @@ describe('market-rankings retries with the real upstream adapter', () => {
     expect(byText(detail.tasks)).toEqual([['home battery', 'completed', true], ['solar installer', 'completed', false]])
     expect(await h.listed()).toMatchObject({ taskCount: 2, completedTasks: 2, failedTasks: 0 })
     expect((await h.rows()).map(row => [row.searchText, row.searchStatus, row.rankOrganic])).toEqual([['home battery', 'completed', 3], ['solar installer', 'completed', 3]])
-    // The error was free; each page that came back cost 2,000.
-    expect(h.holds()).toEqual([[0, 4000], [0, 4000], [0, 4000]])
+    // The error was free; each page that came back cost 4,000.
+    expect(h.holds()).toEqual([[0, 8000], [0, 8000], [0, 8000]])
   })
 
   it('retries a search only once', async () => {
@@ -326,17 +326,17 @@ describe('market-rankings retries with the real upstream adapter', () => {
     expect(detail).toMatchObject({ status: 'partial', taskCount: 2, completedTasks: 1, failedTasks: 1 })
     expect(byText(detail.tasks)).toEqual([['home battery', 'failed', true], ['solar installer', 'completed', false]])
     expect((await h.rows()).map(row => [row.searchText, row.searchStatus])).toEqual([['home battery', 'failed'], ['solar installer', 'completed']])
-    expect(h.holds()).toEqual([[0, 2000], [0, 2000], [0, 2000]])
+    expect(h.holds()).toEqual([[0, 4000], [0, 4000], [0, 4000]])
   })
 
   it('does not retry past the host spending limits', async () => {
-    // A charged error leaves no room under a 4,000 daily limit for another 2,000 search.
-    const h = await rankingRefresh(keyword => keyword === 'home battery' ? googleError(keyword, 0.002) : ranked(keyword), { accountDailyLimitMicros: 4000 })
+    // A charged error leaves no room under an 8,000 daily limit for another 4,000 search.
+    const h = await rankingRefresh(keyword => keyword === 'home battery' ? googleError(keyword, 0.004) : ranked(keyword), { accountDailyLimitMicros: 8000 })
     h.runtime.start()
     await waitForDispatch(() => expect(h.status()).toBe('partial'), { timeout: 5000 })
     expect(h.fetch).toHaveBeenCalledTimes(2)
     expect(h.db.select().from(seoTasks).all()).toHaveLength(2)
-    expect(h.holds()).toEqual([[0, 4000], [0, 4000], [0, 4000]])
+    expect(h.holds()).toEqual([[0, 8000], [0, 8000], [0, 8000]])
   })
 
   it('prices a queued retry again before sending it, and withdraws it when the price changed', async () => {

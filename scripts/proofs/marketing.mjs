@@ -17,7 +17,7 @@ const fingerprintKnown = '(live !== undefined && live !== null && live !== "" &&
 
 export const marketingRules = [
   provider(seo, 'serpReservationMicros(pages, surcharged)', [
-    'surcharged ? outcome === 10000 * pages : outcome === 2000 * pages',
+    'surcharged ? outcome === 10000 * pages + 10000 : outcome === 2000 * pages + 2000',
   ], ),
   provider(seo, 'labsReservationMicros(capability, keywords, limit)', [
     'capability === "keyword-metrics" ? outcome - 12000 === keywords * 120 : true',

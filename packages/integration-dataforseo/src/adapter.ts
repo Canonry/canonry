@@ -154,8 +154,12 @@ function taskPayload(request: SeoAdapterRequest): Record<string, unknown> {
   }
 }
 
+/**
+ * DataForSEO checks every live search for poisoned results by default since 2026-12-21, and charges
+ * one extra results page per search for it, whatever the depth. Canonry keeps the check.
+ */
 function serpReservationMicros(pages: number, surcharged: boolean): number {
-  return 2_000 * pages * (surcharged ? OPERATOR_SURCHARGE : 1)
+  return 2_000 * (pages + 1) * (surcharged ? OPERATOR_SURCHARGE : 1)
 }
 
 function labsReservationMicros(capability: SeoAdapterRequest['capability'], keywords: number, limit: number): number {
@@ -168,10 +172,11 @@ function labsReservationMicros(capability: SeoAdapterRequest['capability'], keyw
 function estimate(request: SeoAdapterRequest): SeoAdapterEstimate {
   taskPayload(request)
   if (request.capability === SeoCapabilities['market-rankings']) {
-    // Published live SERP prices checked 2026-10-25: $0.002 for each 10 results requested, five
-    // times that for a search using an operator. Location and device do not change the price.
+    // Published live SERP prices checked 2026-12-29: $0.002 for each 10 results requested, plus $0.002
+    // for the default poisoned-results check. The docs multiply the whole charge by five for a search
+    // using an operator, so the check is multiplied too. Location and device do not change the price.
     const maxCostMicros = serpReservationMicros(request.search!.depth / 10, usesSurchargedOperator(request.keywords[0]!))
-    return { maxCostMicros, catalogRevision: 'dataforseo-google-serp-live-2026-10-25-operators' }
+    return { maxCostMicros, catalogRevision: 'dataforseo-google-serp-live-2026-12-29-poisoned-check' }
   }
   const maxCostMicros = labsReservationMicros(request.capability, request.keywords.length, request.limit)
   // Published Google Labs prices checked 2026-10-22; optional clickstream is disabled.
