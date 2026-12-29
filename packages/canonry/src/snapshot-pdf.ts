@@ -1,5 +1,4 @@
 import fs from 'node:fs'
-import path from 'node:path'
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import type { SnapshotReportDto } from '@canonry/canonry-contracts'
 import { factorStatusFromScore } from '@canonry/canonry-contracts'
@@ -9,6 +8,8 @@ import { bidiFontkit, cleanText, labelGaps, lackingLetters, readsRightToLeft, RI
 const PAGE_WIDTH = 612
 const PAGE_HEIGHT = 792
 const MARGIN = 48
+/** Room for what follows a heading right away: the head of a table with a row of two lines, or a query with its first answer. */
+const SECTION_START = 56
 const BRAND = rgb(0.58, 0, 0)
 const INK = rgb(0.1, 0.1, 0.1)
 const MUTED = rgb(0.38, 0.38, 0.38)
@@ -155,15 +156,23 @@ class PdfWriter {
     this.y -= 2
   }
 
-  rule() {
-    this.ensureSpace(8)
+  /**
+   * A line across the page. Letters stand on `y` and reach up from it, so the
+   * text below the line needs its own size in room, or 0 when none follows.
+   */
+  rule(nextSize = 18) {
+    // Where the next section does not fit, the page break takes the place of the line, which would stand at the foot alone.
+    if (nextSize > 0 && this.y - (nextSize + 8) * 2 - SECTION_START < MARGIN) {
+      this.y = MARGIN
+      return
+    }
     this.page.drawLine({
       start: { x: MARGIN, y: this.y },
       end: { x: PAGE_WIDTH - MARGIN, y: this.y },
       thickness: 1,
       color: LINE,
     })
-    this.y -= 10
+    this.y -= nextSize + 8
   }
 
   keyValue(label: string, value: string) {
@@ -195,7 +204,7 @@ class PdfWriter {
   table(headers: string[], rows: string[][], widths?: number[]) {
     const columnWidths = widths ?? headers.map(() => this.usableWidth / headers.length)
     const headerHeight = 20
-    this.ensureSpace(headerHeight + 10)
+    this.ensureSpace(SECTION_START)
 
     let x = MARGIN
     for (let i = 0; i < headers.length; i++) {
@@ -240,7 +249,7 @@ class PdfWriter {
           borderWidth: 0.5,
         })
         const lines = this.wrap(this.regular, row[i]!, 9, width - 8)
-        let lineY = this.y - 10
+        let lineY = this.y - 8
         for (const line of lines) {
           this.page.drawText(line, {
             x: cellX + 4,
@@ -260,17 +269,12 @@ class PdfWriter {
   }
 }
 
-export async function writeSnapshotPdf(report: SnapshotReportDto, outputPath: string): Promise<string> {
+export async function drawSnapshotPdf(report: SnapshotReportDto): Promise<Uint8Array> {
   const usual = await drawReport(report, helvetica)
   const wider = usual.missing.size > 0 ? await drawReport(report, dejaVuSans) : usual
   // One typeface for the whole report, and the usual one unless the other prints something it cannot.
   const { doc } = wider.missing.size < usual.missing.size ? wider : usual
-
-  const bytes = await doc.save()
-  const resolvedPath = path.resolve(outputPath)
-  fs.mkdirSync(path.dirname(resolvedPath), { recursive: true })
-  fs.writeFileSync(resolvedPath, bytes)
-  return resolvedPath
+  return doc.save()
 }
 
 async function drawReport(report: SnapshotReportDto, typeface: Typeface): Promise<{ doc: PDFDocument; missing: ReadonlySet<string> }> {
@@ -297,7 +301,7 @@ function renderCover(pdf: PdfWriter, report: SnapshotReportDto) {
   pdf.paragraph(report.companyName, { size: 15, color: INK, lineHeight: 18 })
   // A name that cannot be printed already stands there as the domain.
   if (pdf.canPrint(report.companyName)) pdf.paragraph(report.domain, { size: 11, color: MUTED, lineHeight: 14 })
-  pdf.rule()
+  pdf.rule(10)
   pdf.keyValue('Generated', new Date(report.generatedAt).toLocaleString('en-US', {
     year: 'numeric',
     month: 'long',
@@ -394,7 +398,7 @@ function renderQueries(pdf: PdfWriter, report: SnapshotReportDto) {
         pdf.paragraph(result.accuracyNotes, { size: 9, color, lineHeight: 12 })
       }
     }
-    pdf.rule()
+    pdf.rule(index < report.queryResults.length - 1 ? 11 : 0)
   }
 }
 

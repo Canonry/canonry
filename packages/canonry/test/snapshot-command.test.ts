@@ -6,10 +6,11 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
+import { PDFDocument } from 'pdf-lib'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 import type { SnapshotReportDto, SnapshotRequestDto } from '@canonry/canonry-contracts'
-import { writeSnapshotPdf } from '../src/snapshot-pdf.js'
+import { drawSnapshotPdf } from '../src/snapshot-pdf.js'
 import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
 import { readPrintedPdf } from './helpers/printed-pdf.js'
 
@@ -112,6 +113,8 @@ const fromTheLeft = (text: string) => [...text].reverse().join('')
 const HELVETICA = ['Helvetica', 'Helvetica-Bold']
 const DEJAVU = ['DejaVuSans', 'DejaVuSans-Bold']
 const MENTIONED = 'was mentioned in 1/1 provider responses and cited in 1/1.'
+/** Too long for one line of a table. */
+const TWO_LINES = 'Widget Repair and Overnight Maintenance Partners of the Old Town, the Harbour, the Lower Valley and the Islands'
 
 describe('snapshot command', () => {
   let tmpDir: string
@@ -219,39 +222,87 @@ describe('snapshot command', () => {
     expect(snapshotInputs).toEqual([])
   })
 
-  it('creates a markdown report when --md is provided', async () => {
+  it('saves every report under a name of its own', async () => {
     const originalCwd = process.cwd()
-    process.chdir(tmpDir)
+    process.chdir(fs.mkdtempSync(path.join(tmpDir, 'names-')))
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T12:00:00.000Z') })
+    const run = (...flags: string[]) => invokeCli(['snapshot', 'Acme Corp', '--domain', 'acme.example.com', ...flags])
+    const named = (rest: string) => `acme-corp-snapshot-2026-12-28${rest}`
+    const files = () => fs.readdirSync('.').sort()
     try {
-      const result = await invokeCli([
-        'snapshot',
-        'Acme Corp',
-        '--domain',
-        'acme.example.com',
-        '--md',
-      ])
+      // The first report of a day gets the usual name, which scripts may look for.
+      const first = await run('--md')
+      expect(first.exitCode).toBeUndefined()
+      expect(first.stdout).toContain(`Markdown saved: ${path.resolve(named('.md'))}`)
+      expect(fs.readFileSync(named('.md'), 'utf-8')).toContain('# AI Perception Snapshot: Acme Corp')
+      fs.writeFileSync(named('.md'), 'earlier answers')
 
-      expect(result.exitCode).toBe(undefined)
-      expect(result.stdout).toContain('Markdown saved:')
-      const files = fs.readdirSync(tmpDir).filter(f => f.endsWith('.md'))
-      const mdFile = files.find(f => f.includes('acme-corp-snapshot'))!
-      expect(mdFile).toBeDefined()
-      const content = fs.readFileSync(path.join(tmpDir, mdFile), 'utf-8')
-      expect(content).toContain('# AI Perception Snapshot: Acme Corp')
+      // Both files of the next one get the same number. A lone PDF gets one too: under the usual name it would pass for the first report.
+      const second = await run('--md', '--pdf', '--format', 'json')
+      expect(second.stderr).toContain(`Saved markdown: ${path.resolve(named('-2.md'))}\n`)
+      expect(second.stderr).toContain(`Saved PDF: ${path.resolve(named('-2.pdf'))}\n`)
+      await run('--pdf')
+      expect(files()).toEqual([named('-2.md'), named('-2.pdf'), named('-3.pdf'), named('.md')])
+
+      // The disk fills up halfway. What is left of that file must not keep the name.
+      const { writeFileSync } = fs
+      const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+        if (!String(data).startsWith('# ')) return writeFileSync(file, data, options)
+        writeFileSync(file, '# AI Perc', options)
+        throw new Error('ENOSPC: no space left on device, write')
+      })
+      try {
+        expect((await run('--md')).exitCode).toBe(1)
+      } finally {
+        write.mockRestore()
+      }
+      const kept = named('-20260329T120000000Z.json')
+      expect(files()).toEqual([named('-2.md'), named('-2.pdf'), kept, named('-3.pdf'), named('.md')])
+
+      // One run saves its Markdown file while this one draws its PDF, and the two must not look like one report.
+      // Another takes the next name in the last moment before the PDF gets it.
+      const draw = vi.spyOn(PDFDocument.prototype, 'save').mockImplementationOnce(function (this: PDFDocument) {
+        fs.writeFileSync(named('-4.md'), 'answers of another run')
+        return this.save()
+      })
+      const create = vi.spyOn(fs, 'openSync').mockImplementationOnce((file, flags) => {
+        fs.writeFileSync(file as string, 'answers of another run')
+        return fs.openSync(file, flags)
+      })
+      try {
+        expect((await run('--pdf')).stdout).toContain(`PDF saved: ${path.resolve(named('-6.pdf'))}`)
+      } finally {
+        draw.mockRestore()
+        create.mockRestore()
+      }
+      expect(files()).toEqual([named('-2.md'), named('-2.pdf'), kept, named('-3.pdf'), named('-4.md'), named('-5.pdf'), named('-6.pdf'), named('.md')])
+      expect(fs.readFileSync(named('-5.pdf'), 'utf-8')).toBe('answers of another run')
+
+      // Only a name from `--output` may replace a file. With both flags it is the Markdown file's, and a PDF of the same name fits it.
+      expect(fs.readFileSync(named('.md'), 'utf-8')).toBe('earlier answers')
+      expect((await run('--md', '--pdf', '--output', named('.md'))).stdout).toContain(`PDF saved: ${path.resolve(named('.pdf'))}`)
+      expect(fs.readFileSync(named('.md'), 'utf-8')).toContain('# AI Perception Snapshot: Acme Corp')
+
+      // The next day starts with the usual name again. Markdown under the name that the PDF would get makes the PDF take the next one.
+      vi.setSystemTime(new Date('2026-12-29T00:00:00.000Z'))
+      const [nextDay, second29] = ['acme-corp-snapshot-2026-12-29.pdf', 'acme-corp-snapshot-2026-12-29-2.pdf']
+      expect((await run('--md', '--pdf', '--output', nextDay)).stdout).toContain(`PDF saved: ${path.resolve(second29)}`)
+      expect(fs.readFileSync(nextDay, 'utf-8')).toContain('# AI Perception Snapshot: Acme Corp')
 
       // A file name keeps the letters of every script, but only as many as fit.
       const long = await invokeCli(['snapshot', 'विजेट 24 '.repeat(20), '--domain', 'acme.example.com', '--md', '--format', 'json'])
       expect(long.exitCode).toBeUndefined()
-      const names = fs.readdirSync(tmpDir).filter(f => f.startsWith('विजेट'))
-      expect(names).toEqual([expect.stringMatching(/^(विजेट-24-){5}विजेट-snapshot-[\d-]+\.md$/)])
-      expect(long.stderr.trim()).toBe(`Saved markdown: ${path.resolve(names[0]!)}`)
+      const [name] = files().filter(file => file.startsWith('विजेट'))
+      expect(name).toBe(`${'विजेट-24-'.repeat(5)}विजेट-snapshot-2026-12-29.md`)
+      expect(long.stderr.trim()).toBe(`Saved markdown: ${path.resolve(name!)}`)
     } finally {
+      vi.useRealTimers()
       process.chdir(originalCwd)
     }
   })
 
   it('creates a markdown report at --output path', async () => {
-    const mdPath = path.join(tmpDir, 'acme-report.md')
+    const mdPath = path.join(tmpDir, 'new-folder', 'acme-report.md')
     const result = await invokeCli([
       'snapshot',
       'Acme Corp',
@@ -531,7 +582,7 @@ describe('snapshot command', () => {
     },
   ])('prints a report about $companyName', async ({ companyName, query, competitor, cover, printed, shapes = [], fonts }) => {
     const answer = { ...SNAPSHOT_FIXTURE.queryResults[0]!.providerResults[0]!, recommendedCompetitors: [competitor] }
-    const file = await writeSnapshotPdf({
+    const bytes = await drawSnapshotPdf({
       ...SNAPSHOT_FIXTURE,
       companyName,
       queries: [query],
@@ -540,9 +591,8 @@ describe('snapshot command', () => {
         // A link has no space to break at, and must still stay on the page. Its length makes the page breaks fall in different places.
         providerResults: [{ ...answer, accuracyNotes: `See https://acme.example.com/${'reviews/'.repeat(5 * index)}` }],
       })),
-      summary: { ...SNAPSHOT_FIXTURE.summary, visibilityGap: `${companyName} ${MENTIONED}`, topCompetitors: [{ name: competitor, count: 1 }] },
-    }, path.join(tmpDir, 'printed', `${companyName}.pdf`))
-    const bytes = fs.readFileSync(file)
+      summary: { ...SNAPSHOT_FIXTURE.summary, visibilityGap: `${companyName} ${MENTIONED}`, topCompetitors: [{ name: competitor, count: 1 }, { name: TWO_LINES, count: 1 }] },
+    })
     const page = await readPrintedPdf(bytes)
 
     expect(page.title).toBe(`${companyName} AI Perception Snapshot`)
@@ -551,8 +601,34 @@ describe('snapshot command', () => {
     expect(shapes.map(([letter]) => [letter, page.shapesOf(letter as string)])).toEqual(shapes)
     expect(page.rightEdge).toBeLessThanOrEqual(612 - 48)
     expect(page.bottomEdge).toBeGreaterThanOrEqual(48)
+    expect(page.struck).toEqual([])
+    // Two heads, one audit factor and two competitors. Without a cell or a line, nothing could be struck.
+    expect(page.cells).toBe(5 + 3 + 4)
+    expect(page.rules).toBeGreaterThan(12)
     expect(page.fonts).toEqual(fonts)
     // Only the letters it uses go into the file. The whole typeface would make it 1.5 MB.
     expect(bytes.length).toBeLessThan(200_000)
+  })
+
+  it('leaves no heading and no line alone at the foot of a page', async () => {
+    const { audit, summary, queryResults: [first, last] } = SNAPSHOT_FIXTURE
+    // The most that the room below a heading has to hold: a table whose first row has two lines.
+    // With two answers to the last query, the closing line comes as close to the foot as it can.
+    const long = {
+      ...SNAPSHOT_FIXTURE,
+      audit: { ...audit, summary: `${audit.summary} ${TWO_LINES}` },
+      queryResults: [first!, { ...last!, providerResults: [...last!.providerResults, ...last!.providerResults] }],
+      summary: { ...summary, topCompetitors: [{ name: TWO_LINES, count: 1 }, summary.topCompetitors[1]!] },
+    }
+    for (const report of [SNAPSHOT_FIXTURE, long]) {
+      // Each action moves the rest of the report 16 points down, until every section has crossed the foot of the first page.
+      for (let actions = 0; actions < 25; actions++) {
+        const recommendedActions = Array<string>(actions).fill('Add Organization schema.')
+        const page = await readPrintedPdf(await drawSnapshotPdf({ ...report, summary: { ...report.summary, recommendedActions } }))
+        expect({ actions, leftAlone: page.leftAlone }).toEqual({ actions, leftAlone: [] })
+        // Five lines part the sections and one follows every query. Only a page break may take the place of one.
+        expect(page.rules + page.pages - 1).toBeGreaterThanOrEqual(5 + report.queryResults.length)
+      }
+    }
   })
 })

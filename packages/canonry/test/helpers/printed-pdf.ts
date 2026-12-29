@@ -2,6 +2,7 @@ import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber,
 
 export interface PrintedPdf {
   title: string | undefined
+  pages: number
   /** Each printed line from left to right, so a right-to-left word comes out last letter first. */
   lines: string[]
   /** The typefaces used, without the random suffix an embedded font gets. */
@@ -10,6 +11,14 @@ export interface PrintedPdf {
   rightEdge: number
   /** Where the lowest line stands, in points from the bottom. */
   bottomEdge: number
+  /** How many lines run across the pages. */
+  rules: number
+  /** How many cells the tables have. */
+  cells: number
+  /** Texts so close to one of those that the tallest or the deepest letters of the typeface, Ẳ and ڸ, would touch it. */
+  struck: string[]
+  /** What ends a page although it belongs to text on the next one: a line across the page, or bold text such as a heading. */
+  leftAlone: string[]
   /** How many shapes a letter is printed in. A joined script needs several; loose letters have one. */
   shapesOf: (letter: string) => number
 }
@@ -61,18 +70,27 @@ export async function readPrintedPdf(bytes: Uint8Array): Promise<PrintedPdf> {
   const fonts = new Set<string>()
   const shapes = new Map<string, Set<string>>()
   const lines: string[] = []
+  const struck: string[] = []
   let rightEdge = 0
   let bottomEdge = Number.POSITIVE_INFINITY
+  let ruleCount = 0
+  let cellCount = 0
+  const leftAlone: string[] = []
 
-  for (const page of pdf.getPages()) {
-    const resources = page.node.Resources()!.lookup(PDFName.of('Font'), PDFDict)
+  for (const [index, page] of pdf.getPages().entries()) {
     const contents = page.node.Contents()
     const streams = contents instanceof PDFArray ? contents.asArray().map(ref => pdf.context.lookup(ref)) : [contents]
     const drawing = streams.map(stream => Buffer.from(decodePDFRawStream(stream as PDFRawStream).decode()).toString('latin1')).join('\n')
 
-    const rows = new Map<number, Array<{ x: number; text: string }>>()
+    const rules = [...drawing.matchAll(/ m\s+\S+ (\S+) l\s+S/g)].map(([, y]) => Number(y))
+    const cells = [...drawing.matchAll(/ (\S+) cm(?:\s+1 0 0 1 0 0 cm)*\s+0 0 m\s+0 (\S+) l/g)].map(([, y, height]) => [Number(y), Number(y) + Number(height)])
+    const edges = [...rules, ...cells.flat()]
+    ruleCount += rules.length
+    cellCount += cells.length
+
+    const rows = new Map<number, Array<{ x: number; text: string; bold: boolean }>>()
     for (const [, key, size, x, y, hex] of drawing.matchAll(/\/(\S+) ([\d.]+) Tf[\s\S]*?1 0 0 1 (\S+) (\S+) Tm\s+<([0-9A-F]*)> Tj/gi)) {
-      const font = readFont(resources.lookup(PDFName.of(key!), PDFDict))
+      const font = readFont(page.node.Resources()!.lookup(PDFName.of('Font'), PDFDict).lookup(PDFName.of(key!), PDFDict))
       const letters = font.letters(hex!)
       fonts.add(font.name)
       letters.forEach((letter, index) => {
@@ -81,19 +99,32 @@ export async function readPrintedPdf(bytes: Uint8Array): Promise<PrintedPdf> {
       })
       rightEdge = Math.max(rightEdge, Number(x) + font.width(hex!) * Number(size) / 1000)
       bottomEdge = Math.min(bottomEdge, Number(y))
-      rows.set(Number(y), [...(rows.get(Number(y)) ?? []), { x: Number(x), text: letters.join('') }])
+      if (edges.some(line => line > Number(y) - Number(size) * 0.4 && line < Number(y) + Number(size) * 1.15)) struck.push(letters.join(''))
+      rows.set(Number(y), [...(rows.get(Number(y)) ?? []), { x: Number(x), text: letters.join(''), bold: font.name.endsWith('Bold') }])
     }
-    for (const [, row] of [...rows].sort(([a], [b]) => b - a)) {
+    const fromTheTop = [...rows].sort(([a], [b]) => b - a)
+    for (const [, row] of fromTheTop) {
       lines.push(row.sort((a, b) => a.x - b.x).map(part => part.text).join(' '))
+    }
+    // The last page ends with the report, unless a line is all it has.
+    const [lowest, foot] = fromTheTop.at(-1) ?? [Number.POSITIVE_INFINITY, []]
+    if (index < pdf.getPageCount() - 1 || foot.length === 0) {
+      if (rules.some(line => line < lowest)) leftAlone.push('a line')
+      if (foot.length > 0 && foot.every(part => part.bold)) leftAlone.push(foot.map(part => part.text).join(' '))
     }
   }
 
   return {
     title: pdf.getTitle(),
+    pages: pdf.getPageCount(),
     lines,
     fonts: [...fonts].sort(),
     rightEdge,
     bottomEdge,
+    rules: ruleCount,
+    cells: cellCount,
+    struck,
+    leftAlone,
     shapesOf: letter => Math.max(0, ...[...shapes].filter(([id]) => id.endsWith(` ${letter}`)).map(([, codes]) => codes.size)),
   }
 }

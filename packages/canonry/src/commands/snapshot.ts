@@ -17,9 +17,27 @@ function slugify(value: string): string {
   return [...words].slice(0, 50).join('').replace(/^-|-$/g, '')
 }
 
-function autoOutputPath(companyName: string, ext: string): string {
-  const date = new Date().toISOString().slice(0, 10)
-  return `${slugify(companyName)}-snapshot-${date}.${ext}`
+/** Saves a file without ever replacing one, because the answers in that one were paid for as well. */
+function createFile(name: () => string, data: string | Uint8Array): string {
+  const file = name()
+  let handle: number
+  try {
+    handle = fs.openSync(file, 'wx')
+  } catch (err) {
+    // Another run may have taken the name since it was found free, and then there is a next one.
+    if (name() !== file) return createFile(name, data)
+    throw err
+  }
+  try {
+    fs.writeFileSync(handle, data)
+    return file
+  } catch (err) {
+    // Half a report must not keep a name that a whole one could have.
+    fs.rmSync(file, { force: true })
+    throw err
+  } finally {
+    fs.closeSync(handle)
+  }
 }
 
 export async function createSnapshotReport(
@@ -47,14 +65,22 @@ export async function createSnapshotReport(
   const machine = isMachineFormat(opts.format)
   const saved: Array<{ kind: 'Markdown' | 'PDF' | 'JSON'; file: string }> = []
   const failed: Array<{ file: string; error: string }> = []
-  const save = async (kind: 'Markdown' | 'PDF' | 'JSON', wanted: string, write: (file: string) => unknown): Promise<boolean> => {
-    const file = path.resolve(wanted)
+  /** Only a file that the user named, `given`, may be replaced. */
+  const save = async (
+    kind: 'Markdown' | 'PDF' | 'JSON',
+    given: string | undefined,
+    ownName: () => string,
+    content: () => string | Promise<Uint8Array>,
+  ): Promise<boolean> => {
     try {
-      await write(file)
-      saved.push({ kind, file })
+      // A PDF takes a moment to draw, and another run can take a name in that time, so `ownName` comes after this.
+      const data = await content()
+      fs.mkdirSync(path.dirname(given ?? ownName()), { recursive: true })
+      if (given) fs.writeFileSync(given, data)
+      saved.push({ kind, file: given ?? createFile(ownName, data) })
       return true
     } catch (err) {
-      failed.push({ file, error: describeError(err) })
+      failed.push({ file: given ?? ownName(), error: describeError(err) })
       return false
     }
   }
@@ -65,14 +91,25 @@ export async function createSnapshotReport(
   const printError = machine ? await tryPrint(() => whole, () => printJson(report)) : await tryPrint(() => formatSnapshotText(report))
   if (printError !== undefined) failed.push({ file: 'stdout', error: printError })
 
-  if (opts.md) {
-    await save('Markdown', opts.outputPath ?? autoOutputPath(companyName, 'md'), file => writeSnapshotMarkdown(report, file))
+  // One name for all files of a report. The first report of a day has the usual name, which scripts may look for.
+  // The next ones get a number, because the answers in the files that are already there were paid for.
+  const usual = path.resolve(`${slugify(companyName)}-snapshot-${new Date().toISOString().slice(0, 10)}`)
+  let nth = 1
+  const numbered = (ext: string) => `${usual}${nth > 1 ? `-${nth}` : ''}${ext}`
+  // Markdown is saved first, so when the PDF gets its name, that file may be there from this report.
+  const isTaken = () => fs.existsSync(numbered('.pdf')) || (fs.existsSync(numbered('.md')) && saved[0]?.file !== numbered('.md'))
+  const dayName = (ext: string) => {
+    while (isTaken()) nth++
+    return numbered(ext)
   }
 
+  const output = opts.outputPath ? path.resolve(opts.outputPath) : undefined
+  if (opts.md) await save('Markdown', output, () => dayName('.md'), () => formatSnapshotMarkdown(report))
   if (opts.pdf) {
-    await save('PDF', opts.outputPath && !opts.md ? opts.outputPath : autoOutputPath(companyName, 'pdf'), async file => {
-      const { writeSnapshotPdf } = await import('../snapshot-pdf.js')
-      await writeSnapshotPdf(report, file)
+    // With both, `--output` names the Markdown file.
+    await save('PDF', opts.md ? undefined : output, () => dayName('.pdf'), async () => {
+      const { drawSnapshotPdf } = await import('../snapshot-pdf.js')
+      return drawSnapshotPdf(report)
     })
   }
 
@@ -86,10 +123,9 @@ export async function createSnapshotReport(
 
   if (failed.length > 0) {
     // Text is a summary, and a filter behind stdout may keep one field, so the whole report gets a file of its own.
-    const { dir, name } = path.parse(path.resolve(opts.outputPath ?? autoOutputPath(companyName, 'json')))
+    const { dir, name } = path.parse(output ?? usual)
     const file = path.join(dir, `${name}-${String(report.generatedAt).replace(/\W/g, '')}.json`)
-    // `wx` refuses to replace a file, which could hold earlier paid answers.
-    const kept = await save('JSON', file, () => fs.writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' }))
+    const kept = await save('JSON', undefined, () => file, () => `${JSON.stringify(report, null, 2)}\n`)
     const printed = machine && printError === undefined
     if (!kept && !printed && await tryPrint(() => whole) !== undefined) console.error(whole)
     throw new CliError({
@@ -128,13 +164,6 @@ async function tryPrint(text: () => string, print = () => console.log(text())): 
   }
   process.stdout.off('error', onError)
   return error
-}
-
-export function writeSnapshotMarkdown(report: SnapshotReportDto, outputPath: string): string {
-  const resolvedPath = path.resolve(outputPath)
-  fs.mkdirSync(path.dirname(resolvedPath), { recursive: true })
-  fs.writeFileSync(resolvedPath, formatSnapshotMarkdown(report), 'utf-8')
-  return resolvedPath
 }
 
 export function formatSnapshotMarkdown(report: SnapshotReportDto): string {
