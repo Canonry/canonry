@@ -99,6 +99,10 @@ const REVIEWED_DATA_STATEMENTS: ReadonlyMap<number, readonly RegExp[]> = new Map
   [241, [
     /^CREATE TRIGGER IF NOT EXISTS site_crawl_requests_require_run_(insert|update) BEFORE \1 ON site_crawl_run_requests WHEN NEW\.run_id IS NULL BEGIN SELECT RAISE\(ABORT, 'Site crawl request requires a run'\); END$/i,
   ]],
+  // Only v8 previews ever had v249's table. No release reads it, so none misses it.
+  [250, [
+    /^DROP TABLE IF EXISTS gsc_ai_daily_totals$/i,
+  ]],
 ])
 
 test(`every migration after v${DOWNGRADE_BASELINE} has additive schema or reviewed data changes (downgrade-safe)`, () => {

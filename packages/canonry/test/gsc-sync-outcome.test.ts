@@ -8,7 +8,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { RunStatuses, serializeRunError } from '@canonry/canonry-contracts'
 import { enablePage, googleApiOff, GOOGLE_SIGN_IN_ENDED, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { gscAiDailyTotals, gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals, gscSearchData, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
+import { gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals, gscReportDays, gscSearchData, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from '../src/config.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
@@ -16,6 +16,7 @@ import { addLogListener, type LogEntry } from '../src/logger.js'
 const trackEvent = vi.hoisted(() => vi.fn())
 const fetchSearchAnalyticsMock = vi.hoisted(() => vi.fn())
 const fetchGscReportMock = vi.hoisted(() => vi.fn())
+const fetchGscReportBreakdownMock = vi.hoisted(() => vi.fn())
 const inspectUrlMock = vi.hoisted(() => vi.fn())
 const refreshAccessTokenMock = vi.hoisted(() => vi.fn())
 const fetchAndParseSitemapMock = vi.hoisted(() => vi.fn())
@@ -31,8 +32,9 @@ vi.mock('../src/telemetry.js', async (importOriginal) => ({
 vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@canonry/canonry-integration-google')>()),
   fetchSearchAnalytics: fetchSearchAnalyticsMock,
-  // The sync also stores the AI numbers and the sitemap list; these tests are about its outcome.
+  // The sync also stores the report on AI features and the sitemap list; these tests are about its outcome.
   fetchGscReport: fetchGscReportMock,
+  fetchGscReportBreakdown: fetchGscReportBreakdownMock,
   listSitemaps: listSitemapsMock,
   inspectUrl: inspectUrlMock,
   refreshAccessToken: refreshAccessTokenMock,
@@ -130,8 +132,8 @@ function searchRow(page: string) {
   return { keys: ['harborline coatings', page, 'usa', 'DESKTOP', '2026-10-01'], clicks: 3, impressions: 40, ctr: 0.075, position: 4.2 }
 }
 
-/** Google's AI numbers for one day. */
-const aiReport = () => ({ rows: [{ keys: ['2026-10-01'], clicks: 1, impressions: 9, ctr: 1 / 9 }] })
+/** Google's report for one day. */
+const oneDay = () => ({ rows: [{ keys: ['2026-10-01'], clicks: 1, impressions: 9, ctr: 1 / 9 }] })
 
 function featureCompleted() {
   const calls = trackEvent.mock.calls.filter((call) => call[0] === 'feature.completed')
@@ -146,7 +148,9 @@ beforeEach(() => {
   refreshAccessTokenMock.mockReset()
   fetchAndParseSitemapMock.mockReset()
   fetchGscReportMock.mockReset()
-  fetchGscReportMock.mockResolvedValue(aiReport())
+  fetchGscReportMock.mockResolvedValue(oneDay())
+  fetchGscReportBreakdownMock.mockReset()
+  fetchGscReportBreakdownMock.mockResolvedValue([])
   listSitemapsMock.mockReset()
   listSitemapsMock.mockResolvedValue([])
   paced.waits.length = 0
@@ -305,12 +309,13 @@ describe('search_console sync outcome', () => {
   // Each write rechecks the run (answers). A request that fails is logged and
   // skipped, so the next step or the completed write finds the cancel (fails).
   it.each([
-    ['AI numbers', 'answers'], ['AI numbers', 'fails'], ['sitemap list', 'answers'], ['sitemap list', 'fails'],
+    ['AI numbers', 'answers'], ['AI numbers', 'fails'], ['pages behind them', 'answers'], ['pages behind them', 'fails'],
+    ['sitemap list', 'answers'], ['sitemap list', 'fails'],
   ] as const)('reports a sync cancelled while Google is asked for the %s as cancelled, once, when the request %s', async (request, answer) => {
     const db = setup()
     fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
       opts.dimensions ? [] : [searchRow('https://harborline.example.com/')])
-    const forAi = request === 'AI numbers'
+    const forReport = request !== 'sitemap list'
     const failures: string[] = []
     const removeListener = addLogListener(({ action }) => {
       if (action.endsWith('.failed')) failures.push(action)
@@ -318,17 +323,22 @@ describe('search_console sync outcome', () => {
     onTestFinished(() => {
       removeListener()
     })
-    const mock = forAi ? fetchGscReportMock : listSitemapsMock
+    const mock = { 'AI numbers': fetchGscReportMock, 'pages behind them': fetchGscReportBreakdownMock, 'sitemap list': listSitemapsMock }[request]
     mock.mockImplementationOnce(async () => {
       db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
       if (answer === 'fails') throw new GoogleApiError('GSC API error (500): backend error', 500)
-      return forAi ? aiReport() : [{ path: 'https://harborline.example.com/sitemap.xml' }]
+      return {
+        'AI numbers': oneDay(),
+        'pages behind them': [{ date: '2026-10-01', value: 'https://harborline.example.com/', clicks: 1, impressions: 9, position: null }],
+        'sitemap list': [{ path: 'https://harborline.example.com/sitemap.xml' }],
+      }[request]
     })
     await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
-    expect(listSitemapsMock).toHaveBeenCalledTimes(forAi ? 0 : 1)
-    expect(db.select().from(gscAiDailyTotals).all().length > 0).toBe(!forAi)
+    expect(fetchGscReportMock).toHaveBeenCalledTimes(forReport ? 1 : 6)
+    expect(listSitemapsMock).toHaveBeenCalledTimes(forReport ? 0 : 1)
+    expect(db.select().from(gscReportDays).all().length > 0).toBe(!forReport)
     // Finding the cancel is not a failure of the request.
-    expect(failures).toEqual(answer === 'answers' ? [] : [forAi ? 'ai-daily-totals.failed' : 'sitemaps.failed'])
+    expect(failures).toEqual(answer === 'answers' ? [] : [forReport ? 'report.failed' : 'sitemaps.failed'])
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: null })
     expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
     expect(featureCompleted()).toEqual([

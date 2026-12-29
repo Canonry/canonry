@@ -14,6 +14,7 @@ import {
   PROVIDER_ACCOUNT_RETRY_HOURS,
   SOURCE_BREAKDOWN_MAX_LAST_SWEEPS,
   googleMarketingSnapshotPageQuerySchema,
+  gscAiPerformanceParamsSchema,
   gscReportParamsSchema,
   gaSearchLandingWindowSchema,
   gaSyncOnlySchema,
@@ -5149,7 +5150,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/google/gsc/report',
     summary: 'Read live Search Console performance for a website or platform profile',
-    description: 'Requires an instance administrator or full-instance wildcard key. Uses finalized Google data. Overall includes generative AI. AI reports have no query breakdown or average position. Set view=dashboard to include full-window totals, daily readings and AI shares using up to four Google queries. No data is saved.',
+    description: 'Requires an instance administrator or full-instance wildcard key. Uses finalized Google data. Overall includes generative AI. AI reports have no query breakdown or average position. Set view=dashboard to include full-window totals, daily readings and AI shares using up to four Google queries. No data is saved. For the connected website, read GET /google/gsc/ai-performance first: every sync saves the same figures there.',
     tags: ['google'],
     parameters: [nameParameter, ...schemaQueryParameters(gscReportParamsSchema, 'Search Console')],
     responses: {
@@ -5159,6 +5160,19 @@ const routeCatalog: OpenApiOperation[] = [
       404: errorResponse('Project or Google connection not found.'),
       409: errorResponse('The Google connection changed during token refresh.'),
       502: errorResponse('Google could not return the report.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/google/gsc/ai-performance',
+    summary: 'Get how the website does in Google\'s AI features',
+    description: 'Clicks, impressions and CTR from AI Overviews and AI Mode (type web), multimodal Search or Discover, as every Search Console sync saves them day by day since May 18, 2026 (no call to Google). Rows are the pages, countries or devices of the window, most clicks first, or its days, oldest first; `dashboard` has the totals, every day and the share of all traffic. scope=overall returns all traffic of the same type, which already includes the AI part, so never add the two. startDate and endDate are the days this answer really covers. saved is null until a sync has read the report. Queries exist only for overall web traffic: Google never says which searches led to its AI features. Social and video accounts and other search types are only in GET /google/gsc/report.',
+    tags: ['google'],
+    parameters: [nameParameter, ...schemaQueryParameters(gscAiPerformanceParamsSchema, 'Search Console')],
+    responses: {
+      200: jsonResponse('One page of the saved report.', 'GscAiPerformanceDto'),
+      400: errorResponse('Invalid window, dates, search type or breakdown.'),
+      404: errorResponse('Project not found.'),
     },
   },
   {

@@ -3,6 +3,7 @@ import { BATCH_ITEM_SENT_DESCRIPTION, batchItemErrorCodeSchema } from './batch-i
 import { localBlockReasonSchema } from './discoverability.js'
 import { fraction, percent } from './ratio-unit.js'
 import { linearTrendSchema } from './statistics.js'
+import { WINDOW_SETS } from './time-window.js'
 
 export const googleConnectionTypeSchema = z.enum(['gsc', 'ga4', 'gbp'])
 export type GoogleConnectionType = z.infer<typeof googleConnectionTypeSchema>
@@ -124,6 +125,16 @@ export const gscReportDimensionSchema = z.enum(['date', 'total', 'page', 'countr
 export const GscReportDimensions = gscReportDimensionSchema.enum
 export type GscReportDimension = z.infer<typeof gscReportDimensionSchema>
 
+/**
+ * The search types with figures from Google's AI features. Each Search Console sync saves them for the
+ * connected website, with all traffic of the same type beside them.
+ */
+export const gscAiReportTypeSchema = gscReportTypeSchema.extract(['web', 'webMultimodal', 'discover'])
+export type GscAiReportType = z.infer<typeof gscAiReportTypeSchema>
+/** What a sync saves of every day besides its total. Searches have their own table (`gsc_query_daily_totals`). */
+export const gscReportBreakdownSchema = gscReportDimensionSchema.extract(['page', 'country', 'device'])
+export type GscReportBreakdown = z.infer<typeof gscReportBreakdownSchema>
+
 // Google's identifier is opaque. Preserve the whole value from sites.list, including the account path.
 export function isGscPlatformProperty(siteUrl: string): boolean {
   return siteUrl.startsWith('sc-creator-profile:')
@@ -158,10 +169,11 @@ export type GscReportParams = z.infer<typeof gscReportParamsSchema>
 
 // HTTP and CLI parameters arrive as text. Keep their decimal syntax identical.
 const reportInteger = z.string().regex(/^\d+$/).transform(Number)
-export const gscReportTextParamsSchema = gscReportParamsSchema.extend({
+const reportPageParams = {
   limit: reportInteger.pipe(gscReportParamsSchema.shape.limit.unwrap()).optional(),
   offset: reportInteger.pipe(gscReportParamsSchema.shape.offset.unwrap()).optional(),
-})
+}
+export const gscReportTextParamsSchema = gscReportParamsSchema.extend(reportPageParams)
 
 export function gscReportValidationError(input: {
   scope: GscReportScope; type: GscReportType; dimension: GscReportDimension
@@ -186,6 +198,14 @@ const gscReportMetricsSchema = z.object({
   ctr: fraction(),
   position: z.number().nullable(),
 })
+const gscReportRowsSchema = z.array(gscReportMetricsSchema.extend({ key: z.string().nullable() }))
+const gscReportDashboardSchema = z.object({
+  totals: gscReportMetricsSchema.nullable(),
+  daily: z.array(gscReportMetricsSchema.extend({ date: z.iso.date() })),
+  overall: gscReportMetricsSchema.nullable().describe('Ungrouped overall performance for the same property, search type and dates, including AI.'),
+  clickShare: fraction(z.number().min(0).max(1)).nullable().describe('AI clicks divided by overall clicks, when comparable.'),
+  impressionShare: fraction(z.number().min(0).max(1)).nullable().describe('AI impressions divided by overall impressions, when comparable.'),
+})
 
 export const gscReportDtoSchema = z.object({
   siteUrl: z.string(),
@@ -198,16 +218,45 @@ export const gscReportDtoSchema = z.object({
   offset: z.number().int(),
   nextOffset: z.number().int().nullable(),
   responseAggregationType: z.string().nullable(),
-  rows: z.array(gscReportMetricsSchema.extend({ key: z.string().nullable() })),
-  dashboard: z.object({
-    totals: gscReportMetricsSchema.nullable(),
-    daily: z.array(gscReportMetricsSchema.extend({ date: z.iso.date() })),
-    overall: gscReportMetricsSchema.nullable().describe('Ungrouped overall performance for the same property, search type and dates, including AI.'),
-    clickShare: fraction(z.number().min(0).max(1)).nullable().describe('AI clicks divided by overall clicks, when comparable.'),
-    impressionShare: fraction(z.number().min(0).max(1)).nullable().describe('AI impressions divided by overall impressions, when comparable.'),
-  }).optional(),
+  rows: gscReportRowsSchema,
+  dashboard: gscReportDashboardSchema.optional(),
 })
 export type GscReportDto = z.infer<typeof gscReportDtoSchema>
+
+export const gscAiPerformanceParamsSchema = gscReportParamsSchema.omit({ siteUrl: true, view: true }).extend({
+  window: z.enum(WINDOW_SETS.metrics).optional().describe('The last 7, 30 or 90 days, ending on the last day with search data, or every saved day. Defaults to all.'),
+  startDate: z.iso.date().optional().describe('First day, inclusive, in Pacific time. Replaces the start of the window. Data starts on May 18, 2026.'),
+  endDate: z.iso.date().optional().describe('Last day, inclusive, in Pacific time. With a window and no startDate, the window ends on this day.'),
+  scope: gscReportScopeSchema.optional().describe('Defaults to generativeAi. Overall is all traffic of the same search type and already includes it.'),
+  type: gscAiReportTypeSchema.optional().describe('Defaults to web, where AI Overviews and AI Mode are. webMultimodal is Lens and Circle to Search.'),
+  dimension: gscReportDimensionSchema.optional().describe('What each row is. Defaults to page. Discover has no device, and only overall web traffic has query.'),
+})
+export type GscAiPerformanceParams = z.infer<typeof gscAiPerformanceParamsSchema>
+export const gscAiPerformanceTextParamsSchema = gscAiPerformanceParamsSchema.extend(reportPageParams)
+
+/**
+ * The saved counterpart of `GscReportDto` for the connected website: every Search Console sync stores it
+ * day by day, so reading it never calls Google. `dashboard` covers all days of the answer whatever page
+ * `rows` is on.
+ */
+export const gscAiPerformanceDtoSchema = z.object({
+  siteUrl: z.string().nullable().describe('The Search Console property the figures came from. Null before the first sync.'),
+  startDate: z.iso.date().nullable().describe('First day of this answer. Null when no saved day is inside the dates asked for.'),
+  endDate: z.iso.date().nullable(),
+  saved: z.object({ startDate: z.iso.date(), endDate: z.iso.date() }).nullable()
+    .describe('First and last day this report has, whatever dates were asked for, from the first day Google showed the site in search. Null until a sync has read it.'),
+  scope: gscReportScopeSchema,
+  type: gscAiReportTypeSchema,
+  dimension: gscReportDimensionSchema,
+  limit: z.number().int(),
+  offset: z.number().int(),
+  nextOffset: z.number().int().nullable(),
+  totalRows: z.number().int().describe('Every row of the breakdown, not only this page of them.'),
+  rowsFrom: z.iso.date().nullable().describe('First day `rows` cover. Later than startDate only for queries, which are saved from the first day the project collected.'),
+  rows: gscReportRowsSchema,
+  dashboard: gscReportDashboardSchema,
+})
+export type GscAiPerformanceDto = z.infer<typeof gscAiPerformanceDtoSchema>
 
 export const gscSearchDataDtoSchema = z.object({
   date: z.string(),

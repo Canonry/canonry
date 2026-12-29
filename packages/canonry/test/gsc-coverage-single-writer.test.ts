@@ -201,12 +201,18 @@ describe('coverage snapshot has a single writer', () => {
       url: 'http://legacy.example.com/a', indexingState: 'INDEXING_ALLOWED',
       coverageState: null, inspectedAt: now, createdAt: now,
     }).run()
+    // A page no impression resolves: the project's own address answers, not a newer look at the old host.
+    db.insert(gscUrlInspections).values([
+      { url: 'https://example.com/quiet', indexingState: 'BLOCKED_BY_ROBOTS_TXT', inspectedAt: '2026-04-01T00:00:00.000Z' },
+      { url: 'https://legacy.example.com/quiet', indexingState: 'INDEXING_ALLOWED', inspectedAt: now },
+    ].map(row => ({ id: crypto.randomUUID(), projectId, syncRunId: null, createdAt: now, ...row }))).run()
 
     const c = writeCoverageSnapshot(db, projectId, 'run-sync')
 
-    // 3 seeded pages, not 4 — the legacy-host inspection is the same page.
+    // 3 seeded pages, not 5 — a legacy-host inspection is the same page.
     expect(c.indexed + c.notIndexed + c.unknown).toBe(3)
-    expect(c.verifiedByInspection).toBe(1)
+    expect(c.verifiedByInspection).toBe(2)
+    expect(c.notIndexed).toBe(1)
   })
 
   it('seeds crawled pages so an uninspected one is unknown, not invisible', () => {

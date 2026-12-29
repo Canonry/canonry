@@ -91,6 +91,7 @@ const DEMO_READ_ROUTES: ReadonlySet<string> = new Set(withLegacyAgentReadinessPa
   // Demo overrides return fictional properties/reports before the live Google handlers.
   '/api/v1/projects/:name/google/properties',
   '/api/v1/projects/:name/google/gsc/report',
+  '/api/v1/projects/:name/google/gsc/ai-performance',
   '/api/v1/projects/:name/google/gsc/coverage',
   '/api/v1/projects/:name/google/gsc/coverage/history',
   '/api/v1/projects/:name/google/gsc/deindexed',

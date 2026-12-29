@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { blob, check, customType, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { asRecord, competitorAutoAliasSchema, isIndependentRefreshKind } from '@canonry/canonry-contracts'
 import { parseJsonColumn } from './json.js'
-import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource, LocalBlockReason } from '@canonry/canonry-contracts'
+import type { AgentProviderBackgroundPause, AiReferralEngine, GscAiReportType, GscReportBreakdown, GscReportScope, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource, LocalBlockReason } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { RefreshKind, SchedulableRunKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaOverviewWindow, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
@@ -1468,22 +1468,50 @@ export const gscDailyTotals = sqliteTable('gsc_daily_totals', {
 ])
 
 /**
- * Daily totals of Google's generative AI features (AI Overviews and AI Mode in
- * web search), which Google reports from 2026-05-18.
+ * Google's Search performance day by day, for the search types with figures from its generative AI
+ * features: web (AI Overviews and AI Mode), multimodal search and Discover. Saved from 2026-05-18,
+ * when Google's AI figures start.
  *
- * `gsc_daily_totals` already includes them, so the two tables are never added.
- * Google leaves out a day without an impression. Here it is a row with zeros,
- * so a missing row means that no sync read the day. Google gives no position.
+ * `scope` is `generativeAi`, or `overall` for all traffic of the same type. Overall already includes
+ * the AI figures, so the two are never added.
+ *
+ * Google leaves out a day without an impression. Here it is a row with zeros, so a missing row means
+ * that no sync read the day. Google gives no position for AI features and Discover. Shares compare
+ * only figures that Google counted the same way (`aggregation`).
  */
-export const gscAiDailyTotals = sqliteTable('gsc_ai_daily_totals', {
-  id: text('id').primaryKey(),
+export const gscReportDays = sqliteTable('gsc_report_days', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  scope: text('scope').$type<GscReportScope>().notNull(),
+  searchType: text('search_type').$type<GscAiReportType>().notNull(),
   date: text('date').notNull(),
   clicks: integer('clicks').notNull(),
   impressions: integer('impressions').notNull(),
+  position: real('position'),
+  aggregation: text('aggregation'),
   createdAt: text('created_at').notNull(),
 }, (table) => [
-  uniqueIndex('idx_gsc_ai_daily_totals_project_date').on(table.projectId, table.date),
+  primaryKey({ columns: [table.projectId, table.scope, table.searchType, table.date] }),
+])
+
+/**
+ * The pages, countries and devices behind each `gsc_report_days` row, written with it. `value` is
+ * Google's own: an address, a three-letter country code or a device. Pages can add up to more than
+ * the day: when Google shows two of a site's pages at once, each counts, and the site counts once.
+ *
+ * Both tables are WITHOUT ROWID: the key is most of the row, and an index would store it twice.
+ */
+export const gscReportBreakdowns = sqliteTable('gsc_report_breakdowns', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  scope: text('scope').$type<GscReportScope>().notNull(),
+  searchType: text('search_type').$type<GscAiReportType>().notNull(),
+  dimension: text('dimension').$type<GscReportBreakdown>().notNull(),
+  date: text('date').notNull(),
+  value: text('value').notNull(),
+  clicks: integer('clicks').notNull(),
+  impressions: integer('impressions').notNull(),
+  position: real('position'),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.scope, table.searchType, table.dimension, table.date, table.value] }),
 ])
 
 /**

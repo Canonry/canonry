@@ -21,7 +21,7 @@ import { TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
 import { PageHead } from './page-head.js'
 import { ReportRows, ReportUrl, useReportTable, type ReportColumn } from './GscReportTable.js'
 import { GscPerformance, GscPeriodMenu, gscPerformanceLine, useGscPerformance } from './GscPerformance.js'
-import { GscLiveReport } from './GscLiveReport.js'
+import { GscReports } from './GscReports.js'
 import { SitemapsCard } from './SitemapsCard.js'
 import { formatTimestamp, formatBooleanState } from '../../lib/format-helpers.js'
 import { addToast } from '../../lib/toast-store.js'
@@ -628,6 +628,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }
 
   const engine = 'Google Search Console'
+  const connectionLine = [gscConn?.domain, engine, !gscConn && 'Not connected']
+  const reportsKey = JSON.stringify([projectName, canUseLiveReport, gscConn?.id, gscConn?.propertyId, gscConn?.grantId, gscConn?.createdAt])
   const connect = (
     <Button type="button" size="lg" disabled={connecting} onClick={asyncHandler(handleConnect)}>
       {connecting ? 'Opening…' : 'Connect Google Search Console'}
@@ -696,16 +698,18 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
           )}
 
           {(gscConn || showStoredReports) && (
-            <GscLiveReport
-              key={JSON.stringify([projectName, canUseLiveReport, gscConn?.id, gscConn?.propertyId, gscConn?.grantId, gscConn?.createdAt])}
-              enabled={canUseLiveReport}
+            <GscReports
+              key={reportsKey}
+              connection={reportsKey}
               projectName={projectName}
               website={gscConn?.propertyId && !isGscPlatformProperty(gscConn.propertyId) ? gscConn.propertyId : undefined}
-              domain={gscConn?.domain}
+              line={connectionLine}
+              connected={Boolean(gscConn)}
+              canAskGoogle={canUseLiveReport}
               tools={tab => tab === 'performance' ? <GscPeriodMenu {...performance} /> : null}
             >
               {tab => <>
-                {tab !== 'ai' && <PageHead line={[gscConn?.domain, engine, !gscConn && 'Not connected', ...(tab === 'performance' ? gscPerformanceLine(performance) : [coverageLine])]} />}
+                <PageHead line={[...connectionLine, ...(tab === 'performance' ? gscPerformanceLine(performance) : [coverageLine])]} />
                 {tab === 'performance' && <GscPerformance projectName={projectName} report={performance} />}
 
                 {tab === 'coverage' && <div className="space-y-10">
@@ -929,7 +933,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                   </section>
                 </div>}
               </>}
-            </GscLiveReport>
+            </GscReports>
           )}
 
           {gscConn && canManage && (

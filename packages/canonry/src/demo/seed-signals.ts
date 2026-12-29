@@ -38,7 +38,6 @@ import {
   gbpReviews,
   googleConnections,
   gscCoverageSnapshots,
-  gscAiDailyTotals,
   gscDailyTotals,
   gscDataWatermarks,
   gscQueryDailyTotals,
@@ -48,12 +47,14 @@ import {
   insights,
   projectNotes,
   runs,
+  storedSearchSites,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 import { DEMO_GA4_PROPERTY_ID, type DemoSeedContext, type DemoSeedProject } from './types.js'
 import { seedSiteCrawl } from './seed-site-crawl.js'
 import { seedGaReferrals } from './seed-ga-referrals.js'
 import { demoDays, seedGaOverview } from './seed-ga-overview.js'
+import { seedGscReport } from './seed-gsc-report.js'
 import { harborResortsInventory } from './site-inventories/harbor-resorts.js'
 import { summitRoofingInventory } from './site-inventories/summit-roofing.js'
 
@@ -164,12 +165,11 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
     ? ['roof replacement costs', 'emergency roof repair options']
     : ['family resorts near the coast', 'coastal resort amenities']
   const dates = Array.from({ length: 14 }, (_, i) => day(now, i - 14))
-  for (const [i, date] of dates.entries()) {
-    const clicks = 34 + i * 3 + variant * 5
-    const impressions = 620 + i * 31 + variant * 55
-    db.insert(gscDailyTotals).values({ id: `${prefix}-gsc-total-${date}`, projectId: project.id, date, clicks, impressions, position: (8.8 - i * 0.08).toFixed(2), createdAt: at(date) }).run()
-    // Google's AI features show the site a little more often every day. The totals above include them.
-    db.insert(gscAiDailyTotals).values({ id: `${prefix}-gsc-ai-total-${date}`, projectId: project.id, date, clicks: Math.round(clicks * 0.12), impressions: Math.round(impressions * (0.14 + i * 0.005)), createdAt: at(date) }).run()
+  const searchDays = dates.map((date, i) => ({
+    date, clicks: 34 + i * 3 + variant * 5, impressions: 620 + i * 31 + variant * 55, position: Number((8.8 - i * 0.08).toFixed(2)),
+  }))
+  for (const [i, { date, clicks, impressions, position }] of searchDays.entries()) {
+    db.insert(gscDailyTotals).values({ id: `${prefix}-gsc-total-${date}`, projectId: project.id, date, clicks, impressions, position: position.toFixed(2), createdAt: at(date) }).run()
     for (const [termIndex, query] of searchTerms.entries()) {
       const queryClicks = Math.max(3, Math.round(clicks / (termIndex + 2)))
       const queryImpressions = Math.round(impressions / (termIndex + 2))
@@ -181,6 +181,7 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
   // Every daily total the sync keeps, and each window's GA4 totals for the overview.
   seedGaOverview(db, { projectId: project.id, prefix, syncRunId: gaRunId, now, variant })
   seedGaChannels(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, now, variant, hostName: project.domain })
+  db.insert(storedSearchSites).values({ projectId: project.id, engine: 'google', site: `sc-domain:${project.domain}` }).run()
   db.insert(gscDataWatermarks).values({ projectId: project.id, dataThroughDate: dates.at(-1)!, syncedThroughDate: dates.at(-1)!, updatedAt: nowIso }).run()
   db.insert(gscCoverageSnapshots).values({ id: `${prefix}-gsc-coverage`, projectId: project.id, syncRunId: gscRunId, date: dates.at(-1)!, indexed: 1, notIndexed: 0, unknownPages: 0, verifiedByInspection: 1, derivedFromImpressions: 0, reasonBreakdown: {}, createdAt: nowIso }).run()
   db.insert(gscUrlInspections).values({ id: `${prefix}-gsc-inspection`, projectId: project.id, syncRunId: gscRunId, url: `${root}services/`, indexingState: 'INDEXING_ALLOWED', verdict: 'PASS', coverageState: 'Submitted and indexed', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: nowIso, lastCrawlResult: 'SUCCESSFUL', isMobileFriendly: true, richResults: ['Sample FAQ'], referringUrls: [root], inspectedAt: nowIso, createdAt: nowIso }).run()
@@ -191,6 +192,13 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
   seedGaPageMetrics(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, now, variant })
 
   const inventory = variant === 0 ? summitRoofingInventory() : harborResortsInventory()
+  const guides = inventory.pages.filter(page => page.kind === 'html' && /\/guides\/[^/]+\/$/.test(page.path)).slice(0, 7)
+  seedGscReport(db, {
+    projectId: project.id,
+    pages: [root, ...guides.map(page => new URL(page.path, root).href)],
+    days: searchDays,
+    createdAt: nowIso,
+  })
   const crawl = await seedSiteCrawl(db, { project, prefix, root, crawlRunId, attemptId, nowIso, inventory })
   // The link insight names a page that really carries a broken link, preferring a guide.
   const brokenLinkSource = (crawl.findings.find(finding => finding.sourceNodeKey?.startsWith('/guides/')) ?? crawl.findings.at(0))?.sourceUrl ?? root

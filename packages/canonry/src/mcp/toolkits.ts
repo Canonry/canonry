@@ -97,7 +97,7 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'gsc',
     title: 'Google Search Console',
-    description: 'Read stored GSC data, inspect indexing and sitemaps, run a sync, or request live generative AI and platform performance.',
+    description: 'Read stored GSC data and performance in Google\'s AI features, inspect indexing and sitemaps, run a sync, or request live platform reports.',
     whenToLoad: 'Load to connect Search Console, select a property, inspect indexing, coverage and sitemaps, or refresh search data with a Search Console sync.',
   },
   {

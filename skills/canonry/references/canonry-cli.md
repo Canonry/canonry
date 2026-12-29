@@ -1198,6 +1198,14 @@ cnry google disconnect <project>                       # disconnect GSC
 cnry google status <project>                           # connection status
 cnry google properties <project>                       # list websites and platform profiles (administrator key)
 cnry google set-property <project> <url>               # select a website for sync (administrator key)
+cnry google ai-performance <project> --window 30d      # clicks and impressions in Google's AI features, by page
+cnry google ai-performance <project> --type discover --dimension country
+# Saved by every sync, day by day since 2026-05-18. Never calls Google.
+# Defaults: generativeAi, web (AI Overviews and AI Mode), page, every saved day.
+# --type web|webMultimodal|discover, --dimension page|country|device|date|total.
+# Discover has no device. --scope overall is all traffic of the same type and
+# already includes AI. Only overall web traffic has --dimension query.
+# saved is null until a sync has read the report. That is not zero.
 cnry google report <project> --start 2026-11-01 --end 2026-11-30 --dashboard --dimension page
 cnry google report <project> --start 2026-11-01 --end 2026-11-30 --site-url '<sc-creator-profile:…>' --type discover --dimension total
 # Full-instance access required. Copy the platform siteUrl from google properties.
@@ -1226,8 +1234,10 @@ cnry google sync <project> --days 30 --full --wait     # full sync with wait
 # `canonry_gsc_sync` takes `days` (1-180) or `full: true` and waits like --wait.
 # It returns the finished run; `syncSummary` holds what the sync stored:
 # startDate, endDate, days, searchRows, dailyTotals, queryTotals,
-# generativeAiDays (days of Google AI figures), sitemaps, dataThroughDate.
-# generativeAiDays or sitemaps is null when Google did not give that report.
+# aiPerformance (the days each AI performance report covers), sitemaps, dataThroughDate.
+# The first sync reads every AI day since 2026-05-18, so it takes longer.
+# days in aiPerformance, or sitemaps, is null when Google did not give that report.
+# --full also reads every page, country and device of those reports again.
 # The same summary is on the run (`cnry run show <id> --format json`).
 # With --wait, a failed or cancelled run ends the wait with its cause, such as
 # `GSC sync failed: <cause>` or `GSC sync cancelled: Cancelled by user`. The JSON
@@ -2521,7 +2531,7 @@ Every command takes `--format`:
 
 **Telemetry notice.** Before the first anonymous telemetry event, the CLI writes a one-time notice to **stderr** (stdout is never touched), and `init` writes it too: three text lines in text mode, or `{"notice":{"code":"TELEMETRY_ENABLED","message":"…","disableCommand":"canonry telemetry disable","url":"https://canonry.ai/telemetry"}}` with `--format json|jsonl`. Tell the operator; `canonry telemetry disable` turns telemetry off.
 
-`jsonl` is supported by every **collection** command — one whose primary output is a list: `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `topics list`, `notify list/events`, `google` reads (`performance`, `performance-daily`, `query-totals`, `query-pages`, `inspections`, `coverage-history`, `deindexed`, `status`, `properties`, `list-sitemaps`), `bing` reads (`coverage-history`, `inspections`, `performance`, `sites`, `traffic`, `queries`, `pages`, `crawl-stats`, `sitemaps`, `site`, `keyword-demand`, `query-pages`, `page-queries`, `query-history`, `url-traffic`, `url-children`, `links`, `fetched-urls`, `keywords`), `ga` reads (`ai-referral-daily`, `ai-referral-history`, `social-referral-history`, `session-history`, `coverage`, `search-landing-pages`), `google-ads` customer/snapshot reads, `gtm` account/container/workspace/snapshot reads, conversion-tracking contracts and integrity findings, `ads geo search` and `ads conversions` reads, `traffic events/sources/status/pages`, `discover list/show`, `content targets/sources/gaps/map`, `backlinks list/releases`, `project list/locations`, `key list`, `agent memory list`, `agent providers`, `sources` (streams the ranked cited-domain list), and `doctor`. (`content brief` is an object command — `jsonl` degrades to its JSON document.)
+`jsonl` is supported by every **collection** command — one whose primary output is a list: `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `topics list`, `notify list/events`, `google` reads (`performance`, `performance-daily`, `ai-performance`, `query-totals`, `query-pages`, `inspections`, `coverage-history`, `deindexed`, `status`, `properties`, `list-sitemaps`), `bing` reads (`coverage-history`, `inspections`, `performance`, `sites`, `traffic`, `queries`, `pages`, `crawl-stats`, `sitemaps`, `site`, `keyword-demand`, `query-pages`, `page-queries`, `query-history`, `url-traffic`, `url-children`, `links`, `fetched-urls`, `keywords`), `ga` reads (`ai-referral-daily`, `ai-referral-history`, `social-referral-history`, `session-history`, `coverage`, `search-landing-pages`), `google-ads` customer/snapshot reads, `gtm` account/container/workspace/snapshot reads, conversion-tracking contracts and integrity findings, `ads geo search` and `ads conversions` reads, `traffic events/sources/status/pages`, `discover list/show`, `content targets/sources/gaps/map`, `backlinks list/releases`, `project list/locations`, `key list`, `agent memory list`, `agent providers`, `sources` (streams the ranked cited-domain list), and `doctor`. (`content brief` is an object command — `jsonl` degrades to its JSON document.)
 
 Each `jsonl` line re-injects the envelope context it would otherwise lose, so a line lifted out still self-describes:
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { gscAiReportTypeSchema, gscReportScopeSchema } from './google.js'
 
 /**
  * Why a Cloudflare Queue sync stopped pulling.
@@ -83,11 +84,12 @@ export const gscSyncSummarySchema = z.object({
   /** Per-query daily totals stored. */
   queryTotals: count,
   /**
-   * Days of generative AI totals stored, from as far back as Google has them
-   * and with the days without an impression. Null when they could not be read;
-   * the earlier ones stay. Absent on syncs from before they were read.
+   * The reports behind `/google/gsc/ai-performance`, each with the days it covers
+   * since Google began to count AI, days without an impression included. `days` is
+   * null when Google did not give the report: its earlier days stay, and the next
+   * sync asks again. Absent on syncs from before they were read.
    */
-  generativeAiDays: count.nullable().optional(),
+  aiPerformance: z.array(z.object({ scope: gscReportScopeSchema, type: gscAiReportTypeSchema, days: count.nullable() })).optional(),
   /** Sitemaps stored, top level and the files inside indexes. Null when the list could not be read; the previous list stays. */
   sitemaps: count.nullable(),
   /** Last day the project's stored Search Console data covers after the sync. Null when none is stored. */

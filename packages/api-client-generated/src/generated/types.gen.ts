@@ -6355,7 +6355,11 @@ export type ProjectOverviews = Array<{
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
-                generativeAiDays?: number | null;
+                aiPerformance?: Array<{
+                    scope: 'generativeAi' | 'overall';
+                    type: 'web' | 'webMultimodal' | 'discover';
+                    days: number | null;
+                }>;
                 sitemaps: number | null;
                 dataThroughDate: string | null;
             } | {
@@ -11709,6 +11713,78 @@ export type GscDiscoverSitemapsResponseDto = {
     } | null;
 };
 
+export type GscAiPerformanceDto = {
+    /**
+     * The Search Console property the figures came from. Null before the first sync.
+     */
+    siteUrl: string | null;
+    /**
+     * First day of this answer. Null when no saved day is inside the dates asked for.
+     */
+    startDate: string | null;
+    endDate: string | null;
+    /**
+     * First and last day this report has, whatever dates were asked for, from the first day Google showed the site in search. Null until a sync has read it.
+     */
+    saved: {
+        startDate: string;
+        endDate: string;
+    } | null;
+    scope: 'generativeAi' | 'overall';
+    type: 'web' | 'webMultimodal' | 'discover';
+    dimension: 'date' | 'total' | 'page' | 'country' | 'device' | 'query';
+    limit: number;
+    offset: number;
+    nextOffset: number | null;
+    /**
+     * Every row of the breakdown, not only this page of them.
+     */
+    totalRows: number;
+    /**
+     * First day `rows` cover. Later than startDate only for queries, which are saved from the first day the project collected.
+     */
+    rowsFrom: string | null;
+    rows: Array<{
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number | null;
+        key: string | null;
+    }>;
+    dashboard: {
+        totals: {
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number | null;
+        } | null;
+        daily: Array<{
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number | null;
+            date: string;
+        }>;
+        /**
+         * Ungrouped overall performance for the same property, search type and dates, including AI.
+         */
+        overall: {
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number | null;
+        } | null;
+        /**
+         * AI clicks divided by overall clicks, when comparable.
+         */
+        clickShare: number | null;
+        /**
+         * AI impressions divided by overall impressions, when comparable.
+         */
+        impressionShare: number | null;
+    };
+};
+
 export type GscReportDto = {
     siteUrl: string;
     startDate: string;
@@ -13031,7 +13107,11 @@ export type LatestProjectRunDto = {
             searchRows: number;
             dailyTotals: number;
             queryTotals: number;
-            generativeAiDays?: number | null;
+            aiPerformance?: Array<{
+                scope: 'generativeAi' | 'overall';
+                type: 'web' | 'webMultimodal' | 'discover';
+                days: number | null;
+            }>;
             sitemaps: number | null;
             dataThroughDate: string | null;
         } | {
@@ -13404,7 +13484,11 @@ export type TriggerAllRunsResponse = Array<{
         searchRows: number;
         dailyTotals: number;
         queryTotals: number;
-        generativeAiDays?: number | null;
+        aiPerformance?: Array<{
+            scope: 'generativeAi' | 'overall';
+            type: 'web' | 'webMultimodal' | 'discover';
+            days: number | null;
+        }>;
         sitemaps: number | null;
         dataThroughDate: string | null;
     } | {
@@ -18549,7 +18633,11 @@ export type ProjectOverviewDto = {
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
-                generativeAiDays?: number | null;
+                aiPerformance?: Array<{
+                    scope: 'generativeAi' | 'overall';
+                    type: 'web' | 'webMultimodal' | 'discover';
+                    days: number | null;
+                }>;
                 sitemaps: number | null;
                 dataThroughDate: string | null;
             } | {
@@ -20673,7 +20761,11 @@ export type RunDetailDto = {
         searchRows: number;
         dailyTotals: number;
         queryTotals: number;
-        generativeAiDays?: number | null;
+        aiPerformance?: Array<{
+            scope: 'generativeAi' | 'overall';
+            type: 'web' | 'webMultimodal' | 'discover';
+            days: number | null;
+        }>;
         sitemaps: number | null;
         dataThroughDate: string | null;
     } | {
@@ -21057,7 +21149,11 @@ export type RunDto = {
         searchRows: number;
         dailyTotals: number;
         queryTotals: number;
-        generativeAiDays?: number | null;
+        aiPerformance?: Array<{
+            scope: 'generativeAi' | 'overall';
+            type: 'web' | 'webMultimodal' | 'discover';
+            days: number | null;
+        }>;
         sitemaps: number | null;
         dataThroughDate: string | null;
     } | {
@@ -21169,7 +21265,11 @@ export type RunsAttentionDto = {
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
-                generativeAiDays?: number | null;
+                aiPerformance?: Array<{
+                    scope: 'generativeAi' | 'overall';
+                    type: 'web' | 'webMultimodal' | 'discover';
+                    days: number | null;
+                }>;
                 sitemaps: number | null;
                 dataThroughDate: string | null;
             } | {
@@ -24266,7 +24366,11 @@ export type TrafficSourceDetailDto = {
             searchRows: number;
             dailyTotals: number;
             queryTotals: number;
-            generativeAiDays?: number | null;
+            aiPerformance?: Array<{
+                scope: 'generativeAi' | 'overall';
+                type: 'web' | 'webMultimodal' | 'discover';
+                days: number | null;
+            }>;
             sitemaps: number | null;
             dataThroughDate: string | null;
         } | {
@@ -24453,7 +24557,11 @@ export type TrafficStatusResponse = {
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
-                generativeAiDays?: number | null;
+                aiPerformance?: Array<{
+                    scope: 'generativeAi' | 'overall';
+                    type: 'web' | 'webMultimodal' | 'discover';
+                    days: number | null;
+                }>;
                 sitemaps: number | null;
                 dataThroughDate: string | null;
             } | {
@@ -39394,6 +39502,73 @@ export type GetApiV1ProjectsByNameGoogleGscReportResponses = {
 };
 
 export type GetApiV1ProjectsByNameGoogleGscReportResponse = GetApiV1ProjectsByNameGoogleGscReportResponses[keyof GetApiV1ProjectsByNameGoogleGscReportResponses];
+
+export type GetApiV1ProjectsByNameGoogleGscAiPerformanceData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * First day, inclusive, in Pacific time. Replaces the start of the window. Data starts on May 18, 2026.
+         */
+        startDate?: string;
+        /**
+         * Last day, inclusive, in Pacific time. With a window and no startDate, the window ends on this day.
+         */
+        endDate?: string;
+        /**
+         * Defaults to generativeAi. Overall is all traffic of the same search type and already includes it.
+         */
+        scope?: 'generativeAi' | 'overall';
+        /**
+         * Defaults to web, where AI Overviews and AI Mode are. webMultimodal is Lens and Circle to Search.
+         */
+        type?: 'web' | 'webMultimodal' | 'discover';
+        /**
+         * What each row is. Defaults to page. Discover has no device, and only overall web traffic has query.
+         */
+        dimension?: 'date' | 'total' | 'page' | 'country' | 'device' | 'query';
+        /**
+         * Rows per page, default 100.
+         */
+        limit?: number;
+        /**
+         * Zero-based row offset, default 0.
+         */
+        offset?: number;
+        /**
+         * The last 7, 30 or 90 days, ending on the last day with search data, or every saved day. Defaults to all.
+         */
+        window?: '7d' | '30d' | '90d' | 'all';
+    };
+    url: '/api/v1/projects/{name}/google/gsc/ai-performance';
+};
+
+export type GetApiV1ProjectsByNameGoogleGscAiPerformanceErrors = {
+    /**
+     * Invalid window, dates, search type or breakdown.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscAiPerformanceError = GetApiV1ProjectsByNameGoogleGscAiPerformanceErrors[keyof GetApiV1ProjectsByNameGoogleGscAiPerformanceErrors];
+
+export type GetApiV1ProjectsByNameGoogleGscAiPerformanceResponses = {
+    /**
+     * One page of the saved report.
+     */
+    200: GscAiPerformanceDto;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscAiPerformanceResponse = GetApiV1ProjectsByNameGoogleGscAiPerformanceResponses[keyof GetApiV1ProjectsByNameGoogleGscAiPerformanceResponses];
 
 export type GetApiV1ProjectsByNameGooglePropertiesData = {
     body?: never;

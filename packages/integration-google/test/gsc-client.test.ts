@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { listSites, listSitemaps, submitSitemap, fetchGscReport, fetchSearchAnalytics, inspectUrl, publishUrlNotification } from '../src/gsc-client.js'
+import { listSites, listSitemaps, submitSitemap, fetchGscReport, fetchGscReportBreakdown, fetchSearchAnalytics, inspectUrl, publishUrlNotification } from '../src/gsc-client.js'
 import { GSC_API_BASE } from '../src/constants.js'
 import { GoogleApiError } from '../src/types.js'
 
@@ -238,6 +238,51 @@ describe('fetchGscReport', () => {
     const site = 'https://example.com/'
     await expect(fetchGscReport('token', site, opts)).rejects.toMatchObject({ status: 502 })
     expect(await fetchGscReport('token', site, { ...opts, scope: 'overall' })).toEqual(page)
+  })
+})
+
+describe('fetchGscReportBreakdown', () => {
+  const opts = {
+    startDate: '2026-11-01', endDate: '2026-11-30', type: 'web', scope: 'generativeAi', dimension: 'page',
+  } as const
+  const row = (date: string, value: string, over: Record<string, unknown> = {}) => ({ keys: [date, value], clicks: 2, impressions: 40, ctr: 0.05, ...over })
+
+  it('reads every page of each day and asks the caller before each request', async () => {
+    const first = Array.from({ length: 25_000 }, (_, i) => row('2026-11-02', `https://example.com/p${i}`))
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ rows: first }))
+      .mockResolvedValueOnce(new Response('Unavailable', { status: 503, headers: { 'Retry-After': '0' } }))
+      .mockResolvedValueOnce(Response.json({ rows: [row('2026-11-01', 'https://example.com/last', { position: 3.2 })] }))
+    globalThis.fetch = fetch
+    const beforeRequest = vi.fn()
+
+    const rows = await fetchGscReportBreakdown('token', 'sc-domain:example.com', { ...opts, scope: 'overall', beforeRequest })
+
+    expect(rows).toHaveLength(25_001)
+    expect(rows[0]).toEqual({ date: '2026-11-02', value: 'https://example.com/p0', clicks: 2, impressions: 40, position: null })
+    expect(rows.at(-1)).toEqual({ date: '2026-11-01', value: 'https://example.com/last', clicks: 2, impressions: 40, position: 3.2 })
+    expect(beforeRequest).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([0, 25_000, 25_000].map(startRow => ({
+      startDate: '2026-11-01', endDate: '2026-11-30', type: 'web', scope: 'overall',
+      dimensions: ['date', 'page'], rowLimit: 25_000, startRow,
+    })))
+  })
+
+  it.each([
+    ['a day outside the dates', [row('2026-12-01', 'https://example.com/')]],
+    ['a row without its page', [{ ...row('2026-11-01', ''), keys: ['2026-11-01'] }]],
+    ['a position for AI features', [row('2026-11-01', 'https://example.com/', { position: 4.1 })]],
+  ])('refuses %s', async (_name, rows) => {
+    globalThis.fetch = async () => Response.json({ rows })
+    await expect(fetchGscReportBreakdown('token', 'sc-domain:example.com', opts)).rejects.toMatchObject({ status: 502 })
+  })
+
+  it('sends nothing for a split Google does not have, and returns no rows for a quiet site', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({}))
+    globalThis.fetch = fetch
+    await expect(fetchGscReportBreakdown('token', 'sc-domain:example.com', { ...opts, type: 'discover', dimension: 'device' })).rejects.toMatchObject({ status: 400 })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await fetchGscReportBreakdown('token', 'sc-domain:example.com', opts)).toEqual([])
   })
 })
 

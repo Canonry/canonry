@@ -1,3 +1,5 @@
+import { hostOf, normalizeUrlPath } from './url-normalize.js'
+
 /**
  * Index coverage without spending quota.
  *
@@ -23,6 +25,72 @@
  * needed only for the pages derivation cannot resolve, which is where the
  * interesting cases live anyway.
  */
+
+/**
+ * One page's key in every coverage count: its normalized path.
+ *
+ * Google, the sitemap and past inspections spell one page differently (scheme,
+ * www, an old host, a trailing slash, a query), and counting each spelling
+ * reports more pages than the site has. The trade: pages that differ only by
+ * host or by query count as one.
+ */
+export function coveragePageKey(url: string): string | null {
+  if (!url) return null
+  try {
+    return normalizeUrlPath(new URL(url).pathname)
+  } catch {
+    // Already a path, or unparseable: normalize what we were given.
+    return normalizeUrlPath(url)
+  }
+}
+
+interface InspectedAddress { url: string; indexingState: string | null; inspectedAt: string }
+
+interface InspectedPage<T extends InspectedAddress> {
+  latest: T
+  /** The inspection before it, of the same address. */
+  previous: T | null
+}
+
+/** An indexed page that its latest inspection no longer finds indexed. */
+export function lostIndexing({ latest, previous }: InspectedPage<InspectedAddress>): boolean {
+  return previous?.indexingState === 'INDEXING_ALLOWED' && latest.indexingState !== 'INDEXING_ALLOWED'
+}
+
+/** How close an address is to the one the project serves: its own host first, then https, then no query or fragment. */
+function addressRank(url: string, projectHost: string | null): number {
+  return (projectHost !== null && hostOf(url) === projectHost ? 4 : 0) + (/^https:/i.test(url) ? 2 : 0) + (/[?#]/.test(url) ? 0 : 1)
+}
+
+/**
+ * The latest inspection of each page, for every count of inspected pages.
+ *
+ * Of several addresses for one page, the one the project serves speaks for it,
+ * so a newer look at an old address does not replace its answer. Nothing says
+ * which of www and no www, or of two queries, is served: between those, an
+ * indexed address speaks first, then one that lost its place, then the newest.
+ */
+export function latestPageInspections<T extends InspectedAddress>(rows: readonly T[], projectDomain: string): Map<string, InspectedPage<T>> {
+  const addresses = new Map<string, InspectedPage<T>>()
+  for (const row of [...rows].sort((a, b) => (a.inspectedAt < b.inspectedAt ? 1 : a.inspectedAt > b.inspectedAt ? -1 : 0))) {
+    const address = addresses.get(row.url)
+    if (!address) addresses.set(row.url, { latest: row, previous: null })
+    else address.previous ??= row
+  }
+
+  const projectHost = hostOf(projectDomain)
+  const pages = new Map<string, { weight: number; address: InspectedPage<T> }>()
+  // Newest first, so the first of two equal addresses is the newer one.
+  for (const [url, address] of addresses) {
+    const key = coveragePageKey(url)
+    if (key === null) continue
+    const standing = address.latest.indexingState === 'INDEXING_ALLOWED' ? 2 : lostIndexing(address) ? 1 : 0
+    const weight = addressRank(url, projectHost) * 3 + standing
+    const page = pages.get(key)
+    if (!page || weight > page.weight) pages.set(key, { weight, address })
+  }
+  return new Map([...pages].map(([key, { address }]) => [key, address]))
+}
 
 /** What we know about one page's presence in Google's index. */
 export type IndexCoverageState = 'indexed' | 'not-indexed' | 'unknown'

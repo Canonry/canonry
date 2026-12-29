@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deriveIndexCoverage } from '../src/index-coverage.js'
+import { deriveIndexCoverage, latestPageInspections, lostIndexing } from '../src/index-coverage.js'
 
 /**
  * The invariant that matters most here is the three-state one. Collapsing
@@ -118,5 +118,49 @@ describe('deriveIndexCoverage', () => {
     const out = deriveIndexCoverage({ pages: [] })
     expect([out.indexed, out.notIndexed, out.unknown]).toEqual([0, 0, 0])
     expect(out.states.size).toBe(0)
+  })
+})
+
+describe('latestPageInspections', () => {
+  const look = (url: string, inspectedAt: string, indexingState = 'INDEXING_ALLOWED') => ({ url, inspectedAt, indexingState })
+
+  it('counts every address of a page once and lets the address the project serves speak for it', () => {
+    const pages = latestPageInspections([
+      look('http://www.site.example/booking', '2026-12-01'),
+      look('https://site.example/booking', '2026-12-02', 'BLOCKED'),
+      // Newer looks at other addresses of the pages above and below do not replace their answers.
+      look('https://site.example/booking?start=2026-01-28', '2026-12-09', 'REDIRECT'),
+      look('http://site.example/', '2026-12-09', 'REDIRECT'),
+      look('https://old.example/', '2026-12-08', 'REDIRECT'),
+      look('https://site.example', '2026-12-03'),
+      look('https://old.example/moved/', '2026-12-04'),
+      // The project's own host outranks https on another one.
+      look('http://site.example/plain', '2026-12-01', 'BLOCKED'),
+      look('https://old.example/plain', '2026-12-05'),
+      // Nothing says whether www is served: the indexed address speaks, though the other is newer.
+      look('https://www.site.example/www', '2026-12-01'),
+      look('https://site.example/www', '2026-12-02', 'REDIRECT'),
+    ], 'https://www.Site.example/')
+
+    expect([...pages].map(([path, { latest }]) => [path, latest.url, latest.indexingState])).toEqual(expect.arrayContaining([
+      ['/booking', 'https://site.example/booking', 'BLOCKED'],
+      ['/', 'https://site.example', 'INDEXING_ALLOWED'],
+      // No address on the project's own host: the page still counts.
+      ['/moved', 'https://old.example/moved/', 'INDEXING_ALLOWED'],
+      ['/plain', 'http://site.example/plain', 'BLOCKED'],
+      ['/www', 'https://www.site.example/www', 'INDEXING_ALLOWED'],
+    ]))
+    expect(pages.size).toBe(5)
+  })
+
+  it('reports lost indexing from one address, never from two addresses of a page', () => {
+    const lost = (rows: ReturnType<typeof look>[]) => [...latestPageInspections(rows, 'site.example').values()].filter(lostIndexing).map(page => page.latest.url)
+
+    expect(lost([look('https://site.example/a', '2026-12-01'), look('https://site.example/a', '2026-12-02', 'BLOCKED')])).toEqual(['https://site.example/a'])
+    expect(lost([look('https://old.example/a', '2026-12-01'), look('https://site.example/a', '2026-12-02', 'BLOCKED')])).toEqual([])
+    // A newer look at an equal address that was never indexed does not hide the loss.
+    expect(lost([look('https://www.site.example/a', '2026-12-01'), look('https://www.site.example/a', '2026-12-02', 'BLOCKED'), look('https://site.example/a', '2026-12-03', 'BLOCKED')])).toEqual(['https://www.site.example/a'])
+    // Back in the index since: only the two latest inspections count.
+    expect(lost([look('https://site.example/a', '2026-12-01'), look('https://site.example/a', '2026-12-02', 'BLOCKED'), look('https://site.example/a', '2026-12-03')])).toEqual([])
   })
 })

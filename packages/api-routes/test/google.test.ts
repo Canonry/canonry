@@ -7,7 +7,7 @@ import Fastify from 'fastify'
 import { and, eq, lt } from 'drizzle-orm'
 import { enablePage, googleApiOff, INDEXING_API, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { createClient, apiKeys, projects, users, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscSearchData, gscAiDailyTotals, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
+import { createClient, apiKeys, projects, users, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscReportDays, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 import { AppError, formatPercent, googleOAuthStartResponseSchema, gscCoverageSummaryDtoSchema, gscSubmitSitemapsResponseDtoSchema, indexingRequestResponseDtoSchema, RatioUnits, type GscCoverageSummaryDto, type GscPerformanceDailyDto } from '@canonry/canonry-contracts'
 import * as googleIntegration from '@canonry/canonry-integration-google'
 import { googleOAuthSuccessHtml, googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
@@ -2275,8 +2275,9 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance/daily', () =>
     const day = (d: number) => `2026-07-${String(d).padStart(2, '0')}`
     const all = (d: number) => context.db.insert(gscDailyTotals)
       .values({ id: crypto.randomUUID(), projectId, date: day(d), clicks: 10, impressions: 100, position: '5', createdAt: now }).run()
-    const ai = (d: number, clicks: number, impressions: number, owner = projectId) => context.db.insert(gscAiDailyTotals)
-      .values({ id: crypto.randomUUID(), projectId: owner, date: day(d), clicks, impressions, createdAt: now }).run()
+    const report = (d: number, clicks: number, impressions: number, key: Partial<typeof gscReportDays.$inferInsert> = {}) => context.db.insert(gscReportDays)
+      .values({ projectId, scope: 'generativeAi', searchType: 'web', date: day(d), clicks, impressions, createdAt: now, ...key }).run()
+    const ai = (d: number, clicks: number, impressions: number) => report(d, clicks, impressions)
     const performance = async (query: string) =>
       (await context.app.inject({ url: `/projects/perf/google/gsc/performance/daily?${query}` })).json<GscPerformanceDailyDto>()
     const read = (startDate: string, endDate: string) => performance(`startDate=${startDate}&endDate=${endDate}`)
@@ -2287,7 +2288,10 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance/daily', () =>
       id: 'other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now,
     }).run()
     for (let d = 1; d <= 9; d++) all(d)
-    for (let d = 1; d <= 9; d++) ai(d, 50, 900, 'other')
+    // Another project's figures, this one's from Discover, and all of its web traffic are not its AI features in web search.
+    for (const key of [{ projectId: 'other' }, { searchType: 'discover' }, { scope: 'overall' }] as const) {
+      for (let d = 1; d <= 9; d++) report(d, 50, 900, key)
+    }
     // Nothing has read the AI features of this project. That is not a zero.
     expect((await read(day(5), day(8))).generativeAi).toBeNull()
 

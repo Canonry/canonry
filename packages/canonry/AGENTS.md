@@ -588,6 +588,10 @@ insights <project>` — add `--dry-run` first to see the delta.
 
 ### Search Console reports
 
+`google ai-performance` and `canonry_gsc_ai_performance` read the website's saved
+report on Google's AI features. Offer them first: they need no more than read
+access and never call Google.
+
 `google report` and `canonry_gsc_report` call Google live with full-instance
 authority. Keep them outside stored-only catalogs and native Aero. A platform
 `siteUrl` from `google properties` selects one report without replacing the
@@ -599,7 +603,7 @@ of the current page. JSONL carries the dashboard once in its header.
 
 ### Index coverage auto-refresh
 
-`gsc-sync` also stores Google's generative AI days (`gsc_ai_daily_totals`) through `syncGscAiDailyTotals`. One request covers every day that Google still has since `GSC_AI_START_DATE`, whatever the window of the sync. Google leaves out days without an impression, and also days that it has yet to publish. Store a zero only up to the last AI day it gave, or up to the last search day once the usual lag has passed. A newer day gets no row. A failure there, or an empty answer for a site that had impressions, keeps the stored days, does not fail the sync, and leaves `syncSummary.generativeAiDays` null.
+`gsc-sync` also saves the six reports of `GSC_SAVED_REPORTS` through `syncGscReport` (`src/gsc-report-sync.ts`): Google's generative AI features and all traffic, for Web, multimodal Search and Discover. One request per report reads the total of every day that Google still has since `GSC_AI_START_DATE`, whatever the window of the sync. Only days that are new, or whose clicks or impressions changed, are then read in full by page, country and device, in stretches of at most 30 days, newest first. Each stretch replaces its days and their breakdowns in one transaction, so the first sync fills the history and an interrupted one continues later. Google leaves out days without an impression, and also days that it has yet to publish. Store a zero only up to the last day it gave, or up to the last search day once the usual lag has passed. A newer day gets no row. A failed report, or an empty answer for one that had impressions, keeps its stored days, does not stop the others and does not fail the sync. When Google does not answer at all, the reports after that one wait for the next sync, because each would take minutes to time out. A `full` sync reads every day again. `syncSummary.aiPerformance` has the days that each report covers, null for one that was not read.
 
 `gsc-sync` also stores the property's sitemap list (`gsc_sitemaps`, files inside each index included, up to `GSC_SITEMAP_INDEX_MAX_PER_SYNC` indexes per run) and marks it read in `sitemap_list_syncs`, as `bing-sync` does for Bing; a failure there keeps the last stored list and does not fail the sync. `GET /sitemaps` compares both with the site's own sitemaps.
 

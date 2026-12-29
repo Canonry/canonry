@@ -117,8 +117,9 @@ describe('gsc-sync does not inspect URLs', () => {
 
     // Removing inspection must not have removed the work the run exists for:
     // the dimensioned fetch, the property-level daily totals, the per-query
-    // totals and the AI totals are four distinct searchanalytics calls.
-    expect(requested.filter((u) => u.includes('searchAnalytics')).length).toBe(4)
+    // totals and the days of the six saved reports are nine distinct
+    // searchanalytics calls.
+    expect(requested.filter((u) => u.includes('searchAnalytics')).length).toBe(9)
     expect(statusOf(db)).toBe(RunStatuses.completed)
   })
 

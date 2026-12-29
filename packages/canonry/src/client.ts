@@ -343,6 +343,8 @@ import type {
   GbpPlaceDetailsListResponse,
   GbpReviewListResponse,
   GbpSummaryDto,
+  GscAiPerformanceDto,
+  GscAiPerformanceParams,
   GscReportDto,
   GscReportParams,
   GscSiteListResponseDto,
@@ -688,6 +690,7 @@ import {
   getApiV1ProjectsByNameGbpSummary,
   // GSC
   postApiV1ProjectsByNameGoogleGscSync,
+  getApiV1ProjectsByNameGoogleGscAiPerformance,
   getApiV1ProjectsByNameGoogleGscReport,
   getApiV1ProjectsByNameGoogleGscPerformance,
   getApiV1ProjectsByNameGoogleGscPerformanceDaily,
@@ -4227,6 +4230,12 @@ export class ApiClient {
   async gscReport(project: string, params: GscReportParams): Promise<GscReportDto> {
     return this.invoke<GscReportDto>(() =>
       getApiV1ProjectsByNameGoogleGscReport({ client: this.heyClient, path: { name: project }, query: params }),
+    )
+  }
+
+  async gscAiPerformance(project: string, params?: GscAiPerformanceParams): Promise<GscAiPerformanceDto> {
+    return this.invoke<GscAiPerformanceDto>(() =>
+      getApiV1ProjectsByNameGoogleGscAiPerformance({ client: this.heyClient, path: { name: project }, query: params }),
     )
   }
 

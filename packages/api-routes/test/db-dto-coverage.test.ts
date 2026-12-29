@@ -788,9 +788,13 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Property-level daily GSC totals (no query/page dims). Backing store for the report `gsc` headline/trend + the gsc performance/daily response; not exposed as a direct row DTO.',
   },
-  gscAiDailyTotals: {
+  gscReportDays: {
     kind: 'internal-only',
-    reason: 'Daily totals of Google\'s generative AI features, which gscDailyTotals already includes. Backing store for the `generativeAi` block of the gsc performance/daily response; not exposed as a direct row DTO.',
+    reason: 'Daily totals of each saved Search Console report: Google\'s generative AI features and all traffic beside them, per search type. Served added up on GET /google/gsc/ai-performance as dashboard and as rows by date, and as the `generativeAi` block of the gsc performance/daily response; not exposed as a direct row DTO.',
+  },
+  gscReportBreakdowns: {
+    kind: 'internal-only',
+    reason: 'The pages, countries and devices behind each day of gscReportDays. Served added up over the period as the rows of GET /google/gsc/ai-performance; not exposed as a direct row DTO.',
   },
   gscQueryDailyTotals: {
     kind: 'internal-only',
