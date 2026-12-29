@@ -96,9 +96,10 @@ export async function createSnapshotReport(
   const usual = path.resolve(`${slugify(companyName)}-snapshot-${new Date().toISOString().slice(0, 10)}`)
   let nth = 1
   const numbered = (ext: string) => `${usual}${nth > 1 ? `-${nth}` : ''}${ext}`
-  const isTaken = (file: string) => fs.existsSync(file) && !saved.some(own => own.file === file)
+  // Markdown is saved first, so when the PDF gets its name, that file may be there from this report.
+  const isTaken = () => fs.existsSync(numbered('.pdf')) || (fs.existsSync(numbered('.md')) && saved[0]?.file !== numbered('.md'))
   const dayName = (ext: string) => {
-    while (isTaken(numbered('.md')) || isTaken(numbered('.pdf'))) nth++
+    while (isTaken()) nth++
     return numbered(ext)
   }
 

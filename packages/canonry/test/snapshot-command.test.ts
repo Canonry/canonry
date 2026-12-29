@@ -278,16 +278,22 @@ describe('snapshot command', () => {
       expect(files()).toEqual([named('-2.md'), named('-2.pdf'), kept, named('-3.pdf'), named('-4.md'), named('-5.pdf'), named('-6.pdf'), named('.md')])
       expect(fs.readFileSync(named('-5.pdf'), 'utf-8')).toBe('answers of another run')
 
-      // Only a name from `--output` may replace a file.
+      // Only a name from `--output` may replace a file. With both flags it is the Markdown file's, and a PDF of the same name fits it.
       expect(fs.readFileSync(named('.md'), 'utf-8')).toBe('earlier answers')
-      await run('--output', named('.md'))
+      expect((await run('--md', '--pdf', '--output', named('.md'))).stdout).toContain(`PDF saved: ${path.resolve(named('.pdf'))}`)
       expect(fs.readFileSync(named('.md'), 'utf-8')).toContain('# AI Perception Snapshot: Acme Corp')
+
+      // The next day starts with the usual name again. Markdown under the name that the PDF would get makes the PDF take the next one.
+      vi.setSystemTime(new Date('2026-12-29T00:00:00.000Z'))
+      const [nextDay, second29] = ['acme-corp-snapshot-2026-12-29.pdf', 'acme-corp-snapshot-2026-12-29-2.pdf']
+      expect((await run('--md', '--pdf', '--output', nextDay)).stdout).toContain(`PDF saved: ${path.resolve(second29)}`)
+      expect(fs.readFileSync(nextDay, 'utf-8')).toContain('# AI Perception Snapshot: Acme Corp')
 
       // A file name keeps the letters of every script, but only as many as fit.
       const long = await invokeCli(['snapshot', 'विजेट 24 '.repeat(20), '--domain', 'acme.example.com', '--md', '--format', 'json'])
       expect(long.exitCode).toBeUndefined()
       const [name] = files().filter(file => file.startsWith('विजेट'))
-      expect(name).toBe(`${'विजेट-24-'.repeat(5)}विजेट-snapshot-2026-12-28.md`)
+      expect(name).toBe(`${'विजेट-24-'.repeat(5)}विजेट-snapshot-2026-12-29.md`)
       expect(long.stderr.trim()).toBe(`Saved markdown: ${path.resolve(name!)}`)
     } finally {
       vi.useRealTimers()
@@ -566,8 +572,6 @@ describe('snapshot command', () => {
       // The wide comma turns into a plain one, which must not cut a sentence into a row of labels.
       query: '東京で，一番おすすめの ウィジェット会社、2026年版！',
       competitor: 'ウィジェット商会 (Widget\u2011Shokai) ✅ / 위젯 / วิดเจ็ต / ᏣᎳᎩ / ＡＣＭＥ',
-      // Two answers end just above the foot of a page, where the line after them has no room.
-      answers: 2,
       cover: ['acme.example.com'],
       printed: [
         `acme.example.com ${MENTIONED}`,
@@ -576,13 +580,13 @@ describe('snapshot command', () => {
       ],
       fonts: HELVETICA,
     },
-  ])('prints a report about $companyName', async ({ companyName, query, competitor, answers = 12, cover, printed, shapes = [], fonts }) => {
+  ])('prints a report about $companyName', async ({ companyName, query, competitor, cover, printed, shapes = [], fonts }) => {
     const answer = { ...SNAPSHOT_FIXTURE.queryResults[0]!.providerResults[0]!, recommendedCompetitors: [competitor] }
     const bytes = await drawSnapshotPdf({
       ...SNAPSHOT_FIXTURE,
       companyName,
       queries: [query],
-      queryResults: Array.from({ length: answers }, (_, index) => ({
+      queryResults: Array.from({ length: 12 }, (_, index) => ({
         query,
         // A link has no space to break at, and must still stay on the page. Its length makes the page breaks fall in different places.
         providerResults: [{ ...answer, accuracyNotes: `See https://acme.example.com/${'reviews/'.repeat(5 * index)}` }],
@@ -598,9 +602,33 @@ describe('snapshot command', () => {
     expect(page.rightEdge).toBeLessThanOrEqual(612 - 48)
     expect(page.bottomEdge).toBeGreaterThanOrEqual(48)
     expect(page.struck).toEqual([])
-    expect(page.blankPages).toBe(0)
+    // Two heads, one audit factor and two competitors. Without a cell or a line, nothing could be struck.
+    expect(page.cells).toBe(5 + 3 + 4)
+    expect(page.rules).toBeGreaterThan(12)
     expect(page.fonts).toEqual(fonts)
     // Only the letters it uses go into the file. The whole typeface would make it 1.5 MB.
     expect(bytes.length).toBeLessThan(200_000)
+  })
+
+  it('leaves no heading and no line alone at the foot of a page', async () => {
+    const { audit, summary, queryResults: [first, last] } = SNAPSHOT_FIXTURE
+    // The most that the room below a heading has to hold: a table whose first row has two lines.
+    // With two answers to the last query, the closing line comes as close to the foot as it can.
+    const long = {
+      ...SNAPSHOT_FIXTURE,
+      audit: { ...audit, summary: `${audit.summary} ${TWO_LINES}` },
+      queryResults: [first!, { ...last!, providerResults: [...last!.providerResults, ...last!.providerResults] }],
+      summary: { ...summary, topCompetitors: [{ name: TWO_LINES, count: 1 }, summary.topCompetitors[1]!] },
+    }
+    for (const report of [SNAPSHOT_FIXTURE, long]) {
+      // Each action moves the rest of the report 16 points down, until every section has crossed the foot of the first page.
+      for (let actions = 0; actions < 25; actions++) {
+        const recommendedActions = Array<string>(actions).fill('Add Organization schema.')
+        const page = await readPrintedPdf(await drawSnapshotPdf({ ...report, summary: { ...report.summary, recommendedActions } }))
+        expect({ actions, leftAlone: page.leftAlone }).toEqual({ actions, leftAlone: [] })
+        // Five lines part the sections and one follows every query. Only a page break may take the place of one.
+        expect(page.rules + page.pages - 1).toBeGreaterThanOrEqual(5 + report.queryResults.length)
+      }
+    }
   })
 })

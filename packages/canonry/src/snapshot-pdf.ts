@@ -8,6 +8,8 @@ import { bidiFontkit, cleanText, labelGaps, lackingLetters, readsRightToLeft, RI
 const PAGE_WIDTH = 612
 const PAGE_HEIGHT = 792
 const MARGIN = 48
+/** Room for what follows a heading right away: the head of a table with a row of two lines, or a query with its first answer. */
+const SECTION_START = 56
 const BRAND = rgb(0.58, 0, 0)
 const INK = rgb(0.1, 0.1, 0.1)
 const MUTED = rgb(0.38, 0.38, 0.38)
@@ -154,10 +156,16 @@ class PdfWriter {
     this.y -= 2
   }
 
-  /** A line across the page. Letters stand on `y` and reach up from it, so the text below the line needs its own size in room. */
+  /**
+   * A line across the page. Letters stand on `y` and reach up from it, so the
+   * text below the line needs its own size in room, or 0 when none follows.
+   */
   rule(nextSize = 18) {
-    // Without room here, the page break separates the two parts, and a new page for the line could stay empty.
-    if (this.y - 8 < MARGIN) return
+    // Where the next section does not fit, the page break takes the place of the line, which would stand at the foot alone.
+    if (nextSize > 0 && this.y - (nextSize + 8) * 2 - SECTION_START < MARGIN) {
+      this.y = MARGIN
+      return
+    }
     this.page.drawLine({
       start: { x: MARGIN, y: this.y },
       end: { x: PAGE_WIDTH - MARGIN, y: this.y },
@@ -196,7 +204,7 @@ class PdfWriter {
   table(headers: string[], rows: string[][], widths?: number[]) {
     const columnWidths = widths ?? headers.map(() => this.usableWidth / headers.length)
     const headerHeight = 20
-    this.ensureSpace(headerHeight + 10)
+    this.ensureSpace(SECTION_START)
 
     let x = MARGIN
     for (let i = 0; i < headers.length; i++) {
@@ -390,7 +398,7 @@ function renderQueries(pdf: PdfWriter, report: SnapshotReportDto) {
         pdf.paragraph(result.accuracyNotes, { size: 9, color, lineHeight: 12 })
       }
     }
-    pdf.rule(11)
+    pdf.rule(index < report.queryResults.length - 1 ? 11 : 0)
   }
 }
 
