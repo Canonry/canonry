@@ -102,7 +102,7 @@ to the project dashboard.
 |---|---|---|
 | AI engine keys | The AI visibility check itself (`openai` measures ChatGPT) | Operator: dashboard Settings, or `cnry settings provider <name>` in their terminal |
 | Google Search Console | Searches, clicks and indexing | The operator opens the link from `canonry_gsc_connect`; no Google app needed. With an administrator key, `canonry_gsc_properties` lists sites and `canonry_gsc_set_property` selects one. |
-| GA4 | Visits from search and AI assistants | Needs a saved Google app. The operator opens the link from `canonry_ga_oauth_start`. Then select with `canonry_ga_properties` and `canonry_ga_connect`. |
+| GA4 | Visits from search and AI assistants | The operator opens the link from `canonry_ga_oauth_start`; no Google app needed. Then select with `canonry_ga_properties` and `canonry_ga_connect`. |
 | Bing Webmaster Tools | Bing's index and searches | Use `canonry_bing_connect` with the key saved in Canonry Settings. Choose the approved site from the result with `canonry_bing_set_site`. The operator enters a missing key in the dashboard. Without a key, give the operator the address from `canonry_bing_sign_in`. |
 | Cloud Run logs | AI crawlers and AI referral visits | Use `canonry_traffic_connect_cloud_run` with the saved credential for the project's GCP project, service and region. For first-time credential entry, the operator uses **Traffic → Connect a source** in the dashboard. |
 | Other server-side traffic | AI crawlers and AI referral visits from logs | Use the setup instructions for the site's log source in the server-side traffic reference. |

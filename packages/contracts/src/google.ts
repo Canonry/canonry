@@ -25,17 +25,17 @@ export const GOOGLE_SOURCE_NAMES: Record<GoogleConnectionType, string> = {
 }
 
 /** The sources that Google lets Canonry's own app read, for everyone. */
-export const CANONRY_GOOGLE_APP_SOURCES: readonly GoogleConnectionType[] = ['gsc']
+export const CANONRY_GOOGLE_APP_SOURCES: readonly GoogleConnectionType[] = ['gsc', 'ga4']
 
-/** Built, but waiting for Google's approval, so off unless a test build asks for them. An approved one moves to the list above. */
-export const CANONRY_GOOGLE_APP_PREVIEW_SOURCES: readonly GoogleConnectionType[] = ['ga4']
+/** Built, but waiting for Google's approval, so off unless a test build asks for them. An approved one moves to the list above. None waits now. */
+export const CANONRY_GOOGLE_APP_PREVIEW_SOURCES: readonly GoogleConnectionType[] = []
 
-/** The sources Canonry's own app offers here. `preview` is a comma-separated list from the environment, such as `ga4`. */
+/** The sources Canonry's own app offers here. `preview` is a comma-separated list from the environment. Naming an approved source changes nothing. */
 export function canonryGoogleAppSources(preview = ''): GoogleConnectionType[] {
   const asked = preview.split(',').map(name => name.trim()).filter(name => name !== '')
   const known = [...CANONRY_GOOGLE_APP_SOURCES, ...CANONRY_GOOGLE_APP_PREVIEW_SOURCES]
   const wrong = asked.find(name => !known.some(source => source === name))
-  if (wrong !== undefined) throw new Error(`"${wrong}" is not a Google source to preview. Use ${CANONRY_GOOGLE_APP_PREVIEW_SOURCES.join(', ') || 'none'}.`)
+  if (wrong !== undefined) throw new Error(`"${wrong}" is not a Google source to preview. Use ${known.join(', ')}.`)
   return known.filter(source => CANONRY_GOOGLE_APP_SOURCES.includes(source) || asked.includes(source))
 }
 

@@ -1,8 +1,7 @@
 # Canonry sign-in service
 
-Canonry installs without a Google app of their own can sign in to Search Console,
-read-only, with Canonry's. Google Analytics is built too, but off until Google
-approves it. Google's terms forbid that app's secret in open source
+Canonry installs without a Google app of their own can sign in to Search Console
+and Google Analytics, read-only, with Canonry's. Google's terms forbid that app's secret in open source
 code, so it stays in this service, at `https://connect.canonry.ai`. This source
 does not establish that the address is live.
 
@@ -27,7 +26,7 @@ until it is back. Installs keep their connections.
 | `CANONRY_CONNECT_ORIGIN` | `https://connect.canonry.ai`, without a trailing slash. |
 | `CANONRY_CONNECT_GOOGLE_CLIENT_ID`, `CANONRY_CONNECT_GOOGLE_CLIENT_SECRET` | From the secret manager. An OAuth client of type **Web application** with the redirect URI `https://connect.canonry.ai/google/callback`. |
 | `CANONRY_CONNECT_TRUSTED_PROXIES` | How many proxies in front each add an address to `X-Forwarded-For`. `1` for Cloud Run on its own, `2` behind a Google load balancer, `0` for none. Too low counts all visitors as one; too high lets a visitor choose their own address. |
-| `CANONRY_CONNECT_PREVIEW` | Optional. Sources that wait for Google's approval, such as `ga4`. Installs ask for them only when they are set up to as well. |
+| `CANONRY_CONNECT_PREVIEW` | Optional. Sources that wait for Google's approval. None does now, and naming an approved one changes nothing. Installs ask for them only when they are set up to as well. |
 | `PORT`, `HOST` | Default `4102` and `0.0.0.0`. Cloud Run sets `PORT`. |
 
 A visitor gets 120 requests a minute. Each copy of the service counts on its own.
@@ -69,15 +68,16 @@ In the logs, `"problem":"google_refused_app"` means that the ID or secret is wro
 ## Show Google a source before it is approved
 
 Google reviews the real sign-in, so it has to work before everyone gets it. Declare
-the permission on the Google app first. Then:
+the permission on the Google app first, and add the source to
+`CANONRY_GOOGLE_APP_PREVIEW_SOURCES`. Then, with its name for `<source>`:
 
-1. Add `CANONRY_CONNECT_PREVIEW=ga4` to this service. On Cloud Run:
-   `gcloud run services update canonry-connect --project "$PROJECT" --region "$REGION" --update-env-vars CANONRY_CONNECT_PREVIEW=ga4`.
-2. Start the test install with `CANONRY_GOOGLE_SIGN_IN_PREVIEW=ga4 canonry serve`, and
+1. Add `CANONRY_CONNECT_PREVIEW=<source>` to this service. On Cloud Run:
+   `gcloud run services update canonry-connect --project "$PROJECT" --region "$REGION" --update-env-vars "CANONRY_CONNECT_PREVIEW=<source>"`.
+2. Start the test install with `CANONRY_GOOGLE_SIGN_IN_PREVIEW=<source> canonry serve`, and
    without a Google app of its own in Settings.
 
-Other installs do not have the second switch, so they still offer Search Console
-only. Until the approval, Google shows its "unverified app" warning for Analytics.
+Other installs do not have the second switch, so they do not offer it. Until the
+approval, Google shows its "unverified app" warning for it.
 
 ## Try it locally
 

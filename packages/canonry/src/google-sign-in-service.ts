@@ -15,8 +15,8 @@ export function googleSignInService(env: NodeJS.ProcessEnv = process.env): strin
 }
 
 /**
- * What the built-in sign-in offers here. `CANONRY_GOOGLE_SIGN_IN_PREVIEW=ga4` adds
- * Analytics to a test build, until Google approves it for everyone.
+ * What the built-in sign-in offers here. `CANONRY_GOOGLE_SIGN_IN_PREVIEW` adds a
+ * source that Google has not approved yet to a test build.
  */
 export function googleSignInSources(env: NodeJS.ProcessEnv = process.env): GoogleConnectionType[] {
   return canonryGoogleAppSources(env.CANONRY_GOOGLE_SIGN_IN_PREVIEW)

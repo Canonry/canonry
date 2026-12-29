@@ -299,7 +299,7 @@ describe('operator CLI installation changes', () => {
       'settings', 'google', '--target', 'server', '--client-id', 'google-client-id',
       '--client-secret', 'google-client-secret', '--format', 'json',
     ])
-    expect(JSON.parse(remoteGoogleResult.stdout)).toEqual({ configured: true, builtInSources: ['gsc'] })
+    expect(JSON.parse(remoteGoogleResult.stdout)).toEqual({ configured: true, builtInSources: ['gsc', 'ga4'] })
     const remoteAfter = await invokeCli(['settings', '--format', 'json'])
     expect(JSON.parse(remoteAfter.stdout).google.configured).toBe(true)
   })

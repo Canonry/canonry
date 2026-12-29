@@ -186,16 +186,16 @@ describe('the built-in Google app', () => {
     const plain = await connect('gsc', 'http://canonry.example')
     expect(plain.statusCode).toBe(400)
     expect(plain.json().error.message).toMatch(/^The built-in Google sign-in needs a safe address to return to\./)
-    for (const type of ['ga4', 'gbp']) {
-      expect((await connect(type)).json().error.message).toMatch(/^Google OAuth is not configured on this instance\./)
-    }
+    // Analytics is a sign-in of its own. Business Profile is not part of Canonry's app.
+    expect(new URL((await connect('ga4')).json().authUrl).searchParams.get('source')).toBe('ga4')
+    expect((await connect('gbp')).json().error.message).toMatch(/^Google OAuth is not configured on this instance\./)
     expect((await app.inject({ method: 'GET', url: '/projects/demo/gbp/accounts' })).json().error.message).toMatch(/^Google OAuth is not configured/)
     await app.close()
 
-    // A test build turns on Analytics, which is a sign-in of its own.
-    const preview = buildApp({ signInService, sources: ['gsc', 'ga4'] })
-    const analytics = await preview.inject({ method: 'POST', url: '/projects/demo/google/connect', headers: local, payload: { type: 'ga4' } })
-    expect(new URL(analytics.json().authUrl).searchParams.get('source')).toBe('ga4')
-    await preview.close()
+    // A server that offers less refuses the rest.
+    const narrow = buildApp({ signInService, sources: ['gsc'] })
+    const analytics = await narrow.inject({ method: 'POST', url: '/projects/demo/google/connect', headers: local, payload: { type: 'ga4' } })
+    expect(analytics.json().error.message).toMatch(/^Google OAuth is not configured on this instance\./)
+    await narrow.close()
   })
 })

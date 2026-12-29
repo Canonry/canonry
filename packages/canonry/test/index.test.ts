@@ -911,8 +911,6 @@ describe('canonry', () => {
       createdAt: new Date().toISOString(),
     }).run()
 
-    // A test build also offers Analytics. Without this, only Search Console is listed.
-    vi.stubEnv('CANONRY_GOOGLE_SIGN_IN_PREVIEW', 'ga4')
     const app = await createServer({
       config: {
         apiUrl: 'http://localhost:4100',

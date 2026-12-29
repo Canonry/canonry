@@ -4075,7 +4075,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_ga_oauth_start',
     title: 'Authorize Google Analytics 4',
-    description: 'Start GA4 OAuth for the project. If Canonry answers google-oauth-not-configured, the operator first saves their own Google app in Settings. Give authUrl to the operator to open and approve in a browser. After consent, use canonry_ga_properties to choose a numeric property ID and canonry_ga_connect to verify it.',
+    description: 'Start GA4 OAuth for the project. No Google app is needed: without one saved in Settings, Canonry\'s own is used, which is read-only and needs Canonry at https or http://localhost. Give authUrl to the operator to open and approve in a browser. After consent, an instance administrator can use canonry_ga_properties to choose a numeric property ID and canonry_ga_connect to verify it.',
     access: 'write',
     tier: 'ga',
     inputSchema: projectInputSchema.strict(),

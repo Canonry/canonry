@@ -4,7 +4,7 @@ Canonry can read a Google Analytics 4 property through Google OAuth or a service
 
 ## Connect with MCP and Google OAuth
 
-Use a write-capable MCP connection to an instance with your own Google app saved in Settings. The built-in Google sign-in covers Search Console only.
+Use a write-capable MCP connection. You need no Google app: without one saved in Settings, Canonry signs in with [its own](google-search-console-setup.md#quick-path-sign-in-with-google), read-only.
 
 1. Call `canonry_ga_oauth_start` with the project name. Open the returned
    `authUrl` in your browser and grant access.
@@ -19,7 +19,7 @@ Before changing or disconnecting a shared property, read `revision` from `canonr
 ## Connect in the dashboard
 
 1. Open **Project settings → Connections** and expand **Google Analytics**.
-2. An instance administrator chooses **Connect** and grants access in the Google window. If Canonry asks for the shared Google sign-in app first, set it up in **Settings**. An existing grant is reused.
+2. An instance administrator chooses **Sign in with Google** and grants access in the Google window. The button says **Connect** when your own Google app is saved in **Settings**. Canonry asks for that app first when it is open over plain `http` from another computer, or when `CANONRY_GOOGLE_SIGN_IN_SERVICE=off`. An existing grant is reused.
 3. Pick the property, or enter its numeric **GA4 Property ID**, and choose **Connect**. Canonry verifies access. Projects on the same domain share this Google connection. A project service account takes precedence.
 4. Open **Activity** and choose **Sync from GA4** for the first reports. Later updates follow the **Data updates** schedule in **Project settings → Schedule and alerts**.
 

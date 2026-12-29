@@ -8,16 +8,16 @@ You can complete the entire setup via the **web dashboard** or the **CLI** — b
 
 ## Quick path: sign in with Google
 
-Canonry has its own Google app, so you need no Google Cloud project. Choose **Sign in with Google** in onboarding or under **Connections → Google Search Console**. From the CLI, run `canonry google connect <project>`.
+Canonry has its own Google app, so you need no Google Cloud project. Choose **Sign in with Google** in onboarding or under **Connections → Google Search Console** or **Google Analytics**. From the CLI, run `canonry google connect <project>`, with `--type ga4` for Analytics.
 
 It works where Canonry is open at an `https` address, or at `http://localhost` on the computer that runs it. At an `https` address, a page first names your server, so you can check that it is yours.
 
-The sign-in passes through `connect.canonry.ai`, which holds the secret of Canonry's Google app. It hands Google's tokens to your server and does not save them. Its host, Google Cloud, keeps performance records of some requests for up to 30 days, without tokens. The [privacy page](https://canonry.ai/privacy) has the details. Your server asks it for a new token about once an hour of use. Your Search Console data goes from Google straight to your server. To turn this off, set `CANONRY_GOOGLE_SIGN_IN_SERVICE=off` in the server's environment.
+The sign-in passes through `connect.canonry.ai`, which holds the secret of Canonry's Google app. It hands Google's tokens to your server and does not save them. Its host, Google Cloud, keeps performance records of some requests for up to 30 days, without tokens. The [privacy page](https://canonry.ai/privacy) has the details. Your server asks it for a new token about once an hour of use. Your Search Console and Analytics data goes from Google straight to your server. To turn this off, set `CANONRY_GOOGLE_SIGN_IN_SERVICE=off` in the server's environment.
 
-This sign-in can only read Search Console. Use your own Google app, set up in the steps below, when you want to:
+The same sign-in connects [Google Analytics](google-analytics-setup.md), each with its own approval. It can only read. Use your own Google app, set up in the steps below, when you want to:
 
 - submit sitemaps or request indexing
-- connect Google Analytics with a Google sign-in, or Google Business Profile
+- connect Google Business Profile, Google Ads or Tag Manager
 - open Canonry over plain `http` from another computer
 - have no Canonry server in the sign-in
 
