@@ -399,18 +399,23 @@ cnry traffic connect vercel <project> \
   --private-path /api --private-path /api/checkout/finalize
 ```
 
-- A request below a prefix is stored as `<prefix>/*` with only `utm_*` left of
-  its query, in counts, samples and journeys alike. The visit still shows that
-  checkout was reached. The same detail is taken out of a same-site referer.
+- A request below a prefix is stored as `<prefix>/*`, in counts, samples and
+  journeys alike. The visit still shows that checkout was reached. Of the query,
+  only `utm_*` values are kept as written; ad and social click ids are hashed.
+  The same detail is taken out of a referer.
+- A prefix covers whole names: `/checkout` covers `/checkout/QX7RT2` and
+  `/checkout.json`, not `/checkout-tips`. Name each language's copy too
+  (`/es/checkout`). Write names unescaped (`/café`, not `/caf%C3%A9`).
 - The longest prefix wins. Above, the call that completes a booking stays its
   own step and every other `/api` call is `/api/*`.
-- Ad click ids on a private page are dropped too, so an ad that lands directly
-  on one counts as paid only when its `utm_*` tags say so.
+- A scanner's request below a prefix is stored as `<prefix>/*/.probe`, so it
+  still counts as likely fake.
 - A reconnect without the option keeps the list. A new list replaces it, and
   `--clear-private-paths` removes it.
-- The list applies to requests pulled from then on. What was stored earlier
-  stays until a `traffic backfill` replaces the hourly counts and samples, or
-  retention removes it.
+- **Set the list before the first sync.** It applies to requests pulled from
+  then on. A `traffic backfill` replaces the hourly counts and samples it can
+  still read from Vercel's logs. It does not clean AI visitor journeys, which
+  stay until their retention ends, or hourly counts older than Vercel's logs.
 - Vercel itself keeps the full addresses in its own logs.
 
 ### Vercel first-sync window (gotcha)

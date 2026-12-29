@@ -4538,7 +4538,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_traffic_connect_vercel',
     title: 'Connect Vercel traffic source',
-    description: 'Connect a Vercel project as a server-side traffic source. Pulls request logs from Vercel\'s internal request-logs endpoint — no in-app instrumentation needed. Probes the endpoint with the supplied API token before persisting — a bad token or wrong project / team id surfaces as a 502 error. Reconnecting updates the existing active Vercel source in place. The API token is stored in ~/.canonry/config.yaml (not the DB) and never echoed back.',
+    description: 'Connect a Vercel project as a server-side traffic source. Pulls request logs from Vercel\'s internal request-logs endpoint — no in-app instrumentation needed. Probes the endpoint with the supplied API token before persisting — a bad token or wrong project / team id surfaces as a 502 error. Reconnecting updates the existing active Vercel source in place. For a site with checkout, booking or account pages, set privatePaths (such as /checkout) before the first sync: detail below those prefixes is never stored. A reconnect without privatePaths keeps the stored list; an empty list clears it. The API token is stored in ~/.canonry/config.yaml (not the DB) and never echoed back.',
     access: 'write',
     tier: 'traffic',
     inputSchema: trafficConnectVercelInputSchema,

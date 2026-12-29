@@ -1342,17 +1342,24 @@ function trafficConnectStatus(
 }
 
 /**
+ * The source's private path prefixes. A stored list that does not read stops
+ * the caller, before a run starts, rather than storing the detail.
+ */
+function sourcePrivatePaths(source: typeof trafficSources.$inferSelect): string[] {
+  const parsed = trafficPrivatePathsSchema.safeParse(source.configJson.privatePaths ?? [])
+  if (!parsed.success) {
+    throw validationError('The stored private paths of this Vercel source cannot be read. Reconnect it and name them again.')
+  }
+  return normalizePrivatePaths(parsed.data)
+}
+
+/**
  * A backfill's source is unchanged when the backfill still holds the source
  * lease and the source generation is the one it started from. Holding the
  * lease keeps scheduled syncs from moving the watermark during the pull, so
  * a moved watermark now means an operator reset or a reconnect, never a
  * routine sync.
  */
-/** The source's private path prefixes; a list that does not read stops the caller rather than storing the detail. */
-function sourcePrivatePaths(source: typeof trafficSources.$inferSelect): string[] {
-  return normalizePrivatePaths(trafficPrivatePathsSchema.parse(source.configJson.privatePaths ?? []))
-}
-
 function isSameBackfillSource(
   current: typeof trafficSources.$inferSelect,
   started: typeof trafficSources.$inferSelect,
@@ -2579,6 +2586,13 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     }
     const { projectId, teamId, token, displayName } = parsed.data
     const environment = parsed.data.environment ?? 'production'
+    // A reconnect that keeps the stored private paths needs a list that reads:
+    // find out before the new token is saved.
+    if (!parsed.data.privatePaths) {
+      const stored = app.db.select().from(trafficSources).where(eq(trafficSources.projectId, project.id)).all()
+        .find(row => row.sourceType === TrafficSourceTypes.vercel && row.status !== TrafficSourceStatuses.archived)
+      if (stored) sourcePrivatePaths(stored)
+    }
 
     // Probe the request-logs endpoint up-front so the caller learns about a
     // bad token / wrong project or team id before we touch persistent state.
@@ -3953,6 +3967,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     // lease, instead of committing into the window the backfill replaces.
     const cloudRunCredential = sourceRow.sourceType === TrafficSourceTypes['cloud-run']
       ? requireCloudRunSourceCredential(sourceRow, project.name) : undefined
+    const privatePaths = sourceRow.sourceType === TrafficSourceTypes.vercel ? sourcePrivatePaths(sourceRow) : []
     const isWordpressSource = sourceRow.sourceType === TrafficSourceTypes.wordpress
     const syncLeaseOwner = crypto.randomUUID()
     if (!tryClaimTrafficSyncLease({
@@ -4305,7 +4320,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
 
       const config = parseSourceConfig(sourceRow)
       const vercelProjectId = (config.projectId as string | undefined) ?? credential.projectId
-      const privatePaths = sourcePrivatePaths(sourceRow)
       const vercelTeamId = (config.teamId as string | undefined) ?? credential.teamId
       const vercelEnvironment = (config.environment as 'production' | 'preview' | undefined)
         ?? credential.environment

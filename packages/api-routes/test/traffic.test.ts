@@ -2370,6 +2370,9 @@ describe('POST /traffic/sources/:id/backfill — Vercel', () => {
     ])
     const journeyPaths = () => h.db.select().from(journeyEvents).all().map(row => row.path)
     try {
+      for (const path of ['/', '/checkout//x', '/x/..', '/.', '/%2F', '/\\', '/a b']) {
+        expect((await connect([path])).statusCode, path).toBe(400)
+      }
       const refused = await connect(['checkout'])
       expect(refused.statusCode).toBe(400)
       expect(refused.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringContaining('must start with "/"') })
@@ -2401,6 +2404,14 @@ describe('POST /traffic/sources/:id/backfill — Vercel', () => {
       h.db.update(trafficSources).set({ lastEventIds: null }).where(eq(trafficSources.id, sourceId)).run()
       await sync('2026-10-05T11:30:00.000Z')
       expect(stored()).toContain(code)
+
+      // A stored list that does not read stops a sync before its run starts.
+      const config = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.configJson
+      h.db.update(trafficSources).set({ configJson: { ...config, privatePaths: ['checkout'] } }).where(eq(trafficSources.id, sourceId)).run()
+      const unread = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
+      expect([unread.statusCode, (await connect()).statusCode]).toEqual([400, 400])
+      expect(h.db.select().from(runs).all().filter(run => run.status === RunStatuses.running)).toEqual([])
+      expect((await connect(['/checkout'])).statusCode).toBe(200)
     } finally {
       await h.close()
       vi.useRealTimers()
