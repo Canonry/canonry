@@ -594,6 +594,7 @@ function VercelSourceForm({ projectName, onBack, onClose, onSourceConnected }: S
   const [teamId, setTeamId] = useState('')
   const [token, setToken] = useState('')
   const [environment, setEnvironment] = useState<'production' | 'preview'>('production')
+  const [privatePaths, setPrivatePaths] = useState('')
   const [displayName, setDisplayName] = useState('')
 
   const connect = useConnectServerTrafficVercel(projectName || null)
@@ -614,6 +615,8 @@ function VercelSourceForm({ projectName, onBack, onClose, onSourceConnected }: S
           token: token.trim(),
           environment,
           displayName: displayName.trim() || undefined,
+          // Left empty, a reconnect keeps the stored list.
+          ...(privatePaths.trim() ? { privatePaths: privatePaths.trim().split(/[\s,]+/).filter(Boolean) } : {}),
         }),
       // New Vercel sources start at NOW so regular sync stays inside upstream
       // retention. Historical recovery is explicit and user-sized.
@@ -698,6 +701,20 @@ function VercelSourceForm({ projectName, onBack, onClose, onSourceConnected }: S
           <option value="production">production</option>
           <option value="preview">preview</option>
         </select>
+      </Field>
+
+      <Field
+        label="Private paths"
+        description="One per line. Canonry never stores what comes after these, such as a booking code in /checkout/QX7RT2. Add them before the first sync. Left empty on a reconnect, the saved list stays."
+      >
+        <textarea
+          value={privatePaths}
+          onChange={(e) => setPrivatePaths(e.target.value)}
+          rows={3}
+          autoComplete="off"
+          placeholder={'/checkout\n/account'}
+          className="w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
+        />
       </Field>
 
       <Field

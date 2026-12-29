@@ -1533,6 +1533,17 @@ Include `--service` and `--location` to narrow the target. The server can
 reuse a service account saved for that exact target. On first setup, pass
 `--service-account-key <path>` with the private JSON file.
 
+For a Vercel site with a checkout, booking or account area, name each private
+prefix so that nothing below it is stored:
+
+```bash
+cnry traffic connect vercel <project> --project-id <prj> --team-id <team> \
+  --token-file <path> --private-path /checkout --private-path /account
+```
+
+A reconnect without `--private-path` keeps the list; `--clear-private-paths`
+removes it. Details: [server-side-traffic.md](server-side-traffic.md#private-pages).
+
 Cloudflare supports direct push and Queue pull. Run Cloudflare connect only from
 the local host that owns the Canonry configuration and Wrangler profile. This
 operation is not available through MCP because it uses local credentials.
