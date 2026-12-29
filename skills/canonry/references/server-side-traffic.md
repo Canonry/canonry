@@ -386,6 +386,33 @@ crawls + AI-referral arrivals into the same `crawler_events_hourly` /
 `ai_referral_events_hourly` tables — downstream commands
 (`cnry traffic events / sources / status`) are source-agnostic.
 
+### Private pages
+
+A booking reference or account id in a page address (`/checkout/QX7RT2`) can
+be too short for the automatic masking of tokens and emails. Before you connect
+a site with a checkout, booking or account area, name its path prefixes:
+
+```bash
+cnry traffic connect vercel <project> \
+  --project-id prj_xxx --team-id team_xxx --token-file <path> \
+  --private-path /checkout --private-path /account \
+  --private-path /api --private-path /api/checkout/finalize
+```
+
+- A request below a prefix is stored as `<prefix>/*` with only `utm_*` left of
+  its query, in counts, samples and journeys alike. The visit still shows that
+  checkout was reached. The same detail is taken out of a same-site referer.
+- The longest prefix wins. Above, the call that completes a booking stays its
+  own step and every other `/api` call is `/api/*`.
+- Ad click ids on a private page are dropped too, so an ad that lands directly
+  on one counts as paid only when its `utm_*` tags say so.
+- A reconnect without the option keeps the list. A new list replaces it, and
+  `--clear-private-paths` removes it.
+- The list applies to requests pulled from then on. What was stored earlier
+  stays until a `traffic backfill` replaces the hourly counts and samples, or
+  retention removes it.
+- Vercel itself keeps the full addresses in its own logs.
+
 ### Vercel first-sync window (gotcha)
 
 A new Vercel source captures **only going-forward traffic** by default.

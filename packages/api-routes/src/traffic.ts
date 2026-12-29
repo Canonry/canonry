@@ -69,6 +69,8 @@ import {
   trafficConnectCloudRunRequestSchema,
   trafficConnectWordpressRequestSchema,
   trafficConnectVercelRequestSchema,
+  normalizePrivatePaths,
+  trafficPrivatePathsSchema,
   trafficResetRequestSchema,
   trafficDeclareGapRequestSchema,
   trafficLogImportRequestSchema,
@@ -128,7 +130,7 @@ import type {
   CloudRunTrafficEventsPage,
   ListCloudRunTrafficEventsOptions,
 } from '@canonry/canonry-integration-cloud-run'
-import { accessLogTextWithinLimits, buildTrafficProbeReport, classifySocialReferral, hasAiTrafficEvidence, isSelfTraffic, readAccessLogText } from '@canonry/canonry-integration-traffic'
+import { accessLogTextWithinLimits, buildTrafficProbeReport, classifySocialReferral, hasAiTrafficEvidence, isSelfTraffic, maskPrivateTrafficPaths, readAccessLogText } from '@canonry/canonry-integration-traffic'
 import {
   listWordpressTrafficEvents,
   WordpressTrafficApiError,
@@ -1346,6 +1348,11 @@ function trafficConnectStatus(
  * a moved watermark now means an operator reset or a reconnect, never a
  * routine sync.
  */
+/** The source's private path prefixes; a list that does not read stops the caller rather than storing the detail. */
+function sourcePrivatePaths(source: typeof trafficSources.$inferSelect): string[] {
+  return normalizePrivatePaths(trafficPrivatePathsSchema.parse(source.configJson.privatePaths ?? []))
+}
+
 function isSameBackfillSource(
   current: typeof trafficSources.$inferSelect,
   started: typeof trafficSources.$inferSelect,
@@ -2557,6 +2564,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       token?: string
       environment?: string
       displayName?: string
+      privatePaths?: string[]
     }
   }>('/projects/:name/traffic/connect/vercel', connectionRoute(app, () => ({ integration: 'traffic_vercel', action: 'connect' }), async (request, _reply, attempt) => {
     const project = resolveProject(app.db, request.params.name)
@@ -2616,7 +2624,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
 
     // Only non-secret config goes on the row — the API token lives in
     // ~/.canonry/config.yaml via the credential store.
-    const config: Record<string, unknown> = { projectId, teamId, environment }
     const fallbackName = displayName ?? `Vercel · ${projectId}`
 
     // Source upsert + the auto-created traffic-sync schedule are one atomic
@@ -2628,6 +2635,14 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         .find(row => row.sourceType === TrafficSourceTypes.vercel
           && row.status !== TrafficSourceStatuses.archived)
       const sourceStatus = trafficConnectStatus(tx, project.id, activeSource)
+      // A reconnect that does not name the private paths (a new token, say)
+      // keeps the stored ones: dropping them would start storing what they hide.
+      const privatePaths = parsed.data.privatePaths
+        ? normalizePrivatePaths(parsed.data.privatePaths)
+        : activeSource ? sourcePrivatePaths(activeSource) : []
+      const config: Record<string, unknown> = {
+        projectId, teamId, environment, ...(privatePaths.length > 0 ? { privatePaths } : {}),
+      }
       let row: typeof trafficSources.$inferSelect
       if (activeSource) {
         tx
@@ -4290,6 +4305,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
 
       const config = parseSourceConfig(sourceRow)
       const vercelProjectId = (config.projectId as string | undefined) ?? credential.projectId
+      const privatePaths = sourcePrivatePaths(sourceRow)
       const vercelTeamId = (config.teamId as string | undefined) ?? credential.teamId
       const vercelEnvironment = (config.environment as 'production' | 'preview' | undefined)
         ?? credential.environment
@@ -4412,7 +4428,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
             'Vercel drain could not narrow a dense/slow head slice within its budget; skipped past it to guarantee progress',
           )
         }
-        allEvents = drained.events
+        allEvents = maskPrivateTrafficPaths(drained.events, privatePaths)
       } catch (e) {
         // Stored as the run's and the source's error, which health alerts quote.
         const msg = redactKnownSecrets(describeError(e), credentialRedactionValues(credential.token))
@@ -5050,6 +5066,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       const vercelEnvironment = (config.environment as 'production' | 'preview' | undefined)
         ?? credential.environment
 
+      const privatePaths = sourcePrivatePaths(sourceRow)
+
       pullErrorPrefix = 'Vercel pull failed'
       pullSecrets = credentialRedactionValues(credential.token)
       pullForBackfill = async (signal) => {
@@ -5084,7 +5102,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           if (drained.retentionClamped) {
             throw vercelRetentionClampError(chunkStartMs, drained.effectiveStartMs)
           }
-          for (const event of drained.events) {
+          for (const event of maskPrivateTrafficPaths(drained.events, privatePaths)) {
             if (seenEventIds.has(event.eventId)) continue
             seenEventIds.add(event.eventId)
             collected.push(event)

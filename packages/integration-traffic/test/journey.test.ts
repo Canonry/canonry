@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import {
   extractJourneyRequests,
   maskJourneyPath,
+  maskPrivateTrafficPaths,
   sessionizeJourneyRequests,
   type JourneyVisitorState,
   type KeyedJourneyRequest,
@@ -447,5 +448,39 @@ describe('maskJourneyPath', () => {
       const raw = '/' + parts.map(([input]) => input).join('/')
       expect(maskJourneyPath(raw)).toBe('/' + parts.map(([, safe]) => safe).join('/'))
     }), { seed: 1452, numRuns: 20, examples: [[[]], [segments]] })
+  })
+})
+
+describe('maskPrivateTrafficPaths', () => {
+  const prefixes = ['/api', '/api/checkout/finalize', '/checkout', '/service']
+
+  it('stores a private page as its prefix, however it was written, and leaves the look-alikes', () => {
+    const cases: Array<[string, string]> = [
+      ['/checkout', '/checkout'], ['/checkout/', '/checkout'], ['/Checkout/confirmation', '/checkout/*'],
+      ['/api/checkout/reservations/QX7RT2', '/api/*'], ['/api/checkout/finalize', '/api/checkout/finalize'],
+      ['/%63heckout/QX7RT2', '/checkout/*'], ['/checkout%2FQX7RT2', '/checkout/*'], ['/blog/../checkout/QX7RT2', '/checkout/*'],
+      ['/checkout.rsc', '/checkout/*'], ['/checkout/app.js', '/checkout/*.js'], ['/service/data.json', '/service/*.json'],
+      ['/checkout-tips', '/checkout-tips'], ['/services', '/services'], ['/blog/checkout/QX7RT2', '/blog/checkout/QX7RT2'], ['/', '/'],
+    ]
+    const events = cases.map(([path]) => event({ path }))
+    expect(maskPrivateTrafficPaths(events, prefixes).map(e => e.path)).toEqual(cases.map(([, stored]) => stored))
+    expect(maskPrivateTrafficPaths(events, [])).toEqual(events)
+  })
+
+  it('takes the detail out of the address, query and same-site referer, and keeps the arrival', () => {
+    const [landing, step] = maskPrivateTrafficPaths([
+      event({
+        host: 'www.example.com', path: '/checkout/QX7RT2', queryString: 'reservation=QX7RT2&utm_source=chatgpt.com',
+        requestUrl: 'https://www.example.com/checkout/QX7RT2?reservation=QX7RT2&utm_source=chatgpt.com', referer: 'https://chatgpt.com/',
+      }),
+      event({
+        host: 'www.example.com', path: '/contact', referer: 'https://example.com/checkout/confirmation?reservation=QX7RT2',
+      }),
+    ], prefixes)
+    expect(landing).toMatchObject({
+      path: '/checkout/*', queryString: 'utm_source=chatgpt.com', requestUrl: 'https://www.example.com/checkout/*?utm_source=chatgpt.com', referer: 'https://chatgpt.com/',
+    })
+    expect(step).toMatchObject({ path: '/contact', referer: 'https://example.com/checkout/*' })
+    expect(JSON.stringify([landing, step])).not.toContain('QX7RT2')
   })
 })

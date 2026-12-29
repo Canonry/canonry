@@ -22,7 +22,7 @@ Connect a live source or import access-log files:
 | --- | --- |
 | Google Cloud Run | `cnry traffic connect cloud-run acme --gcp-project <id> --start-from-now` |
 | WordPress | The Canonry Traffic Logger plugin, then `cnry traffic connect wordpress acme --url https://acme.example --username <user> --app-password-file <path>` |
-| Vercel | `cnry traffic connect vercel acme --project-id <id> --team-id <id> --token-file <path>` |
+| Vercel | `cnry traffic connect vercel acme --project-id <id> --team-id <id> --token-file <path>`. Add `--private-path /checkout` for each part of the site whose addresses hold booking or account codes |
 | Cloudflare | `cnry traffic connect cloudflare acme` writes a Worker, with direct push or Queue pull delivery. With `--deploy --zone-id <id> --confirm-route --confirm-fail-open` it also deploys it, and you then attach the route by hand |
 | nginx or Apache access logs | `cnry traffic import acme --file /var/log/nginx/access.log` reads Combined logs, plain text or gzip |
 
