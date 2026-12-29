@@ -8,6 +8,7 @@ import type {
   RatingWebhookPayload,
   ReviewWebhookPayload,
   SentimentWebhookPayload,
+  SearchConsoleIssueWebhookPayload,
   SiteHealthIssueWebhookPayload,
   UnrecognizedAgentWebhookPayload,
   WebhookPayload,
@@ -87,6 +88,7 @@ export type AnyNotificationPayload =
   | RatingWebhookPayload
   | UnrecognizedAgentWebhookPayload
   | SiteHealthIssueWebhookPayload
+  | SearchConsoleIssueWebhookPayload
   | SentimentWebhookPayload
 
 const HEALTH_EVENTS: ReadonlySet<NotificationEvent> = new Set([
@@ -408,6 +410,28 @@ function siteHealthView(payload: SiteHealthIssueWebhookPayload): AlertView {
   }
 }
 
+function searchConsoleIssueView(payload: SearchConsoleIssueWebhookPayload): AlertView {
+  const { project, issues } = payload
+  const pages = (count: number) => `${count} page${count === 1 ? '' : 's'}`
+  const line = (issue: SearchConsoleIssueWebhookPayload['issues'][number]): string => {
+    const type = issue.richResultType ? ` (${snippet(issue.richResultType, 60)})` : ''
+    const total = issue.affectedPages > issue.newPages ? `, ${issue.affectedPages} in all` : ''
+    const example = issue.examples[0] ? `, e.g. ${snippet(issue.examples[0], 120)}` : ''
+    return `${snippet(issue.message)}${type}: ${pages(issue.newPages)} new${total}${example}`
+  }
+  const single = issues.length === 1 ? issues[0]! : null
+  return {
+    severity: issues.some(issue => issue.severity === 'ERROR') ? AlertSeverities.critical : AlertSeverities.warning,
+    category: CANONRY_ALERT_CATEGORY,
+    title: `${project.name}: ${single ? 'new structured data problem' : `${issues.length} new structured data problems`}`,
+    body: `Google named problems that were not known before.\n${single ? line(single) : bulletList(issues.map(line))}`,
+    fields: [{ label: AlertFieldLabels.next, value: `cnry google rich-result-issues ${shellQuote(project.name)}` }],
+    url: payload.dashboardUrl,
+    footer: project.canonicalDomain,
+    ...(payload.run.finishedAt ? { timestamp: payload.run.finishedAt } : {}),
+  }
+}
+
 /**
  * Answers a sweep's sentiment newly rates unfavorable. Each line names the
  * engine, the query, its class and the Property, what the answer was before,
@@ -446,6 +470,7 @@ export function toAlertView(payload: AnyNotificationPayload): AlertView {
   if (payload.event === 'review.rating-dropped') return ratingView(payload as RatingWebhookPayload)
   if (payload.event === 'traffic.agent.discovered') return unrecognizedAgentView(payload as UnrecognizedAgentWebhookPayload)
   if (payload.event === 'site-health.issue.new') return siteHealthView(payload as SiteHealthIssueWebhookPayload)
+  if (payload.event === 'search-console.issue.new') return searchConsoleIssueView(payload as SearchConsoleIssueWebhookPayload)
   if (payload.event === 'sentiment.unfavorable') return sentimentView(payload as SentimentWebhookPayload)
   return runView(payload as WebhookPayload | InsightWebhookPayload)
 }

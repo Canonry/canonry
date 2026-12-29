@@ -1316,6 +1316,33 @@ export const siteHealthNotifyState = sqliteTable('site_health_notify_state', {
   notifiedAt: text('notified_at'),
 })
 
+/** What is known about one page's rich result problems. */
+export interface GscIssuePageState {
+  /** Google's crawl behind the newest answer applied. An older crawl never changes the entry. */
+  crawlTime: string | null
+  /** Ids of its problems that are not new any more. */
+  issues: string[]
+}
+
+/**
+ * What the `search-console.issue.new` webhook knows, one row per project
+ * (migration 246). `pages` is keyed by the first 16 hex characters of the
+ * SHA-256 of the page's https URL; a page with an entry has had a readable
+ * answer. Written only by `Notifier.onSitemapInspected`, whether or not a
+ * webhook lists the event.
+ */
+export const gscIssueNotifyState = sqliteTable('gsc_issue_notify_state', {
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
+  pages: text('pages', { mode: 'json' }).$type<Record<string, GscIssuePageState>>().notNull().default({}),
+  /** When the first sweep was applied. A page inspected before this starts with its own silent baseline. */
+  baselineAt: text('baseline_at').notNull(),
+  /** The sweep last applied. */
+  runId: text('run_id').notNull(),
+  updatedAt: text('updated_at').notNull(),
+  /** When a subscriber last accepted an alert. Null until then. */
+  notifiedAt: text('notified_at'),
+})
+
 /**
  * Website liveness, kept apart from doctor_health_state on purpose. The liveness
  * schedule checks one thing every few minutes; the doctor pass grades everything

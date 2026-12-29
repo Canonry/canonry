@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.207.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Hear about new Search Console problems',
+      text: 'A webhook can now tell you when Google names a new structured data problem on your pages. Problems already there at the first inspection are not sent.',
+      command: 'canonry notify add <project> --webhook <url> --events search-console.issue.new',
+    }] : [],
+  },
+  {
     version: '7.206.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'See the structured data problems Google finds',

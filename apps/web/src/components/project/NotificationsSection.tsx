@@ -28,6 +28,7 @@ const EVENT_LABELS: Record<NotificationEvent, string> = {
   'review.rating-dropped': 'Rating dropped',
   'traffic.agent.discovered': 'New bot or agent',
   'site-health.issue.new': 'New Agent Readiness problem',
+  'search-console.issue.new': 'New Search Console problem',
   'sentiment.unfavorable': 'Answer turned unfavorable',
 }
 

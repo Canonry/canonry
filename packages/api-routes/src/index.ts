@@ -1,4 +1,5 @@
 import { mcpProfileRoutes } from './mcp-profile.js'
+export { latestInspectionByPage, richResultIssueKey, type RichResultInspection } from './gsc-rich-result-issues.js'
 export { registerAgentConversationRoutes } from './agent-conversations.js'
 export { blockedAddressReason, stripIpv6Brackets } from './egress-policy.js'
 export { addLikelyFakeAgentHits, clearLikelyFakeAgentHits, type LikelyFakeAgentBucket } from './likely-fake-agent-rollup.js'
