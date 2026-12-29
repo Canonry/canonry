@@ -312,6 +312,9 @@ canonry google inspect-sitemap <project> --wait
 canonry google inspections <project>
 canonry google inspections <project> --url https://example.com/page
 
+# Structured data problems Google names, with the pages they affect
+canonry google rich-result-issues <project>
+
 # Find deindexed pages
 canonry google deindexed <project>
 

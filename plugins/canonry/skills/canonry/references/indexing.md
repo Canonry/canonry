@@ -76,6 +76,7 @@ once to grant the full `webmasters` scope required for sitemap submission.
 cnry google inspect <project> <url>              # inspect specific URL
 cnry google inspections <project>                # inspection history
 cnry google inspections <project> --url <url>    # filter by URL
+cnry google rich-result-issues <project>         # structured data problems Google names
 cnry google deindexed <project>                  # pages that lost indexing
 ```
 

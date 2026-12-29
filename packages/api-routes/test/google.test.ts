@@ -787,6 +787,49 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
     expect((await app.inject('/projects/covproj/google/gsc/inspections')).json()).toMatchObject([siteBlock])
   })
 
+  it('groups rich result problems from each page\'s latest inspection, and counts a page it cannot read as unknown', async () => {
+    const isolated = buildApp()
+    try {
+      await isolated.app.ready()
+      const createdAt = '2026-05-01T08:00:00.000Z'
+      isolated.db.insert(projects).values([['p', 'issues'], ['other', 'other-site']].map(([id, name]) => ({
+        id: id!, name: name!, displayName: name!, canonicalDomain: `${name}.example.com`, country: 'US', language: 'en', createdAt, updatedAt: createdAt,
+      }))).run()
+      const bad = (severity: 'ERROR' | 'WARNING', itemNames: string[] = []) => ({ richResultType: '', message: 'Bad date', severity, itemCount: 1, itemNames })
+      const crumb = { richResultType: 'Breadcrumbs', message: 'Missing field "name"', severity: 'ERROR' as const, itemCount: 1, itemNames: [] }
+      const row = (path: string, day: number, richResultIssues: (typeof crumb | ReturnType<typeof bad>)[] | null, over = {}) => ({
+        id: crypto.randomUUID(), projectId: 'p', url: `https://issues.example.com${path}`, crawlTime: `2026-05-0${day}T01:00:00Z`,
+        richResultIssues, inspectedAt: `2026-05-0${day}T08:00:00.000Z`, createdAt, ...over,
+      })
+      isolated.db.insert(gscUrlInspections).values([
+        row('/a', 1, null), row('/a', 3, [bad('WARNING', ['Ana'])]),
+        row('/b', 2, [bad('ERROR'), crumb]),
+        // Fixed since: only the newest inspection counts.
+        row('/fixed', 1, [crumb]), row('/fixed', 3, []),
+        // Unknown now, whatever an older inspection said.
+        row('/unknown', 1, [crumb]), row('/unknown', 2, null),
+        // One page under two addresses: the https inspection stands for it.
+        row('/b', 4, [crumb], { url: 'http://issues.example.com/b' }),
+        row('/elsewhere', 4, [crumb], { projectId: 'other' }),
+      ]).run()
+
+      const res = await isolated.app.inject('/projects/issues/google/gsc/rich-result-issues')
+      expect(res.statusCode).toBe(200)
+      const page = (path: string, day: number, itemNames: string[] = []) => ({
+        url: `https://issues.example.com${path}`, itemCount: 1, itemNames, crawlTime: `2026-05-0${day}T01:00:00Z`, inspectedAt: `2026-05-0${day}T08:00:00.000Z`,
+      })
+      expect(res.json()).toEqual({
+        pagesChecked: 3, pagesUnknown: 1, lastInspectedAt: '2026-05-03T08:00:00.000Z',
+        issues: [
+          { key: expect.stringMatching(/^[0-9a-f]{16}$/), richResultType: '', message: 'Bad date', severity: 'ERROR', affectedPages: 2, pages: [page('/a', 3, ['Ana']), page('/b', 2)] },
+          { key: expect.stringMatching(/^[0-9a-f]{16}$/), richResultType: 'Breadcrumbs', message: crumb.message, severity: 'ERROR', affectedPages: 1, pages: [page('/b', 2)] },
+        ],
+      })
+    } finally {
+      await isolated.app.close()
+    }
+  })
+
   it('uses the most recent snapshot when several exist for different dates', async () => {
     const earlierSync = '2026-05-02T12:00:00.000Z'
     const latestSync = '2026-05-05T09:30:00.000Z'

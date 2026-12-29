@@ -41,7 +41,9 @@ import {
   OutcomeStatuses,
   RunKinds,
   RunStatuses,
+  parseRichResultIssues,
 } from '@canonry/canonry-contracts'
+import { buildRichResultIssues } from './gsc-rich-result-issues.js'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import { computeGscPeriodComparison, type GscComparisonBasis } from './gsc-period-comparison.js'
 import { readGscReport } from './gsc-report.js'
@@ -1683,6 +1685,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const mob = ir.mobileUsabilityResult
     const rich = ir.richResultsResult
 
+    const richResultIssues = parseRichResultIssues(rich, idx?.lastCrawlTime)
+
     const now = new Date().toISOString()
     const id = crypto.randomUUID()
 
@@ -1700,6 +1704,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       lastCrawlResult: idx?.crawlResult ?? null,
       isMobileFriendly: mob?.verdict === 'PASS' ? true : mob?.verdict === 'FAIL' ? false : null,
       richResults: rich?.detectedItems?.map((d: { richResultType: string }) => d.richResultType) ?? [],
+      richResultIssues,
       referringUrls: idx?.referringUrls ?? [],
       inspectedAt: now,
       createdAt: now,
@@ -1718,6 +1723,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       lastCrawlResult: idx?.crawlResult,
       isMobileFriendly: mob?.verdict === 'PASS',
       richResults: rich?.detectedItems?.map((d: { richResultType: string }) => d.richResultType) ?? [],
+      richResultIssues,
       referringUrls: idx?.referringUrls ?? [],
       inspectedAt: now,
     }
@@ -1756,11 +1762,30 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       lastCrawlResult: r.lastCrawlResult,
       isMobileFriendly: r.isMobileFriendly,
       richResults: r.richResults,
+      richResultIssues: r.richResultIssues,
       referringUrls: r.referringUrls,
       localBlocked: r.localBlocked,
       localBlockReason: r.localBlockReason,
       inspectedAt: r.inspectedAt,
     }))
+  })
+
+  // GET /projects/:name/google/gsc/rich-result-issues
+  app.get<{ Params: { name: string } }>('/projects/:name/google/gsc/rich-result-issues', async (request) => {
+    const project = resolveProject(app.db, request.params.name)
+    // SQLite reads the other columns from the row that holds MAX(inspected_at).
+    const latest = app.db
+      .select({
+        url: gscUrlInspections.url,
+        crawlTime: gscUrlInspections.crawlTime,
+        richResultIssues: gscUrlInspections.richResultIssues,
+        inspectedAt: sql<string>`MAX(${gscUrlInspections.inspectedAt})`,
+      })
+      .from(gscUrlInspections)
+      .where(eq(gscUrlInspections.projectId, project.id))
+      .groupBy(gscUrlInspections.url)
+      .all()
+    return buildRichResultIssues(latest)
   })
 
   // GET /projects/:name/google/gsc/deindexed
@@ -1915,6 +1940,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       lastCrawlResult: r.lastCrawlResult,
       isMobileFriendly: r.isMobileFriendly,
       richResults: r.richResults,
+      richResultIssues: r.richResultIssues,
       referringUrls: r.referringUrls,
       localBlocked: r.localBlocked,
       localBlockReason: r.localBlockReason,

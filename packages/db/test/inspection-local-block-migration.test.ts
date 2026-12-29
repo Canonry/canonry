@@ -72,9 +72,10 @@ describe('inspection local block (v244)', () => {
       { name: 'local_blocked', notnull: 0, dflt_value: null },
       { name: 'local_block_reason', notnull: 0, dflt_value: null },
     ])
-    expect(db.select({ localBlocked: gscUrlInspections.localBlocked, localBlockReason: gscUrlInspections.localBlockReason })
+    // v245 adds `rich_result_issues`: an old inspection reads as unknown, never as free of problems.
+    expect(db.select({ localBlocked: gscUrlInspections.localBlocked, localBlockReason: gscUrlInspections.localBlockReason, richResultIssues: gscUrlInspections.richResultIssues })
       .from(gscUrlInspections).where(eq(gscUrlInspections.id, 'legacy-gsc')).get())
-      .toEqual({ localBlocked: null, localBlockReason: null })
+      .toEqual({ localBlocked: null, localBlockReason: null, richResultIssues: null })
     expect(db.select({ localBlocked: bingUrlInspections.localBlocked, localBlockReason: bingUrlInspections.localBlockReason })
       .from(bingUrlInspections).where(eq(bingUrlInspections.id, 'legacy-bing')).get())
       .toEqual({ localBlocked: null, localBlockReason: null })
