@@ -203,7 +203,8 @@ function refreshReason(ctx: DoctorContext, run: RefreshRun): string {
   const failed = tasks.filter(task => task.status === SeoRunStatuses.failed || task.status === SeoRunStatuses['reconciliation-required'])
   const partial = tasks.filter(task => task.status === SeoRunStatuses.partial).length
   const cancelled = tasks.filter(task => task.status === SeoRunStatuses.cancelled).length
-  const errors = [...new Set(failed.flatMap(task => (task.error ? [task.error] : [])))].join(' ')
+  // A request a spending limit stopped stores that reason; one a person cancelled stores none.
+  const errors = [...new Set([...failed, ...tasks.filter(task => task.status === SeoRunStatuses.cancelled)].flatMap(task => (task.error ? [task.error] : [])))].join(' ')
   if (tasks.length <= 1) {
     if (errors) return errors
     if (partial > 0) return 'Some SEO results could not be collected.'

@@ -309,20 +309,27 @@ retry budget by advancing `attempt_budget_start`. Partial index
 ## SEO storage
 
 Migration 190 adds `seo_profiles`, `seo_jobs`, `seo_tasks`, and `seo_budgets`.
-`SeoRepository` owns atomic capacity reservation, leases, settlement, cancellation,
-and operator reconciliation. Jobs retain the profile and Advanced plan context at
-admission. Project/run deletion nulls their public links but retains financial
-liabilities. Prior-period unresolved holds count against current capacity, and
-queued holds move to the submission period before dispatch. Never cascade these
-private receipts or expose their amounts through customer projections.
+`SeoRepository` owns admission, leases, settlement, cancellation, spending totals
+and operator correction. Jobs retain the profile and Advanced plan context at
+admission. Project/run deletion nulls their public links but keeps recorded
+spending. Never cascade these private receipts or expose their amounts through
+customer projections.
+Limits hold against recorded spending, never against a predicted price: one task
+runs per funding account, and a claim needs the run's spending and every bucket
+below its limit. Settlement posts the reported charge, whatever its size. A charge
+the provider did not report posts the run limit's remainder (`reservedMicros`, set
+at claim) and leaves `actualMicros` null; `reconcile` replaces that amount once.
+Nothing enters `reconciliation-required` any more: `recover` settles tasks earlier
+versions left there and clears their queued reservations. The status stays in the
+wire enum for older rows and clients.
 Migration 191 indexes accepted intent hashes. Admission consumes an intent once
 across idempotency keys, including after its public run is deleted. Settlement
 may accept a late receipt from the same lease owner after recovery, but never
-overwrite operator reconciliation.
+overwrite an operator's correction.
 Migration 195 adds nullable `seo_tasks.retry_of`. When the runtime settles a
 `retryable` failure with its current limits, `settle` queues one new task that
-points at the first attempt and reserves the same amount, only if the run ceiling
-and every bucket still have room. Claims take first attempts before retries, so a
+points at the first attempt, only while the run and every bucket are below their
+limits. Claims take first attempts before retries, so a
 retry runs at the end of its refresh, and a retry is never retried.
 `currentSeoTasks` (and `currentSeoTaskCondition` for SQL counts) is the one rule
 for which attempt counts: a retry replaces its first attempt unless it was

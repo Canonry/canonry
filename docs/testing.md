@@ -246,7 +246,7 @@ optional values. The same extracted bodies with numeric scalar or flat record
 inputs also pass through the [JavaScript checker](../scripts/proofs/ecmascript.mjs).
 It rechecks postconditions over all finite binary64 inputs by default, including
 fractions and both zeros. For explicitly listed integral decisions, inputs are
-integers of magnitude at most 2^49 (2^39 for SERP and 2^46 for Labs cost inputs).
+integers of magnitude at most 2^49.
 It proves each reached arithmetic intermediate fits the JS safe-integer range.
 These limits are assumptions on callers. The checker distinguishes omitted
 values from null, respects short-circuit control flow and rejects an unguarded

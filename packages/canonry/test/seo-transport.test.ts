@@ -216,7 +216,7 @@ describe('SEO public transport parity', () => {
     const adapter: SeoAdapter = {
       provider: SeoProviders.dataforseo, accountKey: 'account-a',
       capabilities: [SeoCapabilities['keyword-metrics'], SeoCapabilities['competitor-discovery'], SeoCapabilities['keyword-gaps']],
-      estimate: () => ({ maxCostMicros: 10_000, catalogRevision: 'prices-1' }), execute,
+      validate: () => {}, execute,
     }
     const h = await fixture({ getSeoRuntime: () => ({ connections: [{ id: 'primary', label: 'Search data', adapter }], policy }) })
     const api = h.api(h.root)
@@ -311,7 +311,7 @@ describe('SEO public transport parity', () => {
     const policy = { maxRunCostMicros: 1_000_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000 }
     const adapter: SeoAdapter = {
       provider: SeoProviders.dataforseo, accountKey: 'account-a', capabilities: [SeoCapabilities['keyword-metrics'], SeoCapabilities['market-rankings']],
-      estimate: () => ({ maxCostMicros: 10_000, catalogRevision: 'prices-1' }), execute: () => Promise.reject(new Error('Unexpected live request')),
+      validate: () => {}, execute: () => Promise.reject(new Error('Unexpected live request')),
     }
     const h = await fixture({ getSeoRuntime: () => ({ connections: [{ id: 'primary', label: 'Search data', adapter }], policy }) })
     h.db.insert(queries).values({ id: 'q1', projectId: 'alpha', query: 'best solar installer', createdAt: new Date().toISOString() }).run()

@@ -13,9 +13,6 @@ function decision(file, name, ensures, options = {}) {
 
 const replay = '(allowReplay && (status === "failed" || status === "canceled"))'
 const rotated = '(reason === "provider-authorization" && previous !== current)'
-const unresolved = '(reconciliation === "automatic" && (actual === null || collected === "unknown" || !accepted))'
-const settled = '(!' + unresolved + ' && reconciliation !== "failed")'
-const terminal = '(!input.unknown && !input.pending)'
 const sameHost = '(host === null || (run.resolvedHost === null ? host === run.host : host === run.resolvedHost))'
 
 export const databaseRules = [
@@ -66,36 +63,23 @@ export const databaseRules = [
   decision(seo, 'seoRunCost(sum, task)', [
     'task.actualMicros === null ? outcome - sum === task.reservedMicros : outcome - sum === task.actualMicros',
   ]),
-  decision(seo, 'seoBudgetFits(spent, held, additional, limit)', [
-    'outcome === (additional <= limit - spent - held)',
-    'held >= 0 && additional >= 0 && outcome ? spent <= limit : true',
+  decision(seo, 'seoSpendingAllows(spent, limit)', [
+    '!outcome === (spent >= limit)',
   ]),
   decision(seo, 'acceptsSeoReceipt(status, leaseOwner, owner, reconciled)', [
-    '!outcome === (leaseOwner !== owner || reconciled || (status !== "running" && status !== "reconciliation-required"))',
+    '!outcome === (leaseOwner !== owner || reconciled || (status !== "running" && status !== "failed"))',
   ], { strings: ['SeoRunStatus'] }),
-  decision(seo, 'acceptsSeoCharge(actual, reserved)', [
-    '!outcome === (actual > reserved && (actual > 2 * reserved || actual > reserved + 10000))',
-    'outcome && reserved >= 0 ? actual <= 2 * reserved : true',
-  ]),
-  decision(seo, 'seoSettlement(collected, actual, accepted, reconciliation)', [
-    'reconciliation !== "automatic" ? outcome.postCharge === (actual === null) : (!outcome.postCharge) === (actual === null || collected === "unknown")',
-    '(outcome.status === "reconciliation-required") === ' + unresolved,
-    '(outcome.status === "completed") === (' + settled + ' && collected === "completed")',
-    '(outcome.status === "partial") === (' + settled + ' && collected === "partial")',
-    'outcome.status === "reconciliation-required" || outcome.status === "completed" || outcome.status === "partial" || outcome.status === "failed"',
-  ], { strings: ["SeoAdapterResult['outcome']", 'SeoRunStatus'], output: 'SeoSettlement' }),
+  decision(seo, 'seoTaskStatus(collected)', [
+    '(outcome === "completed") === (collected === "completed")',
+    '(outcome === "partial") === (collected === "partial")',
+    'outcome === "completed" || outcome === "partial" || outcome === "failed"',
+  ], { strings: ["SeoAdapterResult['outcome']", 'SeoRunStatus'], output: 'string' }),
   decision(seo, 'seoJobStatus(input)', [
-    '(outcome === "reconciliation-required") === input.unknown',
-    '(outcome === "running") === (!input.unknown && input.pending)',
-    '(outcome === "completed") === (' + terminal + ' && input.allComplete)',
-    '(outcome === "partial") === (' + terminal + ' && !input.allComplete && input.hasResults)',
-    terminal + ' && !input.allComplete && !input.hasResults ? (input.cancelRequested ? outcome === "cancelled" : outcome === "failed") : true',
+    '(outcome === "running") === input.pending',
+    '(outcome === "completed") === (!input.pending && input.allComplete)',
+    '(outcome === "partial") === (!input.pending && !input.allComplete && input.hasResults)',
+    '!input.pending && !input.allComplete && !input.hasResults ? (input.cancelRequested ? outcome === "cancelled" : outcome === "failed") : true',
   ], ),
-  decision(seo, 'seoPublicStatus(status, pending, hasResults)', [
-    'outcome !== "reconciliation-required"',
-    'pending ? outcome === "running" : (status === "reconciliation-required" || outcome === status)',
-    '!pending && status === "reconciliation-required" ? (hasResults ? outcome === "partial" : outcome === "failed") : true',
-  ], { strings: ['SeoRunStatus'] }),
 
   decision(webflow, 'matchesWebflowSelection(run, host, localeId, full)', [
     'outcome === (' + sameHost + ' && (localeId === null || run.localeId === localeId) && (full === undefined || full === run.full))',

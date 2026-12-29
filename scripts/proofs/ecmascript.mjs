@@ -8,20 +8,15 @@ import { fp } from './float.mjs'
 
 const integral = new Set(`
   webflowWriteUnconfirmed vercelDeadlineCursor arrivalCoversStep standInCoversLanding
-  amplitudeUnattributedCount serpReservationMicros labsReservationMicros customerCoverage
+  amplitudeUnattributedCount customerCoverage
   calendarSpan boundedStars releaseMonths uncachedInputTokens batchRejection geminiWithoutSearchEvidence
   searchAnalyticsPage releasableBatchQuota batchPlacement nextBatchPollDelay batchDeadlineAction
   batchReadExpired gbpRetryExpired insightMagnitudeChanged livenessObservation sentimentClaimLimit
   sentimentBudgetRefusal aiReferralClassCounts advanceScheduleTime partialProviderRun nextGapStreak
   terminalGap pressureBand nextSentimentBoundary sentimentAttemptFits sentimentDispatchFits
-  sentimentBackoffStreak seoRunCost seoBudgetFits acceptsSeoCharge citationGapBase trackedRunExpired rateBase
+  sentimentBackoffStreak seoRunCost seoSpendingAllows citationGapBase trackedRunExpired rateBase
   runListLimit isNegativeReviewRating isRedirect moverOutranks sumInfraHits countsTotal citedBase isSuccessfulSetupRun
 `.trim().split(/\s+/))
-
-const integerLimits = new Map([
-  ['serpReservationMicros', 2 ** 39],
-  ['labsReservationMicros', 2 ** 46],
-])
 
 const not = x => x === 'true' ? 'false' : x === 'false' ? 'true' : '(not ' + x + ')'
 const and = (...xs) => xs.includes('false') ? 'false' : join('and', xs.filter(x => x !== 'true'), 'true')
@@ -54,7 +49,7 @@ const floating = new Map([
 function lower(tree, fn, interfaces, specs) {
   const name = fn.name.text
   const integers = integral.has(name)
-  const limit = integerLimits.get(name) ?? 2 ** 49
+  const limit = 2 ** 49
   const variables = {}
   const domain = []
   const obligations = []
