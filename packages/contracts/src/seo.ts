@@ -734,10 +734,6 @@ export interface SeoAdapterRequest {
   /** Keyword gaps only: one frozen target/competitor comparison and one disjoint database population. */
   comparison?: { competitor: SeoTarget; mode: SeoKeywordGapMode }
 }
-export interface SeoAdapterEstimate {
-  maxCostMicros: number
-  catalogRevision: string
-}
 export const seoAdapterOutcomeSchema = z.enum(['completed', 'partial', 'failed', 'unknown'])
 export const SeoAdapterOutcomes = seoAdapterOutcomeSchema.enum
 export interface SeoAdapterReceipt {
@@ -763,6 +759,7 @@ export interface SeoAdapter {
   /** Stable non-secret funding identity shared by aliases of the same account. */
   readonly accountKey: string
   readonly capabilities: readonly SeoCapability[]
-  estimate(request: SeoAdapterRequest): SeoAdapterEstimate
+  /** Throw when the provider would not take this request. Local: no provider call, no price. */
+  validate(request: SeoAdapterRequest): void
   execute(request: SeoAdapterRequest, options?: { signal?: AbortSignal }): Promise<SeoAdapterResult>
 }

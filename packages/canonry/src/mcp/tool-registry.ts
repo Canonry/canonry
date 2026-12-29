@@ -1659,7 +1659,7 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_refresh_intent', title: 'SEO refresh intent',
-    description: "Prepare an opaque, expiring intent for a saved profile without a provider call or reservation. Submit the token explicitly with canonry_seo_sync. No internal cost or policy data is returned.",
+    description: "Prepare an opaque, expiring intent for a saved profile without a provider call. Submit the token explicitly with canonry_seo_sync. No internal cost or policy data is returned.",
     access: 'read', tier: 'seo',
     inputSchema: seoRefreshIntentInputSchema.extend({ project: projectNameSchema }), outputSchema: seoQuoteSchema,
     annotations: readAnnotations(),

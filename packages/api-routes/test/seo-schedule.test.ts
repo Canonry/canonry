@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
-import { auditLog, runs, seoBudgets, seoJobs } from '@canonry/canonry-db'
+import { auditLog, runs, seoJobs } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { startScheduledSeoRefreshes } from '../src/index.js'
 import { skippedRefreshProfile } from '../src/seo.js'
@@ -18,7 +18,6 @@ function runtimeOptions(h: ReturnType<typeof harness>) {
   return { getSeoRuntime: () => ({ connections: [{ id: 'primary', label: 'SEO provider', adapter: h.adapter }], policy: h.state.policy }), onSeoRunRequested: (id: string) => { h.requested.push(id) } }
 }
 const seoRuns = (h: ReturnType<typeof harness>) => h.db.select().from(runs).where(and(eq(runs.projectId, 'alpha'), eq(runs.kind, RunKinds['seo-sync']))).all()
-const reserved = (h: ReturnType<typeof harness>) => h.db.select().from(seoBudgets).all().map(row => row.reservedMicros)
 
 // A schedule is the standing approval for paid work, so these pin what it may
 // spend: one refresh per profile per occurrence, inside the same host policy.
@@ -33,24 +32,21 @@ describe('scheduled SEO refresh', () => {
     expect(h.requested).toEqual(first.map(outcome => outcome.runId))
     expect(seoRuns(h).map(run => [run.status, run.trigger])).toEqual([[RunStatuses.queued, RunTriggers.scheduled], [RunStatuses.queued, RunTriggers.scheduled]])
     expect(h.db.select({ actor: auditLog.actor }).from(auditLog).where(eq(auditLog.action, 'seo.sync.requested')).all()).toEqual([{ actor: 'scheduler' }, { actor: 'scheduler' }])
-    expect(reserved(h)).toEqual([200, 200, 200])
 
     const repeat = startScheduledSeoRefreshes(h.db, runtimeOptions(h), occurrence)
     expect(repeat.map(outcome => [outcome.status, outcome.runId])).toEqual(first.map(outcome => ['replayed', outcome.runId]))
     expect(h.requested).toHaveLength(2)
     expect(h.db.select().from(seoJobs).all()).toHaveLength(2)
-    expect(reserved(h)).toEqual([200, 200, 200])
 
     const next = startScheduledSeoRefreshes(h.db, runtimeOptions(h), { ...occurrence, occurrence: '2026-12-02T07:00' })
     expect(next.map(outcome => outcome.status)).toEqual(['started', 'started'])
-    expect(reserved(h)).toEqual([400, 400, 400])
     expect(h.state.executions).toBe(0)
   })
 
-  it('records a failed run with the reason when the policy refuses, and reserves nothing', async () => {
+  it('records a failed run with the reason when a budget is spent, and starts nothing', async () => {
     const h = harness()
     await saveProfile(h, 'main')
-    h.state.policy.projectMonthlyLimitMicros = 50
+    h.state.policy.projectMonthlyLimitMicros = 0
     // The budget period, and so the reset the reason names, comes from the clock.
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-11-02T07:00:00.000Z'))
@@ -66,7 +62,7 @@ describe('scheduled SEO refresh', () => {
       profileId: 'main',
       status: 'skipped',
       reasonCode: 'QUOTA_EXCEEDED',
-      reason: "This refresh's estimated cost is more than is left of this project's monthly SEO budget. Refreshes still queued or awaiting reconciliation count against it. Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-12-01T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.",
+      reason: "SEO refreshes have used up this project's monthly SEO budget. Contact the host operator to raise it, or wait for it to reset at 2026-12-01T00:00:00.000Z.",
     })
     const [run] = seoRuns(h)
     expect(run).toMatchObject({ id: outcome!.runId, status: RunStatuses.failed, trigger: RunTriggers.scheduled, startedAt: null })
@@ -74,7 +70,6 @@ describe('scheduled SEO refresh', () => {
     // The reason is the only record of which profile a run that never started was for.
     expect(skippedRefreshProfile(run!.error)).toBe('main')
     expect(h.db.select().from(seoJobs).all()).toEqual([])
-    expect(reserved(h).every(value => value === 0)).toBe(true)
     expect(h.requested).toEqual([])
   })
 
