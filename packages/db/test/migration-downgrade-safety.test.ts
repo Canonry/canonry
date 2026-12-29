@@ -284,6 +284,8 @@ const RUN_HOOK_ALLOWLIST: ReadonlySet<number> = new Set([
   // v244 adds only nullable inspection columns, which older writers omit. The
   // hook skips an inspection table a partial legacy database does not have.
   244,
+  // v245 adds one more nullable inspection column in the same guarded way.
+  245,
 ])
 
 test(`migrations after v${DOWNGRADE_BASELINE} define no run() hook unless explicitly allowlisted`, () => {

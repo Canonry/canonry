@@ -271,6 +271,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/google/gsc/query-totals': 'included',
   'POST /api/v1/projects/{name}/google/gsc/inspect': 'included',
   'GET /api/v1/projects/{name}/google/gsc/inspections': 'included',
+  'GET /api/v1/projects/{name}/google/gsc/rich-result-issues': 'included',
   'GET /api/v1/projects/{name}/google/gsc/deindexed': 'included',
   'GET /api/v1/projects/{name}/google/gsc/coverage': 'included',
   'GET /api/v1/projects/{name}/google/gsc/coverage/history': 'included',

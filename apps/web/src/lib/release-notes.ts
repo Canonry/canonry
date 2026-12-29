@@ -36,11 +36,19 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.206.0',
+    version: '7.207.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Keep checkout and account details out of Vercel traffic',
       text: 'Name the private parts of a Vercel site, such as /checkout, and Canonry stores only that a visit reached them, never the booking or account code in the address.',
       command: 'canonry traffic connect vercel <project> --private-path /checkout',
+    }] : [],
+  },
+  {
+    version: '7.206.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See the structured data problems Google finds',
+      text: 'Google sitemap inspections now keep each rich result problem Google names, such as an invalid date. List them with the pages they affect from the CLI, the API or MCP after the next inspection.',
+      command: 'canonry google rich-result-issues <project>',
     }] : [],
   },
   {

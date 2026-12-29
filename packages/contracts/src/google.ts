@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { BATCH_ITEM_SENT_DESCRIPTION, batchItemErrorCodeSchema } from './batch-item-errors.js'
 import { localBlockReasonSchema } from './discoverability.js'
+import { gscRichResultIssueSchema } from './gsc-rich-results.js'
 import { fraction, percent } from './ratio-unit.js'
 import { linearTrendSchema } from './statistics.js'
 
@@ -503,6 +504,13 @@ export const gscUrlInspectionDtoSchema = z.object({
   lastCrawlResult: z.string().nullable().optional(),
   isMobileFriendly: z.boolean().nullable().optional(),
   richResults: z.array(z.string()).default([]),
+  /**
+   * The rich result problems Google names on this page, worst first. Null when
+   * the inspection does not say: it was saved before Canonry kept them, Google
+   * has not crawled the page, or the details could not be read. Never "no
+   * problems", which is an empty list. A server older than the field omits it.
+   */
+  richResultIssues: z.array(gscRichResultIssueSchema).nullable().optional(),
   // Spec gap: server has returned `referringUrls` since the GSC inspect
   // route shipped (see google.ts handler at /gsc/inspect + /gsc/inspections),
   // but the schema dropped the field so the generated TS client (and
