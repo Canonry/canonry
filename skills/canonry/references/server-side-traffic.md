@@ -401,15 +401,18 @@ cnry traffic connect vercel <project> \
 
 - A request below a prefix is stored as `<prefix>/*`, in counts, samples and
   journeys alike. The visit still shows that checkout was reached. Of the query,
-  only `utm_*` values are kept as written; ad and social click ids are hashed.
-  The same detail is taken out of a referer.
+  only `utm_*` is stored. Ad and social click ids are read to tell where the
+  visit came from. The same detail is taken out of a referer.
 - A prefix covers whole names: `/checkout` covers `/checkout/QX7RT2` and
   `/checkout.json`, not `/checkout-tips`. Name each language's copy too
   (`/es/checkout`). Write names unescaped (`/café`, not `/caf%C3%A9`).
 - The longest prefix wins. Above, the call that completes a booking stays its
   own step and every other `/api` call is `/api/*`.
 - A scanner's request below a prefix is stored as `<prefix>/*/.probe`, so it
-  still counts as likely fake.
+  still counts as likely fake. A page's own background call can appear as
+  `<prefix>/*/cdn-cgi`.
+- Vercel's logs have no IP address, so two AI arrivals close together on the
+  same browser version count once when they land below the same prefix.
 - A reconnect without the option keeps the list. A new list replaces it, and
   `--clear-private-paths` removes it.
 - **Set the list before the first sync.** It applies to requests pulled from

@@ -9197,7 +9197,7 @@ const routeCatalog: OpenApiOperation[] = [
               token: { ...stringSchema, description: 'Vercel personal access token. Stored in `~/.canonry/config.yaml`, never the DB or response.' },
               environment: { type: 'string', enum: ['production', 'preview'], description: 'Which deployment environment\'s request logs to pull. Default: `production`.' },
               displayName: stringSchema,
-              privatePaths: { type: 'array', maxItems: 50, items: stringSchema, description: 'Path prefixes whose detail is never stored, such as `/checkout`: a request below one is kept as `/checkout/*`, with only `utm_*`, hashed ad click ids and framework markers left of its query. The longest prefix wins. Omitted on a reconnect, the stored list stays; an empty list clears it. Applies to requests pulled from then on.' },
+              privatePaths: { type: 'array', maxItems: 50, items: stringSchema, description: 'Path prefixes whose detail is never stored, such as `/checkout`: a request below one is kept as `/checkout/*`, with only `utm_*` left of its query. The longest prefix wins. Omitted on a reconnect, the stored list stays; an empty list clears it. Applies to requests pulled from then on.' },
             },
           },
         },

@@ -48158,7 +48158,7 @@ export type PostApiV1ProjectsByNameTrafficConnectVercelData = {
         environment?: 'production' | 'preview';
         displayName?: string;
         /**
-         * Path prefixes whose detail is never stored, such as `/checkout`: a request below one is kept as `/checkout*`, with only `utm_*`, hashed ad click ids and framework markers left of its query. The longest prefix wins. Omitted on a reconnect, the stored list stays; an empty list clears it. Applies to requests pulled from then on.
+         * Path prefixes whose detail is never stored, such as `/checkout`: a request below one is kept as `/checkout*`, with only `utm_*` left of its query. The longest prefix wins. Omitted on a reconnect, the stored list stays; an empty list clears it. Applies to requests pulled from then on.
          */
         privatePaths?: Array<string>;
     };

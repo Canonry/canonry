@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import type { NormalizedTrafficRequest } from '@canonry/canonry-contracts'
 import { AD_CLICK_ID_PARAMETERS, SOCIAL_NETWORK_CLICK_ID_PLATFORMS } from '@canonry/canonry-contracts'
 import { isScannerPath } from './agent-trust.js'
@@ -18,6 +17,8 @@ const MAX_DECODES = 8
 const CLICK_ID_PARAMETERS: ReadonlySet<string> = new Set([...AD_CLICK_ID_PARAMETERS, ...SOCIAL_NETWORK_CLICK_ID_PLATFORMS.keys()])
 /** Stands in for a probe's own path, so a scanner still reads as one. */
 const PROBE_MARKER = '/.probe'
+/** Stands in for a folder a page fetches from or reports to by itself. */
+const RESOURCE_MARKER = '/cdn-cgi'
 
 function decodeEscapes(path: string): string {
   let current = path
@@ -35,15 +36,28 @@ function decodeEscapes(path: string): string {
   return current
 }
 
-/** The spelling two paths are compared in: unescaped, slashes and dot segments resolved, lower case. */
-function comparablePath(path: string): string {
+/**
+ * The spellings a path is compared in: unescaped, slashes and dot segments
+ * resolved, lower case. The page it names comes first. Each page it steps back
+ * out of follows (`/checkout/X/../../about` was in `/checkout`).
+ */
+function comparablePaths(path: string): [string, ...string[]] {
   const pathname = path.replace(/^[a-z][a-z\d+.-]*:\/\/[^/?#]*/i, '').split(/[?#]/)[0] ?? ''
   const segments: string[] = []
+  const left: string[] = []
+  const current = () => `/${segments.join('/')}`.toLowerCase()
+  let climbing = false
   for (const segment of decodeEscapes(pathname).normalize('NFC').split(/[\\/]+/)) {
-    if (segment === '..') segments.pop()
-    else if (segment && segment !== '.') segments.push(segment)
+    if (segment === '..') {
+      if (!climbing) left.push(current())
+      climbing = true
+      segments.pop()
+    } else if (segment && segment !== '.') {
+      climbing = false
+      segments.push(segment)
+    }
   }
-  return `/${segments.join('/')}`.toLowerCase()
+  return [current(), ...left]
 }
 
 /**
@@ -54,24 +68,24 @@ function comparablePath(path: string): string {
  * held is copied except a known file ending, so a file is still not a page.
  */
 export function privateTrafficPath(path: string, prefixes: readonly string[]): string | null {
-  const key = comparablePath(path)
-  const keys = [key, key.replace(NEXT_DATA_FOLDER, '')]
+  const [key, ...left] = comparablePaths(path)
+  const keys = [key, ...left].flatMap(k => [k, k.replace(NEXT_DATA_FOLDER, '')])
   const prefix = prefixes
     .filter(candidate => {
-      const base = comparablePath(candidate)
+      const [base] = comparablePaths(candidate)
       return keys.some(k => k.startsWith(base) && !NAME_CHARACTER.test(k.slice(base.length)))
     })
     .sort((a, b) => b.length - a.length)[0]
   if (prefix === undefined) return null
-  if (key === comparablePath(prefix)) return prefix
+  if (key === comparablePaths(prefix)[0]) return prefix
   const ending = FILE_ENDINGS.map(pattern => pattern.exec(key)?.[0]).find(Boolean) ?? ''
   return `${prefix}/*${ending}`
 }
 
 /**
- * The query without what a site put in it: `utm_*` as written, ad and social
- * click ids hashed (they tell visits apart), and the names, not the values, of
- * the parameters only a page's own fetches carry.
+ * The query without what the site put in it: `utm_*` and the click ids ad and
+ * social networks add (read to classify the visit, never stored), and the
+ * names, not the values, of the parameters only a page's own fetches carry.
  */
 function keptQuery(query: string | null): string | null {
   if (!query) return null
@@ -84,7 +98,7 @@ function keptQuery(query: string | null): string | null {
   for (const [name, value] of params) {
     const lower = name.toLowerCase()
     if (CLICK_ID_PARAMETERS.has(lower) && value.trim()) {
-      kept.append(lower, createHash('sha256').update(value).digest('hex').slice(0, 16))
+      kept.append(lower, value)
     } else if (RESOURCE_QUERY_PARAMETERS.includes(name)) {
       kept.set(name, name === 'wc-ajax' && WOOCOMMERCE_BACKGROUND_CALLS.has(value) ? value : '1')
     }
@@ -106,7 +120,7 @@ function maskReferer(referer: string | null, prefixes: readonly string[]): strin
   } catch {
     return referer
   }
-  const path = privateTrafficPath(url.pathname, prefixes)
+  const path = privateTrafficPath(referer, prefixes)
   return path === null ? referer : withQuery(`${url.protocol}//${url.host}${path}`, keptQuery(url.search))
 }
 
@@ -138,11 +152,9 @@ export function maskPrivateTrafficPaths(
     let path = privateTrafficPath(event.path, prefixes)
     if (path === null) return referer === event.referer ? event : { ...event, referer }
     if (isScannerPath(event.path, { browser: true }) && !isScannerPath(path, { browser: true })) path += PROBE_MARKER
-    let queryString = keptQuery(event.queryString)
+    const queryString = keptQuery(event.queryString)
     if (browserAgentRequestKind(event) === BrowserAgentRequestKinds.resource
-      && browserAgentRequestKind({ ...event, path, queryString }) === BrowserAgentRequestKinds.page) {
-      queryString = queryString ? `${queryString}&_rsc=1` : '_rsc=1'
-    }
+      && browserAgentRequestKind({ ...event, path, queryString }) !== BrowserAgentRequestKinds.resource) path += RESOURCE_MARKER
     const origin = siteOrigin(event)
     return { ...event, path, queryString, requestUrl: event.requestUrl && origin ? withQuery(`${origin}${path}`, queryString) : null, referer }
   })

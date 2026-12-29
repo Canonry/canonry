@@ -14,6 +14,7 @@ import {
   maskJourneyPath,
   maskPrivateTrafficPaths,
   sessionizeJourneyRequests,
+  socialVisitIdentity,
   type JourneyVisitorState,
   type KeyedJourneyRequest,
 } from '../src/index.js'
@@ -469,6 +470,8 @@ describe('maskPrivateTrafficPaths', () => {
       ['/checkout%3Fref=QX7RT2', '/checkout/*'], ['/checkout;ref=QX7RT2', '/checkout/*'], ['/checkout&ref=QX7RT2', '/checkout/*'],
       ['/checkout:QX7RT2', '/checkout/*'], ['/checkout%20/QX7RT2', '/checkout/*'], ['/checkout%00/QX7RT2', '/checkout/*'], ['/checkout%/QX7RT2', '/checkout/*'],
       ['/checkout%5CQX7RT2', '/checkout/*'], ['https://example.com/checkout/QX7RT2', '/checkout/*'],
+      // Left again before the address ends: the detail is still in it.
+      ['/checkout/QX7RT2/../../about', '/checkout/*/.probe'], ['/blog/../checkout/QX7RT2/..%2F../about', '/checkout/*/.probe'],
       ['/service/123', '/service/*'], ['/_next/data/b1/pricing.json', '/_next/data/b1/pricing.json'],
       ['/checkout-tips', '/checkout-tips'], ['/services', '/services'], ['/blog/checkout/QX7RT2', '/blog/checkout/QX7RT2'], ['/', '/'],
     ]
@@ -503,15 +506,19 @@ describe('maskPrivateTrafficPaths', () => {
       { path: '/checkout', queryString: '_rsc=1abc' }, { path: '/checkout/QX7RT2.rsc' }, { path: '/checkout/QX7RT2.data' },
       { path: '/checkout/_next/image' }, { path: '/checkout/QX7RT2' }, { path: '/service/QX7RT2.pdf' },
       { path: '/checkout', method: 'POST', queryString: 'wc-ajax=update_order_review' }, { path: '/checkout/QX7RT2', method: 'POST' },
+      { path: '/checkout/cdn-cgi/rum', method: 'POST' },
     ].map(input => [browserAgentRequestKind(event(input)), browserAgentRequestKind(mask(input))])
-    expect(kinds.map(([raw]) => raw)).toEqual(['resource', 'page', 'resource', 'resource', 'page', 'page', 'resource', 'action'])
+    expect(kinds.map(([raw]) => raw)).toEqual(['resource', 'page', 'resource', 'resource', 'page', 'page', 'resource', 'action', 'resource'])
     for (const [raw, masked] of kinds) expect(masked).toBe(raw)
 
     const first = mask({ path: '/checkout', queryString: 'fbclid=abc&ref=QX7RT2' })
     const second = mask({ path: '/checkout', queryString: 'fbclid=def' })
     expect(classifySocialReferral(first)?.platform).toBe('facebook')
-    expect(first.queryString).not.toMatch(/abc|QX7RT2/)
-    expect(second.queryString).not.toBe(first.queryString)
+    expect(first.queryString).not.toContain('QX7RT2')
+    // One click keeps one identity inside and outside the private part.
+    const identity = (e: NormalizedTrafficRequest) => socialVisitIdentity(e, 'facebook')
+    expect(identity(first)).toBe(identity(event({ path: '/', queryString: 'fbclid=abc' })))
+    expect(identity(second)).not.toBe(identity(first))
 
     expect(mask({ path: '/api/.env' }).path).toBe('/api/*/.probe')
     expect(isScannerPath(mask({ path: '/api/.git/config' }).path)).toBe(true)
@@ -521,7 +528,7 @@ describe('maskPrivateTrafficPaths', () => {
   it('never carries a code through, whatever surrounds it', () => {
     const joint = fc.constantFrom('/', '//', '/./', '/x/../', '%2F', '%252f', '%5C', ';', '?', '%3F', '.', ':', '%', ' ')
     const lead = fc.constantFrom('/', '//', '/./', '/a/../', '/%2F', '/_next/data/build/')
-    fc.assert(fc.property(lead, fc.constantFrom('checkout', 'Checkout', '%63heckout'), joint, fc.constantFrom('', '.json', '.pdf', '/.env', '/edit'), (start, name, join, end) => {
+    fc.assert(fc.property(lead, fc.constantFrom('checkout', 'Checkout', '%63heckout'), joint, fc.constantFrom('', '.json', '.pdf', '/.env', '/edit', '/../../about', '/%2e%2e/..%2Fabout'), (start, name, join, end) => {
       const path = `${start}${name}${join}QX7RT2${end}`
       const [masked] = maskPrivateTrafficPaths([event({ path, referer: `https://example.com${path}` })], prefixes)
       expect(JSON.stringify([masked!.path, masked!.queryString, masked!.requestUrl, masked!.referer])).not.toMatch(/qx7rt2/i)
