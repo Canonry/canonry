@@ -424,10 +424,10 @@ describe('search_console inspect outcome', () => {
     fetchAndParseSitemapMock.mockResolvedValue(['hidden', 'open', 'gone'].map(page))
     const issues = [{ issueMessage: 'Bad date', severity: 'WARNING' }]
     const crawled = { indexStatusResult: { ...indexed.inspectionResult.indexStatusResult, lastCrawlTime: '2026-01-01T00:00:00Z', pageFetchState: 'SUCCESSFUL' } }
-    // Google named a problem on one page, none on another, and never crawled the third.
+    // Google named a problem on one page, none on another, and an unreadable answer for the third.
     inspectUrlMock.mockImplementation(async (_token: string, url: string) => url.endsWith('/hidden')
       ? { inspectionResult: { ...crawled, richResultsResult: { detectedItems: [{ richResultType: 'FAQ', items: [{ issues }] }] } } }
-      : url.endsWith('/open') ? { inspectionResult: crawled } : indexed)
+      : url.endsWith('/open') ? { inspectionResult: crawled } : { inspectionResult: { ...indexed.inspectionResult, richResultsResult: { detectedItems: [null] } } })
     fetchSiteUrlMock.mockImplementation(async (url) => {
       if (url.endsWith('/robots.txt')) return new Response('User-agent: googlebot\nDisallow: /hidden\nUser-agent: *\nDisallow: /')
       return new Response('', { status: url.endsWith('/open') ? 200 : 404 })

@@ -14,12 +14,8 @@ export function richResultIssueKey(richResultType: string, message: string): str
   return crypto.createHash('sha256').update(JSON.stringify([richResultType, message])).digest('hex').slice(0, 16)
 }
 
-/**
- * Group the rich result problems of each page's latest inspection. An http://
- * and an https:// address are one page, read from its https inspection, as in
- * the coverage summary.
- */
-export function buildRichResultIssues(inspections: readonly RichResultInspection[]): GscRichResultIssuesDto {
+/** One inspection per page. An http:// and an https:// address are one page, read from its https inspection, as in the coverage summary. */
+function latestByPage(inspections: readonly RichResultInspection[]): Map<string, RichResultInspection> {
   const latest = new Map<string, RichResultInspection>()
   for (const row of inspections) {
     const page = row.url.replace(/^http:\/\//, 'https://')
@@ -28,19 +24,31 @@ export function buildRichResultIssues(inspections: readonly RichResultInspection
     const keptSecure = kept?.url.startsWith('https://') ?? false
     if (!kept || (secure && !keptSecure) || (secure === keptSecure && row.inspectedAt > kept.inspectedAt)) latest.set(page, row)
   }
+  return latest
+}
+
+/**
+ * Group the rich result problems of each page. `latest` is every address's newest
+ * inspection and `readable` its newest one that says which problems it has. A page
+ * whose newest does not say counts as unknown and keeps the problems it last had:
+ * dropping them would read as fixed.
+ */
+export function buildRichResultIssues(
+  latest: readonly RichResultInspection[],
+  readable: readonly RichResultInspection[],
+): GscRichResultIssuesDto {
+  const lastRead = latestByPage(readable)
 
   const groups = new Map<string, GscRichResultIssuesDto['issues'][number]>()
   let pagesChecked = 0
   let pagesUnknown = 0
   let lastInspectedAt: string | null = null
-  for (const row of [...latest.values()].sort((a, b) => compareText(a.url, b.url))) {
-    if (lastInspectedAt === null || row.inspectedAt > lastInspectedAt) lastInspectedAt = row.inspectedAt
-    if (row.richResultIssues === null) {
-      pagesUnknown += 1
-      continue
-    }
-    pagesChecked += 1
-    for (const issue of row.richResultIssues) {
+  for (const [page, newest] of [...latestByPage(latest)].sort(([a], [b]) => compareText(a, b))) {
+    if (lastInspectedAt === null || newest.inspectedAt > lastInspectedAt) lastInspectedAt = newest.inspectedAt
+    if (newest.richResultIssues === null) pagesUnknown += 1
+    else pagesChecked += 1
+    const row = newest.richResultIssues === null ? lastRead.get(page) ?? newest : newest
+    for (const issue of row.richResultIssues ?? []) {
       const key = richResultIssueKey(issue.richResultType, issue.message)
       let group = groups.get(key)
       if (!group) {

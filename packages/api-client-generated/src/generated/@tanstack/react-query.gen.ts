@@ -6021,7 +6021,7 @@ export const getApiV1ProjectsByNameGoogleGscRichResultIssuesQueryKey = (options:
 /**
  * List rich result problems
  *
- * The rich result (structured data) problems in each page's latest saved URL inspection, one entry per problem with the pages it affects. Reads stored inspections and never calls Google. `pagesUnknown` counts pages whose inspection does not say, which are never counted as free of problems.
+ * The rich result (structured data) problems each page last had, from its saved URL inspections, one entry per problem with the pages it affects. Reads stored inspections and never calls Google. `pagesUnknown` counts pages whose latest inspection does not say: the problems they last had stay listed, under the older `inspectedAt`.
  */
 export const getApiV1ProjectsByNameGoogleGscRichResultIssuesOptions = (options: Options<GetApiV1ProjectsByNameGoogleGscRichResultIssuesData>) => queryOptions<GetApiV1ProjectsByNameGoogleGscRichResultIssuesResponse, GetApiV1ProjectsByNameGoogleGscRichResultIssuesError, GetApiV1ProjectsByNameGoogleGscRichResultIssuesResponse, ReturnType<typeof getApiV1ProjectsByNameGoogleGscRichResultIssuesQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {

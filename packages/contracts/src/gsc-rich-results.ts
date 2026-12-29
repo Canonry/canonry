@@ -41,11 +41,11 @@ export const gscRichResultIssueGroupSchema = z.object({
   pages: z.array(gscRichResultIssuePageSchema),
 })
 
-/** The rich result problems in each page's latest saved URL inspection, one entry per problem. */
+/** The rich result problems each page last had, from its saved URL inspections, one entry per problem. */
 export const gscRichResultIssuesDtoSchema = z.object({
   /** Pages whose latest inspection says which problems they have, with or without any. */
   pagesChecked: z.number().int().nonnegative(),
-  /** Pages whose latest inspection does not say. Never counted as free of problems. */
+  /** Pages whose latest inspection does not say. Never counted as free of problems: the ones it last had stay listed. */
   pagesUnknown: z.number().int().nonnegative(),
   lastInspectedAt: z.string().nullable(),
   issues: z.array(gscRichResultIssueGroupSchema),

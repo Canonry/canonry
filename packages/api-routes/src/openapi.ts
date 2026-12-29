@@ -5179,7 +5179,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/google/gsc/rich-result-issues',
     summary: 'List rich result problems',
-    description: "The rich result (structured data) problems in each page's latest saved URL inspection, one entry per problem with the pages it affects. Reads stored inspections and never calls Google. `pagesUnknown` counts pages whose inspection does not say, which are never counted as free of problems.",
+    description: "The rich result (structured data) problems each page last had, from its saved URL inspections, one entry per problem with the pages it affects. Reads stored inspections and never calls Google. `pagesUnknown` counts pages whose latest inspection does not say: the problems they last had stay listed, under the older `inspectedAt`.",
     tags: ['google'],
     parameters: [nameParameter],
     responses: {

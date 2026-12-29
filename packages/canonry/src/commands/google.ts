@@ -687,7 +687,7 @@ export async function googleRichResultIssues(project: string, format?: string): 
   }
 
   const { pagesChecked, pagesUnknown, issues } = result
-  if (pagesChecked === 0) {
+  if (pagesChecked === 0 && issues.length === 0) {
     console.log(pagesUnknown > 0
       ? `Not known yet for ${pagesUnknown} inspected pages. Run "canonry google inspect-sitemap ${shellQuote(project)}" to check them.`
       : `No URL inspections found. Run "canonry google inspect-sitemap ${shellQuote(project)}" first.`)

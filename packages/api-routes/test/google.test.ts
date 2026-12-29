@@ -806,7 +806,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
         row('/b', 2, [bad('ERROR'), crumb]),
         // Fixed since: only the newest inspection counts.
         row('/fixed', 1, [crumb]), row('/fixed', 3, []),
-        // Unknown now, whatever an older inspection said.
+        // Unknown now, which does not make the problem it last had go away.
         row('/unknown', 1, [crumb]), row('/unknown', 2, null),
         // One page under two addresses: the https inspection stands for it.
         row('/b', 4, [crumb], { url: 'http://issues.example.com/b' }),
@@ -828,7 +828,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
         pagesChecked: 3, pagesUnknown: 1, lastInspectedAt: '2026-05-03T08:00:00.000Z',
         issues: [
           { key: expect.stringMatching(/^[0-9a-f]{16}$/), richResultType: '', message: 'Bad date', severity: 'ERROR', affectedPages: 2, pages: [page('/a', 3, ['Ana']), page('/b', 2)] },
-          { key: expect.stringMatching(/^[0-9a-f]{16}$/), richResultType: 'Breadcrumbs', message: crumb.message, severity: 'ERROR', affectedPages: 1, pages: [page('/b', 2)] },
+          { key: expect.stringMatching(/^[0-9a-f]{16}$/), richResultType: 'Breadcrumbs', message: crumb.message, severity: 'ERROR', affectedPages: 2, pages: [page('/b', 2), page('/unknown', 1)] },
         ],
       })
     } finally {

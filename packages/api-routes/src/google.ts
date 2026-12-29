@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { gbpLocalPostsRoutes } from './gbp-local-posts.js'
-import { eq, and, desc, sql, inArray } from 'drizzle-orm'
+import { type SQL, isNotNull, eq, and, desc, sql, inArray } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
@@ -1775,7 +1775,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   app.get<{ Params: { name: string } }>('/projects/:name/google/gsc/rich-result-issues', async (request) => {
     const project = resolveProject(app.db, request.params.name)
     // SQLite reads the other columns from the row that holds MAX(inspected_at).
-    const latest = app.db
+    const newest = (...where: SQL[]) => app.db
       .select({
         url: gscUrlInspections.url,
         crawlTime: gscUrlInspections.crawlTime,
@@ -1783,10 +1783,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         inspectedAt: sql<string>`MAX(${gscUrlInspections.inspectedAt})`,
       })
       .from(gscUrlInspections)
-      .where(eq(gscUrlInspections.projectId, project.id))
+      .where(and(eq(gscUrlInspections.projectId, project.id), ...where))
       .groupBy(gscUrlInspections.url)
       .all()
-    return buildRichResultIssues(latest)
+    return buildRichResultIssues(newest(), newest(isNotNull(gscUrlInspections.richResultIssues)))
   })
 
   // GET /projects/:name/google/gsc/deindexed
