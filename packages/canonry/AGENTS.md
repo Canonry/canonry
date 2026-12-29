@@ -518,7 +518,14 @@ admitted), in sweep order, reads `SentimentService.newlyUnfavorable`
 which leaves the sweep undecided), and records one `sentiment_alert_runs`
 decision per sweep. It needs the server's sentiment
 install reader (`sentimentInstall` on the `Notifier`); without it the pass sends
-nothing. `insight.critical` and
+nothing.
+`search-console.issue.new` follows a finished GSC sitemap inspection: `server.ts`
+runs every sweep through one `inspectSitemap`, which calls
+`Notifier.onSitemapInspected` after it, and a failed alert never fails the
+sweep. `src/gsc-issue-alerts.ts` holds the rules (its state table is in the doc
+comment). An inspection that does not say (`richResultIssues` null) neither
+raises a problem nor clears one, and one project's alerts take turns.
+`insight.critical` and
 `insight.high` fire when the intelligence engine generates critical- or
 high-severity insights after a run — dispatched by `RunCoordinator` after
 `IntelligenceService.analyzeAndPersist()` completes.

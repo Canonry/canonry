@@ -25,7 +25,7 @@ Compare properties, brands, locations and markets with separate branded and non-
 
 ## Organic search, indexing and site audits
 
-- **Google Search Console:** [Search performance, generative AI impressions and clicks, platform properties, indexing and sitemap inspections](/google-search-console-setup). CLI: [google](/cli/google). REST: [google](/api/google). MCP: [gsc](/tools/gsc).
+- **Google Search Console:** [Search performance, generative AI impressions and clicks, platform properties, indexing, sitemap inspections](/google-search-console-setup) and the [structured data problems Google names](/google-search-console-setup#structured-data-problems). CLI: [google](/cli/google). REST: [google](/api/google). MCP: [gsc](/tools/gsc).
 - **Bing Webmaster Tools and IndexNow:** [Search and index coverage](/bing-webmaster-setup), [indexing and page submissions](/indexing) and [sitemaps](/cli/sitemaps). CLI: [bing](/cli/bing), [indexnow](/cli/indexnow). REST: [bing](/api/bing), [indexnow](/api/indexnow), [sitemaps](/api/sitemaps). MCP: [bing](/tools/bing), [gsc](/tools/gsc).
 - **DataForSEO:** [Keyword demand, organic rankings by market, competitors and gaps](/seo-data). CLI: [seo](/cli/seo), [organic evidence](/cli/organic-evidence). REST: [seo](/api/seo). MCP: [seo](/tools/seo).
 - **Common Crawl:** Backlink and referring-domain evidence. CLI: [backlinks](/cli/backlinks). REST: [backlinks](/api/backlinks). MCP: stored backlink reads in [setup](/tools/setup). Workspace release downloads and refreshes have separate access requirements.
@@ -61,7 +61,7 @@ Connect [Cloudflare](/cloudflare-traffic-setup), [Cloud Run](/server-traffic#con
 ## Agent automation and operator controls
 
 - **AI agents:** [Codex, Claude Code, MCP clients and shell-capable agents](/agents), [native plugins](/plugins), [agent skills](/skills) and [Aero](/aero) with project-scoped memory. CLI: [agent](/cli/agent), [mcp](/cli/mcp), [skills](/cli/skills). REST: [agent](/api/agent), [mcp](/api/mcp). MCP: [core](/tools/core), [agent](/tools/agent).
-- **Scheduling and webhooks:** [Schedule sweeps, batches and per-integration refreshes](/handbook#integration-refresh-schedules), receive [event notifications](/cli/notify), and compare [trends](/cli/trends). CLI: [schedule](/cli/schedule), [notify](/cli/notify). REST: [schedules](/api/schedules), [notifications](/api/notifications), [trends](/api/trends). MCP: [setup](/tools/setup), [monitoring](/tools/monitoring).
+- **Scheduling and webhooks:** [Schedule sweeps, batches and per-integration refreshes](/handbook#integration-refresh-schedules), receive [event notifications](/cli/notify), including [new Search Console structured data problems](/google-search-console-setup#structured-data-problems) (`search-console.issue.new`), and compare [trends](/cli/trends). CLI: [schedule](/cli/schedule), [notify](/cli/notify). REST: [schedules](/api/schedules), [notifications](/api/notifications), [trends](/api/trends). MCP: [setup](/tools/setup), [monitoring](/tools/monitoring).
 - **Monitoring and administration:** Inspect run history, [diagnose setup and data health](/cli/doctor), [deploy an instance](/deployment), and manage API credentials and users. CLI: [settings](/cli/settings), [key](/cli/key), [user](/cli/user), [doctor](/cli/doctor). REST: [settings](/api/settings), [keys](/api/keys), [users](/api/users), [doctor](/api/doctor). MCP: [core](/tools/core), [setup](/tools/setup), [monitoring](/tools/monitoring) for supported calls.
 
 ## Complete machine-readable catalogs
