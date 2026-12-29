@@ -11,7 +11,7 @@ import { type ApiClient, createApiClient } from '../client.js'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
-import { formatPercent, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
+import { formatPercent, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, GscRichResultSeverities, type GscRichResultIssue, type GscRichResultSeverity, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -669,6 +669,41 @@ export async function googlePerformance(project: string, opts: {
   }
 }
 
+function richResultSeverityLabel(severity: GscRichResultSeverity | null): string {
+  return severity === GscRichResultSeverities.ERROR ? 'Error' : severity === GscRichResultSeverities.WARNING ? 'Warning' : 'Problem'
+}
+
+export async function googleRichResultIssues(project: string, format?: string): Promise<void> {
+  const result = await getClient().gscRichResultIssues(project)
+  if (format === 'jsonl') {
+    // With no problems there are no rows, so the header says whether the pages were checked or unknown.
+    const { issues, ...context } = result
+    emitJsonlPage({ kind: 'gsc-rich-result-issues', project, ...context }, issues)
+    return
+  }
+  if (isMachineFormat(format)) {
+    printJson(result)
+    return
+  }
+
+  const { pagesChecked, pagesUnknown, issues } = result
+  if (pagesChecked === 0 && issues.length === 0) {
+    console.log(pagesUnknown > 0
+      ? `Not known yet for ${pagesUnknown} inspected pages. Run "canonry google inspect-sitemap ${shellQuote(project)}" to check them.`
+      : `No URL inspections found. Run "canonry google inspect-sitemap ${shellQuote(project)}" first.`)
+    return
+  }
+  const unknown = pagesUnknown > 0 ? `, not known for ${pagesUnknown}` : ''
+  console.log(`${issues.length === 0 ? 'No rich result problems' : `Rich result problems (${issues.length})`}: ${pagesChecked} pages checked${unknown}\n`)
+  for (const issue of issues) {
+    console.log(`  ${richResultSeverityLabel(issue.severity)}: ${issue.message}`)
+    console.log(`    ${issue.richResultType || 'Type not named by Google'} · ${issue.affectedPages} ${issue.affectedPages === 1 ? 'page' : 'pages'}`)
+    for (const page of issue.pages.slice(0, 5)) console.log(`    ${page.url}  (crawled: ${page.crawlTime?.split('T')[0] ?? 'unknown'})`)
+    if (issue.affectedPages > 5) console.log(`    ... and ${issue.affectedPages - 5} more (use --format json)`)
+    console.log()
+  }
+}
+
 export async function googleInspect(project: string, url: string, format?: string): Promise<void> {
   const client = getClient()
   const result = await client.gscInspect(project, url) as {
@@ -682,6 +717,7 @@ export async function googleInspect(project: string, url: string, format?: strin
     lastCrawlResult?: string
     isMobileFriendly?: boolean
     richResults?: string[]
+    richResultIssues?: GscRichResultIssue[] | null
     inspectedAt: string
   }
 
@@ -699,6 +735,9 @@ export async function googleInspect(project: string, url: string, format?: strin
   console.log(`  Last Crawled:      ${result.crawlTime ?? 'unknown'}`)
   console.log(`  Mobile Friendly:   ${result.isMobileFriendly === true ? 'Yes' : result.isMobileFriendly === false ? 'No' : 'unknown'}`)
   console.log(`  Rich Results:      ${result.richResults?.length ? result.richResults.join(', ') : 'none'}`)
+  const problems = result.richResultIssues
+  console.log(`  Rich Result Problems: ${problems == null ? 'unknown' : problems.length === 0 ? 'none' : ''}`.trimEnd())
+  for (const problem of problems ?? []) console.log(`    ${richResultSeverityLabel(problem.severity)}: ${problem.message}`)
   console.log(`  Inspected At:      ${result.inspectedAt}`)
 }
 

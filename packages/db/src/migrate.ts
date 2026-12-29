@@ -6324,6 +6324,17 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       }
     },
   },
+  {
+    version: 245,
+    name: 'gsc-rich-result-issues',
+    // No backfill: inspections saved before this never kept the problems, so they read as unknown.
+    statements: [],
+    run: (db) => {
+      if (tableExists(db, 'gsc_url_inspections') && !columnExists(db, 'gsc_url_inspections', 'rich_result_issues')) {
+        db.run(sql.raw('ALTER TABLE gsc_url_inspections ADD COLUMN rich_result_issues TEXT'))
+      }
+    },
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

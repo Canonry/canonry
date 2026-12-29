@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { gbpLocalPostsRoutes } from './gbp-local-posts.js'
-import { eq, and, desc, sql, inArray } from 'drizzle-orm'
+import { type SQL, isNotNull, eq, and, desc, sql, inArray } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
@@ -41,7 +41,10 @@ import {
   OutcomeStatuses,
   RunKinds,
   RunStatuses,
+  parseRichResultIssues,
+  parseRichResultTypes,
 } from '@canonry/canonry-contracts'
+import { buildRichResultIssues } from './gsc-rich-result-issues.js'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import { computeGscPeriodComparison, type GscComparisonBasis } from './gsc-period-comparison.js'
 import { readGscReport } from './gsc-report.js'
@@ -1683,6 +1686,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const mob = ir.mobileUsabilityResult
     const rich = ir.richResultsResult
 
+    const richResultIssues = parseRichResultIssues(rich, idx)
+
     const now = new Date().toISOString()
     const id = crypto.randomUUID()
 
@@ -1699,7 +1704,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       crawlTime: idx?.lastCrawlTime ?? null,
       lastCrawlResult: idx?.crawlResult ?? null,
       isMobileFriendly: mob?.verdict === 'PASS' ? true : mob?.verdict === 'FAIL' ? false : null,
-      richResults: rich?.detectedItems?.map((d: { richResultType: string }) => d.richResultType) ?? [],
+      richResults: parseRichResultTypes(rich),
+      richResultIssues,
       referringUrls: idx?.referringUrls ?? [],
       inspectedAt: now,
       createdAt: now,
@@ -1717,7 +1723,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       crawlTime: idx?.lastCrawlTime,
       lastCrawlResult: idx?.crawlResult,
       isMobileFriendly: mob?.verdict === 'PASS',
-      richResults: rich?.detectedItems?.map((d: { richResultType: string }) => d.richResultType) ?? [],
+      richResults: parseRichResultTypes(rich),
+      richResultIssues,
       referringUrls: idx?.referringUrls ?? [],
       inspectedAt: now,
     }
@@ -1756,11 +1763,30 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       lastCrawlResult: r.lastCrawlResult,
       isMobileFriendly: r.isMobileFriendly,
       richResults: r.richResults,
+      richResultIssues: r.richResultIssues,
       referringUrls: r.referringUrls,
       localBlocked: r.localBlocked,
       localBlockReason: r.localBlockReason,
       inspectedAt: r.inspectedAt,
     }))
+  })
+
+  // GET /projects/:name/google/gsc/rich-result-issues
+  app.get<{ Params: { name: string } }>('/projects/:name/google/gsc/rich-result-issues', async (request) => {
+    const project = resolveProject(app.db, request.params.name)
+    // SQLite reads the other columns from the row that holds MAX(inspected_at).
+    const newest = (...where: SQL[]) => app.db
+      .select({
+        url: gscUrlInspections.url,
+        crawlTime: gscUrlInspections.crawlTime,
+        richResultIssues: gscUrlInspections.richResultIssues,
+        inspectedAt: sql<string>`MAX(${gscUrlInspections.inspectedAt})`,
+      })
+      .from(gscUrlInspections)
+      .where(and(eq(gscUrlInspections.projectId, project.id), ...where))
+      .groupBy(gscUrlInspections.url)
+      .all()
+    return buildRichResultIssues(newest(), newest(isNotNull(gscUrlInspections.richResultIssues)))
   })
 
   // GET /projects/:name/google/gsc/deindexed
@@ -1915,6 +1941,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       lastCrawlResult: r.lastCrawlResult,
       isMobileFriendly: r.isMobileFriendly,
       richResults: r.richResults,
+      richResultIssues: r.richResultIssues,
       referringUrls: r.referringUrls,
       localBlocked: r.localBlocked,
       localBlockReason: r.localBlockReason,

@@ -11,6 +11,7 @@ export const operatorQuestions = [
   ['Show daily Search Console impressions.', 'canonry_gsc_performance_daily'],
   ['Which GSC URLs were de-indexed?', 'canonry_gsc_deindexed'],
   ['Show saved GSC URL inspections.', 'canonry_gsc_inspections'],
+  ['Which pages have structured data problems in Search Console?', 'canonry_gsc_rich_result_issues'],
   ['How does GSC coverage trend?', 'canonry_gsc_coverage_history'],
   ['What does Search Console show for index coverage?', 'canonry_gsc_coverage'],
   ['List the raw GSC performance rows.', 'canonry_gsc_performance'],

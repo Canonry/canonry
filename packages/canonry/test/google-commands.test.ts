@@ -355,6 +355,37 @@ describe('google CLI commands', () => {
     expect(lines.filter((line) => line.includes(row.url)).map((line) => line.trim().split(/\s+/).at(-2))).toEqual(['robots', 'No', '?', '?'])
   })
 
+  it('rich-result-issues names the severity, type and pages, and never calls an unread page clean', async () => {
+    const page = { url: 'https://example.com/a', itemCount: 1, itemNames: [], crawlTime: '2026-12-01T00:00:00Z', inspectedAt: '2026-12-02T00:00:00.000Z' }
+    const issue = { key: 'k', richResultType: '', message: 'Bad date', severity: 'WARNING', affectedPages: 7, pages: Array.from({ length: 6 }, () => page) }
+    const answers = [
+      { pagesChecked: 9, pagesUnknown: 2, lastInspectedAt: page.inspectedAt, issues: [issue] },
+      { pagesChecked: 0, pagesUnknown: 4, lastInspectedAt: page.inspectedAt, issues: [] },
+      { pagesChecked: 0, pagesUnknown: 4, lastInspectedAt: page.inspectedAt, issues: [] },
+    ]
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => (input instanceof Request ? input.url : String(input)).includes('/rich-result-issues')
+      ? Response.json(answers.shift())
+      : Response.json({}))
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    onTestFinished(() => {
+      output.mockRestore()
+      transport.mockRestore()
+    })
+    const { googleRichResultIssues } = await import('../src/commands/google.js')
+    await googleRichResultIssues('test-proj')
+    const printed = output.mock.calls.flat().join('\n')
+    expect(printed).toMatch(/9 pages checked, not known for 2[\s\S]*Warning: Bad date\n {4}Type not named by Google · 7 pages/)
+    expect(printed).toContain('and 2 more')
+    expect(printed.match(/crawled: 2026-12-01/g)).toHaveLength(5)
+    output.mockClear()
+    await googleRichResultIssues('test-proj')
+    expect(output.mock.calls.flat().join('\n')).toMatch(/^Not known yet for 4 inspected pages/)
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    onTestFinished(() => stdout.mockRestore())
+    await googleRichResultIssues('test-proj', 'jsonl')
+    expect(JSON.parse(stdout.mock.calls.flat().join(''))).toMatchObject({ kind: 'gsc-rich-result-issues', project: 'test-proj', pagesChecked: 0, pagesUnknown: 4 })
+  })
+
   it('googleSync --wait ends with the reason the run recorded, or with what the finished run saved', async () => {
     await client.putProject('test-proj', {
       displayName: 'Test',
