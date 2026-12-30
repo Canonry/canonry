@@ -242,6 +242,19 @@ export function ProjectSetupTracker({
             </Link>
           ) : null}
         />
+        <AgentReadinessRow
+          projectName={projectName}
+          projectId={project?.id ?? null}
+          brand={brand}
+          track={scan}
+          primary={primaryRow === 'agent-readiness'}
+          canWrite={canWrite}
+          onStarted={async (runId) => {
+            reportRunStarted(runId, RunKinds['site-audit'])
+            await refreshSetup()
+          }}
+          onCancelled={refreshSetup}
+        />
         {canConnectGoogle ? (
           <DataSourceRow
             id="setup-google"
@@ -266,19 +279,6 @@ export function ProjectSetupTracker({
             <BingConnectionPanel projectName={projectName} domain={domain} />
           </DataSourceRow>
         ) : null}
-        <AgentReadinessRow
-          projectName={projectName}
-          projectId={project?.id ?? null}
-          brand={brand}
-          track={scan}
-          primary={primaryRow === 'agent-readiness'}
-          canWrite={canWrite}
-          onStarted={async (runId) => {
-            reportRunStarted(runId, RunKinds['site-audit'])
-            await refreshSetup()
-          }}
-          onCancelled={refreshSetup}
-        />
         <AiVisibilityRow
           projectName={projectName}
           brand={brand}

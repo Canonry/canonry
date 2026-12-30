@@ -177,6 +177,7 @@ test('a new project leads with the free audit scan and keeps AI Visibility besid
   const ai = row('AI Visibility')
   expect(within(ai).getByText('Whether AI answers mention Canonry and cite canonry.ai. Needs an AI engine.')).toBeTruthy()
 
+  expect(screen.getAllByRole('heading', { level: 2 }).slice(0, 5).map(heading => heading.textContent)).toEqual(['Website', 'Agent Readiness', 'Google Search Console and Analytics', 'Bing Webmaster Tools', 'AI Visibility'])
   expect(primaryActions().map(action => action.textContent)).toEqual(['Run audit scan'])
   expect(within(ai).getByRole('button', { name: 'Connect an AI engine' }).classList.contains('bg-accent')).toBe(false)
   expect(screen.queryByText(/optional|skipped|skip/i)).toBeNull()
