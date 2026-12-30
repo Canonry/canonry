@@ -102,6 +102,7 @@ const project = {
   'bing/request-indexing': { POST: 'bingRequestIndexing' },
   'bing/performance': { GET: 'fetchBingPerformance' },
   'ga/status': { GET: 'fetchGaStatus' },
+  'ga/properties': { GET: 'fetchGaProperties' },
   'ga/traffic': { GET: 'fetchGaTraffic' },
   'ga/sync': { POST: 'triggerGaSync' },
   'ga/connect': { POST: 'connectGa' },

@@ -109,6 +109,17 @@ export const contractsRules = [
     strings: ['GscReportScope', 'GscReportDimension', 'GscReportType'],
     output: 'string | null',
   }),
+  contract('google.ts', 'googleAppForSignIn(ownApp, canonryApp, safeAddress)', [
+    '(outcome === "own") === ownApp',
+    '(outcome === "canonry") === (!ownApp && canonryApp && safeAddress)',
+    '(outcome === "needs-safe-address") === (!ownApp && canonryApp && !safeAddress)',
+    '(outcome === "missing") === (!ownApp && !canonryApp)',
+  ]),
+  contract('google.ts', 'googleAppOfConnection(connected, usedApp, ownApp)', [
+    '!connected || usedApp === undefined || outcome === usedApp',
+    '!connected || usedApp !== undefined || outcome === "own"',
+    'connected || outcome === (ownApp ? "own" : "canonry")',
+  ], { strings: ['GoogleApp'] }),
   contract('ga.ts', 'gaSearchLandingHasSearchData(total)', [
     '!outcome === (total.organicGoogleSearchClicks <= 0 && total.organicGoogleSearchImpressions <= 0)',
   ]),

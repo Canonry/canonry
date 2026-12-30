@@ -200,6 +200,7 @@ export async function bingSignInRoutes(app: FastifyInstance, opts: BingSignInRou
       instanceAdministrator: isInstanceAdministrator(request),
       stateSecret,
       authorizeUrl: state => bingAuthorizeUrl(client.clientId, redirectUri, state),
+      context: null,
     })
     attempt.started()
     return { authUrl, redirectUri }

@@ -37,6 +37,13 @@ function oauthPendingFlowAction(
   return 'accept'
 }
 
+/** S256 PKCE pair. The verifier is 43 base64url characters of randomness. */
+export function createPkcePair(): { verifier: string; challenge: string } {
+  const verifier = crypto.randomBytes(32).toString('base64url')
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url')
+  return { verifier, challenge }
+}
+
 export interface OAuthFlowState<T extends string> {
   nonce: string
   projectId: string
@@ -49,7 +56,9 @@ export interface OAuthFlowState<T extends string> {
   instanceAdministrator: boolean
 }
 
-export interface PendingOAuthFlow<T extends string> extends OAuthFlowState<T> {
+export interface PendingOAuthFlow<T extends string, C = null> extends OAuthFlowState<T> {
+  /** What the callback needs and the browser must not see, such as a PKCE verifier. */
+  context: C
   generation: string
   expiresAtMs: number
   /** Separate browser-held secret for cookie-initiated starts; never in authUrl/state. */
@@ -121,8 +130,8 @@ export function escapeHtml(text: string): string {
  * flows, and binds cookie-initiated browser starts to an HttpOnly cookie
  * without breaking CLI/MCP Bearer starts.
  */
-export class PendingOAuthFlows<T extends string> {
-  #flows = new Map<string, PendingOAuthFlow<T>>()
+export class PendingOAuthFlows<T extends string, C = null> {
+  #flows = new Map<string, PendingOAuthFlow<T, C>>()
   #currentGenerations = new Map<string, string>()
 
   constructor(
@@ -149,6 +158,7 @@ export class PendingOAuthFlows<T extends string> {
     instanceAdministrator: boolean
     stateSecret: string
     authorizeUrl: (state: string) => string
+    context: C
   }): string {
     const { project, type, propertyId, redirectUri, instanceAdministrator } = input
     const redirect = new URL(redirectUri)
@@ -192,6 +202,7 @@ export class PendingOAuthFlows<T extends string> {
       propertyId,
       redirectUri,
       instanceAdministrator,
+      context: input.context,
       expiresAtMs: nowMs + GOOGLE_OAUTH_STATE_MAX_AGE_MS,
       browserNonce,
       cookiePath,
@@ -237,7 +248,7 @@ export class PendingOAuthFlows<T extends string> {
    * callbacks cannot exchange or persist a second code, and `finish` the flow
    * when the callback is done.
    */
-  take(request: FastifyRequest, reply: FastifyReply, state: OAuthFlowState<T>): PendingOAuthFlow<T> | null {
+  take(request: FastifyRequest, reply: FastifyReply, state: OAuthFlowState<T>): PendingOAuthFlow<T, C> | null {
     const flow = this.consume(state, parseCookieHeader(request.headers.cookie)[this.cookieName(state.nonce)])
     if (flow && flow.browserNonce !== null) this.setBindingCookie(reply, flow, null)
     return flow
@@ -262,16 +273,16 @@ export class PendingOAuthFlows<T extends string> {
     this.#currentGenerations.delete(key)
   }
 
-  isCurrent(flow: PendingOAuthFlow<T>): boolean {
+  isCurrent(flow: PendingOAuthFlow<T, C>): boolean {
     return this.#currentGenerations.get(this.slotKey(flow.domain, flow.type)) === flow.generation
   }
 
-  finish(flow: PendingOAuthFlow<T>): void {
+  finish(flow: PendingOAuthFlow<T, C>): void {
     const key = this.slotKey(flow.domain, flow.type)
     if (this.#currentGenerations.get(key) === flow.generation) this.#currentGenerations.delete(key)
   }
 
-  private create(flow: PendingOAuthFlow<T>, nowMs: number): void {
+  private create(flow: PendingOAuthFlow<T, C>, nowMs: number): void {
     this.prune(nowMs)
     const key = this.slotKey(flow.domain, flow.type)
     const replacesExisting = [...this.#flows.values()].some(existing =>
@@ -288,7 +299,7 @@ export class PendingOAuthFlows<T extends string> {
     state: OAuthFlowState<T>,
     browserNonce: string | undefined,
     nowMs = Date.now(),
-  ): PendingOAuthFlow<T> | null {
+  ): PendingOAuthFlow<T, C> | null {
     this.prune(nowMs)
     const flow = this.#flows.get(state.nonce)
     const requiresBrowserBinding = flow !== undefined && flow.browserNonce !== null

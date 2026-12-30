@@ -4,7 +4,7 @@ Canonry can read a Google Analytics 4 property through Google OAuth or a service
 
 ## Connect with MCP and Google OAuth
 
-Use a write-capable MCP connection to an instance with Google OAuth configured.
+Use a write-capable MCP connection and an instance administrator key. At localhost or an HTTPS installation, Canonry's built-in Google app can authorize read-only Analytics access without a Google Cloud project of your own. A configured own app still takes precedence.
 
 1. Call `canonry_ga_oauth_start` with the project name. Open the returned
    `authUrl` in your browser and grant access.
@@ -13,6 +13,14 @@ Use a write-capable MCP connection to an instance with Google OAuth configured.
 3. Pass the selected numeric `propertyId` to `canonry_ga_connect`. It verifies
    access with Google. Read `canonry_ga_status` to confirm the effective
    property. A project with a service account uses that account first.
+
+## Connect in the dashboard
+
+1. In project setup or Settings, select the project and open **Connect Google**.
+2. Under Google Analytics 4, choose **Sign in with Google** and consent to read-only access.
+3. List your properties, select the correct property, and choose **Connect & sync**. For an existing connection, choose **Sync now**.
+
+The broker at `connect.canonry.ai` exchanges and refreshes the tokens without storing them. The tokens and Google reports are stored on your Canonry install; reports go directly from Google. See [privacy](https://canonry.ai/privacy). You can still configure your own app, or connect a service account as below. Plain HTTP on a remote host requires an own OAuth app.
 
 The steps below cover service-account setup in the web dashboard and CLI.
 

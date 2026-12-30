@@ -1,3 +1,4 @@
+import { GoogleConnectionPanel } from '../components/project/GoogleConnectionPanel.js'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -221,6 +222,9 @@ export function ProjectSetupTracker({
             </Link>
           ) : null}
         />
+        {isAdmin && <SetupTrackerRow id="setup-google" title="Google Search Console & Analytics" mark="idle">
+          <GoogleConnectionPanel projectName={projectName} />
+        </SetupTrackerRow>}
         <AgentReadinessRow
           projectName={projectName}
           projectId={project?.id ?? null}

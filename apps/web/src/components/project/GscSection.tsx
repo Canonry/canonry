@@ -20,7 +20,7 @@ import { ActionMenu } from '../shared/ActionMenu.js'
 import { SitemapsCard } from './SitemapsCard.js'
 import { GSC_CHART_METRICS, type GscChartMetric } from './gsc-chart-metrics.js'
 import { GscLiveReport } from './GscLiveReport.js'
-import { isGscPlatformProperty } from '@canonry/canonry-contracts'
+import { GoogleApps, type GoogleApp, isGscPlatformProperty } from '@canonry/canonry-contracts'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import {
   CHART_NEUTRAL,
@@ -77,6 +77,7 @@ import {
 } from '../../queries/mutations.js'
 import { GSC_STALE_MS } from '../../queries/query-client.js'
 import { invalidateProjectQueryDomain, PROJECT_QUERY_DOMAINS } from '../../queries/query-invalidation.js'
+import { googleSignInApp } from '../../lib/google-sign-in.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 
 export const GSC_MANAGED_EMPTY_COPY = 'Search Console is not connected yet. Your Canonry team can set this up.'
@@ -232,7 +233,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const { isAdmin } = useAccount()
   const publicDemo = isPublicDemo()
   const sectionLoadRevision = useRef(0)
-  const [googleConfigured, setGoogleConfigured] = useState(false)
+  const [googleApp, setGoogleApp] = useState<GoogleApp | null>(null)
+  const googleConfigured = googleApp !== null
   const [connections, setConnections] = useState<ApiGoogleConnection[]>([])
   const [properties, setProperties] = useState<ApiGoogleProperty[]>([])
   const [performance, setPerformance] = useState<ApiGscPerformanceRow[]>([])
@@ -405,6 +407,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }
 
   const gscConn = connections.find((c) => c.connectionType === 'gsc')
+  const builtInSignIn = gscConn?.googleApp === GoogleApps.canonry
   const canUseLiveReport = Boolean(gscConn && !isEmbed() && (publicDemo || isAdmin))
   const canSaveProperty = !propertiesLoading && !savingProperty && Boolean(selectedProperty)
     && properties.some(site => site.siteUrl === selectedProperty)
@@ -773,7 +776,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
       ])
       // Settings can settle after a newer read has already replaced the grant.
       if (revision !== sectionLoadRevision.current) return
-      setGoogleConfigured(Boolean(settings?.google?.configured))
+      setGoogleApp(googleSignInApp(settings?.google, 'gsc'))
       const currentConn = (conns ?? connections).find((c) => c.connectionType === 'gsc')
       if (conns) {
         setConnections(conns)
@@ -1097,19 +1100,20 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
               <div className="mt-3">
                 <p className="text-copy-14 text-neutral">
                   {googleConfigured
-                    ? 'Generate a Google OAuth link for this project and have the client sign in with a Google account that already has access to the correct Search Console property. Disconnecting keeps a property\'s saved history. It returns when you select that property again.'
+                    ? 'Sign in with a Google account that already has access to your Search Console property. Disconnecting keeps its saved history.'
                     : 'Set Google OAuth client credentials first. Once configured, you can generate a consent link for this project domain.'}
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   {googleConfigured ? (
                     <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={asyncHandler(handleConnect)}>
-                      {connecting ? 'Opening\u2026' : 'Connect Google Search Console'}
+                      {connecting ? 'Opening\u2026' : googleApp === GoogleApps.canonry ? 'Sign in with Google' : 'Connect Google Search Console'}
                     </Button>
                   ) : (
                     <Button type="button" variant="outline" size="sm" asChild>
                       <Link to="/settings">Open Settings</Link>
                     </Button>
                   )}
+                  {googleApp === GoogleApps.canonry && <p className="text-copy-13 text-secondary">Read-only. No Google Cloud project needed. <a href="https://canonry.ai/privacy" className="text-link hover:underline" target="_blank" rel="noreferrer">How Google sign-in works</a>.</p>}
                   {!googleConfigured && (
                     <p className="text-copy-13 text-muted">The same Google OAuth app credentials are shared across all projects.</p>
                   )}
@@ -1482,7 +1486,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={requestingIndexing}
+                        disabled={requestingIndexing || builtInSignIn}
                         onClick={() => void handleRequestIndexingAllUnindexed()}
                       >
                         {requestingIndexing ? 'Requesting\u2026' : `Request indexing (${coverage.notIndexed.length})`}
@@ -1704,7 +1708,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                disabled={requestingIndexing}
+                                disabled={requestingIndexing || builtInSignIn}
                                 onClick={() => void handleRequestIndexing(group.urls.map((u) => u.url))}
                               >
                                 {requestingIndexing ? 'Requesting\u2026' : `Request indexing (${group.count})`}
@@ -1728,7 +1732,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                                       <button
                                         type="button"
                                         className="text-button-14 text-muted hover:text-strong transition-colors"
-                                        disabled={requestingIndexing}
+                                        disabled={requestingIndexing || builtInSignIn}
                                         onClick={() => void handleRequestIndexing([row.url])}
                                         title="Request indexing"
                                       >
@@ -1821,8 +1825,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                 canSubmit={canSubmitSitemaps}
                 submitBlocked={gscConn ? (
                   <>
-                    <InfoTooltip tone="caution" label="Read-only access" text="Canonry's Google access can read Search Console but not submit sitemaps. Reconnect to allow submitting." />
-                    <Button type="button" variant="outline" size="sm" onClick={asyncHandler(handleConnect)}>Reconnect</Button>
+                    <InfoTooltip tone="caution" label="Read-only access" text={builtInSignIn ? 'The built-in sign-in is read-only. Configure your own Google app to submit sitemaps.' : "Canonry's Google access can read Search Console but not submit sitemaps. Reconnect to allow submitting."} />
+                    {builtInSignIn && googleApp !== GoogleApps.own ? <Button asChild variant="outline" size="sm"><Link to="/settings">Use your own Google app</Link></Button> : <Button type="button" variant="outline" size="sm" onClick={asyncHandler(handleConnect)}>Reconnect</Button>}
                   </>
                 ) : undefined}
                 onSubmit={handleSubmitSitemaps}

@@ -189,7 +189,7 @@ describe('provider settings lifecycle through the running host', () => {
       expect(body.providerConnectionsUnavailable).toEqual(unreadable)
       expect(body.providers.find(provider => provider.name === 'local')).toMatchObject({ configured: true, model: 'local-custom' })
       expect(body.providerCatalog.some(entry => entry.name === 'local')).toBe(true)
-      expect(body.google).toEqual({ configured: false })
+      expect(body.google).toEqual({ configured: false, builtInSources: ['gsc', 'ga4'] })
       expect(body.bing).toEqual({ configured: false, oauth: { configured: false, redirectUri: expect.any(String) } })
       // The editor's own read refuses with the same typed reason.
       const single = await request('GET', 'local')

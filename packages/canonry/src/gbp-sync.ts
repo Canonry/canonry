@@ -202,7 +202,7 @@ export async function executeGbpSync(
     const expiresAt = conn.tokenExpiresAt ? new Date(conn.tokenExpiresAt).getTime() : 0
     if (Date.now() > expiresAt - 5 * 60 * 1000) {
       const before = { ...conn }
-      const tokens = await refreshAccessToken(clientId, clientSecret, before.refreshToken!)
+      const tokens = await refreshAccessToken({ clientId, clientSecret }, before.refreshToken!)
       requireRunningSync(db, running)
       const currentProject = db.select({ canonicalDomain: projects.canonicalDomain })
         .from(projects).where(eq(projects.id, projectId)).get()

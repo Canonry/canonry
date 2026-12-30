@@ -135,7 +135,7 @@ describe('Google repairs', () => {
     const unknown = 'Reconnect Google Search Console from the project. From the CLI: `canonry google connect <project>`. The saved data and property stay.'
     expect(googleAppRefusedRepair('gsc', undefined, 'invalid_client')).toEqual({
       summary: 'The stored Google credentials are no longer valid (token refresh failed: invalid_client).',
-      remediation: `Make sure that the client ID and secret of the Google app are correct. ${unknown}`,
+      remediation: `If you use your own Google app, make sure that its client ID and secret are correct. ${unknown}`,
     })
     expect(googleAppRefusedRepair('gsc', undefined, 'The client <b>x</b>').summary)
       .toBe('The stored Google credentials are no longer valid (token refresh failed).')

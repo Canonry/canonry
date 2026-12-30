@@ -77,7 +77,7 @@ import type {
   GtmContainerSnapshot,
   GtmDtoAdapterOptions,
 } from '@canonry/canonry-integration-google-tag-manager'
-import { refreshAccessToken } from '@canonry/canonry-integration-google'
+import { refreshAccessToken, type GoogleClient } from '@canonry/canonry-integration-google'
 import type { GoogleTokenResponse } from '@canonry/canonry-integration-google'
 import type {
   CanonryConfig,
@@ -115,8 +115,7 @@ export interface GoogleMarketingRuntimeOptions {
   now?: () => Date
   randomUUID?: () => string
   refreshAccessToken?: (
-    clientId: string,
-    clientSecret: string,
+    client: GoogleClient,
     refreshToken: string,
   ) => Promise<GoogleTokenResponse>
 }
@@ -693,7 +692,7 @@ class ConfigCredentialStore implements GoogleMarketingCredentialStore {
     }
 
     const generationBeforeRefresh = credentialGeneration(connection)
-    const tokens = await this.#refresh(auth.clientId, auth.clientSecret, connection.refreshToken)
+    const tokens = await this.#refresh({ clientId: auth.clientId, clientSecret: auth.clientSecret }, connection.refreshToken)
     if (
       typeof tokens.access_token !== 'string' ||
       tokens.access_token.trim() === '' ||

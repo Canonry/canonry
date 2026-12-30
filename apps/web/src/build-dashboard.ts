@@ -961,7 +961,10 @@ export function buildSettingsVm(apiSettings?: ApiSettings | null): SettingsVm {
         ...(connection ? { revision: connection.revision, lastTest: connection.lastTest ?? null } : {}),
       }
     }),
-    google: { state: apiSettings?.google?.configured ? 'ready' : 'needs-config' },
+    google: {
+      state: apiSettings?.google?.configured ? 'ready' : 'needs-config',
+      builtInSources: apiSettings?.google?.builtInSources,
+    },
     bing: { state: apiSettings?.bing?.configured ? 'ready' : 'needs-config' },
     selfHostNotes: [
       // Paths name the folder by how it is chosen: a server started with

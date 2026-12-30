@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { googleConnectionTypeSchema } from './google.js'
 import { providerQuotaPolicySchema } from './provider.js'
 import { providerKindSchema, providerWorkflowSchema } from './provider-eligibility.js'
 import { providerSelectionKindSchema } from './provider-routes.js'
@@ -239,6 +240,14 @@ export const integrationSettingsSummaryDtoSchema = z.object({
 })
 export type IntegrationSettingsSummaryDto = z.infer<typeof integrationSettingsSummaryDtoSchema>
 
+/** Google's settings: whether the instance's own app is saved, and what works without one. Never a secret. */
+export const googleSettingsSummaryDtoSchema = integrationSettingsSummaryDtoSchema.extend({
+  configured: z.boolean().describe("Whether your own Google app is saved. It serves every Google source and always comes first."),
+  builtInSources: z.array(googleConnectionTypeSchema).optional()
+    .describe('The sources that can also sign in without your own app, through the built-in read-only one. Available at localhost over HTTP or HTTPS.'),
+})
+export type GoogleSettingsSummaryDto = z.infer<typeof googleSettingsSummaryDtoSchema>
+
 /** Bing's settings: whether a key or a connection is saved, and the app people sign in through. Never a secret. */
 export const bingSettingsSummaryDtoSchema = integrationSettingsSummaryDtoSchema.extend({
   oauth: z.object({
@@ -289,7 +298,7 @@ export const settingsDtoSchema = z.object({
   providerConnections: z.array(providerConnectionSettingsDtoSchema).optional(),
   providerConnectionsUnavailable: providerConnectionsUnavailableDtoSchema.optional()
     .describe('Present instead of providerConnections, for the same install administrator, when the host could not build that list. Every other settings field is still returned.'),
-  google: integrationSettingsSummaryDtoSchema,
+  google: googleSettingsSummaryDtoSchema,
   bing: bingSettingsSummaryDtoSchema,
 })
 export type SettingsDto = z.infer<typeof settingsDtoSchema>

@@ -1,3 +1,6 @@
+import { GoogleConnectionPanel } from '../components/project/GoogleConnectionPanel.js'
+import { GoogleApps } from '@canonry/canonry-contracts'
+import { googleSignInApp } from '../lib/google-sign-in.js'
 import { useState } from 'react'
 
 import { Button } from '../components/ui/button.js'
@@ -37,6 +40,7 @@ function SettingsPageBody() {
   const healthQuery = useHealth(enableLiveStatus, contextDashboard?.health, Boolean(settings))
   const healthSnapshot = healthQuery.data ?? contextDashboard?.health ?? CHECKING_HEALTH_SNAPSHOT
 
+  const [googleProject, setGoogleProject] = useState('')
   const [configuringGoogle, setConfiguringGoogle] = useState(false)
   const [configuringBing, setConfiguringBing] = useState(false)
   const [bingApiKey, setBingApiKey] = useState('')
@@ -55,6 +59,8 @@ function SettingsPageBody() {
   const projects = dashboard?.projects ?? contextDashboard?.dashboard?.projects ?? []
   const googleReady = settings.google.state === 'ready'
   const bingReady = settings.bing.state === 'ready'
+  const googleBuiltin = googleSignInApp({ configured: googleReady, builtInSources: settings.google.builtInSources }, 'gsc') === GoogleApps.canonry
+  const selectedGoogleProject = projects.find(item => item.project.name === googleProject)?.project.name ?? projects[0]?.project.name ?? ''
 
   return (
     <div className="page-container">
@@ -74,15 +80,23 @@ function SettingsPageBody() {
           </div>
           <div className="divide-y divide-default">
             <SettingsConnectionRow
-              title="Google OAuth"
-              purpose="One app credential for Search Console, Business Profile, Google Ads and Tag Manager."
-              status={<ToneBadge tone={googleReady ? 'neutral' : 'caution'}>{googleReady ? 'Configured' : 'Not configured'}</ToneBadge>}
+              title="Google Search Console & Analytics"
+              purpose="Sign in with Google to read search and site traffic data. Your own app is optional for read-only access."
+              status={<ToneBadge tone={googleReady ? 'neutral' : 'caution'}>{googleReady ? 'Own app configured' : googleBuiltin ? 'Read-only sign-in available' : 'Not configured'}</ToneBadge>}
               action={(
                 <Button type="button" variant="outline" size="sm" onClick={() => setConfiguringGoogle(!configuringGoogle)}>
-                  {configuringGoogle ? 'Cancel' : googleReady ? 'Update OAuth app' : 'Configure Google OAuth'}
+                  {configuringGoogle ? 'Cancel' : googleReady ? 'Update OAuth app' : 'Configure your own Google app'}
                 </Button>
               )}
             >
+              {selectedGoogleProject && <div className="mt-3 max-w-xl space-y-3">
+                <label className="block text-label-14 text-heading">Google connection project
+                  <select className="setup-input mt-1 w-full" value={selectedGoogleProject} onChange={event => setGoogleProject(event.target.value)}>
+                    {projects.map(item => <option key={item.project.name} value={item.project.name}>{item.project.displayName ?? item.project.name}</option>)}
+                  </select>
+                </label>
+                <GoogleConnectionPanel key={selectedGoogleProject} projectName={selectedGoogleProject} />
+              </div>}
               {configuringGoogle && <GoogleOAuthConfigForm onSaved={() => { setConfiguringGoogle(false) }} />}
             </SettingsConnectionRow>
 

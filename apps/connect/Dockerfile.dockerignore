@@ -1,0 +1,12 @@
+.git
+.codex
+.claude
+.agents
+node_modules
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/.env.*
+**/*.log
+.tmp

@@ -3641,7 +3641,7 @@ const routeCatalog: OpenApiOperation[] = [
       },
     },
     responses: {
-      200: jsonResponse('Google settings updated.', 'IntegrationSettingsSummaryDto'),
+      200: jsonResponse('Google settings updated.', 'GoogleSettingsSummaryDto'),
       400: errorResponse('Invalid Google settings.'),
       501: errorResponse('Google settings updates are not supported.'),
     },

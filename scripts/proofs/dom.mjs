@@ -728,8 +728,8 @@ export function domClaims() {
     check(project + 'GscSection', 'GscWorkspace', 'handleSaveProperty',
       '(and selectedProperty properties__some_siteUrl_equals__selectedProperty (not (or propertiesLoading savingProperty)))', { expand: ['canSaveProperty'] })
     check(project + 'GscSection', 'GscWorkspace', 'handleSync', '(and gscConn_propertyId (not triggerGscSyncMutation_isPending))')
-    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexing', '(not requestingIndexing)', { count: 2 })
-    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexingAllUnindexed', '(not requestingIndexing)')
+    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexing', '(and (not requestingIndexing) (not builtInSignIn))', { count: 2 })
+    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexingAllUnindexed', '(and (not requestingIndexing) (not builtInSignIn))')
     check(project + 'ActivitySection', 'Ga4ConnectForm', 'handleConnect', '(and propertyId__trim keyJson (not connecting))')
     check(project + 'SeoDataSection', 'SeoProfileWorkspace', 'refresh',
       '(and overview_data context_available connection (not (or busy active)))')

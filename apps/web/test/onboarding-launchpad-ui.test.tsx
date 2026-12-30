@@ -309,6 +309,7 @@ test('saving the website creates the project and opens its setup, starting no sc
   // The project's own tracker: each track starts from its own button.
   expect(await within(await findRow('Agent Readiness')).findByRole('button', { name: 'Run audit scan' })).toBeTruthy()
   expect(screen.getByText('Example Brand · example.com')).toBeTruthy()
+  expect(within(await findRow('Google Search Console & Analytics')).getByRole('button', {name: 'Connect Google'})).toBeTruthy()
 
   expect(nonTelemetryWrites(api.requests)).toEqual(['POST /api/v1/projects'])
   const create = api.requests.find(request => request.method === 'POST' && request.path === '/api/v1/projects')!

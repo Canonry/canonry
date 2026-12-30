@@ -181,7 +181,7 @@ it.each([
   const db = setup({ kind })
   const saveConfigPatch = vi.fn()
   let refusal: unknown
-  refreshAccessTokenMock.mockImplementationOnce(async (_clientId: string, _secret: string, _refreshToken: string, options?: { beforeRequest?: () => void }) => {
+  refreshAccessTokenMock.mockImplementationOnce(async (_client: unknown, _refreshToken: string, options?: { beforeRequest?: () => void }) => {
     // The client runs this check before each attempt, a retry included
     // (oauth.test.ts). Here the mock calls it as the client would: once while
     // the run is running, which passes, and again after the cancel, which

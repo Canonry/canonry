@@ -10864,6 +10864,10 @@ export type GoogleConnectionDto = {
      * Non-secret identifier that changes when Google is reauthorized. Older connections may omit it.
      */
     grantId?: string;
+    /**
+     * The Google app this connection signed in with: own (saved in Settings) or canonry (built in, read-only).
+     */
+    googleApp?: 'own' | 'canonry';
     scopes: Array<string>;
     createdAt: string;
     updatedAt: string;
@@ -12445,8 +12449,15 @@ export type IndexingRequestResponseDto = {
     }>;
 };
 
-export type IntegrationSettingsSummaryDto = {
+export type GoogleSettingsSummaryDto = {
+    /**
+     * Whether your own Google app is saved. It serves every Google source and always comes first.
+     */
     configured: boolean;
+    /**
+     * The sources that can also sign in without your own app, through the built-in read-only one. Available at localhost over HTTP or HTTPS.
+     */
+    builtInSources?: Array<'gsc' | 'ga4' | 'gbp'>;
 };
 
 export type KeywordDto = {
@@ -20878,7 +20889,14 @@ export type SettingsDto = {
         message: string;
     };
     google: {
+        /**
+         * Whether your own Google app is saved. It serves every Google source and always comes first.
+         */
         configured: boolean;
+        /**
+         * The sources that can also sign in without your own app, through the built-in read-only one. Available at localhost over HTTP or HTTPS.
+         */
+        builtInSources?: Array<'gsc' | 'ga4' | 'gbp'>;
     };
     bing: {
         configured: boolean;
@@ -35270,7 +35288,7 @@ export type PutApiV1SettingsGoogleResponses = {
     /**
      * Google settings updated.
      */
-    200: IntegrationSettingsSummaryDto;
+    200: GoogleSettingsSummaryDto;
 };
 
 export type PutApiV1SettingsGoogleResponse = PutApiV1SettingsGoogleResponses[keyof PutApiV1SettingsGoogleResponses];

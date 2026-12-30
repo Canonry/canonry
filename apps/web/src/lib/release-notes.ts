@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.208.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Connect Search Console and Analytics with Google',
+      text: 'Sign in with Google during project setup or in Settings, choose your property and sync. No Google Cloud project needed for read-only access. You can still use an app of your own for other Google sources, sitemap submissions and indexing requests.',
+      command: 'canonry google connect <project>',
+    }] : [],
+  },
+  {
     version: '7.207.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Keep checkout and account details out of Vercel traffic',

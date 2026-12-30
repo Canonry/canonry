@@ -1,3 +1,4 @@
+import { GoogleConnectionPanel } from './GoogleConnectionPanel.js'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, RefreshCw, Unplug, Upload, X } from 'lucide-react'
@@ -1859,7 +1860,7 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
     <Card className="surface-card p-6">
       <h3 className="text-heading-16 text-primary mb-1">Connect Google Analytics 4</h3>
       <p className="text-copy-14 text-secondary mb-5">
-        Connect a GA4 property to see traffic data for this project. You'll need a service account key file from Google Cloud Console.
+        Sign in with Google or connect a service account to see traffic data for this project.
       </p>
 
       {error && (
@@ -1867,6 +1868,9 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
           {error}
         </div>
       )}
+
+      <GoogleConnectionPanel projectName={projectName} sources={['ga4']} onConnected={onConnected} />
+      <h4 className="mt-4 text-heading-14 text-heading">Use a service account instead</h4>
 
       {/* Step 1 — Property ID */}
       <div className="mb-4">

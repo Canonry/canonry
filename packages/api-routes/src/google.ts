@@ -35,6 +35,15 @@ import {
   inclusiveDayCount,
   percentOf,
   shiftIsoCalendarDate,
+  CANONRY_GOOGLE_APP_SOURCES,
+  GoogleApps,
+  builtInGoogleSignInOff,
+  googleAppForSignIn,
+  googleAppOfConnection,
+  googleOwnAppNeeded,
+  googleSignInNeedsSafeAddress,
+  isGoogleSignInReturnAddress,
+  type GoogleApp,
   classifyOutcomeError,
   FeatureNames,
   OutcomeReasonCodes,
@@ -64,7 +73,7 @@ import { madeByAnotherProject, ownsConnectionAlone, reconnectProject, resolvePro
 import type { ScheduledSyncClaim } from './helpers.js'
 import { startRouteOutcome } from './feature-outcome.js'
 import { verifySignedGoogleOAuthState } from './google-oauth-state.js'
-import { escapeHtml, PendingOAuthFlows } from './oauth-flow.js'
+import { createPkcePair, escapeHtml, PendingOAuthFlows } from './oauth-flow.js'
 import {
   connectionRoute,
   oauthStateAttribution,
@@ -163,6 +172,8 @@ function gscToday(): string {
 }
 import {
   getAuthUrl,
+  getSignInServiceUrl,
+  type GoogleClient,
   exchangeCode,
   refreshAccessToken, commitGoogleTokenRefresh,
   listSites,
@@ -257,8 +268,14 @@ function resolveGoogleOAuthRedirectUri(
   return redirectUri
 }
 
+/** The app that asked and the PKCE verifier. The callback uses these, even if Settings changed meanwhile. */
+interface GoogleSignInContext {
+  googleApp: GoogleApp
+  codeVerifier: string
+}
+
 /** Google's pending sign-ins, shared with the sibling routes that disconnect one of its connections. */
-export function createPendingGoogleOAuthFlows(): PendingOAuthFlows<GoogleConnectionType> {
+export function createPendingGoogleOAuthFlows(): PendingOAuthFlows<GoogleConnectionType, GoogleSignInContext> {
   return new PendingOAuthFlows(['gsc', 'ga4', 'gbp'], { name: 'Google', cookiePrefix: 'canonry_google_oauth_' })
 }
 
@@ -319,6 +336,8 @@ export interface GoogleConnectionRecord {
   accessToken?: string
   refreshToken?: string | null
   tokenExpiresAt?: string | null
+  /** The Google app that signed in, and the only one that can refresh the token. Absent on older rows, which used the saved app. */
+  googleApp?: GoogleApp
   scopes?: string[]
   /**
    * Project ID that first established this connection. `null`/`undefined` on
@@ -366,6 +385,7 @@ function googleConnectionDto(connection: GoogleConnectionRecord) {
     propertyId: connection.propertyId ?? null,
     sitemapUrl: connection.sitemapUrl ?? null,
     grantId: connection.grantId,
+    googleApp: connection.googleApp ?? GoogleApps.own,
     scopes: connection.scopes ?? [],
     createdAt: connection.createdAt,
     updatedAt: connection.updatedAt,
@@ -386,7 +406,12 @@ export interface GoogleConnectionStore {
 
 export interface GoogleRoutesOptions {
   claimScheduledSync?: ScheduledSyncClaim
+  /** The app saved in Settings. */
   getGoogleAuthConfig?: () => { clientId?: string; clientSecret?: string }
+  /** The address of the service that signs in with Canonry's own Google app. Without it, only the saved app can. */
+  googleSignInService?: string
+  /** What that app may read here (`canonryGoogleAppSources`). Defaults to the sources that Google approved. */
+  googleSignInSources?: readonly GoogleConnectionType[]
   googleConnectionStore?: GoogleConnectionStore
   /**
    * GA4 service-account connections. A project's service account outranks the
@@ -402,15 +427,14 @@ export interface GoogleRoutesOptions {
   /** API route prefix (default: '/api/v1') */
   routePrefix?: string
   /** Shared pending-flow store so sibling routes (e.g. GA4 disconnect) can revoke in-flight Google OAuth starts. */
-  pendingOAuthFlows?: PendingOAuthFlows<GoogleConnectionType>
+  pendingOAuthFlows?: PendingOAuthFlows<GoogleConnectionType, GoogleSignInContext>
 }
 
 async function getValidToken(
   store: GoogleConnectionStore,
   domain: string,
   connectionType: GoogleConnectionType,
-  clientId: string,
-  clientSecret: string,
+  client: GoogleClient,
 ): Promise<{ accessToken: string; connectionId: string; propertyId: string | null }> {
   const conn = store.getConnection(domain, connectionType)
 
@@ -427,7 +451,7 @@ async function getValidToken(
   if (Date.now() > expiresAt - fiveMinutes) {
     // Some stores update records in place. Snapshot the grant before releasing control to Google.
     const before = { ...conn }
-    const tokens = await refreshAccessToken(clientId, clientSecret, conn.refreshToken)
+    const tokens = await refreshAccessToken(client, conn.refreshToken)
     const updated = commitGoogleTokenRefresh(before, store.getConnection(domain, connectionType), tokens,
       patch => store.updateConnection(domain, connectionType, patch))
     return { ...updated, connectionId: `${domain}:${connectionType}` }
@@ -621,7 +645,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       const store = opts.googleConnectionStore
       const auth = opts.getGoogleAuthConfig?.()
       if (!store || !auth?.clientId || !auth.clientSecret) throw validationError('Google connection is not configured.')
-      return (await getValidToken(store, domain, 'gbp', auth.clientId, auth.clientSecret)).accessToken
+      return (await getValidToken(store, domain, 'gbp', { clientId: auth.clientId, clientSecret: auth.clientSecret })).accessToken
     },
     captureReviewGrant: domain => {
       const store = requireConnectionStore()
@@ -635,8 +659,25 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     },
   })
 
-  function getAuthConfig() {
-    return opts.getGoogleAuthConfig?.() ?? {}
+  /** The client of the app saved in Settings, or null when there is none. */
+  function ownClient() {
+    const { clientId, clientSecret } = opts.getGoogleAuthConfig?.() ?? {}
+    return clientId && clientSecret ? { clientId, clientSecret } : null
+  }
+
+  /** The client of one Google app for one source, or null when this server does not have it. */
+  function googleClient(googleApp: GoogleApp, type: GoogleConnectionType): GoogleClient | null {
+    if (googleApp === GoogleApps.own) return ownClient()
+    return opts.googleSignInService && (opts.googleSignInSources ?? CANONRY_GOOGLE_APP_SOURCES).includes(type) ? { signInService: opts.googleSignInService } : null
+  }
+
+  /** The client of the app that a source's connection signed in with. */
+  function requireGoogleClient(domain: string, type: GoogleConnectionType) {
+    const connection = opts.googleConnectionStore?.getConnection(domain, type)
+    const googleApp = googleAppOfConnection(connection !== undefined, connection?.googleApp, ownClient() !== null)
+    const client = googleClient(googleApp, type)
+    if (client) return client
+    throw connection && googleApp === GoogleApps.canonry ? builtInGoogleSignInOff(type) : googleOAuthNotConfigured(type)
   }
 
   function requireConnectionStore(): GoogleConnectionStore {
@@ -710,13 +751,13 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const integration = googleIntegration((request.body as { type?: unknown } | undefined)?.type)
     return integration ? { integration, action: 'connect' } : undefined
   }, async (request, reply, attempt) => {
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
-    if (!googleClientId || !googleClientSecret) {
-      // Business Profile connects through this route too (`canonry gbp connect`),
-      // so the next step names the source the request was for. A type this
-      // route refuses below reads as Search Console, its default.
-      throw googleOAuthNotConfigured(googleIntegration((request.body as { type?: unknown } | undefined)?.type) ?? 'gsc')
-    }
+    // Business Profile connects through this route too (`canonry gbp connect`),
+    // so the next step names the source the request was for. A type this
+    // route refuses below reads as Search Console, its default.
+    const source = googleIntegration((request.body as { type?: unknown } | undefined)?.type) ?? 'gsc'
+    const ownApp = ownClient()
+    const service = googleClient(GoogleApps.canonry, source) ? opts.googleSignInService : undefined
+    if (!ownApp && !service) throw googleOAuthNotConfigured(source)
 
     const { type, propertyId, publicUrl } = request.body ?? {}
     if (!type || (type !== 'gsc' && type !== 'ga4' && type !== 'gbp')) {
@@ -748,7 +789,17 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
 
     const redirectUri = resolveGoogleOAuthRedirectUri(request, request.params.name, publicUrl, opts)
 
-    const scopes = scopesForConnectionType(type)
+    const chosen = googleAppForSignIn(ownApp !== null, service !== undefined, isGoogleSignInReturnAddress(redirectUri))
+    const pkce = createPkcePair()
+    let authorizeUrl: (state: string) => string
+    if (chosen === GoogleApps.own && ownApp) {
+      authorizeUrl = state => getAuthUrl(ownApp.clientId, redirectUri, scopesForConnectionType(type), state, pkce.challenge)
+    } else if (chosen === GoogleApps.canonry && service) {
+      // The service asks for read-only access and nothing more.
+      authorizeUrl = state => getSignInServiceUrl(service, type, redirectUri, state, pkce.challenge)
+    } else {
+      throw googleSignInNeedsSafeAddress(source)
+    }
     const authUrl = pendingOAuthFlows.start(request, reply, {
       project,
       type,
@@ -757,7 +808,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       callbackPath: `${(opts.routePrefix ?? '/api/v1').replace(/\/$/, '')}/google/callback`,
       instanceAdministrator: adminGrant,
       stateSecret,
-      authorizeUrl: state => getAuthUrl(googleClientId, redirectUri, scopes, state),
+      authorizeUrl,
+      context: { googleApp: chosen, codeVerifier: pkce.verifier },
     })
     attempt.started()
     return { authUrl, redirectUri }
@@ -791,12 +843,6 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   ) {
     reply.header('cache-control', 'no-store')
     reply.header('referrer-policy', 'no-referrer')
-
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
-    if (!googleClientId || !googleClientSecret) {
-      attempt.failed(undefined, 'UNSUPPORTED')
-      return reply.status(500).send('Google OAuth not configured')
-    }
 
     const store = requireConnectionStore()
 
@@ -860,8 +906,14 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     }
 
     const { domain, type, propertyId, redirectUri, projectId, projectName } = parsedState
+    const { googleApp, codeVerifier } = pending.context
 
     try {
+      const client = googleClient(googleApp, type)
+      if (!client) {
+        attempt.failed(undefined, 'UNSUPPORTED')
+        return reply.status(500).send('Google OAuth not configured')
+      }
       // Re-resolve the initiating project at callback time and refuse the
       // attach if the project has been deleted or renamed-against-canonical
       // since the OAuth flow started. This blocks the most direct takeover
@@ -890,7 +942,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
 
       let tokens
       try {
-        tokens = await exchangeCode(googleClientId, googleClientSecret, code, redirectUri)
+        tokens = await exchangeCode(client, code, redirectUri, codeVerifier)
       } catch (err) {
         attempt.failed(err)
         const msg = describeError(err)
@@ -901,7 +953,9 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
             <p><strong>Redirect URI used:</strong><br>
               <code style="background:#1e1e1e;color:#e0e0e0;padding:4px 8px;border-radius:4px">${escapeHtml(redirectUri)}</code>
             </p>
-            <p>Ensure this URI is listed in your <a href="https://console.cloud.google.com/apis/credentials" target="_blank">Google Cloud Console</a> OAuth client's authorized redirect URIs.</p>
+            ${googleApp === GoogleApps.canonry
+              ? '<p>Go back to Canonry and connect again.</p>'
+              : `<p>Ensure this URI is listed in your <a href="https://console.cloud.google.com/apis/credentials" target="_blank">Google Cloud Console</a> OAuth client's authorized redirect URIs.</p>`}
             <p style="color:#888">You can close this tab.</p>
           </body></html>`,
         )
@@ -944,6 +998,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       // A project that takes a connection over never goes on with the token of
       // the Google account that signed in for the project before it.
       const takesOver = !!existing?.createdByProjectId && existing.createdByProjectId !== projectId
+      // Google refreshes a token only for the app that asked for it.
+      const changesApp = existing !== undefined && (existing.googleApp ?? GoogleApps.own) !== googleApp
       changeConnection(type, domain, existing?.propertyId, nextPropertyId, (tx) => {
         store.upsertConnection({
           domain,
@@ -952,7 +1008,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
           ...(type === 'gsc' ? { sitemapUrl: retainedGscSitemap(existing, nextPropertyId) } : {}),
           grantId: crypto.randomUUID(),
           accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token ?? (takesOver ? null : existing?.refreshToken) ?? null,
+          refreshToken: tokens.refresh_token ?? (takesOver || changesApp ? null : existing?.refreshToken) ?? null,
+          googleApp,
           tokenExpiresAt: expiresAt,
           scopes: tokens.scope?.split(' ') ?? [],
           createdByProjectId: projectId,
@@ -1044,16 +1101,12 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     // Search Console property the operator can see, other clients included.
     requireGooglePropertyDiscovery(request)
 
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
-    if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured()
-    }
-
     const store = requireConnectionStore()
 
     const project = resolveProject(app.db, request.params.name)
+    const client = requireGoogleClient(project.canonicalDomain, 'gsc')
     try {
-      const { accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret)
+      const { accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', client)
       const sites = await listSites(accessToken)
       return { sites }
     } catch (err) {
@@ -1087,11 +1140,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         throw validationError(`Choose at most ${GSC_DASHBOARD_MAX_DAYS} days for the Search Console dashboard.`)
       }
 
-      const { clientId, clientSecret } = getAuthConfig()
-      if (!clientId || !clientSecret) throw googleOAuthNotConfigured()
+      const client = requireGoogleClient(project.canonicalDomain, 'gsc')
       const store = requireConnectionStore()
       try {
-        const { accessToken, propertyId } = await getValidToken(store, project.canonicalDomain, 'gsc', clientId, clientSecret)
+        const { accessToken, propertyId } = await getValidToken(store, project.canonicalDomain, 'gsc', client)
         const siteUrl = platform ?? (propertyId && !isGscPlatformProperty(propertyId) ? propertyId : null)
         if (!siteUrl) throw gscPropertyNotSet(project.name)
         reply.header('Cache-Control', 'private, no-store')
@@ -1650,14 +1702,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     Params: { name: string }
     Body: { url: string }
   }>('/projects/:name/google/gsc/inspect', async (request) => {
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
-    if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured()
-    }
-
     const store = requireConnectionStore()
 
     const project = resolveProject(app.db, request.params.name)
+    const client = requireGoogleClient(project.canonicalDomain, 'gsc')
     const { url } = request.body ?? {}
     if (!url) {
       throw validationError('url is required')
@@ -1666,7 +1714,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const outcome = startRouteOutcome(app, FeatureNames.search_console, 'inspect')
     let result
     try {
-      const { accessToken, propertyId } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret)
+      const { accessToken, propertyId } = await getValidToken(store, project.canonicalDomain, 'gsc', client)
       if (!propertyId) {
         throw outcome.refuse(OutcomeReasonCodes.PROPERTY_NOT_FOUND, gscPropertyNotSet(project.name))
       }
@@ -2024,14 +2072,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     Params: { name: string }
     Querystring: { sitemapIndex?: string }
   }>('/projects/:name/google/gsc/sitemaps', async (request) => {
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
-    if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured()
-    }
-
     const store = requireConnectionStore()
 
     const project = resolveProject(app.db, request.params.name)
+    const client = requireGoogleClient(project.canonicalDomain, 'gsc')
     const conn = store.getConnection(project.canonicalDomain, 'gsc')
     if (!conn?.propertyId) {
       throw gscPropertyNotSet(project.name)
@@ -2041,7 +2085,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       throw validationError(`sitemapIndex must belong to the configured GSC property "${conn.propertyId}".`)
     }
     try {
-      const { accessToken, propertyId } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret)
+      const { accessToken, propertyId } = await getValidToken(store, project.canonicalDomain, 'gsc', client)
       if (!propertyId) {
         throw gscPropertyNotSet(project.name)
       }
@@ -2096,17 +2140,19 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     if (!(conn.scopes ?? []).includes(GSC_SCOPE)) {
       throw outcome.refuse(
         OutcomeReasonCodes.PERMISSION_MISSING,
-        gscReadOnlyScope(project.name),
+        conn.googleApp === GoogleApps.canonry
+          ? googleOwnAppNeeded('submit sitemaps', project.name, ownClient() !== null)
+          : gscReadOnlyScope(project.name),
       )
     }
 
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
-    if (!googleClientId || !googleClientSecret) {
+    const client = googleClient(conn.googleApp ?? GoogleApps.own, 'gsc')
+    if (!client) {
       throw outcome.refuse(OutcomeReasonCodes.NOT_CONNECTED, googleOAuthNotConfigured())
     }
     let accessToken: string
     try {
-      ({ accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret))
+      ({ accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', client))
     } catch (err) {
       outcome.report({ status: OutcomeStatuses.failed, ...gscOutcomeFailure(err) })
       throw gscErrorToAppError(err, 'Failed to authorize Search Console sitemap submission', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
@@ -2142,14 +2188,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
 
   // POST /projects/:name/google/gsc/discover-sitemaps
   app.post<{ Params: { name: string } }>('/projects/:name/google/gsc/discover-sitemaps', async (request) => {
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
-    if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured()
-    }
-
     const store = requireConnectionStore()
 
     const project = resolveProject(app.db, request.params.name)
+    const client = requireGoogleClient(project.canonicalDomain, 'gsc')
     const conn = store.getConnection(project.canonicalDomain, 'gsc')
     if (!conn) {
       throw notConnectedRefusal(validationError, 'No GSC connection found for this domain.', 'gsc', project.name)
@@ -2165,7 +2207,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const { propertyId, sitemapUrl: previousSitemap, createdByProjectId, createdAt, grantId } = conn
     let sitemaps
     try {
-      const { accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret)
+      const { accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', client)
       sitemaps = await listSitemaps(accessToken, propertyId)
     } catch (err) {
       throw gscErrorToAppError(err, 'Failed to discover Search Console sitemaps', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
@@ -2318,15 +2360,15 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     Params: { name: string }
     Body: { urls: string[]; allUnindexed?: boolean }
   }>('/projects/:name/google/indexing/request', async (request) => {
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
-    if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured()
-    }
-
     const store = requireConnectionStore()
 
     const project = resolveProject(app.db, request.params.name)
-    const { accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret).catch((err: unknown) => {
+    const client = requireGoogleClient(project.canonicalDomain, 'gsc')
+    const gscConnection = store.getConnection(project.canonicalDomain, 'gsc')
+    if (gscConnection?.googleApp === GoogleApps.canonry) {
+      throw googleOwnAppNeeded('request indexing', project.name, ownClient() !== null)
+    }
+    const { accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', client).catch((err: unknown) => {
       throw gscErrorToAppError(err, 'Failed to request indexing', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
     })
 
@@ -2588,11 +2630,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     Params: { name: string }
     Body: { selectAllNew?: boolean; accountName?: string; switchAccount?: boolean }
   }>('/projects/:name/gbp/locations/discover', async (request) => {
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
-    if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured('gbp')
-    }
     const project = resolveProject(app.db, request.params.name)
+    const client = requireGoogleClient(project.canonicalDomain, 'gbp')
     const store = requireConnectionStore()
 
     const parsed = gbpDiscoverRequestSchema.safeParse(request.body ?? {})
@@ -2608,7 +2647,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const current = currentProjectAccount(project.id)
 
     const { accessToken } = await getValidToken(
-      store, project.canonicalDomain, 'gbp', googleClientId, googleClientSecret,
+      store, project.canonicalDomain, 'gbp', client,
     )
 
     const fetchAccounts = async () => {
@@ -2739,18 +2778,15 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     // reach, not just this project's.
     assertNotProjectScoped(request, 'listing Business Profile accounts')
 
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
-    if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured('gbp')
-    }
     const project = resolveProject(app.db, request.params.name)
+    const client = requireGoogleClient(project.canonicalDomain, 'gbp')
     const store = requireConnectionStore()
     const conn = store.getConnection(project.canonicalDomain, 'gbp')
     if (!conn) {
       throw notConnectedRefusal(integrationNotConnected, 'No GBP connection found for this project.', 'gbp', project.name)
     }
     const { accessToken } = await getValidToken(
-      store, project.canonicalDomain, 'gbp', googleClientId, googleClientSecret,
+      store, project.canonicalDomain, 'gbp', client,
     )
     let accounts
     try {

@@ -366,7 +366,7 @@ describe('ga4 sync outcome', () => {
   const ENDED_ELSEWHERE = 'he Google sign-in ended. Reconnect Google Analytics 4 from the project that made the connection, which is another project with this domain. '
     + 'From the CLI: `canonry google connect <project> --type ga4`. The saved data and property stay.'
   const APP_REFUSED = 'he stored Google credentials are no longer valid (token refresh failed: invalid_client). '
-    + `Make sure that the client ID and secret of the Google app are correct. ${RECONNECT}`
+    + `If you use your own Google app, make sure that its client ID and secret are correct. ${RECONNECT}`
   const UNAUTHENTICATED = { error: { code: 401, message: 'Request had invalid authentication credentials.', status: 'UNAUTHENTICATED' } }
   const refusedReport = (body: object) => `GA4 API authentication failed — check service account permissions. ${JSON.stringify(body)}`
 

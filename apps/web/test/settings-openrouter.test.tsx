@@ -106,7 +106,7 @@ test.each(['ok', 'error'] as const)('shows every connection and %s service healt
   const health = screen.getByRole('region', { name: 'Service health' })
   expect(screen.queryByText('Search and browser connections', { selector: 'summary' })).toBeNull()
   expect(screen.queryByText('Service health', { selector: 'summary' })).toBeNull()
-  expect(within(connections).getByRole('heading', { name: 'Google OAuth' })).toBeTruthy()
+  expect(within(connections).getByRole('heading', { name: 'Google Search Console & Analytics' })).toBeTruthy()
   expect(within(connections).getByRole('heading', { name: 'Bing Webmaster Tools' })).toBeTruthy()
   const chrome = within(connections).getByRole('heading', { name: 'ChatGPT in Chrome' }).closest('#browser-connection') as HTMLElement
   expect(within(chrome).getByRole('button', { name: 'Configure' })).toBeTruthy()

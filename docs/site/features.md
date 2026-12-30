@@ -25,7 +25,7 @@ Compare properties, brands, locations and markets with separate branded and non-
 
 ## Organic search, indexing and site audits
 
-- **Google Search Console:** [Search performance, generative AI impressions and clicks, platform properties, indexing and sitemap inspections](/google-search-console-setup). CLI: [google](/cli/google). REST: [google](/api/google). MCP: [gsc](/tools/gsc).
+- **Google Search Console:** One-click read-only Google sign-in (no Google Cloud project), [Search performance, generative AI impressions and clicks, platform properties, indexing and sitemap inspections](/google-search-console-setup). CLI: [google](/cli/google). REST: [google](/api/google). MCP: [gsc](/tools/gsc).
 - **Bing Webmaster Tools and IndexNow:** [Search and index coverage](/bing-webmaster-setup), [indexing and page submissions](/indexing) and [sitemaps](/cli/sitemaps). CLI: [bing](/cli/bing), [indexnow](/cli/indexnow). REST: [bing](/api/bing), [indexnow](/api/indexnow), [sitemaps](/api/sitemaps). MCP: [bing](/tools/bing), [gsc](/tools/gsc).
 - **DataForSEO:** [Keyword demand, organic rankings by market, competitors and gaps](/seo-data). CLI: [seo](/cli/seo), [organic evidence](/cli/organic-evidence). REST: [seo](/api/seo). MCP: [seo](/tools/seo).
 - **Common Crawl:** Backlink and referring-domain evidence. CLI: [backlinks](/cli/backlinks). REST: [backlinks](/api/backlinks). MCP: stored backlink reads in [setup](/tools/setup). Workspace release downloads and refreshes have separate access requirements.
@@ -41,7 +41,7 @@ Connect [Cloudflare](/cloudflare-traffic-setup), [Cloud Run](/server-traffic#con
 
 ## Website analytics and conversions
 
-- **Google Analytics 4:** [AI and social referrals, attribution, landing-page and conversion evidence](/google-analytics-setup). CLI: [ga](/cli/ga). REST: [ga4](/api/ga4). MCP: [ga](/tools/ga).
+- **Google Analytics 4:** One-click read-only Google sign-in, [AI and social referrals, attribution, landing-page and conversion evidence](/google-analytics-setup). CLI: [ga](/cli/ga). REST: [ga4](/api/ga4). MCP: [ga](/tools/ga).
 - **Amplitude:** [Web analytics provider setup](/web-analytics/amplitude), aggregate AI referrals by engine, date and landing page. CLI: [web-analytics](/cli/web-analytics). REST: [web-analytics](/api/web-analytics). MCP: [web-analytics](/tools/web-analytics) for reads and sync; secret-bearing connect and disconnect stay on CLI and REST.
 - [Read traffic through to conversions](/traffic). A server-side assistant fetch is not a website visit, and a visit is not proof of a sale.
 

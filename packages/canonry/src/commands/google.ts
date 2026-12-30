@@ -1,4 +1,5 @@
 import type {
+  GoogleApp,
   GscPerformanceDailyDto,
   GscReportParams,
   GscQueryTotalsDto,
@@ -7,11 +8,12 @@ import type {
   IndexingRequestResultDto,
   RunDetailDto,
 } from '@canonry/canonry-contracts'
+import { GOOGLE_AUTH_URL } from '@canonry/canonry-integration-google'
 import { type ApiClient, createApiClient } from '../client.js'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
-import { formatPercent, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, GscRichResultSeverities, type GscRichResultIssue, type GscRichResultSeverity, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
+import { formatPercent, GoogleApps, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, GscRichResultSeverities, type GscRichResultIssue, type GscRichResultSeverity, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -125,10 +127,19 @@ export async function googleConnect(project: string, opts: { type: string; publi
 
   if (redirectUri) {
     console.log(`Redirect URI: ${redirectUri}`)
-    console.log('(Ensure this URI is listed in your Google Cloud Console OAuth client\'s authorized redirect URIs)\n')
+    // Your own app sends the browser straight to Google. Canonry's app goes through its sign-in service first.
+    console.log(new URL(authUrl).origin === new URL(GOOGLE_AUTH_URL).origin
+      ? '(Ensure this URI is listed in your Google Cloud Console OAuth client\'s authorized redirect URIs)\n'
+      : '(Canonry\'s own Google app, read-only. There is nothing to set up in Google Cloud.)\n')
   }
 
-  // Try to open browser automatically
+  console.log(await openInBrowser(authUrl)
+    ? '(Browser opened automatically)'
+    : '(Could not open browser automatically — please copy the URL above)')
+}
+
+/** Starts the system's browser opener. False when this computer has none, as on most servers. */
+async function openInBrowser(authUrl: string): Promise<boolean> {
   try {
     const { spawn } = await import('node:child_process')
     const platform = process.platform
@@ -137,10 +148,17 @@ export async function googleConnect(project: string, opts: { type: string; publi
       : platform === 'win32'
         ? ['cmd', '/c', 'start', '', authUrl]
         : ['xdg-open', authUrl]
-    spawn(cmd!, [...extraArgs], { detached: true, stdio: 'ignore' }).unref()
-    console.log('(Browser opened automatically)')
+    const opener = spawn(cmd!, [...extraArgs], { detached: true, stdio: 'ignore' })
+    // A missing opener is reported as an event, not thrown.
+    return await new Promise<boolean>(resolve => {
+      opener.once('error', () => resolve(false))
+      opener.once('spawn', () => {
+        opener.unref()
+        resolve(true)
+      })
+    })
   } catch {
-    console.log('(Could not open browser automatically — please copy the URL above)')
+    return false
   }
 }
 
@@ -163,6 +181,7 @@ export async function googleStatus(project: string, format?: string): Promise<vo
   const connections = await client.googleConnections(project) as Array<{
     connectionType: string
     propertyId?: string | null
+    googleApp?: GoogleApp
     scopes: string[]
     createdAt: string
     updatedAt: string
@@ -188,6 +207,7 @@ export async function googleStatus(project: string, format?: string): Promise<vo
     const property = conn.propertyId ?? '(not set)'
     console.log(`  ${type}`)
     console.log(`    Property:   ${property}`)
+    if (conn.googleApp === GoogleApps.canonry) console.log('    Sign-in:    built in, read-only')
     console.log(`    Connected:  ${conn.createdAt}`)
     console.log(`    Updated:    ${conn.updatedAt}`)
     console.log()

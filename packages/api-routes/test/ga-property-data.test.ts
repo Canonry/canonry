@@ -33,6 +33,7 @@ import { dailyTotals } from './ga-sync-fixtures.js'
 const PROJECT = 'switching'
 const BYSTANDER = 'bystander'
 const DOMAIN = 'example.com'
+const SIGN_IN_SERVICE = 'https://sign-in.example'
 const OLD_PROPERTY = '111111'
 const NEW_PROPERTY = '222222'
 const CLIENT_EMAIL = 'ga@test.iam.gserviceaccount.com'
@@ -81,6 +82,7 @@ function buildApp() {
     ga4CredentialStore,
     googleConnectionStore,
     getGoogleAuthConfig: () => ({ clientId: 'test-client-id', clientSecret: 'test-client-secret' }),
+    googleSignInService: SIGN_IN_SERVICE,
     // The Google routes register only with a state secret.
     googleStateSecret: 'test-state-secret',
   })
@@ -112,7 +114,7 @@ function connectServiceAccount(ctx: Context, project: string, propertyId: string
 }
 
 /** The domain's OAuth `ga4` connection, live (unexpired) and on `propertyId`. */
-function connectOAuth(ctx: Context, propertyId: string): void {
+function connectOAuth(ctx: Context, propertyId: string | null, over: Partial<GoogleConnectionRecord> = {}): void {
   const now = new Date().toISOString()
   ctx.googleConnections.set(`${DOMAIN}:ga4`, {
     domain: DOMAIN,
@@ -124,6 +126,7 @@ function connectOAuth(ctx: Context, propertyId: string): void {
     tokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     createdAt: now,
     updatedAt: now,
+    ...over,
   })
 }
 
@@ -445,6 +448,62 @@ describe('GA4 data belongs to one property', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it('refuses to publish a stale OAuth token or property after another Google account reconnects', async () => {
+    let release!: (value: Response) => void
+    let entered!: () => void
+    const waiting = new Promise<void>(resolve => { entered = resolve })
+    vi.stubGlobal('fetch', async () => {
+      entered()
+      return new Promise<Response>(resolve => { release = resolve })
+    })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    connectOAuth(ctx, null, { googleApp: 'canonry', grantId: 'old-grant', refreshToken: 'old-refresh', tokenExpiresAt: new Date(0).toISOString() })
+    const request = ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${PROJECT}/ga/connect`, payload: { propertyId: OLD_PROPERTY } })
+    await waiting
+    connectOAuth(ctx, NEW_PROPERTY, { googleApp: 'own', grantId: 'new-grant', accessToken: 'new-access', refreshToken: 'new-refresh' })
+    release(Response.json({ access_token: 'stale-access', expires_in: 3600, token_type: 'Bearer' }))
+    const failed = await request
+    expect(failed.statusCode).toBe(409)
+    expect(ctx.googleConnections.get(`${DOMAIN}:ga4`)).toMatchObject({ googleApp: 'own', grantId: 'new-grant', accessToken: 'new-access', propertyId: NEW_PROPERTY })
+
+    const ga = await import('@canonry/canonry-integration-google-analytics')
+    let verifyEntered!: () => void
+    let finishVerification!: (value: boolean) => void
+    const verifying = new Promise<void>(resolve => { verifyEntered = resolve })
+    vi.spyOn(ga, 'verifyConnectionWithToken').mockImplementationOnce(async () => {
+      verifyEntered()
+      return new Promise<boolean>(resolve => { finishVerification = resolve })
+    })
+    const selection = ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${PROJECT}/ga/connect`, payload: { propertyId: OLD_PROPERTY } })
+    await verifying
+    connectOAuth(ctx, NEW_PROPERTY, { googleApp: 'canonry', grantId: 'third-grant', accessToken: 'third-access', refreshToken: 'third-refresh' })
+    finishVerification(true)
+    expect((await selection).statusCode).toBe(409)
+    expect(ctx.googleConnections.get(`${DOMAIN}:ga4`)).toMatchObject({ googleApp: 'canonry', grantId: 'third-grant', accessToken: 'third-access', propertyId: NEW_PROPERTY })
+  })
+
+  it("renews a built-in sign-in through Canonry's service, though an own app is saved", async () => {
+    const asked: { url: string; form: Record<string, string> }[] = []
+    let answer = () => Response.json({ access_token: 'renewed', expires_in: 3600, token_type: 'Bearer' })
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      asked.push({ url, form: Object.fromEntries(new URLSearchParams(init.body as string)) })
+      return answer()
+    })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const expired = { googleApp: 'canonry' as const, refreshToken: 'built-in-refresh', tokenExpiresAt: new Date(0).toISOString() }
+    connectOAuth(ctx, null, expired)
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY })).toBe(200)
+    expect(asked).toEqual([{ url: `${SIGN_IN_SERVICE}/google/token`, form: { grant_type: 'refresh_token', refresh_token: 'built-in-refresh' } }])
+    expect(ctx.googleConnections.get(`${DOMAIN}:ga4`)).toMatchObject({ accessToken: 'renewed', googleApp: 'canonry', propertyId: OLD_PROPERTY })
+
+    // The service being down says nothing about the sign-in, so the connection stays.
+    answer = () => Response.json({ error: 'temporarily_unavailable' }, { status: 503 })
+    connectOAuth(ctx, OLD_PROPERTY, { ...expired, refreshToken: 'built-in-refresh-2' })
+    const down = await ctx.app.inject(`/api/v1/projects/${PROJECT}/ga/properties`)
+    expect(down.json().error.code).toBe('PROVIDER_ERROR')
+    expect(ctx.googleConnections.has(`${DOMAIN}:ga4`)).toBe(true)
   })
 
   it.each([
