@@ -1,8 +1,8 @@
 # Canonry sign-in service
 
-Canonry installs without a Google app of their own can sign in to Search Console
-and Google Analytics, read-only, with Canonry's. Google's terms forbid that app's secret in open source
-code, so it stays in this service, at `https://connect.canonry.ai`. This source
+Canonry installs without an app of their own can sign in to Search Console,
+Google Analytics and Bing Webmaster Tools, read-only, with Canonry's. The secrets of
+those apps do not belong in open source code, so they stay in this service, at `https://connect.canonry.ai`. This source
 does not establish that the address is live.
 
 | Route | Purpose |
@@ -10,13 +10,14 @@ does not establish that the address is live.
 | `GET /google/start` | The install sends the browser here with its return address, state and PKCE challenge. A loopback address continues to Google; any other https address is first named on a page. |
 | `GET /google/callback` | Google returns here. The browser goes back to the install with a sealed code, valid for five minutes. |
 | `POST /google/token` | The install trades the code and its PKCE verifier for Google's tokens, and later refreshes them. |
+| `GET /bing/start`, `GET /bing/callback`, `POST /bing/token` | The same for Bing. They answer 404 until Bing's ID and secret are set. |
 | `GET /health` | Liveness probe. |
 
 The service saves no tokens and has no database. It writes one log line for each
 request: the route, status, duration and any problem. The host may keep more, such as
 Cloud Run's request logs and traces, whose addresses can contain a sealed or one-time
 sign-in code. Turn those off where you can, and keep https://canonry.ai/privacy true.
-Reports go from Google to the install, not through here. If the service is down, new sign-ins and token refreshes wait
+Reports go from Google and Bing to the install, not through here. If the service is down, new sign-ins and token refreshes wait
 until it is back. Installs keep their connections.
 
 ## Settings
@@ -25,6 +26,7 @@ until it is back. Installs keep their connections.
 | --- | --- |
 | `CANONRY_CONNECT_ORIGIN` | `https://connect.canonry.ai`, without a trailing slash. |
 | `CANONRY_CONNECT_GOOGLE_CLIENT_ID`, `CANONRY_CONNECT_GOOGLE_CLIENT_SECRET` | From the secret manager. An OAuth client of type **Web application** with the redirect URI `https://connect.canonry.ai/google/callback`. |
+| `CANONRY_CONNECT_BING_CLIENT_ID`, `CANONRY_CONNECT_BING_CLIENT_SECRET` | Optional, both or neither. From the secret manager. An OAuth client from Bing Webmaster Tools (Settings, API Access) with the redirect URI `https://connect.canonry.ai/bing/callback`. |
 | `CANONRY_CONNECT_TRUSTED_PROXIES` | How many proxies in front each add an address to `X-Forwarded-For`. `1` for Cloud Run on its own, `2` behind a Google load balancer, `0` for none. Too low counts all visitors as one; too high lets a visitor choose their own address. |
 | `CANONRY_CONNECT_PREVIEW` | Optional. Sources that wait for Google's approval. None does now, and naming an approved one changes nothing. Installs ask for them only when they are set up to as well. |
 | `PORT`, `HOST` | Default `4102` and `0.0.0.0`. Cloud Run sets `PORT`. |
@@ -51,8 +53,9 @@ gcloud run deploy canonry-connect --project "$PROJECT" --region "$REGION" --imag
   --set-secrets "CANONRY_CONNECT_GOOGLE_CLIENT_ID=$CLIENT_ID_SECRET:latest,CANONRY_CONNECT_GOOGLE_CLIENT_SECRET=$CLIENT_SECRET_SECRET:latest"
 ```
 
-The separate service account can read these two secrets and nothing else. Give it
-no access to the MCP gateway's.
+For Bing, give the account its two secrets as well, and add them to `--set-secrets`.
+The separate service account can read these secrets and nothing else. Give it no
+access to the MCP gateway's.
 
 Then point `connect.canonry.ai` at the service, and check it:
 
@@ -63,7 +66,7 @@ curl https://connect.canonry.ai/health
 Sign in from an install on localhost and from one at an https address. Do this
 before a Canonry release that offers the sign-in.
 
-In the logs, `"problem":"google_refused_app"` means that the ID or secret is wrong.
+In the logs, `"problem":"google_refused_app"` or `"bing_refused_app"` means that the ID or secret is wrong.
 
 ## Show Google a source before it is approved
 

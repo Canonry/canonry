@@ -6364,7 +6364,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/bing/oauth/connect',
     summary: 'Start a sign-in to Bing Webmaster Tools',
-    description: 'Returns the address where a person signs in to Bing. Bing then sends the browser to the callback, which saves the connection.',
+    description: 'Returns the address where a person signs in to Bing. Bing then sends the browser to the callback, which saves the connection. Without your own OAuth client, the built-in read-only one signs in at an https address or http://localhost.',
     tags: ['bing'],
     parameters: [nameParameter],
     responses: {

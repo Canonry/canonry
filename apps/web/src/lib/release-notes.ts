@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.211.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Connect Bing Webmaster Tools with one sign-in',
+      text: 'Sign in to Bing during project setup or in Settings, and the first sync starts, or copy a prompt and have your AI agent do it. Access is read-only. You can still use an API key or an OAuth client of your own, which also submit pages and sitemaps.',
+      command: 'canonry bing connect <project> --sign-in',
+    }] : [],
+  },
+  {
     version: '7.209.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Connect Search Console and Analytics with Google',

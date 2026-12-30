@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
-import { bingConnectionChanged, bingOAuthNotConfigured } from '@canonry/canonry-contracts'
-import { BingAuthError, renewBingToken, type BingOAuthClient, type BingTokens } from './oauth.js'
+import { BingApps, bingConnectionChanged, bingOAuthNotConfigured, builtInBingSignInOff, type BingApp } from '@canonry/canonry-contracts'
+import { BingAuthError, renewBingToken, type BingClient, type BingTokens } from './oauth.js'
 import type { BingSite } from './types.js'
 
 /** A person's sign-in to Bing, as the client uses it. Whoever keeps the tokens hands out one that works. */
@@ -30,6 +30,8 @@ export interface BingGrant {
   accessToken: string
   refreshToken: string
   tokenExpiresAt: string
+  /** The app that asked for these tokens; Bing renews them for no other. Absent on older sign-ins, which used the instance's own. */
+  app?: BingApp
 }
 
 /**
@@ -47,9 +49,9 @@ export interface BingGrantStore {
   /** The sign-in the connection has now. Undefined once it was disconnected or got an API key. */
   read: () => BingGrant | undefined
   /** Save renewed tokens. Called only while the connection still has the sign-in they belong to. */
-  save: (tokens: Pick<BingGrant, 'accessToken' | 'refreshToken' | 'tokenExpiresAt'>) => void
-  /** The app this instance signs in with. */
-  client: () => BingOAuthClient | undefined
+  save: (tokens: Pick<BingGrant, 'accessToken' | 'tokenExpiresAt'>) => void
+  /** The client of the app that a sign-in used. Undefined when this instance no longer has it. */
+  client: (app: BingApp) => BingClient | undefined
   /** `BingSignIn.ended`, for the project that this credential is made for. */
   ended: () => Error
 }
@@ -68,8 +70,9 @@ function tokenIsUsable(wasRefused: boolean, expiresAt: number, now: number): boo
 
 /** Renew one sign-in and save it. Null when the connection got another sign-in, or none, while Bing answered. */
 async function renew(grant: BingGrant, store: BingGrantStore): Promise<string | null> {
-  const client = store.client()
-  if (!client) throw bingOAuthNotConfigured()
+  const app = grant.app ?? BingApps.own
+  const client = store.client(app)
+  if (!client) throw app === BingApps.canonry ? builtInBingSignInOff() : bingOAuthNotConfigured()
   const isCurrent = () => store.read()?.grantId === grant.grantId
   let tokens: BingTokens
   try {
@@ -79,9 +82,12 @@ async function renew(grant: BingGrant, store: BingGrantStore): Promise<string | 
     throw error
   }
   if (!isCurrent()) return null
+  // A refresh token that comes with a renewal is not saved. Bing documents the
+  // first one as valid until the person revokes it, and developers report that
+  // it refuses the later ones, which ended their sign-ins within hours:
+  // https://learn.microsoft.com/en-us/answers/questions/5583571
   store.save({
     accessToken: tokens.accessToken,
-    refreshToken: tokens.refreshToken ?? grant.refreshToken,
     tokenExpiresAt: bingTokenExpiry(tokens),
   })
   return tokens.accessToken

@@ -408,7 +408,7 @@ const CONNECT_STEPS: Record<ConnectableIntegration, { dashboard: string | null; 
     cli: project => `\`canonry ga connect ${project} --property-id <id> --key-file <path>\` with a service account key, or \`canonry google connect ${project} --type ga4\`, then \`canonry ga connect ${project} --property-id <id>\``,
   },
   gbp: { dashboard: 'Connect Google Business Profile from the project', cli: project => `\`canonry gbp connect ${project}\`` },
-  bing: { dashboard: 'Connect Bing Webmaster Tools from the project', cli: project => `\`canonry bing connect ${project} --api-key <key>\`` },
+  bing: { dashboard: 'Connect Bing Webmaster Tools from the project', cli: project => `\`canonry bing connect ${project} --sign-in\`, or with \`--api-key <key>\`` },
   'openai-ads': { dashboard: null, cli: project => `\`canonry ads connect ${project} --api-key <sdk-key>\`` },
   wordpress: { dashboard: null, cli: project => `\`canonry wordpress connect ${project} --url <url> --user <user> --app-password <password>\`` },
   'traffic-cloud-run': { dashboard: `Connect Cloud Run from ${SERVER_TRAFFIC_TAB}`, cli: project => `\`canonry traffic connect cloud-run ${project} --gcp-project <id>\`` },

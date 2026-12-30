@@ -86,10 +86,15 @@ export function isSafeSignInAddress(url: string): boolean {
  * Google callback at a safe address, with nothing else in the URL.
  */
 export function isGoogleSignInReturnAddress(url: string): boolean {
+  return isSignInReturnAddress(url, '/google/callback')
+}
+
+/** The rule above for any provider's callback path. */
+export function isSignInReturnAddress(url: string, callbackPath: string): boolean {
   const parsed = URL.parse(url)
   return parsed !== null && isSafeSignInAddress(url)
     && !parsed.username && !parsed.password && !url.includes('?') && !url.includes('#')
-    && parsed.pathname.endsWith('/google/callback')
+    && parsed.pathname.endsWith(callbackPath)
 }
 
 export const googleConnectionDtoSchema = z.object({

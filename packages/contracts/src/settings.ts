@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { bingOneClickSchema } from './bing.js'
 import { googleConnectionTypeSchema } from './google.js'
 import { providerQuotaPolicySchema } from './provider.js'
 import { providerKindSchema, providerWorkflowSchema } from './provider-eligibility.js'
@@ -254,6 +255,8 @@ export const bingSettingsSummaryDtoSchema = integrationSettingsSummaryDtoSchema.
     configured: z.boolean().describe('Whether an OAuth client ID and secret are saved, so people can sign in to Bing.'),
     redirectUri: z.string().nullable()
       .describe('The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.'),
+    oneClick: bingOneClickSchema.optional()
+      .describe('Whether people can sign in without your own OAuth client, through the built-in read-only one: ready, needs-safe-address (use https or http://localhost) or off. Your own client always comes first.'),
   }).optional(),
 })
 export type BingSettingsSummaryDto = z.infer<typeof bingSettingsSummaryDtoSchema>

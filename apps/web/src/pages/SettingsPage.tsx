@@ -6,8 +6,9 @@ import { GoogleConnectionPanel } from '../components/project/GoogleConnectionPan
 import { AdminOnly } from '../components/shared/AccessControls.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { ProviderConnectionsSection } from '../components/settings/ProviderConfigForm.js'
+import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
 import { GoogleOAuthConfigForm } from '../components/settings/GoogleOAuthConfigForm.js'
-import { updateBingApiKey } from '../api.js'
+import { updateBingSettings } from '../api.js'
 import { CdpConfigCard } from '../components/settings/CdpConfigCard.js'
 import { SettingsConnectionRow } from '../components/settings/SettingsConnectionRow.js'
 import { asyncHandler } from '../lib/async-handler.js'
@@ -41,6 +42,7 @@ function SettingsPageBody() {
 
   const [googleProject, setGoogleProject] = useState('')
   const [configuringGoogle, setConfiguringGoogle] = useState(false)
+  const [bingProject, setBingProject] = useState('')
   const [configuringBing, setConfiguringBing] = useState(false)
   const [bingApiKey, setBingApiKey] = useState('')
   const [bingSaving, setBingSaving] = useState(false)
@@ -59,6 +61,15 @@ function SettingsPageBody() {
   const googleReady = settings.google.state === 'ready'
   const bingReady = settings.bing.state === 'ready'
   const googleProjectInfo = (projects.find(item => item.project.name === googleProject) ?? projects[0])?.project
+  const bingProjectInfo = (projects.find(item => item.project.name === bingProject) ?? projects[0])?.project
+  const projectPicker = (label: string, value: string, onChange: (name: string) => void) => (
+    <label className="flex items-center gap-2 text-label-14 text-secondary">
+      Project
+      <select aria-label={label} className="setup-input h-8 max-w-56 py-0" value={value} onChange={event => onChange(event.target.value)}>
+        {projects.map(item => <option key={item.project.name} value={item.project.name}>{item.project.displayName ?? item.project.name}</option>)}
+      </select>
+    </label>
+  )
 
   return (
     <div className="page-container">
@@ -82,14 +93,7 @@ function SettingsPageBody() {
               title="Google Search Console and Analytics"
               purpose={googleProjectInfo ? 'Sign in with Google for each project.' : 'Create a project, then sign in with Google to connect it.'}
               status={null}
-              action={googleProjectInfo && projects.length > 1 ? (
-                <label className="flex items-center gap-2 text-label-14 text-secondary">
-                  Project
-                  <select aria-label="Project for Google" className="setup-input h-8 max-w-56 py-0" value={googleProjectInfo.name} onChange={event => setGoogleProject(event.target.value)}>
-                    {projects.map(item => <option key={item.project.name} value={item.project.name}>{item.project.displayName ?? item.project.name}</option>)}
-                  </select>
-                </label>
-              ) : null}
+              action={googleProjectInfo && projects.length > 1 ? projectPicker('Project for Google', googleProjectInfo.name, setGoogleProject) : null}
             >
               {googleProjectInfo && (
                 <div className="mt-4">
@@ -113,12 +117,26 @@ function SettingsPageBody() {
             </SettingsConnectionRow>
 
             <SettingsConnectionRow
+              id="bing"
               title="Bing Webmaster Tools"
-              purpose="One API key for project Bing connections. OAuth is not required."
-              status={<ToneBadge tone={bingReady ? 'neutral' : 'caution'}>{bingReady ? 'Configured' : 'Not configured'}</ToneBadge>}
+              purpose={bingProjectInfo ? 'Sign in to Bing for each project.' : 'Create a project, then sign in to Bing to connect it.'}
+              status={null}
+              action={bingProjectInfo && projects.length > 1 ? projectPicker('Project for Bing', bingProjectInfo.name, setBingProject) : null}
+            >
+              {bingProjectInfo && (
+                <div className="mt-4">
+                  <BingConnectionPanel key={bingProjectInfo.name} projectName={bingProjectInfo.name} domain={normalizeProjectDomain(bingProjectInfo.canonicalDomain)} />
+                </div>
+              )}
+            </SettingsConnectionRow>
+
+            <SettingsConnectionRow
+              title="Shared Bing API key"
+              purpose="Optional. Projects can connect to Bing with it instead of signing in."
+              status={bingReady ? <ToneBadge tone="neutral">Configured</ToneBadge> : null}
               action={(
                 <Button type="button" variant="outline" size="sm" onClick={() => setConfiguringBing(!configuringBing)}>
-                  {configuringBing ? 'Cancel' : bingReady ? 'Update API key' : 'Configure Bing'}
+                  {configuringBing ? 'Cancel' : bingReady ? 'Update API key' : 'Add API key'}
                 </Button>
               )}
             >
@@ -149,7 +167,7 @@ function SettingsPageBody() {
                     setBingSaving(true)
                     setBingError(null)
                     try {
-                      await updateBingApiKey(bingApiKey.trim())
+                      await updateBingSettings({ apiKey: bingApiKey.trim() })
                       setBingApiKey('')
                       setConfiguringBing(false)
                       addToast({

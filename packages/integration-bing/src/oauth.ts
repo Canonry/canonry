@@ -8,10 +8,13 @@ export interface BingOAuthClient {
   clientSecret: string
 }
 
+/** Who asks Bing for tokens: an operator's own app, or Canonry's sign-in service, which adds the ID and secret of Canonry's app. */
+export type BingClient = BingOAuthClient | { signInService: string }
+
 export interface BingTokens {
   accessToken: string
   expiresInSeconds: number
-  /** Bing sends one with the first tokens only; a renewal keeps the one it used. */
+  /** The one sent with the first tokens is kept for good, whatever a renewal sends (`renew` in `sign-in.ts`). */
   refreshToken?: string
 }
 
@@ -32,10 +35,17 @@ export class BingAuthError extends Error {
   }
 }
 
-export function bingAuthorizeUrl(clientId: string, redirectUri: string, state: string): string {
+/** Where a sign-in through Canonry's service starts. The challenge proves later that the same server asks for the tokens. */
+export function bingSignInServiceUrl(signInService: string, returnTo: string, state: string, codeChallenge: string): string {
+  return `${signInService}/bing/start?${new URLSearchParams({
+    return_to: returnTo, state, code_challenge: codeChallenge, code_challenge_method: 'S256',
+  }).toString()}`
+}
+
+export function bingAuthorizeUrl(clientId: string, redirectUri: string, state: string, scope = BING_OAUTH_SCOPE): string {
   const url = new URL(BING_OAUTH_AUTHORIZE_URL)
   url.search = new URLSearchParams({
-    response_type: 'code', client_id: clientId, redirect_uri: redirectUri, scope: BING_OAUTH_SCOPE, state,
+    response_type: 'code', client_id: clientId, redirect_uri: redirectUri, scope, state,
   }).toString()
   return url.toString()
 }
@@ -71,19 +81,22 @@ function tokenRefusal(passes: boolean, status: number, code: string | null): 'bi
   return code === null && status === 401 ? 'client' : 'grant'
 }
 
-async function requestTokens(client: BingOAuthClient, grant: Record<string, string>): Promise<BingTokens> {
+async function requestTokens(client: BingClient, grant: Record<string, string>): Promise<BingTokens> {
+  const viaService = 'signInService' in client
+  const tokenUrl = viaService ? `${client.signInService}/bing/token` : BING_OAUTH_TOKEN_URL
+  const credentials: Record<string, string> = viaService ? {} : { client_id: client.clientId, client_secret: client.clientSecret }
   let res: Response
   let text: string
   try {
-    res = await fetch(BING_OAUTH_TOKEN_URL, {
+    res = await fetch(tokenUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, ...grant }),
+      body: new URLSearchParams({ ...credentials, ...grant }),
       signal: AbortSignal.timeout(BING_REQUEST_TIMEOUT_MS),
     })
     text = await res.text()
   } catch (error) {
-    throw new BingAuthError(describeFetchError(error, BING_OAUTH_TOKEN_URL), null, true, null, { cause: error })
+    throw new BingAuthError(describeFetchError(error, tokenUrl), null, true, null, { cause: error })
   }
 
   const body = jsonObject(text)
@@ -91,7 +104,7 @@ async function requestTokens(client: BingOAuthClient, grant: Record<string, stri
     const code = typeof body.error === 'string' && body.error ? body.error : null
     // `Message` is where the rest of Bing's API puts its words, a throttle among them.
     let detail = [code, body.error_description, body.Message].filter(part => typeof part === 'string' && part).join(': ')
-    for (const secret of [client.clientSecret, grant.code, grant.refresh_token]) {
+    for (const secret of [credentials.client_secret, grant.code, grant.refresh_token, grant.code_verifier]) {
       if (secret) detail = detail.replace(new RegExp(escapeRegExp(secret), 'g'), '***')
     }
     const message = `Bing refused the sign-in request (${res.status})${detail ? `: ${detail.slice(0, 200)}` : ''}`
@@ -114,13 +127,19 @@ async function requestTokens(client: BingOAuthClient, grant: Record<string, stri
 }
 
 /** Trade the code Bing sent back for tokens. Never retried: a code works once. */
-export async function exchangeBingCode(client: BingOAuthClient, code: string, redirectUri: string): Promise<BingTokens & { refreshToken: string }> {
-  const { refreshToken, ...tokens } = await requestTokens(client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri })
+export async function exchangeBingCode(
+  client: BingClient, code: string, redirectUri: string, codeVerifier?: string,
+): Promise<BingTokens & { refreshToken: string }> {
+  const { refreshToken, ...tokens } = await requestTokens(client, {
+    grant_type: 'authorization_code', code, redirect_uri: redirectUri,
+    // Only the sign-in service knows PKCE. Bing does not.
+    ...(codeVerifier && 'signInService' in client ? { code_verifier: codeVerifier } : {}),
+  })
   if (!refreshToken) throw new BingAuthError('Bing answered the sign-in request without a refresh token', 502, true)
   return { ...tokens, refreshToken }
 }
 
 /** A new access token. Asks once: `bingFetch` repeats a renewal that failed, with the call that needed it. */
-export async function renewBingToken(client: BingOAuthClient, refreshToken: string): Promise<BingTokens> {
+export async function renewBingToken(client: BingClient, refreshToken: string): Promise<BingTokens> {
   return requestTokens(client, { grant_type: 'refresh_token', refresh_token: refreshToken })
 }

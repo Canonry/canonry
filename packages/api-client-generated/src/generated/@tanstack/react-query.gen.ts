@@ -7202,7 +7202,7 @@ export const postApiV1ProjectsByNameBingConnectMutation = (options?: Partial<Opt
 /**
  * Start a sign-in to Bing Webmaster Tools
  *
- * Returns the address where a person signs in to Bing. Bing then sends the browser to the callback, which saves the connection.
+ * Returns the address where a person signs in to Bing. Bing then sends the browser to the callback, which saves the connection. Without your own OAuth client, the built-in read-only one signs in at an https address or http://localhost.
  */
 export const postApiV1ProjectsByNameBingOauthConnectMutation = (options?: Partial<Options<PostApiV1ProjectsByNameBingOauthConnectData>>): UseMutationOptions<PostApiV1ProjectsByNameBingOauthConnectResponse, PostApiV1ProjectsByNameBingOauthConnectError, Options<PostApiV1ProjectsByNameBingOauthConnectData>> => {
     const mutationOptions: UseMutationOptions<PostApiV1ProjectsByNameBingOauthConnectResponse, PostApiV1ProjectsByNameBingOauthConnectError, Options<PostApiV1ProjectsByNameBingOauthConnectData>> = {

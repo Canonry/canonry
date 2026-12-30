@@ -9,6 +9,8 @@ export const BING_OAUTH_TOKEN_URL = 'https://www.bing.com/webmasters/oauth/token
 // Read and write, which URL and sitemap submission need. Bing accepts only the
 // lower-case name, although its documentation capitalizes it.
 export const BING_OAUTH_SCOPE = 'webmaster.manage'
+/** All that Canonry's own Bing app asks for. */
+export const BING_OAUTH_READ_SCOPE = 'webmaster.read'
 
 // URL submission limits
 export const BING_SUBMIT_URL_BATCH_LIMIT = 500

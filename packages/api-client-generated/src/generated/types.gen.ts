@@ -5004,6 +5004,10 @@ export type BingSettingsSummaryDto = {
          * The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.
          */
         redirectUri: string | null;
+        /**
+         * Whether people can sign in without your own OAuth client, through the built-in read-only one: ready, needs-safe-address (use https or http://localhost) or off. Your own client always comes first.
+         */
+        oneClick?: 'ready' | 'needs-safe-address' | 'off';
     };
 };
 
@@ -5028,6 +5032,10 @@ export type BingStatusDto = {
      * How the connection reaches Bing. Null without a connection; older servers omit it.
      */
     authMethod?: 'api-key' | 'oauth' | null;
+    /**
+     * The Bing app that a sign-in used: own (saved in Settings) or canonry (built in, read-only). Null without a sign-in.
+     */
+    bingApp?: 'own' | 'canonry' | null;
     createdAt: string | null;
     updatedAt: string | null;
 };
@@ -20909,6 +20917,10 @@ export type SettingsDto = {
              * The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.
              */
             redirectUri: string | null;
+            /**
+             * Whether people can sign in without your own OAuth client, through the built-in read-only one: ready, needs-safe-address (use https or http://localhost) or off. Your own client always comes first.
+             */
+            oneClick?: 'ready' | 'needs-safe-address' | 'off';
         };
     };
 };

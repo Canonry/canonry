@@ -255,6 +255,9 @@ importers:
       '@canonry/canonry-contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@canonry/canonry-integration-bing':
+        specifier: workspace:*
+        version: link:../../packages/integration-bing
       '@canonry/canonry-integration-google':
         specifier: workspace:*
         version: link:../../packages/integration-google

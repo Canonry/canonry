@@ -1,25 +1,28 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { exchangeCode, getSignInServiceUrl, refreshAccessToken } from '@canonry/canonry-integration-google'
+import { bingSignInServiceUrl, exchangeBingCode, renewBingToken } from '@canonry/canonry-integration-bing'
 import type { GoogleConnectionType } from '@canonry/canonry-contracts'
 import { RateLimit, visitorKey } from '../src/http.js'
 import { createConnectServer, type AuditEvent } from '../src/server.js'
 import { holdPort } from '../../../packages/canonry/test/helpers/hold-port.js'
 
 const google = { clientId: 'canonry-client', clientSecret: 'canonry-google-secret' }
+const bing = { clientId: 'canonry-bing-client', clientSecret: 'canonry-bing-secret' }
+const bingHome = 'http://localhost:4100/api/v1/bing/callback'
 const home = 'http://localhost:4100/api/v1/google/callback'
 const away = 'https://seo.example.com/api/v1/google/callback'
 const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => { vi.unstubAllGlobals(); vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 
 /** The service, a stand-in for Google's token endpoint, and the calls an install makes. */
-async function setup(trustedProxies = 0, sources: GoogleConnectionType[] = ['gsc']) {
+async function setup(trustedProxies = 0, sources: GoogleConnectionType[] = ['gsc'], withBing = false) {
   const events: AuditEvent[] = []
   const held = await holdPort()
   cleanups.push(() => { held.close() })
   const issuer = `http://127.0.0.1:${held.port}`
   const run = async () => {
-    const server = createConnectServer({ origin: issuer, google, sources, trustedProxies, host: '127.0.0.1', port: held.port }, event => events.push(event))
+    const server = createConnectServer({ origin: issuer, google, ...(withBing ? { bing } : {}), sources, trustedProxies, host: '127.0.0.1', port: held.port }, event => events.push(event))
     held.server = server
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     cleanups.push(() => { server.closeAllConnections(); server.close() })
@@ -28,8 +31,14 @@ async function setup(trustedProxies = 0, sources: GoogleConnectionType[] = ['gsc
 
   const toGoogle: Record<string, string>[] = []
   let googleAnswer = (): Response => Response.json({ access_token: 'google-access', refresh_token: 'google-refresh', expires_in: 3600, scope: 'read', token_type: 'Bearer', id_token: 'not-for-installs' })
+  const toBing: Record<string, string>[] = []
+  let bingAnswer = (): Response => Response.json({ access_token: 'bing-access', refresh_token: 'bing-refresh', expires_in: 3599, token_type: 'bearer' })
   const realFetch = globalThis.fetch
   vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) === 'https://www.bing.com/webmasters/oauth/token') {
+      toBing.push(Object.fromEntries(new URLSearchParams(init?.body as string)))
+      return bingAnswer()
+    }
     if (String(input) !== 'https://oauth2.googleapis.com/token') return realFetch(input, init)
     toGoogle.push(Object.fromEntries(new URLSearchParams(init?.body as string)))
     return googleAnswer()
@@ -39,11 +48,16 @@ async function setup(trustedProxies = 0, sources: GoogleConnectionType[] = ['gsc
   const challenge = createHash('sha256').update(verifier).digest('base64url')
   const get = (path: string, cookie = '') => fetch(`${issuer}${path}`, { redirect: 'manual', headers: { cookie, connection: 'close' } })
   return {
-    issuer, events, toGoogle, verifier, challenge, get,
+    issuer, events, toGoogle, toBing, verifier, challenge, get,
     client: { signInService: issuer },
     /** A new process, as after a deploy. */
     restart: run,
     answerWith: (status: number, body: unknown) => { googleAnswer = () => Response.json(body, { status }) },
+    answerBingWith: (status: number, body: unknown) => { bingAnswer = () => Response.json(body, { status }) },
+    async startBing(returnTo: string) {
+      const response = await get(bingSignInServiceUrl(issuer, returnTo, 'install-state', challenge).slice(issuer.length))
+      return { response, cookie: response.headers.get('set-cookie')?.split(';')[0] ?? '' }
+    },
     async start(returnTo: string, source: GoogleConnectionType = 'gsc') {
       const response = await get(getSignInServiceUrl(issuer, source, returnTo, 'install-state', challenge).slice(issuer.length))
       return { response, cookie: response.headers.get('set-cookie')?.split(';')[0] ?? '' }
@@ -170,6 +184,69 @@ describe('Google sign-in for installs', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now + 5 * 60_000 + 1)
     await expect(exchangeCode(service.client, location(returned).searchParams.get('code')!, home, service.verifier)).rejects.toThrow('invalid_grant')
     expect(service.toGoogle).toHaveLength(0)
+  })
+})
+
+describe('Bing sign-in for installs', () => {
+  it('signs in read-only and keeps the app secret, tokens and codes to itself', async () => {
+    const service = await setup(0, ['gsc'], true)
+    const { response, cookie } = await service.startBing(bingHome)
+    expect(response.status).toBe(303)
+    const asked = location(response)
+    const { state, ...query } = Object.fromEntries(asked.searchParams)
+    expect(asked.origin + asked.pathname).toBe('https://www.bing.com/webmasters/oauth/authorize')
+    expect(query).toEqual({ response_type: 'code', client_id: 'canonry-bing-client', redirect_uri: `${service.issuer}/bing/callback`, scope: 'webmaster.read' })
+
+    // A second sign-in of the same browser, to Google, leaves this one alone and cannot finish it.
+    const other = await service.start(home)
+    expect((await service.get(`/bing/callback?code=c&state=${state}`, other.cookie)).status).toBe(400)
+    expect((await service.get(`/google/callback?code=c&state=${state}`, cookie)).status).toBe(400)
+    const returned = await service.get(`/bing/callback?code=bing-code&state=${state}`, `${cookie}; ${other.cookie}`)
+    const install = location(returned)
+    expect(install.origin + install.pathname).toBe(bingHome)
+    expect(install.searchParams.get('state')).toBe('install-state')
+    const code = install.searchParams.get('code')!
+
+    await expect(exchangeBingCode(service.client, code, bingHome, randomBytes(32).toString('base64url'))).rejects.toThrow()
+    await expect(exchangeCode(service.client, code, bingHome, service.verifier)).rejects.toThrow('invalid_grant')
+    expect([service.toBing, service.toGoogle]).toEqual([[], []])
+    expect(await exchangeBingCode(service.client, code, bingHome, service.verifier)).toMatchObject({ accessToken: 'bing-access', refreshToken: 'bing-refresh' })
+    await renewBingToken(service.client, 'bing-refresh')
+    expect(service.toBing).toEqual([
+      { grant_type: 'authorization_code', code: 'bing-code', redirect_uri: `${service.issuer}/bing/callback`, client_id: 'canonry-bing-client', client_secret: 'canonry-bing-secret' },
+      { grant_type: 'refresh_token', refresh_token: 'bing-refresh', client_id: 'canonry-bing-client', client_secret: 'canonry-bing-secret' },
+    ])
+    const kept = JSON.stringify(service.events) + cookie + code
+    for (const value of ['bing-access', 'bing-refresh', 'bing-code', 'canonry-bing-secret', 'install-state']) expect(kept).not.toContain(value)
+  })
+
+  it('names the address first when the sign-in ends on another computer, and only returns to a Bing callback', async () => {
+    const service = await setup(0, ['gsc'], true)
+    const { response } = await service.startBing('https://seo.example.com/api/v1/bing/callback')
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain('Canonry at <strong>seo.example.com</strong> asks to read your Bing Webmaster Tools data.')
+    for (const address of [away, 'http://seo.example.com/api/v1/bing/callback', `${bingHome}?code=planted`]) {
+      expect((await service.startBing(address)).response.status, address).toBe(400)
+    }
+  })
+
+  it('tells an ended Bing sign-in apart from a problem on this side', async () => {
+    const service = await setup(0, ['gsc'], true)
+    const refusal = () => renewBingToken(service.client, 'bing-refresh').then(() => undefined, (error: unknown) => error as Error & { isTemporary?: boolean })
+    service.answerBingWith(400, { error: 'invalid_grant' })
+    expect(await refusal()).toMatchObject({ isTemporary: false })
+    // A wrong secret here must not make every install drop its connection.
+    service.answerBingWith(400, { error: 'invalid_client', error_description: 'canonry-bing-secret' })
+    const wrongSecret = await refusal()
+    expect(wrongSecret).toMatchObject({ isTemporary: true })
+    expect(wrongSecret!.message).not.toContain('canonry-bing-secret')
+    expect(service.events.at(-1)).toMatchObject({ route: '/bing/token', status: 503, problem: 'bing_refused_app' })
+  })
+
+  it('does not exist until its app is set up', async () => {
+    const service = await setup()
+    expect((await service.startBing(bingHome)).response.status).toBe(404)
+    expect((await service.get('/bing/callback?code=c&state=s')).status).toBe(404)
   })
 })
 

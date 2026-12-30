@@ -1,21 +1,21 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronRight } from 'lucide-react'
 import { GoogleApps, RunStatuses, formatRunErrorOneLine, isSitemapOwnedByProperty, type GoogleApp } from '@canonry/canonry-contracts'
 
 import { connectGa, fetchGaProperties, fetchGoogleProperties, getPublicBase, isEmbed, isPublicDemo, saveGoogleProperty, shouldShowDashboardLocalAgentSetup, triggerGaSync, triggerGscSync } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
-import { GOOGLE_SYNC_KINDS, latestGoogleSyncOptions, useGoogleSources, useLatestGoogleSync, type GoogleSource, type GoogleSourceState } from '../../hooks/use-google-sources.js'
+import { GOOGLE_SYNC_KINDS, latestGoogleSyncOptions, useGoogleSources, type GoogleSource, type GoogleSourceState } from '../../hooks/use-google-sources.js'
+import { useLatestSync } from '../../hooks/use-latest-sync.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { googleAgentPrompt } from '../../lib/google-agent-prompt.js'
 import { googleSignInApp } from '../../lib/google-sign-in.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
-import { invalidateQueriesForRunKind } from '../../queries/run-invalidations.js'
 import { GoogleOAuthConfigForm } from '../settings/GoogleOAuthConfigForm.js'
 import { CopyPrompt } from '../shared/CopyPrompt.js'
 import { GoogleMark } from '../shared/GoogleMark.js'
+import { ManualOption, SetUpYourselfList } from '../shared/SetUpYourself.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { Button } from '../ui/button.js'
 import { Ga4ServiceAccountForm } from './Ga4ServiceAccountForm.js'
@@ -149,19 +149,8 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
   const [selected, setSelected] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const { latest, running } = useLatestGoogleSync(projectName, source, property !== null)
+  const { latest, running } = useLatestSync(projectName, GOOGLE_SYNC_KINDS[source], property !== null, setNotice)
   const syncing = busy === 'syncing' || running
-  const wasRunning = useRef(false)
-
-  // The run, not the request that queued it, says when the sync ended.
-  useEffect(() => {
-    if (wasRunning.current && !running) {
-      if (latest?.status === RunStatuses.completed) setNotice('Sync finished.')
-      if (latest?.status === RunStatuses.partial) setNotice('Sync finished, but some data is missing.')
-      invalidateQueriesForRunKind(queryClient, GOOGLE_SYNC_KINDS[source], projectName)
-    }
-    wasRunning.current = running
-  }, [running, latest?.status, queryClient, source, projectName])
 
   async function attempt(step: NonNullable<typeof busy>, fallback: string, work: () => Promise<void>) {
     setBusy(step)
@@ -305,61 +294,38 @@ function SetUpYourself({ projectName, ownApp, serviceAccount, prompt, startOpen,
   const ownProject = ownApp !== null || serviceAccount
   if (!ownProject && prompt === null) return null
   return (
-    <details className="group mt-3" open={startOpen || undefined}>
-      <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-sm py-1 text-label-14 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="size-4 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
-        {!ownProject ? 'Use your AI agent' : prompt === null ? 'Use your own Google Cloud project' : 'Use your AI agent or your own Google Cloud project'}
-      </summary>
-      <ul className="mt-2 divide-y divide-default border-t border-default">
-        {prompt !== null && (
-          <li className="py-3">
-            <CopyPrompt title="Your AI agent" detail="Paste this into Claude Code, Codex or another agent." prompt={prompt} />
-          </li>
-        )}
-        {ownApp && (
-          <ManualOption
-            title="Your own Google app"
-            detail="Also submits sitemaps, requests indexing, and connects Business Profile, Google Ads and Tag Manager."
-            action={ownApp.saved ? 'Update app' : 'Add your app'}
-            badge={ownApp.saved ? <ToneBadge tone="neutral">Configured</ToneBadge> : null}
-            open={form === 'own-app'}
-            onToggle={() => toggle('own-app')}
-          >
-            <GoogleOAuthConfigForm onSaved={() => { setForm(null); onSaved() }} />
-          </ManualOption>
-        )}
-        {serviceAccount && (
-          <ManualOption
-            title="Analytics service account"
-            detail="Reads Google Analytics with a key file from your Google Cloud project."
-            action="Add key file"
-            open={form === 'service-account'}
-            onToggle={() => toggle('service-account')}
-          >
-            <Ga4ServiceAccountForm projectName={projectName} onConnected={() => { setForm(null); void onConnected() }} />
-          </ManualOption>
-        )}
-      </ul>
-    </details>
-  )
-}
-
-function ManualOption({ title, detail, action, badge, open, onToggle, children }: {
-  title: string; detail: string; action: string; badge?: ReactNode; open: boolean; onToggle: () => void; children: ReactNode
-}) {
-  return (
-    <li className="py-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0 grow basis-52">
-          <p className="text-label-14 text-heading">{title}</p>
-          <p className="mt-0.5 max-w-prose text-copy-14 text-secondary">{detail}</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {badge}
-          <Button type="button" variant="outline" size="sm" aria-expanded={open} onClick={onToggle}>{open ? 'Cancel' : action}</Button>
-        </div>
-      </div>
-      {open && <div className="mt-3">{children}</div>}
-    </li>
+    <SetUpYourselfList
+      startOpen={startOpen}
+      summary={!ownProject ? 'Use your AI agent' : prompt === null ? 'Use your own Google Cloud project' : 'Use your AI agent or your own Google Cloud project'}
+    >
+      {prompt !== null && (
+        <li className="py-3">
+          <CopyPrompt title="Your AI agent" detail="Paste this into Claude Code, Codex or another agent." prompt={prompt} />
+        </li>
+      )}
+      {ownApp && (
+        <ManualOption
+          title="Your own Google app"
+          detail="Also submits sitemaps, requests indexing, and connects Business Profile, Google Ads and Tag Manager."
+          action={ownApp.saved ? 'Update app' : 'Add your app'}
+          badge={ownApp.saved ? <ToneBadge tone="neutral">Configured</ToneBadge> : null}
+          open={form === 'own-app'}
+          onToggle={() => toggle('own-app')}
+        >
+          <GoogleOAuthConfigForm onSaved={() => { setForm(null); onSaved() }} />
+        </ManualOption>
+      )}
+      {serviceAccount && (
+        <ManualOption
+          title="Analytics service account"
+          detail="Reads Google Analytics with a key file from your Google Cloud project."
+          action="Add key file"
+          open={form === 'service-account'}
+          onToggle={() => toggle('service-account')}
+        >
+          <Ga4ServiceAccountForm projectName={projectName} onConnected={() => { setForm(null); void onConnected() }} />
+        </ManualOption>
+      )}
+    </SetUpYourselfList>
   )
 }

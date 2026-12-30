@@ -36,6 +36,8 @@ import {
 import { heyClient } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { GOOGLE_SOURCES, GoogleConnectionPanel, useCanConnectGoogle } from '../components/project/GoogleConnectionPanel.js'
+import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
+import { useBingConnection } from '../hooks/use-bing-connection.js'
 import { useGoogleSources } from '../hooks/use-google-sources.js'
 import { Button } from '../components/ui/button.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
@@ -108,6 +110,7 @@ export function ProjectSetupTracker({
   })
   const canConnectGoogle = useCanConnectGoogle()
   const google = useGoogleSources(projectName, GOOGLE_SOURCES, canConnectGoogle)
+  const bing = useBingConnection(projectName, canConnectGoogle)
   const [aiPanelStep, setAiPanelStep] = useState<SetupPanelStep | null>(null)
   /**
    * A check queued from the panel, with the run the setup read listed when it
@@ -233,6 +236,11 @@ export function ProjectSetupTracker({
             summary={google.connected ? null : 'Adds your search and visitor data.'}
           >
             <GoogleConnectionPanel projectName={projectName} domain={domain} />
+          </SetupTrackerRow>
+        ) : null}
+        {canConnectGoogle ? (
+          <SetupTrackerRow id="setup-bing" title="Bing Webmaster Tools" mark={bing.siteUrl ? 'done' : 'idle'}>
+            <BingConnectionPanel projectName={projectName} domain={domain} />
           </SetupTrackerRow>
         ) : null}
         <AgentReadinessRow

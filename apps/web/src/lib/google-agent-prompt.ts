@@ -1,6 +1,6 @@
 /**
  * The request a person pastes into an AI agent to connect a project's Google data.
- * `packages/canonry/test/google-agent-prompt.test.ts` looks every command and tool
+ * `packages/canonry/test/agent-prompts.test.ts` looks every command and tool
  * up in the CLI and MCP registries: the prompt can only name what this version ships.
  */
 import { shellQuote } from '@canonry/canonry-contracts'

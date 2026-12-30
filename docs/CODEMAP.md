@@ -50,9 +50,9 @@ Bundled via `packages/canonry/build-web.ts` → `packages/canonry/assets/`. Lowe
 
 `src/app.ts` mounts the shared REST routes. `src/index.ts` starts the server.
 
-### `apps/connect/` — Google sign-in service
+### `apps/connect/` — Google and Bing sign-in service
 
-Serves `connect.canonry.ai`, for installs without a Google app of their own. It is stateless.
+Serves `connect.canonry.ai`, for installs without a Google or Bing app of their own. It is stateless.
 `src/sign-in.ts` has the flow, `src/http.ts` the rate limit. See its
 [guide](../apps/connect/README.md).
 

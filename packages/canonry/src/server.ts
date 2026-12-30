@@ -92,6 +92,8 @@ import {
   OperationAccesses,
   type AdsCampaignBiddingType,
   type AdsAdGroupBillingEventType,
+  bingOneClick,
+  isBingSignInReturnAddress,
   type BingSettingsUpdateRequest,
   type ProviderAdapter,
   type ProviderSummaryEntryDto,
@@ -127,7 +129,7 @@ import { resolveEmbedConfig, SERVER_ENFORCED_EMBED_PROJECT_TABS, unsupportedEmbe
 import { resolveAgentAllowViewers, resolveAgentEnabled, resolveAgentProactiveEnabled } from "./agent-config.js";
 import { editWordpressConnection, saveConfig, saveConfigPatch, loadConfig, loadConfigRaw, loadedConfigPath, getConfigPath } from "./config.js";
 import { getPlacesConfig } from "./places-config.js";
-import { BING_LOCAL_HOST, bingCredentialFor, bingRedirectUri, getBingConnection, getBingOAuthClient } from "./bing-config.js";
+import { BING_LOCAL_HOST, bingCredentialFor, bingOneClickRedirectUri, bingRedirectUri, getBingConnection, getBingOAuthClient } from "./bing-config.js";
 import {
   connectionGoogleClient,
   getGoogleAuthConfig,
@@ -2278,6 +2280,7 @@ export async function createServer(opts: {
     },
     ...(googleSignInService() ? { builtInSources: googleSignInSources() } : {}),
   };
+  const signInService = googleSignInService();
   // Read from the config each time, because a save or a sign-in changes it.
   const bingSettingsSummary = {
     // Treat Bing as configured if there is at least one usable connection,
@@ -2290,7 +2293,11 @@ export async function createServer(opts: {
       );
     },
     get oauth() {
-      return { configured: getBingOAuthClient(opts.config) !== undefined, redirectUri: bingReturnAddress ?? null };
+      return {
+        configured: getBingOAuthClient(opts.config) !== undefined,
+        redirectUri: bingReturnAddress ?? null,
+        oneClick: bingOneClick(signInService !== undefined, bingOneClickAddress !== undefined && isBingSignInReturnAddress(bingOneClickAddress)),
+      };
     },
   };
 
@@ -2607,6 +2614,7 @@ export async function createServer(opts: {
 
   const googlePublicUrl = resolveGooglePublicUrl(opts.config, basePath);
   const bingReturnAddress = bingRedirectUri(googlePublicUrl);
+  const bingOneClickAddress = bingOneClickRedirectUri(googlePublicUrl);
   // The OAuth issuer is an ORIGIN, never a base path: RFC 9728 inserts the
   // well-known segment between host and path, so the document lives at the
   // root of the host regardless of where the resource itself is mounted.
@@ -3885,7 +3893,12 @@ export async function createServer(opts: {
     googleSettingsSummary,
     bingSettingsSummary,
     bingConnectionStore,
-    bingSignIn: { client: () => getBingOAuthClient(opts.config), redirectUri: bingReturnAddress },
+    bingSignIn: {
+      client: () => getBingOAuthClient(opts.config),
+      redirectUri: bingReturnAddress,
+      signInService,
+      oneClickRedirectUri: bingOneClickAddress,
+    },
     indexNowKeyStore,
     onBingInspectSitemapRequested: (
       runId: string,

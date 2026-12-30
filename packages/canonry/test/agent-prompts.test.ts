@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util'
 import { expect, test } from 'vitest'
 import { googleAgentPrompt, googleAgentSteps } from '../../../apps/web/src/lib/google-agent-prompt.js'
+import { BING_PROMPT_TOOLS, bingAgentCommands, bingAgentPrompt } from '../../../apps/web/src/lib/bing-agent-prompt.js'
 import { REGISTERED_CLI_COMMANDS } from '../src/cli-commands.js'
 import { canonryMcpTools } from '../src/mcp/tool-registry.js'
 
@@ -36,4 +37,20 @@ test('the Google prompt names only commands and tools this version ships, and no
   }
   expect(hosted).not.toMatch(/canonry (google|ga) |command line/)
   expect(googleAgentSteps('ga4', 'my shop; rm').commands[0]).toBe('canonry google connect \'my shop; rm\' --type ga4')
+})
+
+test('the Bing prompt names only commands and tools this version ships, and no commands on a hosted install', () => {
+  const tools = new Set<string>(canonryMcpTools.map(tool => tool.name))
+  const options = { projectName: 'acme', domain: 'acme.example', instanceUrl: 'http://localhost:4100' }
+  const local = bingAgentPrompt({ ...options, commandLine: true })
+  const hosted = bingAgentPrompt({ ...options, commandLine: false })
+  for (const command of bingAgentCommands('acme')) {
+    expect(() => parseCommand(command), command).not.toThrow()
+    expect(local).toContain(command)
+  }
+  for (const tool of BING_PROMPT_TOOLS) {
+    expect(tools.has(tool), tool).toBe(true)
+    expect(hosted).toContain(tool)
+  }
+  expect(hosted).not.toMatch(/canonry bing |command line/)
 })

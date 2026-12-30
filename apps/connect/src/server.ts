@@ -2,20 +2,29 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { ConnectConfig } from '@canonry/canonry-config'
 import { HttpError, json, RateLimit, readBody, visitorKey } from './http.js'
 import { font, fontPath } from './pages.js'
-import { createSignIn, type Problem } from './sign-in.js'
+import { bingProvider, createSignIn, googleProvider, type Problem } from './sign-in.js'
 
 const REQUESTS_PER_MINUTE = 120
 const MAX_BODY_BYTES = 16 * 1024
 const REQUEST_TIMEOUT_MS = 30_000
 
-const routes = { '/google/start': 'GET', '/google/callback': 'GET', '/google/token': 'POST' } as const
-type Route = keyof typeof routes
+const steps = { start: 'GET', callback: 'GET', token: 'POST' } as const
+type Step = keyof typeof steps
+type ProviderId = 'google' | 'bing'
+type Route = `/${ProviderId}/${Step}`
 
 /** A fixed route name, never the URL, which carries codes and states. */
 export interface AuditEvent { event: 'request'; route: Route | '/health' | 'other'; status: number; durationMs: number; problem?: Problem }
 
 export function createConnectServer(config: ConnectConfig, audit: (event: AuditEvent) => void = () => {}) {
-  const signIn = createSignIn(config)
+  const { bing } = config
+  const routes = new Map<string, { route: Route; step: Step; signIn: ReturnType<typeof createSignIn> }>()
+  const offer = (id: ProviderId, signIn: ReturnType<typeof createSignIn>) => {
+    for (const step of Object.keys(steps) as Step[]) routes.set(`/${id}/${step}`, { route: `/${id}/${step}`, step, signIn })
+  }
+  offer('google', createSignIn(config.origin, googleProvider(config)))
+  // Without Bing's ID and secret, its addresses do not exist here.
+  if (bing) offer('bing', createSignIn(config.origin, bingProvider({ ...config, bing })))
   const limit = new RateLimit(REQUESTS_PER_MINUTE)
   const host = new URL(config.origin).host
 
@@ -23,10 +32,10 @@ export function createConnectServer(config: ConnectConfig, audit: (event: AuditE
     const started = Date.now()
     const url = URL.parse(req.url ?? '/', config.origin)
     const path = url?.pathname ?? ''
-    const route = Object.hasOwn(routes, path) ? path as Route : undefined
+    const matched = routes.get(path)
     let problem: Problem | undefined
     res.once('close', () => audit({
-      event: 'request', route: route ?? (path === '/health' ? path : 'other'), status: res.statusCode, durationMs: Date.now() - started,
+      event: 'request', route: matched?.route ?? (path === '/health' ? path : 'other'), status: res.statusCode, durationMs: Date.now() - started,
       ...(problem ? { problem } : {}),
     }))
     // A health probe calls the container by its own address.
@@ -42,10 +51,11 @@ export function createConnectServer(config: ConnectConfig, audit: (event: AuditE
       res.end(req.method === 'HEAD' ? undefined : font)
       return
     }
-    if (!route) throw new HttpError(404)
-    if (req.method !== routes[route]) throw new HttpError(405)
-    if (route === '/google/start') signIn.start(res, url.searchParams)
-    else if (route === '/google/callback') signIn.finish(req, res, url.searchParams)
+    if (!matched) throw new HttpError(404)
+    const { step, signIn } = matched
+    if (req.method !== steps[step]) throw new HttpError(405)
+    if (step === 'start') signIn.start(res, url.searchParams)
+    else if (step === 'callback') signIn.finish(req, res, url.searchParams)
     else problem = await signIn.token(res, new URLSearchParams(await readBody(req, MAX_BODY_BYTES)))
   }
 

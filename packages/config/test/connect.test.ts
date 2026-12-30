@@ -15,6 +15,10 @@ it('reads the sign-in service settings and refuses incomplete or unsafe ones', (
   // The running service still names Analytics from before Google approved it.
   expect(readConnectEnv({ ...env, CANONRY_CONNECT_PREVIEW: ' ga4 ' }).sources).toEqual(['gsc', 'ga4'])
   expect(() => readConnectEnv({ ...env, CANONRY_CONNECT_PREVIEW: 'ga4,gbp' })).toThrow('is not a Google source to preview. Use gsc, ga4.')
+  // Bing is optional, but half of its app is a mistake.
+  const bing = { CANONRY_CONNECT_BING_CLIENT_ID: 'bing-id', CANONRY_CONNECT_BING_CLIENT_SECRET: 'bing-secret\n' }
+  expect(readConnectEnv({ ...env, ...bing }).bing).toEqual({ clientId: 'bing-id', clientSecret: 'bing-secret' })
+  for (const key of Object.keys(bing)) expect(() => readConnectEnv({ ...env, ...bing, [key]: undefined })).toThrow('or neither')
   for (const key of Object.keys(env)) expect(() => readConnectEnv({ ...env, [key]: undefined })).toThrow()
   for (const origin of ['http://connect.canonry.ai', 'https://connect.canonry.ai/', 'https://connect.canonry.ai/google']) {
     expect(() => readConnectEnv({ ...env, CANONRY_CONNECT_ORIGIN: origin })).toThrow()

@@ -1322,7 +1322,7 @@ After probing, the configured classifier labels recurring cited domains. Gemini 
 ```bash
 cnry bing connect <project> --use-saved-key   # administrator, using the Bing key in Canonry Settings
 cnry bing connect <project> --api-key <key>   # supply a Bing Webmaster Tools key for this project
-cnry bing connect <project> --sign-in         # sign in to Bing in the browser, without a key
+cnry bing connect <project> --sign-in         # sign in to Bing in the browser, read-only, without a key or setup
 cnry bing disconnect <project>                # disconnect
 cnry bing status <project>                    # connection status
 cnry bing sites <project>                     # list verified sites
@@ -1358,7 +1358,9 @@ cnry bing fetched-urls <project> [--url <url>]  # Fetch as Bingbot history, or w
 cnry bing keywords <project> <keyword> [--country us] [--language en-US]  # any keyword's Bing volume, weekly history, related keywords
 ```
 
-**API key or sign-in.** For one person, the API key is quicker. The sign-in suits teams and hosted instances: a person approves the access in the browser, and nobody copies a key. It needs one setup for each instance:
+**Sign-in or API key.** `cnry bing connect <project> --sign-in` needs no setup. Without an OAuth client of its own, the instance signs in with Canonry's Bing app, through `connect.canonry.ai`. This sign-in only reads. It works where Canonry is open at an `https` address, or at `http://localhost` on the computer that runs it. `cnry settings --format json` shows `bing.oauth.oneClick`: `ready`, `needs-safe-address` (set `publicUrl`) or `off` (`CANONRY_GOOGLE_SIGN_IN_SERVICE=off`). `cnry bing status` shows the app as `bingApp`: `canonry` or `own`.
+
+`request-indexing` and `submit-sitemap` need an API key or an OAuth client of your own. With the built-in sign-in they fail with `bing-own-access-needed` (`VALIDATION_ERROR`, exit `1`). An own client always comes first. To set one up:
 
 1. Run `cnry settings`. Its Bing part shows the `Redirect URI`, such as `http://canonry.localhost:4100/api/v1/bing/callback`. Bing refuses `localhost`, and `canonry.localhost` is your own computer too. If it is `unknown`, set `publicUrl` in `config.yaml` and restart Canonry.
 2. In Bing Webmaster Tools, go to Settings → API Access → OAuth Client. Register a client with exactly that Redirect URI. One client has one Redirect URI.

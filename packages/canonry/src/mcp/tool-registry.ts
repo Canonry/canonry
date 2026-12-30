@@ -3584,7 +3584,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_bing_sign_in',
     title: 'Sign in to Bing Webmaster Tools',
-    description: 'Start a sign-in to Bing for the project instead of using an API key. Give authUrl to the operator to open and approve in a browser. After that, read the selected site with canonry_bing_status. An administrator can select another one with canonry_bing_sites and canonry_bing_set_site. If this instance has no Bing OAuth client yet, the refusal says how the operator saves one.',
+    description: 'Start a sign-in to Bing for the project instead of using an API key. Give authUrl to the operator to open and approve in a browser. After that, read the selected site with canonry_bing_status. An administrator can select another one with canonry_bing_sites and canonry_bing_set_site. Without your own Bing OAuth client, the built-in read-only one is used. If the sign-in cannot start, the refusal says what the operator changes.',
     access: 'write', tier: 'bing', inputSchema: projectInputSchema.strict(), outputSchema: bingOAuthStartResponseSchema,
     annotations: writeAnnotations({ idempotentHint: false }),
     openApiOperations: ['POST /api/v1/projects/{name}/bing/oauth/connect'],

@@ -702,11 +702,11 @@ export function domClaims() {
       '(and canWrite googleAdsCustomerId (not (or googleAdsSelectionMutation_isPending googleAdsCustomersQuery_isLoading googleAdsCustomersQuery_isError googleAdsSavedCustomerUnavailable)))')
     check(project + 'ConversionIntegrityWorkspace', 'ConversionIntegrityWorkspace', 'saveGtmSelection',
       '(and canWrite gtmAccountId gtmContainerId (or (not gtmWorkspaceId) (not gtmWorkspacesQuery_isLoading)) (not (or gtmSelectionFetchBlocked gtmSavedSelectionUnavailable gtmSelectionMutation_isPending gtmAccountsQuery_isLoading gtmContainersQuery_isLoading)))')
-    check(project + 'BingSection', 'BingSection', 'handleConnect', '(and canWrite (or isAdmin apiKeyInput__trim))')
+    check(project + 'BingSection', 'BingSection', 'handleConnect', '(and canWrite apiKeyInput__trim)')
     check(project + 'BingSection', 'BingFirstSyncCard', 'handleSync', '(and canWrite (not (or running starting)))')
     check(project + 'BingSection', 'BingIndexCard', 'submit', '(and canWrite (not submitting))', { count: 2 })
     check(project + 'BingSection', 'BingIndexCard', 'inspect', '(and canWrite inspectionUrl__trim (not inspecting))')
-    check(project + 'BingSection', 'BingSection', 'handleDisconnect', 'canWrite')
+    check(project + 'BingSection', 'BingSection', 'handleDisconnect', 'canWrite', { count: 2 })
     check(project + 'BingSection', 'BingWorkspace', 'onDisconnect', 'canWrite')
     check(project + 'GbpSection', 'GbpSection', 'handleConnect',
       '(and canWrite isAdmin (not (or isEmbed__called isPublicDemo__called connecting settingsQuery_isLoading)))',

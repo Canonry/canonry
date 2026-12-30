@@ -115,6 +115,11 @@ export const contractsRules = [
     '(outcome === "needs-safe-address") === (!ownApp && canonryApp && !safeAddress)',
     '(outcome === "missing") === (!ownApp && !canonryApp)',
   ]),
+  contract('bing.ts', 'bingOneClick(hasService, safeAddress)', [
+    '(outcome === "off") === !hasService',
+    '(outcome === "ready") === (hasService && safeAddress)',
+    '(outcome === "needs-safe-address") === (hasService && !safeAddress)',
+  ]),
   contract('google.ts', 'googleAppOfConnection(connected, usedApp, ownApp)', [
     '!connected || usedApp === undefined || outcome === usedApp',
     '!connected || usedApp !== undefined || outcome === "own"',

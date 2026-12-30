@@ -3864,7 +3864,7 @@ export const postApiV1ProjectsByNameBingConnect = <ThrowOnError extends boolean 
 /**
  * Start a sign-in to Bing Webmaster Tools
  *
- * Returns the address where a person signs in to Bing. Bing then sends the browser to the callback, which saves the connection.
+ * Returns the address where a person signs in to Bing. Bing then sends the browser to the callback, which saves the connection. Without your own OAuth client, the built-in read-only one signs in at an https address or http://localhost.
  */
 export const postApiV1ProjectsByNameBingOauthConnect = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameBingOauthConnectData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameBingOauthConnectResponses, PostApiV1ProjectsByNameBingOauthConnectErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameBingOauthConnectResponses, PostApiV1ProjectsByNameBingOauthConnectErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
