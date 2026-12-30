@@ -35,6 +35,8 @@ import {
 
 import { heyClient } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
+import { AgentIdeas } from '../components/setup/AgentIdeas.js'
+import type { AgentIdeaSource } from '../lib/agent-ideas.js'
 import { GOOGLE_SOURCES, GoogleConnectionPanel, useCanConnectGoogle } from '../components/project/GoogleConnectionPanel.js'
 import { useGoogleSources } from '../hooks/use-google-sources.js'
 import { Button } from '../components/ui/button.js'
@@ -182,6 +184,11 @@ export function ProjectSetupTracker({
   const locale = project ? formatLocaleLabel(project.country, project.language) : null
   const scan = setup.tracks.agentReadiness
   const ai = setup.tracks.aiVisibility
+  const agentSources: AgentIdeaSource[] = [
+    ...google.sources.filter(source => source.property !== null).map(({ source }) => source),
+    ...(scan.result ? ['scan' as const] : []),
+    ...(ai.result?.answers ? ['check' as const] : []),
+  ]
   const checkStarting = pendingCheck !== null && ai.runId === pendingCheck.listedRunId && ai.runId !== pendingCheck.runId
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
   // One primary per view: the open panel owns it; otherwise the first row, in
@@ -273,7 +280,13 @@ export function ProjectSetupTracker({
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
 
-      {setup.complete ? <NextSteps projectName={projectName} google={!canConnectGoogle} /> : null}
+      {canWrite ? <AgentIdeas projectName={projectName} domain={domain} sources={agentSources} /> : null}
+      {setup.complete ? (
+        <NextSteps
+          projectName={projectName}
+          omit={[...(canConnectGoogle ? ['search-console', 'analytics'] : []), ...(canWrite && agentSources.length > 0 ? ['agent'] : [])]}
+        />
+      ) : null}
     </div>
   )
 }

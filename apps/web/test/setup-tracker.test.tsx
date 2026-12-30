@@ -684,3 +684,20 @@ test.each([
   await findRow('AI Visibility')
   expect(telemetry(second.requests)).toEqual([])
 })
+
+test('agent prompts appear only for the data this project has', async () => {
+  const google = (propertyId: string | null) => (path: string) => path.endsWith('/google/connections')
+    ? jsonResponse([{ id: 'gsc', domain: 'canonry.ai', connectionType: 'gsc', propertyId, scopes: [], createdAt: '2026-12-30', updatedAt: '2026-12-30' }])
+    : path.endsWith('/runs') ? jsonResponse([]) : undefined
+  // Signed in, but no property chosen: there is nothing to read yet.
+  renderTracker({ setup: setupRead(), onRequest: google(null) })
+  await screen.findByRole('button', { name: 'Choose property' })
+  expect(screen.queryByRole('heading', { name: 'What your AI agent can do now' })).toBeNull()
+  cleanup()
+
+  renderTracker({ setup: setupRead(), onRequest: google('sc-domain:canonry.ai') })
+  await screen.findByRole('heading', { name: 'What your AI agent can do now' })
+  expect(screen.getAllByRole('button', { name: /^Copy prompt/ }).map(button => button.textContent).filter(name => name?.includes(':'))).toEqual([
+    'Copy prompt: Find searches you nearly rank for', 'Copy prompt: See which pages Google leaves out',
+  ])
+})

@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util'
 import { expect, test } from 'vitest'
+import { AGENT_IDEAS, agentIdeaPrompt } from '../../../apps/web/src/lib/agent-ideas.js'
 import { googleAgentPrompt, googleAgentSteps } from '../../../apps/web/src/lib/google-agent-prompt.js'
 import { REGISTERED_CLI_COMMANDS } from '../src/cli-commands.js'
 import { canonryMcpTools } from '../src/mcp/tool-registry.js'
@@ -36,4 +37,17 @@ test('the Google prompt names only commands and tools this version ships, and no
   }
   expect(hosted).not.toMatch(/canonry (google|ga) |command line/)
   expect(googleAgentSteps('ga4', 'my shop; rm').commands[0]).toBe('canonry google connect \'my shop; rm\' --type ga4')
+})
+
+test('every agent idea names tools that ship and only read', () => {
+  const access = new Map<string, string>(canonryMcpTools.map(tool => [tool.name, tool.access]))
+  expect(access.get('canonry_gsc_sync')).toBe('write')
+  for (const idea of AGENT_IDEAS) {
+    const prompt = agentIdeaPrompt(idea, { projectName: 'acme', domain: 'acme.example', instanceUrl: 'https://team.example', commandLine: false })
+    for (const tool of idea.tools) {
+      expect(access.get(tool), `${idea.id}: ${tool}`).toBe('read')
+      expect(prompt).toContain(tool)
+    }
+    expect(prompt).not.toContain('canonry help')
+  }
 })

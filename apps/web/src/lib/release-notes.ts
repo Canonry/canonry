@@ -36,6 +36,13 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.210.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See what your AI agent can do with your data',
+      text: 'Once you connect Google or finish a first scan or check, project setup lists prompts to copy into your AI agent, such as the searches you nearly rank for.',
+    }] : [],
+  },
+  {
     version: '7.209.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Connect Search Console and Analytics with Google',
