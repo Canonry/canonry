@@ -189,6 +189,7 @@ export function ProjectSetupTracker({
     ...(scan.result ? ['scan' as const] : []),
     ...(ai.result?.answers ? ['check' as const] : []),
   ]
+  const exit = projectExit(agentSources)
   const checkStarting = pendingCheck !== null && ai.runId === pendingCheck.listedRunId && ai.runId !== pendingCheck.runId
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
   // One primary per view: the open panel owns it; otherwise the first row, in
@@ -208,12 +209,7 @@ export function ProjectSetupTracker({
           <h1 ref={headingRef} tabIndex={-1} className="text-heading-24 text-heading outline-none">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
           <p className="mt-1 text-copy-14 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
         </div>
-        <Button asChild variant={setup.complete ? 'default' : 'ghost'} className="shrink-0">
-          <Link to="/projects/$projectName" params={{ projectName }}>
-            Open project
-            {setup.complete ? null : <ArrowRight className="size-4" aria-hidden="true" />}
-          </Link>
-        </Button>
+        {setup.complete ? <Button asChild className="shrink-0"><Link to={exit} params={{ projectName }}>Open project</Link></Button> : null}
       </header>
 
       <SetupTrackerList label="Setup progress">
@@ -276,6 +272,17 @@ export function ProjectSetupTracker({
           isAdmin={isAdmin}
         />
       </SetupTrackerList>
+      {setup.complete ? null : (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <p className="text-copy-14 text-secondary">{!canWrite ? 'Setup is not finished.' : agentSources.length > 0 ? 'Your project is ready. You can finish the rest later.' : 'You can finish these steps later.'}</p>
+          <Button asChild variant="secondary" className="max-sm:w-full">
+            <Link to={exit} params={{ projectName }}>
+              Open project
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          </Button>
+        </div>
+      )}
       {/* Screen readers hear each track's state when it changes, never each progress tick. */}
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
@@ -289,6 +296,15 @@ export function ProjectSetupTracker({
       ) : null}
     </div>
   )
+}
+
+/** Where leaving setup lands: the first project page that already has data, so nobody meets an empty report. */
+function projectExit(sources: readonly AgentIdeaSource[]) {
+  if (sources.includes('check')) return '/projects/$projectName'
+  if (sources.includes('gsc')) return '/projects/$projectName/search-console'
+  if (sources.includes('ga4')) return '/projects/$projectName/activity'
+  if (sources.includes('scan')) return '/projects/$projectName/agent-readiness'
+  return '/projects/$projectName'
 }
 
 /**

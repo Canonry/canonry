@@ -685,7 +685,7 @@ test.each([
   expect(telemetry(second.requests)).toEqual([])
 })
 
-test('agent prompts appear only for the data this project has', async () => {
+test('agent prompts and the way out follow the data this project has', async () => {
   const google = (propertyId: string | null) => (path: string) => path.endsWith('/google/connections')
     ? jsonResponse([{ id: 'gsc', domain: 'canonry.ai', connectionType: 'gsc', propertyId, scopes: [], createdAt: '2026-12-30', updatedAt: '2026-12-30' }])
     : path.endsWith('/runs') ? jsonResponse([]) : undefined
@@ -693,6 +693,8 @@ test('agent prompts appear only for the data this project has', async () => {
   renderTracker({ setup: setupRead(), onRequest: google(null) })
   await screen.findByRole('button', { name: 'Choose property' })
   expect(screen.queryByRole('heading', { name: 'What your AI agent can do now' })).toBeNull()
+  const exit = () => screen.getByRole('link', { name: 'Open project' }).getAttribute('href')
+  expect(exit()).toBe('/projects/$projectName')
   cleanup()
 
   renderTracker({ setup: setupRead(), onRequest: google('sc-domain:canonry.ai') })
@@ -700,4 +702,5 @@ test('agent prompts appear only for the data this project has', async () => {
   expect(screen.getAllByRole('button', { name: /^Copy prompt/ }).map(button => button.textContent).filter(name => name?.includes(':'))).toEqual([
     'Copy prompt: Find searches you nearly rank for', 'Copy prompt: See which pages Google leaves out',
   ])
+  expect(exit()).toBe('/projects/$projectName/search-console')
 })
