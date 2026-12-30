@@ -90,7 +90,7 @@ The service account needs **Viewer** (or higher) access to your GA4 property.
 
 ### Web UI
 
-1. In project setup, **Settings** or your project's **Activity** tab, find Google Analytics, open **Set it up yourself** and choose **Add key file**
+1. In project setup, **Settings** or your project's **Activity** tab, find Google Analytics, open **Use your own Google Cloud project or terminal** and choose **Add key file**
 2. Enter your **Analytics property ID** (the numeric ID from Step 4)
 3. Click **Upload .json key file** and select the service account key file you downloaded in Step 2
 4. Click **Connect Analytics**

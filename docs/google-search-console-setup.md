@@ -102,7 +102,7 @@ This is a one-time setup that tells canonry your Google OAuth app credentials.
 3. Enter your **Client ID** and **Client secret**
 4. Click **Save Google OAuth app**
 
-The row shows **Configured** when credentials are saved. The same form is in project setup, under **Set it up yourself**.
+The row shows **Configured** when credentials are saved. The same form is in project setup, under **Use your own Google Cloud project or terminal**.
 
 ### CLI
 

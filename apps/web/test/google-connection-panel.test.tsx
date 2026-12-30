@@ -80,7 +80,7 @@ test('without the one-click sign-in, the ways to set it up yourself are open', a
   renderPanel()
   expect(await screen.findByText(/turned off on this server/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: /Sign in with Google/ })).toBeNull()
-  expect(screen.getByText('Set it up yourself').closest('details')?.open).toBe(true)
+  expect(screen.getByText('Use your own Google Cloud project or terminal').closest('details')?.open).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'Add your app' }))
   expect(screen.getByLabelText('Client ID')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Add key file' }))

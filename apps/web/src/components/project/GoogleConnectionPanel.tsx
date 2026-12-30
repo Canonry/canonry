@@ -98,15 +98,15 @@ export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SO
       </ul>
       {oneClick && !google.connected && (
         <p className="mt-2 max-w-prose text-copy-13 text-secondary">
-          No Google Cloud project needed, and Canonry can only read your data. The sign-in passes through connect.canonry.ai, which does not save your Google access or receive your reports.{' '}
+          Read-only access. Sign-in goes through connect.canonry.ai.{' '}
           <a href="https://canonry.ai/privacy" target="_blank" rel="noreferrer" className="text-link hover:underline">Privacy</a>
         </p>
       )}
       {unavailable && (
         <p className="mt-2 max-w-prose text-copy-14 text-secondary">
           {google.settings?.builtInSources?.length
-            ? 'One-click sign-in works at an https address, or at localhost on the computer that runs Canonry. Open Canonry there, or set it up yourself.'
-            : 'One-click sign-in is turned off on this server. Set it up yourself.'}
+            ? 'One-click sign-in works at an https address, or at localhost on the computer that runs Canonry. Open Canonry there, or use your own Google Cloud project.'
+            : 'One-click sign-in is turned off on this server. Use your own Google Cloud project.'}
         </p>
       )}
       <SetUpYourself
@@ -265,7 +265,7 @@ function SetUpYourself({ projectName, ownApp, serviceAccount, command, startOpen
     <details className="group mt-3" open={startOpen || undefined}>
       <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-sm py-1 text-label-14 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 [&::-webkit-details-marker]:hidden">
         <ChevronRight className="size-4 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
-        Set it up yourself
+        {ownApp || serviceAccount ? 'Use your own Google Cloud project or terminal' : 'Use your terminal'}
       </summary>
       <ul className="mt-2 divide-y divide-default border-t border-default">
         {ownApp && (
