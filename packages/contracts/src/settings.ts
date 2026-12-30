@@ -244,7 +244,7 @@ export type IntegrationSettingsSummaryDto = z.infer<typeof integrationSettingsSu
 export const googleSettingsSummaryDtoSchema = integrationSettingsSummaryDtoSchema.extend({
   configured: z.boolean().describe("Whether your own Google app is saved. It serves every Google source and always comes first."),
   builtInSources: z.array(googleConnectionTypeSchema).optional()
-    .describe('The sources that can also sign in without your own app, through the built-in read-only one. Available at localhost over HTTP or HTTPS.'),
+    .describe('The sources that can also sign in without your own app, through the built-in read-only one. Works at an https address, or at http://localhost on the computer that runs Canonry.'),
 })
 export type GoogleSettingsSummaryDto = z.infer<typeof googleSettingsSummaryDtoSchema>
 

@@ -12455,7 +12455,7 @@ export type GoogleSettingsSummaryDto = {
      */
     configured: boolean;
     /**
-     * The sources that can also sign in without your own app, through the built-in read-only one. Available at localhost over HTTP or HTTPS.
+     * The sources that can also sign in without your own app, through the built-in read-only one. Works at an https address, or at http://localhost on the computer that runs Canonry.
      */
     builtInSources?: Array<'gsc' | 'ga4' | 'gbp'>;
 };
@@ -20894,7 +20894,7 @@ export type SettingsDto = {
          */
         configured: boolean;
         /**
-         * The sources that can also sign in without your own app, through the built-in read-only one. Available at localhost over HTTP or HTTPS.
+         * The sources that can also sign in without your own app, through the built-in read-only one. Works at an https address, or at http://localhost on the computer that runs Canonry.
          */
         builtInSources?: Array<'gsc' | 'ga4' | 'gbp'>;
     };

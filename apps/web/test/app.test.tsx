@@ -304,10 +304,10 @@ test('settings route loads connection details while retaining integration and se
   expect(html).toMatch(/Provider connections/)
   expect(html).toMatch(/Loading connections/)
   expect(html).toMatch(/Service health/)
-  expect(html).toMatch(/Google Search Console &amp; Analytics/)
+  expect(html).toMatch(/Google Search Console and Analytics/)
   // The config folder is named by how it is chosen, since a server can start with CANONRY_CONFIG_DIR.
   expect(html).toMatch(/config\.yaml in the config folder: ~\/\.canonry, or the folder CANONRY_CONFIG_DIR names/)
-  expect(html).toMatch(/Configure your own Google app|Update OAuth app/)
+  expect(html).toMatch(/Add your app|Update app/)
 })
 
 test('traffic route offers a source-agnostic connect entry point', async () => {

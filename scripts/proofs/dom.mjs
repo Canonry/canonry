@@ -730,7 +730,7 @@ export function domClaims() {
     check(project + 'GscSection', 'GscWorkspace', 'handleSync', '(and gscConn_propertyId (not triggerGscSyncMutation_isPending))')
     check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexing', '(and (not requestingIndexing) (not builtInSignIn))', { count: 2 })
     check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexingAllUnindexed', '(and (not requestingIndexing) (not builtInSignIn))')
-    check(project + 'ActivitySection', 'Ga4ConnectForm', 'handleConnect', '(and propertyId__trim keyJson (not connecting))')
+    check(project + 'Ga4ServiceAccountForm', 'Ga4ServiceAccountForm', 'handleConnect', '(and propertyId__trim keyJson (not connecting))')
     check(project + 'SeoDataSection', 'SeoProfileWorkspace', 'refresh',
       '(and overview_data context_available connection (not (or busy active)))')
     check(project + 'BacklinksSection', 'BacklinksSection', 'handleExtract',

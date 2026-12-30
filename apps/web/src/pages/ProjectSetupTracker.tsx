@@ -1,4 +1,3 @@
-import { GoogleConnectionPanel } from '../components/project/GoogleConnectionPanel.js'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -36,6 +35,8 @@ import {
 
 import { heyClient } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
+import { GOOGLE_SOURCES, GoogleConnectionPanel, useCanConnectGoogle } from '../components/project/GoogleConnectionPanel.js'
+import { useGoogleSources } from '../hooks/use-google-sources.js'
 import { Button } from '../components/ui/button.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { JobProgress } from '../components/shared/JobProgress.js'
@@ -105,6 +106,8 @@ export function ProjectSetupTracker({
     ...getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: projectName } }),
     retry: false,
   })
+  const canConnectGoogle = useCanConnectGoogle()
+  const google = useGoogleSources(projectName, GOOGLE_SOURCES, canConnectGoogle)
   const [aiPanelStep, setAiPanelStep] = useState<SetupPanelStep | null>(null)
   /**
    * A check queued from the panel, with the run the setup read listed when it
@@ -222,9 +225,16 @@ export function ProjectSetupTracker({
             </Link>
           ) : null}
         />
-        {isAdmin && <SetupTrackerRow id="setup-google" title="Google Search Console & Analytics" mark="idle">
-          <GoogleConnectionPanel projectName={projectName} />
-        </SetupTrackerRow>}
+        {canConnectGoogle ? (
+          <SetupTrackerRow
+            id="setup-google"
+            title="Google Search Console and Analytics"
+            mark={google.connected ? 'done' : 'idle'}
+            summary={google.connected ? null : 'Adds your search and visitor data.'}
+          >
+            <GoogleConnectionPanel projectName={projectName} domain={domain} />
+          </SetupTrackerRow>
+        ) : null}
         <AgentReadinessRow
           projectName={projectName}
           projectId={project?.id ?? null}
@@ -263,7 +273,7 @@ export function ProjectSetupTracker({
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
 
-      {setup.complete ? <NextSteps projectName={projectName} /> : null}
+      {setup.complete ? <NextSteps projectName={projectName} google={!canConnectGoogle} /> : null}
     </div>
   )
 }

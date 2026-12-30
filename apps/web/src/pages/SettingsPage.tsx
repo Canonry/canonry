@@ -1,9 +1,8 @@
-import { GoogleConnectionPanel } from '../components/project/GoogleConnectionPanel.js'
-import { GoogleApps } from '@canonry/canonry-contracts'
-import { googleSignInApp } from '../lib/google-sign-in.js'
 import { useState } from 'react'
+import { normalizeProjectDomain } from '@canonry/canonry-contracts'
 
 import { Button } from '../components/ui/button.js'
+import { GoogleConnectionPanel } from '../components/project/GoogleConnectionPanel.js'
 import { AdminOnly } from '../components/shared/AccessControls.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { ProviderConnectionsSection } from '../components/settings/ProviderConfigForm.js'
@@ -59,8 +58,7 @@ function SettingsPageBody() {
   const projects = dashboard?.projects ?? contextDashboard?.dashboard?.projects ?? []
   const googleReady = settings.google.state === 'ready'
   const bingReady = settings.bing.state === 'ready'
-  const googleBuiltin = googleSignInApp({ configured: googleReady, builtInSources: settings.google.builtInSources }, 'gsc') === GoogleApps.canonry
-  const selectedGoogleProject = projects.find(item => item.project.name === googleProject)?.project.name ?? projects[0]?.project.name ?? ''
+  const googleProjectInfo = (projects.find(item => item.project.name === googleProject) ?? projects[0])?.project
 
   return (
     <div className="page-container">
@@ -80,23 +78,37 @@ function SettingsPageBody() {
           </div>
           <div className="divide-y divide-default">
             <SettingsConnectionRow
-              title="Google Search Console & Analytics"
-              purpose="Sign in with Google to read search and site traffic data. Your own app is optional for read-only access."
-              status={<ToneBadge tone={googleReady ? 'neutral' : 'caution'}>{googleReady ? 'Own app configured' : googleBuiltin ? 'Read-only sign-in available' : 'Not configured'}</ToneBadge>}
-              action={(
-                <Button type="button" variant="outline" size="sm" onClick={() => setConfiguringGoogle(!configuringGoogle)}>
-                  {configuringGoogle ? 'Cancel' : googleReady ? 'Update OAuth app' : 'Configure your own Google app'}
-                </Button>
-              )}
-            >
-              {selectedGoogleProject && <div className="mt-3 max-w-xl space-y-3">
-                <label className="block text-label-14 text-heading">Google connection project
-                  <select className="setup-input mt-1 w-full" value={selectedGoogleProject} onChange={event => setGoogleProject(event.target.value)}>
+              id="google"
+              title="Google Search Console and Analytics"
+              purpose={googleProjectInfo ? 'Sign in with Google for each project.' : 'Create a project, then sign in with Google to connect it.'}
+              status={null}
+              action={googleProjectInfo && projects.length > 1 ? (
+                <label className="flex items-center gap-2 text-label-14 text-secondary">
+                  Project
+                  <select aria-label="Project for Google" className="setup-input h-8 max-w-56 py-0" value={googleProjectInfo.name} onChange={event => setGoogleProject(event.target.value)}>
                     {projects.map(item => <option key={item.project.name} value={item.project.name}>{item.project.displayName ?? item.project.name}</option>)}
                   </select>
                 </label>
-                <GoogleConnectionPanel key={selectedGoogleProject} projectName={selectedGoogleProject} />
-              </div>}
+              ) : null}
+            >
+              {googleProjectInfo && (
+                <div className="mt-4">
+                  <GoogleConnectionPanel key={googleProjectInfo.name} projectName={googleProjectInfo.name} domain={normalizeProjectDomain(googleProjectInfo.canonicalDomain)} ownAppForm={false} />
+                </div>
+              )}
+            </SettingsConnectionRow>
+
+            <SettingsConnectionRow
+              id="google-app"
+              title="Your own Google app"
+              purpose="Submits sitemaps and requests indexing. Business Profile, Google Ads and Tag Manager need it. Once saved, new Google sign-ins use it."
+              status={googleReady ? <ToneBadge tone="neutral">Configured</ToneBadge> : null}
+              action={(
+                <Button type="button" variant="outline" size="sm" aria-expanded={configuringGoogle} onClick={() => setConfiguringGoogle(!configuringGoogle)}>
+                  {configuringGoogle ? 'Cancel' : googleReady ? 'Update app' : 'Add your app'}
+                </Button>
+              )}
+            >
               {configuringGoogle && <GoogleOAuthConfigForm onSaved={() => { setConfiguringGoogle(false) }} />}
             </SettingsConnectionRow>
 

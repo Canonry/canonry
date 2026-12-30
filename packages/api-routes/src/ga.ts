@@ -41,7 +41,7 @@ import {
   type GA4DateRange,
 } from '@canonry/canonry-integration-google-analytics'
 import { googleConnectionOwnedElsewhere, googleRefreshRefusal, type GoogleConnectionStore, type GoogleConnectionRecord } from './google.js'
-import { connectionRoute } from './connection-telemetry.js'
+import { connectionRoute, googleConnectionMethod } from './connection-telemetry.js'
 import { createRefusalBackoff, createVerifyCache, isInteractiveCaller, verifyCacheKey } from './connection-verify-cache.js'
 import { describeGoogleFailure, GoogleAuthError, googleClientOfConnection, refreshAccessToken, commitGoogleTokenRefresh } from '@canonry/canonry-integration-google'
 
@@ -914,7 +914,9 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
   }>('/projects/:name/ga/connect', connectionRoute(app, (request) => {
     const body = request.body as { keyJson?: unknown } | undefined
     // A key file connects; without one this picks the property for an OAuth connection.
-    return { integration: 'ga4', action: typeof body?.keyJson === 'string' && body.keyJson ? 'connect' : 'select' }
+    return typeof body?.keyJson === 'string' && body.keyJson
+      ? { integration: 'ga4', action: 'connect', method: 'service_account' }
+      : { integration: 'ga4', action: 'select' }
   }, async (request, _reply, attempt) => {
     const project = resolveProject(app.db, request.params.name)
     const { propertyId, keyJson } = request.body ?? {}
@@ -1004,6 +1006,8 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         'No GA4 OAuth grant found. Authorize Google Analytics in the browser before selecting a property.',
       )
     }
+
+    attempt.update({ method: googleConnectionMethod(oauthConn.googleApp) })
 
     // Verify the (possibly refreshed) token works for this property
     const beforeGrant = { ...oauthConn }

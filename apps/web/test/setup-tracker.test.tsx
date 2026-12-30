@@ -94,6 +94,7 @@ function renderTracker(options: {
     if (path === `/api/v1/projects/${PROJECT}`) {
       return jsonResponse({ id: 'project-1', name: PROJECT, displayName: 'Canonry', canonicalDomain: 'canonry.ai', country: 'US', language: 'en' })
     }
+    if (path.endsWith('/google/connections')) return jsonResponse([])
     return jsonResponse({})
   })
   onTestFinished(restore)

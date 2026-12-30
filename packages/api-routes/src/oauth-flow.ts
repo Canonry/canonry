@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import type { FastifyReply, FastifyRequest } from 'fastify'
-import { quotaExceeded } from '@canonry/canonry-contracts'
+import { quotaExceeded, type ConnectionMethod } from '@canonry/canonry-contracts'
 import { oauthStartAttribution } from './connection-telemetry.js'
 import { buildSignedGoogleOAuthState, GOOGLE_OAUTH_STATE_MAX_AGE_MS } from './google-oauth-state.js'
 import { cookieIsSecure, parseCookieHeader } from './user-session.js'
@@ -159,6 +159,8 @@ export class PendingOAuthFlows<T extends string, C = null> {
     stateSecret: string
     authorizeUrl: (state: string) => string
     context: C
+    /** For telemetry: the callback reports the method its start chose. */
+    method?: ConnectionMethod
   }): string {
     const { project, type, propertyId, redirectUri, instanceAdministrator } = input
     const redirect = new URL(redirectUri)
@@ -185,6 +187,7 @@ export class PendingOAuthFlows<T extends string, C = null> {
         nonce,
         // The browser finishes the flow, so the callback reports the surface that started it.
         ...oauthStartAttribution(),
+        ...(input.method ? { method: input.method } : {}),
       },
       input.stateSecret,
       nowMs,

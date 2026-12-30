@@ -852,7 +852,7 @@ test('the traffic range picker survives a disconnected GA4', async () => {
 
   // The picker now lives in ActivitySection, so the GA panel must NOT own one.
   // Its disappearance on disconnect was the defect.
-  await screen.findByText(/Connect Google Analytics 4/i)
+  await screen.findByText('Connect Google Analytics')
   expect(screen.queryByRole('group', { name: /Traffic time period/i })).toBeNull()
 })
 
@@ -1783,7 +1783,7 @@ test('a disconnected GA4 keeps the range picker and the AI traffic history on th
 
   renderActivitySection()
 
-  await screen.findByText(/Connect Google Analytics 4/i)
+  await screen.findByText('Connect Google Analytics')
   expect(within(screen.getByTestId('activity-period-bar')).getByRole('group', { name: 'Traffic time period' })).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'AI traffic history', level: 2 })).toBeTruthy()
   expect(screen.queryByRole('heading', { name: 'Traffic by channel' })).toBeNull()
