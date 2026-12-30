@@ -80,8 +80,9 @@ export function buildNextSteps(): NextStep[] {
   ]
 }
 
-export function NextSteps({ projectName }: { projectName: string }) {
-  const steps = buildNextSteps()
+/** `google` is false where the page already connects Search Console and Analytics itself. */
+export function NextSteps({ projectName, google = true }: { projectName: string; google?: boolean }) {
+  const steps = buildNextSteps().filter(step => google || (step.id !== 'search-console' && step.id !== 'analytics'))
   return (
     <section aria-labelledby="next-steps-heading" className="mt-6 border-t border-default pt-5">
       <h2 id="next-steps-heading" className="text-heading-14 text-heading">What else this project can do</h2>

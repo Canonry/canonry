@@ -98,11 +98,11 @@ This is a one-time setup that tells canonry your Google OAuth app credentials.
 ### Web UI
 
 1. Go to **Settings** (gear icon in the sidebar)
-2. Find the **Google Search Console** card
-3. Enter your **Client ID** and **Client Secret**
-4. Click **Configure Google OAuth** (or **Update OAuth app** if already configured)
+2. Find **Your own Google app** and choose **Add your app** (or **Update app**)
+3. Enter your **Client ID** and **Client secret**
+4. Click **Save Google OAuth app**
 
-The card shows "Ready" when credentials are saved.
+The row shows **Configured** when credentials are saved. The same form is in project setup, under **Set it up yourself**.
 
 ### CLI
 

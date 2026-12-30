@@ -21,6 +21,7 @@ import { SitemapsCard } from './SitemapsCard.js'
 import { GSC_CHART_METRICS, type GscChartMetric } from './gsc-chart-metrics.js'
 import { GscLiveReport } from './GscLiveReport.js'
 import { GoogleApps, type GoogleApp, isGscPlatformProperty } from '@canonry/canonry-contracts'
+import { GoogleMark } from '../shared/GoogleMark.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import {
   CHART_NEUTRAL,
@@ -1105,15 +1106,20 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   {googleConfigured ? (
-                    <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={asyncHandler(handleConnect)}>
-                      {connecting ? 'Opening\u2026' : googleApp === GoogleApps.canonry ? 'Sign in with Google' : 'Connect Google Search Console'}
+                    <Button type="button" variant="secondary" disabled={connecting} onClick={asyncHandler(handleConnect)}>
+                      <GoogleMark />
+                      {connecting ? 'Opening\u2026' : 'Sign in with Google'}
                     </Button>
                   ) : (
                     <Button type="button" variant="outline" size="sm" asChild>
-                      <Link to="/settings">Open Settings</Link>
+                      <Link to="/settings" hash="google-app">Open Settings</Link>
                     </Button>
                   )}
-                  {googleApp === GoogleApps.canonry && <p className="text-copy-13 text-secondary">Read-only. No Google Cloud project needed. <a href="https://canonry.ai/privacy" className="text-link hover:underline" target="_blank" rel="noreferrer">How Google sign-in works</a>.</p>}
+                  {googleApp === GoogleApps.canonry && (
+                    <p className="text-copy-13 text-secondary">
+                      Read-only, with no Google Cloud project. <a href="https://canonry.ai/privacy" className="text-link hover:underline" target="_blank" rel="noreferrer">Privacy</a>. To submit sitemaps or request indexing, <Link to="/settings" hash="google-app" className="text-link hover:underline">use your own Google app</Link>.
+                    </p>
+                  )}
                   {!googleConfigured && (
                     <p className="text-copy-13 text-muted">The same Google OAuth app credentials are shared across all projects.</p>
                   )}
@@ -1826,7 +1832,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                 submitBlocked={gscConn ? (
                   <>
                     <InfoTooltip tone="caution" label="Read-only access" text={builtInSignIn ? 'The built-in sign-in is read-only. Configure your own Google app to submit sitemaps.' : "Canonry's Google access can read Search Console but not submit sitemaps. Reconnect to allow submitting."} />
-                    {builtInSignIn && googleApp !== GoogleApps.own ? <Button asChild variant="outline" size="sm"><Link to="/settings">Use your own Google app</Link></Button> : <Button type="button" variant="outline" size="sm" onClick={asyncHandler(handleConnect)}>Reconnect</Button>}
+                    {builtInSignIn && googleApp !== GoogleApps.own ? <Button asChild variant="outline" size="sm"><Link to="/settings" hash="google-app">Use your own Google app</Link></Button> : <Button type="button" variant="outline" size="sm" onClick={asyncHandler(handleConnect)}>Reconnect</Button>}
                   </>
                 ) : undefined}
                 onSubmit={handleSubmitSitemaps}

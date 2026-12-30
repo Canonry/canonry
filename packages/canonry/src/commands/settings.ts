@@ -126,7 +126,7 @@ export async function showSettings(format?: string): Promise<void> {
   console.log('\nGoogle OAuth:\n')
   console.log(`  ${settings.google.configured ? 'configured' : 'not configured'}`)
   if (!settings.google.configured && settings.google.builtInSources?.length) {
-    console.log(`  ${settings.google.builtInSources.map(source => GOOGLE_SOURCE_NAMES[source]).join(' and ')} can sign in without it, where Canonry is opened at a local address (read-only)`)
+    console.log(`  ${settings.google.builtInSources.map(source => GOOGLE_SOURCE_NAMES[source]).join(' and ')} can sign in without it, read-only, at an https address or http://localhost`)
   }
 
   console.log('\nBing Webmaster Tools:\n')

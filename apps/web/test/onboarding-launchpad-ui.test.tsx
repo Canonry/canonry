@@ -106,6 +106,8 @@ function mockSetupApi(options: {
     if (project && projectPath?.[2] === '/setup') return jsonResponse(setupRead(project))
     if (project && projectPath?.[2] === undefined) return jsonResponse(project)
     if (path.endsWith('/queries') || path.includes('/runs')) return jsonResponse([])
+    if (path === '/api/v1/settings') return jsonResponse({ google: { configured: false, builtInSources: ['gsc', 'ga4'] } })
+    if (path.endsWith('/google/connections')) return jsonResponse([])
     return jsonResponse({})
   }))
   return { projects, requests, events }
@@ -309,7 +311,7 @@ test('saving the website creates the project and opens its setup, starting no sc
   // The project's own tracker: each track starts from its own button.
   expect(await within(await findRow('Agent Readiness')).findByRole('button', { name: 'Run audit scan' })).toBeTruthy()
   expect(screen.getByText('Example Brand · example.com')).toBeTruthy()
-  expect(within(await findRow('Google Search Console & Analytics')).getByRole('button', {name: 'Connect Google'})).toBeTruthy()
+  expect(await within(await findRow('Google Search Console and Analytics')).findByRole('button', { name: 'Sign in with Google for Search Console' })).toBeTruthy()
 
   expect(nonTelemetryWrites(api.requests)).toEqual(['POST /api/v1/projects'])
   const create = api.requests.find(request => request.method === 'POST' && request.path === '/api/v1/projects')!
