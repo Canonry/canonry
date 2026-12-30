@@ -6,6 +6,7 @@ import {
   AiVisibilitySetupBlockers,
   ONBOARDING_FLOW_VERSION,
   RunKinds,
+  RunStatuses,
   SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
   SetupTrackStates,
   bucketOnboardingCount,
@@ -38,11 +39,12 @@ import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { AgentIdeas } from '../components/setup/AgentIdeas.js'
 import type { AgentIdeaSource } from '../lib/agent-ideas.js'
 import { GOOGLE_SOURCES, GoogleConnectionPanel, useCanConnectGoogle } from '../components/project/GoogleConnectionPanel.js'
-import { useGoogleSources } from '../hooks/use-google-sources.js'
+import { useGoogleSources, useLatestGoogleSync } from '../hooks/use-google-sources.js'
 import { Button } from '../components/ui/button.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { JobProgress } from '../components/shared/JobProgress.js'
 import { NextSteps } from '../components/shared/NextSteps.js'
+import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { SetupTrackBadge, SetupTrackerList, SetupTrackerRow, setupRowMark } from '../components/setup/SetupTracker.js'
 import { AiVisibilitySetupPanel, type SetupPanelStep } from '../components/setup/AiVisibilitySetupPanel.js'
 import { FeaturedAnswer, FirstResultTable, featuredSetupAnswer } from '../components/setup/FirstResult.js'
@@ -110,6 +112,19 @@ export function ProjectSetupTracker({
   })
   const canConnectGoogle = useCanConnectGoogle()
   const google = useGoogleSources(projectName, GOOGLE_SOURCES, canConnectGoogle)
+  const searchSync = useLatestGoogleSync(projectName, 'gsc', canConnectGoogle && google.connected).latest
+  const analyticsSync = useLatestGoogleSync(projectName, 'ga4', canConnectGoogle && google.connected).latest
+  // Folded only when there is nothing left to read or fix: both sources connected and their last sync complete.
+  const googleSynced = google.connected && searchSync?.status === RunStatuses.completed && analyticsSync?.status === RunStatuses.completed
+  const [googleOpen, setGoogleOpen] = useState(false)
+  const googleFolded = googleSynced && !googleOpen
+  const googleToggleRef = useRef<HTMLButtonElement>(null)
+  const googleHadFocus = useRef(false)
+  useEffect(() => {
+    // Folding hides the control that had focus, so focus moves to the one that opens it again.
+    if (googleFolded && googleHadFocus.current && document.activeElement === document.body) googleToggleRef.current?.focus()
+    if (googleFolded) googleHadFocus.current = false
+  }, [googleFolded])
   const [aiPanelStep, setAiPanelStep] = useState<SetupPanelStep | null>(null)
   /**
    * A check queued from the panel, with the run the setup read listed when it
@@ -192,9 +207,11 @@ export function ProjectSetupTracker({
   const exit = projectExit(agentSources)
   const checkStarting = pendingCheck !== null && ai.runId === pendingCheck.listedRunId && ai.runId !== pendingCheck.runId
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
-  // One primary per view: the open panel owns it; otherwise the first row, in
-  // order, whose next step starts something.
-  const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite
+  // One primary per view: the open panel owns it; then the way out, once Google
+  // data is in the project; otherwise the first row, in order, whose next step
+  // starts something.
+  const hasGoogleData = agentSources.includes('gsc') || agentSources.includes('ga4')
+  const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite || hasGoogleData
     ? null
     : needsStart(scan.state)
       ? 'agent-readiness'
@@ -233,9 +250,26 @@ export function ProjectSetupTracker({
             id="setup-google"
             title="Google Search Console and Analytics"
             mark={google.connected ? 'done' : 'idle'}
-            summary={google.connected ? null : 'Adds your search and visitor data.'}
+            summary={googleFolded ? 'Your search and visitor data is in.' : google.connected ? null : 'Adds your search and visitor data.'}
+            trailing={googleSynced ? (
+              <div className="flex shrink-0 items-center gap-2">
+                {googleFolded ? <span className="max-sm:hidden"><ToneBadge tone="positive">Connected</ToneBadge></span> : null}
+                <Button ref={googleToggleRef} type="button" variant="ghost" size="sm" aria-expanded={googleOpen} aria-controls="setup-google-details" onClick={() => setGoogleOpen(open => !open)}>
+                  {googleOpen ? 'Hide' : 'Details'}<span className="sr-only"> for Google</span>
+                </Button>
+              </div>
+            ) : null}
+            folded={googleFolded}
           >
-            <GoogleConnectionPanel projectName={projectName} domain={domain} />
+            {/* Hidden, never unmounted: a sync that is still running keeps its state. */}
+            <div
+              id="setup-google-details"
+              hidden={googleFolded}
+              onFocus={() => { googleHadFocus.current = true }}
+              onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) googleHadFocus.current = false }}
+            >
+              <GoogleConnectionPanel projectName={projectName} domain={domain} />
+            </div>
           </SetupTrackerRow>
         ) : null}
         <AgentReadinessRow
@@ -274,8 +308,16 @@ export function ProjectSetupTracker({
       </SetupTrackerList>
       {setup.complete ? null : (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <p className="text-copy-14 text-secondary">{!canWrite ? 'Setup is not finished.' : agentSources.length > 0 ? 'Your project is ready. You can finish the rest later.' : 'You can finish these steps later.'}</p>
-          <Button asChild variant="secondary" className="max-sm:w-full">
+          <div className="min-w-0 grow basis-64">
+            <p className="text-copy-14-strong text-heading">{!canWrite ? 'Setup is not finished.' : agentSources.length > 0 ? 'Your project is ready.' : 'You can finish these steps later.'}</p>
+            {isAdmin && canWrite ? (
+              <p className="mt-0.5 text-copy-14 text-secondary">
+                {agentSources.length > 0 ? 'Finish the rest later, and set up other projects' : 'Set up other projects'} any time in{' '}
+                <Link to="/projects" className="text-link hover:underline">Projects</Link>.
+              </p>
+            ) : null}
+          </div>
+          <Button asChild variant={hasGoogleData && !aiPanelOpen ? 'default' : 'secondary'} className="max-sm:w-full">
             <Link to={exit} params={{ projectName }}>
               Open project
               <ArrowRight className="size-4" aria-hidden="true" />
@@ -284,6 +326,7 @@ export function ProjectSetupTracker({
         </div>
       )}
       {/* Screen readers hear each track's state when it changes, never each progress tick. */}
+      {canConnectGoogle && google.connected ? <p role="status" className="sr-only">{googleSynced ? 'Google data synced.' : null}</p> : null}
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
 

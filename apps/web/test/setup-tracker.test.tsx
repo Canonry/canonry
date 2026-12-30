@@ -689,18 +689,42 @@ test('agent prompts and the way out follow the data this project has', async () 
   const google = (propertyId: string | null) => (path: string) => path.endsWith('/google/connections')
     ? jsonResponse([{ id: 'gsc', domain: 'canonry.ai', connectionType: 'gsc', propertyId, scopes: [], createdAt: '2026-12-30', updatedAt: '2026-12-30' }])
     : path.endsWith('/runs') ? jsonResponse([]) : undefined
+  const exit = () => screen.getByRole('link', { name: 'Open project' }).getAttribute('href')
+  const ideas = () => screen.queryByText('What your AI agent can do now')
   // Signed in, but no property chosen: there is nothing to read yet.
   renderTracker({ setup: setupRead(), onRequest: google(null) })
   await screen.findByRole('button', { name: 'Choose property' })
-  expect(screen.queryByRole('heading', { name: 'What your AI agent can do now' })).toBeNull()
-  const exit = () => screen.getByRole('link', { name: 'Open project' }).getAttribute('href')
+  expect(ideas()).toBeNull()
   expect(exit()).toBe('/projects/$projectName')
+  expect(primaryActions().map(action => action.textContent)).toEqual(['Run audit scan'])
   cleanup()
 
   renderTracker({ setup: setupRead(), onRequest: google('sc-domain:canonry.ai') })
-  await screen.findByRole('heading', { name: 'What your AI agent can do now' })
-  expect(screen.getAllByRole('button', { name: /^Copy prompt/ }).map(button => button.textContent).filter(name => name?.includes(':'))).toEqual([
+  fireEvent.click(await screen.findByText('What your AI agent can do now'))
+  expect(within(ideas()!.closest('details')!).getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent)).toEqual([
     'Copy prompt: Find searches you nearly rank for', 'Copy prompt: See which pages Google leaves out',
   ])
   expect(exit()).toBe('/projects/$projectName/search-console')
+  // With data in the project, going there is the main action.
+  expect(primaryActions().map(action => action.textContent)).toEqual(['Open project'])
+})
+
+test('the Google row folds only when both sources finished their last sync', async () => {
+  const google = (analytics: string) => (path: string) => {
+    if (path.endsWith('/google/connections')) return jsonResponse([{ id: 'gsc', domain: 'canonry.ai', connectionType: 'gsc', propertyId: 'sc-domain:canonry.ai', scopes: [], createdAt: '2026-12-30', updatedAt: '2026-12-30' }])
+    if (path.endsWith('/ga/status')) return jsonResponse({ connected: true, propertyId: '123' })
+    if (path.includes('/runs?')) return jsonResponse([{ id: 'run', projectId: 'project-1', kind: 'sync', status: analytics, error: null, createdAt: '2026-12-30' }])
+    return undefined
+  }
+  renderTracker({ setup: setupRead(), onRequest: google('failed') })
+  // A failed sync stays in view, with the button that tries it again.
+  expect(await screen.findAllByText('The last sync failed.')).toHaveLength(2)
+  expect(screen.getAllByRole('button', { name: 'Sync now' })).toHaveLength(2)
+  cleanup()
+
+  renderTracker({ setup: setupRead(), onRequest: google('completed') })
+  const details = await screen.findByRole('button', { name: /^Details/ })
+  expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
+  fireEvent.click(details)
+  expect(screen.getAllByRole('button', { name: 'Sync now' })).toHaveLength(2)
 })
