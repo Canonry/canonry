@@ -14,7 +14,7 @@ vi.mock('@tanstack/react-router', async importOriginal => ({
 }))
 
 let restore = () => {}
-afterEach(() => { cleanup(); restore(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); restore(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 /** A saved install whose Google sign-in finishes when the test says so. */
 function install(google: { configured: boolean; builtInSources?: string[] }) {
@@ -81,12 +81,21 @@ test('without the one-click sign-in, the ways to set it up yourself are open', a
   renderPanel()
   expect(await screen.findByText(/turned off on this server/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: /Sign in with Google/ })).toBeNull()
-  expect(screen.getByText('Use your own Google Cloud project or terminal').closest('details')?.open).toBe(true)
+  expect(screen.getByText('Use your AI agent or your own Google Cloud project').closest('details')?.open).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'Add your app' }))
   expect(screen.getByLabelText('Client ID')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Add key file' }))
   expect(screen.getByLabelText('Analytics property ID')).toBeTruthy()
-  expect(screen.getByText('canonry google connect test --type ga4')).toBeTruthy()
+
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { ...window.navigator, clipboard: { writeText } })
+  fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }))
+  expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy()
+  const prompt = screen.getByLabelText<HTMLTextAreaElement>('Your AI agent').value
+  expect(writeText).toHaveBeenCalledWith(prompt)
+  expect(prompt).toContain('Connect Google Analytics to my Canonry project "test"')
+  expect(prompt).toContain('test.example')
+  expect(prompt).not.toContain('Search Console')
 })
 
 test('viewers get no connection controls and send no requests', () => {

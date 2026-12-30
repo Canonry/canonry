@@ -8,7 +8,7 @@ You can complete the entire setup via the **web dashboard** or the **CLI** — b
 
 ## Quick path: sign in with Google
 
-Canonry has its own Google app, so you need no Google Cloud project. Choose **Sign in with Google** in project setup, global **Settings**, or your project’s Search Console report. From the CLI, run `canonry google connect <project>`, with `--type ga4` for Analytics.
+Canonry has its own Google app, so you need no Google Cloud project. Choose **Sign in with Google** in project setup, global **Settings**, or your project’s Search Console report. To have an AI agent do it, open **Use your AI agent or your own Google Cloud project** and copy the prompt. From the CLI, run `canonry google connect <project>`, with `--type ga4` for Analytics.
 
 It works where Canonry is open at an `https` address, or at `http://localhost` on the computer that runs it. At an `https` address, a page first names your server, so you can check that it is yours.
 
@@ -102,7 +102,7 @@ This is a one-time setup that tells canonry your Google OAuth app credentials.
 3. Enter your **Client ID** and **Client secret**
 4. Click **Save Google OAuth app**
 
-The row shows **Configured** when credentials are saved. The same form is in project setup, under **Use your own Google Cloud project or terminal**.
+The row shows **Configured** when credentials are saved. The same form is in project setup, under **Use your AI agent or your own Google Cloud project**.
 
 ### CLI
 

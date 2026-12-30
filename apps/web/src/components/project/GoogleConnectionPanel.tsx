@@ -2,17 +2,19 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { ChevronRight } from 'lucide-react'
-import { GoogleApps, RunStatuses, formatRunErrorOneLine, isSitemapOwnedByProperty, shellQuote, type GoogleApp } from '@canonry/canonry-contracts'
+import { GoogleApps, RunStatuses, formatRunErrorOneLine, isSitemapOwnedByProperty, type GoogleApp } from '@canonry/canonry-contracts'
 
-import { connectGa, fetchGaProperties, fetchGoogleProperties, isEmbed, isPublicDemo, saveGoogleProperty, triggerGaSync, triggerGscSync } from '../../api.js'
+import { connectGa, fetchGaProperties, fetchGoogleProperties, getPublicBase, isEmbed, isPublicDemo, saveGoogleProperty, shouldShowDashboardLocalAgentSetup, triggerGaSync, triggerGscSync } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { GOOGLE_SYNC_KINDS, latestGoogleSyncOptions, useGoogleSources, useLatestGoogleSync, type GoogleSource, type GoogleSourceState } from '../../hooks/use-google-sources.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
+import { googleAgentPrompt } from '../../lib/google-agent-prompt.js'
 import { googleSignInApp } from '../../lib/google-sign-in.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { invalidateQueriesForRunKind } from '../../queries/run-invalidations.js'
 import { GoogleOAuthConfigForm } from '../settings/GoogleOAuthConfigForm.js'
+import { CopyPrompt } from '../shared/CopyPrompt.js'
 import { GoogleMark } from '../shared/GoogleMark.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { Button } from '../ui/button.js'
@@ -57,7 +59,7 @@ async function readProperties(source: GoogleSource, projectName: string, domain:
 
 /**
  * One place to connect a project's Google data: sign in, choose the property, sync.
- * What needs a Google Cloud project sits below, closed until someone asks for it.
+ * Your own Google Cloud project, or an agent that does it, sits below, closed until someone asks for it.
  */
 export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SOURCES, ownAppForm = true, onConnected }: {
   projectName: string
@@ -82,6 +84,7 @@ export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SO
   }
   const oneClick = sources.some(source => googleSignInApp(google.settings, source) === GoogleApps.canonry)
   const unavailable = sources.every(source => googleSignInApp(google.settings, source) === null)
+  const toConnect = google.sources.filter(state => state.property === null).map(state => state.source)
   return (
     <div>
       <ul className="divide-y divide-default">
@@ -114,7 +117,13 @@ export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SO
         projectName={projectName}
         ownApp={ownAppForm ? { saved: google.settings?.configured === true } : null}
         serviceAccount={google.sources.some(state => state.source === 'ga4' && state.property === null)}
-        command={`canonry google connect ${shellQuote(projectName)}${sources.includes('gsc') ? '' : ' --type ga4'}`}
+        prompt={toConnect.length === 0 ? null : googleAgentPrompt({
+          projectName,
+          domain,
+          sources: toConnect,
+          instanceUrl: `${window.location.origin}${getPublicBase()}`.replace(/\/$/, ''),
+          commandLine: shouldShowDashboardLocalAgentSetup(),
+        })}
         startOpen={unavailable}
         onSaved={() => { void google.refresh() }}
         onConnected={async () => { await google.refresh(); onConnected?.() }}
@@ -280,25 +289,33 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
   )
 }
 
-/** The ways in for people who keep Google access in their own Google Cloud project, or work from a terminal. */
-function SetUpYourself({ projectName, ownApp, serviceAccount, command, startOpen, onSaved, onConnected }: {
+/** The ways in for people who keep Google access in their own Google Cloud project, or have an AI agent connect it. */
+function SetUpYourself({ projectName, ownApp, serviceAccount, prompt, startOpen, onSaved, onConnected }: {
   projectName: string
   ownApp: { saved: boolean } | null
   serviceAccount: boolean
-  command: string
+  /** What to paste into an AI agent. Null once every source is connected. */
+  prompt: string | null
   startOpen: boolean
   onSaved: () => void
   onConnected: () => Promise<void>
 }) {
   const [form, setForm] = useState<'own-app' | 'service-account' | null>(null)
   const toggle = (next: NonNullable<typeof form>) => setForm(current => current === next ? null : next)
+  const ownProject = ownApp !== null || serviceAccount
+  if (!ownProject && prompt === null) return null
   return (
     <details className="group mt-3" open={startOpen || undefined}>
       <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-sm py-1 text-label-14 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 [&::-webkit-details-marker]:hidden">
         <ChevronRight className="size-4 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
-        {ownApp || serviceAccount ? 'Use your own Google Cloud project or terminal' : 'Use your terminal'}
+        {!ownProject ? 'Use your AI agent' : prompt === null ? 'Use your own Google Cloud project' : 'Use your AI agent or your own Google Cloud project'}
       </summary>
       <ul className="mt-2 divide-y divide-default border-t border-default">
+        {prompt !== null && (
+          <li className="py-3">
+            <CopyPrompt title="Your AI agent" detail="Paste this into Claude Code, Codex or another agent." prompt={prompt} />
+          </li>
+        )}
         {ownApp && (
           <ManualOption
             title="Your own Google app"
@@ -322,11 +339,6 @@ function SetUpYourself({ projectName, ownApp, serviceAccount, command, startOpen
             <Ga4ServiceAccountForm projectName={projectName} onConnected={() => { setForm(null); void onConnected() }} />
           </ManualOption>
         )}
-        <li className="py-3">
-          <p className="text-label-14 text-heading">Your agent or terminal</p>
-          <p className="mt-0.5 text-copy-14 text-secondary">Prints the Google sign-in link to open.</p>
-          <code className="mt-2 block break-words rounded-md bg-bg-elevated px-3 py-2 text-copy-14-mono text-heading">{command}</code>
-        </li>
       </ul>
     </details>
   )
