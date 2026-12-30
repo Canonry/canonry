@@ -55,6 +55,8 @@ export const gatewayConfigSchema = z.object({
   databasePath: nonempty,
   clients: z.array(clientSchema).min(1),
   tenants: z.array(gatewayTenantSchema).min(1),
+  /** Offer fresh consent on the shared address. Each workspace still needs its own action transport. */
+  offerSharedActions: z.boolean().default(false),
   requestTimeoutMs: z.number().int().min(100).max(120_000).default(30_000),
   trustedProxyAddresses: z.array(z.union([z.ipv4(), z.ipv6()])).default([]),
   rateLimitPerMinute: z.number().int().min(1).max(100_000).default(120),

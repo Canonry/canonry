@@ -17,7 +17,7 @@ afterEach(async () => {
 })
 
 /** These guards run before upstream contact; no engine or provider is replaced. */
-async function fixture(input: { clientName?: string; workspaceName?: string; workspaceOrigin?: string; enabled?: boolean; provisioned?: boolean; redirectUri?: string; extraRedirectUris?: string[]; applicationType?: 'web' | 'native' } = {}) {
+async function fixture(input: { clientName?: string; workspaceName?: string; workspaceOrigin?: string; enabled?: boolean; provisioned?: boolean; redirectUri?: string; extraRedirectUris?: string[]; applicationType?: 'web' | 'native'; offerSharedActions?: boolean } = {}) {
   const registeredRedirect = input.redirectUri ?? redirectUri
   const workspaceOrigin = input.workspaceOrigin ?? 'http://127.0.0.1:1'
   const held = await holdPort()
@@ -27,6 +27,7 @@ async function fixture(input: { clientName?: string; workspaceName?: string; wor
   const directory = mkdtempSync(join(tmpdir(), 'canonry-gateway-browser-'))
   const config = gatewayConfigSchema.parse({
     issuer, port, development: true, databasePath: join(directory, 'gateway.sqlite'),
+    offerSharedActions: input.offerSharedActions,
     clients: [{
       client_id: 'browser-client', client_name: input.clientName ?? 'Synthetic browser client', redirect_uris: [registeredRedirect, ...(input.extraRedirectUris ?? [])],
       ...(input.applicationType ? { application_type: input.applicationType } : {}),
@@ -497,7 +498,30 @@ describe('workspace addresses', () => {
 
   it('fills in the workspace its address names and connects that one, whatever the form sends', async () => {
     const workspace = await workspaceDiscovery()
-    const built = await fixture({ workspaceOrigin: workspace.origin })
+    const built = await fixture({ workspaceOrigin: workspace.origin, offerSharedActions: true })
+    const readOnly = await built.consent()
+    expect(readOnly.document).not.toContain('name="changes"')
+    const submit = (form: typeof shared, choice: string) => built.request(`${form.path}/start`, {
+      method: 'POST', headers: { origin: built.issuer, 'content-type': 'application/x-www-form-urlencoded' },
+      body: `csrf=${form.csrf}&tenant=synthetic&approve=yes&${choice}`,
+    })
+    const forged = await submit(readOnly, 'changes=yes')
+    expect(forged.status).toBe(403)
+    await forged.body?.cancel()
+    const shared = await built.consent({ scope: 'read write offline_access' })
+    for (const response of [
+      await submit(shared, 'changes=yes&changes=no'),
+      await submit(shared, 'approve=no&changes=yes'),
+    ]) {
+      expect(response.status).toBe(403)
+      await response.body?.cancel()
+    }
+    const unsupported = await submit(shared, 'changes=yes')
+    expect(unsupported.status).toBe(400)
+    expect(await unsupported.text()).toContain('Unable to connect')
+    const wrongPath = await built.authorize({ resource: `${built.issuer}/mcp/synthetic`, scope: 'read write' })
+    expect(new URL(wrongPath.headers.get('location')!, built.issuer).searchParams.get('error')).toBe('invalid_scope')
+    expect(workspace.requests).toHaveLength(0)
     const consent = await built.consent({ resource: `${built.issuer}/mcp/synthetic` })
     const field = JSDOM.fragment(consent.document).querySelector('#workspace')
     expect(field?.getAttribute('value')).toBe('synthetic')
