@@ -7,8 +7,8 @@ export interface GatewayProfile {
 }
 
 /** Describe the gateway's outer authorization, preserving the upstream business schema. */
-export function withGatewaySecurity(tool: Tool): Tool {
-  const securitySchemes = [{ type: 'oauth2', scopes: ['read'] }]
+export function withGatewaySecurity(tool: Tool, actions: boolean): Tool {
+  const securitySchemes = [{ type: 'oauth2', scopes: actions ? ['read', 'write'] : ['read'] }]
   const secured = {
     ...tool,
     securitySchemes,
@@ -18,7 +18,7 @@ export function withGatewaySecurity(tool: Tool): Tool {
 }
 
 /** Identity-only wrapper: the authenticated binding supplies the persisted opaque ID. */
-export const gatewayProfileTool: Tool = withGatewaySecurity({
+export const gatewayProfileTool: Tool = {
   name: 'canonry_gateway_profile',
   title: 'Read connected Canonry profile',
   description: 'Return the profile represented by this request\'s authenticated credentials. Its opaque ID is stable across token refresh, reconnection and display-name changes. This tool accepts no workspace or user selection.',
@@ -41,4 +41,4 @@ export const gatewayProfileTool: Tool = withGatewaySecurity({
     openWorldHint: false,
   },
   _meta: { 'openai/profile': true },
-})
+}

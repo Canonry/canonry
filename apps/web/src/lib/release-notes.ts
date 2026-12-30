@@ -36,11 +36,18 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.208.0',
+    version: '7.209.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Connect Search Console and Analytics with Google',
-      text: 'Sign in with Google during project setup or in Settings, choose your property, and the first sync starts. No Google Cloud project needed for read-only access. You can still use an app of your own for other Google sources, sitemap submissions and indexing requests.',
+      text: 'Sign in with Google during project setup or in Settings, choose your property, and the first sync starts, or copy a prompt and have your AI agent do it. No Google Cloud project needed for read-only access. You can still use an app of your own for other Google sources, sitemap submissions and indexing requests.',
       command: 'canonry google connect <project>',
+    }] : [],
+  },
+  {
+    version: '7.208.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'A separate connection for MCP actions',
+      text: 'If your workspace enables actions on the managed gateway, add its action address and approve read and write access to make changes with your own permissions.',
     }] : [],
   },
   {

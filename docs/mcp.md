@@ -353,6 +353,8 @@ so to connect a second workspace add it at its own address,
 only. Direct connection stays available under **Connect directly** for Claude and
 other MCP clients.
 
+If your workspace provides a [separate action connection](mcp-gateway-contract.md#optional-actions), add `https://mcp.canonry.ai/mcp/<workspace ID>/actions` in an MCP client that requests `read write`. Sign in and approve both prompts. Your workspace permissions still apply. Existing connectors remain read-only.
+
 The operator sets this once per instance, after registering the instance with
 the gateway ([gateway runbook](../apps/mcp-gateway/README.md)):
 
