@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { OutcomeReasonCodes, SeoAdapterOutcomes, SeoProviders, SeoRunStatuses, type OutcomeReasonCode, type SeoAdapter, type SeoAdapterRequest, type SeoAdapterResult } from '@canonry/canonry-contracts'
 import type { SeoInstallConfig } from '@canonry/canonry-config'
 import { createDataForSeoAdapter } from '@canonry/canonry-integration-dataforseo'
@@ -14,6 +14,11 @@ interface PendingSettlement {
   result: SeoAdapterResult
   settled: boolean
   heartbeat: ReturnType<typeof setInterval>
+}
+
+/** The task ID is what an operator needs to look the charge up and correct the totals. */
+function warnUnreportedCharge(taskId: string): void {
+  createLogger('SeoRuntime').warn('seo.charge.unreported', { taskId, message: 'The SEO provider did not report what a request cost. It counted as the rest of its refresh spending limit.' })
 }
 
 /** One bounded dispatch loop; every claim is persisted before a paid POST. */
@@ -79,7 +84,7 @@ export class SeoRuntime {
       for (const entry of this.pending.values()) this.observedJobs.add(entry.jobId)
       // A known response must reach storage before stale-lease recovery considers its task.
       if (!this.flushSettlements()) return
-      this.repository.recover()
+      this.repository.recover().forEach(warnUnreportedCharge)
       for (const job of activeBeforeRecovery) {
         const after = this.db.select({ status: seoJobs.status, cancelRequested: seoJobs.cancelRequested }).from(seoJobs).where(eq(seoJobs.id, job.id)).get()
         if (after?.cancelRequested && !job.cancelRequested
@@ -98,7 +103,7 @@ export class SeoRuntime {
     await this.running
     this.flushSettlements()
     for (const entry of this.pending.values()) clearInterval(entry.heartbeat)
-    if (this.pending.size) createLogger('SeoRuntime').error('seo.shutdown.unpersisted', { message: 'SEO provider receipts could not be saved before shutdown. Reservations remain held for operator reconciliation.' })
+    if (this.pending.size) createLogger('SeoRuntime').error('seo.shutdown.unpersisted', { message: 'SEO provider receipts could not be saved before shutdown. After a restart their charges count as the rest of each refresh spending limit.' })
   }
   private heartbeat(taskId: string, owner: string): ReturnType<typeof setInterval> {
     const timer = setInterval(() => {
@@ -127,7 +132,7 @@ export class SeoRuntime {
         if (!entry.settled) {
           // The host's current limits bound the one retry a search-engine error earns; without them none is queued.
           if (!this.repository.settle(id, entry.result, entry.owner, this.getRuntime()?.policy)) {
-            createLogger('SeoRuntime').error('seo.receipt.superseded', { message: 'SEO receipt could not replace an already reconciled or differently owned task.' })
+            createLogger('SeoRuntime').error('seo.receipt.superseded', { message: 'SEO receipt could not replace an already settled or differently owned task.' })
             clearInterval(entry.heartbeat)
             this.pending.delete(id)
             continue
@@ -135,10 +140,8 @@ export class SeoRuntime {
           entry.settled = true
         }
         this.reportFinishedJob(entry.jobId)
-        if (entry.result.outcome === SeoAdapterOutcomes.unknown || entry.result.tasks.some(receipt => receipt.costMicros === null) || this.db.select().from(seoTasks).where(eq(seoTasks.id, id)).get()?.status === SeoRunStatuses['reconciliation-required']) {
-          this.repository.cancel(entry.jobId)
-          this.reportFinishedJob(entry.jobId)
-        }
+        const stored = this.db.select({ actualMicros: seoTasks.actualMicros }).from(seoTasks).where(eq(seoTasks.id, id)).get()
+        if (stored?.actualMicros === null) warnUnreportedCharge(id)
         clearInterval(entry.heartbeat)
         this.pending.delete(id)
       } catch {
@@ -200,10 +203,11 @@ export class SeoRuntime {
           this.reportFinishedJob(job.id)
           continue
         }
-        const heldTasks = this.db.select().from(seoTasks).where(eq(seoTasks.jobId, job.id)).all()
-        let pricesSafe = false
-        try { pricesSafe = heldTasks.filter(task => task.status === SeoRunStatuses.queued).every(task => { const estimate = connection.adapter.estimate(task.request); return estimate.maxCostMicros <= task.reservedMicros && estimate.catalogRevision === task.catalogRevision }) } catch { pricesSafe = false }
-        if (!pricesSafe) {
+        // A queued request an upgrade no longer accepts must not reach the provider.
+        const queued = this.db.select().from(seoTasks).where(and(eq(seoTasks.jobId, job.id), eq(seoTasks.status, SeoRunStatuses.queued))).all()
+        let requestsValid = true
+        try { queued.forEach(task => connection.adapter.validate(task.request)) } catch { requestsValid = false }
+        if (!requestsValid) {
           this.cancelReasons.set(job.id, OutcomeReasonCodes.VALIDATION)
           this.repository.cancel(job.id)
           this.reportFinishedJob(job.id)
@@ -212,7 +216,7 @@ export class SeoRuntime {
         const task = this.repository.claim(job.id, { ...runtime.policy, accountKey: connection.adapter.accountKey })
         if (!task) {
           const after = this.db.select({ status: seoJobs.status, cancelRequested: seoJobs.cancelRequested }).from(seoJobs).where(eq(seoJobs.id, job.id)).get()
-          // claim() cancels internally when a budget, ceiling or account limit no longer fits; partial jobs included.
+          // claim() cancels internally when spending has reached a limit; partial jobs included.
           if (after?.cancelRequested && !job.cancelRequested) this.cancelReasons.set(job.id, OutcomeReasonCodes.QUOTA_EXCEEDED)
           this.reportFinishedJob(job.id)
           continue

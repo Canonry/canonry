@@ -141,6 +141,17 @@ export const rules = [
     '(outcome === "x-robots-tag-noindex") === (robotsDisallowed !== true && metaNoindex !== true && headerNoindex === true)',
     '(outcome === null) === (robotsDisallowed !== true && metaNoindex !== true && headerNoindex !== true)',
   ], { strings: ['LocalBlockReason'], output: 'string | null' }),
+  // An error outranks a warning, and either outranks a severity Google did not send.
+  rule(contracts + 'gsc-rich-results.ts', 'richResultSeverityRank(severity)', [
+    '(outcome === 2) === (severity === "ERROR")',
+    '(outcome === 1) === (severity === "WARNING")',
+    '(outcome === 0) === (severity !== "ERROR" && severity !== "WARNING")',
+  ], { strings: ['GscRichResultSeverity'] }),
+  rule(contracts + 'gsc-rich-results.ts', 'worseRichResultSeverity(a, b)', [
+    '(a === "ERROR" || b === "ERROR") ==> outcome === "ERROR"',
+    '(a !== "ERROR" && b !== "ERROR" && (a === "WARNING" || b === "WARNING")) ==> outcome === "WARNING"',
+    '(a !== "ERROR" && b !== "ERROR" && a !== "WARNING" && b !== "WARNING") ==> outcome === a',
+  ], { strings: ['GscRichResultSeverity'], output: 'string | null' }),
   rule(contracts + 'discoverability.ts', 'localBlockLabel(blocked, reason)', [
     '(outcome === "?") === (blocked === null)',
     '(outcome === "No") === (blocked === false)',

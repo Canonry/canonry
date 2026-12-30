@@ -350,6 +350,7 @@ import type {
   GscPerformanceDailyDto,
   GscTopPagesDto,
   GscQueryTotalsDto,
+  GscRichResultIssuesDto,
   GscUrlInspectionDto,
   GscCoverageSummaryDto,
   GscCoverageSnapshotDto,
@@ -681,6 +682,7 @@ import {
   getApiV1ProjectsByNameGoogleGscQueryTotals,
   postApiV1ProjectsByNameGoogleGscInspect,
   getApiV1ProjectsByNameGoogleGscInspections,
+  getApiV1ProjectsByNameGoogleGscRichResultIssues,
   getApiV1ProjectsByNameGoogleGscDeindexed,
   getApiV1ProjectsByNameGoogleGscCoverage,
   getApiV1ProjectsByNameGoogleGscCoverageHistory,
@@ -4206,6 +4208,12 @@ export class ApiClient {
         path: { name: project },
         query: params as never,
       }),
+    )
+  }
+
+  async gscRichResultIssues(project: string): Promise<GscRichResultIssuesDto> {
+    return this.invoke<GscRichResultIssuesDto>(() =>
+      getApiV1ProjectsByNameGoogleGscRichResultIssues({ client: this.heyClient, path: { name: project } }),
     )
   }
 

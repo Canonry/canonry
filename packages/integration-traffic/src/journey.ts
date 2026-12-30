@@ -20,13 +20,13 @@ export const JOURNEY_RULES_VERSION = 2
 
 // Static files a page pulls in. JSON and API calls stay: in single-page apps
 // they are the only trace of navigation, and form posts are what a visitor did.
-const ASSET_EXTENSION_PATTERN = /\.(?:avif|bmp|css|gif|ico|jpe?g|js|map|mjs|mp3|mp4|otf|png|svg|ttf|txt|webm|webmanifest|webp|woff2?|xml)$/i
+export const ASSET_EXTENSION_PATTERN = /\.(?:avif|bmp|css|gif|ico|jpe?g|js|map|mjs|mp3|mp4|otf|png|svg|ttf|txt|webm|webmanifest|webp|woff2?|xml)$/i
 const ASSET_PATH_PREFIXES = ['/_next/static/', '/_nuxt/', '/_ipx/', '/_vercel/', '/assets/', '/build/', '/dist/', '/fonts/', '/images/', '/img/', '/static/', '/wp-content/', '/wp-includes/', '/cdn-cgi/']
 const DATA_PATH_PATTERN = /\.json$|^\/api\/|^\/wp-json\/|^\/graphql/i
 // Automated clients the crawler rules do not name. A journey or human social referral is a person in a browser.
 export const NON_BROWSER_PATTERN = /bot|crawl|spider|slurp|scrape|curl\/|wget|python|java\/|go-http|okhttp|axios|node-fetch|headless|phantom|lighthouse|pingdom|uptime|monitor|preview|facebookexternalhit|whatsapp|telegram|discord|slack/i
 // Query parameters kept on a stored path. Everything else can carry personal data.
-const KEPT_QUERY_PARAMETERS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']
+export const KEPT_QUERY_PARAMETERS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']
 // Hosted pages that send a visitor straight back to the site: sign-in,
 // payment and checkout, and hotel and lodging booking engines (the guest
 // books and pays there, then returns to a confirmation page). Their referer

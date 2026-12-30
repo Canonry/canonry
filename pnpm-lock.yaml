@@ -538,8 +538,8 @@ importers:
         specifier: ^0.137.0
         version: 0.137.0(zod@4.6.7)
       '@canonry/agent-readiness':
-        specifier: 8.2.0
-        version: 8.2.0
+        specifier: 8.3.1
+        version: 8.3.1
       '@earendil-works/pi-agent-core':
         specifier: 1.3.0
         version: 1.3.0(@aws-sdk/credential-provider-node@3.972.87)(@modelcontextprotocol/sdk@1.32.1(zod@4.6.7))(@smithy/signature-v4@5.7.4)(undici@8.12.3)(ws@8.22.0)(zod@4.6.7)
@@ -712,6 +712,12 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.1
         version: 1.32.1(zod@4.6.7)
+      '@pdf-lib/fontkit':
+        specifier: ^1.1.1
+        version: 1.1.1
+      bidi-js:
+        specifier: ^1.1.0
+        version: 1.1.0
       pdf-lib:
         specifier: ^1.17.1
         version: 1.17.1
@@ -1124,8 +1130,8 @@ packages:
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
 
-  '@canonry/agent-readiness@8.2.0':
-    resolution: {integrity: sha512-WjTaPAY+z5DI0xKEijegDW2D3sJtfDNnGDQliT9p1k81kw+UGK2dnOd/5+nu6qXUOzhQv4Wkwp3vrNMRFpAwBg==}
+  '@canonry/agent-readiness@8.3.1':
+    resolution: {integrity: sha512-YQ1QMjAs348+LDwLcShdL2o1RMVko+5o/wgktif70H7u4weC7Lev0fj5ZmnqWdBsOFDtEt8pOc9XQzlDHw5x0A==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1925,6 +1931,9 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [win32]
+
+  '@pdf-lib/fontkit@1.1.1':
+    resolution: {integrity: sha512-KjMd7grNapIWS/Dm0gvfHEilSyAmeLvrEGVcqLGi0VYebuqqzTbgF29efCx7tvx+IEbG3zQciRSWl3GkUSvjZg==}
 
   '@pdf-lib/standard-fonts@1.0.0':
     resolution: {integrity: sha512-hU30BK9IUN/su0Mn9VdlVKsWBS6GyhVfqjwl1FjZN4TxP6cCw0jP2w7V3Hf5uX7M0AZJ16vey9yE0ny7Sa59ZA==}
@@ -5791,7 +5800,7 @@ snapshots:
       hashery: 1.5.1
       keyv: 5.6.0
 
-  '@canonry/agent-readiness@8.2.0':
+  '@canonry/agent-readiness@8.3.1':
     dependencies:
       cheerio: 1.2.0
       ipaddr.js: 2.5.0
@@ -6429,6 +6438,10 @@ snapshots:
 
   '@oxlint/binding-win32-x64-msvc@1.89.0':
     optional: true
+
+  '@pdf-lib/fontkit@1.1.1':
+    dependencies:
+      pako: 1.0.11
 
   '@pdf-lib/standard-fonts@1.0.0':
     dependencies:
