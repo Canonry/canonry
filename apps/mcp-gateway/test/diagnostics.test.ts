@@ -35,6 +35,7 @@ function json(res: ServerResponse, status: number, value: unknown): void {
 async function fixture(failure?: Failure, pendingRevocation = false, enabled = false) {
   const actionPath = '/mcp/registered-diagnostic-tenant/actions'
   let write = false
+  let shared = false
   let actionTenant: string | undefined = 'registered-diagnostic-tenant'
   const upstreamCalls: string[] = []
   let authorized = true
@@ -125,7 +126,7 @@ async function fixture(failure?: Failure, pendingRevocation = false, enabled = f
   const databasePath = join(directory, 'gateway.sqlite')
   const secrets = { vaultKey: randomBytes(32), cookieKeys: [randomBytes(32).toString('hex')] }
   const config = gatewayConfigSchema.parse({
-    issuer, port: held.port, development: true, databasePath,
+    issuer, port: held.port, development: true, databasePath, offerSharedActions: enabled,
     clients: [{ client_id: 'diagnostic-client', client_name: 'Diagnostic client', redirect_uris: ['http://127.0.0.1:47001/callback'] }],
     tenants: [{ id: 'registered-diagnostic-tenant', displayName: 'Diagnostic workspace', origin: upstreamOrigin, issuer: upstreamOrigin,
       resource: `${upstreamOrigin}/api/v1/mcp`, mcpUrl: `${upstreamOrigin}/api/v1/mcp/readonly`, enabled: true,
@@ -144,7 +145,13 @@ async function fixture(failure?: Failure, pendingRevocation = false, enabled = f
     } finally { vault.close() }
   }
   const events: GatewayAuditEvent[] = []
-  const gateway = createGateway(config, secrets, event => events.push(event))
+  let gateway = createGateway(config, secrets, event => events.push(event))
+  async function restart(offerSharedActions: boolean) {
+    await gateway.close()
+    gateway = createGateway({ ...config, offerSharedActions }, secrets, event => events.push(event))
+    held.server = gateway.server
+    await new Promise<void>(resolve => gateway.server.listen(0, '127.0.0.1', resolve))
+  }
   held.server = gateway.server
   await new Promise<void>(resolve => gateway.server.listen(0, '127.0.0.1', resolve))
   cleanups.push(async () => { await gateway.close(); rmSync(directory, { recursive: true, force: true }) })
@@ -160,30 +167,41 @@ async function fixture(failure?: Failure, pendingRevocation = false, enabled = f
     }
     return response
   }
-  const resource = () => issuer + (write ? actionPath : '/mcp')
+  const resource = () => issuer + (write && !shared ? actionPath : '/mcp')
   async function authorize() {
     const query = new URLSearchParams({ client_id: 'diagnostic-client', redirect_uri: 'http://127.0.0.1:47001/callback',
-      response_type: 'code', scope: write ? 'read write offline_access' : 'read offline_access', resource: resource(), state: sensitive.query,
+      response_type: 'code', scope: write || shared ? 'read write offline_access' : 'read offline_access', resource: resource(), state: sensitive.query,
       code_challenge_method: 'S256', code_challenge: createHash('sha256').update(sensitive.verifier).digest('base64url') })
     const response = await request(`/oauth/authorize?${query}`)
     expect(response.status).toBe(303)
     await response.body?.cancel()
     return new URL(response.headers.get('location')!, issuer).pathname
   }
-  async function selectWorkspace(actions = false) {
+  async function selectWorkspace(actions = false, sharedChoice = false) {
     write = actions
+    shared = sharedChoice
     const path = await authorize()
     const page = await request(path)
     expect(page.status).toBe(200)
     const consent = await page.text()
-    if (write) {
+    if (shared) {
+      const box = JSDOM.fragment(consent).querySelector('input[type=checkbox][name=changes][value=yes]')
+      expect(box?.hasAttribute('checked')).toBe(false)
+    } else if (write) {
       expect(consent).toContain('Approve read and write access')
       expect(consent).not.toContain('read-only access')
     }
     const csrf = /name="csrf" value="([^"]+)"/.exec(consent)?.[1]
     if (!csrf) throw new Error('Missing consent CSRF')
-    return request(`${path}/start`, { method: 'POST', headers: { origin: issuer, 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ csrf, tenant: config.tenants[0]!.id, approve: 'yes' }) })
+    const submit = (changes: boolean) => request(`${path}/start`, { method: 'POST', headers: { origin: issuer, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrf, tenant: config.tenants[0]!.id, approve: 'yes', ...(changes ? { changes: 'yes' } : {}) }) })
+    const response = await submit(shared && write)
+    if (shared) {
+      const altered = await submit(!write)
+      expect(altered.status).toBe(403)
+      await altered.body?.cancel()
+    }
+    return response
   }
   async function completeUpstream(response: Response) {
     expect(response.status).toBe(200)
@@ -198,8 +216,9 @@ async function fixture(failure?: Failure, pendingRevocation = false, enabled = f
     const location = new URL(redirect.headers.get('location')!, issuer)
     return request(`${location.pathname}${location.search}`)
   }
-  async function login(actions = false): Promise<string> {
-    let response = await completeUpstream(await selectWorkspace(actions))
+  type Tokens = { access_token: string; refresh_token: string; scope: string }
+  async function tokens(actions = false, sharedChoice = false): Promise<Tokens> {
+    let response = await completeUpstream(await selectWorkspace(actions, sharedChoice))
     for (let hops = 0; hops < 8; hops++) {
       expect(response.status).toBe(303)
       const next = new URL(response.headers.get('location')!, issuer)
@@ -210,14 +229,15 @@ async function fixture(failure?: Failure, pendingRevocation = false, enabled = f
           body: new URLSearchParams({ client_id: 'diagnostic-client', redirect_uri: 'http://127.0.0.1:47001/callback',
             grant_type: 'authorization_code', code: next.searchParams.get('code')!, code_verifier: sensitive.verifier, resource: resource() }) })
         expect(token.status).toBe(200)
-        return (await token.json() as { access_token: string }).access_token
+        return await token.json() as Tokens
       }
       response = await request(`${next.pathname}${next.search}`)
     }
     throw new Error('Authorization redirect limit exceeded')
   }
   return {
-    request, authorize, actionPath, upstreamCalls, selectWorkspace, completeUpstream, login, events, databasePath, issuer, upstreamOrigin,
+    request, authorize, actionPath, upstreamCalls, selectWorkspace, completeUpstream, tokens, events, databasePath, issuer, upstreamOrigin, restart,
+    login: async (actions = false) => (await tokens(actions)).access_token,
     reportTenant: (id?: string) => { actionTenant = id },
     revokeDuringFinalProfile: () => { profilesUntilRevocation = 2 },
     overlapRefresh: () => { overlap = true; expired = true },
@@ -323,6 +343,65 @@ describe('gateway sanitized diagnostics', () => {
     expect(await invoke(action, built.actionPath)).toBe(401)
     expect(built.upstreamCalls).toEqual(['save'])
     expectSanitized(built.events, [built.issuer, built.upstreamOrigin, read, action])
+  })
+
+  it('keeps shared read grants independent when a new sign-in opts into writes on the same URL', async () => {
+    const built = await fixture(undefined, false, true)
+    const resource = built.issuer + '/mcp'
+    const challenge = await built.request('/mcp')
+    expect(challenge.status).toBe(401)
+    expect(challenge.headers.get('www-authenticate')).toContain('scope="read write offline_access"')
+    await challenge.body?.cancel()
+    for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
+      expect(await (await built.request(path)).json()).toMatchObject({ resource, scopes_supported: ['read', 'write', 'offline_access'] })
+    }
+    const original = await built.tokens()
+    const declined = await built.tokens(false, true)
+    const allowed = await built.tokens(true, true)
+    const refresh = (refresh_token: string, scope?: string) => built.request('/oauth/token', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', client_id: 'diagnostic-client', resource, refresh_token, ...(scope ? { scope } : {}) }),
+    })
+    for (const existing of [original, declined]) {
+      expect(existing.scope.split(' ')).not.toContain('write')
+      const escalation = await refresh(existing.refresh_token, 'read write')
+      expect(await escalation.json()).toMatchObject({ error: 'invalid_scope' })
+      const rotated = await refresh(existing.refresh_token)
+      expect(rotated.status).toBe(200)
+      const read = await rotated.json() as typeof original
+      expect(read.scope.split(' ')).not.toContain('write')
+      const denied = await built.request(built.actionPath, { headers: { authorization: 'Bearer ' + read.access_token } })
+      expect(denied.status).toBe(401)
+      await denied.body?.cancel()
+    }
+    expect(allowed.scope.split(' ')).toContain('write')
+    const partial = await refresh(allowed.refresh_token, 'read')
+    expect(partial.status).toBe(400)
+    expect(await partial.json()).toMatchObject({ error: 'invalid_scope' })
+    const rotated = await refresh(allowed.refresh_token)
+    expect(rotated.status).toBe(200)
+    const action = await rotated.json() as typeof allowed
+    expect(action.scope.split(' ')).toContain('write')
+    const headers = { authorization: 'Bearer ' + action.access_token }
+    const wrong = await built.request(built.actionPath, { headers })
+    expect(wrong.status).toBe(401)
+    await wrong.body?.cancel()
+    const peer = new Client({ name: 'fixture', version: '1' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } })
+    cleanups.push(() => peer.close())
+    await peer.connect(new StreamableHTTPClientTransport(new URL(resource), { requestInit: { headers } }))
+    expect(await peer.callTool({ name: 'save' })).toMatchObject({ content: [{ text: 'saved' }] })
+    await built.restart(false)
+    const suspended = await built.request('/mcp', { headers })
+    expect(suspended.status).toBe(403)
+    await suspended.body?.cancel()
+    const disconnected = await built.request('/disconnect', { method: 'POST', headers })
+    expect(disconnected.status).toBe(200)
+    await disconnected.body?.cancel()
+    await built.restart(true)
+    const revoked = await built.request('/mcp', { headers })
+    expect(revoked.status).toBe(401)
+    await revoked.body?.cancel()
+    expect(built.upstreamCalls).toEqual(['save'])
   })
 
   it('blocks dispatch when the outer grant disappears during the final upstream profile check', async () => {

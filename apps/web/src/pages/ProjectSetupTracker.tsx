@@ -6,6 +6,7 @@ import {
   AiVisibilitySetupBlockers,
   ONBOARDING_FLOW_VERSION,
   RunKinds,
+  RunStatuses,
   SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
   SetupTrackStates,
   bucketOnboardingCount,
@@ -35,14 +36,18 @@ import {
 
 import { heyClient } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
+import { AgentIdeas } from '../components/setup/AgentIdeas.js'
+import type { AgentIdeaSource } from '../lib/agent-ideas.js'
 import { GOOGLE_SOURCES, GoogleConnectionPanel, useCanConnectGoogle } from '../components/project/GoogleConnectionPanel.js'
 import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
 import { useBingConnection } from '../hooks/use-bing-connection.js'
-import { useGoogleSources } from '../hooks/use-google-sources.js'
+import { GOOGLE_SYNC_KINDS, useGoogleSources } from '../hooks/use-google-sources.js'
+import { useNewestSync } from '../hooks/use-latest-sync.js'
 import { Button } from '../components/ui/button.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { JobProgress } from '../components/shared/JobProgress.js'
 import { NextSteps } from '../components/shared/NextSteps.js'
+import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { SetupTrackBadge, SetupTrackerList, SetupTrackerRow, setupRowMark } from '../components/setup/SetupTracker.js'
 import { AiVisibilitySetupPanel, type SetupPanelStep } from '../components/setup/AiVisibilitySetupPanel.js'
 import { FeaturedAnswer, FirstResultTable, featuredSetupAnswer } from '../components/setup/FirstResult.js'
@@ -111,6 +116,11 @@ export function ProjectSetupTracker({
   const canConnectGoogle = useCanConnectGoogle()
   const google = useGoogleSources(projectName, GOOGLE_SOURCES, canConnectGoogle)
   const bing = useBingConnection(projectName, canConnectGoogle)
+  const searchSync = useNewestSync(projectName, GOOGLE_SYNC_KINDS.gsc, canConnectGoogle && google.connected).latest
+  const analyticsSync = useNewestSync(projectName, GOOGLE_SYNC_KINDS.ga4, canConnectGoogle && google.connected).latest
+  const bingSync = useNewestSync(projectName, RunKinds['bing-sync'], canConnectGoogle && bing.siteUrl !== null).latest
+  const googleSynced = google.connected && searchSync?.status === RunStatuses.completed && analyticsSync?.status === RunStatuses.completed
+  const bingSynced = bing.siteUrl !== null && bingSync?.status === RunStatuses.completed
   const [aiPanelStep, setAiPanelStep] = useState<SetupPanelStep | null>(null)
   /**
    * A check queued from the panel, with the run the setup read listed when it
@@ -185,11 +195,20 @@ export function ProjectSetupTracker({
   const locale = project ? formatLocaleLabel(project.country, project.language) : null
   const scan = setup.tracks.agentReadiness
   const ai = setup.tracks.aiVisibility
+  const agentSources: AgentIdeaSource[] = [
+    ...google.sources.filter(source => source.property !== null).map(({ source }) => source),
+    ...(bing.siteUrl !== null ? ['bing' as const] : []),
+    ...(scan.result ? ['scan' as const] : []),
+    ...(ai.result?.answers ? ['check' as const] : []),
+  ]
+  const exit = projectExit(agentSources)
   const checkStarting = pendingCheck !== null && ai.runId === pendingCheck.listedRunId && ai.runId !== pendingCheck.runId
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
-  // One primary per view: the open panel owns it; otherwise the first row, in
-  // order, whose next step starts something.
-  const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite
+  // One primary per view: the open panel owns it; then the way out, once search
+  // or visitor data is in the project; otherwise the first row, in order, whose next step
+  // starts something.
+  const hasSourceData = agentSources.some(source => source === 'gsc' || source === 'ga4' || source === 'bing')
+  const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite || hasSourceData
     ? null
     : needsStart(scan.state)
       ? 'agent-readiness'
@@ -204,12 +223,7 @@ export function ProjectSetupTracker({
           <h1 ref={headingRef} tabIndex={-1} className="text-heading-24 text-heading outline-none">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
           <p className="mt-1 text-copy-14 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
         </div>
-        <Button asChild variant={setup.complete ? 'default' : 'ghost'} className="shrink-0">
-          <Link to="/projects/$projectName" params={{ projectName }}>
-            Open project
-            {setup.complete ? null : <ArrowRight className="size-4" aria-hidden="true" />}
-          </Link>
-        </Button>
+        {setup.complete ? <Button asChild className="shrink-0"><Link {...exit} params={{ projectName }}>Open project</Link></Button> : null}
       </header>
 
       <SetupTrackerList label="Setup progress">
@@ -229,19 +243,28 @@ export function ProjectSetupTracker({
           ) : null}
         />
         {canConnectGoogle ? (
-          <SetupTrackerRow
+          <DataSourceRow
             id="setup-google"
             title="Google Search Console and Analytics"
-            mark={google.connected ? 'done' : 'idle'}
-            summary={google.connected ? null : 'Adds your search and visitor data.'}
+            name="Google"
+            connected={google.connected}
+            synced={googleSynced}
+            summary={googleSynced ? 'Your search and visitor data is in.' : google.connected ? null : 'Adds your search and visitor data.'}
           >
             <GoogleConnectionPanel projectName={projectName} domain={domain} />
-          </SetupTrackerRow>
+          </DataSourceRow>
         ) : null}
         {canConnectGoogle ? (
-          <SetupTrackerRow id="setup-bing" title="Bing Webmaster Tools" mark={bing.siteUrl ? 'done' : 'idle'}>
+          <DataSourceRow
+            id="setup-bing"
+            title="Bing Webmaster Tools"
+            name="Bing"
+            connected={bing.siteUrl !== null}
+            synced={bingSynced}
+            summary={bingSynced ? 'Your Bing search data is in.' : null}
+          >
             <BingConnectionPanel projectName={projectName} domain={domain} />
-          </SetupTrackerRow>
+          </DataSourceRow>
         ) : null}
         <AgentReadinessRow
           projectName={projectName}
@@ -277,12 +300,98 @@ export function ProjectSetupTracker({
           isAdmin={isAdmin}
         />
       </SetupTrackerList>
+      {setup.complete ? null : (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <div className="min-w-0 grow basis-64">
+            <p className="text-copy-14-strong text-heading">{!canWrite ? 'Setup is not finished.' : agentSources.length > 0 ? 'Your project is ready.' : 'You can finish these steps later.'}</p>
+            {isAdmin && canWrite ? (
+              <p className="mt-0.5 text-copy-14 text-secondary">
+                {agentSources.length > 0 ? 'Finish the rest later, and set up other projects' : 'Set up other projects'} any time in{' '}
+                <Link to="/projects" className="text-link hover:underline">Projects</Link>.
+              </p>
+            ) : null}
+          </div>
+          <Button asChild variant={hasSourceData && !aiPanelOpen ? 'default' : 'secondary'} className="max-sm:w-full">
+            <Link {...exit} params={{ projectName }}>
+              Open project
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          </Button>
+        </div>
+      )}
       {/* Screen readers hear each track's state when it changes, never each progress tick. */}
+      {canConnectGoogle && google.connected ? <p role="status" className="sr-only">{googleSynced ? 'Google data synced.' : null}</p> : null}
+      {canConnectGoogle && bing.siteUrl !== null ? <p role="status" className="sr-only">{bingSynced ? 'Bing data synced.' : null}</p> : null}
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
 
-      {setup.complete ? <NextSteps projectName={projectName} google={!canConnectGoogle} /> : null}
+      {canWrite ? <AgentIdeas projectName={projectName} domain={domain} sources={agentSources} /> : null}
+      {setup.complete ? (
+        <NextSteps
+          projectName={projectName}
+          omit={[...(canConnectGoogle ? ['search-console', 'analytics'] : []), ...(canWrite && agentSources.length > 0 ? ['agent'] : [])]}
+        />
+      ) : null}
     </div>
+  )
+}
+
+/** Where leaving setup lands: the first project page that already has data, so nobody meets an empty report. */
+function projectExit(sources: readonly AgentIdeaSource[]) {
+  if (sources.includes('check')) return { to: '/projects/$projectName' } as const
+  if (sources.includes('gsc')) return { to: '/projects/$projectName/search-console' } as const
+  if (sources.includes('ga4')) return { to: '/projects/$projectName/activity' } as const
+  if (sources.includes('bing')) return { to: '/projects/$projectName/search-console', search: { searchEngine: 'bing' } } as const
+  if (sources.includes('scan')) return { to: '/projects/$projectName/agent-readiness' } as const
+  return { to: '/projects/$projectName' } as const
+}
+
+/** A data source's row. It folds to one line only when nothing is left to read or fix: connected, and the last sync complete. */
+function DataSourceRow({ id, title, name, connected, synced, summary, children }: {
+  id: string
+  title: string
+  /** Names the source to screen readers on the Details button. */
+  name: string
+  connected: boolean
+  synced: boolean
+  summary: string | null
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const folded = synced && !open
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const hadFocus = useRef(false)
+  useEffect(() => {
+    // Folding hides the control that had focus, so focus moves to the one that opens it again.
+    if (folded && hadFocus.current && document.activeElement === document.body) toggleRef.current?.focus()
+    if (folded) hadFocus.current = false
+  }, [folded])
+  return (
+    <SetupTrackerRow
+      id={id}
+      title={title}
+      mark={connected ? 'done' : 'idle'}
+      summary={synced && open ? null : summary}
+      trailing={synced ? (
+        <div className="flex shrink-0 items-center gap-2">
+          {folded ? <span className="max-sm:hidden"><ToneBadge tone="positive">Connected</ToneBadge></span> : null}
+          <Button ref={toggleRef} type="button" variant="ghost" size="sm" aria-expanded={open} aria-controls={`${id}-details`} onClick={() => setOpen(current => !current)}>
+            {open ? 'Hide' : 'Details'}<span className="sr-only"> for {name}</span>
+          </Button>
+        </div>
+      ) : null}
+      folded={folded}
+    >
+      {/* Hidden, never unmounted: a sync that is still running keeps its state. */}
+      <div
+        id={`${id}-details`}
+        hidden={folded}
+        onFocus={() => { hadFocus.current = true }}
+        onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) hadFocus.current = false }}
+      >
+        {children}
+      </div>
+    </SetupTrackerRow>
   )
 }
 

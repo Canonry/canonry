@@ -36,7 +36,7 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.212.0',
+    version: '7.211.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Connect Bing Webmaster Tools with one sign-in',
       text: 'Sign in to Bing during project setup or in Settings, and the first sync starts, or copy a prompt and have your AI agent do it. Access is read-only. You can still use an API key or an OAuth client of your own, which also submit pages and sitemaps.',
@@ -44,11 +44,24 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     }] : [],
   },
   {
+    version: '7.210.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [
+      {
+        title: 'Connect Search Console and Analytics with Google',
+        text: 'Sign in with Google during project setup or in Settings, choose your property, and the first sync starts, or copy a prompt and have your AI agent do it. No Google Cloud project needed for read-only access. You can still use an app of your own for other Google sources, sitemap submissions and indexing requests.',
+        command: 'canonry google connect <project>',
+      },
+      {
+        title: 'See what your AI agent can do with your data',
+        text: 'Once you connect Google or finish a first scan or check, project setup lists prompts to copy into your AI agent, such as the searches you nearly rank for. Open project now takes you to the first report that has data.',
+      },
+    ] : [],
+  },
+  {
     version: '7.209.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
-      title: 'Connect Search Console and Analytics with Google',
-      text: 'Sign in with Google during project setup or in Settings, choose your property, and the first sync starts, or copy a prompt and have your AI agent do it. No Google Cloud project needed for read-only access. You can still use an app of your own for other Google sources, sitemap submissions and indexing requests.',
-      command: 'canonry google connect <project>',
+      title: 'Allow changes on your existing MCP connection',
+      text: 'If your workspace supports actions, reconnect to the shared gateway, select “Allow changes” and approve both prompts.',
     }] : [],
   },
   {

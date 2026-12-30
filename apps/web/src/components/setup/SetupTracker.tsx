@@ -94,6 +94,7 @@ export function SetupTrackerRow({
   action,
   children,
   childrenManageFocus = false,
+  folded = false,
 }: {
   id?: string
   title: string
@@ -104,6 +105,8 @@ export function SetupTrackerRow({
   children?: ReactNode
   /** The children move focus themselves (the AI Visibility panel), so the row leaves it alone. */
   childrenManageFocus?: boolean
+  /** The children are hidden, so they take no space. */
+  folded?: boolean
 }) {
   const titleRef = useRef<HTMLHeadingElement>(null)
   const actionsRef = useRef<HTMLDivElement>(null)
@@ -145,7 +148,7 @@ export function SetupTrackerRow({
         </div>
         {trailing}
       </div>
-      {children ? <div className="mt-4 sm:pl-8">{children}</div> : null}
+      {children ? <div className={folded ? undefined : 'mt-4 sm:pl-8'}>{children}</div> : null}
       {action ? <div ref={actionsRef} className="mt-4 flex flex-wrap items-center justify-end gap-2 max-sm:[&>*]:w-full">{action}</div> : null}
     </li>
   )

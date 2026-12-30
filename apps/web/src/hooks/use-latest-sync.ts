@@ -13,13 +13,8 @@ export function latestSyncOptions(projectName: string, kind: RunKind) {
   return getApiV1ProjectsByNameRunsOptions({ client: heyClient, path: { name: projectName }, query: { kind, limit: 1 } })
 }
 
-/**
- * The newest sync of one kind, whoever started it, read again every two seconds
- * until it ends. The run, not the request that queued it, says when that is:
- * `onEnd` then gets the outcome to show, and the data it stored is read again.
- */
-export function useLatestSync(projectName: string, kind: RunKind, enabled: boolean, onEnd: (outcome: string) => void) {
-  const queryClient = useQueryClient()
+/** The newest sync of one kind, whoever started it, read again every two seconds until it ends. */
+export function useNewestSync(projectName: string, kind: RunKind, enabled: boolean) {
   const latest = useQuery({
     ...latestSyncOptions(projectName, kind),
     enabled,
@@ -28,7 +23,17 @@ export function useLatestSync(projectName: string, kind: RunKind, enabled: boole
       return run && !isTerminalRunStatus(run.status) ? SYNC_POLL_MS : false
     },
   }).data?.[0]
-  const running = latest !== undefined && !isTerminalRunStatus(latest.status)
+  return { latest, running: latest !== undefined && !isTerminalRunStatus(latest.status) }
+}
+
+/**
+ * The newest sync, for the panel that shows how it went. The run, not the request
+ * that queued it, says when it ends: `onEnd` then gets the outcome to show, and the
+ * data it stored is read again.
+ */
+export function useLatestSync(projectName: string, kind: RunKind, enabled: boolean, onEnd: (outcome: string) => void) {
+  const queryClient = useQueryClient()
+  const { latest, running } = useNewestSync(projectName, kind, enabled)
   const wasRunning = useRef(false)
   const status = latest?.status
   useEffect(() => {
