@@ -21,12 +21,12 @@ export function createSeoHarness(options: Partial<ApiRoutesOptions> = {}) {
   const db = createTestDatabase(path.join(dir, 'test.db'));
   const now = new Date().toISOString()
   for (const name of ['alpha', 'beta']) db.insert(projects).values({ id: name, name, displayName: name, canonicalDomain: `${name}.com`, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
-  const state = { policy: { maxRunCostMicros: 1000, accountDailyLimitMicros: 1000, accountMonthlyLimitMicros: 1000, projectMonthlyLimitMicros: 1000 }, accountKey: 'account-a', catalogRevision: 'prices-1', costMicros: 100, executions: 0 }
+  const state = { policy: { maxRunCostMicros: 1000, accountDailyLimitMicros: 1000, accountMonthlyLimitMicros: 1000, projectMonthlyLimitMicros: 1000 }, accountKey: 'account-a', executions: 0 }
   const adapter: SeoAdapter = {
     provider: SeoProviders.dataforseo,
     get accountKey() { return state.accountKey },
     capabilities: [SeoCapabilities['keyword-metrics'], SeoCapabilities['domain-intelligence'], SeoCapabilities['ranked-keywords'], SeoCapabilities['competitor-discovery'], SeoCapabilities['keyword-gaps']],
-    estimate: () => ({ maxCostMicros: state.costMicros, catalogRevision: state.catalogRevision }),
+    validate: () => {},
     execute: async () => { state.executions++; throw new Error('Unexpected live request in a stored-read fixture') },
   }
   const requested: string[] = []

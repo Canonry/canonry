@@ -23,10 +23,7 @@ const web = scope('apps/web/src/')
 // ^ marks a population captured from the immediately enclosing function.
 const registry = [
   // Admission, rollover, reconciliation and telemetry have different bases.
-  api('seo.ts', 'planSeoTasks', 'planned', { total: 'reservedMicros' }),
-  db('seo-repository.ts', 'SeoRepository.admit.transaction', '^input.tasks', { total: 'reservedMicros' }),
-  db('seo-repository.ts', 'SeoRepository.claim.transaction', 'allTasks[status=queued]', { outstanding: 'reservedMicros' }),
-  db('seo-repository.ts', 'SeoRepository.settle.transaction', 'costs', { 'actual:then': '$??0' }),
+  db('seo-repository.ts', 'SeoRepository.settle.transaction', 'costs', { 'total:then': '$??0' }),
   api('seo.ts', 'runDto', 'counts', { '.taskCount': 'count' }),
   api('seo.ts', 'runDto', 'counts[status=completed|partial]', { '.completedTasks': 'count' }),
   api('seo.ts', 'runDto', 'counts[status=failed]', { '.failedTasks': 'count' }),

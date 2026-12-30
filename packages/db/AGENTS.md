@@ -32,6 +32,7 @@ Drizzle ORM schema, migrations, and client. Both `canonry serve` and `apps/api` 
 - **Sentiment mention identity**: migration 185 adds nullable `query_snapshots.mention_identity` (`wrong-subject` or NULL) and `query_snapshots.wrong_subject_target_keys` (native JSON `string[]` or NULL). Both cache sentiment's identity verdicts. Only `refreshSnapshotMentionIdentity` (api-routes) writes them: inside `SentimentRepository.completeWork`'s transaction through its `onCompleted` hook, in `canonry backfill`'s write of answers whose text it rewrote, and over stored history by the local server's `sentiment-mention-identity` data repair, once per repair version. NULL means no completed verdict judged the answer to be about another subject; it does not say whether sentiment assessed the answer.
 - **Provider connection tests**: migration 215 adds `provider_connection_tests`, one row per connection (PK `provider`): the latest test result and `fingerprint`, a keyed HMAC of the registration it checked. Only the local host's store (`packages/canonry/src/provider-connection-tests.ts`) writes and reads it; a row whose fingerprint no longer matches the active registration is ignored, never deleted on read. No status CHECK, so a new status needs no rebuild; reads validate rows against the contract and treat an unknown status as no test.
 - **Inspection site blocks**: migration 244 adds nullable `local_blocked` and `local_block_reason` to `gsc_url_inspections` and `bing_url_inspections`. Only the two sitemap sweeps write them (canonry, `src/discoverability.ts`). NULL means not checked or unreadable, never "not blocked".
+- **Rich result problems**: migration 245 adds nullable `rich_result_issues` to `gsc_url_inspections`. Both inspection writers fill it through `parseRichResultIssues` (contracts). NULL means the inspection does not say, never "no problems", which is `[]`.
 - **Data repairs**: migration 167 adds `data_repair_completions`, one row per install-wide repair name. Record the highest successfully completed repair version only after the entire pass succeeds. Partial progress and failures leave the marker unchanged; conditional upserts prevent an older repair from overwriting a newer completion. A repair that other writers may race also reserves `<name>:started` before its first page, so a newer version that crashed still fences older passes. A page that reads a marker and then writes runs in `{ behavior: 'immediate' }`: a deferred transaction that has read fails at once with `SQLITE_BUSY` instead of waiting out the busy timeout.
 - **Health alert state**: `doctor_health_state` is one row per project, written only by `Notifier.onHealthChecked` (canonry). `failing_signature` (migration 157) is the failing set of the last scheduled pass as `status:code` pairs; `failing_checks` (migration 178) is the same set as `status:code:id`, because alerts compare by check id; `notified_signature` (migration 177, same `status:code:id` form) is the set the last DELIVERED alert reported, so the next alert can list what cleared since. These three are nullable with no default, and NULL means unknown, never empty. `pending_signature` (migration 179, same form) stores only triggering breaches owed by an unaccepted degraded alert; NULL means no delivery owed. It is written with the observation before delivery, survives restarts, and clears after any webhook accepts the alert, or when its triggers clear, ease or become superseded. The delivered set stays untouched on refusal, since an earlier occurrence of a check cannot acknowledge its recurrence. Never change the format of `failing_signature`: a rolled-back release compares it as a string, and it is how the notifier detects that such a release wrote the row since `failing_checks` was stored; a mismatch invalidates pending ids too.
 - **Agent Readiness alert state**: migration 214 adds `site_health_notify_state`, one row per project, written only by `Notifier.onSiteAuditCompleted` (canonry). `reported_keys` holds the critical page problems the `site-health.issue.new` webhook already reported; accepted alerts add to it, complete scans replace it, partial scans never remove from it. Migration 218 creates it again on a database that applied migrations 215-217 under their earlier numbers 214-216 and so skipped 214.
@@ -309,20 +310,27 @@ retry budget by advancing `attempt_budget_start`. Partial index
 ## SEO storage
 
 Migration 190 adds `seo_profiles`, `seo_jobs`, `seo_tasks`, and `seo_budgets`.
-`SeoRepository` owns atomic capacity reservation, leases, settlement, cancellation,
-and operator reconciliation. Jobs retain the profile and Advanced plan context at
-admission. Project/run deletion nulls their public links but retains financial
-liabilities. Prior-period unresolved holds count against current capacity, and
-queued holds move to the submission period before dispatch. Never cascade these
-private receipts or expose their amounts through customer projections.
+`SeoRepository` owns admission, leases, settlement, cancellation, spending totals
+and operator correction. Jobs retain the profile and Advanced plan context at
+admission. Project/run deletion nulls their public links but keeps recorded
+spending. Never cascade these private receipts or expose their amounts through
+customer projections.
+Limits hold against recorded spending, never against a predicted price: one task
+runs per funding account, and a claim needs the run's spending and every bucket
+below its limit. Settlement posts the reported charge, whatever its size. A charge
+the provider did not report posts the run limit's remainder (`reservedMicros`, set
+at claim) and leaves `actualMicros` null; `reconcile` replaces that amount once.
+Nothing enters `reconciliation-required` any more: `recover` settles tasks earlier
+versions left there and clears their queued reservations. The status stays in the
+wire enum for older rows and clients.
 Migration 191 indexes accepted intent hashes. Admission consumes an intent once
 across idempotency keys, including after its public run is deleted. Settlement
 may accept a late receipt from the same lease owner after recovery, but never
-overwrite operator reconciliation.
+overwrite an operator's correction.
 Migration 195 adds nullable `seo_tasks.retry_of`. When the runtime settles a
 `retryable` failure with its current limits, `settle` queues one new task that
-points at the first attempt and reserves the same amount, only if the run ceiling
-and every bucket still have room. Claims take first attempts before retries, so a
+points at the first attempt, only while the run and every bucket are below their
+limits. Claims take first attempts before retries, so a
 retry runs at the end of its refresh, and a retry is never retried.
 `currentSeoTasks` (and `currentSeoTaskCondition` for SQL counts) is the one rule
 for which attempt counts: a retry replaces its first attempt unless it was

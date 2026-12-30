@@ -76,8 +76,10 @@ export default defineConfig({
     '@duckdb/node-api',
   ],
   noExternal: [
-    // Keep the renderer and fonts in the lazy snapshot PDF chunk.
+    // Keep the renderer and what it needs for other alphabets in the lazy snapshot PDF chunk.
     'pdf-lib',
+    '@pdf-lib/fontkit',
+    'bidi-js',
     '@canonry/canonry-api-client',
     '@canonry/canonry-contracts',
     '@canonry/canonry-config',

@@ -214,9 +214,9 @@ describe('CLI command lifecycle telemetry', () => {
     expect(consoleError).toHaveBeenCalled()
   })
 
-  it('names doctor findings and start failures instead of filing them as CLI_ERROR', async () => {
+  it('names doctor findings, start failures and unsaved snapshots instead of filing them as CLI_ERROR', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    for (const [command, code] of [['doctor', 'DOCTOR_CHECKS_FAILED'], ['start', 'DAEMON_START_TIMEOUT'], ['start', 'DAEMON_START_FAILED'], ['start', 'DAEMON_ALREADY_RUNNING']] as const) {
+    for (const [command, code] of [['doctor', 'DOCTOR_CHECKS_FAILED'], ['start', 'DAEMON_START_TIMEOUT'], ['start', 'DAEMON_START_FAILED'], ['start', 'DAEMON_ALREADY_RUNNING'], ['snapshot', 'SNAPSHOT_SAVE_FAILED']] as const) {
       mocks.trackFinished.mockReset()
       mocks.dispatch.mockRejectedValueOnce(new CliError({ code, message: 'x', exitCode: 1 }))
       mocks.buildSetupState.mockReturnValue(beforeState)

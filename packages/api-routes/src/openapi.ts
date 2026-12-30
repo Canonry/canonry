@@ -5177,6 +5177,18 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/google/gsc/rich-result-issues',
+    summary: 'List rich result problems',
+    description: "The rich result (structured data) problems each page last had, from its saved URL inspections, one entry per problem with the pages it affects. Reads stored inspections and never calls Google. `pagesUnknown` counts pages whose latest inspection does not say: the problems they last had stay listed, under the older `inspectedAt`.",
+    tags: ['google'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Rich result problems returned.', 'GscRichResultIssuesDto'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/google/gsc/deindexed',
     summary: 'List GSC deindexed pages',
     tags: ['google'],
@@ -9197,6 +9209,7 @@ const routeCatalog: OpenApiOperation[] = [
               token: { ...stringSchema, description: 'Vercel personal access token. Stored in `~/.canonry/config.yaml`, never the DB or response.' },
               environment: { type: 'string', enum: ['production', 'preview'], description: 'Which deployment environment\'s request logs to pull. Default: `production`.' },
               displayName: stringSchema,
+              privatePaths: { type: 'array', maxItems: 50, items: stringSchema, description: 'Path prefixes whose detail is never stored, such as `/checkout`: a request below one is kept as `/checkout/*`, with only `utm_*` left of its query. The longest prefix wins. Omitted on a reconnect, the stored list stays; an empty list clears it. Applies to requests pulled from then on.' },
             },
           },
         },

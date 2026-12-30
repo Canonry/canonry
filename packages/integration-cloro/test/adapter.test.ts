@@ -56,16 +56,13 @@ const lookups = (fetchMock: ReturnType<typeof vi.fn>) => (fetchMock.mock.calls a
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('cloro market rankings', () => {
-  it('prices a sync search per page of 10 results and never calls cloro to estimate', () => {
+  it('checks a search at each depth without calling cloro', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const adapter = createCloroSeoAdapter(credentials)
-    // 3 credits for page 1 and 2 for each further page, with no sync surcharge since 2026-12-18 (3, 5 and 7 credits at 800 microUSD), and 0.1 credits (80 microUSD) for each result's possible redirect lookup.
-    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 10 } })).toEqual({ maxCostMicros: 3_200, catalogRevision: 'cloro-google-sync-2026-12-18' })
-    expect(adapter.estimate(request).maxCostMicros).toBe(5_600)
-    // Each lookup receipt rounds 0.1 credits up to whole microUSD (80.5 to 81), so the estimate keeps the rounded amount: 5 × 805 + 10 × 81.
-    expect(createCloroSeoAdapter({ ...credentials, creditMicros: 805 }).estimate({ ...request, search: { ...request.search!, depth: 10 } }).maxCostMicros).toBe(3_225)
-    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 30 } }).maxCostMicros).toBe(8_000)
+    for (const depth of [10, 20, 30]) {
+      expect(() => adapter.validate({ ...request, search: { ...request.search!, depth } })).not.toThrow()
+    }
     expect(adapter.capabilities).toEqual([SeoCapabilities['market-rankings']])
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -87,15 +84,15 @@ describe('cloro market rankings', () => {
   it('refuses a location cloro cannot target before any paid call', () => {
     const adapter = createCloroSeoAdapter(credentials)
     for (const locationLabel of ['Dallas-Ft. Worth, TX', 'Dallas', 'Location 1026339']) {
-      expect(() => adapter.estimate({ ...request, search: { ...request.search!, locationLabel } })).toThrow(/Google canonical name/)
+      expect(() => adapter.validate({ ...request, search: { ...request.search!, locationLabel } })).toThrow(/Google canonical name/)
     }
-    expect(() => adapter.estimate({ ...request, capability: SeoCapabilities['keyword-metrics'] })).toThrow(/market rankings only/)
-    expect(() => adapter.estimate({ ...request, search: { ...request.search!, depth: 25 } })).toThrow(/depth/)
+    expect(() => adapter.validate({ ...request, capability: SeoCapabilities['keyword-metrics'] })).toThrow(/market rankings only/)
+    expect(() => adapter.validate({ ...request, search: { ...request.search!, depth: 25 } })).toThrow(/depth/)
     // Since 2026-12-16 cloro answers a search past result 30 with a 400, so a deeper search is refused before it is sent.
     for (const depth of [40, 50, 100]) {
-      expect(() => adapter.estimate({ ...request, search: { ...request.search!, depth } })).toThrow('cloro checks Google results up to position 30 only. Set a result depth of 10, 20 or 30 for this connection.')
+      expect(() => adapter.validate({ ...request, search: { ...request.search!, depth } })).toThrow('cloro checks Google results up to position 30 only. Set a result depth of 10, 20 or 30 for this connection.')
     }
-    expect(() => adapter.estimate({ ...request, keywords: ['a', 'b'] })).toThrow(/one tracked query/)
+    expect(() => adapter.validate({ ...request, keywords: ['a', 'b'] })).toThrow(/one tracked query/)
   })
 
   it('reports the best organic position of the site and of each market\'s own rivals, and the charged credits', async () => {
@@ -216,7 +213,7 @@ describe('cloro market rankings', () => {
   })
 
   it('fails a search with a repeated position before any redirect lookup, and keeps the search charge', async () => {
-    // Depth 10: positions 1 to 10 and a second position 1, each behind its own redirect. 11 lookups would pass the 3,200 microUSD quote.
+    // Depth 10: positions 1 to 10 and a second position 1, each behind its own redirect. A search never makes more lookups than its depth.
     const depth10 = { ...request, search: { ...request.search!, depth: 10 } }
     const hidden = (position: number, id: string) => ({ position, page: 1, link: null, displayedLink: '', redirectLink: `https://www.google.com/goto?url=${id}&gsessionid=x` })
     const results = [...Array.from({ length: 10 }, (_, index) => hidden(index + 1, `CA${index}`)), hidden(1, 'CADUP')]
@@ -324,7 +321,7 @@ describe('cloro market rankings', () => {
     }
   })
 
-  it('asks for reconciliation when the charge is unknown', async () => {
+  it('leaves the cost empty when the charge is unknown', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('socket hang up')))
     const lost = await createCloroSeoAdapter(credentials).execute(request)
     expect(lost).toMatchObject({ outcome: SeoAdapterOutcomes.unknown, tasks: [{ remoteTaskId: null, statusCode: null, costMicros: null }] })

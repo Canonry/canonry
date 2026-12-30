@@ -1,23 +1,29 @@
 # Open-source AEO and AI SEO Platform
 
-Canonry is an open-source, self-hosted, agent-first AEO and AI SEO platform. Track AI mentions, citations, server-side traffic and conversions, then act.
+Canonry is an open-source, self-hosted AEO and AI SEO platform built for agents and operators.
 
-Run an entire AEO operation: compare search performance and markets, diagnose gaps, prepare changes and measure again.
+Run your entire AEO operation from the dashboard, CLI, REST API or MCP.
 
-Canonry is MIT-licensed and stores project data in SQLite on a host you control. Operators can work from the dashboard or connect Codex, Claude Code or their own agent through the CLI, REST API or MCP.
+- Track AI mentions, citations and competitors across markets.
+- See organic and paid performance together.
+- Find gaps, make improvements and measure results.
+
+**MIT-licensed. SQLite-backed. Your project data lives on your host.**
 
 ## Marketing harness for AI agents
 
-Canonry gives agents a persistent marketing workspace, not just another mention tracker or a generic agent SDK. Project evidence and state live in shared SQLite storage on your host. Agents and operators use the same saved measurements through the CLI, REST API and MCP, with connected providers and credentials configured by the operator.
+Connect your marketing data in one project for a holistic view of organic and paid performance.
 
-- **Observe:** collect AI answers, search data, server-side traffic, analytics and other connected evidence.
-- **Diagnose:** find missed brand mentions, competitor wins, weak markets and the pages or sources behind them.
-- **Act:** prepare a content brief or campaign change and use connected publishing and marketing tools, subject to access, approval and spending controls.
-- **Measure:** schedule a recheck and compare what changed, without treating a crawler fetch or referral as proof of a sale.
+- **Organic:** AI visibility, [Google Search Console](/google-search-console-setup) and [search rankings](/seo-data).
+- **Paid:** [Google Ads](/google-marketing) and [ChatGPT Ads](/cli/ads) campaign data.
+- **Traffic and conversions:** [server-side AI traffic](/server-traffic), [GA4 and Amplitude](/features#website-analytics-and-conversions), and [Google Tag Manager conversion audits](/ads-workflows).
+- **Action:** content briefs, approved [WordPress](/wordpress) and [Webflow](/webflow-setup) updates, and eligible ChatGPT Ads campaign operations.
 
-For example, read [saved non-brand mentions](/guides/ai-visibility-json), compare the gaps with [search and traffic evidence](/guides/crawlers-citations-referrals), then draft a page improvement through [WordPress](/wordpress) or [Webflow](/webflow-setup). With approval, release the change and repeat the same measurements. Plug that workflow into a broader SEO, AEO, content, local or paid-marketing pipeline.
+An agent can see where your brand is missing from AI answers, compare search demand, traffic and ad performance, then recommend where to invest in content or paid campaigns. Recheck results after changes ship.
 
-See [agent workflows](/agents), the [operations guide](/operations) and [architecture](/architecture) to build on the harness.
+Google Ads and Tag Manager are read-only; ChatGPT Ads campaign changes use guarded operations.
+
+See [agent workflows](/agents), the [operations guide](/operations) and [architecture](/architecture).
 
 ## What you can do
 
@@ -58,6 +64,12 @@ curl -fsSL https://docs.canonry.ai/llms.txt
 ```
 
 Browse the [docs directory](/directory) or fetch [all page URLs as JSON](/directory.json). See the [REST API](/api), [MCP tool catalog](/tools) or [complete Markdown collection](/llms-full.txt).
+
+## Get help on Discord
+
+Join the [Canonry Discord](https://discord.gg/8K9yY7GywJ) for help with setup, providers, integrations and agent workflows. Include your Canonry version (`cnry --version`), the command you ran and the error you saw. Remove API keys, tokens and client data before you post.
+
+To report a bug or request a feature, [open a GitHub issue](https://github.com/Canonry/canonry/issues). Run `cnry support` to print these links in your terminal.
 
 ## About this edition
 

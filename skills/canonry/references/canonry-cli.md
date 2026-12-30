@@ -291,6 +291,30 @@ cnry run show <id>                             # show run details
 cnry activity [--since <iso>] --format json     # jobs needing attention across projects: each job's latest failed, partial, cancelled, queued or running run (the dashboard's Activity)
 ```
 
+Without `--output`, `snapshot --md` and `--pdf` save to the current folder as
+`acme-corp-snapshot-2026-12-28.md` and `.pdf`, with the UTC date. A later report
+of that day gets `-2`, then `-3`, before the extension: an earlier one is never
+replaced. So read the path from the output, such as `PDF saved: <path>`. With
+JSON, the default off a terminal, it is on stderr, such as `Saved PDF: <path>`.
+A name from `--output` is used as it is, and a file of that name is replaced.
+With both `--md` and `--pdf` it names the Markdown file, and the PDF gets its
+automatic name in the current folder.
+
+`snapshot` prints its report before it writes a file, because its answers were
+paid for. A file or a stdout that cannot be written ends the command with exit
+`1` and `SNAPSHOT_SAVE_FAILED`. That includes a pipe whose reader, such as
+`head`, leaves before the whole report is written. The full report then gets a
+JSON file of its own, which the message names, or is printed when that cannot be
+written either (on stderr if stdout failed). Do not run the command again for
+the missing file: that pays for new answers. `details.failed` lists each `file`
+with its `error`, `details.saved` the files that were written.
+
+The PDF prints the Latin, Greek, Cyrillic, Arabic, Hebrew, Armenian and
+Georgian alphabets. Text it has no letters for, such as Chinese, Japanese,
+Korean and most Urdu, shows as a label like `[Japanese text]`, and such a
+company name shows as the domain. JSON and Markdown always keep the original
+text.
+
 `run list <project>` and `runs <project>` read the same stored history. Filters
 include `--kind`, `--status`, `--since`, `--exclude-kind`, and repeatable or
 comma-separated `--exclude-kinds`. The inclusive `--since` timestamp accepts
@@ -1215,6 +1239,15 @@ cnry google inspections <project> --url <url>          # filter by URL
 # (`robots-disallow`, `meta-noindex`, `x-robots-tag-noindex`). Null is never
 # "not blocked". This is the site's own setting, not the engine's verdict.
 # `inspect` (one URL) does not read it.
+cnry google rich-result-issues <project>               # structured data problems Google names
+# One entry per problem, from each page's latest saved inspection, with its
+# severity (`ERROR` stops the rich result, `WARNING` does not) and its pages.
+# Reads stored data only, never calls Google. `crawlTime` is when Google last
+# crawled the page: a fix made after it cannot show yet. `pagesUnknown` counts
+# pages whose inspection does not say (saved before 7.206.0, never crawled, or
+# unreadable); they are not free of problems. A blank `richResultType` is a type
+# Google did not name. In `inspect`, `inspections` and `coverage` JSON the same
+# problems are `richResultIssues`: null when not known, [] when there are none.
 cnry google deindexed <project>                        # pages that lost indexing
 
 cnry google request-indexing <project> <url>           # push URL to Google
@@ -1499,6 +1532,17 @@ cnry traffic connect cloud-run <project> --gcp-project <id> --start-from-now
 Include `--service` and `--location` to narrow the target. The server can
 reuse a service account saved for that exact target. On first setup, pass
 `--service-account-key <path>` with the private JSON file.
+
+For a Vercel site with a checkout, booking or account area, name each private
+prefix so that nothing below it is stored:
+
+```bash
+cnry traffic connect vercel <project> --project-id <prj> --team-id <team> \
+  --token-file <path> --private-path /checkout --private-path /account
+```
+
+A reconnect without `--private-path` keeps the list; `--clear-private-paths`
+removes it. Details: [server-side-traffic.md](server-side-traffic.md#private-pages).
 
 Cloudflare supports direct push and Queue pull. Run Cloudflare connect only from
 the local host that owns the Canonry configuration and Wrangler profile. This
@@ -2468,6 +2512,7 @@ Compact reference for the composite / keyed commands agents read most (shapes ca
 | `cnry trends <p> --surface index-coverage\|site-health\|backlinks [--window 7d\|30d\|90d\|all \| --start YYYY-MM-DD --end YYYY-MM-DD]` | `TrendsResponse{ project, surface, window (null for a date range), startDate, endDate, groups[] }` @ `contracts/trends.ts`. Each group = `{ key, label, figures[] }`; each figure = `TrendFigure{ key, label, unit(count\|score\|fraction), better(higher\|lower\|neither), value, asOf, change{ difference, ratio, tone(better\|worse\|neutral), basis{ type: first-in-window, date, observedAt, label } }\|null, series[{ date, observedAt, label, value }], recordedFrom }`. A group that never recorded a reading is omitted; an empty surface has no groups and null dates. | → degrades to the `json` document |
 | `cnry traffic pages <p> [--since <iso>] [--until <iso>] [--source <id>] [--domain <host>] [--path <page>] [--path-class …] [--sort cited\|arrivals\|user-fetches\|crawls] [--engine chatgpt\|perplexity\|gemini\|claude\|copilot\|grok\|deepseek\|meta-ai\|phind\|you-com] [--limit N] [--cursor …]` | `TrafficPagesResponse` @ `contracts/traffic-pages.ts`: `{ window{since,until}, filters{sourceId,domain,path,pathClasses,sort,engine}, scope{mode(simple\|advanced),planRevision,queryClassBasis(plan-assignments\|brand-names\|unavailable),unavailableDimensions,engine{label,operator,sweepProviders}}, traffic{aiCrawlerHits,aiCrawlerVerifiedHits,searchEngineCrawlerHits,aiUserFetchHits,aiReferralArrivals,aiReferralOrganicArrivals,aiReferralPaidArrivals,aiReferralUnknownArrivals,redirectHops{aiCrawler,searchEngineCrawler,aiUserFetch,aiReferral},coverageStart,recordedThrough,allSourcesRecordedThrough,sourcesNeverSynced,partialFrom,aiReferralCountingChangedAt,aiUserFetchCountingChangedAt}, citations{latestRun,runCount,sweepsWithPages,answers{nonBrand,branded,unclassified},answersPagesNotCaptured,answersPagesIncomplete,answersInBothClasses,citedHosts}, total, returned, truncated, nextCursor, pagingUntil, pages[{path,pathClass,aiCrawlerHits,aiCrawlerVerifiedHits,searchEngineCrawlerHits,aiUserFetchHits,aiReferralArrivals,aiReferralOrganicArrivals,aiReferralPaidArrivals,aiReferralUnknownArrivals,redirectHops,citedAnswers{nonBrand,branded,unclassified},citedHosts}] }`. `window` is whole UTC hours, `until` exclusive: from the first hour at or after `--since` through the hour that holds `--until` (a date: through that day); default: the 30 days through now. Cited answers come from sweeps created in the window (never probes or spot checks); `nonBrand`/`branded` are null when `queryClassBasis` is `unavailable`; a row's `citedAnswers` is null when no answer in the window had its pages captured (not measured). A zero traffic figure is measured only inside `coverageStart`…`recordedThrough`, and before `partialFrom` (the first hour not every selected source has read: a source whose syncs keep failing, one that has never synced (`sourcesNeverSynced`), or a Cloudflare Worker queue whose next pull can still bring earlier requests holds it back; the text output names that hour, and warns of a source that stopped or never synced). Arrivals split into organic, paid (ad clicks) and unknown (stored before the split), which add up to `aiReferralArrivals`; `--sort arrivals` ranks by organic arrivals. `--engine` narrows both halves to one answer engine (`ANSWER_ENGINE_IDENTITIES` @ `contracts/answer-engine-identity.ts`): traffic to its operator's rows, cited answers to its sweep providers' answers; a traffic figure the operator has no bot or referrer for is null, and every `citedAnswers` is null for an engine no sweep provider answers as (`scope.engine.sweepProviders` empty). Mentions are not in this read. | Header line + one `traffic-page` per row |
 | `cnry google coverage <p>` (index coverage) | `{ summary{total,indexed,notIndexed,deindexed,percentage}, lastInspectedAt, lastSyncedAt, indexed[], notIndexed[], deindexed[], reasonGroups[] }` — `GscCoverageSummaryDto` @ `contracts/google.ts`. `indexed[]`/`notIndexed[]`=`GscUrlInspectionDto`, `deindexed[]`=`GscDeindexedRowDto`. | → degrades to the `json` document. The single-array reads `google inspections` / `coverage-history` / `deindexed` **stream** `jsonl`. |
+| `cnry google rich-result-issues <p>` | `GscRichResultIssuesDto{ pagesChecked, pagesUnknown, lastInspectedAt, issues[] }` @ `contracts/gsc-rich-results.ts`. Each issue = `{ key, richResultType, message, severity(ERROR\|WARNING\|null), affectedPages, pages[] }`; `pages[]` (first 100) = `{ url, itemCount, itemNames[], crawlTime, inspectedAt }`. | A page whose latest inspection does not say counts in `pagesUnknown` and keeps the problems it last had. JSONL opens with a header line (`kind`, `project`, the page counts), then one issue per line. |
 | `cnry google query-totals <p> [--start …] [--end …] [--window …] [--limit N] [--offset N]` | `GscQueryTotalsDto{ rows[], totalMatching, truncated, window }` @ `contracts/google.ts`. Each row = `{ query, clicks, impressions, ctr, position, days, source(google\|page-summed\|mixed) }`; `window` = `GscWindowRange{ startDate, endDate, latestDataDate, daysSinceLatestData }` plus `earliestDataDate` (first stored per-query date, `null` with none; a window starting before it is only partly covered). Named queries only: the rows do not add up to the property total. | Streams one line per query, each tagged with `project` and `window`. |
 | `cnry ga measurement-analysis <p> [--window 30d\|60d\|90d] [--host-scope marketing\|all] [--path-prefix /…]` | `GaMeasurementAnalysisDto` @ `contracts/measurement.ts`: fixed 30-day `acquisition.periods/channels/pages`, configured-event `leads.periods/channels` with explicit attribution/filter scope, `leads.aiEngines{ leadRateAvailable, leadRateUnavailableReason, organic, paid }`, each class `{ periods[], engines[{ engine, label, sources[], periods[] }], unattributed{ sources[], periods[] } }` (lead events per AI engine from GA4 `sessionSource` via the shared `aiEngineForReferralSource` mapping, split by `classifyAiReferralTrafficClass` so tagged ad clicks never pool with organic, with the landing page left out on both sides when leads are channel-scoped; each cohort has `eventCount`, same-source same-class `sessions` under the same host/path filters, and `leadRate` = eventCount / sessions as a fraction, `null` on 0 sessions or when `leadRateAvailable` is false; `leadRateUnavailableReason` is `no-data`, `sync-not-ready` (latest acquisition or lead sync failed), `channel-leads-unfiltered` (channel-scoped leads cannot follow the host/path filters), `paid-split-needs-landing-page` (channel-scoped leads, and some AI sessions were paid only by landing-page utm tags, so they count as organic), `sessions-behind-leads` (leads stored past the last acquisition date) or `sessions-missing-on-lead-days` (a day in the window has leads but no stored acquisition rows); `unattributed` is GA4 `AI Assistant` channel rows matching no engine; a class's `periods[]` is its engines plus `unattributed`), and `searchDemand.periods/queries/pages` with property totals, reported branded/non-brand rows, and unreported residuals. Each GA component carries independent status/error/sync freshness. | → degrades to the `json` document |
 | `cnry ga search-landing-pages <p> [--window 7d\|28d\|90d\|180d] [--limit N] [--offset N]` | `GaSearchLandingPagesResponse` @ `contracts/ga.ts`: `{ source, status(never-synced\|ready\|unavailable\|error), error, syncedAt, attemptedAt, window, windowStart, windowEnd, windowDays, timeZone, subjectToThresholding, dataLossFromOtherRow, total, reportRowCount, rowsCapped, totalRows, limit, offset, rows[], searchConsoleLink }`. `searchConsoleLink` = `{ state: has-data\|not-linked\|no-search-data\|unknown, searchConsoleImpressions (Canonry's own Search Console impressions for the window's days, null when none) }`, null with no snapshot. `total` and each `rows[]` entry = `{ organicGoogleSearchClicks, organicGoogleSearchImpressions, organicGoogleSearchClickThroughRate (0..1, null with no impressions), organicGoogleSearchAveragePosition (null with no impressions), activeUsers }` (+ `landingPage`, GA4's raw `landingPagePlusQueryString`, on rows). `total` is GA4's TOTAL row and null with no snapshot. `rowsCapped` = GA4 reported `reportRowCount` pages and only the top 10,000 by clicks, then impressions, were stored. | ✅ streams `rows` one / line as `{project, window, windowStart, windowEnd, …row}` (the Total is in `json` only) |

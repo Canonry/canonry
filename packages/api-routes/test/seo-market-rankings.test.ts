@@ -15,11 +15,10 @@ const harnesses: ReturnType<typeof createSeoHarness>[] = []
 afterEach(async () => { await Promise.all(harnesses.splice(0).map(h => h.close())) })
 const base = '/api/v1/projects/alpha/seo'
 const policy = { maxRunCostMicros: 10_000_000, accountDailyLimitMicros: 10_000_000, accountMonthlyLimitMicros: 10_000_000, projectMonthlyLimitMicros: 10_000_000 }
-// Prices a search like the live SERP catalog does: one unit per 10 results checked.
 const adapter: SeoAdapter = {
   provider: SeoProviders.dataforseo, accountKey: 'account-a',
   capabilities: [SeoCapabilities['keyword-metrics'], SeoCapabilities['domain-intelligence'], SeoCapabilities['ranked-keywords'], SeoCapabilities['market-rankings']],
-  estimate: request => ({ maxCostMicros: request.capability === SeoCapabilities['market-rankings'] ? 2_000 * request.search!.depth / 10 : 100, catalogRevision: 'prices-1' }),
+  validate: () => {},
   execute: () => Promise.reject(new Error('Unexpected live request')),
 }
 function harness() {
@@ -104,7 +103,7 @@ function collectedRows(task: SeoTaskRow, searchStatus: SeoMarketRankingSearchSta
   }))
 }
 const plannedSearches = (h: ReturnType<typeof harness>, runId: string) => h.db.select().from(seoTasks).where(eq(seoTasks.jobId, runId)).all()
-  .map(task => ({ text: task.request.keywords[0], location: task.request.locationCode, reserved: task.reservedMicros, markets: task.request.search!.markets.map(market => `${market.context.marketKey}:${market.context.queryId}`).sort() }))
+  .map(task => ({ text: task.request.keywords[0], location: task.request.locationCode, markets: task.request.search!.markets.map(market => `${market.context.marketKey}:${market.context.queryId}`).sort() }))
   .sort((a, b) => a.location - b.location || a.text!.localeCompare(b.text!))
 
 describe('SEO market rankings', () => {
@@ -119,9 +118,9 @@ describe('SEO market rankings', () => {
     const first = await refresh(h, 'metro-only')
     // Both markets resolve the metro's location, so the query they share runs once and answers both.
     expect(plannedSearches(h, first.id)).toEqual([
-      { text: 'best homes in Bayside', location: 200001, reserved: 10_000, markets: ['bayside-market:q-bayside'] },
-      { text: 'best homes in Harbor', location: 200001, reserved: 10_000, markets: ['harbor-market:q-harbor'] },
-      { text: 'homes near the water', location: 200001, reserved: 10_000, markets: ['bayside-market:q-shared', 'harbor-market:q-shared'] },
+      { text: 'best homes in Bayside', location: 200001, markets: ['bayside-market:q-bayside'] },
+      { text: 'best homes in Harbor', location: 200001, markets: ['harbor-market:q-harbor'] },
+      { text: 'homes near the water', location: 200001, markets: ['bayside-market:q-shared', 'harbor-market:q-shared'] },
     ])
     const task = h.db.select().from(seoTasks).where(eq(seoTasks.jobId, first.id)).all().find(row => row.request.keywords[0] === 'best homes in Harbor')!
     expect(task.request).toMatchObject({
@@ -206,7 +205,7 @@ describe('SEO market rankings', () => {
     expect((await put(h, simple([]))).statusCode).toBe(200)
     const whole = await refresh(h, 'whole-project')
     // The branded query names the project, so only the non-brand one is searched, as written.
-    expect(plannedSearches(h, whole.id)).toEqual([{ text: 'best solar installer', location: 2840, reserved: 10_000, markets: ['project:q1'] }])
+    expect(plannedSearches(h, whole.id)).toEqual([{ text: 'best solar installer', location: 2840, markets: ['project:q1'] }])
     h.db.update(projects).set({ locations: [{ label: 'Phoenix', city: 'Phoenix', region: 'AZ', country: 'US' }, { label: 'Tucson', city: 'Tucson', region: 'AZ', country: 'US' }] }).where(eq(projects.id, 'alpha')).run()
     const partial = await put(h, simple([{ key: 'Phoenix', locationCode: 1013462, label: 'Phoenix, AZ' }]))
     expect(partial.statusCode).toBe(400)

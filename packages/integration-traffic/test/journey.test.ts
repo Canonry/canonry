@@ -7,9 +7,14 @@ import {
 } from '@canonry/canonry-contracts'
 import { describe, expect, it } from 'vitest'
 import {
+  browserAgentRequestKind,
+  classifySocialReferral,
   extractJourneyRequests,
+  isScannerPath,
   maskJourneyPath,
+  maskPrivateTrafficPaths,
   sessionizeJourneyRequests,
+  socialVisitIdentity,
   type JourneyVisitorState,
   type KeyedJourneyRequest,
 } from '../src/index.js'
@@ -447,5 +452,87 @@ describe('maskJourneyPath', () => {
       const raw = '/' + parts.map(([input]) => input).join('/')
       expect(maskJourneyPath(raw)).toBe('/' + parts.map(([, safe]) => safe).join('/'))
     }), { seed: 1452, numRuns: 20, examples: [[[]], [segments]] })
+  })
+})
+
+describe('maskPrivateTrafficPaths', () => {
+  const prefixes = ['/api', '/api/checkout/finalize', '/checkout', '/service']
+
+  it('stores a private page as its prefix, however it was written, and leaves the look-alikes', () => {
+    const cases: Array<[string, string]> = [
+      ['/checkout', '/checkout'], ['/checkout/', '/checkout'], ['/Checkout/confirmation', '/checkout/*'],
+      ['/api/checkout/reservations/QX7RT2', '/api/*'], ['/api/checkout/finalize', '/api/checkout/finalize'],
+      ['/%63heckout/QX7RT2', '/checkout/*'], ['/checkout%2FQX7RT2', '/checkout/*'], ['/blog/../checkout/QX7RT2', '/checkout/*/.probe'],
+      ['/checkout.rsc', '/checkout/*.rsc'], ['/checkout/app.js', '/checkout/*.js'], ['/service/data.json', '/service/*.json'],
+      // Spellings a server or a log may use for the same private page.
+      ['/_next/data/b1/checkout/QX7RT2.json', '/checkout/*.json'], ['/docs/_next/data/b1/checkout/QX7RT2.json', '/docs/_next/data/b1/checkout/QX7RT2.json'],
+      ['//checkout/QX7RT2', '/checkout/*'], ['/%2Fcheckout/QX7RT2', '/checkout/*'], ['/%252Fcheckout/QX7RT2', '/checkout/*'], ['/checkout%252FQX7RT2', '/checkout/*'],
+      ['/checkout%3Fref=QX7RT2', '/checkout/*'], ['/checkout;ref=QX7RT2', '/checkout/*'], ['/checkout&ref=QX7RT2', '/checkout/*'],
+      ['/checkout:QX7RT2', '/checkout/*'], ['/checkout%20/QX7RT2', '/checkout/*'], ['/checkout%00/QX7RT2', '/checkout/*'], ['/checkout%/QX7RT2', '/checkout/*'],
+      ['/checkout%5CQX7RT2', '/checkout/*'], ['https://example.com/checkout/QX7RT2', '/checkout/*'],
+      // Left again before the address ends: the detail is still in it.
+      ['/checkout/QX7RT2/../../about', '/checkout/*/.probe'], ['/blog/../checkout/QX7RT2/..%2F../about', '/checkout/*/.probe'],
+      ['/service/123', '/service/*'], ['/_next/data/b1/pricing.json', '/_next/data/b1/pricing.json'],
+      ['/checkout-tips', '/checkout-tips'], ['/services', '/services'], ['/blog/checkout/QX7RT2', '/blog/checkout/QX7RT2'], ['/', '/'],
+    ]
+    const events = cases.map(([path]) => event({ path }))
+    expect(maskPrivateTrafficPaths(events, prefixes).map(e => e.path)).toEqual(cases.map(([, stored]) => stored))
+    expect(maskPrivateTrafficPaths(events, [])).toEqual(events)
+  })
+
+  it('takes the detail out of the address, query and same-site referer, and keeps the arrival', () => {
+    const [landing, step] = maskPrivateTrafficPaths([
+      event({
+        host: 'www.example.com', path: '/checkout/QX7RT2', queryString: 'reservation=QX7RT2&utm_source=chatgpt.com',
+        requestUrl: 'https://www.example.com/checkout/QX7RT2?reservation=QX7RT2&utm_source=chatgpt.com', referer: 'https://chatgpt.com/',
+      }),
+      event({
+        host: 'www.example.com', path: '/contact', referer: 'https://example.com/checkout/confirmation?reservation=QX7RT2',
+      }),
+    ], prefixes)
+    const referers = ['https://example.com./checkout/QX7RT2', 'https://example.com:8443//checkout/QX7RT2', 'https://book.example.com/checkout/QX7RT2']
+    const others = maskPrivateTrafficPaths(referers.map(referer => event({ host: 'www.example.com', path: '/logo.png', referer })), prefixes)
+    expect(JSON.stringify(others)).not.toContain('QX7RT2')
+    expect(landing).toMatchObject({
+      path: '/checkout/*', queryString: 'utm_source=chatgpt.com', requestUrl: 'https://www.example.com/checkout/*?utm_source=chatgpt.com', referer: 'https://chatgpt.com/',
+    })
+    expect(step).toMatchObject({ path: '/contact', referer: 'https://example.com/checkout/*' })
+    expect(JSON.stringify([landing, step])).not.toContain('QX7RT2')
+  })
+
+  it('keeps what a request counts as: a page fetch, a social visit, a probe', () => {
+    const mask = (input: Parameters<typeof event>[0]) => maskPrivateTrafficPaths([event(input)], prefixes)[0]!
+    const kinds = [
+      { path: '/checkout', queryString: '_rsc=1abc' }, { path: '/checkout/QX7RT2.rsc' }, { path: '/checkout/QX7RT2.data' },
+      { path: '/checkout/_next/image' }, { path: '/checkout/QX7RT2' }, { path: '/service/QX7RT2.pdf' },
+      { path: '/checkout', method: 'POST', queryString: 'wc-ajax=update_order_review' }, { path: '/checkout/QX7RT2', method: 'POST' },
+      { path: '/checkout/cdn-cgi/rum', method: 'POST' },
+    ].map(input => [browserAgentRequestKind(event(input)), browserAgentRequestKind(mask(input))])
+    expect(kinds.map(([raw]) => raw)).toEqual(['resource', 'page', 'resource', 'resource', 'page', 'page', 'resource', 'action', 'resource'])
+    for (const [raw, masked] of kinds) expect(masked).toBe(raw)
+
+    const first = mask({ path: '/checkout', queryString: 'fbclid=abc&ref=QX7RT2' })
+    const second = mask({ path: '/checkout', queryString: 'fbclid=def' })
+    expect(classifySocialReferral(first)?.platform).toBe('facebook')
+    expect(first.queryString).not.toContain('QX7RT2')
+    // One click keeps one identity inside and outside the private part.
+    const identity = (e: NormalizedTrafficRequest) => socialVisitIdentity(e, 'facebook')
+    expect(identity(first)).toBe(identity(event({ path: '/', queryString: 'fbclid=abc' })))
+    expect(identity(second)).not.toBe(identity(first))
+
+    expect(mask({ path: '/api/.env' }).path).toBe('/api/*/.probe')
+    expect(isScannerPath(mask({ path: '/api/.git/config' }).path)).toBe(true)
+    expect(isScannerPath(mask({ path: '/api/orders' }).path)).toBe(false)
+  })
+
+  it('never carries a code through, whatever surrounds it', () => {
+    const joint = fc.constantFrom('/', '//', '/./', '/x/../', '%2F', '%252f', '%5C', ';', '?', '%3F', '.', ':', '%', ' ')
+    const lead = fc.constantFrom('/', '//', '/./', '/a/../', '/%2F', '/_next/data/build/')
+    fc.assert(fc.property(lead, fc.constantFrom('checkout', 'Checkout', '%63heckout'), joint, fc.constantFrom('', '.json', '.pdf', '/.env', '/edit', '/../../about', '/%2e%2e/..%2Fabout'), (start, name, join, end) => {
+      const path = `${start}${name}${join}QX7RT2${end}`
+      const [masked] = maskPrivateTrafficPaths([event({ path, referer: `https://example.com${path}` })], prefixes)
+      expect(JSON.stringify([masked!.path, masked!.queryString, masked!.requestUrl, masked!.referer])).not.toMatch(/qx7rt2/i)
+      expect(masked!.path.startsWith('/checkout')).toBe(true)
+    }), { seed: 720, numRuns: 200 })
   })
 })

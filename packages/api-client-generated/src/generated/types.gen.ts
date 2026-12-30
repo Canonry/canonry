@@ -10928,6 +10928,13 @@ export type GscCoverageSummaryDto = {
         lastCrawlResult?: string | null;
         isMobileFriendly?: boolean | null;
         richResults: Array<string>;
+        richResultIssues?: Array<{
+            richResultType: string;
+            message: string;
+            severity: 'ERROR' | 'WARNING' | null;
+            itemCount: number;
+            itemNames: Array<string>;
+        }> | null;
         referringUrls: Array<string>;
         localBlocked?: boolean | null;
         localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
@@ -10945,6 +10952,13 @@ export type GscCoverageSummaryDto = {
         lastCrawlResult?: string | null;
         isMobileFriendly?: boolean | null;
         richResults: Array<string>;
+        richResultIssues?: Array<{
+            richResultType: string;
+            message: string;
+            severity: 'ERROR' | 'WARNING' | null;
+            itemCount: number;
+            itemNames: Array<string>;
+        }> | null;
         referringUrls: Array<string>;
         localBlocked?: boolean | null;
         localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
@@ -10971,6 +10985,13 @@ export type GscCoverageSummaryDto = {
             lastCrawlResult?: string | null;
             isMobileFriendly?: boolean | null;
             richResults: Array<string>;
+            richResultIssues?: Array<{
+                richResultType: string;
+                message: string;
+                severity: 'ERROR' | 'WARNING' | null;
+                itemCount: number;
+                itemNames: Array<string>;
+            }> | null;
             referringUrls: Array<string>;
             localBlocked?: boolean | null;
             localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
@@ -10984,6 +11005,26 @@ export type GscDeindexedRowDto = {
     previousState: string | null;
     currentState: string | null;
     transitionDate: string;
+};
+
+export type GscRichResultIssuesDto = {
+    pagesChecked: number;
+    pagesUnknown: number;
+    lastInspectedAt: string | null;
+    issues: Array<{
+        key: string;
+        richResultType: string;
+        message: string;
+        severity: 'ERROR' | 'WARNING' | null;
+        affectedPages: number;
+        pages: Array<{
+            url: string;
+            itemCount: number;
+            itemNames: Array<string>;
+            crawlTime: string | null;
+            inspectedAt: string;
+        }>;
+    }>;
 };
 
 export type GscPerformanceDailyDto = {
@@ -11298,6 +11339,13 @@ export type GscUrlInspectionDto = {
     lastCrawlResult?: string | null;
     isMobileFriendly?: boolean | null;
     richResults: Array<string>;
+    richResultIssues?: Array<{
+        richResultType: string;
+        message: string;
+        severity: 'ERROR' | 'WARNING' | null;
+        itemCount: number;
+        itemNames: Array<string>;
+    }> | null;
     referringUrls: Array<string>;
     localBlocked?: boolean | null;
     localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
@@ -38583,6 +38631,36 @@ export type GetApiV1ProjectsByNameGoogleGscInspectionsResponses = {
 
 export type GetApiV1ProjectsByNameGoogleGscInspectionsResponse = GetApiV1ProjectsByNameGoogleGscInspectionsResponses[keyof GetApiV1ProjectsByNameGoogleGscInspectionsResponses];
 
+export type GetApiV1ProjectsByNameGoogleGscRichResultIssuesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/google/gsc/rich-result-issues';
+};
+
+export type GetApiV1ProjectsByNameGoogleGscRichResultIssuesErrors = {
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscRichResultIssuesError = GetApiV1ProjectsByNameGoogleGscRichResultIssuesErrors[keyof GetApiV1ProjectsByNameGoogleGscRichResultIssuesErrors];
+
+export type GetApiV1ProjectsByNameGoogleGscRichResultIssuesResponses = {
+    /**
+     * Rich result problems returned.
+     */
+    200: GscRichResultIssuesDto;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscRichResultIssuesResponse = GetApiV1ProjectsByNameGoogleGscRichResultIssuesResponses[keyof GetApiV1ProjectsByNameGoogleGscRichResultIssuesResponses];
+
 export type GetApiV1ProjectsByNameGoogleGscDeindexedData = {
     body?: never;
     path: {
@@ -48157,6 +48235,10 @@ export type PostApiV1ProjectsByNameTrafficConnectVercelData = {
          */
         environment?: 'production' | 'preview';
         displayName?: string;
+        /**
+         * Path prefixes whose detail is never stored, such as `/checkout`: a request below one is kept as `/checkout*`, with only `utm_*` left of its query. The longest prefix wins. Omitted on a reconnect, the stored list stays; an empty list clears it. Applies to requests pulled from then on.
+         */
+        privatePaths?: Array<string>;
     };
     path: {
         /**

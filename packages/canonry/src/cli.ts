@@ -165,6 +165,8 @@ const TELEMETRY_ERROR_CODES = new Set([
   // than it starts over for.
   'PROJECT_NAMES_CHANGED',
   'BACKFILL_INCOMPLETE',
+  // `snapshot` got its answers but could not save the file it was asked for.
+  'SNAPSHOT_SAVE_FAILED',
 ])
 
 /**

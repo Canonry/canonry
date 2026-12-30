@@ -51,10 +51,10 @@ it('keeps commands off hosted dashboards and restricts write-only notes to autho
 })
 
 it('shows the cloro note only to people who can add a connection', () => {
-  const cloro = { version: '7.206.0', highlights: [expect.objectContaining({ title: 'Check market rankings with cloro' })] }
-  expect(availableReleaseNotes('7.206.0', operator)[0]).toEqual(cloro)
+  const cloro = { version: '7.208.0', highlights: [expect.objectContaining({ title: 'Check market rankings with cloro' })] }
+  expect(availableReleaseNotes('7.208.0', operator)[0]).toEqual(cloro)
   for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
-    expect(availableReleaseNotes('7.206.0', reader)).not.toContainEqual(cloro)
+    expect(availableReleaseNotes('7.208.0', reader)).not.toContainEqual(cloro)
   }
 })
 
