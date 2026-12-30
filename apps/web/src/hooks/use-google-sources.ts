@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { getApiV1ProjectsByNameGaStatusOptions, getApiV1ProjectsByNameGoogleConnectionsOptions, getApiV1SettingsOptions } from '@canonry/canonry-api-client/react-query'
-import type { GoogleSettingsSummaryDto } from '@canonry/canonry-contracts'
+import { getApiV1ProjectsByNameGaStatusOptions, getApiV1ProjectsByNameGoogleConnectionsOptions, getApiV1ProjectsByNameRunsOptions, getApiV1SettingsOptions } from '@canonry/canonry-api-client/react-query'
+import { RunKinds, type GoogleSettingsSummaryDto } from '@canonry/canonry-contracts'
 
 import { heyClient } from '../api.js'
+import { isTerminalRunStatus } from '../lib/run-tracker-store.js'
 
 export type GoogleSource = 'gsc' | 'ga4'
 
@@ -60,4 +61,24 @@ export function useGoogleSources(projectName: string, sources: readonly GoogleSo
       return sourceStates(sources, latest.data, traffic?.data)
     },
   }
+}
+
+export const GOOGLE_SYNC_KINDS = { gsc: RunKinds['gsc-sync'], ga4: RunKinds['ga-sync'] } as const satisfies Record<GoogleSource, string>
+const SYNC_POLL_MS = 2_000
+
+export function latestGoogleSyncOptions(projectName: string, source: GoogleSource) {
+  return getApiV1ProjectsByNameRunsOptions({ client: heyClient, path: { name: projectName }, query: { kind: GOOGLE_SYNC_KINDS[source], limit: 1 } })
+}
+
+/** The source's newest sync, whoever started it. Read again every two seconds until it ends. */
+export function useLatestGoogleSync(projectName: string, source: GoogleSource, enabled: boolean) {
+  const latest = useQuery({
+    ...latestGoogleSyncOptions(projectName, source),
+    enabled,
+    refetchInterval: query => {
+      const run = query.state.data?.[0]
+      return run && !isTerminalRunStatus(run.status) ? SYNC_POLL_MS : false
+    },
+  }).data?.[0]
+  return { latest, running: latest !== undefined && !isTerminalRunStatus(latest.status) }
 }

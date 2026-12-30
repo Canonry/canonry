@@ -1,16 +1,17 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { ChevronRight } from 'lucide-react'
-import { GoogleApps, isSitemapOwnedByProperty, shellQuote, type GoogleApp } from '@canonry/canonry-contracts'
+import { GoogleApps, RunStatuses, formatRunErrorOneLine, isSitemapOwnedByProperty, shellQuote, type GoogleApp } from '@canonry/canonry-contracts'
 
 import { connectGa, fetchGaProperties, fetchGoogleProperties, isEmbed, isPublicDemo, saveGoogleProperty, triggerGaSync, triggerGscSync } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
-import { useGoogleSources, type GoogleSource, type GoogleSourceState } from '../../hooks/use-google-sources.js'
+import { GOOGLE_SYNC_KINDS, latestGoogleSyncOptions, useGoogleSources, useLatestGoogleSync, type GoogleSource, type GoogleSourceState } from '../../hooks/use-google-sources.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { googleSignInApp } from '../../lib/google-sign-in.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { invalidateQueriesForRunKind } from '../../queries/run-invalidations.js'
 import { GoogleOAuthConfigForm } from '../settings/GoogleOAuthConfigForm.js'
 import { GoogleMark } from '../shared/GoogleMark.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
@@ -139,6 +140,19 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
   const [selected, setSelected] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const { latest, running } = useLatestGoogleSync(projectName, source, property !== null)
+  const syncing = busy === 'syncing' || running
+  const wasRunning = useRef(false)
+
+  // The run, not the request that queued it, says when the sync ended.
+  useEffect(() => {
+    if (wasRunning.current && !running) {
+      if (latest?.status === RunStatuses.completed) setNotice('Sync finished.')
+      if (latest?.status === RunStatuses.partial) setNotice('Sync finished, but some data is missing.')
+      invalidateQueriesForRunKind(queryClient, GOOGLE_SYNC_KINDS[source], projectName)
+    }
+    wasRunning.current = running
+  }, [running, latest?.status, queryClient, source, projectName])
 
   async function attempt(step: NonNullable<typeof busy>, fallback: string, work: () => Promise<void>) {
     setBusy(step)
@@ -181,8 +195,20 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
       await (source === 'gsc' ? saveGoogleProperty(projectName, 'gsc', choice) : connectGa(projectName, { propertyId: choice }))
       await refresh()
     }
-    await (source === 'gsc' ? triggerGscSync(projectName) : triggerGaSync(projectName))
-    setNotice('Sync started. The report fills in when it finishes.')
+    const { queryKey } = latestGoogleSyncOptions(projectName, source)
+    if (source === 'gsc') {
+      // Search Console answers with a queued run, Analytics once its sync is done.
+      const run = await triggerGscSync(projectName)
+      await queryClient.cancelQueries({ queryKey })
+      queryClient.setQueryData(queryKey, [run])
+    } else {
+      try {
+        await triggerGaSync(projectName)
+        setNotice('Sync finished.')
+      } finally {
+        await queryClient.invalidateQueries({ queryKey })
+      }
+    }
     await invalidateProjectQueryDomain(queryClient, source === 'gsc' ? 'google' : 'ga')
     onConnected?.()
   })
@@ -192,7 +218,7 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
     action = (
       <>
         <ToneBadge tone="positive">Connected</ToneBadge>
-        <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={asyncHandler(() => connectAndSync(null))}>{busy === 'syncing' ? 'Starting…' : 'Sync now'}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy !== null || syncing} onClick={asyncHandler(() => connectAndSync(null))}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
       </>
     )
   } else if (signedIn && !choices) {
@@ -243,7 +269,12 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
       {property === null && signedIn && app && (
         <Button type="button" variant="ghost" size="sm" className="-ml-3 mt-2" disabled={busy !== null} onClick={asyncHandler(signIn)}>{busy === 'signing-in' ? 'Waiting for Google…' : 'Use another Google account'}</Button>
       )}
-      {notice && <p role="status" className="mt-2 text-copy-13 text-secondary">{notice}</p>}
+      {property !== null && syncing
+        ? <p role="status" className="mt-2 text-copy-13 text-secondary">The report fills in when the sync finishes.</p>
+        : notice && <p role="status" className="mt-2 text-copy-13 text-secondary">{notice}</p>}
+      {!error && !syncing && latest?.status === RunStatuses.failed && (
+        <p role="alert" className="mt-2 text-copy-14 text-negative">The last sync failed{latest.error ? `: ${formatRunErrorOneLine(latest.error)}` : '.'}</p>
+      )}
       {error && <p role="alert" className="mt-2 text-copy-14 text-negative">{error}</p>}
     </li>
   )

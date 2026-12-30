@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { AccountDto } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, type AccountDto } from '@canonry/canonry-contracts'
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { GoogleConnectionPanel } from '../src/components/project/GoogleConnectionPanel.js'
 import { GOOGLE_OAUTH_COMPLETE_MESSAGE } from '../src/lib/google-oauth-popup.js'
@@ -36,6 +36,7 @@ function install(google: { configured: boolean; builtInSources?: string[] }) {
       case 'POST projects/test/ga/connect':
         state.property = (JSON.parse(String(init?.body)) as { propertyId: string }).propertyId
         return jsonResponse({ connected: true, propertyId: state.property, authMethod: 'oauth' })
+      case 'GET projects/test/runs': return jsonResponse([])
       case 'POST projects/test/ga/sync': return jsonResponse({ id: 'queued' })
       default: throw new Error('Unexpected fetch: ' + request)
     }
@@ -94,3 +95,40 @@ test('viewers get no connection controls and send no requests', () => {
   expect(container.textContent).toBe('')
   expect(requests).toEqual([])
 })
+
+test('a Search Console sync keeps its button off until the run ends, and a failed run says why', async () => {
+  const run = { id: 'run-1', projectId: 'p', kind: RunKinds['gsc-sync'], trigger: RunTriggers.manual, createdAt: '2026-12-30T00:00:00Z' }
+  let runs: object[] = []
+  let started = 0
+  restore = mockFetch((url, init) => {
+    const { pathname, search } = new URL(url, 'http://localhost')
+    switch (`${init?.method ?? 'GET'} ${pathname.replace('/api/v1/', '')}`) {
+      case 'GET settings': return jsonResponse({ google: { configured: false, builtInSources: ['gsc'] } })
+      case 'GET projects/test/google/connections': return jsonResponse([{ id: 'gsc', domain: 'test.example', connectionType: 'gsc', propertyId: 'sc-domain:test.example', scopes: [], createdAt: '2026-12-30', updatedAt: '2026-12-30' }])
+      case 'GET projects/test/runs':
+        expect(search).toContain('kind=gsc-sync')
+        return jsonResponse(runs)
+      case 'POST projects/test/google/gsc/sync':
+        started += 1
+        runs = [{ ...run, status: RunStatuses.running }]
+        return jsonResponse({ ...run, status: RunStatuses.queued })
+      default: throw new Error('Unexpected fetch: ' + url)
+    }
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><AccountProvider account={null}><GoogleConnectionPanel projectName="test" sources={['gsc']} /></AccountProvider></QueryClientProvider>)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Sync now' }))
+  await waitFor(() => expect(started).toBe(1))
+  // The request has answered and the run goes on, through at least one more read of its status.
+  await new Promise(resolve => { setTimeout(resolve, 2_500) })
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Syncing…' }).disabled).toBe(true)
+
+  runs = [{ ...run, status: RunStatuses.completed }]
+  expect(await screen.findByText('Sync finished.', undefined, { timeout: 4_000 })).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Sync now' }).disabled).toBe(false)
+
+  runs = [{ ...run, id: 'run-2', status: RunStatuses.failed, error: { message: 'Google refused the request' } }]
+  await client.invalidateQueries()
+  expect((await screen.findByRole('alert')).textContent).toContain('Google refused the request')
+}, 15_000)
