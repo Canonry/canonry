@@ -651,6 +651,9 @@ export class GatewayProxy {
         if (actions) {
           await context.validate({ fresh: true })
           if (session.closed || checked.lost || checked !== session.upstream || checked.accessToken !== context.binding.accessToken) throw ProtocolError.fromError(-32000, 'MCP session changed.')
+          if (checked.catalog?.tools.get(tool.name) !== tool || checked.catalog.expiresAt <= Date.now()) {
+            throw ProtocolError.fromError(-32603, 'Upstream catalog changed during validation.')
+          }
         }
       }
       const progressToken = request.params?._meta?.progressToken

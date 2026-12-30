@@ -55,12 +55,14 @@ async function fixture(options: { actions?: boolean; upstreamModern?: boolean; u
   let receivedCalls = 0
   let blockedCatalog: { started: () => void; released: Promise<void> } | undefined
   let blockedCall: typeof blockedCatalog
-  function hold(kind: 'call' | 'catalog') {
+  let blockedProfile: typeof blockedCatalog
+  function hold(kind: 'call' | 'catalog' | 'profile') {
     let release: () => void = () => {}
     let entered: () => void = () => {}
     const started = new Promise<void>(resolve => { entered = resolve })
     const released = new Promise<void>(resolve => { release = resolve })
     if (kind === 'call') blockedCall = { started: entered, released }
+    else if (kind === 'profile') blockedProfile = { started: entered, released }
     else blockedCatalog = { started: entered, released }
     return { started, release }
   }
@@ -218,7 +220,13 @@ async function fixture(options: { actions?: boolean; upstreamModern?: boolean; u
   const gatewayHttp = createServer((req, res) => {
     void bodyOf(req).then(body => {
       if ((body as { method?: string } | undefined)?.method === 'tools/call') receivedCalls++
-      return proxy.handle(req, res, body, { ...binding }, async () => {
+      return proxy.handle(req, res, body, { ...binding }, async validation => {
+        if (validation?.fresh && blockedProfile) {
+          const held = blockedProfile
+          blockedProfile = undefined
+          held.started()
+          await held.released
+        }
         if (!authorized) throw new Error('Grant revoked.')
       }, () => { diagnostics++ })
     }).catch(() => { if (!res.headersSent) res.writeHead(401); res.end() })
@@ -247,6 +255,7 @@ async function fixture(options: { actions?: boolean; upstreamModern?: boolean; u
     receivedCalls: () => receivedCalls,
     holdCall: () => hold('call'),
     holdCatalogPage: () => hold('catalog'),
+    holdProfile: () => hold('profile'),
     catalogChanged: async () => {
       modernHandler.notify.toolsChanged()
       await Promise.all([...transports.values()].map(entry => entry.server.notification({ method: 'notifications/tools/list_changed' })))
@@ -292,6 +301,22 @@ async function peer(origin: string, modern: boolean) {
 
 it('waits for slow actions on later pages without extending reads or repeating a lost mutation', async () => {
   const built = await setup({ actions: true })
+  const profile = built.holdProfile()
+  const stale = built.client.callTool({ name: 'mutate' })
+  await profile.started
+  try { await built.pages.tools() } finally { profile.release() }
+  await expect(stale).rejects.toMatchObject({ code: -32603 })
+  expect(built.traffic().calls).toBe(0)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const slow = built.holdProfile()
+    const expired = built.client.callTool({ name: 'mutate' })
+    await slow.started
+    vi.setSystemTime(Date.now() + 5_001)
+    slow.release()
+    await expect(expired).rejects.toMatchObject({ code: -32603 })
+    expect(built.traffic().calls).toBe(0)
+  } finally { vi.useRealTimers() }
   const first = await built.pages.tools()
   const second = await built.pages.tools({ cursor: first.nextCursor })
   const securitySchemes = [{ type: 'oauth2', scopes: ['read', 'write'] }]
