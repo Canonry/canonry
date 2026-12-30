@@ -352,6 +352,7 @@ describe('gateway browser authorization boundary', () => {
 
   const invalidAuthority: Array<{ patch: Record<string, string>; error: string }> = [
     { patch: { resource: 'https://unregistered.example/mcp' }, error: 'invalid_target' },
+    { patch: { scope: 'read write offline_access' }, error: 'invalid_scope' },
     { patch: { scope: 'read research.run' }, error: 'invalid_scope' },
   ]
   it.each(invalidAuthority)('refuses unauthorized OAuth authority: $error', async ({ patch, error }) => {
@@ -479,6 +480,8 @@ describe('workspace addresses', () => {
       const metadata = await built.request(`/.well-known/oauth-protected-resource/mcp/${id}`)
       expect(metadata.status).toBe(200)
       expect(await metadata.json()).toEqual({ resource: `${built.issuer}/mcp/${id}`, authorization_servers: [built.issuer], scopes_supported: ['read', 'offline_access'], bearer_methods_supported: ['header'], resource_name: 'Canonry' })
+      const actions = await built.request(`/.well-known/oauth-protected-resource/mcp/${id}/actions`)
+      expect(await actions.json()).toMatchObject({ resource: `${built.issuer}/mcp/${id}/actions`, scopes_supported: ['read', 'write', 'offline_access'] })
       const refused = await built.request(`/mcp/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
       expect(refused.status).toBe(401)
       expect(refused.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="${built.issuer}/.well-known/oauth-protected-resource/mcp/${id}"`)
@@ -511,6 +514,14 @@ describe('workspace addresses', () => {
     const authorize = new URL(refresh!.slice('0;url='.length))
     expect(authorize.origin).toBe(workspace.origin)
     expect(authorize.searchParams.get('resource')).toBe(`${workspace.origin}/api/v1/mcp`)
+    const noScope = await built.authorize({ resource: `${built.issuer}/mcp/synthetic/actions` })
+    expect(new URL(noScope.headers.get('location')!, built.issuer).searchParams.get('error')).toBe('invalid_scope')
+    const disabled = await built.consent({ resource: `${built.issuer}/mcp/synthetic/actions`, scope: 'read write' })
+    const blocked = await built.request(`${disabled.path}/start`, {
+      method: 'POST', headers: { origin: built.issuer, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrf: disabled.csrf, approve: 'yes' }),
+    })
+    expect(blocked.status).toBe(400)
     // An unregistered workspace's address gets the same answer as typing one, and no lookup.
     const unknown = await built.consent({ resource: `${built.issuer}/mcp/unregistered-workspace` })
     const denied = await built.request(`${unknown.path}/start`, {

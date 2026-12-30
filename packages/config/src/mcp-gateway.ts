@@ -18,6 +18,10 @@ export const gatewayTenantSchema = z.object({
   allowPrivateNetwork: z.boolean().default(false),
   protocolVersions: z.array(nonempty).min(1),
   catalogVersion: z.literal('canonry-readonly-v1'),
+  actions: z.strictObject({
+    catalogVersion: z.literal('canonry-actions-v1'),
+    mcpUrl: url,
+  }).optional(),
   upstreamClientId: nonempty.optional(),
 }).strict()
 
@@ -87,6 +91,9 @@ export const gatewayConfigSchema = z.object({
     }
     if (!new URL(tenant.mcpUrl).pathname.endsWith('/api/v1/mcp/readonly')) {
       ctx.addIssue({ code: 'custom', path: ['tenants', index, 'mcpUrl'], message: 'Only the Canonry read-only MCP endpoint is permitted' })
+    }
+    if (tenant.actions && tenant.actions.mcpUrl !== tenant.resource + '/actions') {
+      ctx.addIssue({ code: 'custom', path: ['tenants', index, 'actions', 'mcpUrl'], message: 'Actions must use the registered resource followed by /actions' })
     }
     if (!new URL(tenant.resource).pathname.endsWith('/api/v1/mcp')) {
       ctx.addIssue({ code: 'custom', path: ['tenants', index, 'resource'], message: 'Canonical MCP resource must end in /api/v1/mcp' })
