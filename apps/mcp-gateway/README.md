@@ -73,7 +73,7 @@ The JSON configuration contains:
 | `databasePath` | Persistent path such as `/data/gateway.sqlite`; never `:memory:`. |
 | `clients` | Approved public OAuth clients and exact redirect URIs. `native` clients may also register portless loopback URIs. |
 | `tenants` | Approved workspace registrations described below. |
-| `requestTimeoutMs` | Bounded upstream request timeout; default 30000. |
+| `requestTimeoutMs` | Upstream timeout for discovery, sign-in and reads. Defaults to 30000. |
 | `rateLimitPerMinute` | Request budget; default 120. |
 | `maxBodyBytes` | Maximum request body size; default 1048576. |
 | `trustedProxyAddresses` | Exact proxy peer IPs allowed to supply a single `X-Forwarded-For` client address for rate limiting. Default empty. |
@@ -141,6 +141,11 @@ Only enable this for an upstream that implements the [action contract](../../doc
 ```
 
 The person adds `https://mcp.canonry.ai/mcp/<workspace ID>/actions` as a separate connection and approves read and write access at both prompts. The client must request `read write` and may request `offline_access`. Only the action address advertises `write`. Existing connections and their refresh tokens stay read-only. Remove the field and restart the gateway to disable the action address. Disconnect action grants before re-enabling it.
+
+The action URL advertises its scopes in the authentication challenge. The gateway
+allows seven minutes for a verified write-capable tool to return a receipt. Set
+the response timeout on each proxy in that path to at least eight minutes.
+A client can disconnect sooner. Check saved state before repeating a request.
 
 ### Workspace privacy
 

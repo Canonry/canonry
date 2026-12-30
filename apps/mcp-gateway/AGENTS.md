@@ -29,6 +29,8 @@ Instances remain authoritative for user identity, roles, permissions and data.
   Cached catalogs never replace current request authority or upstream permission checks.
 - Refresh may require an upstream session reinitialization. Retry only proven
   read operations; never replay a mutation or expand `research.run` authority.
+  Keep the extended deadline local to verified write-capable tool calls in the
+  opt-in action catalog. Both the SDK and HTTP transport must use it.
 - Preserve consumed-refresh replay revocation for public bearer clients. A retry
   cannot prove client identity, so a grace receipt must not expose replacement tokens.
 - Error events use fixed classes/codes and registered tenant IDs. Never log raw

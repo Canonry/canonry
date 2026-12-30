@@ -431,7 +431,14 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     if (addressed !== undefined) {
       let authenticated
       try { authenticated = await bearer(req, addressed) }
-      catch (error) { if (error instanceof UpstreamError && error.status === 401) res.setHeader('www-authenticate', `Bearer resource_metadata="${config.issuer}/.well-known/oauth-protected-resource/mcp${addressed === null ? '' : `/${addressed}`}"`); throw error }
+      catch (error) {
+        if (error instanceof UpstreamError && error.status === 401) {
+          const metadata = config.issuer + prefix + url.pathname
+          const scope = actionAddress(addressed) ? `, scope="${actionScopes}"` : ''
+          res.setHeader('www-authenticate', `Bearer resource_metadata="${metadata}"${scope}`)
+        }
+        throw error
+      }
       const { connection, raw } = authenticated
       const current = tenant(connection.tenantId)
       const transport = transportFor(current, connection.actions)

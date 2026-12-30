@@ -38,6 +38,7 @@ export interface GatewayBinding {
 export type GatewayValidator = (options?: { fresh?: boolean }) => Promise<void>
 
 interface RequestContext {
+  toolTimeoutMs?: number
   binding: GatewayBinding
   validate: GatewayValidator
   report: (error: unknown) => void
@@ -114,6 +115,12 @@ function gatewayCapacity(grant: number, user: number, total: number): GatewayCap
 
 function acceptsTool(actions: boolean, readOnly: boolean | undefined, destructive: boolean | undefined): boolean {
   return (readOnly === true && destructive === false) || (actions && readOnly === false && destructive === true)
+}
+
+// Six-minute upstream jobs need time to return a receipt. Only an approved
+// write-capable tool gets the longer deadline, even on a mixed connection.
+function toolTimeoutMs(actions: boolean, destructive: boolean | undefined, normal: number): number {
+  return actions && destructive === true ? 420_000 : normal
 }
 
 function canReplay(method: string, actions: boolean): boolean {
@@ -386,12 +393,13 @@ export class GatewayProxy {
       // The SDK otherwise resubmits a call on input_required without a new authorization check.
       inputRequired: { autoFulfill: binding.catalogVersion === 'canonry-readonly-v1' },
     })
-    const fetchTenant = tenantFetch(binding, this.timeoutMs, this.network)
     const transport = new StreamableHTTPClientTransport(new URL(destination), {
       requestInit: { headers: { authorization: `Bearer ${binding.accessToken}` }, redirect: 'error' },
       fetch: async (input, init) => {
         if (new URL(input).href !== destination) throw new Error('Unregistered MCP destination.')
-        return fetchTenant(input, { ...init, redirect: 'error' })
+        // Keep the HTTP response-header deadline local to this SDK call.
+        const timeout = this.requests.getStore()?.toolTimeoutMs ?? this.timeoutMs
+        return tenantFetch(binding, timeout, this.network)(input, { ...init, redirect: 'error' })
       },
     })
     try {
@@ -649,7 +657,7 @@ export class GatewayProxy {
       const progressDelivery: Promise<void>[] = []
       const options = {
         signal: extra.mcpReq.signal,
-        timeout: this.timeoutMs,
+        timeout: toolTimeoutMs(actions, tool?.annotations?.destructiveHint, this.timeoutMs),
         ...(progressToken !== undefined ? {
           onprogress: (progress: { progress: number; total?: number; message?: string }) => {
             progressDelivery.push(context.validate().then(() => extra.mcpReq.notify({ method: 'notifications/progress', params: { ...progress, progressToken } })).catch(error => {
@@ -663,7 +671,8 @@ export class GatewayProxy {
         ? { ...request.params, _meta: { ...request.params?._meta, [LOG_LEVEL_META_KEY]: logLevel } }
         : request.params
       const result = tool
-        ? await session.upstream.client.callTool(CallToolRequestSchema.parse({ ...request, params }).params, { ...options, toolDefinition: tool })
+        ? await this.requests.run({ ...context, toolTimeoutMs: options.timeout }, () =>
+          session.upstream.client.callTool(CallToolRequestSchema.parse({ ...request, params }).params, { ...options, toolDefinition: tool }))
         : await session.upstream.client.request({ method: request.method, params }, ResultSchema, options)
       await Promise.all(progressDelivery)
       await Promise.all(requestNotifications.deliveries)

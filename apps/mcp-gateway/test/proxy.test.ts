@@ -54,6 +54,16 @@ async function fixture(options: { actions?: boolean; upstreamModern?: boolean; u
   let backgroundErrors = 0
   let receivedCalls = 0
   let blockedCatalog: { started: () => void; released: Promise<void> } | undefined
+  let blockedCall: typeof blockedCatalog
+  function hold(kind: 'call' | 'catalog') {
+    let release: () => void = () => {}
+    let entered: () => void = () => {}
+    const started = new Promise<void>(resolve => { entered = resolve })
+    const released = new Promise<void>(resolve => { release = resolve })
+    if (kind === 'call') blockedCall = { started: entered, released }
+    else blockedCatalog = { started: entered, released }
+    return { started, release }
+  }
   let annotations: { readOnlyHint?: boolean; destructiveHint?: boolean } = { readOnlyHint: true, destructiveHint: false }
   const makeServer = () => {
     const server = new Server({ name: 'protocol-fixture', version: '1' }, {
@@ -140,6 +150,13 @@ async function fixture(options: { actions?: boolean; upstreamModern?: boolean; u
       }
       if (method === 'tools/call') {
         calls++
+        if (blockedCall) {
+          const blocked = blockedCall
+          blockedCall = undefined
+          blocked.started()
+          await blocked.released
+          if (res.destroyed) return
+        }
         if (options.actions && options.upstreamModern && calls === 1) {
           // Returning only requestState is enough to trigger the SDK's default automatic retry.
           res.writeHead(200, { 'content-type': 'application/json' })
@@ -228,14 +245,8 @@ async function fixture(options: { actions?: boolean; upstreamModern?: boolean; u
     diagnostics: () => diagnostics,
     backgroundErrors: () => backgroundErrors,
     receivedCalls: () => receivedCalls,
-    holdCatalogPage: () => {
-      let release: () => void = () => {}
-      let entered: () => void = () => {}
-      const started = new Promise<void>(resolve => { entered = resolve })
-      const released = new Promise<void>(resolve => { release = resolve })
-      blockedCatalog = { started: entered, released }
-      return { started, release }
-    },
+    holdCall: () => hold('call'),
+    holdCatalogPage: () => hold('catalog'),
     catalogChanged: async () => {
       modernHandler.notify.toolsChanged()
       await Promise.all([...transports.values()].map(entry => entry.server.notification({ method: 'notifications/tools/list_changed' })))
@@ -279,7 +290,7 @@ async function peer(origin: string, modern: boolean) {
   return { client, transport }
 }
 
-it('applies the action catalog on later pages and never repeats a mutation after session loss', async () => {
+it('waits for slow actions on later pages without extending reads or repeating a lost mutation', async () => {
   const built = await setup({ actions: true })
   const first = await built.pages.tools()
   const second = await built.pages.tools({ cursor: first.nextCursor })
@@ -287,7 +298,22 @@ it('applies the action catalog on later pages and never repeats a mutation after
   expect(first.tools.map(tool => tool._meta?.securitySchemes)).toEqual([securitySchemes, securitySchemes])
   expect(second.tools[0]).toMatchObject({ name: 'mutate', _meta: { securitySchemes } })
   await expect(built.client.callTool({ name: 'unlisted' })).rejects.toMatchObject({ code: -32602 })
-  expect(await built.client.callTool({ name: 'mutate' })).toMatchObject({ content: [{ text: 'mutated' }] })
+  // Delay response headers across both the gateway HTTP and MCP request timers.
+  const slowCall = async (name: string, elapsed: number) => {
+    const held = built.holdCall()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const result = built.client.callTool({ name }, { timeout: 480_000 }).catch((error: unknown) => error)
+      await held.started
+      await vi.advanceTimersByTimeAsync(elapsed)
+      held.release()
+      return await result
+    } finally {
+      held.release()
+      vi.useRealTimers()
+    }
+  }
+  expect(await slowCall('mutate', 360_001)).toMatchObject({ content: [{ text: 'mutated' }] })
   built.rotate()
   const refused = built.client.callTool({ name: 'mutate' })
   await expect(refused).rejects.toMatchObject({ code: -32603 })
@@ -299,6 +325,11 @@ it('applies the action catalog on later pages and never repeats a mutation after
   expect(built.traffic().calls).toBe(2)
   expect(await built.client.callTool({ name: 'mutate' })).toMatchObject({ content: [{ text: 'mutated' }] })
   expect(built.traffic().calls).toBe(3)
+  expect(await slowCall('first_read', 2_001)).toMatchObject({ code: -32603 })
+  expect(await slowCall('mutate', 420_001)).toMatchObject({
+    code: -32603, message: 'Action outcome unconfirmed. Check the saved state before trying again.',
+  })
+  expect(built.traffic().calls).toBe(5)
 })
 
 it('requires a new call for input_required and refuses revocation during action catalog lookup', async () => {

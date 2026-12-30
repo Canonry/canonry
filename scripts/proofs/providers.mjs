@@ -102,6 +102,9 @@ export const providersRules = [
     '!actions ==> (!outcome === (readOnly === undefined || readOnly === false || destructive === undefined || destructive === true))',
     'actions ==> (outcome === (readOnly !== undefined && destructive !== undefined && readOnly !== destructive))',
   ]),
+  decision(gateway + 'proxy', 'toolTimeoutMs(actions, destructive, normal)', [
+    'actions && destructive === true ? outcome === 420000 : outcome === normal',
+  ], { output: 'number' }),
   decision(gateway + 'proxy', 'canReplay(method, actions)', [
     '!outcome === (actions && method === "tools/call")',
   ]),

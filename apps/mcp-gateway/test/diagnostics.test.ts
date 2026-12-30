@@ -287,6 +287,9 @@ describe('gateway sanitized diagnostics', () => {
       const response = await built.request(path, { method: 'POST', headers: {
         authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream',
       }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fixture', version: '1' } } }) })
+      if (path === built.actionPath && response.status === 401) {
+        expect(response.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="${built.issuer}/.well-known/oauth-protected-resource${path}", scope="read write offline_access"`)
+      }
       await response.body?.cancel()
       return response.status
     }
