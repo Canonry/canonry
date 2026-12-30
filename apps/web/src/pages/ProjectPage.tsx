@@ -217,7 +217,8 @@ function SearchConsoleSection({
 }) {
   const tabsId = useId()
   const queryClient = useQueryClient()
-  const [workspace, setWorkspace] = useState<SearchConsoleWorkspace>('google')
+  const { searchEngine } = useSearch({ strict: false })
+  const [workspace, setWorkspace] = useState<SearchConsoleWorkspace>(searchEngine ?? 'google')
   const [loading, setLoading] = useState(true)
   const [refreshState, setRefreshState] = useState<'idle' | 'syncing' | 'reloading'>('idle')
   const [error, setError] = useState<string | null>(null)

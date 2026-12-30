@@ -145,7 +145,7 @@ export function BingConnectionPanel({ projectName, domain }: {
             <>
               {siteUrl}
               {' · '}
-              <Link to="/projects/$projectName/search-console" params={{ projectName }} className="text-link hover:underline">Open report</Link>
+              <Link to="/projects/$projectName/search-console" params={{ projectName }} search={{ searchEngine: 'bing' }} className="text-link hover:underline">Open report</Link>
             </>
           )}
         </p>
