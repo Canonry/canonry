@@ -11,7 +11,7 @@ import { connectionOutcomes, outcomeApp } from './outcome-capture.js'
 const STATE_SECRET = 'test-secret-32-bytes-long-enough!'
 const NOW = '2026-10-09T00:00:00.000Z'
 
-async function harness() {
+async function harness(oneClick = false) {
   const db = createTestDatabase()
   db.insert(projects).values({
     id: 'proj-1', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
@@ -19,7 +19,8 @@ async function harness() {
   const connections: GoogleConnectionRecord[] = []
   const { app, outcomes } = outcomeApp(db)
   await app.register(googleRoutes, {
-    getGoogleAuthConfig: () => ({ clientId: 'client-id.apps.googleusercontent.com', clientSecret: 'client-secret' }),
+    getGoogleAuthConfig: () => oneClick ? {} : { clientId: 'client-id.apps.googleusercontent.com', clientSecret: 'client-secret' },
+    ...(oneClick ? { googleSignInService: 'https://connect.example' } : {}),
     googleConnectionStore: {
       listConnections: domain => connections.filter(c => c.domain === domain),
       getConnection: (domain, type) => connections.find(c => c.domain === domain && c.connectionType === type),
@@ -73,11 +74,27 @@ describe('Google OAuth connection outcomes', () => {
     expect(callback.statusCode).toBe(200)
 
     expect(connectionOutcomes(current.outcomes)).toEqual([
-      { integration: 'gsc', action: 'connect', status: 'started' },
-      { integration: 'gsc', action: 'connect', status: 'succeeded', surface: 'cli', agent: 'codex', durationBucket: 'under_1s' },
+      { integration: 'gsc', action: 'connect', status: 'started', method: 'own_app' },
+      { integration: 'gsc', action: 'connect', status: 'succeeded', method: 'own_app', surface: 'cli', agent: 'codex', durationBucket: 'under_1s' },
     ])
     // The start carries its request's raw labels; the callback carries the browser's.
     expect(current.outcomes[0]!.attribution).toEqual({ userAgent: 'canonry-cli/7.21.0', surfaceLabel: 'cli', agentLabel: 'codex' })
+  })
+
+  it.each(['gsc', 'ga4'])('tells a one-click %s sign-in apart from start to property choice, without anything about the Google account', async (type) => {
+    current = await harness(true)
+    await current.app.inject({ url: `/google/callback?error=access_denied&state=${await current.connect(type)}` })
+    await current.app.inject({ url: `/google/callback?code=abc&state=${await current.connect(type)}` })
+    await current.app.inject({ method: 'PUT', url: `/projects/acme/google/connections/${type}/property`, payload: { propertyId: type === 'gsc' ? 'sc-domain:acme.example' : '123' } })
+
+    const oneClick = { integration: type, method: 'one_click' }
+    expect(connectionOutcomes(current.outcomes)).toEqual([
+      { ...oneClick, action: 'connect', status: 'started' },
+      { ...oneClick, action: 'connect', status: 'cancelled', reasonCode: 'OAUTH_CANCELLED', durationBucket: 'under_1s' },
+      { ...oneClick, action: 'connect', status: 'started' },
+      { ...oneClick, action: 'connect', status: 'succeeded', durationBucket: 'under_1s' },
+      { ...oneClick, action: 'select', status: 'succeeded', durationBucket: 'under_1s' },
+    ])
   })
 
   it('reports a second authorization of an existing connection as a reauth at both ends', async () => {
@@ -87,8 +104,8 @@ describe('Google OAuth connection outcomes', () => {
 
     await current.app.inject({ url: `/google/callback?code=def&state=${await current.connect('ga4')}` })
     expect(connectionOutcomes(current.outcomes)).toEqual([
-      { integration: 'ga4', action: 'reauth', status: 'started' },
-      { integration: 'ga4', action: 'reauth', status: 'succeeded', durationBucket: 'under_1s' },
+      { integration: 'ga4', action: 'reauth', status: 'started', method: 'own_app' },
+      { integration: 'ga4', action: 'reauth', status: 'succeeded', method: 'own_app', durationBucket: 'under_1s' },
     ])
   })
 
@@ -99,8 +116,8 @@ describe('Google OAuth connection outcomes', () => {
     await current.app.inject({ url: `/google/callback?error=admin_policy_enforced&state=${state}` })
 
     expect(connectionOutcomes(current.outcomes).slice(1)).toEqual([
-      { integration: 'gbp', action: 'connect', status: 'cancelled', reasonCode: 'OAUTH_CANCELLED', durationBucket: 'under_1s' },
-      { integration: 'gbp', action: 'connect', status: 'failed', reasonCode: 'AUTH_DENIED', durationBucket: 'under_1s' },
+      { integration: 'gbp', action: 'connect', status: 'cancelled', method: 'own_app', reasonCode: 'OAUTH_CANCELLED', durationBucket: 'under_1s' },
+      { integration: 'gbp', action: 'connect', status: 'failed', method: 'own_app', reasonCode: 'AUTH_DENIED', durationBucket: 'under_1s' },
     ])
   })
 
@@ -128,8 +145,8 @@ describe('Google OAuth connection outcomes', () => {
     await current.app.inject({ url: `/google/callback?code=abc&state=${await current.connect('gsc')}` })
 
     expect(connectionOutcomes(current.outcomes)).toEqual([
-      { integration: 'gsc', action: 'reauth', status: 'started' },
-      { integration: 'gsc', action: 'reauth', status: 'failed', reasonCode: 'HTTP_4XX', errorName: 'GoogleAuthError', durationBucket: 'under_1s' },
+      { integration: 'gsc', action: 'reauth', status: 'started', method: 'own_app' },
+      { integration: 'gsc', action: 'reauth', status: 'failed', method: 'own_app', reasonCode: 'HTTP_4XX', errorName: 'GoogleAuthError', durationBucket: 'under_1s' },
     ])
   })
 
@@ -154,8 +171,8 @@ describe('Google OAuth connection outcomes', () => {
     expect(late.payload).toBe(refused.json().error.message)
 
     expect(connectionOutcomes(current.outcomes)).toEqual([
-      { integration: 'gsc', action: 'connect', status: 'started' },
-      { integration: 'gsc', action: 'reauth', status: 'failed', reasonCode: 'ALREADY_CONNECTED', durationBucket: 'under_1s' },
+      { integration: 'gsc', action: 'connect', status: 'started', method: 'own_app' },
+      { integration: 'gsc', action: 'reauth', status: 'failed', method: 'own_app', reasonCode: 'ALREADY_CONNECTED', durationBucket: 'under_1s' },
       { integration: 'gsc', action: 'reauth', status: 'failed', reasonCode: 'ALREADY_CONNECTED', durationBucket: 'under_1s' },
     ])
     expect(current.connections).toMatchObject([{ accessToken: 'a', createdByProjectId: 'other-project' }])
@@ -190,7 +207,7 @@ describe('Google OAuth connection outcomes', () => {
     await current.app.inject({ method: 'DELETE', url: '/projects/acme/google/connections/youtube' })
 
     expect(connectionOutcomes(current.outcomes)).toEqual([
-      { integration: 'gsc', action: 'select', status: 'succeeded', durationBucket: 'under_1s' },
+      { integration: 'gsc', action: 'select', status: 'succeeded', method: 'own_app', durationBucket: 'under_1s' },
       { integration: 'ga4', action: 'select', status: 'failed', reasonCode: 'NOT_CONNECTED', durationBucket: 'under_1s' },
       { integration: 'gsc', action: 'disconnect', status: 'succeeded', durationBucket: 'under_1s' },
       { integration: 'gsc', action: 'disconnect', status: 'failed', reasonCode: 'NOT_CONNECTED', durationBucket: 'under_1s' },

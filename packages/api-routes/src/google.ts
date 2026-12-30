@@ -76,6 +76,7 @@ import { verifySignedGoogleOAuthState } from './google-oauth-state.js'
 import { createPkcePair, escapeHtml, PendingOAuthFlows } from './oauth-flow.js'
 import {
   connectionRoute,
+  googleConnectionMethod,
   oauthStateAttribution,
   startConnectionAttempt,
   telemetryRead,
@@ -790,6 +791,9 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const redirectUri = resolveGoogleOAuthRedirectUri(request, request.params.name, publicUrl, opts)
 
     const chosen = googleAppForSignIn(ownApp !== null, service !== undefined, isGoogleSignInReturnAddress(redirectUri))
+    // An address the one-click sign-in cannot use is still a one-click attempt.
+    const method = googleConnectionMethod(chosen === GoogleApps.own ? chosen : GoogleApps.canonry)
+    attempt.update({ method })
     const pkce = createPkcePair()
     let authorizeUrl: (state: string) => string
     if (chosen === GoogleApps.own && ownApp) {
@@ -810,6 +814,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       stateSecret,
       authorizeUrl,
       context: { googleApp: chosen, codeVerifier: pkce.verifier },
+      method,
     })
     attempt.started()
     return { authUrl, redirectUri }
@@ -2340,6 +2345,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const ga4Before = ga4PropertiesBefore(request.params.type, project.canonicalDomain)
     const type = request.params.type as GoogleConnectionType
     const previous = store.getConnection(project.canonicalDomain, type)
+    if (previous) attempt.update({ method: googleConnectionMethod(previous.googleApp) })
     return changeConnection(type, project.canonicalDomain, previous?.propertyId, propertyId, (tx) => {
       const conn = store.updateConnection(project.canonicalDomain, type, {
         propertyId,
