@@ -12,6 +12,8 @@ import { discoverTenant, exchangeUpstream, readProfile, revokeUpstream, Upstream
 interface UpstreamAuthorization {
   /** Absent on pre-existing read grants. Enabling a workspace never upgrades one. */
   actions?: boolean
+  /** Selected explicitly on the shared address. Absent on legacy and dedicated grants. */
+  sharedActions?: true
   tenantId: string; discovery: Discovery; tokens: UpstreamTokens; upstreamClientId: string
 }
 interface Connection extends UpstreamAuthorization {
@@ -22,7 +24,7 @@ interface GatewayIdentity { tenantId: string; userId: string; profileId: string 
 interface LoginState { actions?: boolean; uid: string; tenantId: string; verifier: string; nonce: string; discovery: Discovery; upstreamClientId: string }
 interface BrowserState { csrf: string; nonce: string }
 /** An accepted workspace choice. A resent copy of the same form gets the same handoff. */
-interface StartedLogin { csrf: string; nonce: string; selection: string; authorize?: string }
+interface StartedLogin { csrf: string; nonce: string; selection: string; actions: boolean; authorize?: string }
 const secret = () => randomBytes(32).toString('base64url')
 const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex')
 const diagnosticCodes = new Set<UpstreamErrorCode>([
@@ -48,8 +50,14 @@ function permitsGatewayScopes(requested: readonly string[], actions: boolean): b
     && requested.includes('write') === actions && (!actions || requested.includes('read'))
 }
 
-function matchesActionGrant(address: boolean, scope: boolean, grant: boolean): boolean {
-  return address === grant && scope === grant
+function matchesActionGrant(dedicated: boolean, shared: boolean, scope: boolean, grant: boolean, optedIn: boolean): boolean {
+  if (scope !== grant) return false
+  if (!grant) return !dedicated && !optedIn
+  return optedIn ? shared && !dedicated : dedicated && !shared
+}
+
+function requestsActions(dedicated: boolean, shared: boolean, write: boolean): boolean {
+  return dedicated || (shared && write)
 }
 
 function actionAddress(address: string | null | undefined): boolean {
@@ -90,6 +98,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
   const network = new TenantHttpPool()
   const proxy = new GatewayProxy(config.requestTimeoutMs, network, (error, tenantId) => reportBackgroundError(error, Date.now(), tenantId))
   const resource = `${config.issuer}/mcp`
+  const sharedActions = (address: string | null) => address === null && config.offerSharedActions
   // A workspace's own address, `${resource}/<tenant id>`, for clients that keep one connection per
   // URL. Its tokens work only there and its consent asks only for that workspace. The ID in it is a
   // registry lookup at consent, never a destination, and no address answers whether a workspace exists.
@@ -252,6 +261,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     const grant = await provider.Grant.find(grantId)
     let connection = store.get<Connection>('connection', grantId)
     if (!connection || connection.revoked || !grant) throw new UpstreamError(401)
+    if (connection.sharedActions && !config.offerSharedActions) throw new UpstreamError(403)
     const current = tenant(connection.tenantId)
     transportFor(current, connection.actions)
     if (connection.tokens.expiresAt <= Date.now() + 10_000) connection = await refresh(connection)
@@ -283,8 +293,8 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
         const requested = typeof ctx.oidc.params?.scope === 'string' ? ctx.oidc.params.scope.split(/\s+/) : []
         const address = addressedWorkspace(identifier)
         if (address === undefined) throw new errors.InvalidTarget()
-        const actions = actionAddress(address)
-        const scope = actions ? actionScopes : readScopes
+        const actions = requestsActions(actionAddress(address), sharedActions(address), requested.includes('write'))
+        const scope = actionAddress(address) || sharedActions(address) ? actionScopes : readScopes
         // A token exchange can omit scope and inherit it from the grant.
         if ((ctx.oidc.route === 'authorization' || requested.length) && !permitsGatewayScopes(requested, actions)) throw new errors.InvalidScope('Unsupported scope', scope)
         return { scope, audience: identifier, accessTokenFormat: 'opaque', accessTokenTTL: 600 }
@@ -292,7 +302,16 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     } },
     scopes: ['read', 'write', 'offline_access'], responseTypes: ['code'],
     pkce: { required: () => true },
-    rotateRefreshToken: true, revokeGrantPolicy: () => true,
+    rotateRefreshToken: ctx => {
+      // Reject a partial action scope before consuming the refresh token. It could
+      // not be used with the write connection, even on the shared URL.
+      if (ctx.oidc.params?.scope && ctx.oidc.entities.RefreshToken?.scopes.has('write')
+        && !permitsGatewayScopes([...ctx.oidc.requestParamScopes], true)) {
+        throw new errors.InvalidScope('Action refresh requires read and write', 'read write')
+      }
+      return true
+    },
+    revokeGrantPolicy: () => true,
     ttl: { AccessToken: 600, AuthorizationCode: 60, RefreshToken: 30 * 24 * 3600, Interaction: 600, Session: 600, Grant: 30 * 24 * 3600 },
     routes: { authorization: '/oauth/authorize', token: '/oauth/token', revocation: '/oauth/revoke', jwks: '/jwks' },
     interactions: { url: (_ctx, interaction) => `/interaction/${interaction.uid}` },
@@ -324,7 +343,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     if (typeof body !== 'object' || body === null || !('scopes_supported' in body)) return
     const scopes = body.scopes_supported
     if (!Array.isArray(scopes)) return
-    // The extra scope is advertised only on the action resource's own metadata.
+    // Extra scopes belong to individual protected resources, never the issuer defaults.
     body.scopes_supported = scopes.filter(scope => scope !== 'openid' && scope !== 'write')
   })
   // Reverse proxy must overwrite forwarding headers; direct access is loopback/private only.
@@ -380,7 +399,8 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     if (!connection || connection.revoked || !await provider.Grant.find(token.grantId)) throw new UpstreamError(401)
     if (connection.accountId !== token.accountId || connection.clientId !== token.clientId) throw new UpstreamError(401)
     if (audience === undefined || (audience !== null && connection.tenantId !== workspaceOf(audience))) throw new UpstreamError(401)
-    if (!matchesActionGrant(actionAddress(audience), token.scopes.has('write'), connection.actions === true)) throw new UpstreamError(401)
+    // A suspended connection can still disconnect. Current availability is checked by authorizeConnection.
+    if (!matchesActionGrant(actionAddress(audience), audience === null, token.scopes.has('write'), connection.actions === true, connection.sharedActions === true)) throw new UpstreamError(401)
     requestTenants.set(req, connection.tenantId)
     return { raw: match[1], connection }
   }
@@ -412,7 +432,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     if (url.pathname === '/health') { json(res, 200, { status: 'ok', service: 'canonry-mcp-gateway' }); return }
     if (url.pathname === '/.well-known/openai-apps-challenge' && config.domainVerificationToken) { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(config.domainVerificationToken); return }
     if (['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'].includes(url.pathname)) {
-      json(res, 200, { resource, authorization_servers: [config.issuer], scopes_supported: ['read', 'offline_access'], bearer_methods_supported: ['header'], resource_name: 'Canonry' }); return
+      json(res, 200, { resource, authorization_servers: [config.issuer], scopes_supported: (config.offerSharedActions ? actionScopes : readScopes).split(' '), bearer_methods_supported: ['header'], resource_name: 'Canonry' }); return
     }
     // Any well-formed workspace address has metadata, registered or not, so none reveals a workspace.
     const prefix = '/.well-known/oauth-protected-resource'
@@ -434,7 +454,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
       catch (error) {
         if (error instanceof UpstreamError && error.status === 401) {
           const metadata = config.issuer + prefix + url.pathname
-          const scope = actionAddress(addressed) ? `, scope="${actionScopes}"` : ''
+          const scope = actionAddress(addressed) || sharedActions(addressed) ? `, scope="${actionScopes}"` : ''
           res.setHeader('www-authenticate', `Bearer resource_metadata="${metadata}"${scope}`)
         }
         throw error
@@ -479,9 +499,11 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
       const address = askedWorkspace(details.params.resource)
       if (address === undefined) throw new UpstreamError(400)
       const fixedWorkspace = workspaceOf(address)
-      const actions = actionAddress(address)
+      const dedicated = actionAddress(address)
       const requested = typeof details.params.scope === 'string' ? details.params.scope.split(/\s+/) : []
-      if (!permitsGatewayScopes(requested, actions)) throw new UpstreamError(403)
+      const requestedActions = requestsActions(dedicated, sharedActions(address), requested.includes('write'))
+      if (!permitsGatewayScopes(requested, requestedActions)) throw new UpstreamError(403)
+      const offerActions = !dedicated && requestedActions
       const cookieName = `gateway_${uid}`
       const action = `${config.issuer}/interaction/${uid}`
       const showConsent = async (status = 200, unavailable = false) => {
@@ -499,7 +521,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
         res.end(renderConsentPage({ nonce, clientName: client?.clientName ?? String(details.params.client_id),
           redirectUri: String(details.params.redirect_uri), action: `${action}/start`, csrf: browser.csrf,
           ...(fixedWorkspace === null ? {} : { workspace: fixedWorkspace }),
-          unavailable, actions,
+          unavailable, actions: dedicated, offerActions,
         }))
       }
       const showHandoff = (target: string) => {
@@ -515,13 +537,16 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
       if (interactionMatch[2] === 'start' && req.method === 'POST') {
         if (req.headers.origin !== config.issuer) throw new UpstreamError(403)
         const form = new URLSearchParams(await readBody(req, config.maxBodyBytes))
+        if (form.getAll('approve').length !== 1 || form.getAll('csrf').length !== 1 || form.getAll('tenant').length > 1) throw new UpstreamError(403)
+        if (form.has('changes') && (!offerActions || form.getAll('changes').length !== 1 || form.get('changes') !== 'yes')) throw new UpstreamError(403)
+        const actions = dedicated || form.has('changes')
         const selection = fixedWorkspace ?? (form.get('tenant') ?? '').trim()
         const browser = store.take<BrowserState>('browser', uid)
         if (!browser) {
           // A double click sends the accepted form again. Only that browser and form match, and
           // they get the first submit's outcome: no second workspace check or login state.
           const started = store.get<StartedLogin>('started-login', uid)
-          if (!started || started.nonce !== cookie(req, cookieName) || form.get('csrf') !== started.csrf || form.get('approve') !== 'yes' || selection !== started.selection) throw new UpstreamError(403)
+          if (!started || started.nonce !== cookie(req, cookieName) || form.get('csrf') !== started.csrf || form.get('approve') !== 'yes' || selection !== started.selection || actions !== started.actions) throw new UpstreamError(403)
           const failure = await startingLogins.get(uid)
           const target = store.get<StartedLogin>('started-login', uid)?.authorize
           if (target) { showHandoff(target); return }
@@ -534,7 +559,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
         const current = matches.length === 1 ? matches[0]?.value : undefined
         if (!current?.enabled || !current.upstreamClientId || (actions && !current.actions)) { await showConsent(400, true); return }
         requestTenants.set(req, current.id)
-        const accepted = { csrf: browser.csrf, nonce: browser.nonce, selection }
+        const accepted = { csrf: browser.csrf, nonce: browser.nonce, selection, actions }
         store.put('started-login', uid, accepted satisfies StartedLogin, 600)
         let settle: (failure: number | undefined) => void = () => undefined
         startingLogins.set(uid, new Promise<number | undefined>(resolve => { settle = resolve }))
@@ -565,11 +590,12 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
         if (!state || state.uid !== uid || state.nonce !== cookie(req, cookieName)) throw new UpstreamError(403)
         const current = { ...tenant(state.tenantId), upstreamClientId: state.upstreamClientId }
         requestTenants.set(req, current.id)
-        if ((fixedWorkspace !== null && fixedWorkspace !== current.id) || (state.actions === true) !== actions) throw new UpstreamError(403)
+        const actions = state.actions === true
+        if ((fixedWorkspace !== null && fixedWorkspace !== current.id) || (actions ? !requestedActions : dedicated)) throw new UpstreamError(403)
         transportFor(current, actions)
         if (url.searchParams.has('error') || !url.searchParams.get('code') || (url.searchParams.has('iss') && url.searchParams.get('iss') !== current.issuer) || (state.discovery.authorization_response_iss_parameter_supported && url.searchParams.get('iss') !== current.issuer)) throw new UpstreamError(403)
         const { tokens, permitted } = await exchangeUpstream(current, state.discovery, { grant_type: 'authorization_code', code: url.searchParams.get('code')!, code_verifier: state.verifier, redirect_uri: `${config.issuer}/upstream/callback` }, config.requestTimeoutMs, network, actions)
-        const authorization: PendingAuthorization = { actions, tenantId: current.id, discovery: state.discovery, tokens, upstreamClientId: current.upstreamClientId }
+        const authorization: PendingAuthorization = { actions, ...(actions && offerActions ? { sharedActions: true } : {}), tenantId: current.id, discovery: state.discovery, tokens, upstreamClientId: current.upstreamClientId }
         activeAuthorizations.add(uid)
         try {
           // Persist before profile/setup I/O so failures and process restarts retain revocation authority.
@@ -585,6 +611,10 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
           const scope = actions ? (requested.includes('offline_access') ? actionScopes : 'read write') : readScopes
           grant.addOIDCScope(scope)
           grant.addResourceScope(address === null ? resource : `${resource}/${address}`, scope)
+          if (offerActions && !actions) {
+            grant.rejectOIDCScope('write')
+            grant.rejectResourceScope(resource, 'write')
+          }
           const grantId = await grant.save()
           authorization.grantId = grantId
           store.put('pending-authorization', uid, authorization)
