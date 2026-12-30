@@ -82,8 +82,11 @@ export const providersRules = [
   decision(gateway + 'server', 'permitsGatewayScopes(requested, actions)', [
     '!outcome === (("write" in requested) !== actions || (actions && !("read" in requested)) || exists(s:string, s in requested && !(s in ["read", "offline_access", "write"])))',
   ]),
-  decision(gateway + 'server', 'matchesActionGrant(address, scope, grant)', [
-    'outcome === ((address && scope && grant) || (!address && !scope && !grant))',
+  decision(gateway + 'server', 'matchesActionGrant(dedicated, shared, scope, grant, optedIn)', [
+    'outcome === ((!scope && !grant && !dedicated && !optedIn) || (scope && grant && ((dedicated && !shared && !optedIn) || (!dedicated && shared && optedIn))))',
+  ]),
+  decision(gateway + 'server', 'requestsActions(dedicated, shared, write)', [
+    'outcome === (dedicated || (shared && write))',
   ]),
   decision(gateway + 'upstream', 'matchesTokenScopes(scopes, actions)', [
     '!outcome === (!("read" in scopes) || ("write" in scopes) !== actions || exists(s:string, s in scopes && !(s in ["read", "offline_access", "write"])))',

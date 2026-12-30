@@ -25,9 +25,9 @@ Instance selection comes from the gateway allowlist, never from a tool argument.
 
 A workspace can register a second transport at `${resource}/actions`. This requires upstream implementation and an explicit [gateway registry entry](../apps/mcp-gateway/README.md#optional-action-connection). The default Canonry engine and its read-only endpoints stay unchanged.
 
-1. Publish protected-resource metadata for the action transport with the same canonical upstream resource and issuer. The gateway uses a distinct outer audience ending in `/mcp/<workspace ID>/actions`.
+1. Publish protected-resource metadata for the action transport with the same canonical upstream resource and issuer. The gateway binds each token to the exact address used for consent. An action grant can use `/mcp/<workspace ID>/actions` or, when `offerSharedActions` is enabled, `/mcp`. The shared address accepts both read and action grants. Only a fresh request for `read write` with explicit approval at both prompts grants changes. Refresh preserves the original permission limit.
 2. Require fresh consent for `read write offline_access`. Bind the grant, tokens and refresh family to the account. For action profiles, return the consented registry ID as the top-level `actionTenant` and report `read` and `write` while both remain authorized. The gateway requires an exact, case-sensitive ID match at sign-in, after refresh and on each request. Check user permissions on each operation and reject read tokens at the action transport.
-3. Describe reads with `readOnlyHint: true` and `destructiveHint: false`. For a tool that can write, including one that can also preview, use `readOnlyHint: false` and `destructiveHint: true`. Every descriptor on this separate connection declares both required scopes, including the profile tool.
+3. Describe reads with `readOnlyHint: true` and `destructiveHint: false`. For a tool that can write, including one that can also preview, use `readOnlyHint: false` and `destructiveHint: true`. Every descriptor on an action connection declares both required scopes, including the profile tool.
 4. Record intent and provide a way to check uncertain outcomes. The gateway never replays tool calls on this connection after session loss. Clients should check saved state before trying again.
 
 ## Discovery and audience

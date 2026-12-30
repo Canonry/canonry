@@ -36,6 +36,13 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.209.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Allow changes on your existing MCP connection',
+      text: 'If your workspace supports actions, reconnect to the shared gateway, select “Allow changes” and approve both prompts.',
+    }] : [],
+  },
+  {
     version: '7.208.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'A separate connection for MCP actions',
