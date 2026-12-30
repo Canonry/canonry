@@ -45,6 +45,7 @@ async function fixture(failure?: Failure, pendingRevocation = false, enabled = f
   let overlap = false
   let refreshed = 0
   let unexpectedScope = false
+  let profilesUntilRevocation = 0
   let issued = 0
   const revoked: string[] = []
   const actions = createMcpHandler(() => {
@@ -84,6 +85,14 @@ async function fixture(failure?: Failure, pendingRevocation = false, enabled = f
       else issue()
     } else if (path === '/api/v1/mcp/profile') {
       const actionProfile = req.headers.authorization === 'Bearer ' + actionToken
+      if (actionProfile && profilesUntilRevocation > 0 && --profilesUntilRevocation === 0) {
+        // Refresh replay invalidates the outer grant without disconnecting the upstream row.
+        const vault = new GatewayStore(databasePath, secrets.vaultKey)
+        try {
+          const [grant] = vault.list('oidc:Grant')
+          vault.delete('oidc:Grant', grant!.id)
+        } finally { vault.close() }
+      }
       if (expired && actionProfile) { json(res, 401, {}); return }
       json(res, 200, failure === 'profile' ? { unexpected: sensitive.body } : {
         ...(actionProfile ? { actionTenant } : {}),
@@ -210,6 +219,7 @@ async function fixture(failure?: Failure, pendingRevocation = false, enabled = f
   return {
     request, authorize, actionPath, upstreamCalls, selectWorkspace, completeUpstream, login, events, databasePath, issuer, upstreamOrigin,
     reportTenant: (id?: string) => { actionTenant = id },
+    revokeDuringFinalProfile: () => { profilesUntilRevocation = 2 },
     overlapRefresh: () => { overlap = true; expired = true },
     resumeRefresh: () => pendingRefresh,
     resumeRevoke: () => pendingRevoke,
@@ -313,6 +323,20 @@ describe('gateway sanitized diagnostics', () => {
     expect(await invoke(action, built.actionPath)).toBe(401)
     expect(built.upstreamCalls).toEqual(['save'])
     expectSanitized(built.events, [built.issuer, built.upstreamOrigin, read, action])
+  })
+
+  it('blocks dispatch when the outer grant disappears during the final upstream profile check', async () => {
+    const built = await fixture(undefined, false, true)
+    const action = await built.login(true)
+    const peer = new Client({ name: 'fixture', version: '1' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } })
+    cleanups.push(() => peer.close())
+    await peer.connect(new StreamableHTTPClientTransport(new URL(built.actionPath, built.issuer), {
+      requestInit: { headers: { authorization: 'Bearer ' + action } },
+    }))
+    built.revokeDuringFinalProfile()
+    await expect(peer.callTool({ name: 'save' })).rejects.toThrow()
+    expect(built.upstreamCalls).toEqual([])
+    expect((await built.request(built.actionPath, { headers: { authorization: 'Bearer ' + action } })).status).toBe(401)
   })
 
   it('requires the exact action workspace on sign-in, each use and refresh, even for a shared upstream', async () => {

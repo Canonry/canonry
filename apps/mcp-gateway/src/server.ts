@@ -461,7 +461,11 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
         // Admission already read current authority. Long-lived delivery explicitly rechecks it.
         if (options?.fresh) {
           const fresh = await bearer(req, addressed)
-          if (connection.actions && (fresh.connection.tokens.access_token !== connection.tokens.access_token || fresh.connection.authorityFingerprint !== connection.authorityFingerprint)) throw new UpstreamError(403)
+          if (connection.actions) {
+            if (fresh.connection.tokens.access_token !== connection.tokens.access_token || fresh.connection.authorityFingerprint !== connection.authorityFingerprint) throw new UpstreamError(403)
+            // The outer token can expire or its grant can be revoked during the profile request.
+            await outerBearer(req, addressed)
+          }
         }
       }, error => recordRequestError(req, error))
       return
