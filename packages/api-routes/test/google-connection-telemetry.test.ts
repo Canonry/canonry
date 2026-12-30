@@ -81,20 +81,23 @@ describe('Google OAuth connection outcomes', () => {
     expect(current.outcomes[0]!.attribution).toEqual({ userAgent: 'canonry-cli/7.21.0', surfaceLabel: 'cli', agentLabel: 'codex' })
   })
 
-  it.each(['gsc', 'ga4'])('tells a one-click %s sign-in apart from start to property choice, without anything about the Google account', async (type) => {
+  it('tells a one-click sign-in apart from start to property choice, without anything about the Google account', async () => {
     current = await harness(true)
-    await current.app.inject({ url: `/google/callback?error=access_denied&state=${await current.connect(type)}` })
-    await current.app.inject({ url: `/google/callback?code=abc&state=${await current.connect(type)}` })
-    await current.app.inject({ method: 'PUT', url: `/projects/acme/google/connections/${type}/property`, payload: { propertyId: type === 'gsc' ? 'sc-domain:acme.example' : '123' } })
+    for (const [type, propertyId] of [['gsc', 'sc-domain:acme.example'], ['ga4', '123']] as const) {
+      current.outcomes.length = 0
+      await current.app.inject({ url: `/google/callback?error=access_denied&state=${await current.connect(type)}` })
+      await current.app.inject({ url: `/google/callback?code=abc&state=${await current.connect(type)}` })
+      await current.app.inject({ method: 'PUT', url: `/projects/acme/google/connections/${type}/property`, payload: { propertyId } })
 
-    const oneClick = { integration: type, method: 'one_click' }
-    expect(connectionOutcomes(current.outcomes)).toEqual([
-      { ...oneClick, action: 'connect', status: 'started' },
-      { ...oneClick, action: 'connect', status: 'cancelled', reasonCode: 'OAUTH_CANCELLED', durationBucket: 'under_1s' },
-      { ...oneClick, action: 'connect', status: 'started' },
-      { ...oneClick, action: 'connect', status: 'succeeded', durationBucket: 'under_1s' },
-      { ...oneClick, action: 'select', status: 'succeeded', durationBucket: 'under_1s' },
-    ])
+      const oneClick = { integration: type, method: 'one_click' }
+      expect(connectionOutcomes(current.outcomes)).toEqual([
+        { ...oneClick, action: 'connect', status: 'started' },
+        { ...oneClick, action: 'connect', status: 'cancelled', reasonCode: 'OAUTH_CANCELLED', durationBucket: 'under_1s' },
+        { ...oneClick, action: 'connect', status: 'started' },
+        { ...oneClick, action: 'connect', status: 'succeeded', durationBucket: 'under_1s' },
+        { ...oneClick, action: 'select', status: 'succeeded', durationBucket: 'under_1s' },
+      ])
+    }
   })
 
   it('reports a second authorization of an existing connection as a reauth at both ends', async () => {
