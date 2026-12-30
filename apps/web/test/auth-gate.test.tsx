@@ -36,7 +36,7 @@ const dashboardProject = {
 }
 
 function dashboardFallback(urlStr: string) {
-  if (url.endsWith('/google/connections')) return jsonResponse([])
+  if (urlStr.endsWith('/google/connections')) return jsonResponse([])
   if (urlStr.includes('/api/v1/keys/self')) {
     return jsonResponse({
       id: 'key-root',
