@@ -43,6 +43,9 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     }, {
       title: 'See what your AI agent can do with your data',
       text: 'Once you connect Google or finish a first scan or check, project setup lists prompts to copy into your AI agent, such as the searches you nearly rank for. Open project now takes you to the first report that has data.',
+    }, {
+      title: 'Every AI engine in one setup step',
+      text: 'The AI Visibility step now shows every way to check AI answers. One OpenRouter or cloro key covers several engines, and you pick which ones each project uses.',
     }] : [],
   },
   {
