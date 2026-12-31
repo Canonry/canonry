@@ -24,6 +24,7 @@ const crawler = {
 const robots = {
   ...crawler, tsHour: '2026-05-07T22:00:00.000Z', operator: 'Anthropic', botId: 'ClaudeBot',
   pathNormalized: '/robots.txt', pathClass: TrafficPathClasses.robots, status: 404, verificationStatus: VerificationStatuses.verified,
+  verificationManifests: [{ manifestId: 'anthropic-crawler-ips', manifest: null, hits: 1 }],
 }
 const userFetch = {
   ...base, kind: TrafficEventKinds['ai-user-fetch'], botId: 'ChatGPT-User',

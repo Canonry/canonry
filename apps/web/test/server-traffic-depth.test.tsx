@@ -2,7 +2,7 @@ import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
-import type { TrafficEventGroup } from '@canonry/canonry-contracts'
+import { WEB_BOT_AUTH_MANIFEST_PREFIX, type TrafficEventGroup } from '@canonry/canonry-contracts'
 
 import { missingPages, ServerTrafficMissingPages } from '../src/components/project/ServerTrafficMissingPages.js'
 import { ServerTrafficRequests } from '../src/components/project/ServerTrafficRequests.js'
@@ -74,15 +74,17 @@ test('a file holds every column of the filtered rows, and no text that a spreads
 
 test('requests are filtered by the server, so a filter reads the whole period', async () => {
   const reads: URLSearchParams[] = []
-  const event = (hour: number, botId: string, status: number) => ({
+  const event = (hour: number, botId: string, status: number, manifestId: string) => ({
     kind: 'crawler', sourceId: 's', tsHour: `2026-10-01T${String(hour).padStart(2, '0')}:00:00.000Z`, botId, operator: 'OpenAI', verificationStatus: 'verified',
-    pathNormalized: '/a', pathClass: 'content', status, hits: 3,
+    pathNormalized: '/a', pathClass: 'content', status, hits: 3, verificationManifests: [{ manifestId, manifest: null, hits: 3 }],
   })
+  const byAddress = event(2, 'openai-gptbot', 200, 'openai-ips')
+  const signed = event(1, 'anthropic-claudebot', 404, `${WEB_BOT_AUTH_MANIFEST_PREFIX}https://example.com:key`)
   onTestFinished(mockFetch(url => {
     const { searchParams } = new URL(url, 'http://localhost')
     if (searchParams.has('groupBy')) return jsonResponse({ groups: { entries: [group('/a', 5, { operator: 'OpenAI', status: 200 }), group('/b', 1, { operator: 'Anthropic', agent: 'anthropic-claudebot', verification: 'claimed_unverified' })], total: 2, returned: 2, truncated: false } })
     reads.push(searchParams)
-    const events = searchParams.get('status') === '404' ? [event(1, 'anthropic-claudebot', 404)] : [event(2, 'openai-gptbot', 200), event(1, 'anthropic-claudebot', 404)]
+    const events = searchParams.get('status') === '404' ? [signed] : [byAddress, signed]
     return jsonResponse({ events, eventRows: { total: events.length, returned: events.length, truncated: false, nextCursor: null } })
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -93,6 +95,9 @@ test('requests are filtered by the server, so a filter reads the whole period', 
   const table = await screen.findByRole('table', { name: 'Requests' })
   expect(headersOf(table)).toEqual(['When', 'Who', 'Why', 'Page', 'Result', 'Requests'])
   expect(cellsOf(table)).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: 'Columns 6 of 9' }))
+  fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Verified' }))
+  expect(cellsOf(table).map(cells => cells[headersOf(table).indexOf('Verified')])).toEqual(['Yes', 'Yes, signed'])
 
   fireEvent.click(await screen.findByRole('button', { name: 'All status codes' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: '404 Not found' }))

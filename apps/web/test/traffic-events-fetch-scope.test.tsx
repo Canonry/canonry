@@ -57,9 +57,10 @@ test('an empty result over a COMPLETE set still says nothing matched', () => {
 
 test('a row whose bot signed its request names the signature', () => {
   const byAddress = {
-    kind: 'ai-user-fetch', sourceId: 'src-1', tsHour: '2026-05-07T23:00:00.000Z', operator: 'xAI', botId: 'xai-grok-browser',
-    pathNormalized: '/menu', status: 200, hits: 2, verificationStatus: 'verified',
-  } as const
+    kind: 'ai-user-fetch' as const, sourceId: 'src-1', tsHour: '2026-05-07T23:00:00.000Z', operator: 'xAI', botId: 'xai-grok-browser',
+    pathNormalized: '/menu', status: 200, hits: 2, verificationStatus: 'verified' as const,
+    verificationManifests: [{ manifestId: 'xai-ips', manifest: null, hits: 2 }],
+  }
   const signed = { ...byAddress, verificationManifests: [{ manifestId: `${WEB_BOT_AUTH_MANIFEST_PREFIX}https://example.com:key`, manifest: null, hits: 2 }] }
   render(<EventsTable events={[signed, byAddress]} />)
   expect(screen.getByText('Verified · Web Bot Auth · HTTP 200')).toBeTruthy()
