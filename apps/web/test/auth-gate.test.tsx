@@ -221,34 +221,73 @@ describe('AuthGate', () => {
       expect(window.location.search).toBe('')
     })
 
-    test('opens without a password on this computer, and again when the session ends', async () => {
-      let authenticated = false
-      let opened = 0
-      mockFetch((url, init) => {
-        if (url.includes('/auth/session')) return jsonResponse({ authRequired: false, user: null })
-        if (url.endsWith('/session/local') && init?.method === 'POST') {
-          opened += 1
-          authenticated = true
-          return jsonResponse({ authenticated: true })
-        }
-        if (url.endsWith('/session')) return jsonResponse({ authenticated, setupRequired: true, localAccess: true })
-        return dashboardFallback(url)
+    describe('on this computer, with no password set', () => {
+      function serveLocal() {
+        const server = { authenticated: false, passwordSet: false, opened: 0 }
+        mockFetch((url, init) => {
+          if (url.includes('/auth/session')) return jsonResponse({ authRequired: false, user: null })
+          if (url.endsWith('/session/setup-token')) return jsonResponse({ error: { code: 'AUTH_INVALID', message: 'Invalid or expired setup token' } }, 401)
+          if (url.endsWith('/session/local') && init?.method === 'POST') {
+            server.opened += 1
+            server.authenticated = true
+            return jsonResponse({ authenticated: true })
+          }
+          if (url.endsWith('/session')) return jsonResponse({ authenticated: server.authenticated, setupRequired: !server.passwordSet, ...(server.passwordSet ? {} : { localAccess: true }) })
+          return dashboardFallback(url)
+        })
+        return server
+      }
+      const dashboard = () => screen.findByRole('heading', { name: 'Overview' })
+      const later = (ms: number) => {
+        const now = Date.now()
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now + ms)
+        onTestFinished(() => { clock.mockRestore() })
+      }
+
+      test('opens straight away, and again when the session runs out', async () => {
+        const server = serveLocal()
+        render(<AuthGate />)
+        expect(await dashboard()).toBeTruthy()
+        expect(server.opened).toBe(1)
+
+        server.authenticated = false
+        later(12 * 60 * 60_000)
+        act(() => { handleAuthExpired() })
+        await waitFor(() => expect(server.opened).toBe(2))
+        expect(await dashboard()).toBeTruthy()
       })
 
-      render(<AuthGate />)
-      expect(await screen.findByRole('navigation', { name: 'Dashboard' })).toBeTruthy()
-      expect(opened).toBe(1)
+      test('waits for the person when another dashboard took its session', async () => {
+        const server = serveLocal()
+        render(<AuthGate />)
+        await dashboard()
+        server.authenticated = false
+        act(() => { handleAuthExpired() })
+        expect(await screen.findByRole('heading', { name: 'You were signed out' })).toBeTruthy()
+        expect(server.opened).toBe(1)
+        fireEvent.click(screen.getByRole('button', { name: 'Open dashboard' }))
+        expect(await dashboard()).toBeTruthy()
+        expect(server.opened).toBe(2)
+      })
 
-      authenticated = false
-      act(() => { handleAuthExpired() })
-      await waitFor(() => expect(opened).toBe(2))
-      expect(await screen.findByRole('navigation', { name: 'Dashboard' })).toBeTruthy()
-      expect(screen.queryByText('Create a dashboard password')).toBeNull()
+      test('asks for the password once another browser has set one', async () => {
+        const server = serveLocal()
+        render(<AuthGate />)
+        await dashboard()
+        Object.assign(server, { authenticated: false, passwordSet: true })
+        act(() => { handleAuthExpired() })
+        expect(await screen.findByText('Enter your dashboard password to continue.')).toBeTruthy()
+        expect(server.opened).toBe(1)
+      })
 
-      // The server refuses a request but still calls the session valid: sign in, never loop.
-      act(() => { handleAuthExpired() })
-      expect(await screen.findByRole('button', { name: 'Open dashboard' })).toBeTruthy()
-      expect(opened).toBe(2)
+      test('a used setup link still opens it', async () => {
+        window.history.pushState({}, '', '/?token=' + 'a'.repeat(64))
+        onTestFinished(() => { window.history.pushState({}, '', '/') })
+        const server = serveLocal()
+        render(<AuthGate />)
+        expect(await dashboard()).toBeTruthy()
+        expect(server.opened).toBe(1)
+      })
     })
 
     test('shows the password form when the server refuses to open without one', async () => {

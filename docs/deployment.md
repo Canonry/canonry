@@ -68,7 +68,7 @@ while no password is set.
   Dashboard password**; every browser needs it from then on.
   `canonry serve` also prints a one-time setup link with the first-run URL,
   for example `http://127.0.0.1:4100/setup?token=<...>`: opening it signs
-  you in without creating a password. The link works once, only from a
+  you in the same way. Its token works once, only from a
   request made directly on this machine, and only until a password is set;
   the token lives only while that server runs and is never written to disk.
 - **From another machine or through a proxy:** the dashboard also asks for the

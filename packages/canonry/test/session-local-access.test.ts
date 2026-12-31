@@ -121,6 +121,7 @@ describe('POST /session/local', () => {
     { name: 'binds every address', host: '0.0.0.0' },
     { name: 'has a public URL', config: { publicUrl: 'https://canonry.example.com' } },
     { name: 'has a remote API URL', config: { apiUrl: 'http://canonry.lan:4100' } },
+    { name: 'is an embed', config: { embed: { enabled: true, allowedOrigins: ['http://localhost:3000'] } } },
     { name: 'already has a password', config: { dashboardPasswordHash: PASSWORD_HASH } },
   ])('stays closed when the server $name', async ({ host, config }) => {
     await buildServer(host, config)

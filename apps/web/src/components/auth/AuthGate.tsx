@@ -37,6 +37,14 @@ import { Card, CardContent, CardDescription, CardHeader } from '../ui/card.js'
 const SESSION_RECHECK_MS = 60_000
 
 /**
+ * A local session lasts twelve hours. One that ends sooner was taken by another
+ * Canonry server on this machine: browsers share a cookie across ports. Two
+ * dashboards renewing at once would sign each other out without end, so an
+ * early loss waits for the person.
+ */
+const LOCAL_RENEWAL_MIN_AGE_MS = 60 * 60_000
+
+/**
  * The setup card's description. The password signs in from any browser that
  * reaches the server, also when setup ran from another machine with the root
  * key, so the copy ties it to no machine.
@@ -57,7 +65,7 @@ export const SETUP_ROOT_KEY_COPY = {
  * older shared-password screens, which apply only to an install that has no
  * accounts at all — and which the server refuses once any account exists.
  */
-type AuthState = 'checking' | 'ready' | 'setup' | 'login' | 'account-login' | 'api-key-error'
+type AuthState = 'checking' | 'ready' | 'setup' | 'login' | 'account-login' | 'api-key-error' | 'local-signed-out'
 type SharedLoginMethod = 'password' | 'api-key'
 
 /** The access an embedded dashboard has: the Embed proxy's read-only project key. */
@@ -87,6 +95,7 @@ export function AuthGate() {
   const setupTokenAttemptedRef = useRef(false)
   // Whether the last session answer let this browser in without a password.
   const localAccessRef = useRef(false)
+  const localOpenedAtRef = useRef(0)
   const [setupRootKey, setSetupRootKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -248,7 +257,7 @@ export function AuthGate() {
           // no key and no account grants the install's full-access default.
           setApiKeyPending(true)
           void hydrateApiKey('api-key-error', true)
-        } else if (session.localAccess) {
+        } else if (session.localAccess && !setupToken) {
           void openLocally()
         } else if (session.setupRequired && setupToken && !setupTokenAttemptedRef.current) {
           // A setup link with a one-time token signs in without the password
@@ -299,7 +308,7 @@ export function AuthGate() {
         .then((session) => {
           localAccessRef.current = session.localAccess === true
           if (!session.authenticated && session.localAccess) {
-            void openLocally()
+            renewLocally()
           } else if (!session.authenticated) {
             setSessionExpired(true)
             setApiKey(null)
@@ -325,12 +334,19 @@ export function AuthGate() {
         showSignIn()
         return
       }
-      // Ask again first: a password may have been set since. A session the
-      // server still calls valid is not renewed, so a refused key cannot loop.
+      // Ask again first: a password or named accounts may have been set since.
       setAuthState('checking')
-      fetchSession()
-        .then(session => session.localAccess && !session.authenticated ? openLocally() : showSignIn())
-        .catch(showSignIn)
+      Promise.all([fetchAccountSession(), fetchSession()])
+        .then(([accounts, session]) => {
+          if (applyAccountSession(accounts)) return
+          localAccessRef.current = session.localAccess === true
+          if (!session.localAccess) showSignIn()
+          // A session the server still calls valid is not renewed, so a refused key cannot loop.
+          else if (session.authenticated) setAuthState('local-signed-out')
+          else renewLocally()
+        })
+        // There is no password to ask for, so offer another try.
+        .catch(() => { setAuthState('local-signed-out') })
     })
 
     return () => {
@@ -341,16 +357,15 @@ export function AuthGate() {
 
   // Sign in without the password form, then verify access as every other
   // sign-in does. When the server refuses, the form is still the way in.
-  const signInWithoutPassword = async (mint: () => Promise<ApiSessionState>, refusal: (err: unknown) => string) => {
+  const signInWithoutPassword = async (mint: () => Promise<ApiSessionState>, onRefused: (err: unknown) => void) => {
     setAuthState('checking')
     setApiKey(null)
     try {
       const session = await mint()
       if (!session.authenticated) throw new Error('Setup failed')
     } catch (err) {
-      setError(refusal(err))
       setApiKeyPending(false)
-      setAuthState('setup')
+      onRefused(err)
       return
     }
     setSessionExpired(false)
@@ -368,13 +383,31 @@ export function AuthGate() {
   }
 
   // The dashboard on this computer, while no password is set.
-  const openLocally = () => signInWithoutPassword(openLocalSession, err => err instanceof Error ? err.message : 'Setup failed')
+  const openLocally = () => {
+    localOpenedAtRef.current = Date.now()
+    return signInWithoutPassword(openLocalSession, err => {
+      setError(err instanceof Error ? err.message : 'Setup failed')
+      setAuthState('setup')
+    })
+  }
+
+  const renewLocally = () => {
+    if (Date.now() - localOpenedAtRef.current < LOCAL_RENEWAL_MIN_AGE_MS) setAuthState('local-signed-out')
+    else void openLocally()
+  }
 
   // The first-run setup token from the URL, if one was printed there (#1176).
-  const trySetupToken = (token: string) => signInWithoutPassword(() => setupWithToken(token), err =>
-    err instanceof ApiError && err.statusCode === 401
+  const trySetupToken = (token: string) => signInWithoutPassword(() => setupWithToken(token), err => {
+    // A used or old link still opens the dashboard where no password is needed.
+    if (localAccessRef.current) {
+      void openLocally()
+      return
+    }
+    setError(err instanceof ApiError && err.statusCode === 401
       ? 'This setup link has already been used or is no longer valid. Create a dashboard password to continue.'
       : err instanceof Error ? err.message : 'Setup failed')
+    setAuthState('setup')
+  })
 
   const handleSetup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -603,6 +636,16 @@ export function AuthGate() {
                 >
                   Try again
                 </Button>
+              </CardContent>
+            </>
+          ) : authState === 'local-signed-out' ? (
+            <>
+              <CardHeader>
+                <h1 className="text-heading-24 text-primary">You were signed out</h1>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <p className="supporting-copy">Another Canonry dashboard may be open in this browser.</p>
+                <Button type="button" className="w-full" onClick={() => { void openLocally() }}>Open dashboard</Button>
               </CardContent>
             </>
           ) : authState === 'account-login' ? (

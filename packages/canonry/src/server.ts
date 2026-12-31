@@ -2860,6 +2860,7 @@ export async function createServer(opts: {
   // none: the same request could already create the password without a key.
   const opensWithoutPassword = (request: FastifyRequest): boolean =>
     dashboardRequirePassword
+    && !embed.enabled
     && !opts.config.dashboardPasswordHash
     && keylessLocalSetup
     && isDirectLocalRequest(request);
@@ -2880,8 +2881,8 @@ export async function createServer(opts: {
   });
 
   // Sign in without a password, for `opensWithoutPassword` requests only. Every
-  // other caller gets the same answer, whatever the reason, and writes nothing.
-  // The origin check stops another website from signing this browser in.
+  // other caller gets one answer, whatever the reason, and writes nothing. The
+  // origin check then stops another website from signing this browser in.
   app.post(apiPrefix + "/session/local", { ...legacySessionRouteOptions, config: { skipInstanceAuth: true } }, async (request, reply) => {
     if (namedAccountsInUse() || !opensWithoutPassword(request)) {
       const err = authRequired("Sign in to open this dashboard.");
