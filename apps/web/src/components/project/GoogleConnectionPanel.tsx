@@ -153,6 +153,8 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
   const reusable = useQuery({
     ...getApiV1ProjectsByNameGoogleConnectionsByTypeSignInsOptions({ client: heyClient, path: { name: projectName, type: source } }),
     enabled: property === null,
+    // Other projects connect and disconnect, so a saved answer is soon wrong.
+    staleTime: 0,
   })
   const signIns = reusable.data?.signIns ?? []
   // Once this website signs in, its own account leaves the list.
@@ -171,8 +173,8 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
     setChoices(null)
     let connected = false
     await attempt('reusing', 'Could not use that Google account.', async () => {
-      await reuseGoogleSignIn(projectName, source, fromProject)
-      await refreshSource()
+      // After a refusal, the account may be gone, so the list is read again too.
+      try { await reuseGoogleSignIn(projectName, source, fromProject) } finally { await refreshSource() }
       connected = true
     })
     if (connected) await listProperties()
