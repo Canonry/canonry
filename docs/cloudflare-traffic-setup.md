@@ -130,7 +130,11 @@ In `traffic pages --engine grok`, empty user-fetch counts stay unmeasured (`—`
 
 The Worker checks requests against public keys from known signing domains. A `Signature-Agent` header or Cloudflare's general verified bot flag alone cannot confirm a specific signer. If verification fails, normal traffic rules apply. Keep your bot protection in place. Verification records who signed a request. It grants no access and cannot show requests blocked before the Worker.
 
-Canonry accepts a quoted `Signature-Agent` and a valid Ed25519 signature covering the signer and destination. Verification uses the arrival time and stops at expiry or after five minutes, whichever comes first. The Worker requests a one-minute edge cache for key directories. A key change can take time to appear. Signatures may omit the path, method and body. A signature replayed within the window can appear as another request. Use this evidence for traffic analysis only.
+Canonry accepts both a quoted `Signature-Agent` and a dictionary such as `sig1="https://cursorusercontent.com"`. An Ed25519 signature must cover the destination and the registered signer. For a dictionary, the signature must cover that signer’s entry.
+
+The Worker allows the signer’s clock to run up to ten seconds ahead. It rejects requests that have already expired or are more than five minutes old at arrival, before looking up keys. Each edge location can cache a verified public directory for up to 60 seconds or until its signature expires, whichever comes first. The Worker checks the directory on every use. A key rotation may take up to a minute to appear.
+
+Signatures may omit the path, method and body. A signature replayed within the window can appear as another request. Use this evidence for traffic analysis only.
 
 ### Optional: forward page views for AI visitor journeys
 

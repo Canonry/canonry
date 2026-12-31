@@ -15,9 +15,9 @@ and the single-team canonry deployment drains it over the HTTP pull API. The
 Queue Worker needs only a producer binding; the Queue API token remains in the
 canonry credential store.
 
-The push direction is safe because canonry is single-tenant per
-deployment — the Worker only ever talks to the operator's own canonry
-instance, never to a canonry-hosted SaaS relay.
+Direct push sends traffic to the operator's own single-tenant Canonry
+instance. The Worker separately fetches public key directories from
+registered signing origins without forwarding visitor headers.
 
 ## Key Files
 
@@ -45,9 +45,11 @@ instance, never to a canonry-hosted SaaS relay.
   redeploy; updating the generic list does.
 - **Web Bot Auth is evidence only.** Register a unique HTTPS origin on the
   classifier rule (`signatureAgent`). The standalone Worker bundles Cloudflare's
-  verifier and accepts only the signed, quoted origin from that registry. It
-  retrieves the origin's public directory without redirects or visitor headers,
-  verifies its binding, and checks the request at observation time. Both transports
+  verifier. A quoted origin or a signed dictionary member must match the
+  registry exactly. Adding an origin requires regenerating the Worker.
+  Check age and expiry before I/O. Allow ten seconds of future creation skew
+  only. The named cache holds validated public directories without cookies
+  for at most 60 seconds. Recheck each binding on use. Both transports
   carry only the verified origin and JWK thumbprint. Keep lookup and verification
   in `waitUntil`. Failed verification preserves the original filter. Never use
   this signal to change access controls or claim individual actions were signed.

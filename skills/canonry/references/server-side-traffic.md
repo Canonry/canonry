@@ -870,8 +870,13 @@ the Worker with the same delivery options. Earlier logs lack signature evidence.
 | [YouBot](https://you.com/docs/youbot) | `https://you.com` | `cnry traffic events <project> --kind crawler --agent you-youbot` |
 | [ExaSearchBot](https://crawler.exa.ai/) | `https://crawler.exa.ai` | `cnry traffic events <project> --kind crawler --agent exa-searchbot` |
 
-The Worker checks the signature with a public key from the registered
-origin's key directory. It sends the signing origin and key ID to Canonry
+The signature must cover the destination and the registered origin, either
+as a quoted `Signature-Agent` or as a signed dictionary member. The Worker
+allows ten seconds of clock lead and rejects expired requests or requests
+older than five minutes at arrival. It rechecks cached public directories
+on use. New keys can take up to 60 seconds to appear.
+
+The Worker sends the signing origin and key ID to Canonry
 without forwarding signature headers as traffic data. In `traffic events`
 JSON, signed hits carry a `verificationManifests[].manifest` with the origin
 in `source` and the key ID in `version`. Grok Bot requests appear separately
