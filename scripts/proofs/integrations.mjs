@@ -52,7 +52,7 @@ export const integrationsRules = [
     '!outcome === ((since !== undefined && at < since) || (until !== undefined && at >= until))',
   ]),
   rule('cloudflare-worker/src/web-bot-auth', 'currentSignature(created, expires, observed)', [
-    '!outcome === (observed < created || observed >= expires || created + 300 < observed)',
+    '!outcome === (created >= expires || observed + 10 < created || observed >= expires || created + 300 < observed)',
   ]),
   rule('cloudflare-worker/src/web-bot-auth', 'activeKey(start, end, observed)', [
     '!outcome === ((start !== undefined && observed < start) || (end !== undefined && observed >= end))',

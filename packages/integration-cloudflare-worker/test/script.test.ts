@@ -357,6 +357,11 @@ describe('generateWorkerScript', () => {
     const { crv, kty, x } = publicKey.export({ format: 'jwk' })
     const keyId = createHash('sha256').update(JSON.stringify({ crv, kty, x })).digest('base64url')
     const now = Math.floor(Date.now() / 1000)
+    // Pin the generated Worker's wall clock across the real retry delay.
+    class EdgeDate extends Date {
+      constructor(value?: string | number) { super(value ?? now * 1000) }
+      static override now() { return now * 1000 }
+    }
     const grok = 'https://cursorusercontent.com'
     const you = 'https://you.com'
     const exa = 'https://crawler.exa.ai'
@@ -372,6 +377,8 @@ describe('generateWorkerScript', () => {
       }
     }
 
+    let directoryCreated = now
+    let directoryExpires = now + 90
     let keyExpiry = now + 600
     let badBinding = false
     let badDigest = false
@@ -406,12 +413,12 @@ describe('generateWorkerScript', () => {
         ...(redirect && { location: 'https://redirect.example.org/' }),
         'content-type': 'application/http-message-signatures-directory+json',
         ...(origin === grok && { 'content-digest': digest }),
-        ...signed(base, 'http-message-signatures-directory'),
+        ...signed(base, 'http-message-signatures-directory', directoryExpires, directoryCreated),
       } })
     }
     function worker(deliveryMode: 'direct-push' | 'queue-pull'): GeneratedWorker {
       const source = generateWorkerScript({ ...BASE_OPTS, deliveryMode })
-      return new Function('fetch', source.replace('export default', 'return'))(fetchMock) as GeneratedWorker
+      return new Function('fetch', 'Date', source.replace('export default', 'return'))(fetchMock, EdgeDate) as GeneratedWorker
     }
     const queue = worker('queue-pull')
     const push = worker('direct-push')
@@ -442,6 +449,16 @@ describe('generateWorkerScript', () => {
     await visit(exa, { expires: now + 3600 })
     expect(events.map(event => event.webBotAuth)).toEqual([grok, you, exa].map(agent => ({ agent, keyId })))
     expect(JSON.stringify(events)).not.toMatch(/never-forward|signature-input|sig1=/)
+    directoryCreated = now + 10
+    await visit(grok, { created: now + 10 })
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    await visit(grok, { created: now + 11 })
+    directoryCreated = now + 11
+    await visit(grok)
+    directoryCreated = now - 5
+    directoryExpires = now - 1
+    await visit(grok)
+    directoryExpires = now + 90
     await visit(grok, { host: 'other.test' })
     await visit(grok, { created: now - 301 })
     await visit(grok, { expires: now - 1 })

@@ -9,11 +9,13 @@ const DIRECTORY_TAG = 'http-message-signatures-directory'
 const DIRECTORY_TYPE = 'application/http-message-signatures-directory+json'
 const DIRECTORY_LIMIT = 32 * 1024
 const MAX_AGE_SECONDS = 300
+const CLOCK_SKEW_SECONDS = 10
 
 // Request evidence is evaluated at arrival, even if the origin took a long
 // time to reply. Never extend the signing window for queue delivery.
 function currentSignature(created: number, expires: number, observed: number): boolean {
-  return created <= observed && observed < expires && observed <= created + MAX_AGE_SECONDS
+  return created < expires && created <= observed + CLOCK_SKEW_SECONDS
+    && observed < expires && observed <= created + MAX_AGE_SECONDS
 }
 
 function activeKey(start: number | undefined, end: number | undefined, observed: number): boolean {
@@ -116,13 +118,15 @@ async function directoryVerifier(agent: string, keyId: string, observed: number)
       label,
       policy: {
         algorithms: ['ed25519'],
+        clockSkew: CLOCK_SKEW_SECONDS,
         requiredComponents: [legacy ? '@authority' : component('@authority', { req: true })],
         requiredParameters: ['created', 'expires', 'keyid', 'tag'],
       },
       resolveVerifier: () => verifier,
     })
     if (binding.parameters.tag !== DIRECTORY_TAG || binding.parameters.keyid !== keyId) return undefined
-    if (binding.parameters.expires! <= Math.floor(Date.now() / 1000)) return undefined
+    if (binding.parameters.created! >= binding.parameters.expires!
+      || binding.parameters.expires! <= Math.floor(Date.now() / 1000)) return undefined
     return verifier
   }
   return undefined
@@ -135,6 +139,7 @@ export async function evidence(request: Request, agent: string, observedAt: stri
     const verified = await verify(request, {
       algorithms: ['ed25519'],
       now,
+      clockSkew: CLOCK_SKEW_SECONDS,
       resolver: candidate => candidate.signatureAgent?.uri === agent
         ? directoryVerifier(agent, candidate.keyid, observed)
         : undefined,
