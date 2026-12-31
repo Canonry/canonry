@@ -1,0 +1,29 @@
+name: Antigravity directory artifact
+on:
+  pull_request:
+    paths: &inputs ['skills/**', 'plugins/canonry/**', 'plugins/canonry-antigravity-directory/**', 'plugins/canonry-openai-directory/assets/logo.png', 'LICENSE', 'scripts/build-antigravity-directory.py', '.github/workflows/antigravity-directory-artifact.yml']
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  artifact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and check reproducibility
+        run: |
+          python3 scripts/build-antigravity-directory.py dist/antigravity/canonry
+          python3 scripts/build-antigravity-directory.py "$RUNNER_TEMP/canonry"
+          diff -qr dist/antigravity/canonry "$RUNNER_TEMP/canonry"
+          (cd dist/antigravity/canonry && zip -qr ../canonry-antigravity.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canonry-antigravity-review-candidate
+          path: dist/antigravity/canonry-antigravity.zip
+          if-no-files-found: error
