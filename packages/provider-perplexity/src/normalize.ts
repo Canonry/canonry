@@ -320,7 +320,12 @@ export function extractAnchoredSpans(rawResponse: Record<string, unknown>): Anch
 
 function createClient(apiKey: string): OpenAI {
   // Retries are canonry's (`withRetry`), not the SDK's.
-  return new OpenAI({ apiKey, baseURL: BASE_URL, maxRetries: 0 })
+  return new OpenAI({
+    apiKey,
+    baseURL: BASE_URL,
+    defaultHeaders: { 'X-Pplx-Integration': 'canonry' },
+    maxRetries: 0,
+  })
 }
 
 function postAgent(client: OpenAI, body: PerplexityAgentRequest, signal?: AbortSignal): Promise<Record<string, unknown>> {
