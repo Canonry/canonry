@@ -17,7 +17,7 @@ import type {
   TrafficStatusResponse,
   TrafficSyncResponse,
 } from '@canonry/canonry-contracts'
-import { AgentTrustLevels, aiReferralEngineSchema, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_PAGES_PATH_CLASS_HINT, TrafficPagesQueryClassBases, TrafficPagesScopeModes, parseTrafficPagesPathClasses, trafficPagesSortSchema, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
+import { AgentTrustLevels, aiReferralEngineSchema, BrowserAgentRequestKinds, WebBotAuthCoverages, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_PAGES_PATH_CLASS_HINT, TrafficPagesQueryClassBases, TrafficPagesScopeModes, parseTrafficPagesPathClasses, trafficPagesSortSchema, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import { getCloudflareTrafficConnectionBySourceId } from '../cloudflare-traffic-config.js'
 import {
@@ -1490,9 +1490,17 @@ function printTrafficPages(project: string, result: TrafficPagesResponse): void 
     const advice = neverSynced > 0
       ? `${neverSynced === 1 ? 'A selected source has' : `${neverSynced} selected sources have`} never synced: sync ${neverSynced === 1 ? 'it' : 'each'} with ${syncAdvice}`
       : `Connect a source with \`canonry traffic connect <provider> ${shellQuote(project)}\`, or check the connected ones with \`canonry traffic sources ${shellQuote(project)}\`.`
-    console.log(`  No traffic was ever stored for this selection: every traffic figure is unmeasured, not zero. ${advice}`)
+    if (traffic.webBotAuthCoverage === WebBotAuthCoverages.full) {
+      console.log('  The Worker reported across this window. No AI traffic was recorded.')
+    } else {
+      console.log(`  No traffic was ever stored for this selection: every traffic figure is unmeasured, not zero. ${advice}`)
+    }
   } else {
-    if (traffic.coverageStart > result.window.since) console.log(`  Traffic recording began ${traffic.coverageStart}; earlier hours read 0 because nothing was recording.`)
+    if (traffic.coverageStart > result.window.since) {
+      console.log(traffic.webBotAuthCoverage === undefined
+        ? `  Traffic recording began ${traffic.coverageStart}; earlier hours read 0 because nothing was recording.`
+        : `  The first stored traffic hour was ${traffic.coverageStart}. Web Bot Auth coverage is tracked separately.`)
+    }
     // The newest sync, then the first hour some selected source has not
     // delivered. Several causes can set that hour (a source that stopped, one
     // that never synced, a queue whose next pull can bring earlier requests),

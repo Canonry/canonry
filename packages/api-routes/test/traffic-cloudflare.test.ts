@@ -504,6 +504,7 @@ describe('POST /traffic/cloudflare/ingest', () => {
     expect(source.lastWorkerVersion).toBe(CURRENT_CLOUDFLARE_WORKER_VERSION)
     // The Worker reported a request without a Web Bot Auth signature.
     expect(source.webBotAuthFirstReportedAt).toBe(source.lastSyncedAt)
+    expect(source.webBotAuthCoverageStartedAt).toBe(source.lastSyncedAt)
     expect(await statusRow()).toMatchObject({
       state: 'ok', dataThrough: source.lastSyncedAt!.slice(0, 10), dataAgeDays: 0,
       doctorChecks: ['traffic.source.recent-data', 'traffic.source.worker-version'],
@@ -520,12 +521,18 @@ describe('POST /traffic/cloudflare/ingest', () => {
       sourceId, projectId, pathNormalized: '/blog/foo', userAgent: 'GPTBot/1.2',
     }])
 
+    const downgrade = await ingest({
+      body: { schemaVersion: 1, workerVersion: '1.1.0', events: [buildIngestEvent()] },
+    })
+    expect(downgrade.json()).toMatchObject({ acceptedEvents: 1 })
+    expect(storedSource()).toMatchObject({ webBotAuthFirstReportedAt: source.lastSyncedAt, webBotAuthCoverageStartedAt: null })
     const upgrade = await ingest({
       body: { schemaVersion: 1, workerVersion: '1.4.2', events: [buildIngestEvent()] },
     })
     expect(upgrade.statusCode).toBe(200)
     expect(storedSource()).toMatchObject({
       lastWorkerVersion: '1.4.2', webBotAuthFirstReportedAt: source.lastSyncedAt,
+      webBotAuthCoverageStartedAt: storedSource().lastSyncedAt,
     })
   })
 
@@ -960,7 +967,7 @@ describe('POST /traffic/cloudflare/ingest', () => {
 
     h.db
       .update(trafficSources)
-      .set({ lastEventIds: [] })
+      .set({ lastEventIds: [], lastSyncedAt: '2026-08-01T10:00:00.000Z' })
       .where(eq(trafficSources.id, sourceId))
       .run()
 
@@ -973,7 +980,10 @@ describe('POST /traffic/cloudflare/ingest', () => {
 
     const [crawlerRow] = h.db.select().from(crawlerEventsHourly).all()
     expect(crawlerRow?.hits).toBe(1)
-    expect(storedSource()).toMatchObject({ lastEventIds: [], webBotAuthFirstReportedAt: null })
+    expect(storedSource()).toMatchObject({
+      lastEventIds: [], lastWorkerVersion: '1.1.9+page-views', lastSyncedAt: '2026-08-01T10:00:00.000Z',
+      webBotAuthFirstReportedAt: null, webBotAuthCoverageStartedAt: null,
+    })
 
     const receipts = h.db.select().from(trafficEventReceipts).all()
     expect(receipts).toHaveLength(1)

@@ -294,6 +294,23 @@ describe('canonry traffic pages', () => {
     const connected = (await captureConsole(() => trafficPages('demo', {}))).out
     expect(connected).toContain('  No traffic was ever stored for this selection: every traffic figure is unmeasured, not zero. A selected source has never synced: sync it with `canonry traffic sync demo --source <id>` once it is active; `canonry traffic sources demo` lists the sources and their status.')
     expect(connected.some((line) => line.includes('traffic connect'))).toBe(false)
+
+    // Ordinary Worker deliveries can span the window without producing an AI rollup.
+    const empty = nothingStored(0)
+    mockTrafficPages.mockResolvedValueOnce({
+      ...empty, filters: { ...empty.filters, engine: 'grok' },
+      scope: { ...empty.scope, engine: { label: 'Grok', operator: 'xAI', sweepProviders: [] } },
+      traffic: {
+        ...empty.traffic, webBotAuthCoverage: 'full',
+        aiCrawlerHits: 0, aiCrawlerVerifiedHits: 0, searchEngineCrawlerHits: null, aiUserFetchHits: 0,
+        aiReferralArrivals: 0, aiReferralOrganicArrivals: 0, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0,
+        redirectHops: { ...noHops, searchEngineCrawler: null },
+      },
+    })
+    const covered = (await captureConsole(() => trafficPages('demo', { engine: 'grok' }))).out.join('\n')
+    expect(covered).toContain('Web Bot Auth coverage is full')
+    expect(covered).toContain('AI user fetches:              0')
+    expect(covered).not.toContain('every traffic figure is unmeasured')
   })
 
   it('format=text shows class columns as — when the project cannot classify, and notes Advanced scope and both-class answers', async () => {

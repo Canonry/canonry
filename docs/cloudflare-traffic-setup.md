@@ -126,7 +126,7 @@ The Worker automatically checks [Web Bot Auth](https://developers.cloudflare.com
 - **Grok Bot** can look like an ordinary Chrome browser. Open **Journeys → Agent requests** or run `cnry traffic agent-journeys <project> --agent xai-grok-browser --trust verified`. This works without `--forward-page-views`.
 - **YouBot and ExaSearchBot** appear as verified crawlers in **Server traffic**. Run `cnry traffic events <project> --kind crawler` to see which key verified each signed request group.
 
-For each source, Canonry records when it first accepts an event from Worker 1.2.0 or later. Any accepted event establishes support, even an unsigned visit. For Queue delivery, this is the time Canonry pulls the event. A Queue reset cannot extend coverage.
+For each source, Canonry records when it first accepts an event from Worker 1.2.0 or later. Any accepted event establishes support, even an unsigned visit. For Queue delivery, this is the time Canonry pulls the event. A Queue reset cannot extend coverage. A pause, Queue or account replacement, or accepted event from an older Worker ends the current period. A fresh delivery from a capable Worker starts a new one.
 
 In `traffic pages --engine grok`, check `traffic.webBotAuthCoverage` before interpreting browser fetches.
 
@@ -134,7 +134,7 @@ In `traffic pages --engine grok`, check `traffic.webBotAuthCoverage` before inte
 | --- | --- | --- |
 | `unmeasured` | No active, capable source reported in or across the window. | `—` or JSON `null` |
 | `partial` | A source reported during the window, but no single source spans it. | `—` or JSON `null` |
-| `full` | One connected, capable source first reported by the start and delivered through the exclusive end. Queue delivery accounts for backlog and a 30-minute delay. | `0` |
+| `full` | One connected, capable source began its current reporting period by the start and delivered through the exclusive end. Queue delivery accounts for backlog and a 30-minute delay. | `0` |
 
 The report reads whole UTC hours. The current hour is still open, so a window through now can be partial. Earlier hits, including late Queue deliveries and hits on archived sources, still count.
 

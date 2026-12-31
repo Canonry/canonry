@@ -334,7 +334,7 @@ function selectedSources(db: DatabaseClient, projectId: string, sourceId: string
     configJson: trafficSources.configJson,
     lastSyncedAt: trafficSources.lastSyncedAt,
     lastWorkerVersion: trafficSources.lastWorkerVersion,
-    webBotAuthFirstReportedAt: trafficSources.webBotAuthFirstReportedAt,
+    webBotAuthCoverageStartedAt: trafficSources.webBotAuthCoverageStartedAt,
     createdAt: trafficSources.createdAt,
     queueBacklogCount: trafficSources.queueBacklogCount,
     queueBacklogObservedAt: trafficSources.queueBacklogObservedAt,
@@ -361,7 +361,7 @@ function signatureCoverageOf(workers: SelectedSource[], queueUnread: ReadonlyMap
     return signedWorkerCoverage(
       source.status === TrafficSourceStatuses.connected,
       workerReportsWebBotAuth(source.lastWorkerVersion),
-      source.webBotAuthFirstReportedAt === null ? null : Date.parse(source.webBotAuthFirstReportedAt),
+      source.webBotAuthCoverageStartedAt === null ? null : Date.parse(source.webBotAuthCoverageStartedAt),
       synced, queueUnread.get(source.id) ?? synced, since, until,
     )
   }))

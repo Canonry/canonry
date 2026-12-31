@@ -209,6 +209,11 @@ Record the server receipt time once, with the first accepted event from a Worker
 that supports Web Bot Auth. Leave legacy rows NULL until then. The last Worker
 version and sync time cannot establish when coverage began.
 
+Migration 247 leaves `traffic_sources.web_bot_auth_coverage_started_at` NULL
+until a fresh supported report starts the current period. A pause, Queue change
+or Worker downgrade clears only the current period. Preserve the first report
+for the lifetime of the source.
+
 Migration 232 adds `traffic_log_import_hours`, the access-log import ledger: one
 row per project and UTC hour an import read, `fingerprints` a BLOB of the sorted
 8-byte fingerprints of the AI lines imported for that hour, `line_count` how

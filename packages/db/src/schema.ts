@@ -3173,6 +3173,8 @@ export const trafficSources = sqliteTable('traffic_sources', {
   lastWorkerVersion: text('last_worker_version'),
   /** Server receipt time of the first accepted event from a Worker that supports Web Bot Auth. */
   webBotAuthFirstReportedAt: text('web_bot_auth_first_reported_at'),
+  /** First supported report since the last pause, Queue change or Worker downgrade. */
+  webBotAuthCoverageStartedAt: text('web_bot_auth_coverage_started_at'),
   // Pull adapters use this durable, owner-bound lease to prevent a manual
   // sync and the scheduler from consuming the same source concurrently.
   // Both fields are nullable so pre-lease sources remain immediately valid.

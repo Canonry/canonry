@@ -26,6 +26,7 @@ import { planScannerBursts, saveScannerBursts } from './agent-scanner-bursts.js'
 import { planAiReferralArrivals, planSocialReferralArrivals, saveAiReferralArrivals, saveSocialReferralArrivals } from './ai-referral-arrivals.js'
 import { addLikelyFakeAgentHits } from './likely-fake-agent-rollup.js'
 import { workerReportsPageViews } from './cloudflare-worker-version.js'
+import { isCloudflareDirectPush } from './traffic-recording.js'
 import { withoutRequestsLogImportsCovered } from './traffic-log-import.js'
 
 // Signatures expire after five minutes. Keep receipts for one additional
@@ -228,6 +229,17 @@ export interface WriteTrafficEventBatchResult {
 
 function startsWebBotAuthCoverage(isWorker: boolean, recordedAt: string | null, acceptedReport: boolean): boolean {
   return isWorker && recordedAt === null && acceptedReport
+}
+
+function advancesTrafficProgress(directPush: boolean, claimedCount: number): boolean {
+  return !directPush || claimedCount > 0
+}
+
+// A mixed Queue pull proves that support was seen, but cannot establish
+// which Worker is still deployed. Wait for the next capable-only delivery.
+function currentWebBotAuthStart(start: string | null, supported: boolean, older: boolean, receipt: string): string | null {
+  if (older) return null
+  return start === null && supported ? receipt : start
 }
 
 function observedUtcHourBounds(observedAt: string): { start: string; end: string } | null {
@@ -655,6 +667,9 @@ export function writeTrafficEventBatch(
       }
     }
 
+    // A push retry says nothing about a new request. Queue pulls still
+    // observe the backlog even when every message was already counted.
+    if (!advancesTrafficProgress(source !== undefined && isCloudflareDirectPush(source), claimedEvents.length)) return
     const update = typeof opts.sourceUpdate === 'function' ? opts.sourceUpdate(source) : opts.sourceUpdate
     // AI-only Workers do not forward ordinary browser visits.
     if (source?.sourceType !== TrafficSourceTypes.cloudflare || workerReportsPageViews(update.lastWorkerVersion ?? source.lastWorkerVersion)) {
@@ -663,14 +678,21 @@ export function writeTrafficEventBatch(
     // The source lock makes this a write-once observation. Replays and
     // non-Worker imports cannot start coverage, including on migrated rows.
     const reports = opts.webBotAuthReports
+    const supported = reports !== undefined && claimedEvents.some(event => reports.has(event))
     const firstReport = startsWebBotAuthCoverage(
       source?.sourceType === TrafficSourceTypes.cloudflare,
       source?.webBotAuthFirstReportedAt ?? null,
-      reports !== undefined && claimedEvents.some(event => reports.has(event)),
+      supported,
     )
     tx
       .update(trafficSources)
-      .set(firstReport ? { ...update, webBotAuthFirstReportedAt: opts.receivedAt } : update)
+      .set({
+        ...update,
+        webBotAuthFirstReportedAt: firstReport ? opts.receivedAt : undefined,
+        webBotAuthCoverageStartedAt: reports && source?.sourceType === TrafficSourceTypes.cloudflare
+          ? currentWebBotAuthStart(source.webBotAuthCoverageStartedAt, supported, claimedEvents.some(event => !reports.has(event)), opts.receivedAt)
+          : undefined,
+      })
       .where(eq(trafficSources.id, opts.sourceId))
       .run()
   })

@@ -2847,12 +2847,15 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           const status = trafficConnectStatus(tx, project.id, currentSameModeSource)
           if (currentSameModeSource) {
             const queueConfigChanged = !isDeepStrictEqual(currentSameModeSource.configJson, config)
+            const queueReplaced = currentSameModeSource.configJson.accountId !== accountId
+              || currentSameModeSource.configJson.queueId !== queueId
             tx.update(trafficSources).set({
               displayName: displayName ?? currentSameModeSource.displayName,
               status,
               lastError: null,
               configJson: config,
               ingestTokenHash: null,
+              ...(queueReplaced ? { lastWorkerVersion: null, webBotAuthCoverageStartedAt: null } : {}),
               ...(queueConfigChanged ? {
                 queueBacklogCount: null,
                 queueBacklogObservedAt: null,
@@ -3169,7 +3172,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       for (const sibling of siblings) {
         if (sibling.id === target.id || sibling.status === TrafficSourceStatuses.archived) continue
         tx.update(trafficSources).set({
-          status: TrafficSourceStatuses.paused, updatedAt: now,
+          status: TrafficSourceStatuses.paused, webBotAuthCoverageStartedAt: null, updatedAt: now,
         }).where(eq(trafficSources.id, sibling.id)).run()
       }
       tx.update(trafficSources).set({

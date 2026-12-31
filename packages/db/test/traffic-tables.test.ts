@@ -868,7 +868,7 @@ test('traffic sync lease migration adds nullable per-source lease fields without
   expect(row.syncLeaseExpiresAt).toBeNull()
 })
 
-test('upgrading a Queue source preserves its Worker version and leaves backlog and Web Bot Auth coverage unknown', () => {
+test('upgrading a Queue source preserves its Worker version and first report without inferring current coverage', () => {
   const db = createSchemaFixture(135)
   seedProject(db)
   const now = '2026-08-11T12:00:00.000Z'
@@ -883,21 +883,31 @@ test('upgrading a Queue source preserves its Worker version and leaves backlog a
   )
   expect(backlogMigration).toMatchObject({ version: 136 })
 
-  migrate(db)
-  const [legacy] = db.select().from(trafficSources).where(eq(trafficSources.id, 'src_pre_backlog')).all()
+  migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version <= 246))
+  const [legacy] = db.select({
+    queueBacklogCount: trafficSources.queueBacklogCount,
+    queueBacklogObservedAt: trafficSources.queueBacklogObservedAt,
+    lastWorkerVersion: trafficSources.lastWorkerVersion,
+    lastSyncedAt: trafficSources.lastSyncedAt,
+    webBotAuthFirstReportedAt: trafficSources.webBotAuthFirstReportedAt,
+  }).from(trafficSources).where(eq(trafficSources.id, 'src_pre_backlog')).all()
   expect(legacy.queueBacklogCount).toBeNull()
   expect(legacy.queueBacklogObservedAt).toBeNull()
   expect(legacy.lastWorkerVersion).toBe('1.2.0')
   expect(legacy.lastSyncedAt).toBe(now)
   expect(legacy.webBotAuthFirstReportedAt).toBeNull()
 
-  db.update(trafficSources)
-    .set({ queueBacklogCount: 125, queueBacklogObservedAt: now })
-    .where(eq(trafficSources.id, 'src_pre_backlog'))
-    .run()
+  db.run(sql`
+    UPDATE traffic_sources
+    SET queue_backlog_count = 125, queue_backlog_observed_at = ${now}, web_bot_auth_first_reported_at = ${now}
+    WHERE id = 'src_pre_backlog'
+  `)
+  migrate(db)
   const [observed] = db.select().from(trafficSources).where(eq(trafficSources.id, 'src_pre_backlog')).all()
   expect(observed.queueBacklogCount).toBe(125)
   expect(observed.queueBacklogObservedAt).toBe(now)
+  expect(observed.webBotAuthFirstReportedAt).toBe(now)
+  expect(observed.webBotAuthCoverageStartedAt).toBeNull()
 })
 
 test('WordPress pending-window migration leaves old cursors explicitly unmarked', () => {

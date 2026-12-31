@@ -524,9 +524,9 @@ describe('GET /projects/:name/traffic/pages', () => {
       return (await readBody(`${WINDOW}&engine=grok${scope}`)).traffic.aiUserFetchHits
     }
     expect(await grok()).toBeNull()
-    // An upgraded database can have a version without a known first report.
+    // A lifetime first report alone cannot establish the current coverage period.
     db.update(trafficSources).set({
-      status: 'connected', createdAt: SINCE, lastSyncedAt: hour(5), lastWorkerVersion: '1.2.0+page-views',
+      status: 'connected', createdAt: SINCE, lastSyncedAt: hour(5), lastWorkerVersion: '1.2.0+page-views', webBotAuthFirstReportedAt: SINCE,
     }).where(eq(trafficSources.id, 'signed')).run()
     crawler('/shop', 'xai-grok-bot', 3, { operator: 'xAI', sourceId: 'signed' })
     crawler('/pricing', 'xai-grok-bot', 1, { operator: 'xAI', sourceId: 'signed', tsHour: hour(5) })
@@ -534,7 +534,7 @@ describe('GET /projects/:name/traffic/pages', () => {
     expect(unknown.traffic.aiUserFetchHits).toBeNull()
     expect(unknown.nextCursor).not.toBeNull()
     db.update(trafficSources).set({
-      webBotAuthFirstReportedAt: hour(4, 5), lastSyncedAt: '2026-10-04T05:01:00.000Z',
+      webBotAuthCoverageStartedAt: hour(4, 5), lastSyncedAt: '2026-10-04T05:01:00.000Z',
     }).where(eq(trafficSources.id, 'signed')).run()
     // A minute inside a month establishes neither empty fetches nor empty hops.
     const month = await readBody(`since=${SINCE}&until=2026-10-30&engine=grok`)
@@ -577,7 +577,7 @@ describe('GET /projects/:name/traffic/pages', () => {
       id: 'queue', projectId, sourceType: 'cloudflare', displayName: 'Worker queue', status: 'connected',
       configJson: { deliveryMode: 'queue-pull', queueId: 'queue-1' }, lastWorkerVersion: '1.2.0',
       createdAt: '2026-09-01T00:00:00.000Z', updatedAt: hour(5), lastSyncedAt: hour(5),
-      webBotAuthFirstReportedAt: '2026-09-30T22:00:00.000Z',
+      webBotAuthCoverageStartedAt: '2026-09-30T22:00:00.000Z',
       queueBacklogCount: 0, queueBacklogObservedAt: '2026-09-30T23:00:00.000Z',
     }).run()
     expect(await grok('queue')).toBeNull()
@@ -1552,8 +1552,8 @@ describe('GET /projects/:name/traffic/pages', () => {
       createdAt: SINCE, updatedAt: WRITTEN,
     } as const
     db.insert(trafficSources).values([
-      { ...worker, id: 'early', displayName: 'Early', webBotAuthFirstReportedAt: SINCE, lastSyncedAt: hour(3) },
-      { ...worker, id: 'late', displayName: 'Late', webBotAuthFirstReportedAt: hour(5), lastSyncedAt: hour(8, 1) },
+      { ...worker, id: 'early', displayName: 'Early', webBotAuthCoverageStartedAt: SINCE, lastSyncedAt: hour(3) },
+      { ...worker, id: 'late', displayName: 'Late', webBotAuthCoverageStartedAt: hour(5), lastSyncedAt: hour(8, 1) },
     ]).run()
     userFetch('/locations/harbor', 1, 200, hour(2), 'early', { botId: 'xai-grok-browser', operator: 'xAI' })
     crawler('/locations/bayside', 'xai-grok-bot', 2, { operator: 'xAI', sourceId: 'late', tsHour: hour(6) })

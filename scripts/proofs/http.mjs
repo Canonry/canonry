@@ -25,6 +25,14 @@ export const httpRules = [
   route('traffic-event-ingest.ts', 'startsWebBotAuthCoverage(isWorker, recordedAt, acceptedReport)', [
     '!outcome === (!isWorker || recordedAt !== null || !acceptedReport)',
   ]),
+  route('traffic-event-ingest.ts', 'advancesTrafficProgress(directPush, claimedCount)', [
+    '!outcome === (directPush && claimedCount <= 0)',
+  ]),
+  route('traffic-event-ingest.ts', 'currentWebBotAuthStart(start, supported, older, receipt)', [
+    'older ==> outcome === null',
+    '!older && start !== null ==> outcome === start',
+    '!older && start === null ==> (supported ? outcome === receipt : outcome === null)',
+  ], { output: 'string | null' }),
   route('traffic-pages.ts', 'signedWorkerCoverage(connected, supported, firstReport, synced, through, since, until)', [
     '(outcome === "unmeasured") === (!connected || !supported || firstReport === null || firstReport >= until || synced < since)',
     'outcome !== "unmeasured" ==> ((outcome === "full") === (firstReport !== null && firstReport <= since && through >= until))',

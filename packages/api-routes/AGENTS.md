@@ -1209,6 +1209,8 @@ with raw IDs kept transient. `enforceJourneyRetention` also sweeps the dedicated
 Start Web Bot Auth coverage only on the first claimed event from a capable
 Worker. Match by normalized event identity because one Queue pull can mix
 versions and repeat IDs. Write the receipt time once in the source transaction.
+Keep the first report across interruptions. Clear the current period on a pause,
+Queue replacement or older Worker delivery. Replays cannot renew push coverage.
 A signature-only zero requires a single capable source spanning all requested
 hours, including Queue backlog and lag. Preserve recorded hits and bind
 `webBotAuthCoverage` to the page cursor. These bounds do not prove uptime.

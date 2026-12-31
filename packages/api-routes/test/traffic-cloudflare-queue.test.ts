@@ -189,7 +189,7 @@ describe('Cloudflare Queue pull lifecycle', () => {
       vi.setSystemTime(new Date(firstReport))
       const lagging = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
       expect(lagging.statusCode, lagging.body).toBe(200)
-      expect(source()).toMatchObject({ lastWorkerVersion: '1.1.0', webBotAuthFirstReportedAt: firstReport })
+      expect(source()).toMatchObject({ lastWorkerVersion: '1.1.0', webBotAuthFirstReportedAt: firstReport, webBotAuthCoverageStartedAt: null })
       const partial = await pages()
       expect([partial.traffic.partialFrom, partial.pagingUntil]).toEqual(['2026-10-01T00:00:00.000Z', null])
       expect(partial.nextCursor).not.toBeNull()
@@ -201,7 +201,7 @@ describe('Cloudflare Queue pull lifecycle', () => {
       vi.setSystemTime(new Date('2026-10-05T12:10:00.000Z'))
       const drained = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
       expect(drained.statusCode, drained.body).toBe(200)
-      expect(source()).toMatchObject({ lastWorkerVersion: CURRENT_CLOUDFLARE_WORKER_VERSION, webBotAuthFirstReportedAt: firstReport })
+      expect(source()).toMatchObject({ lastWorkerVersion: CURRENT_CLOUDFLARE_WORKER_VERSION, webBotAuthFirstReportedAt: firstReport, webBotAuthCoverageStartedAt: '2026-10-05T12:10:00.000Z' })
       const caughtUp = await pages()
       expect([caughtUp.traffic.partialFrom, caughtUp.pagingUntil]).toEqual(['2026-10-05T11:00:00.000Z', '2026-10-05T10:00:00.000Z'])
     } finally { await h.app.close(); h.db.$client.close(); vi.useRealTimers() }
@@ -211,12 +211,15 @@ describe('Cloudflare Queue pull lifecycle', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-10-05T09:30:00.000Z'))
     const h = await harness({
-      queuePull: async () => ({ messages: queueMessages(1, crypto.randomUUID()), messageBacklogCount: 0, skippedUnleasedMessageCount: 0 }),
+      queuePull: async client => ({ messages: client.queueId === 'queue-1' ? queueMessages(1, 'source-a') : [], messageBacklogCount: 0, skippedUnleasedMessageCount: 0 }),
       queueAck: async (_client, options) => ({ acknowledgedLeaseIds: options.acks, retriedLeaseIds: [], warningCount: 0 }),
     })
     try {
       const { sourceId, synced } = await connectAndSync(h)
       expect(synced.statusCode, synced.body).toBe(200)
+      const source = () => h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
+      const original = '2026-10-05T09:30:00.000Z'
+      expect(source().webBotAuthCoverageStartedAt).toBe(original)
       const recordedThrough = async () => {
         const response = await h.app.inject(`/api/v1/projects/test-project/traffic/events?since=2026-08-11T00:00:00Z&until=2026-10-06T00:00:00Z&granularity=day`)
         expect(response.statusCode, response.body).toBe(200)
@@ -244,6 +247,10 @@ describe('Cloudflare Queue pull lifecycle', () => {
       const pulled = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
       expect(pulled.statusCode, pulled.body).toBe(200)
       expect(await recordedThrough()).toBe('2026-10-05T12:10:00.000Z')
+      // The replacement Queue is empty. Its pull never observed a Worker.
+      expect(source()).toMatchObject({
+        lastWorkerVersion: null, webBotAuthFirstReportedAt: original, webBotAuthCoverageStartedAt: null,
+      })
       expect((await pages()).traffic).toMatchObject({ sourcesNeverSynced: 0, partialFrom: '2026-10-05T11:00:00.000Z' })
     } finally {
       await h.app.close()
@@ -279,6 +286,9 @@ describe('Cloudflare Queue pull lifecycle', () => {
     const h = await harness()
     const direct = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: {} })
     const directId = JSON.parse(direct.payload).sourceId as string
+    const firstReport = '2026-08-11T12:00:00.000Z'
+    h.db.update(trafficSources).set({ webBotAuthFirstReportedAt: firstReport, webBotAuthCoverageStartedAt: firstReport })
+      .where(eq(trafficSources.id, directId)).run()
     const staged = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: queuePayload })
 
     expect(staged.statusCode).toBe(200)
@@ -342,6 +352,9 @@ describe('Cloudflare Queue pull lifecycle', () => {
 
     const directActivated = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${directId}/activate` })
     expect(directActivated.statusCode).toBe(200)
+    expect(h.db.select().from(trafficSources).where(eq(trafficSources.id, directId)).get()).toMatchObject({
+      webBotAuthFirstReportedAt: firstReport, webBotAuthCoverageStartedAt: null,
+    })
     expect(h.db.select().from(schedules).where(eq(schedules.kind, SchedulableRunKinds['traffic-sync'])).all()).toHaveLength(0)
 
     const directCredential = h.credentials.get(directId)!
