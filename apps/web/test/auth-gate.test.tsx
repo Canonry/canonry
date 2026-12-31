@@ -102,7 +102,7 @@ function dashboardFallback(urlStr: string) {
   if (urlStr.includes('/projects/') && urlStr.endsWith('/overview')) return jsonResponse({}, 404)
   if (urlStr.includes('/run-admission')) return jsonResponse({ refused: false, retryAfter: null, providers: {} })
   if (urlStr.includes('/runs/attention')) return jsonResponse({ since: '2026-01-01T00:00:00.000Z', items: [] })
-  if (urlStr.includes('/runs')) return jsonResponse([])
+  if (urlStr.includes('/runs') || urlStr.endsWith('/schedules')) return jsonResponse([])
   return jsonResponse({})
 }
 
