@@ -1165,6 +1165,8 @@ key narrower than administrator, ask an administrator to choose the site in
 
 ```bash
 cnry google connect <project>                          # initiate OAuth flow; without a saved Google app, signs in read-only with Canonry's own (https or localhost)
+cnry google sign-ins <project>                         # Google accounts other websites here already use (administrator key; --type ga4 for Analytics)
+cnry google connect <project> --from-project <other>    # use that account, no browser; then set the property (administrator key)
 cnry google disconnect <project>                       # disconnect GSC
 cnry google status <project>                           # connection status
 cnry google properties <project>                       # list websites and platform profiles (administrator key)

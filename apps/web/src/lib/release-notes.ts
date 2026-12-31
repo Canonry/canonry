@@ -39,10 +39,10 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     version: '7.211.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'One click GSC, GA, Bing setup',
-      text: 'Sign in during project setup or in Settings, and your data starts syncing. Read-only, no developer account needed.',
+      text: 'Sign in during project setup or in Settings, and your data starts syncing. Read-only, no developer account needed. Your next website can use the same Google account without signing in again.',
     }, {
       title: 'A simpler AI engine step',
-      text: 'AI Visibility setup starts with Gemini and keeps the other engines one click away. One OpenRouter or cloro key covers several AI apps, and you pick which ones each project checks.',
+      text: 'AI Visibility setup starts with Gemini and keeps the other engines one click away. DataForSEO is new: one login brings ChatGPT, Gemini and Google AI Mode answers. Settings lists every engine in one place.',
     }, {
       title: 'See what Canonry and your AI agent can do',
       text: 'After setup, a popup shows the project features and workflows to copy into your AI agent, such as where competitors get cited and your top site fixes. Open it any time with “See what Canonry can do” on the setup page.',
