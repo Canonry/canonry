@@ -1,4 +1,4 @@
-/** Runs inside the generated Worker, in waitUntil. No request or key state crosses invocations. */
+/** Runs inside the generated Worker. Only validated public directories enter the edge cache. */
 import { isRetryableHttpError, withRetry } from '@canonry/canonry-contracts'
 import { component, verifySignature } from 'http-message-sig'
 import { isInnerList, parseDictionary } from 'structured-headers'
@@ -49,7 +49,9 @@ function freshLabel(headers: Headers, observed: number): string | undefined {
     if (typeof created !== 'number' || typeof expires !== 'number' || !currentSignature(created, expires, observed)) return undefined
     selected = label
   }
-  return selected
+  if (!selected) return undefined
+  const signature = parseDictionary(headers.get('signature') ?? '').get(selected)?.[0]
+  return signature instanceof ArrayBuffer && signature.byteLength === 64 ? selected : undefined
 }
 
 async function fetchDirectory(url: string): Promise<Response> {
@@ -59,7 +61,7 @@ async function fetchDirectory(url: string): Promise<Response> {
     // workerd supports manual or follow. Only a 200 from this origin is eligible.
     redirect: 'manual' as const,
     headers: { accept: DIRECTORY_TYPE },
-    cf: { cacheTtlByStatus: { '200': 60, '201-599': -1 } },
+    cache: 'no-store' as const,
   }
   return withRetry(async () => {
     const response = await fetch(url, options)
@@ -92,9 +94,10 @@ async function directoryBytes(response: Response): Promise<Uint8Array<ArrayBuffe
 
 type DirectoryKey = JsonWebKey & { nbf?: number, exp?: number }
 
-async function matchingKey(bytes: Uint8Array, keyId: string, observed: number): Promise<WebBotVerifier | undefined> {
+async function directoryKey(bytes: Uint8Array, keyId: string, observed: number): Promise<WebBotVerifier | undefined> {
   const directory = JSON.parse(new TextDecoder().decode(bytes)) as { keys?: (DirectoryKey | null)[] }
   if (!Array.isArray(directory.keys) || directory.keys.length > 32) return undefined
+  let first: WebBotVerifier | undefined
   for (const key of directory.keys) {
     if (key?.kty !== 'OKP' || key.crv !== 'Ed25519' || key.d !== undefined || typeof key.x !== 'string') continue
     if (key.nbf !== undefined && !Number.isSafeInteger(key.nbf)) continue
@@ -105,20 +108,47 @@ async function matchingKey(bytes: Uint8Array, keyId: string, observed: number): 
     try {
       const verifier = await verifierFromJWK(key)
       if (verifier.keyid === keyId) return verifier
+      first ??= verifier
     } catch {
       continue
     }
   }
-  return undefined
+  // Even an unknown request key can warm a cold cache if a published
+  // key authenticates the directory. It cannot authenticate that request.
+  return first
 }
 
-async function directoryVerifier(agent: string, keyId: string, observed: number): Promise<WebBotVerifier | undefined> {
+function directoryTtl(created: number, expires: number, now: number): number {
+  if (created >= expires || expires <= now) return 0
+  return expires - now < 60 ? expires - now : 60
+}
+
+// Named cache prevents collisions with public site routes. Never reuse a
+// visitor request as a key or propagate the directory server's cookies.
+async function storeDirectory(cache: Cache, key: string, response: Response, bytes: Uint8Array<ArrayBuffer>, ttl: number) {
+  const headers = new Headers({ 'cache-control': 'public, max-age=' + ttl })
+  for (const name of ['content-type', 'signature-input', 'signature', 'content-digest']) {
+    const value = response.headers.get(name)
+    if (value !== null) headers.set(name, value)
+  }
+  await cache.put(key, new Response(bytes, { headers }))
+}
+
+async function directoryVerifier(agent: string, keyId: string, observed: number, site: string): Promise<WebBotVerifier | undefined> {
   if (!/^[\w-]{43}$/.test(keyId)) return undefined
   const url = agent + HTTP_MESSAGE_SIGNATURES_DIRECTORY
-  const response = await fetchDirectory(url)
+  const cacheKey = new URL('/.well-known/canonry-web-bot-auth/' + encodeURIComponent(agent), site).href
+  const cache = typeof caches === 'undefined' ? undefined : await caches.open('canonry-web-bot-auth-v1').catch(() => undefined)
+  const cached = await cache?.match(cacheKey).catch(() => undefined)
+  const response = cached ?? await fetchDirectory(url)
+  // Recheck the binding, digest and key on every hit. A new key ID never
+  // forces a second fetch while an earlier directory is still cached.
+  if (response.status !== 200) return undefined
   const bytes = await directoryBytes(response)
-  const verifier = await matchingKey(bytes, keyId, observed)
+  const verifier = await directoryKey(bytes, keyId, observed)
   if (!verifier) return undefined
+  const requested = verifier.keyid === keyId
+  if (!requested && (cached || !cache)) return undefined
   const digest = response.headers.get('content-digest')
   if (digest !== null) {
     const sha256 = parseDictionary(digest).get('sha-256')?.[0]
@@ -131,8 +161,13 @@ async function directoryVerifier(agent: string, keyId: string, observed: number)
   // A rotating directory has a separate binding for each key. YouBot still
   // signs the request authority in the earlier profile without the req flag.
   const inputs = parseDictionary(response.headers.get('signature-input') ?? '')
+  // Do not cache when a binding depends on a field that would be rewritten
+  // or removed (e.g. Date, Cache-Control or a cookie).
+  const cacheable = [...inputs.values()].every(([components, params]) =>
+    params.get('tag') !== DIRECTORY_TAG || (Array.isArray(components) && components.every(([name]) =>
+      name === '@authority' || name === 'content-type' || name === 'content-digest')))
   for (const [label, member] of inputs) {
-    if (!isInnerList(member) || member[1].get('keyid') !== keyId || member[1].get('tag') !== DIRECTORY_TAG) continue
+    if (!isInnerList(member) || member[1].get('keyid') !== verifier.keyid || member[1].get('tag') !== DIRECTORY_TAG) continue
     const legacy = member[0].some(([name, params]) => name === '@authority' && !params.has('req'))
     const message = legacy
       ? new Request(url, { headers: response.headers })
@@ -150,10 +185,14 @@ async function directoryVerifier(agent: string, keyId: string, observed: number)
       },
       resolveVerifier: () => verifier,
     }).catch(() => undefined)
-    if (!binding || binding.parameters.tag !== DIRECTORY_TAG || binding.parameters.keyid !== keyId) continue
-    if (binding.parameters.created! >= binding.parameters.expires!
-      || binding.parameters.expires! <= Math.floor(Date.now() / 1000)) continue
-    return verifier
+    if (!binding || binding.parameters.tag !== DIRECTORY_TAG || binding.parameters.keyid !== verifier.keyid) continue
+    const ttl = directoryTtl(binding.parameters.created!, binding.parameters.expires!, Math.floor(Date.now() / 1000))
+    if (ttl === 0) continue
+    if (!cached && cache && cacheable) {
+      // Cache availability does not decide whether the request is authentic.
+      await storeDirectory(cache, cacheKey, response, bytes, ttl).catch(() => undefined)
+    }
+    return requested ? verifier : undefined
   }
   return undefined
 }
@@ -173,7 +212,7 @@ export async function evidence(request: Request, agents: readonly string[], obse
       resolver: candidate => {
         // Only the signed dictionary member may select the registered origin.
         const origin = agents.find(agent => agent === candidate.signatureAgent?.uri)
-        return origin ? directoryVerifier(origin, candidate.keyid, observed) : undefined
+        return origin ? directoryVerifier(origin, candidate.keyid, observed, request.url) : undefined
       },
       validate: result => currentSignature(result.created.getTime() / 1000, result.expires.getTime() / 1000, observed),
     })

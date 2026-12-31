@@ -54,6 +54,11 @@ export const integrationsRules = [
   rule('cloudflare-worker/src/web-bot-auth', 'currentSignature(created, expires, observed)', [
     '!outcome === (created >= expires || observed + 10 < created || observed >= expires || created + 300 < observed)',
   ]),
+  rule('cloudflare-worker/src/web-bot-auth', 'directoryTtl(created, expires, now)', [
+    '(outcome === 0) === (created >= expires || now >= expires)',
+    'outcome !== 0 ==> outcome > 0 && outcome <= 60 && outcome <= expires - now',
+    'outcome !== 0 ==> (outcome === 60 || outcome === expires - now)',
+  ], { output: 'number' }),
   rule('cloudflare-worker/src/web-bot-auth', 'activeKey(start, end, observed)', [
     '!outcome === ((start !== undefined && observed < start) || (end !== undefined && observed >= end))',
   ]),

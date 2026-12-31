@@ -384,9 +384,21 @@ describe('generateWorkerScript', () => {
     let badDigest = false
     let multipleDigests = false
     let multipleLabels = false
+    let extraSignedField = false
     let redirect = false
     let failure = 0
     const lookups: string[] = []
+    const entries = new Map<string, Response>()
+    let cacheAvailable = false
+    const storage = {
+      async open() {
+        if (!cacheAvailable) throw new Error('cache unavailable')
+        return {
+          async match(key: string) { return entries.get(key)?.clone() },
+          async put(key: string, response: Response) { entries.set(key, response.clone()) },
+        }
+      },
+    }
     const events: CloudflareEdgeEvent[] = []
     const send = (batch: CloudflareEdgeEventBatch) => { events.push(...batch.events) }
     const fetchMock = async (input: Request | string, init?: RequestInit) => {
@@ -413,7 +425,8 @@ describe('generateWorkerScript', () => {
         ? 'sha-512=:' + createHash('sha512').update(body).digest('base64') + ':, ' + sha256 + ';v=1'
         : sha256
       const base = (origin === you ? '"@authority"' : '"@authority";req') + ': ' + (badBinding ? 'other.test' : host) +
-        (origin === grok ? '\n"content-digest": ' + digest : '')
+        (origin === grok ? '\n"content-digest": ' + digest : '') +
+        (extraSignedField ? '\n"cache-control": private' : '')
       const binding = signed(base, 'http-message-signatures-directory', directoryExpires, directoryCreated)
       if (multipleLabels) {
         const other = signed(base, 'other-purpose')
@@ -424,24 +437,38 @@ describe('generateWorkerScript', () => {
         ...(redirect && { location: 'https://redirect.example.org/' }),
         'content-type': 'application/http-message-signatures-directory+json',
         ...(origin === grok && { 'content-digest': digest }),
+        'set-cookie': 'private=directory-only',
+        'cache-control': 'private',
         ...binding,
       } })
     }
     function worker(deliveryMode: 'direct-push' | 'queue-pull'): GeneratedWorker {
       const source = generateWorkerScript({ ...BASE_OPTS, deliveryMode })
-      return new Function('fetch', 'Date', source.replace('export default', 'return'))(fetchMock, EdgeDate) as GeneratedWorker
+      return new Function('fetch', 'Date', 'caches', source.replace('export default', 'return'))(fetchMock, EdgeDate, storage) as GeneratedWorker
     }
     const queue = worker('queue-pull')
     const push = worker('direct-push')
     const queueEnv = { ...QUEUE_WORKER_ENV, CANONRY_TRAFFIC_QUEUE: { send } }
-    async function visit(agent: string, options: { host?: string, expires?: number, created?: number, userAgent?: string, unsignedAgent?: boolean, dictionary?: boolean, malformed?: boolean, push?: boolean } = {}) {
+    async function visit(agent: string, options: {
+      host?: string, expires?: number, created?: number, userAgent?: string, push?: boolean,
+      unsignedAgent?: boolean, dictionary?: boolean, malformed?: boolean, shortSignature?: boolean,
+      ambiguous?: boolean, unknownKey?: boolean,
+    } = {}) {
       const signer = JSON.stringify(agent)
       const agentField = options.dictionary ? '"signature-agent";key="sig1"' : '"signature-agent"'
       const base = '"@authority": example.com' + (options.unsignedAgent ? '' : '\n' + agentField + ': ' + signer)
       const header = options.dictionary ? 'first="' + you + '", sig1=' + signer : signer
+      const fields = signed(base, 'web-bot-auth', options.expires, options.created)
+      if (options.ambiguous) {
+        fields['signature-input'] += ', ' + fields['signature-input'].replace('sig1=', 'second=')
+        fields.signature += ', ' + fields.signature.replace('sig1=', 'second=')
+      }
+      if (options.unknownKey) fields['signature-input'] = fields['signature-input'].replace(keyId, 'a'.repeat(43))
       const req = new Request('https://' + (options.host ?? 'example.com') + '/shop', { headers: {
         'user-agent': options.userAgent ?? 'Mozilla/5.0 Chrome/151.0.0.0',
-        'signature-agent': options.malformed ? 'sig1=' : header, cookie: 'private=never-forward', ...signed(base, 'web-bot-auth', options.expires, options.created),
+        'signature-agent': options.malformed ? 'sig1=' : header, cookie: 'private=never-forward',
+        ...fields,
+        ...(options.shortSignature && { signature: 'sig1=:AQID:' }),
       } })
       const tasks: Promise<unknown>[] = []
       const response = await (options.push ? push : queue).fetch(
@@ -455,6 +482,8 @@ describe('generateWorkerScript', () => {
     await visit('https://cursorusercontent.com.example.org')
     await visit(grok, { unsignedAgent: true })
     await visit('https://other.test', { dictionary: true })
+    await visit(grok, { shortSignature: true })
+    await visit(grok, { ambiguous: true })
     expect(lookups).toEqual([])
     failure = 503
     await visit(grok)
@@ -494,6 +523,7 @@ describe('generateWorkerScript', () => {
     multipleDigests = true
     await visit(grok)
     expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    cacheAvailable = true
     badDigest = true
     await visit(grok)
     badDigest = false
@@ -513,6 +543,32 @@ describe('generateWorkerScript', () => {
     await visit(you, { userAgent: 'YouBot/1.0', malformed: true })
     expect(events).toHaveLength(5)
     expect(events.at(-1)).not.toHaveProperty('webBotAuth')
+    expect(entries.size).toBe(0)
+
+    extraSignedField = true
+    await visit(grok)
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    expect(entries.size).toBe(0)
+    extraSignedField = false
+    // Cold, warm, a second origin with the same key, then a corrupted hit.
+    // A cache hit never extends the directory binding or bypasses its digest.
+    const cold = lookups.length
+    await visit(you, { unknownKey: true })
+    expect(events).toHaveLength(5)
+    await visit(you)
+    await visit(you, { push: true })
+    directoryExpires = now + 8
+    await visit(grok, { dictionary: true })
+    expect(lookups.slice(cold)).toEqual([you, grok].map(origin => origin + '/.well-known/http-message-signatures-directory'))
+    expect(events.slice(5).map(event => event.webBotAuth)).toEqual([you, you, grok].map(agent => ({ agent, keyId })))
+    expect([...entries.values()].map(response => [
+      response.headers.get('cache-control'), response.headers.get('set-cookie'),
+    ])).toEqual([['public, max-age=60', null], ['public, max-age=8', null]])
+    const [cachedKey, cached] = [...entries].at(-1)!
+    entries.set(cachedKey, new Response(await cached.text() + ' ', { headers: cached.headers }))
+    await visit(grok)
+    expect(events).toHaveLength(8)
+    expect(lookups).toHaveLength(cold + 2)
   })
 
   it('sends the same edge batch to the Queue binding inside waitUntil', async () => {
