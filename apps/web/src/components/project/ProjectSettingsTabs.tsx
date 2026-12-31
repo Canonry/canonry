@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { patchApiV1ProjectsByName } from '@canonry/canonry-api-client'
@@ -32,9 +32,6 @@ export interface ProjectSettingsTabsProps {
   onUpdateProject: (projectName: string, updates: ProjectSettingsPatch) => Promise<void>
   onDeleteProject?: () => Promise<void>
   hasPageTitle?: boolean
-  report?: string
-  open?: string
-  onSelectionChange?: (next: { report?: ProjectSettingsTab; open?: string }) => void
 }
 
 const HASH_TARGETS: Record<string, { tab: ProjectSettingsTab; open?: string }> = {
@@ -82,14 +79,14 @@ function resolveHashTarget(hash: string): { tab: ProjectSettingsTab; open?: stri
   return HASH_TARGETS[cleaned] ?? null
 }
 
-function readWindowSelection(): { report?: string; open?: string; hash: string } {
-  if (typeof window === 'undefined') return { hash: '' }
-  const params = new URLSearchParams(window.location.search)
-  return {
-    report: params.get('report') ?? undefined,
-    open: params.get('open') ?? undefined,
-    hash: window.location.hash,
-  }
+interface Selection { tab: ProjectSettingsTab; open: string | null }
+
+/** The tab and row that the page's address names: a link such as `#ga4`, or what the last click left there. */
+function addressSelection({ search, hash }: { search: unknown; hash: string }): Selection {
+  const target = resolveHashTarget(hash)
+  if (target) return { tab: target.tab, open: target.open ?? null }
+  const { report, open } = (search ?? {}) as { report?: unknown; open?: unknown }
+  return { tab: parseTabName(report) ?? 'project', open: typeof open === 'string' ? open : null }
 }
 
 export function ProjectSettingsTabs({
@@ -97,97 +94,22 @@ export function ProjectSettingsTabs({
   onUpdateProject,
   onDeleteProject,
   hasPageTitle = false,
-  report,
-  open,
-  onSelectionChange,
 }: ProjectSettingsTabsProps) {
   const { canWrite } = useAccount()
   const embed = isEmbed()
   const demo = isPublicDemo()
   const showOperatorTabs = canWrite && !embed && !demo
 
-  const router = useRouter({ warn: false })
+  const router = useRouter()
   const queryClient = useQueryClient()
-  const routerSearch = ((router as { state?: { location?: { search?: unknown } } } | undefined)?.state?.location?.search ?? {}) as {
-    report?: unknown
-    open?: unknown
-  }
 
-  const [windowSelection, setWindowSelection] = useState(readWindowSelection)
+  const [selection, setSelection] = useState(() => addressSelection(router.state.location))
+  // The address decides, so Back, a reload and a link all show what it names.
+  useEffect(() => router.subscribe('onResolved', () => setSelection(addressSelection(router.state.location))), [router])
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined
-    const syncLocation = () => {
-      setWindowSelection(readWindowSelection())
-    }
-    window.addEventListener('hashchange', syncLocation)
-    window.addEventListener('popstate', syncLocation)
-    return () => {
-      window.removeEventListener('hashchange', syncLocation)
-      window.removeEventListener('popstate', syncLocation)
-    }
-  }, [])
-
-  const sanitizeTab = useCallback(
-    (tab: ProjectSettingsTab): ProjectSettingsTab => {
-      if (!showOperatorTabs && (tab === 'connections' || tab === 'client')) {
-        return 'project'
-      }
-      return tab
-    },
-    [showOperatorTabs],
-  )
-
-  const initialWindow = readWindowSelection()
-  const initialHashTarget = resolveHashTarget(initialWindow.hash)
-  const initialTab = sanitizeTab(
-    parseTabName(report) ??
-      parseTabName(routerSearch.report) ??
-      parseTabName(initialWindow.report) ??
-      initialHashTarget?.tab ??
-      'project',
-  )
-  const initialOpen =
-    open ??
-    (typeof routerSearch.open === 'string' ? routerSearch.open : undefined) ??
-    initialWindow.open ??
-    initialHashTarget?.open ??
-    null
-
-  const [localTab, setLocalTab] = useState<ProjectSettingsTab>(initialTab)
-  const [localOpen, setLocalOpen] = useState<string | null>(initialOpen)
-
-  // Keep local state synchronized with hash / popstate changes (including initial deep-links).
-  useEffect(() => {
-    const hashTarget = resolveHashTarget(windowSelection.hash)
-    if (!hashTarget) return
-    const allowedTab = sanitizeTab(hashTarget.tab)
-    setLocalTab(allowedTab)
-    setLocalOpen(allowedTab === hashTarget.tab ? (hashTarget.open ?? null) : null)
-  }, [sanitizeTab, windowSelection.hash])
-
-  // Sync URL search params when router search changes outside controlled props.
-  useEffect(() => {
-    const fromRouterTab = parseTabName(routerSearch.report ?? windowSelection.report)
-    if (fromRouterTab) {
-      const allowed = sanitizeTab(fromRouterTab)
-      setLocalTab(allowed)
-    }
-    const nextOpen =
-      typeof routerSearch.open === 'string'
-        ? routerSearch.open
-        : windowSelection.open
-    if (typeof nextOpen === 'string') {
-      setLocalOpen(nextOpen)
-    }
-  }, [routerSearch.open, routerSearch.report, sanitizeTab, windowSelection.open, windowSelection.report])
-
-  const activeTab = sanitizeTab(
-    parseTabName(report) ??
-      (onSelectionChange === undefined ? localTab : parseTabName(report) ?? localTab),
-  )
-
-  const activeOpenRow = open !== undefined ? (open || null) : localOpen
+  const allowed = showOperatorTabs || (selection.tab !== 'connections' && selection.tab !== 'client')
+  const activeTab = allowed ? selection.tab : 'project'
+  const activeOpenRow = allowed ? selection.open : null
 
   // Scroll an opened row into view when arriving via deep-link/hash.
   useEffect(() => {
@@ -213,41 +135,23 @@ export function ProjectSettingsTabs({
     return base
   }, [showOperatorTabs])
 
-  const pushUrlSelection = useCallback(
-    (nextTab: ProjectSettingsTab, nextOpen: string | null) => {
-      if (onSelectionChange) {
-        onSelectionChange({
-          report: nextTab,
-          open: nextOpen ?? undefined,
-        })
-        return
-      }
-      if (router?.navigate) {
-        void router.navigate({
-          search: ((prev: Record<string, unknown> | undefined) => ({
-            ...(prev ?? {}),
-            report: nextTab === 'project' ? undefined : nextTab,
-            open: nextOpen ?? undefined,
-          })) as never,
-          replace: true,
-          hash: '',
-        })
-      }
-    },
-    [onSelectionChange, router],
-  )
-
-  const handleTabChange = (nextTab: ProjectSettingsTab) => {
-    const allowed = sanitizeTab(nextTab)
-    setLocalTab(allowed)
-    setLocalOpen(null)
-    pushUrlSelection(allowed, null)
+  /** A row opens at once. Another tab waits for the router, which asks first when typed input would be lost. */
+  const select = (next: Selection) => {
+    const sameTab = next.tab === activeTab
+    if (sameTab) setSelection(next)
+    void router.navigate({
+      search: ((prev: Record<string, unknown> | undefined) => ({
+        ...(prev ?? {}),
+        report: next.tab === 'project' ? undefined : next.tab,
+        open: next.open ?? undefined,
+      })) as never,
+      replace: true,
+      hash: '',
+      ignoreBlocker: sameTab,
+    })
   }
-
-  const handleOpenRowChange = (nextOpen: string | null) => {
-    setLocalOpen(nextOpen)
-    pushUrlSelection(activeTab, nextOpen)
-  }
+  const handleTabChange = (tab: ProjectSettingsTab) => select({ tab, open: null })
+  const handleOpenRowChange = (open: string | null) => select({ tab: activeTab, open })
 
   const normalizedProject = useMemo(
     () => ({

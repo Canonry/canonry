@@ -188,18 +188,34 @@ export function ProjectConnectionsTab({
   const [localOpen, setLocalOpen] = useState<string | null>(null)
   const currentOpen = openRowId !== undefined ? openRowId : localOpen
   const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  // Focus waits for the row to close: a source that just connected moves to the other list with it.
+  const focusRow = useRef<string | null>(null)
+  useEffect(() => {
+    const rowId = focusRow.current
+    if (rowId === null || rowId === currentOpen) return
+    focusRow.current = null
+    buttonRefs.current[rowId]?.focus()
+  })
 
   const setRowOpen = (rowId: string, nextOpen: boolean, restoreFocus = false) => {
     const next = nextOpen ? rowId : null
-    if (!nextOpen && restoreFocus) {
-      queueMicrotask(() => buttonRefs.current[rowId]?.focus())
-    }
+    focusRow.current = !nextOpen && restoreFocus ? rowId : null
     setConfirmDisconnect(null)
     setChangingProperty(null)
     setActionError(null)
     setActionNotice(null)
     if (openRowId === undefined) setLocalOpen(next)
     onOpenRowChange?.(next)
+  }
+  // Null once this tab is gone, so work that ends later leaves the next page alone.
+  const shownRow = useRef<string | null>(null)
+  useEffect(() => {
+    shownRow.current = currentOpen
+    return () => { shownRow.current = null }
+  }, [currentOpen])
+  /** Close a row whose work is done, unless the person has already left it. */
+  const closeFinishedRow = (rowId: string) => {
+    if (shownRow.current === rowId) setRowOpen(rowId, false, true)
   }
 
   const [confirmDisconnect, setConfirmDisconnect] = useState<string | null>(null)
@@ -579,8 +595,9 @@ export function ProjectConnectionsTab({
   /** The property is chosen and its first sync is on its way, so the row joins the connected ones. */
   async function finishSignIn(rowId: string, name: string) {
     await refreshAllConnections()
-    setRowOpen(rowId, false, true)
-    addToast({ title: `${name} connected`, tone: 'positive' })
+    closeFinishedRow(rowId)
+    // An Analytics sync can end after the person has opened another project.
+    addToast({ title: `${name} connected`, detail: domain, tone: 'positive' })
   }
 
   async function handleConnectGbp() {
@@ -713,7 +730,7 @@ export function ProjectConnectionsTab({
         getApiV1ProjectsQueryKey({ client: heyClient }),
         items => items?.map(item => (item.name === updated.name ? updated : item)),
       )
-      setRowOpen('c-ga', false, true)
+      closeFinishedRow('c-ga')
       addToast({ title: 'Saved', detail: 'Lead event names updated.', tone: 'positive' })
     } catch (err) {
       setActionError(extractErrorMessage(err))
@@ -734,7 +751,7 @@ export function ProjectConnectionsTab({
       })
       setChangingProperty(null)
       await refreshAllConnections()
-      setRowOpen('c-ga', false, true)
+      closeFinishedRow('c-ga')
       addToast({ title: 'Google Analytics connected', detail: `Property ${id} connected.`, tone: 'positive' })
     } catch (err) {
       setActionError(extractErrorMessage(err))
@@ -759,7 +776,7 @@ export function ProjectConnectionsTab({
           body: { selected: Boolean(gbpDraftSelected[loc.locationName]) },
         })
       }
-      setRowOpen('c-gbp', false, true)
+      closeFinishedRow('c-gbp')
       addToast({ title: 'Saved', detail: 'Business Profile places updated.', tone: 'positive' })
     } catch (err) {
       setActionError(extractErrorMessage(err))
@@ -837,7 +854,7 @@ export function ProjectConnectionsTab({
       })
       setWaFields({})
       await invalidateProjectQueryDomain(queryClient, 'webAnalytics', { projectName })
-      setRowOpen(`c-wa-${descriptor.id}`, false, true)
+      closeFinishedRow(`c-wa-${descriptor.id}`)
       addToast({ title: `${descriptor.displayName} connected`, tone: 'positive' })
     } catch (err) {
       setActionError(extractErrorMessage(err))

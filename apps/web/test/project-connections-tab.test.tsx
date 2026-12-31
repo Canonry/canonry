@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, onTestFinished, test } from 'vitest'
 
@@ -6,15 +7,17 @@ import type { ApiProject } from '../src/api.js'
 import { ProjectConnectionsTab } from '../src/components/project/ProjectConnectionsTab.js'
 import { ProjectSettingsTabs } from '../src/components/project/ProjectSettingsTabs.js'
 import { AccountProvider, type ApiKeyAccess, type SignedInAccount } from '../src/contexts/account-context.js'
+import { getToasts, resetToasts } from '../src/lib/toast-store.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 
 afterEach(() => {
   cleanup()
+  resetToasts()
   delete window.__CANONRY_CONFIG__
 })
 
 const viewer: SignedInAccount = { name: 'Viewer', role: 'viewer' }
-const google = (connectionType: 'gsc' | 'gbp', propertyId: string | null) => ({ id: connectionType, domain: 'harborline.example', connectionType, propertyId, scopes: [] })
+const google = (connectionType: 'gsc' | 'gbp' | 'ga4', propertyId: string | null) => ({ id: connectionType, domain: 'harborline.example', connectionType, propertyId, scopes: [] })
 const place = (id: string, displayName: string) => ({ id, locationName: `locations/${id}`, accountName: 'accounts/1', displayName, selected: true, websiteMatchesProject: true, storefrontAddress: null })
 const refusal = (message: string, details?: unknown, status = 400) => jsonResponse({ error: { code: 'VALIDATION_ERROR', message, details } }, status)
 
@@ -41,6 +44,18 @@ const EMPTY: Record<string, unknown> = {
 
 const project = { id: 'p1', name: 'harborline', canonicalDomain: 'harborline.example', country: 'US', language: 'en', configRevision: 1 }
 
+/** Project settings at an address, which decides the tab and the row that show. */
+function settingsAt(link: string) {
+  const root = createRootRoute()
+  const settings = createRoute({
+    getParentRoute: () => root,
+    path: '/projects/$projectName/settings',
+    component: () => <ProjectSettingsTabs project={{ ...project, locations: [], providers: [], providerModels: {} } as unknown as ApiProject} onUpdateProject={async () => {}} />,
+  })
+  const elsewhere = createRoute({ getParentRoute: () => root, path: '$', component: () => <p>Another page</p> })
+  return createRouter({ routeTree: root.addChildren([settings, elsewhere]), history: createMemoryHistory({ initialEntries: [`/projects/harborline/settings${link}`] }) })
+}
+
 /** With a `link`, Project settings opens from an address such as `#analytics`. */
 function open(answers: Record<string, unknown>, account: SignedInAccount | null = null, link?: string, apiKey?: ApiKeyAccess) {
   const sent: string[] = []
@@ -58,20 +73,15 @@ function open(answers: Record<string, unknown>, account: SignedInAccount | null 
   onTestFinished(restore)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => queryClient.clear())
-  if (link) {
-    window.location.hash = link
-    onTestFinished(() => window.history.replaceState(null, '', window.location.pathname))
-  }
+  const router = settingsAt(link ?? '')
   render(
     <QueryClientProvider client={queryClient}>
       <AccountProvider account={account} apiKey={apiKey}>
-        {link
-          ? <ProjectSettingsTabs project={{ ...project, locations: [] } as unknown as ApiProject} onUpdateProject={async () => {}} />
-          : <ProjectConnectionsTab project={project} />}
+        {link ? <RouterProvider router={router as never} /> : <ProjectConnectionsTab project={project} />}
       </AccountProvider>
     </QueryClientProvider>,
   )
-  return { sent, writes: () => sent.filter(request => request.includes(' ')) }
+  return { sent, writes: () => sent.filter(request => request.includes(' ')), router }
 }
 
 const connected = () => within(screen.getByRole('region', { name: 'Connected' }))
@@ -192,6 +202,84 @@ test('a property that changed meanwhile is not overwritten', async () => {
   fireEvent.click(button('Save'))
   expect((await screen.findByRole('alert')).textContent).toBe('The GA4 connection changed.')
   expect(writes()).toEqual(['POST /ga/connect {"propertyId":"987654321","expectedRevision":"rev-7"}'])
+})
+
+test('the address decides the tab and the row, after a reload and Back too', async () => {
+  const { router } = open({}, null, '?report=connections&open=c-bing')
+  const expanded = () => screen.getAllByRole('button').filter(item => item.getAttribute('aria-expanded') === 'true').map(item => item.id)
+  const bing = await screen.findByRole('button', { name: /Bing Webmaster Tools/ })
+  expect(expanded()).toEqual(['c-bing-trigger'])
+  fireEvent.click(bing)
+  await waitFor(() => expect(router.state.location.search).toEqual({ report: 'connections' }))
+  expect(expanded()).toEqual([])
+  fireEvent.click(screen.getByRole('radio', { name: 'Project' }))
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Not connected' })).toBeNull())
+  expect(router.state.location.search).toEqual({})
+
+  await router.navigate({ to: '.', hash: 'analytics' })
+  await waitFor(() => expect(expanded()).toEqual(['c-ga-trigger']))
+  router.history.back()
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Not connected' })).toBeNull())
+  expect(screen.getByRole('radio', { name: 'Project' }).getAttribute('aria-checked')).toBe('true')
+})
+
+test('another tab asks first when picked engines are not saved', async () => {
+  const { router } = open({
+    '/settings': {
+      google: { configured: false }, bing: { configured: false },
+      providers: [{ name: 'gemini', displayName: 'Gemini', configured: true }],
+      providerCatalog: [{ name: 'gemini', displayName: 'Gemini', mode: 'api', modelConfigurable: true, defaultModel: 'gemini-2.5-flash', knownModels: [], modelValidationPattern: { source: '^gemini-', flags: '' }, modelValidationHint: '' }],
+    },
+    '/measurement-plan': { active: null },
+    '/schedule': refusal('No schedule', undefined, 404),
+    '/measurement-setup': { state: 'not_started', nextAction: 'start_setup', mode: 'none', activeRevision: null, activeSchemaVersion: null, draft: null },
+  }, null, '?report=checks&open=g-all')
+  const picks = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'AI checks ask' })
+  fireEvent.change(picks, { target: { value: 'picked' } })
+  fireEvent.click(screen.getByRole('radio', { name: 'Project' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(picks.isConnected && picks.value).toBe('picked')
+  expect(router.state.location.search).toEqual({ report: 'checks', open: 'g-all' })
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Project' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+  await waitFor(() => expect(picks.isConnected).toBe(false))
+  expect(router.state.location.search).toEqual({})
+})
+
+test.each([{ leaves: true }, { leaves: false }])('a first Analytics sync closes its own row when it ends, and nothing else (leaves: $leaves)', async ({ leaves }) => {
+  let property: string | null = null
+  let finishSync = () => {}
+  const { sent, router } = open({
+    '/google/connections': () => [google('ga4', property)],
+    '/ga/status': () => ({ connected: property !== null, propertyId: property, revision: `rev-${property}` }),
+    '/ga/properties': { properties: [{ propertyId: '123456789', displayName: 'Harborline', accountName: 'Harborline' }] },
+    'POST /ga/connect': () => { property = '123456789'; return { connected: true, propertyId: property } },
+    'POST /ga/sync': () => new Promise(resolve => { finishSync = () => resolve(jsonResponse({ rowCount: 1 })) }),
+  }, null, '#analytics')
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose property' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect and sync' }))
+  await waitFor(() => expect(sent.some(request => request.startsWith('POST /ga/sync'))).toBe(true))
+  expect(sent).toContain('POST /ga/connect {"propertyId":"123456789","expectedRevision":"rev-null"}')
+
+  if (leaves) {
+    fireEvent.click(button(/Bing Webmaster Tools/))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use a key' }))
+    const key = screen.getByLabelText<HTMLInputElement>('API key')
+    fireEvent.change(key, { target: { value: 'typed-meanwhile' } })
+    finishSync()
+    await waitFor(() => expect(getToasts().some(toast => toast.title === 'Google Analytics connected')).toBe(true))
+    expect(key.isConnected).toBe(true)
+    expect(key.value).toBe('typed-meanwhile')
+    expect(router.state.location.search).toEqual({ report: 'connections', open: 'c-bing' })
+    return
+  }
+  finishSync()
+  const row = await waitFor(() => connected().getByRole('button', { name: /Google Analytics/ }))
+  expect(row.getAttribute('aria-expanded')).toBe('false')
+  // The row moved to the other list, and the keyboard went with it.
+  await waitFor(() => expect(document.activeElement).toBe(row))
 })
 
 test('disconnecting Google Analytics asks first and names the connection it showed', async () => {
