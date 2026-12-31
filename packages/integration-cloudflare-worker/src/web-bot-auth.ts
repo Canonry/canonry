@@ -2,7 +2,7 @@
 import { isRetryableHttpError, withRetry } from '@canonry/canonry-contracts'
 import { component, verifySignature } from 'http-message-sig'
 import { isInnerList, parseDictionary } from 'structured-headers'
-import { HTTP_MESSAGE_SIGNATURES_DIRECTORY, verify, type WebBotVerifier } from 'web-bot-auth'
+import { HTTP_MESSAGE_SIGNATURES_DIRECTORY, HTTP_MESSAGE_SIGNATURE_TAG, verify, type WebBotVerifier } from 'web-bot-auth'
 import { verifierFromJWK } from 'web-bot-auth/crypto'
 
 const DIRECTORY_TAG = 'http-message-signatures-directory'
@@ -27,6 +27,25 @@ export function candidate(headers: Headers, agents: readonly string[]): string |
   if (!header || !headers.get('signature') || !headers.get('signature-input')) return undefined
   // Only the registry supplies fetch destinations. No arbitrary URLs or redirects.
   return agents.find(origin => header === JSON.stringify(origin))
+}
+
+// The library applies clockSkew to both expiry and maxAge. Reject stale
+// inputs before resolution and pin verification to that exact label.
+function freshLabel(headers: Headers, observed: number): string | undefined {
+  const inputs = parseDictionary(headers.get('signature-input') ?? '')
+  let selected: string | undefined
+  for (const [label, member] of inputs) {
+    if (!isInnerList(member) || member[1].get('tag') !== HTTP_MESSAGE_SIGNATURE_TAG) continue
+    const algorithm = member[1].get('alg')
+    if (algorithm !== undefined && algorithm !== 'ed25519') continue
+    // As in web-bot-auth, never choose between ambiguous request signatures.
+    if (selected !== undefined) return undefined
+    const created = member[1].get('created')
+    const expires = member[1].get('expires')
+    if (typeof created !== 'number' || typeof expires !== 'number' || !currentSignature(created, expires, observed)) return undefined
+    selected = label
+  }
+  return selected
 }
 
 async function fetchDirectory(url: string): Promise<Response> {
@@ -136,7 +155,11 @@ export async function evidence(request: Request, agent: string, observedAt: stri
   const now = new Date(observedAt)
   const observed = Math.floor(now.getTime() / 1000)
   try {
+    const label = freshLabel(request.headers, observed)
+    if (!label) return undefined
     const verified = await verify(request, {
+      label,
+      maxAge: MAX_AGE_SECONDS,
       algorithms: ['ed25519'],
       now,
       clockSkew: CLOCK_SKEW_SECONDS,

@@ -452,7 +452,14 @@ describe('generateWorkerScript', () => {
     directoryCreated = now + 10
     await visit(grok, { created: now + 10 })
     expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    await visit(grok, { created: now - 300 })
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    const beforeStale = lookups.length
     await visit(grok, { created: now + 11 })
+    await visit(grok, { created: now - 301 })
+    await visit(grok, { expires: now - 1, created: now - 3 })
+    await visit(grok, { expires: now })
+    expect(lookups).toHaveLength(beforeStale)
     directoryCreated = now + 11
     await visit(grok)
     directoryCreated = now - 5
@@ -460,8 +467,6 @@ describe('generateWorkerScript', () => {
     await visit(grok)
     directoryExpires = now + 90
     await visit(grok, { host: 'other.test' })
-    await visit(grok, { created: now - 301 })
-    await visit(grok, { expires: now - 1 })
     badBinding = true
     await visit(grok)
     badBinding = false
