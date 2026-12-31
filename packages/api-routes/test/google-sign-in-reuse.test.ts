@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import * as google from '@canonry/canonry-integration-google'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { projects } from '@canonry/canonry-db'
+import { apiKeys, projects } from '@canonry/canonry-db'
+import { authPlugin, hashApiKey } from '../src/auth.js'
 import { googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
 import { connectionOutcomes, outcomeApp } from './outcome-capture.js'
 
@@ -21,6 +22,13 @@ it('gives a second website its own copy of a sign-in, refuses what cannot be sha
   for (const [name, domain] of [['first', 'first.example'], ['second', 'second.example'], ['second-sibling', 'second.example'], ['third', 'third.example']]) {
     db.insert(projects).values({ id: `p-${name}`, name: name!, displayName: name!, canonicalDomain: domain!, country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
   }
+  // One key for the whole install, and one that may only use the second project.
+  const keys = { admin: 'cnry_admin_key_for_reuse', second: 'cnry_second_key_for_reuse' }
+  for (const [name, key] of Object.entries(keys)) {
+    db.insert(apiKeys).values({ id: name, name, keyHash: hashApiKey(key), keyPrefix: key.slice(0, 9), scopes: ['*'], projectId: name === 'second' ? 'p-second' : null, createdAt: NOW }).run()
+  }
+  await authPlugin(app)
+  const as = (key: keyof typeof keys) => ({ authorization: `Bearer ${keys[key]}`, host: 'localhost:4100' })
   const connections = new Map<string, GoogleConnectionRecord>()
   const key = (domain: string, type: string) => `${domain}:${type}`
   const signedIn = (domain: string, type: 'gsc' | 'ga4', patch: Partial<GoogleConnectionRecord> = {}): GoogleConnectionRecord => ({
@@ -46,8 +54,8 @@ it('gives a second website its own copy of a sign-in, refuses what cannot be sha
     googleStateSecret: 'test-secret-32-bytes-long-enough!',
   })
   const refresh = vi.spyOn(google, 'refreshAccessToken')
-  const signIns = async (name: string, type = 'gsc') => (await app.inject({ url: `/projects/${name}/google/connections/${type}/sign-ins` })).json<{ signIns: unknown[] }>().signIns
-  const reuse = (name: string, fromProject: string, type = 'gsc') => app.inject({ method: 'POST', url: `/projects/${name}/google/connections/${type}/reuse`, payload: { fromProject } })
+  const signIns = async (name: string, type = 'gsc') => (await app.inject({ url: `/projects/${name}/google/connections/${type}/sign-ins`, headers: as('admin') })).json<{ signIns: unknown[] }>().signIns
+  const reuse = (name: string, fromProject: string, type = 'gsc', key: keyof typeof keys = 'admin') => app.inject({ method: 'POST', headers: as(key), url: `/projects/${name}/google/connections/${type}/reuse`, payload: { fromProject } })
 
   // The own app of the third website is not saved here, so nothing could renew its token.
   expect(await signIns('second')).toEqual([{ project: 'first', websites: ['first.example'] }])
@@ -62,6 +70,14 @@ it('gives a second website its own copy of a sign-in, refuses what cannot be sha
     expect(refused.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message })
   }
 
+  // A key for one project neither sees the other websites nor takes their account. The same request works for an administrator below.
+  for (const refused of [await app.inject({ url: '/projects/second/google/connections/gsc/sign-ins', headers: as('second') }), await reuse('second', 'first', 'gsc', 'second')]) {
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json().error.code).toBe('FORBIDDEN')
+    expect(refused.body).not.toContain('first.example')
+  }
+  expect(connections.has('second.example:gsc')).toBe(false)
+
   // A sign-in that Google ended changes nothing.
   connections.get('first.example:gsc')!.tokenExpiresAt = NOW
   refresh.mockRejectedValueOnce(new google.GoogleAuthError('Token refresh failed (400): {"error":"invalid_grant"}', 400))
@@ -70,15 +86,22 @@ it('gives a second website its own copy of a sign-in, refuses what cannot be sha
   expect(ended.json().error).toMatchObject({ code: 'FORBIDDEN', details: { reason: 'gsc-reconnect' } })
   expect(connections.has('second.example:gsc')).toBe(false)
 
-  // The first website disconnects while Google answers.
-  const first = connections.get('first.example:gsc')!
+  // Someone finishes a Google sign-in on the second website while Google answers. Theirs stays.
+  const newer = signedIn('second.example', 'gsc', { refreshToken: 'signed-in-meanwhile', createdByProjectId: 'p-second' })
   refresh.mockImplementationOnce(async () => {
-    connections.set('first.example:gsc', { ...first, grantId: crypto.randomUUID(), refreshToken: 'another-account' })
-    return { access_token: 'stale', expires_in: 3600, token_type: 'Bearer' }
+    connections.set('second.example:gsc', newer)
+    return { access_token: 'access-0', expires_in: 0, token_type: 'Bearer' }
   })
-  expect((await reuse('second', 'first')).statusCode).toBe(409)
-  expect(connections.has('second.example:gsc')).toBe(false)
-  connections.set('first.example:gsc', first)
+  const overtaken = await reuse('second', 'first')
+  expect(overtaken.statusCode).toBe(409)
+  expect(overtaken.json().error.code).toBe('OPERATION_IN_PROGRESS')
+  expect(connections.get('second.example:gsc')).toEqual(newer)
+  connections.delete('second.example:gsc')
+
+  // A Google window left open cannot replace the account chosen here.
+  const start = await app.inject({ method: 'POST', url: '/projects/second/google/connect', headers: as('admin'), payload: { type: 'gsc' } })
+  const openWindow = new URL(start.json<{ authUrl: string }>().authUrl).searchParams.get('state')!
+  const exchange = vi.spyOn(google, 'exchangeCode').mockResolvedValue({ access_token: 'late', refresh_token: 'late', expires_in: 3600, token_type: 'Bearer' })
 
   outcomes.length = 0
   refresh.mockResolvedValueOnce({ access_token: 'access-2', expires_in: 3600, token_type: 'Bearer' })
@@ -90,14 +113,17 @@ it('gives a second website its own copy of a sign-in, refuses what cannot be sha
   expect(reused.body).not.toContain('refresh-1')
   const second = connections.get('second.example:gsc')!
   expect(second).toMatchObject({ accessToken: 'access-2', refreshToken: 'refresh-1', createdByProjectId: 'p-second' })
-  expect(second.grantId).not.toBe(first.grantId)
-  expect(connectionOutcomes(outcomes)).toEqual([{ integration: 'gsc', action: 'connect', status: 'succeeded', method: 'one_click', durationBucket: 'under_1s' }])
+  expect(second.grantId).not.toBe(connections.get('first.example:gsc')!.grantId)
+  expect((await app.inject({ url: `/google/callback?code=late&state=${encodeURIComponent(openWindow)}` })).statusCode).toBe(400)
+  expect(exchange).not.toHaveBeenCalled()
+  expect(connections.get('second.example:gsc')).toEqual(second)
+  expect(connectionOutcomes(outcomes).slice(0, 1)).toEqual([{ integration: 'gsc', action: 'connect', status: 'succeeded', method: 'one_click', durationBucket: 'under_1s' }])
   expect(await signIns('second')).toEqual([])
   expect(await signIns('third')).toEqual([{ project: 'first', websites: ['first.example', 'second.example'] }])
   // The project that made the shared connection is the one that changes it.
   expect((await reuse('second-sibling', 'first')).statusCode).toBe(400)
 
-  const disconnect = (name: string) => app.inject({ method: 'DELETE', url: `/projects/${name}/google/connections/gsc` })
+  const disconnect = (name: string) => app.inject({ method: 'DELETE', headers: as('admin'), url: `/projects/${name}/google/connections/gsc` })
   expect((await disconnect('first')).statusCode).toBe(204)
   expect(connections.get('second.example:gsc')).toMatchObject({ refreshToken: 'refresh-1', accessToken: 'access-2' })
   // A later reconnect of the first website can take the account back the same way.
