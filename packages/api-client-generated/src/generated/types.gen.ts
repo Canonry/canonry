@@ -51001,7 +51001,7 @@ export type GetApiV1ProjectsByNameTrafficEventsData = {
          */
         operator?: string;
         /**
-         * Comma-separated verification states: verified (the address is on the list the company publishes), claimed_unverified (only the user agent says so), unknown_ai_like. Referral rows carry no state, so any value leaves them out. Totals, series, rows and groups all honor it.
+         * Comma-separated verification states: verified (its signature is valid, or its address is on the list the company publishes), claimed_unverified (only the user agent says so), unknown_ai_like. Referral rows carry no state, so any value leaves them out. Totals, series, rows and groups all honor it.
          */
         verification?: string;
         /**
