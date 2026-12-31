@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <strong>Open-source AI SEO, built from day one for agents and operators.</strong><br/>
-  See where AI mentions your brand and which competitors show up instead. Then take action.<br/>
+  <strong>Open-source AI visibility for you and your agents.</strong><br/>
+  An alternative to Profound and Peec AI. Track brand mentions, connect real traffic and run your entire AEO operation with AI agents.<br/>
   <strong>553 CLI commands · 467 MCP tools · 566 REST API operations</strong><br/>
   <sub>MIT licensed · Self-hosted · Bring your own keys</sub>
 </p>
