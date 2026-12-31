@@ -29,7 +29,8 @@ export const SETUP_TOUCH_TARGET = 'pointer-coarse:min-h-11 max-md:min-h-11'
  * `docs/providers/` describe it. An answer service describes itself.
  */
 const ENGINE_GUIDANCE: Readonly<Partial<Record<string, string>>> = {
-  [ProviderNames.gemini]: "Google's Gemini models, answering with Google Search.",
+  // A free key passes the connection test, but Google gives Search on its current models only to projects with billing.
+  [ProviderNames.gemini]: 'Recommended to start: a key is free. Checks use Google Search, so turn on billing in Google AI Studio.',
   [ProviderNames.openai]: "OpenAI's GPT models, answering with web search.",
   [ProviderNames.claude]: "Anthropic's Claude models, answering with web search.",
   [ProviderNames.perplexity]: 'Perplexity, answering with web search.',
@@ -273,10 +274,7 @@ function ConnectionPanel({ engines, provider }: { engines: AiEngineSetup; provid
     return (
       <div className="space-y-3">
         {ENGINE_GUIDANCE[name] ? (
-          <p className="max-w-prose text-copy-14 text-secondary">
-            {ENGINE_GUIDANCE[name]}
-            {name === ProviderNames.gemini ? <>{' '}<a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer" className="text-link hover:underline">Pricing and limits</a></> : null}
-          </p>
+          <p className="max-w-prose text-copy-14 text-secondary">{ENGINE_GUIDANCE[name]}</p>
         ) : null}
         {form}
         {alert}

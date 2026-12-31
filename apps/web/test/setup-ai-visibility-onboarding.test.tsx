@@ -193,7 +193,7 @@ function renderProjectSetup(options: {
       <AccountProvider account={null} apiKey={options.apiKey}>
         <DashboardProvider value={fixture}>
           {options.panel
-            ? <AiVisibilitySetupPanel projectName={project.project.name} initialStep={panel.initialStep} hasBaseline={options.panelHasBaseline} onClose={panel.onClose} onLaunched={panel.onLaunched} />
+            ? <ul><li><AiVisibilitySetupPanel projectName={project.project.name} initialStep={panel.initialStep} hasBaseline={options.panelHasBaseline} onClose={panel.onClose} onLaunched={panel.onLaunched} /></li></ul>
             : <SetupPage visibilityProjectName={options.projectScoped === false ? undefined : project.project.name} />}
         </DashboardProvider>
       </AccountProvider>
@@ -296,12 +296,17 @@ test('shows the model list loading, and a failed read offers Retry', async () =>
 })
 
 test('the tracker panel shows one step at a time under the row: the AI engine, then queries, with no page header or skip', async () => {
+  const scrolled: Array<[string, unknown]> = []
+  HTMLElement.prototype.scrollIntoView = function (options) { scrolled.push([this.tagName, options]) }
+  onTestFinished(() => { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView })
   const { panel } = renderProjectSetup({ panel: true, providerReady: false })
 
   // The tracker row is the panel's heading, so a step's sections sit one level below it.
   const engines = await screen.findByRole('heading', { level: 3, name: 'Connect an AI engine' })
   // The panel replaced the button that opened it, so its first heading takes the focus.
   await waitFor(() => expect(document.activeElement).toBe(engines))
+  // The panel is taller than that button, so its row moves to the top of the screen, once.
+  await waitFor(() => expect(scrolled).toEqual([['LI', { block: 'start' }]]))
   const steps = screen.getByRole('list', { name: 'AI Visibility steps' })
   expect(within(steps).getAllByRole('listitem').map(item => [item.textContent, item.getAttribute('aria-current')])).toEqual([
     ['1AI engine', 'step'],

@@ -595,6 +595,8 @@ test.each([
   renderTracker({ setup: setupRead({ aiVisibility: { blockedBy, engines: blockedBy === 'no_engine' ? [] : ['openrouter'] } }) })
   fireEvent.click(await within(await findRow('AI Visibility')).findByRole('button', { name: action }))
   expect((await screen.findByTestId('setup-panel')).getAttribute('data-initial-step')).toBe(step)
+  // Naming the open row in the address must not send the page back to its top.
+  expect(navigate).toHaveBeenLastCalledWith(expect.objectContaining({ to: '/setup', resetScroll: false }))
 })
 
 test.each([

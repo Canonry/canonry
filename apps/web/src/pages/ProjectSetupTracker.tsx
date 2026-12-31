@@ -159,7 +159,7 @@ export function ProjectSetupTracker({
     if (loaded) headingRef.current?.focus({ preventScroll: true })
   }, [loaded])
   const setOpenTrack = (next: SetupTrackName | undefined) => {
-    void navigate({ to: '/setup', search: prev => ({ ...prev, track: next }), replace: true })
+    void navigate({ to: '/setup', search: prev => ({ ...prev, track: next }), replace: true, resetScroll: false })
   }
   const openAiPanel = (step: SetupPanelStep) => {
     setAiPanelStep(step)
