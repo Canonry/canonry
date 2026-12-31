@@ -259,6 +259,8 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'POST /api/v1/google-marketing/callback/confirm/{confirmationId}': 'excluded-protocol',
   'GET /api/v1/projects/{name}/google/connections': 'included',
   'POST /api/v1/projects/{name}/google/connect': 'included',
+  'GET /api/v1/projects/{name}/google/connections/{type}/sign-ins': 'included',
+  'POST /api/v1/projects/{name}/google/connections/{type}/reuse': 'included',
   'DELETE /api/v1/projects/{name}/google/connections/{type}': 'included',
   'GET /api/v1/projects/{name}/google/properties': 'included',
   'PUT /api/v1/projects/{name}/google/connections/{type}/property': 'included',

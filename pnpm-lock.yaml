@@ -247,6 +247,37 @@ importers:
         specifier: ^4.23.15
         version: 4.23.15
 
+  apps/connect:
+    dependencies:
+      '@canonry/canonry-config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@canonry/canonry-contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@canonry/canonry-integration-bing':
+        specifier: workspace:*
+        version: link:../../packages/integration-bing
+      '@canonry/canonry-integration-google':
+        specifier: workspace:*
+        version: link:../../packages/integration-google
+      '@canonry/canonry-integration-google-analytics':
+        specifier: workspace:*
+        version: link:../../packages/integration-google-analytics
+      '@fontsource-variable/geist':
+        specifier: 5.3.0
+        version: 5.3.0
+      escape-html:
+        specifier: ^1.0.3
+        version: 1.0.3
+    devDependencies:
+      '@types/escape-html':
+        specifier: ^1.0.4
+        version: 1.0.4
+      tsup:
+        specifier: ^8.5.0
+        version: 8.5.1(jiti@2.7.0)(postcss@8.5.31)(tsx@4.23.15)(typescript@7.1.2)(yaml@2.9.1)
+
   apps/mcp-gateway:
     dependencies:
       '@canonry/canonry-config':

@@ -113,7 +113,7 @@ describe('bing.auth.connection', () => {
     expect(result.status).toBe('skipped')
     expect(result.code).toBe('bing.auth.not-connected')
     expect(result.summary).toBe('demo has not connected Bing Webmaster Tools.')
-    expect(result.remediation).toBe('Optional: run `canonry bing connect demo --api-key <key>` or `canonry bing connect demo --sign-in` to track Bing indexing.')
+    expect(result.remediation).toBe('Optional: run `canonry bing connect demo --sign-in` or `canonry bing connect demo --api-key <key>` to track Bing indexing.')
   })
 
   it.each(Object.keys(STORED_BING_DATA))('fails as no-connection when the connection is gone but the project stored %s', async (kind) => {
@@ -122,7 +122,7 @@ describe('bing.auth.connection', () => {
     const result = await check.run(ctx({ db, bingConnectionStore: buildStore() }))
     expect(result.status).toBe('fail')
     expect(result.code).toBe('bing.auth.no-connection')
-    expect(result.remediation).toBe('Run `canonry bing connect demo --api-key <key>` or `canonry bing connect demo --sign-in` to authorize.')
+    expect(result.remediation).toBe('Run `canonry bing connect demo --sign-in` or `canonry bing connect demo --api-key <key>` to authorize.')
   })
 
   it('skips as not-connected after an explicit disconnect, which keeps the stored data', async () => {
@@ -209,7 +209,7 @@ describe('bing.auth.connection', () => {
     // A record without a key or a sign-in. Only the project that made the connection may connect again,
     // unless it was deleted or, like p2, has another domain.
     const db = projectDb()
-    const itself = 'Run `canonry bing connect demo --api-key <key>` or `canonry bing connect demo --sign-in` to re-authorize.'
+    const itself = 'Run `canonry bing connect demo --sign-in` or `canonry bing connect demo --api-key <key>` to re-authorize.'
     for (const [createdByProjectId, remediation] of [['p1', itself], ['p2', itself], ['deleted', itself], ['p3', BING_RECONNECT_ELSEWHERE]]) {
       const empty = ctx({ db, bingConnectionStore: buildStore({ apiKey: undefined, createdByProjectId }) })
       expect(await check.run(empty)).toMatchObject({ status: 'fail', code: 'bing.auth.no-api-key', remediation })

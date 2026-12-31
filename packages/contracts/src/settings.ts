@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { bingOneClickSchema } from './bing.js'
+import { googleConnectionTypeSchema } from './google.js'
 import { providerQuotaPolicySchema } from './provider.js'
 import { providerKindSchema, providerWorkflowSchema } from './provider-eligibility.js'
 import { providerSelectionKindSchema } from './provider-routes.js'
@@ -239,12 +241,22 @@ export const integrationSettingsSummaryDtoSchema = z.object({
 })
 export type IntegrationSettingsSummaryDto = z.infer<typeof integrationSettingsSummaryDtoSchema>
 
+/** Google's settings: whether the instance's own app is saved, and what works without one. Never a secret. */
+export const googleSettingsSummaryDtoSchema = integrationSettingsSummaryDtoSchema.extend({
+  configured: z.boolean().describe("Whether your own Google app is saved. It serves every Google source and always comes first."),
+  builtInSources: z.array(googleConnectionTypeSchema).optional()
+    .describe('The sources that can also sign in without your own app, through the built-in read-only one. Works at an https address, or at http://localhost on the computer that runs Canonry.'),
+})
+export type GoogleSettingsSummaryDto = z.infer<typeof googleSettingsSummaryDtoSchema>
+
 /** Bing's settings: whether a key or a connection is saved, and the app people sign in through. Never a secret. */
 export const bingSettingsSummaryDtoSchema = integrationSettingsSummaryDtoSchema.extend({
   oauth: z.object({
     configured: z.boolean().describe('Whether an OAuth client ID and secret are saved, so people can sign in to Bing.'),
     redirectUri: z.string().nullable()
       .describe('The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.'),
+    oneClick: bingOneClickSchema.optional()
+      .describe('Whether people can sign in without your own OAuth client, through the built-in read-only one: ready, needs-safe-address (use https or http://localhost) or off. Your own client always comes first.'),
   }).optional(),
 })
 export type BingSettingsSummaryDto = z.infer<typeof bingSettingsSummaryDtoSchema>
@@ -289,7 +301,7 @@ export const settingsDtoSchema = z.object({
   providerConnections: z.array(providerConnectionSettingsDtoSchema).optional(),
   providerConnectionsUnavailable: providerConnectionsUnavailableDtoSchema.optional()
     .describe('Present instead of providerConnections, for the same install administrator, when the host could not build that list. Every other settings field is still returned.'),
-  google: integrationSettingsSummaryDtoSchema,
+  google: googleSettingsSummaryDtoSchema,
   bing: bingSettingsSummaryDtoSchema,
 })
 export type SettingsDto = z.infer<typeof settingsDtoSchema>

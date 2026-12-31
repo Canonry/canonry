@@ -391,6 +391,8 @@ export interface ApiRoutesOptions {
   onRequestCompleted?: RequestContextOptions['onRequestCompleted']
   /** Google auth config and storage */
   getGoogleAuthConfig?: GoogleRoutesOptions['getGoogleAuthConfig']
+  googleSignInService?: GoogleRoutesOptions['googleSignInService']
+  googleSignInSources?: GoogleRoutesOptions['googleSignInSources']
   /** Resolved Google Places config for the `gbp.places.api-key` doctor check. */
   getPlacesConfig?: () => { apiKey?: string; tier: 'atmosphere' | 'pro' | 'off'; refreshIntervalDays: number }
   googleConnectionStore?: GoogleRoutesOptions['googleConnectionStore']
@@ -920,6 +922,8 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     const pendingGoogleOAuthFlows = createPendingGoogleOAuthFlows()
     await api.register(googleRoutes, {
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
+      googleSignInService: opts.googleSignInService,
+      googleSignInSources: opts.googleSignInSources,
       googleConnectionStore: opts.googleConnectionStore,
       ga4CredentialStore: opts.ga4CredentialStore,
       googleStateSecret: opts.googleStateSecret,
@@ -964,6 +968,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       ga4CredentialStore: opts.ga4CredentialStore,
       googleConnectionStore: opts.googleConnectionStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
+      googleSignInService: opts.googleSignInService,
       claimScheduledSync: opts.claimScheduledSync,
       onGaOAuthDisconnected: domain => pendingGoogleOAuthFlows.revoke(domain, 'ga4'),
     } satisfies GA4RoutesOptions)
@@ -1060,6 +1065,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       adsCredentialStore: opts.adsCredentialStore,
       webAnalyticsCredentialStore: opts.webAnalyticsCredentialStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
+      googleSignInService: opts.googleSignInService,
       getPlacesConfig: opts.getPlacesConfig,
       publicUrl: opts.publicUrl,
       providerSummary: opts.providerSummary,

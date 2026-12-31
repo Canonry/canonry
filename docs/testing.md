@@ -480,7 +480,8 @@ ordered sweeps. It checks which provider observations to compare, the first
 transition from an anchor, the latest state, the exact retained suffix of
 changes and the full count. It takes classification, equality and bucket
 assignment as inputs. [Substitution checks](../scripts/proofs/model-mismatch.mjs)
-require both observations to be known and from the same sweep. They check
+require both observations to be known and from the same sweep, and leave out
+an answer service's route, which names an app rather than a model. They check
 the month and day bounds after a native suffix match. Route checks still
 cover grouping, query scope, stored timestamps and raw served IDs.
 

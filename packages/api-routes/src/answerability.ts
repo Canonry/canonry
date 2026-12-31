@@ -236,7 +236,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
     refresh: () => `Sync GA4 (canonry_ga_sync, ${APPROVAL}).`,
   },
   bing: {
-    setUp: () => 'Connect Bing (canonry_bing_connect), then select the site (canonry_bing_set_site).',
+    setUp: () => 'Connect Bing (canonry_bing_sign_in, or canonry_bing_connect with a saved key), then select the site (canonry_bing_set_site).',
     refresh: () => `Sync Bing (canonry_bing_sync, ${APPROVAL}).`,
   },
   'server-traffic': {

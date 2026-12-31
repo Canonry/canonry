@@ -36,6 +36,22 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.211.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'One click GSC, GA, Bing setup',
+      text: 'Sign in to connect Search Console, Google Analytics and Bing, read-only. Other projects can use the same Google account.',
+    }, {
+      title: 'Easier AI engine setup',
+      text: 'See every AI engine in one list, starting with Gemini. DataForSEO is new: one login for ChatGPT, Gemini and Google AI Mode.',
+    }, {
+      title: 'See what Canonry and your AI agent can do',
+      text: 'After setup, a popup shows every feature and five agent prompts to copy. Reopen it from the setup page.',
+    }, {
+      title: 'No password on your own computer',
+      text: 'The dashboard opens right away on the computer that runs Canonry, unless you set a password in Settings.',
+    }] : [],
+  },
+  {
     version: '7.209.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Allow changes on your existing MCP connection',

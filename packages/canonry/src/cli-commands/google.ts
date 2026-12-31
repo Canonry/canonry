@@ -20,22 +20,46 @@ const GOOGLE_PERFORMANCE_USAGE =
 const GOOGLE_QUERY_TOTALS_USAGE =
   'canonry google query-totals <project> [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--window 7d|30d|90d|all] [--limit <n>] [--offset <n>] [--format json]'
 
+const GOOGLE_SIGN_INS_USAGE = 'canonry google sign-ins <project> [--type gsc|ga4] [--format json]'
+
 export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['google', 'connect'],
-    usage: 'canonry google connect <project> [--type gsc|ga4] [--public-url <url>] [--format json]',
+    usage: 'canonry google connect <project> [--type gsc|ga4] [--from-project <project> | --public-url <url>] [--format json]',
+    help: `Prints a Google sign-in link. A person opens it and allows access.
+You need no Google app of your own: without one saved, Canonry's own is used.
+It is read-only and needs Canonry at https or http://localhost.
+With --from-project, it opens nothing: it uses the Google account that project
+already uses (administrator key; list them with canonry google sign-ins <project>).
+Then pick what to read, with an administrator key:
+  Search Console: canonry google properties <project>, then
+                  canonry google set-property <project> <url>
+  Analytics:      canonry ga properties <project>, then
+                  canonry ga connect <project> --property-id <id>`,
     options: {
       type: stringOption(),
+      'from-project': stringOption(),
       'public-url': stringOption(),
     },
     run: async (input) => {
       const { googleConnect } = await import('../commands/google.js')
-      const project = requireProject(input, 'google.connect', 'canonry google connect <project> [--type gsc|ga4] [--public-url <url>] [--format json]')
+      const project = requireProject(input, 'google.connect', 'canonry google connect <project> [--type gsc|ga4] [--from-project <project> | --public-url <url>] [--format json]')
       await googleConnect(project, {
         type: getString(input.values, 'type') ?? 'gsc',
+        fromProject: getString(input.values, 'from-project'),
         publicUrl: getString(input.values, 'public-url'),
         format: input.format,
       })
+    },
+  },
+  {
+    path: ['google', 'sign-ins'],
+    usage: GOOGLE_SIGN_INS_USAGE,
+    options: { type: stringOption() },
+    run: async (input) => {
+      const { googleSignIns } = await import('../commands/google.js')
+      const project = requireProject(input, 'google.sign-ins', GOOGLE_SIGN_INS_USAGE)
+      await googleSignIns(project, { type: getString(input.values, 'type') ?? 'gsc', format: input.format })
     },
   },
   {
@@ -481,7 +505,7 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
       unknownSubcommand(input.positionals[0], {
         command: 'google',
         usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|rich-result-issues|deindexed|request-indexing|refresh> <project> [args]',
-        available: ['connect', 'disconnect', 'status', 'properties', 'set-property', 'set-sitemap', 'list-sitemaps', 'submit-sitemap', 'discover-sitemaps', 'sync', 'report', 'performance', 'performance-daily', 'top-pages', 'query-totals', 'inspect', 'inspect-sitemap', 'coverage', 'coverage-history', 'inspections', 'rich-result-issues', 'deindexed', 'request-indexing', 'refresh'],
+        available: ['connect', 'sign-ins', 'disconnect', 'status', 'properties', 'set-property', 'set-sitemap', 'list-sitemaps', 'submit-sitemap', 'discover-sitemaps', 'sync', 'report', 'performance', 'performance-daily', 'top-pages', 'query-totals', 'inspect', 'inspect-sitemap', 'coverage', 'coverage-history', 'inspections', 'rich-result-issues', 'deindexed', 'request-indexing', 'refresh'],
       })
     },
   },

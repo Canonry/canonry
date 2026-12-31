@@ -1,12 +1,17 @@
 import { useState } from 'react'
+import { normalizeProjectDomain } from '@canonry/canonry-contracts'
 
 import { Button } from '../components/ui/button.js'
+import { GoogleConnectionPanel } from '../components/project/GoogleConnectionPanel.js'
 import { AdminOnly } from '../components/shared/AccessControls.js'
+import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { ProviderConnectionsSection } from '../components/settings/ProviderConfigForm.js'
+import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
 import { GoogleOAuthConfigForm } from '../components/settings/GoogleOAuthConfigForm.js'
-import { updateBingApiKey } from '../api.js'
+import { updateBingSettings } from '../api.js'
 import { CdpConfigCard } from '../components/settings/CdpConfigCard.js'
+import { DashboardPasswordSection } from '../components/settings/DashboardPasswordSection.js'
 import { SettingsConnectionRow } from '../components/settings/SettingsConnectionRow.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { CHECKING_HEALTH_SNAPSHOT, serviceStatusTooltip } from '../lib/health-helpers.js'
@@ -37,7 +42,9 @@ function SettingsPageBody() {
   const healthQuery = useHealth(enableLiveStatus, contextDashboard?.health, Boolean(settings))
   const healthSnapshot = healthQuery.data ?? contextDashboard?.health ?? CHECKING_HEALTH_SNAPSHOT
 
+  const [googleProject, setGoogleProject] = useState('')
   const [configuringGoogle, setConfiguringGoogle] = useState(false)
+  const [bingProject, setBingProject] = useState('')
   const [configuringBing, setConfiguringBing] = useState(false)
   const [bingApiKey, setBingApiKey] = useState('')
   const [bingSaving, setBingSaving] = useState(false)
@@ -55,31 +62,58 @@ function SettingsPageBody() {
   const projects = dashboard?.projects ?? contextDashboard?.dashboard?.projects ?? []
   const googleReady = settings.google.state === 'ready'
   const bingReady = settings.bing.state === 'ready'
+  const googleProjectInfo = (projects.find(item => item.project.name === googleProject) ?? projects[0])?.project
+  const bingProjectInfo = (projects.find(item => item.project.name === bingProject) ?? projects[0])?.project
+  const projectPicker = (label: string, value: string, onChange: (name: string) => void) => (
+    <label className="flex items-center gap-2 text-label-14 text-secondary">
+      Project
+      <select aria-label={label} className="setup-input h-8 max-w-56 py-0" value={value} onChange={event => onChange(event.target.value)}>
+        {projects.map(item => <option key={item.project.name} value={item.project.name}>{item.project.displayName ?? item.project.name}</option>)}
+      </select>
+    </label>
+  )
 
   return (
     <div className="page-container">
       <div className="page-header">
         <div className="page-header-left">
           <h1 className="page-title">Settings</h1>
-          <p className="page-subtitle">Connections and answer engines.</p>
         </div>
       </div>
 
       <div className="space-y-8">
-        <ProviderConnectionsSection projects={projects.map(project => project.project)} />
+        <div className="space-y-2">
+          <ProviderConnectionsSection projects={projects.map(project => project.project)} />
+          <div className="border-t border-default"><CdpConfigCard /></div>
+        </div>
 
         <section aria-labelledby="search-connections-title" className="border-t border-default pt-6">
           <div className="section-head">
-            <h2 id="search-connections-title" className="text-heading-16 text-heading">Search and browser connections</h2>
+            <h2 id="search-connections-title" className="text-heading-16 text-heading">Google and Bing</h2>
           </div>
           <div className="divide-y divide-default">
             <SettingsConnectionRow
-              title="Google OAuth"
-              purpose="One app credential for Search Console, Business Profile, Google Ads and Tag Manager."
-              status={<ToneBadge tone={googleReady ? 'neutral' : 'caution'}>{googleReady ? 'Configured' : 'Not configured'}</ToneBadge>}
+              id="google"
+              title="Google Search Console and Analytics"
+              purpose={googleProjectInfo ? null : 'Create a project, then sign in with Google to connect it.'}
+              status={null}
+              action={googleProjectInfo && projects.length > 1 ? projectPicker('Project for Google', googleProjectInfo.name, setGoogleProject) : null}
+            >
+              {googleProjectInfo && (
+                <div className="mt-4">
+                  <GoogleConnectionPanel key={googleProjectInfo.name} projectName={googleProjectInfo.name} domain={normalizeProjectDomain(googleProjectInfo.canonicalDomain)} ownAppForm={false} />
+                </div>
+              )}
+            </SettingsConnectionRow>
+
+            <SettingsConnectionRow
+              id="google-app"
+              title="Your own Google app"
+              purpose={<>Only for sitemaps, indexing, Business Profile, Ads and Tag Manager. <InfoTooltip text="Once saved, new Google sign-ins use your app instead of connect.canonry.ai." /></>}
+              status={googleReady ? <ToneBadge tone="neutral">Configured</ToneBadge> : null}
               action={(
-                <Button type="button" variant="outline" size="sm" onClick={() => setConfiguringGoogle(!configuringGoogle)}>
-                  {configuringGoogle ? 'Cancel' : googleReady ? 'Update OAuth app' : 'Configure Google OAuth'}
+                <Button type="button" variant="outline" size="sm" aria-expanded={configuringGoogle} onClick={() => setConfiguringGoogle(!configuringGoogle)}>
+                  {configuringGoogle ? 'Cancel' : googleReady ? 'Update app' : 'Add your app'}
                 </Button>
               )}
             >
@@ -87,12 +121,26 @@ function SettingsPageBody() {
             </SettingsConnectionRow>
 
             <SettingsConnectionRow
+              id="bing"
               title="Bing Webmaster Tools"
-              purpose="One API key for project Bing connections. OAuth is not required."
-              status={<ToneBadge tone={bingReady ? 'neutral' : 'caution'}>{bingReady ? 'Configured' : 'Not configured'}</ToneBadge>}
+              purpose={bingProjectInfo ? null : 'Create a project, then sign in to Bing to connect it.'}
+              status={null}
+              action={bingProjectInfo && projects.length > 1 ? projectPicker('Project for Bing', bingProjectInfo.name, setBingProject) : null}
+            >
+              {bingProjectInfo && (
+                <div className="mt-4">
+                  <BingConnectionPanel key={bingProjectInfo.name} projectName={bingProjectInfo.name} domain={normalizeProjectDomain(bingProjectInfo.canonicalDomain)} />
+                </div>
+              )}
+            </SettingsConnectionRow>
+
+            <SettingsConnectionRow
+              title="Shared Bing API key"
+              purpose="Optional, instead of signing in."
+              status={bingReady ? <ToneBadge tone="neutral">Configured</ToneBadge> : null}
               action={(
                 <Button type="button" variant="outline" size="sm" onClick={() => setConfiguringBing(!configuringBing)}>
-                  {configuringBing ? 'Cancel' : bingReady ? 'Update API key' : 'Configure Bing'}
+                  {configuringBing ? 'Cancel' : bingReady ? 'Update API key' : 'Add API key'}
                 </Button>
               )}
             >
@@ -123,7 +171,7 @@ function SettingsPageBody() {
                     setBingSaving(true)
                     setBingError(null)
                     try {
-                      await updateBingApiKey(bingApiKey.trim())
+                      await updateBingSettings({ apiKey: bingApiKey.trim() })
                       setBingApiKey('')
                       setConfiguringBing(false)
                       addToast({
@@ -144,10 +192,10 @@ function SettingsPageBody() {
                 </div>
               )}
             </SettingsConnectionRow>
-
-            <CdpConfigCard />
           </div>
         </section>
+
+        <DashboardPasswordSection />
 
         <section aria-labelledby="service-health-title" className="border-t border-default pt-6">
           <div className="section-head">

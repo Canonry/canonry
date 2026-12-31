@@ -124,7 +124,7 @@ async function resolveGbpToken(
     }
   }
   try {
-    const tokens = await refreshAccessToken(auth.clientId, auth.clientSecret, conn.refreshToken)
+    const tokens = await refreshAccessToken({ clientId: auth.clientId, clientSecret: auth.clientSecret }, conn.refreshToken)
     return { ok: true, token: { accessToken: tokens.access_token, conn } }
   } catch (err) {
     // No answer from Google says nothing about the grant (see google-auth).

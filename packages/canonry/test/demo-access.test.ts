@@ -10,12 +10,12 @@ const REFUSED_DASHBOARD_READS: Readonly<Record<string, readonly string[]>> = {
     '/api/v1/settings/providers/:name', '/api/v1/telemetry', '/api/v1/projects/:name/setup',
   ],
   'Asks Google, Bing or Common Crawl while the visitor waits': [
-    '/api/v1/backlinks/latest-release', '/api/v1/projects/:name/bing/sites', '/api/v1/projects/:name/gbp/accounts',
+    '/api/v1/backlinks/latest-release', '/api/v1/projects/:name/bing/sites', '/api/v1/projects/:name/ga/properties', '/api/v1/projects/:name/gbp/accounts',
     '/api/v1/projects/:name/google-ads/customers', '/api/v1/projects/:name/google/gsc/sitemaps', '/api/v1/projects/:name/gtm/accounts',
     '/api/v1/projects/:name/gtm/accounts/:accountId/containers', '/api/v1/projects/:name/gtm/accounts/:accountId/containers/:containerId/workspaces',
   ],
   'Prepares an action, and the demo refuses every action': [
-    '/api/v1/projects/:name/discover/sessions/:id/promote', '/api/v1/projects/:name/run-admission',
+    '/api/v1/projects/:name/discover/sessions/:id/promote', '/api/v1/projects/:name/google/connections/:type/sign-ins', '/api/v1/projects/:name/run-admission',
     '/api/v1/projects/:name/run-preview', '/api/v1/projects/:name/sentiment/backfill-preview',
   ],
   'Belongs to the live Aero agent; the demo plays a scripted preview': [

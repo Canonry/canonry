@@ -563,9 +563,16 @@ describe('analytics routes', () => {
         { daysAgo: 1, provider: 'gemini', model: 'gemini-2.5-pro', servedModel: null },
         { daysAgo: 3, provider: '__proto__', model: 'custom-a', servedModel: 'custom-b' },
         { daysAgo: 4, provider: 'constructor', model: 'custom-c', servedModel: 'custom-c' },
+        { daysAgo: 2, provider: 'dataforseo:chatgpt', model: 'chatgpt', servedModel: 'gpt-6' },
+        { daysAgo: 2, provider: 'openrouter:openai/gpt-5.6', model: 'openai/gpt-5.6', servedModel: 'openai/gpt-5.4' },
       ])
 
       const body = await metricsFor('served-swap-project', '30d')
+
+      // An answer service's route names an app, so the model it discloses replaces nothing. An OpenRouter route names a model.
+      expect(body.servedModelAttribution['dataforseo:chatgpt'].latestObservation.state).toEqual({ status: 'known', model: 'gpt-6' })
+      expect(body.modelServiceMismatch['dataforseo:chatgpt']).toBeUndefined()
+      expect(body.modelServiceMismatch['openrouter:openai/gpt-5.6']).toBeDefined()
 
       // Configuration never changed, so the configured series says nothing —
       // which is exactly the blind spot the served lane exists to close.

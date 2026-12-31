@@ -1055,6 +1055,8 @@ export const AERO_EXCLUDED_MCP_TOOLS: ReadonlySet<CanonryMcpToolName> = new Set(
   // These operations start account authorization, list or read account-wide sites,
   // or change the property shared by projects on a domain.
   CanonryMcpToolNames.canonry_gsc_connect,
+  CanonryMcpToolNames.canonry_google_sign_ins,
+  CanonryMcpToolNames.canonry_google_reuse_sign_in,
   CanonryMcpToolNames.canonry_gsc_properties,
   CanonryMcpToolNames.canonry_gsc_report,
   CanonryMcpToolNames.canonry_gsc_set_property,

@@ -2,13 +2,18 @@ import {
   CheckCategories,
   CheckScopes,
   CheckStatuses,
+  GoogleApps,
   describeError,
   describeFetchError,
+  googleAppOfConnection,
+  googleOAuthSetupSteps,
+  isSafeSignInAddress,
   isFetchTransportError,
   shellQuote,
 } from '@canonry/canonry-contracts'
 import {
-  GOOGLE_TOKEN_URL,
+  googleTokenUrl,
+  type GoogleClient,
   GSC_API_BASE,
   GSC_SCOPE,
   GSC_READONLY_SCOPE,
@@ -28,6 +33,17 @@ interface ResolvedToken {
   refreshFailedReason?: string
 }
 
+/** The app this project's Search Console connection signed in with, or the one a new sign-in could use, and its client. */
+function searchConsoleApp(ctx: DoctorContext) {
+  const connection = ctx.project && ctx.googleConnectionStore?.getConnection(ctx.project.canonicalDomain, 'gsc')
+  const { clientId, clientSecret } = ctx.getGoogleAuthConfig?.() ?? {}
+  const own: GoogleClient | null = clientId && clientSecret ? { clientId, clientSecret } : null
+  const app = googleAppOfConnection(Boolean(connection), connection?.googleApp, own !== null)
+  if (app === GoogleApps.own) return { app, client: own }
+  const client: GoogleClient | null = ctx.googleSignInService ? { signInService: ctx.googleSignInService } : null
+  return { app, client }
+}
+
 async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token: ResolvedToken } | { ok: false; output: CheckOutput }> {
   if (!ctx.project) {
     return { ok: false, output: skippedNoProject() }
@@ -44,8 +60,8 @@ async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token
       },
     }
   }
-  const auth = ctx.getGoogleAuthConfig?.() ?? {}
-  if (!auth.clientId || !auth.clientSecret) {
+  const { client } = searchConsoleApp(ctx)
+  if (!client) {
     return {
       ok: false,
       output: {
@@ -81,13 +97,13 @@ async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token
     }
   }
   try {
-    const tokens = await refreshAccessToken(auth.clientId, auth.clientSecret, conn.refreshToken)
+    const tokens = await refreshAccessToken(client, conn.refreshToken)
     return { ok: true, token: { accessToken: tokens.access_token } }
   } catch (err) {
     // No answer from Google says nothing about the grant, so this must not
     // read as a rejected token (or supersede the sync failure that names DNS).
     if (isFetchTransportError(err)) {
-      const error = describeFetchError(err, GOOGLE_TOKEN_URL)
+      const error = describeFetchError(err, googleTokenUrl(client))
       return {
         ok: false,
         output: {
@@ -273,13 +289,24 @@ const redirectUriCheck: CheckDefinition = {
   title: 'OAuth redirect URI',
   run: async (ctx) => {
     if (!ctx.project) return skippedNoProject()
-    const auth = ctx.getGoogleAuthConfig?.() ?? {}
-    if (!auth.clientId || !auth.clientSecret) {
+    const { app, client } = searchConsoleApp(ctx)
+    if (!client) {
       return {
         status: CheckStatuses.fail,
         code: 'google.auth.oauth-not-configured',
         summary: 'Google OAuth client ID or secret is missing.',
         remediation: 'Set `google.clientId` and `google.clientSecret` in ~/.canonry/config.yaml.',
+      }
+    }
+    if (app === GoogleApps.canonry) {
+      const usable = !ctx.redirectUri || isSafeSignInAddress(ctx.redirectUri)
+      return {
+        status: usable ? CheckStatuses.ok : CheckStatuses.warn,
+        code: usable ? 'google.auth.redirect-uri-built-in' : 'google.auth.redirect-uri-not-safe',
+        summary: usable
+          ? 'The built-in Google sign-in needs no redirect URI setup.'
+          : `The built-in Google sign-in needs https or a local address, not ${ctx.redirectUri}.`,
+        remediation: usable ? null : googleOAuthSetupSteps('gsc'),
       }
     }
     if (!ctx.redirectUri) {
@@ -359,6 +386,15 @@ const scopesCheck: CheckDefinition = {
         summary: 'Neither the full nor read-only Search Console scope is granted, so GSC reads will fail.',
         remediation: `Reconnect to grant a Search Console scope: \`canonry google connect ${shellQuote(ctx.project.name)} --type gsc\`.`,
         details: { granted: [...granted], missing: [GSC_SCOPE, GSC_READONLY_SCOPE] },
+      }
+    }
+    if (conn.googleApp === GoogleApps.canonry && hasReadOnlyGscScope) {
+      return {
+        status: CheckStatuses.ok,
+        code: 'google.auth.scopes-read-only',
+        summary: 'The built-in Google sign-in reads Search Console. Submitting sitemaps and requesting indexing need your own Google app.',
+        remediation: null,
+        details: { granted: [...granted] },
       }
     }
     if (hasFullGscScope && hasIndexingScope) {

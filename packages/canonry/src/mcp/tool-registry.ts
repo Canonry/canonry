@@ -159,6 +159,7 @@ import {
   GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX,
   googleAdsMetricsWindowSchema,
   googleConnectionDtoSchema,
+  googleReusableSignInListSchema,
   googleOAuthStartResponseSchema,
   gscReportDtoSchema,
   gscReportParamsSchema,
@@ -247,6 +248,7 @@ const overviewFiltersSchema = z.object({
   location: z.string().optional().describe('Filter to runs from this location label (e.g. "Boston, MA, US"). Omit for all locations.'),
   since: z.string().optional().describe('ISO 8601 datetime — only include runs at or after this time. Omit for full history.'),
 })
+const googleReuseSourceSchema = z.enum(['gsc', 'ga4']).describe('gsc (Search Console) or ga4 (Analytics).')
 const runTriggerInputSchema = z.object({
   project: projectNameSchema,
   request: runTriggerRequestSchema.optional(),
@@ -3406,7 +3408,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_connect',
     title: 'Authorize Search Console',
-    description: 'Start Google Search Console OAuth for the project. Give authUrl to the operator to open and approve in a browser. After consent, use canonry_gsc_properties and canonry_gsc_set_property to select the site.',
+    description: 'Start Google Search Console OAuth for the project. No Google app is needed: without one saved in Settings, Canonry\'s own is used, which is read-only and needs Canonry at https or http://localhost. Give authUrl to the operator to open and approve in a browser. After consent, an instance administrator can use canonry_gsc_properties and canonry_gsc_set_property to select the site.',
     access: 'write',
     tier: 'gsc',
     inputSchema: projectInputSchema.strict(),
@@ -3414,6 +3416,32 @@ const rawCanonryMcpTools = [
     annotations: writeAnnotations({ idempotentHint: false }),
     openApiOperations: ['POST /api/v1/projects/{name}/google/connect'],
     handler: (client, input) => client.googleConnect(input.project, { type: 'gsc' }),
+  }),
+  defineTool({
+    requiredScope: WILDCARD_SCOPE, requiresInstance: true,
+    name: 'canonry_google_sign_ins',
+    title: 'List Google sign-ins to reuse',
+    description: 'List Google sign-ins that other websites here already use for Search Console (gsc) or Analytics (ga4), so this project needs no new one. Each is named by its websites, because Canonry stores no email address. Reads saved connections only and requires an instance administrator. Ask the operator which account can see this website, then pass its project to canonry_google_reuse_sign_in.',
+    access: 'read',
+    tier: 'gsc',
+    inputSchema: projectInputSchema.extend({ type: googleReuseSourceSchema }).strict(),
+    outputSchema: googleReusableSignInListSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/google/connections/{type}/sign-ins'],
+    handler: (client, input) => client.googleSignIns(input.project, input.type),
+  }),
+  defineTool({
+    requiredScope: WILDCARD_SCOPE, requiresInstance: true,
+    name: 'canonry_google_reuse_sign_in',
+    title: 'Reuse a Google sign-in',
+    description: 'Connect this project with the Google account another project already uses, without opening a browser. Requires an instance administrator. Replaces the account this website uses for that source. Then choose the property: canonry_gsc_properties and canonry_gsc_set_property for gsc, canonry_ga_properties and canonry_ga_connect for ga4. Disconnecting one website leaves the other connected.',
+    access: 'write',
+    tier: 'gsc',
+    inputSchema: projectInputSchema.extend({ type: googleReuseSourceSchema, fromProject: z.string().min(1).describe('A project from canonry_google_sign_ins.') }).strict(),
+    outputSchema: googleConnectionDtoSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/google/connections/{type}/reuse'],
+    handler: (client, input) => client.googleReuseSignIn(input.project, input.type, input.fromProject),
   }),
   defineTool({
     requiredScope: WILDCARD_SCOPE, requiresInstance: true,
@@ -3584,7 +3612,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_bing_sign_in',
     title: 'Sign in to Bing Webmaster Tools',
-    description: 'Start a sign-in to Bing for the project instead of using an API key. Give authUrl to the operator to open and approve in a browser. After that, read the selected site with canonry_bing_status. An administrator can select another one with canonry_bing_sites and canonry_bing_set_site. If this instance has no Bing OAuth client yet, the refusal says how the operator saves one.',
+    description: 'Start a sign-in to Bing for the project instead of using an API key. Give authUrl to the operator to open and approve in a browser. After that, read the selected site with canonry_bing_status. An administrator can select another one with canonry_bing_sites and canonry_bing_set_site. Without your own Bing OAuth client, the built-in read-only one is used. If the sign-in cannot start, the refusal says what the operator changes.',
     access: 'write', tier: 'bing', inputSchema: projectInputSchema.strict(), outputSchema: bingOAuthStartResponseSchema,
     annotations: writeAnnotations({ idempotentHint: false }),
     openApiOperations: ['POST /api/v1/projects/{name}/bing/oauth/connect'],
@@ -3962,7 +3990,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_ga_oauth_start',
     title: 'Authorize Google Analytics 4',
-    description: 'Start GA4 OAuth for the project. Give authUrl to the operator to open and approve in a browser. After consent, use canonry_ga_properties to choose a numeric property ID and canonry_ga_connect to verify it.',
+    description: 'Start GA4 OAuth for the project. No Google app is needed: without one saved in Settings, Canonry\'s own is used, which is read-only and needs Canonry at https or http://localhost. Give authUrl to the operator to open and approve in a browser. After consent, an instance administrator can use canonry_ga_properties to choose a numeric property ID and canonry_ga_connect to verify it.',
     access: 'write',
     tier: 'ga',
     inputSchema: projectInputSchema.strict(),
@@ -4512,7 +4540,7 @@ const rawCanonryMcpTools = [
         .optional()
         .describe('all (default) or comma-separated path classes, e.g. "content" for pages people read.'),
       sort: trafficPagesSortSchema.optional().describe('cited (default): non-brand cited answers first. arrivals (organic arrivals: paid clicks never move a page up), user-fetches or crawls lead with that figure. Largest first, ties by path.'),
-      engine: aiReferralEngineSchema.optional().describe('Both halves narrowed to one answer engine. Traffic: the rows of the engine\'s operator (OpenAI for chatgpt, Google for gemini, Anthropic for claude, Perplexity, Microsoft for copilot, xAI for grok, ...), each kind in its usual figure (Googlebot stays searchEngineCrawlerHits under gemini); a figure the operator has no bot or referrer for is null, not 0. Cited answers: the answers of the engine\'s sweep providers (chatgpt: openai, cdp:chatgpt and cloro:chatgpt; gemini: gemini and cloro:gemini; claude, perplexity: their own; meta-ai: muse); copilot, grok, deepseek, phind and you-com have none, so citedAnswers is null. scope.engine says what stands for it. Part of the cursor.'),
+      engine: aiReferralEngineSchema.optional().describe('Both halves narrowed to one answer engine. Traffic: the rows of the engine\'s operator (OpenAI for chatgpt, Google for gemini, Anthropic for claude, Perplexity, Microsoft for copilot, xAI for grok, ...), each kind in its usual figure (Googlebot stays searchEngineCrawlerHits under gemini); a figure the operator has no bot or referrer for is null, not 0. Cited answers: the answers of the engine\'s sweep providers (chatgpt: openai, cdp:chatgpt, cloro:chatgpt and dataforseo:chatgpt; gemini: gemini, cloro:gemini and dataforseo:gemini; claude, perplexity: their own; meta-ai: muse); copilot, grok, deepseek, phind and you-com have none, so citedAnswers is null. scope.engine says what stands for it. Part of the cursor.'),
       limit: z.number().int().min(1).max(TRAFFIC_PAGES_MAX_LIMIT).optional().describe('Rows per response, default 100.'),
       cursor: z.string().min(1).optional().describe('nextCursor from the previous response; repeat the same filters. It keeps the first page\'s window. Refused with details.reason evidence-changed once the traffic or sweeps in that window change, its answers would be classed another way, or a change to the project\'s own sites moves a cited page: read the first page again. To page while sources sync, read the first page again with since set to window.since and until set to pagingUntil.'),
     }),

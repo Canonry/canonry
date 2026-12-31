@@ -281,6 +281,7 @@ import type {
   AuditLogEntry,
   GoogleConnectionDto,
   GoogleOAuthStartResponse,
+  GoogleReusableSignInList,
   GoogleAdsAccessibleCustomersResponse,
   GoogleAdsConnectionStatusDto,
   GoogleAdsCustomerSelectionRequest,
@@ -598,6 +599,8 @@ import {
   postApiV1ProjectsByNameGoogleConnect,
   getApiV1ProjectsByNameGoogleConnections,
   deleteApiV1ProjectsByNameGoogleConnectionsByType,
+  getApiV1ProjectsByNameGoogleConnectionsByTypeSignIns,
+  postApiV1ProjectsByNameGoogleConnectionsByTypeReuse,
   getApiV1ProjectsByNameGoogleProperties,
   putApiV1ProjectsByNameGoogleConnectionsByTypeProperty,
   putApiV1ProjectsByNameGoogleConnectionsByTypeSitemap,
@@ -3312,6 +3315,25 @@ export class ApiClient {
   async googleConnections(project: string): Promise<GoogleConnectionDto[]> {
     return this.invoke<GoogleConnectionDto[]>(() =>
       getApiV1ProjectsByNameGoogleConnections({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async googleSignIns(project: string, type: string): Promise<GoogleReusableSignInList> {
+    return this.invoke<GoogleReusableSignInList>(() =>
+      getApiV1ProjectsByNameGoogleConnectionsByTypeSignIns({
+        client: this.heyClient,
+        path: { name: project, type } as never,
+      }),
+    )
+  }
+
+  async googleReuseSignIn(project: string, type: string, fromProject: string): Promise<GoogleConnectionDto> {
+    return this.invoke<GoogleConnectionDto>(() =>
+      postApiV1ProjectsByNameGoogleConnectionsByTypeReuse({
+        client: this.heyClient,
+        path: { name: project, type } as never,
+        body: { fromProject },
+      }),
     )
   }
 

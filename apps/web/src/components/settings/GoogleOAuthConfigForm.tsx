@@ -91,7 +91,7 @@ export function GoogleOAuthConfigForm({ onSaved }: { onSaved: () => void }) {
           <p className="text-copy-14 text-secondary">Authorized redirect URIs</p>
           <dl className="mt-1 space-y-2 text-label-12">
             <div>
-              <dt className="text-muted">Search Console and Business Profile</dt>
+              <dt className="text-muted">Search Console, Analytics and Business Profile</dt>
               <dd><code className="block break-all text-strong">{redirectUri}</code></dd>
             </div>
             <div>
