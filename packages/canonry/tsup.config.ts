@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+import { buildWebBotAuth } from '../integration-cloudflare-worker/src/worker-bundle.js'
 import { build, defineConfig } from 'tsup'
 import { readGitCommit } from './scripts/build-commit.js'
 
@@ -7,7 +9,10 @@ import { readGitCommit } from './scripts/build-commit.js'
 const buildCommit = readGitCommit()
 
 export default defineConfig({
-  define: buildCommit ? { __CANONRY_BUILD_COMMIT__: JSON.stringify(buildCommit) } : {},
+  define: {
+    ...(buildCommit && { __CANONRY_BUILD_COMMIT__: JSON.stringify(buildCommit) }),
+    __CANONRY_BOT_AUTH_WORKER__: JSON.stringify(buildWebBotAuth(resolve(import.meta.dirname, '../integration-cloudflare-worker/src'))),
+  },
   entry: {
     cli: 'src/cli.ts',
     index: 'src/index.ts',

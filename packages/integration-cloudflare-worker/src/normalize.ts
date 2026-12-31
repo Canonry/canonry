@@ -48,12 +48,8 @@ function buildProviderLabels(cf: CloudflareEdgeEvent['cf']): Record<string, stri
  * upstream, but this defensive check lets the normalizer be safely reused
  * outside the HTTP path (e.g. against replayed log lines for tests).
  *
- * Cloudflare-specific signals like `verifiedBot`, `botScore`, `country`,
- * and `asn` ride through on `providerLabels` so the classifier can pick
- * them up — `integration-traffic/ip-verify` still has the authoritative
- * say on the `verified` vs `claimed_unverified` tier, but `verifiedBot`
- * is the most reliable signal Cloudflare exposes on the verified bot
- * side and downstream code may consume it directly.
+ * The authenticated Worker conveys Web Bot Auth evidence separately.
+ * A generic Cloudflare bot score or verifiedBot flag identifies no signer.
  */
 export function normalizeCloudflareEdgeEvent(
   event: CloudflareEdgeEvent,
@@ -90,6 +86,7 @@ export function normalizeCloudflareEdgeEvent(
       labels: {},
     },
     providerLabels: buildProviderLabels(event.cf),
+    ...(event.webBotAuth && { webBotAuth: event.webBotAuth }),
   }
 }
 

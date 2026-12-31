@@ -858,11 +858,41 @@ path as an AI referral. The status output shows `queueBacklogCount` and
 `queueBacklogObservedAt`. The doctor must not report a credential failure. If
 the path is absent, wait two seconds and repeat the sync up to ten times.
 
+### Web Bot Auth
+
+The Worker checks signed requests in both delivery modes, even when the
+user agent looks like Chrome. For an existing source, regenerate and redeploy
+the Worker with the same delivery options. Earlier logs lack signature evidence.
+
+| Signed agent | Signing origin | Where to look |
+|---|---|---|
+| [Grok Bot](https://grok.com/bot-shopping-partner) | `https://cursorusercontent.com` | `cnry traffic agent-journeys <project> --agent xai-grok-browser --trust verified` |
+| [YouBot](https://you.com/docs/youbot) | `https://you.com` | `cnry traffic events <project> --kind crawler --agent you-youbot` |
+| [ExaSearchBot](https://crawler.exa.ai/) | `https://crawler.exa.ai` | `cnry traffic events <project> --kind crawler --agent exa-searchbot` |
+
+The signature must cover the destination and the registered origin, either
+as a quoted `Signature-Agent` or as a signed dictionary member. The Worker
+allows ten seconds of clock lead and rejects expired requests or requests
+older than five minutes at arrival. It rechecks cached public directories
+on use. New keys can take up to 60 seconds to appear.
+
+The Worker sends the signing origin and key ID to Canonry
+without forwarding signature headers as traffic data. In `traffic events`
+JSON, signed hits carry a `verificationManifests[].manifest` with the origin
+in `source` and the key ID in `version`. Grok Bot requests appear separately
+from `xai-grok-bot` crawler claims.
+
+Missing, expired or invalid signatures leave the usual user-agent and IP
+checks in place. Keep existing bot protection enabled. A signature identifies
+the signer and grants no access. Requests blocked before reaching the Worker
+are outside its coverage.
+
 ### Direct-push behavior and smoke test
 
 The Worker forwards a request candidate when at least one condition is true:
 
 - Its user-agent matches a known AI crawler or user-fetch agent.
+- It carries a valid Web Bot Auth signature from a supported agent.
 - Its user-agent contains the broad `bot`, `crawler`, or `spider` keyword.
 - Its referer or `utm_source` matches a known AI product.
 - Bot Management marks it as verified or gives it a score below 30.
@@ -1158,8 +1188,8 @@ whole files and send them in parts.
 
 What an import does:
 
-- Every line goes through the same classifier and IP verification as a live
-  source, so it gets the same `kind`, bot ID and verification status.
+- Every line uses the shared classifier and IP checks. Combined logs lack the
+  signature evidence the Cloudflare Worker uses for Web Bot Auth.
 - Lines with AI evidence (crawlers, AI user fetches, AI referrals and
   unrecognized agents) go into the same hourly rollups and samples. Canonry's
   own traffic is counted (`selfTrafficExcluded`) and not stored. Other lines
@@ -1381,6 +1411,16 @@ schema change, the stored rollups are untouched.
 | `cnry doctor --project <name>` | Source health checks, including last-observed Worker drift for direct and Queue sources plus Queue local credential/sync state |
 | MCP toolkit `traffic` | Read per-page evidence with `canonry_traffic_pages`, import log text with `canonry_traffic_import`, or set up and sync pull sources. Connect Cloudflare through the local CLI to keep Worker secrets out of MCP transcripts. |
 
+For `traffic pages --engine grok`, a dash (`null` in JSON) means unmeasured.
+Signature coverage starts when Canonry first accepts an event from Worker
+1.2.0 or later on that source. `traffic.webBotAuthCoverage` is `full` only
+when a connected, capable source spans all requested hours. Today's hours
+(UTC) may still be open. Queue pulls allow
+for backlog and 30 minutes of lag. A reset cannot extend coverage. Pauses,
+Queue replacements and older Worker events end the current period.
+With `partial` or `unmeasured` coverage, empty fetch and redirect counts stay
+null. Recorded hits still count. Unsigned Grok browser visits may be missing.
+
 Traffic analytics aggregates every matching stored row before limiting ranked
 paths. A zero count means no matching events were stored for that metric and
 window; it does not prove source sync or measurement coverage. Preserve
@@ -1503,10 +1543,9 @@ domains, or PII are surfaced.
   reaches the service, missing only what a CDN ahead of Cloud Run serves at its
   own edge.
 - **Crawled paths.** Compare bot requests with cited answers in `cnry traffic pages <project>`. Inspect an individual answer and its sources with `cnry run show <run-id> --format json`.
-- **Verified vs unverified.** Verified crawler counts include only
-  published-IP-range-verified hits. Unverified crawler counts remain separate:
-  those bots claim a known UA but
-  do not match the operator's published IP ranges. The bot can be real or an
+- **Verified vs unverified.** Verified crawler hits match a published IP range
+  or pass [Web Bot Auth](#web-bot-auth). Unverified crawler hits rely on a
+  known user-agent name alone. The bot can be real or an
   imitator. Do not promote unverified counts in client-facing copy.
   **Vercel sources are a special case:** the Vercel pull API returns
   no client IP, so every Vercel crawler hit is unverified by
@@ -1556,26 +1595,28 @@ equivalents are `canonry_traffic_agent_journeys` and
 Each timeline preserves time, hostname, masked path, method, status, available
 latency, operator verification, trust level with reasons, and current-plan
 Property attribution. IP/UA grouping is inferred and can combine different tasks
-on shared infrastructure; without an IP the requests stay unlinked. Neither
-grouping nor trust identifies a person or establishes their task. Claude-Agent
-and Google-Agent load pages like a browser, so their journeys keep page loads,
-actions such as form posts and failed requests, not the files and data calls
-their pages made; `coverage.limitations` says so.
+on shared infrastructure. Requests missing an IP or user agent stay unlinked. Neither
+grouping nor trust identifies a person or establishes their task. Grok Bot,
+Claude-Agent and Google-Agent journeys keep page loads, actions such as form
+posts and failed requests. See `coverage.limitations` for exclusions.
 
 Every user-triggered agent request gets a trust level when it is classified.
-`verified` means the source IP is in the operator's published list. Otherwise:
-`likely_fake` when the path asks for credential, config, version-control or
-admin files (for Claude-Agent and Google-Agent, which load pages like a
-browser, the settings files and Azure and Netlify sign-in endpoints a web app's
-pages load by themselves are exempt; key and credential files inside those
-endpoints are not), when the same IP asked for one within 10 minutes
-(`scanner-burst`: a scanner posing as several agents), when an operator that
-publishes a full user-agent string (OpenAI, Mistral) sees a different one; an
-IP missing from the published list alone leaves a request `unknown`, because
-lists lag real addresses and some rotate; `likely_real`
-when nothing could be checked (no IP, or no published list) but the user agent
-matches the published string; `unknown` for the rest. `trustReasons` lists the
-evidence. Likely fake requests are never added to AI user fetch hits or stored
+`verified` means the source IP is in the operator's published list or the
+Worker verified a signature (`web-bot-auth` in `trustReasons`). For other requests,
+Canonry uses these levels in order.
+
+- `likely_fake` applies to requests for credential, config, version-control
+  or admin files, requests from the same IP within 10 minutes of such a probe
+  (`scanner-burst`), or a mismatch with an operator's published full user agent
+  (OpenAI, Mistral). Browser agents can load app settings and Azure or Netlify
+  sign-in endpoints without triggering this rule. Key and credential files
+  inside those endpoints still count as probes.
+- `likely_real` requires a match with a published full user agent when there
+  was no IP or published list to check.
+- `unknown` covers the rest. A missing IP match alone leaves trust unknown
+  because lists can lag or rotate.
+
+`trustReasons` lists the evidence. Likely fake requests are never added to AI user fetch hits or stored
 as journey events: hourly totals count them (`totals24h.aiUserFetchLikelyFakeHits`,
 `aiUserFetchLikelyFakeHits` on sync results, `coverage.likelyFakeRequests`),
 and raw samples keep their classification for review. With a Property filter,

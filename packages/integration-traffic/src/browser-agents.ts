@@ -6,8 +6,8 @@ export { BrowserAgentRequestKinds }
 export type { BrowserAgentRequestKind }
 
 /**
- * Hosted browsers that browse and act for a person (`AiCrawlerRule.browser`:
- * Google-Agent, Claude-Agent) load a page the way a person's browser does.
+ * Hosted browsers that act for a person (`AiCrawlerRule.browser`) load a
+ * page the way a person's browser does.
  * One page load brings its scripts, styles, images and fonts, framework data,
  * prefetches of the links in view and analytics beacons: about twenty
  * requests where a link fetcher such as Claude-User makes one. Logs carry no

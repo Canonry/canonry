@@ -19,6 +19,12 @@ interface CaptureInput {
 interface CaptureResult { eventsStored: number }
 const RETENTION_MS = AGENT_JOURNEY_RETENTION_DAYS * 86_400_000
 
+// A valid signature can identify a browser agent without a user agent.
+// Correlation still requires both parts of the IP+UA hint.
+function canCorrelateAgentRequest(hasValidIp: boolean, userAgent: string): boolean {
+  return hasValidIp && userAgent !== ''
+}
+
 function persistAgentJourneyBatch(db: CaptureDb, input: CaptureInput): CaptureResult {
   if (!input.secret || input.events.length === 0) return { eventsStored: 0 }
   const cutoff = Date.parse(input.now) - RETENTION_MS
@@ -40,12 +46,10 @@ function persistAgentJourneyBatch(db: CaptureDb, input: CaptureInput): CaptureRe
       db.update(agentJourneyCaptureDays).set({ capped: true }).where(dayWhere).run()
       continue
     }
-    const hasIp = request.remoteIp !== null && isIP(request.remoteIp) !== 0
-    const correlationBasis = hasIp ? AgentJourneyCorrelationBases['ip-ua'] : AgentJourneyCorrelationBases.unlinked
-    // IP+UA is a correlation hint, never proof of one agent task. A source
-    // without IP gets an event-specific key, not a shared user-agent cohort.
+    const linkable = canCorrelateAgentRequest(request.remoteIp !== null && isIP(request.remoteIp) !== 0, request.userAgent)
+    const correlationBasis = linkable ? AgentJourneyCorrelationBases['ip-ua'] : AgentJourneyCorrelationBases.unlinked
     const correlationKey = keyedIdentityHash(input.secret, 'agent-journey-v1', [input.projectId, input.sourceId, request.agentId, correlationBasis,
-      hasIp ? [request.remoteIp, request.userAgent] : request.sourceEventId])
+      linkable ? [request.remoteIp, request.userAgent] : request.sourceEventId])
     const inserted = db.insert(agentJourneyEvents).values({
       id: crypto.randomUUID(), projectId: input.projectId, sourceId: input.sourceId,
       sourceEventId, ts: request.ts, correlationKey, correlationBasis,

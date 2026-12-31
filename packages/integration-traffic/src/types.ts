@@ -18,6 +18,8 @@ export interface AiCrawlerRule {
   product: string
   purpose: string
   userAgentPatterns: RegExp[]
+  /** Exact HTTPS origin identifying this rule through Web Bot Auth. */
+  signatureAgent?: string
   /**
    * The operator's published FULL user-agent string(s), for user-triggered
    * agents only. Set it only when the operator labels the string as the full
@@ -62,7 +64,7 @@ export interface ClassifiedCrawler {
 }
 
 // On-demand per-user fetches from an AI surface (ChatGPT-User, Perplexity-User,
-// MistralAI-User, …). Same UA evidence channel as ClassifiedCrawler, but kept
+// MistralAI-User, …). Same identity evidence as ClassifiedCrawler, but kept
 // in a distinct type so the dashboard, API, and report can split "machine
 // crawl" from "human-in-the-loop fetch". See rules.ts for the `purpose:
 // 'user-agent'` discriminator.
@@ -221,7 +223,7 @@ export interface TrafficProbeReport {
     /** Requests that claim a user-triggered agent but are judged likely fake. */
     aiUserFetchLikelyFakeHits: number
     /**
-     * Requests from browser agents (Google-Agent, Claude-Agent) other than
+     * Requests from hosted browser agents other than
      * page loads: the files, data calls, prefetches and beacons their pages
      * made, and their actions (form posts, checkouts, API writes). Never in
      * `aiUserFetchHits` or its buckets.

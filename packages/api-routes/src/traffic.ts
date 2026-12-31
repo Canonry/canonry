@@ -10,7 +10,7 @@ import {
 import { and, desc, eq, gt, gte, inArray, lt, lte, sql, type SQL } from 'drizzle-orm'
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify'
-import { cloudflareWorkerVersionFor } from './cloudflare-worker-version.js'
+import { cloudflareWorkerVersionFor, workerReportsWebBotAuth } from './cloudflare-worker-version.js'
 import { isCloudflareDirectPush, trafficRecordedThrough } from './traffic-recording.js'
 import {
   CLOUDFLARE_QUEUE_BATCH_SIZE,
@@ -96,6 +96,7 @@ import {
   type ConnectableIntegration,
 } from '@canonry/canonry-contracts'
 import type {
+  CloudflareWorkerIngestRequest,
   CloudflareWorkerIngestResponse,
   CloudRunTrafficSetup,
   NormalizedTrafficRequest,
@@ -976,6 +977,23 @@ function resolveCloudflareWorkerRouteHost(value: string): string {
 function normalizeCloudflareEventHost(value: string | null): string | null {
   if (!value || /[/:@?#*]/.test(value)) return null
   return normalizeDnsHostname(value)
+}
+
+// A Queue pull can span Worker versions. Keep the batch capability on the
+// exact event that wins its receipt, even when two batches repeat an ID.
+function normalizeWorkerBatches(batches: readonly CloudflareWorkerIngestRequest[]) {
+  const events: NormalizedTrafficRequest[] = []
+  const webBotAuthReports = new Set<NormalizedTrafficRequest>()
+  for (const batch of batches) {
+    const supported = workerReportsWebBotAuth(batch.workerVersion)
+    for (const event of batch.events) {
+      const normalized = normalizeCloudflareWorkerEvent(event)
+      if (!normalized) continue
+      events.push(normalized)
+      if (supported) webBotAuthReports.add(normalized)
+    }
+  }
+  return { events, webBotAuthReports }
 }
 
 function assertCloudflareIngestUrlOutsideWorkerRoute(
@@ -2829,12 +2847,15 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           const status = trafficConnectStatus(tx, project.id, currentSameModeSource)
           if (currentSameModeSource) {
             const queueConfigChanged = !isDeepStrictEqual(currentSameModeSource.configJson, config)
+            const queueReplaced = currentSameModeSource.configJson.accountId !== accountId
+              || currentSameModeSource.configJson.queueId !== queueId
             tx.update(trafficSources).set({
               displayName: displayName ?? currentSameModeSource.displayName,
               status,
               lastError: null,
               configJson: config,
               ingestTokenHash: null,
+              ...(queueReplaced ? { lastWorkerVersion: null, webBotAuthCoverageStartedAt: null } : {}),
               ...(queueConfigChanged ? {
                 queueBacklogCount: null,
                 queueBacklogObservedAt: null,
@@ -3151,7 +3172,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       for (const sibling of siblings) {
         if (sibling.id === target.id || sibling.status === TrafficSourceStatuses.archived) continue
         tx.update(trafficSources).set({
-          status: TrafficSourceStatuses.paused, updatedAt: now,
+          status: TrafficSourceStatuses.paused, webBotAuthCoverageStartedAt: null, updatedAt: now,
         }).where(eq(trafficSources.id, sibling.id)).run()
       }
       tx.update(trafficSources).set({
@@ -3298,13 +3319,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       )
     }
 
-    const normalized: NormalizedTrafficRequest[] = []
-    let normalizationDrops = 0
-    for (const event of events) {
-      const result = normalizeCloudflareWorkerEvent(event)
-      if (result) normalized.push(result)
-      else normalizationDrops += 1
-    }
+    const delivery = normalizeWorkerBatches([parsed.data])
+    const normalizationDrops = events.length - delivery.events.length
 
     const receivedAt = new Date().toISOString()
     let writeResult: ReturnType<typeof writeTrafficEventBatch>
@@ -3315,8 +3331,9 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         db: app.db,
         projectId: project.id,
         sourceId,
-        events: normalized,
+        ...delivery,
         receivedAt,
+        progressRequiresClaim: true,
         receiptTtlMs: DIRECT_PUSH_RECEIPT_TTL_MS,
         sampleLimit,
         validateSource: (latestRow) => {
@@ -3737,8 +3754,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           }
           const validLeases: string[] = []
           const poisonLeases: string[] = []
-          const normalized: NormalizedTrafficRequest[] = []
-          let workerVersion: string | null = null
+          const batches: CloudflareWorkerIngestRequest[] = []
           for (const message of pulled.messages) {
             if (message.contentType === 'poison') {
               poisonLeases.push(message.leaseId)
@@ -3772,20 +3788,18 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
                 'Dropping Cloudflare Queue message for another host')
               continue
             }
-            workerVersion = parsedBatch.data.workerVersion
-            for (const event of parsedBatch.data.events) {
-              const normalizedEvent = normalizeCloudflareWorkerEvent(event)
-              if (normalizedEvent) normalized.push(normalizedEvent)
-            }
+            batches.push(parsedBatch.data)
             validLeases.push(message.leaseId)
           }
           poisonMessages += poisonLeases.length
-          const policy = normalized.length > 0 ? await resolveReceiptPolicy() : null
+          const delivery = normalizeWorkerBatches(batches)
+          const workerVersion = batches.at(-1)?.workerVersion
+          const policy = delivery.events.length > 0 ? await resolveReceiptPolicy() : null
           committedAt = new Date().toISOString()
           const writeResult = writeTrafficEventBatch({
             journeyKeySecret: opts.journeyKeySecret,
             onJourneyError: () => { app.log.error({ sourceId: sourceRow.id }, 'AI visitor journey write failed during queue drain') },
-            db: app.db, projectId: project.id, sourceId: sourceRow.id, events: normalized,
+            db: app.db, projectId: project.id, sourceId: sourceRow.id, ...delivery,
             receivedAt: committedAt,
             receiptTtlMs: policy ? policy.ttlMsAt(committedAt) : CLOUDFLARE_QUEUE_RECEIPT_TTL_MS,
             sampleLimit,

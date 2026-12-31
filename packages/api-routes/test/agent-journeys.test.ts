@@ -101,18 +101,21 @@ describe('observed agent journeys', () => {
     })
     db.insert(measurementPlanVersions).values({ id: 'plan', projectId: 'project', revision: 3, schemaVersion: version, canonicalJson: version === 2 ? canonicalMeasurementPlanV2Json(plan) : canonicalMeasurementPlanJson(legacy), checksum: 'a'.repeat(64), compiledChecksum: version === 2 ? plan.compiledChecksum : null, createdAt: NOW }).run()
     db.insert(measurementPlans).values({ projectId: 'project', activeVersionId: 'plan', createdAt: NOW, updatedAt: NOW }).run()
-    event('a', '10:00:00', { path: '/LOCATIONS/harbor/rooms' })
-    event('b', '10:01:00', { path: '/locations/bayside' })
-    event('unknown-host', '10:02:00', { host: null })
-    event('redacted', '10:03:00', { path: '/locations/harbor/:token' })
-    event('unmatched', '10:04:00', { path: '/elsewhere' })
-    const body = await list('targetKey=harbor')
-    expect(body).toMatchObject({ scope: { mode: 'advanced', planRevision: 3, attribution: 'current-plan-url', targetKey: 'harbor', unavailableDimensions: ['market', 'query', 'query-class', 'model', 'task'] }, observedRequests: 1, totalJourneys: 1, journeys: [{ requestCount: 1, targetKeys: ['harbor'] }] })
+    const browser = { agentId: 'xai-grok-browser', operator: 'xAI', product: 'Grok Bot', verificationStatus: 'verified', trust: 'verified', trustReasons: ['web-bot-auth'] } satisfies Partial<typeof agentJourneyEvents.$inferInsert>
+    db.update(trafficSources).set({ sourceType: 'cloudflare' }).where(eq(trafficSources.id, 'source')).run()
+    event('a', '10:00:00', { ...browser, path: '/LOCATIONS/harbor/rooms' })
+    event('b', '10:01:00', { ...browser, path: '/locations/bayside' })
+    event('unknown-host', '10:02:00', { ...browser, host: null })
+    event('redacted', '10:03:00', { ...browser, path: '/locations/harbor/:token' })
+    event('unmatched', '10:04:00', { ...browser, path: '/elsewhere' })
+    const body = await list('targetKey=harbor&trust=verified')
+    expect(body).toMatchObject({ scope: { mode: 'advanced', planRevision: 3, attribution: 'current-plan-url', targetKey: 'harbor', unavailableDimensions: ['market', 'query', 'query-class', 'model', 'task'] }, observedRequests: 1, totalJourneys: 1, journeys: [{ product: 'Grok Bot', requestCount: 1, targetKeys: ['harbor'], trustLevels: ['verified'] }] })
     expect(body.properties.map(p => p.key).sort()).toEqual(['bayside', 'harbor'])
     // Likely fake totals carry no page path: no count under a Property selection.
     expect(body.coverage.likelyFakeRequests).toBeNull()
     expect((await list()).coverage.likelyFakeRequests).toBe(0)
     const full = agentJourneyDetailResponseSchema.parse((await app.inject(`${BASE}/a?${WINDOW}`)).json())
+    expect(full.events[0]?.trustReasons).toEqual(['web-bot-auth'])
     expect(full.events.map(e => [e.id, e.targetKey, e.attribution])).toEqual([['a', 'harbor', 'matched'], ['b', 'bayside', 'matched'], ['unknown-host', null, 'unknown-host'], ['redacted', null, 'redacted'], ['unmatched', null, 'unmatched']])
   })
 
@@ -155,7 +158,7 @@ describe('observed agent journeys', () => {
     expect(browserAgents).toHaveLength(1)
     // Named from the browser rules, and true to what capture keeps: page loads,
     // form posts and failures stay; what the agent's pages fetched by themselves does not.
-    for (const named of ['Claude-Agent and Google-Agent', 'page loads, form posts and failed requests (HTTP 400-599)', 'files and data or API calls', '?_rsc= prefetches and client-side navigations', 'beacons', 'HEAD and OPTIONS requests']) {
+    for (const named of ['Claude-Agent', 'Google-Agent', 'Grok Bot', 'page loads, form posts and failed requests (HTTP 400-599)', 'files and data or API calls', '?_rsc= prefetches and client-side navigations', 'beacons', 'HEAD and OPTIONS requests']) {
       expect(browserAgents[0]).toContain(named)
     }
   })

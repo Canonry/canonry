@@ -599,7 +599,7 @@ export function buildOrganicEvidence(
     || server.userFetchHits.unknownAiLike > 0)) {
     limitations.push({
       code: 'unverified-ai-user-agents',
-      detail: 'Claimed-unverified and heuristic AI requests are user-agent evidence without operator IP verification and are reported separately from verified requests.',
+      detail: 'Claimed-unverified and heuristic AI requests lack a published IP match or a verified Web Bot Auth signature. They are reported separately from verified requests.',
     })
   }
   if (serverSummary.unsupportedVerification.rows > 0) {
