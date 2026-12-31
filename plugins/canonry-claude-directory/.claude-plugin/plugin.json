@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "canonry-remote",
+  "displayName": "Canonry Remote",
+  "version": "1.0.0",
+  "description": "Analyze stored AI brand mentions, citations, and marketing measurements from your Canonry workspace in Claude.",
+  "author": {
+    "name": "Canonry",
+    "url": "https://canonry.ai"
+  },
+  "homepage": "https://docs.canonry.ai/",
+  "repository": "https://github.com/Canonry/canonry",
+  "license": "MIT",
+  "privacyPolicyUrl": "https://canonry.ai/privacy",
+  "keywords": ["aeo", "ai-seo", "mentions", "citations", "analytics", "mcp"],
+  "mcpServers": "./.mcp.json"
+}
