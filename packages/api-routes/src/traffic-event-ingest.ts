@@ -26,7 +26,6 @@ import { planScannerBursts, saveScannerBursts } from './agent-scanner-bursts.js'
 import { planAiReferralArrivals, planSocialReferralArrivals, saveAiReferralArrivals, saveSocialReferralArrivals } from './ai-referral-arrivals.js'
 import { addLikelyFakeAgentHits } from './likely-fake-agent-rollup.js'
 import { workerReportsPageViews } from './cloudflare-worker-version.js'
-import { isCloudflareDirectPush } from './traffic-recording.js'
 import { withoutRequestsLogImportsCovered } from './traffic-log-import.js'
 
 // Signatures expire after five minutes. Keep receipts for one additional
@@ -171,6 +170,8 @@ export interface WriteTrafficEventBatchOptions {
   events: readonly NormalizedTrafficRequest[]
   /** Events from authenticated Worker batches that reported signature support. */
   webBotAuthReports?: ReadonlySet<NormalizedTrafficRequest>
+  /** Push retries have no independent watermark. Pulls and completed demo hours do. */
+  progressRequiresClaim?: boolean
   receivedAt: string
   receiptTtlMs: number
   sampleLimit: number
@@ -231,8 +232,8 @@ function startsWebBotAuthCoverage(isWorker: boolean, recordedAt: string | null, 
   return isWorker && recordedAt === null && acceptedReport
 }
 
-function advancesTrafficProgress(directPush: boolean, claimedCount: number): boolean {
-  return !directPush || claimedCount > 0
+function advancesTrafficProgress(requiresClaim: boolean, claimedCount: number): boolean {
+  return !requiresClaim || claimedCount > 0
 }
 
 // A mixed Queue pull proves that support was seen, but cannot establish
@@ -669,7 +670,7 @@ export function writeTrafficEventBatch(
 
     // A push retry says nothing about a new request. Queue pulls still
     // observe the backlog even when every message was already counted.
-    if (!advancesTrafficProgress(source !== undefined && isCloudflareDirectPush(source), claimedEvents.length)) return
+    if (!advancesTrafficProgress(opts.progressRequiresClaim === true, claimedEvents.length)) return
     const update = typeof opts.sourceUpdate === 'function' ? opts.sourceUpdate(source) : opts.sourceUpdate
     // AI-only Workers do not forward ordinary browser visits.
     if (source?.sourceType !== TrafficSourceTypes.cloudflare || workerReportsPageViews(update.lastWorkerVersion ?? source.lastWorkerVersion)) {

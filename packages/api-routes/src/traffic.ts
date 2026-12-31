@@ -3333,6 +3333,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         sourceId,
         ...delivery,
         receivedAt,
+        progressRequiresClaim: true,
         receiptTtlMs: DIRECT_PUSH_RECEIPT_TTL_MS,
         sampleLimit,
         validateSource: (latestRow) => {

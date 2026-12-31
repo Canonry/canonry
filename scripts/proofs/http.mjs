@@ -25,8 +25,8 @@ export const httpRules = [
   route('traffic-event-ingest.ts', 'startsWebBotAuthCoverage(isWorker, recordedAt, acceptedReport)', [
     '!outcome === (!isWorker || recordedAt !== null || !acceptedReport)',
   ]),
-  route('traffic-event-ingest.ts', 'advancesTrafficProgress(directPush, claimedCount)', [
-    '!outcome === (directPush && claimedCount <= 0)',
+  route('traffic-event-ingest.ts', 'advancesTrafficProgress(requiresClaim, claimedCount)', [
+    '!outcome === (requiresClaim && claimedCount <= 0)',
   ]),
   route('traffic-event-ingest.ts', 'currentWebBotAuthStart(start, supported, older, receipt)', [
     'older ==> outcome === null',
