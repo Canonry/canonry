@@ -1210,11 +1210,23 @@ Its savepoint rolls back capture alone on failure, except when SQLite has alread
 lost the outer transaction. A source event is retained at most once; the source's
 UTC-day counter permits 10,000 events and marks truncation only when a new event
 would exceed that cap. Missing secret means no capture. Missing IP means an
-event-specific unlinked correlation key, never a UA cohort. Raw IP/UA never enter
+event-specific unlinked correlation key, as does a verified agent without a UA.
+The Cloudflare Worker verifies Web Bot Auth before delivery. Only its authenticated
+push or a trusted Queue producer may supply the verified signing origin and key
+thumbprint. Both flow through the existing verification manifest. Raw IP/UA never enter
 the tables or response DTOs. Provider event IDs may contain private URLs; dedupe
 lookup and storage use a domain-separated HMAC scoped to the project and source,
 with raw IDs kept transient. `enforceJourneyRetention` also sweeps the dedicated
 30-day agent event and daily-counter retention.
+
+Start Web Bot Auth coverage only on the first claimed event from a capable
+Worker. Match by normalized event identity because one Queue pull can mix
+versions and repeat IDs. Write the receipt time once in the source transaction.
+Keep the first report across interruptions. Clear the current period on a pause,
+Queue replacement or older Worker delivery. Replays cannot renew push coverage.
+A signature-only zero requires a single capable source spanning all requested
+hours up to 00:00 UTC today, including Queue backlog and lag. Preserve recorded hits and bind
+`webBotAuthCoverage` to the page cursor. These bounds do not prove uptime.
 
 ### Stored acquisition rows
 

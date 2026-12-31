@@ -134,6 +134,8 @@ Compare results from direct model APIs, OpenRouter, Exa, Parallel, [Cloro](docs/
 
 Connect the sources you use. Each one adds evidence or tools to the same project.
 
+**One-click sign-in:** connect [Search Console](docs/google-search-console-setup.md#quick-path-sign-in-with-google), [Google Analytics 4](docs/google-analytics-setup.md#connect-in-the-dashboard) and [Bing Webmaster Tools](docs/bing-webmaster-setup.md#quick-path-sign-in-to-bing) from project setup or Settings, with no Google Cloud project or API key. Access is read-only. It works on the computer that runs Canonry, or at any `https` address. You can still use your own credentials, for example to submit pages for indexing.
+
 <p>
   <a href="docs/google-search-console-setup.md"><kbd><img src="https://www.google.com/s2/favicons?domain=search.google.com&amp;sz=64" alt="Google Search Console logo" width="16" valign="middle" /> Search Console</kbd></a> &nbsp;
   <a href="docs/bing-webmaster-setup.md"><kbd><img src="https://www.google.com/s2/favicons?domain=bing.com&amp;sz=64" alt="Bing logo" width="16" valign="middle" /> Bing Webmaster Tools</kbd></a> &nbsp;

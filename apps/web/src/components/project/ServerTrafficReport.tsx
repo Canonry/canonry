@@ -254,7 +254,7 @@ const PAGE_COLUMNS: readonly (ReportColumn<TrafficPageEntry> & { key: PagesSortK
   { key: 'path', label: 'Page', value: (row) => formatPagePath(row.path) },
   pageCount('crawls', 'Read by crawlers'),
   pageCount('aiCrawls', 'AI crawlers', { more: true, help: 'The part of the crawls that AI companies made' }),
-  pageCount('provenCrawls', 'Verified', { more: true, help: 'AI crawls from an address the bot’s company publishes' }),
+  pageCount('provenCrawls', 'Verified', { more: true, help: 'AI crawls that carried the bot’s signature or came from an address its company publishes' }),
   pageCount('searchCrawls', 'Search engines', { more: true, help: 'The part of the crawls that Google, Bing and other search engines made' }),
   pageCount('fetches', 'Opened for an answer'),
   pageCount('arrivals', 'Arrivals'),
@@ -770,7 +770,7 @@ export function ServerTrafficReport({
       : 'Content and document paths only.'
 
     const likelyFakeHits = totals?.aiUserFetchLikelyFakeHits
-    const fetchHelp = `Pages an AI assistant opened while it answered someone, such as ChatGPT-User and Perplexity-User.${
+    const fetchHelp = `Pages an AI assistant opened while it answered someone, such as ChatGPT-User and Perplexity-User. Grok Bot counts only when it signs its visit, which Canonry’s Cloudflare Worker checks.${
       likelyFakeHits !== undefined && likelyFakeHits > 0
         ? ` ${likelyFakeAgentHitsNote(likelyFakeHits)}`
         : ''
@@ -929,7 +929,7 @@ export function ServerTrafficReport({
     const pct = formatPercent(traffic.aiCrawlerVerifiedHits / traffic.aiCrawlerHits, RatioUnits.fraction)
     return {
       text: `${pct} of AI crawler reads verified`,
-      help: 'A read is verified when its sender’s address is on the list that company publishes. The rest only say they come from that company.',
+      help: 'A read is verified when it carried the bot’s signature or came from an address on the list its company publishes. The rest only say they come from that company.',
     }
   }, [selectedMetric, firstPagesBatch?.traffic])
 
@@ -1049,7 +1049,7 @@ export function ServerTrafficReport({
   const railHeading = selectedMetric === 'aiReferralLandedHits' ? 'Where they came from' : railShows !== 'verified' ? 'Who read your pages' : 'Is it really that bot?'
   const railEmptyLabel = selectedMetric === 'aiReferralLandedHits' ? 'assistants' : railShows
   const railSubtext = railShows === 'verified'
-    ? { text: 'Verified means the request came from an address its company publishes. The rest only use its name.', help: undefined }
+    ? { text: 'Verified means the request carried the bot’s signature or came from an address its company publishes. The rest only use its name.', help: undefined }
     : selectedMetric === 'crawlerContentHits'
       ? verifiedShareInfo
       : { text: `${METRIC_LABELS[selectedMetric]}, ${WINDOW_WORDS[effectiveWindow]}`, help: undefined }

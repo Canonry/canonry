@@ -314,11 +314,9 @@ function readTrafficActivity(db: DatabaseClient, projectId: string, windowDays: 
       b.referralArrivals - a.referralArrivals,
     )
 
-  // 4. Top crawled paths, both verification tiers. Verification needs a client
-  // IP to match against the operator's published ranges, and some log sources
-  // never carry one (Vercel request logs), so a verified-only table renders
-  // empty for those projects while the headline tile above shows thousands of
-  // hits. The split is a display attribute, not a filter.
+  // 4. Top crawled paths, both verification tiers. Some sources (Vercel
+  // request logs) supply neither a client IP nor a verified signature,
+  // so a verified-only table would be empty even with thousands of hits.
   const topPathsRows = db
     .select({
       path: crawlerEventsHourly.pathNormalized,

@@ -1116,6 +1116,8 @@ const COVERAGE: Record<string, CoverageEntry> = {
       configJson: 'Exposed on the DTO as `config`; the DB column keeps the `Json` suffix for grep-ability.',
       ingestTokenHash: 'sha256 of the per-source bearer token issued to push-receive adapters (Cloudflare Worker). Auth-only — never returned via the DTO.',
       lastWorkerVersion: 'Semver reported by the most recently ingested Cloudflare Worker batch, whether direct or Queue. Surfaced through the doctor check, not the source DTO.',
+      webBotAuthFirstReportedAt: 'First accepted report of Worker signature support over the lifetime of the source.',
+      webBotAuthCoverageStartedAt: 'First report after the most recent interruption, used for signature-only zeros in traffic pages.',
       syncLeaseOwner: 'Ephemeral owner of a pull-source sync lease; internal concurrency state.',
       syncLeaseExpiresAt: 'Expiry for stale pull-source lease recovery; internal concurrency state.',
       socialReferralCoverageStart: 'Earliest classified hour exposed on the traffic events series.',

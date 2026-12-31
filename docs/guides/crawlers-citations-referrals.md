@@ -85,7 +85,7 @@ To match the page report, set `--since` to `window.since` and `--until` to one h
 
 ## Count only verified crawlers
 
-`aiCrawlerHits` includes requests with a known bot user agent whose IP could not be verified. The bot can be real or an imitator. Use the already-computed `aiCrawlerVerifiedHits` column for only requests that matched the operator's published IP ranges:
+`aiCrawlerHits` includes requests that identify as a known bot by name alone. Anyone can copy that name. Use `aiCrawlerVerifiedHits` to count only hits that matched the operator's published IP ranges or passed [Web Bot Auth verification on Cloudflare](../cloudflare-traffic-setup.md#web-bot-auth).
 
 ```bash
 cnry traffic pages acme --format json |

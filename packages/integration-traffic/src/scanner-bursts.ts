@@ -44,7 +44,7 @@ function mergeRuns(runs: ScannerProbeWindow[], windowMs: number): ScannerProbeWi
  * split across batches, or pushed one request at a time, read the same way.
  * A request that arrived in an earlier batch, before the client's first
  * probe, is not revisited. Verified requests are never marked or used as
- * probes: their IP belongs to the operator, so a person asked for them.
+ * probes, whether verified by signature or IP.
  */
 export function findScannerBursts(events: readonly NormalizedTrafficRequest[], options: FindScannerBurstsOptions): ScannerBursts {
   const windowMs = options.windowMs ?? SCANNER_BURST_WINDOW_MS

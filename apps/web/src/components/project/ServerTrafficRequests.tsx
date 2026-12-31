@@ -4,7 +4,7 @@ import { TrafficEventGroupFields, TrafficEventKinds, VerificationStatuses, type 
 import { getApiV1ProjectsByNameTrafficEventsOptions } from '@canonry/canonry-api-client/react-query'
 import { heyClient } from '../../api.js'
 import { formatSweepHour } from '../../lib/format-helpers.js'
-import { eventKindLabel, filterTrafficEvents, identityOf, pathOf, statusCodeLabel, trafficResultLabel, verificationLabel, verificationOf } from '../../lib/traffic-event-filter.js'
+import { eventKindLabel, filterTrafficEvents, identityOf, pathOf, statusCodeLabel, trafficResultLabel, verificationLabel } from '../../lib/traffic-event-filter.js'
 import { useServerTrafficEvents, useServerTrafficEventsInfinite, type ServerTrafficEventsFilters } from '../../queries/server-traffic.js'
 import { ChoiceMenu, type Choice } from '../shared/ChoiceMenu.js'
 import { DataTableSearch } from '../shared/DataTableControls.js'
@@ -32,7 +32,7 @@ const COLUMNS: readonly ReportColumn<TrafficEventEntry>[] = ([
     return <span className={quiet ? undefined : 'text-primary'}>{label}</span>
   } },
   { key: 'status', label: 'Status code', width: 'w-[160px]', more: true, value: row => statusCodeLabel(row.status) },
-  { key: 'verified', label: 'Verified', width: 'w-[120px]', more: true, help: 'Yes when the request came from an address on the list the bot’s company publishes. Visits by people have none.', value: row => verificationLabel(verificationOf(row)) },
+  { key: 'verified', label: 'Verified', width: 'w-[120px]', more: true, help: 'Yes when the request carried the bot’s signature or came from an address on the list its company publishes. Visits by people have none.', value: verificationLabel },
   { key: 'hits', label: 'Requests', width: 'w-[110px]', number: true, align: 'right', value: row => row.hits },
 ] satisfies ReportColumn<TrafficEventEntry>[]).map(column => ({ ...column, sortable: false }))
 
@@ -116,7 +116,7 @@ export function ServerTrafficRequests({ project, kinds, range, tabs }: {
         {menu('operator', 'Company', 'All companies', choices.operator)}
         {menu('status', 'Status code', 'All status codes', choices.status)}
         {(choices.verified || filters.verification) && menu('verification', 'Verified', 'Verified or not', [
-          { value: VerificationStatuses.verified, label: 'Verified', description: 'From an address its company publishes' },
+          { value: VerificationStatuses.verified, label: 'Verified', description: 'Signed, or from an address its company publishes' },
           { value: `${VerificationStatuses.claimed_unverified},${VerificationStatuses.unknown_ai_like}`, label: 'Not proven', description: 'Only its name says so' },
         ])}
         {menu('kind', 'Why', 'Any reason', choices.kind)}

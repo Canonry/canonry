@@ -28,6 +28,33 @@ export const httpRules = [
     '(outcome === "name-unconfirmed") === (answer.asked && !answer.measurable && !answer.nameless)',
     '(outcome === "unmeasured") === (answer.measurable ? !answer.complete : (!answer.asked || answer.nameless))',
   ]),
+  route('traffic-pages.ts', 'measured(covered, value)', [
+    'covered || value > 0 ? outcome === value : outcome === null',
+  ], { output: 'number | null' }),
+  route('traffic-event-ingest.ts', 'startsWebBotAuthCoverage(isWorker, recordedAt, acceptedReport)', [
+    '!outcome === (!isWorker || recordedAt !== null || !acceptedReport)',
+  ]),
+  route('traffic-event-ingest.ts', 'advancesTrafficProgress(requiresClaim, claimedCount)', [
+    '!outcome === (requiresClaim && claimedCount <= 0)',
+  ]),
+  route('traffic-event-ingest.ts', 'currentWebBotAuthStart(start, supported, older, receipt)', [
+    'older ==> outcome === null',
+    '!older && start !== null ==> outcome === start',
+    '!older && start === null ==> (supported ? outcome === receipt : outcome === null)',
+  ], { output: 'string | null' }),
+  route('traffic-pages.ts', 'signedWorkerCoverage(connected, supported, firstReport, synced, through, since, until, settled)', [
+    '(outcome === "unmeasured") === (!connected || !supported || firstReport === null || firstReport >= until || synced < since)',
+    'outcome !== "unmeasured" ==> ((outcome === "full") === (firstReport !== null && firstReport <= since && through >= settled))',
+    'outcome === "unmeasured" || outcome === "partial" || outcome === "full"',
+  ], { output: 'string' }),
+  route('traffic-pages.ts', 'bestSignatureCoverage(full, partial)', [
+    '(outcome === "full") === full',
+    '(outcome === "partial") === (!full && partial)',
+    '(outcome === "unmeasured") === (!full && !partial)',
+  ], { output: 'string' }),
+  route('agent-journey-capture.ts', 'canCorrelateAgentRequest(hasValidIp, userAgent)', [
+    '!outcome === (!hasValidIp || userAgent === "")',
+  ]),
   route('measurement-run-completeness.ts', 'isCompleteMeasurement(planned, readable, missingSlots, hasUnboundSnapshot)', [
     '!planned ==> outcome',
     'planned && (!readable || hasUnboundSnapshot || missingSlots !== 0) ==> !outcome',

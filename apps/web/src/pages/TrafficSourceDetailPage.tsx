@@ -51,6 +51,7 @@ import {
   bucketTimeRange,
   filterTrafficEvents,
   identityOf,
+  isSigned,
   pathOf,
   STATUS_CLASS_OPTIONS,
   VERIFICATION_OPTIONS,
@@ -935,7 +936,7 @@ function renderEvidence(event: TrafficEventEntry): string {
   switch (event.kind) {
     case TrafficEventKinds.crawler:
     case TrafficEventKinds['ai-user-fetch']:
-      return `${labelForVerification(event.verificationStatus)} · ${event.status ? `HTTP ${event.status}` : 'Status unavailable'}`
+      return `${labelForVerification(event.verificationStatus)}${isSigned(event) ? ' · Web Bot Auth' : ''} · ${event.status ? `HTTP ${event.status}` : 'Status unavailable'}`
     case TrafficEventKinds['ai-referral']:
     case TrafficEventKinds['social-referral']:
       return `${event.evidenceType} · ${event.sourceDomain}`

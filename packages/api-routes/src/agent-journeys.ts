@@ -159,7 +159,7 @@ function readSequences(db: DatabaseClient, name: string, query: AgentJourneysQue
       })),
       limitations: [
         'Requests are observed; IP and user-agent sequences are inferred, not confirmed user sessions. Shared egress can merge tasks and changing IPs can split them.',
-        'Operator verification does not identify a user, task, or model. Unknown browser agents are not detected.',
+        'A published IP match or Web Bot Auth signature verifies the operator. The user, task and model remain unknown. Requests missing an IP or user agent stay unlinked.',
         'Trust levels other than verified are heuristics over the IP check, the user agent and the path. Likely fake requests (paths that look for credential or admin files, or a user agent unlike the operator\'s published string) are counted, not listed. An IP missing from the published list alone leaves a request unknown: lists lag real addresses.',
         'Only retained requests inside this window are shown. Query strings, bodies and sensitive path segments are omitted. Static assets are excluded.',
         BROWSER_AGENT_LIMITATION,

@@ -6337,6 +6337,20 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
   },
   {
     version: 246,
+    name: 'traffic-source-web-bot-auth-coverage',
+    statements: [
+      `ALTER TABLE traffic_sources ADD COLUMN web_bot_auth_first_reported_at TEXT`,
+    ],
+  },
+  {
+    version: 247,
+    name: 'traffic-source-web-bot-auth-coverage-period',
+    statements: [
+      `ALTER TABLE traffic_sources ADD COLUMN web_bot_auth_coverage_started_at TEXT`,
+    ],
+  },
+  {
+    version: 248,
     name: 'create-project-notes',
     statements: [
       `CREATE TABLE IF NOT EXISTS project_notes (
@@ -6355,7 +6369,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 247,
+    version: 249,
     name: 'ga-page-metrics',
     statements: [
       `CREATE TABLE IF NOT EXISTS ga_page_windows (
@@ -6402,7 +6416,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 248,
+    version: 250,
     name: 'add-backlink-domain-ranks',
     statements: [
       `CREATE TABLE IF NOT EXISTS backlink_domain_ranks (
@@ -6419,7 +6433,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 249,
+    version: 251,
     name: 'gsc-report-days',
     statements: [
       `CREATE TABLE IF NOT EXISTS gsc_report_days (
@@ -6449,26 +6463,26 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 250,
+    version: 252,
     name: 'drop-gsc-ai-daily-totals',
-    // An earlier table for v249's report, which only v8 previews had. Its days are not
+    // An earlier table for v251's report, which only v8 previews had. Its days are not
     // copied: a saved day stands for its pages, countries and devices too, so the next
     // sync reads them all.
     statements: [`DROP TABLE IF EXISTS gsc_ai_daily_totals`],
   },
   {
-    version: 251,
+    version: 253,
     name: 'v8-preview-repair',
-    // v242 to v250 again. v8's own migrations took their numbers from 242 up,
+    // v242 to v252 again. v8's own migrations took their numbers from 242 up,
     // and each release on main that used one of those numbers moved them on, so
-    // v8 previews reached 250 under several numberings. Only versions above the
+    // v8 previews reached 251 under several numberings. Only versions above the
     // highest applied one run, so a database that opened a v8 preview skipped
     // some of main's, and one that ran main first skipped some of v8's.
     // Everywhere else their tables, columns and indexes exist: a no-op.
     statements: [],
     run: (db) => {
-      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 251)) {
-        for (const statement of skipped.statements) db.run(sql.raw(statement))
+      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 253)) {
+        runStatements(db, skipped.statements)
         skipped.run?.(db)
       }
     },
@@ -7396,6 +7410,17 @@ function isDuplicateColumnError(err: unknown): boolean {
   return false
 }
 
+/** Runs one version's statements. A column that is already there counts as added. */
+function runStatements(db: MigrationDb, statements: readonly string[]): void {
+  for (const statement of statements) {
+    try {
+      db.run(sql.raw(statement))
+    } catch (err: unknown) {
+      if (!isDuplicateColumnError(err)) throw err
+    }
+  }
+}
+
 export interface LegacyGoogleConnectionRow {
   domain: string
   connectionType: 'gsc' | 'ga4'
@@ -7706,14 +7731,7 @@ export function migrate(
     if (mv.disableForeignKeys) db.run(sql.raw('PRAGMA foreign_keys = OFF'))
     try {
       db.transaction((tx) => {
-        for (const statement of mv.statements) {
-          try {
-            tx.run(sql.raw(statement))
-          } catch (err: unknown) {
-            if (isDuplicateColumnError(err)) continue
-            throw err
-          }
-        }
+        runStatements(tx, mv.statements)
         mv.run?.(tx)
         recordMigration(tx, mv.version, mv.name)
       })

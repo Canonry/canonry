@@ -1,4 +1,4 @@
-import { TrafficEventKinds, VerificationStatuses, type TrafficEventEntry, type VerificationStatus } from '@canonry/canonry-contracts'
+import { TrafficEventKinds, VerificationStatuses, WEB_BOT_AUTH_MANIFEST_PREFIX, type TrafficEventEntry, type VerificationStatus } from '@canonry/canonry-contracts'
 
 export type EventGranularity = 'hour' | 'day'
 
@@ -20,7 +20,7 @@ export const STATUS_CLASS_OPTIONS: ReadonlyArray<{ value: StatusClassFilter; lab
 /**
  * Verification-class filter for crawler / AI-user-fetch claims. `'all'` is the
  * no-op default. The three concrete values mirror `VerificationStatuses` —
- * `verified` (source IP in the operator's published range), `claimed_unverified`
+ * `verified` (published IP match or valid Web Bot Auth signature), `claimed_unverified`
  * (UA-only match), and `unknown_ai_like` (behavioral heuristic, reserved). Picking
  * a concrete value excludes `ai-referral` events, which have no verification
  * concept (they're session referrers, not bot fetches).
@@ -85,10 +85,18 @@ export function statusCodeLabel(status: number): string {
   return words ? `${status} ${words}` : String(status)
 }
 
-/** Whether a bot is who it says: its address is on its company's list, or only its name says so. */
-export function verificationLabel(verification: string | null | undefined): string {
+/** Whether the bot's own signature (Web Bot Auth) proved any request in the row. */
+export function isSigned(event: TrafficEventEntry): boolean {
+  return 'verificationManifests' in event
+    && Boolean(event.verificationManifests?.some(({ manifestId }) => manifestId.startsWith(WEB_BOT_AUTH_MANIFEST_PREFIX)))
+}
+
+/** Whether a bot is who it says: it signed the request, its address is on its company's list, or only its name says so. */
+export function verificationLabel(event: TrafficEventEntry): string {
+  const verification = verificationOf(event)
   if (!verification) return ''
-  return verification === VerificationStatuses.verified ? 'Yes' : 'Not proven'
+  if (verification !== VerificationStatuses.verified) return 'Not proven'
+  return isSigned(event) ? 'Yes, signed' : 'Yes'
 }
 
 /**

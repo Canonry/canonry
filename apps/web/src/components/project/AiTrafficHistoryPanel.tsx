@@ -135,11 +135,11 @@ export const AI_TRAFFIC_HISTORY_COPY = {
   crawlers: 'All crawlers',
   crawlersTooltip: 'Requests for a real content page from every known crawler, AI and search engines alike: Googlebot and Bingbot count here. Robots.txt and sitemap re-fetches are excluded, because they are not a page an engine read. Landing pages, All crawlers, lists the paths they fetched most, robots.txt and sitemaps included.',
   pageFetches: 'AI page fetches',
-  pageFetchesDetail: 'reading a page to answer',
+  pageFetchesDetail: 'pages fetched for users',
   pageFetchesOlderDetail: 'older days counted differently',
   /** Help for the page fetches total; `olderThrough` is the last day counted under the older rules. */
   pageFetchesTooltip: (olderThrough: string | null) =>
-    'An AI engine fetching a page live while answering someone, rather than crawling it for an index. A browser agent (Google-Agent, Claude-Agent) counts its page loads only, not the files its pages load.'
+    'An AI assistant fetching a page for someone. For browser agents such as Google-Agent and Claude-Agent, only page loads count. Files and background requests are excluded. Grok Bot requires a verified signature. Unsigned visits may be missed.'
     + (olderThrough === null
       ? ''
       : ` Days through ${formatChartDateLabel(olderThrough)} were counted under older rules, which counted some of those files and missed some page loads, so they can read high or low. They were not recounted.`),

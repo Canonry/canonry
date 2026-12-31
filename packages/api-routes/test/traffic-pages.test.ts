@@ -514,6 +514,99 @@ describe('GET /projects/:name/traffic/pages', () => {
 
   it('leaves a half null, never 0, where nothing stands for the engine', async () => {
     seedEngines()
+    // A signature-only browser can have history on an archived Worker. A
+    // Cloud Run log in the same project cannot identify that browser.
+    db.insert(trafficSources).values({
+      id: 'signed', projectId, sourceType: 'cloudflare', displayName: 'Worker', status: 'paused', createdAt: WRITTEN, updatedAt: WRITTEN,
+    }).run()
+    async function grok(sourceId?: string) {
+      const scope = sourceId ? `&sourceId=${sourceId}` : ''
+      return (await readBody(`${WINDOW}&engine=grok${scope}`)).traffic.aiUserFetchHits
+    }
+    expect(await grok()).toBeNull()
+    // A lifetime first report alone cannot establish the current coverage period.
+    db.update(trafficSources).set({
+      status: 'connected', createdAt: SINCE, lastSyncedAt: hour(5), lastWorkerVersion: '1.2.0+page-views', webBotAuthFirstReportedAt: SINCE,
+    }).where(eq(trafficSources.id, 'signed')).run()
+    crawler('/shop', 'xai-grok-bot', 3, { operator: 'xAI', sourceId: 'signed' })
+    crawler('/pricing', 'xai-grok-bot', 1, { operator: 'xAI', sourceId: 'signed', tsHour: hour(5) })
+    const unknown = await readBody(`${WINDOW}&engine=grok&limit=1`)
+    expect(unknown.traffic.aiUserFetchHits).toBeNull()
+    expect(unknown.nextCursor).not.toBeNull()
+    db.update(trafficSources).set({
+      webBotAuthCoverageStartedAt: hour(4, 5), lastSyncedAt: '2026-10-04T05:01:00.000Z',
+    }).where(eq(trafficSources.id, 'signed')).run()
+    // A minute inside a month establishes neither empty fetches nor empty hops.
+    const month = await readBody(`since=${SINCE}&until=2026-10-30&engine=grok`)
+    expect(month.traffic.aiUserFetchHits).toBeNull()
+    expect(month.traffic).toMatchObject({ webBotAuthCoverage: 'partial', aiCrawlerHits: 4, redirectHops: { aiUserFetch: null } })
+    expect(month.pages.map(page => [page.aiUserFetchHits, page.redirectHops.aiUserFetch])).toEqual([[null, null], [null, null]])
+    const changed = await read(`engine=grok&limit=1&cursor=${encodeURIComponent(unknown.nextCursor!)}`)
+    expect(changed.statusCode).toBe(400)
+    expect(changed.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'evidence-changed' } } })
+    // The last hour requested ends exactly at the first report. Ordinary
+    // crawler counts stay measured even when signature-only fetches do not.
+    const earlier = `since=${SINCE}&until=${hour(4, 4)}&engine=grok&sourceId=signed`
+    const before = await readBody(earlier)
+    const unmeasured = { aiCrawlerHits: 3, aiUserFetchHits: null, redirectHops: { aiUserFetch: null } }
+    expect(before.traffic).toMatchObject({ ...unmeasured, webBotAuthCoverage: 'unmeasured' })
+    expect(before.pages).toMatchObject([{ path: '/shop', ...unmeasured }])
+    // Even a millisecond of missing coverage rules out a zero. Move the
+    // report back to the exact start while holding the delivery end fixed.
+    const reportAt = (at: string) => db.update(trafficSources).set({
+      webBotAuthCoverageStartedAt: at, lastSyncedAt: hour(8, 1),
+    }).where(eq(trafficSources.id, 'signed')).run()
+    reportAt('2026-10-01T00:00:00.001Z')
+    expect(await grok()).toBeNull()
+    reportAt(SINCE)
+    const covered = await readBody(`${WINDOW}&engine=grok&sourceId=signed`)
+    expect(covered.traffic).toMatchObject({ webBotAuthCoverage: 'full', aiUserFetchHits: 0, redirectHops: { aiUserFetch: 0 } })
+    expect(covered.pages.map(page => [page.aiUserFetchHits, page.redirectHops.aiUserFetch])).toEqual([[0, 0], [0, 0]])
+    // Today is still open: delivery through 00:00 UTC today is enough.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-10-07T17:16:00.000Z'))
+      const deliveredAt = (at: string) => db.update(trafficSources).set({ lastSyncedAt: at }).where(eq(trafficSources.id, 'signed')).run()
+      deliveredAt('2026-10-06T23:59:59.999Z')
+      expect(await grok()).toBeNull()
+      deliveredAt(hour(7, 0))
+      expect(await grok()).toBe(0)
+      // A window inside today still needs a delivery inside it.
+      const today = async () => (await readBody(`since=${hour(7, 10)}&engine=grok`)).traffic.aiUserFetchHits
+      expect(await today()).toBeNull()
+      deliveredAt(hour(7, 11))
+      expect(await today()).toBe(0)
+    } finally { vi.useRealTimers() }
+    db.update(trafficSources).set({ lastWorkerVersion: '1.1.0+page-views' }).where(eq(trafficSources.id, 'signed')).run()
+    expect((await readBody(`${WINDOW}&engine=grok`)).traffic).toMatchObject({ webBotAuthCoverage: 'unmeasured', aiUserFetchHits: null })
+    db.update(trafficSources).set({ status: 'archived', lastWorkerVersion: '1.2.0' }).where(eq(trafficSources.id, 'signed')).run()
+    expect(await grok()).toBeNull()
+    // A delayed event proves its own count, not zeros on other paths or hops.
+    userFetch('/delayed', 2, 200, hour(3), 'signed', { botId: 'xai-grok-browser', operator: 'xAI' })
+    const delayed = await readBody(earlier)
+    expect(delayed.traffic).toMatchObject({ aiUserFetchHits: 2, redirectHops: { aiUserFetch: null } })
+    expect(delayed.pages.find(row => row.path === '/shop')).toMatchObject(unmeasured)
+    expect((await readBody(`${earlier}&path=/shop`)).traffic).toMatchObject(unmeasured)
+    expect(await grok()).toBe(2)
+    expect(await grok('edge')).toBeNull()
+
+    // A reset advanced lastSyncedAt into the window but the last actual pull
+    // was before it. Only a new pull can establish a measured zero.
+    db.insert(trafficSources).values({
+      id: 'queue', projectId, sourceType: 'cloudflare', displayName: 'Worker queue', status: 'connected',
+      configJson: { deliveryMode: 'queue-pull', queueId: 'queue-1' }, lastWorkerVersion: '1.2.0',
+      createdAt: '2026-09-01T00:00:00.000Z', updatedAt: hour(5), lastSyncedAt: hour(5),
+      webBotAuthCoverageStartedAt: '2026-09-30T22:00:00.000Z',
+      queueBacklogCount: 0, queueBacklogObservedAt: '2026-09-30T23:00:00.000Z',
+    }).run()
+    expect(await grok('queue')).toBeNull()
+    // A pull at the end of the window can still leave half an hour pending.
+    db.update(trafficSources).set({ lastSyncedAt: hour(8, 1), queueBacklogObservedAt: hour(8, 1) }).where(eq(trafficSources.id, 'queue')).run()
+    expect((await readBody(`${WINDOW}&engine=grok&sourceId=queue`)).traffic).toMatchObject({ webBotAuthCoverage: 'partial', aiUserFetchHits: null })
+    const drained = '2026-10-08T01:30:00.000Z'
+    db.update(trafficSources).set({ lastSyncedAt: drained, queueBacklogObservedAt: drained }).where(eq(trafficSources.id, 'queue')).run()
+    expect(await grok('queue')).toBe(0)
+
     // A Microsoft row of a kind no rule gives Microsoft now (an AI crawler an older rule knew):
     // AI crawling is not measured for Copilot, so it adds no row and no figure.
     crawler('/legacy', 'microsoft-retired-bot', 4, { operator: 'Microsoft' })
@@ -1471,6 +1564,22 @@ describe('GET /projects/:name/traffic/pages', () => {
     expect(claudeSite.citations).toMatchObject({ runCount: 1, citedHosts: [] })
     const copilotSite = await readBody(`${WINDOW}&engine=copilot&domain=northstar.example`)
     expect(rows(copilotSite)).toEqual([['/locations/harbor', null, 4, null, []]])
+    // Two partial Workers cannot establish full coverage by combining the
+    // first one's start with the second one's end. Verified hits still count.
+    const worker = {
+      projectId, sourceType: 'cloudflare', status: 'connected', lastWorkerVersion: '1.2.0',
+      createdAt: SINCE, updatedAt: WRITTEN,
+    } as const
+    db.insert(trafficSources).values([
+      { ...worker, id: 'early', displayName: 'Early', webBotAuthCoverageStartedAt: SINCE, lastSyncedAt: hour(3) },
+      { ...worker, id: 'late', displayName: 'Late', webBotAuthCoverageStartedAt: hour(5), lastSyncedAt: hour(8, 1) },
+    ]).run()
+    userFetch('/locations/harbor', 1, 200, hour(2), 'early', { botId: 'xai-grok-browser', operator: 'xAI' })
+    crawler('/locations/bayside', 'xai-grok-bot', 2, { operator: 'xAI', sourceId: 'late', tsHour: hour(6) })
+    const grok = await readBody(`${WINDOW}&engine=grok`)
+    expect(grok.scope).toMatchObject({ mode: 'advanced', planRevision: 1, unavailableDimensions: ['property', 'target', 'market'] })
+    expect(grok.traffic).toMatchObject({ webBotAuthCoverage: 'partial', aiUserFetchHits: 1, aiCrawlerHits: 2, redirectHops: { aiUserFetch: null } })
+    expect(grok.pages.map(row => [row.path, row.aiUserFetchHits])).toEqual([['/locations/harbor', 1], ['/locations/bayside', null]])
     // A site neither the plan nor the project owns is still refused under an engine.
     for (const engine of ['claude', 'copilot']) {
       const refused = await read(`${WINDOW}&engine=${engine}&domain=competitor.example`)

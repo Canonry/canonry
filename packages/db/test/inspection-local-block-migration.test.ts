@@ -10,6 +10,7 @@ import {
   migrate,
   MIGRATION_VERSIONS,
   type DatabaseClient,
+  type MigrationVersion,
 } from '../src/index.js'
 import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 
@@ -111,34 +112,49 @@ describe('inspection local block (v244)', () => {
   // v8's own migrations took their numbers from 242 up and moved on each time main
   // shipped one of them, so a database that opened both a v8 preview and main skipped
   // some of one or the other, depending on which ran first and on that preview's numbers.
-  it('catches up a database that applied the v8 migrations under their earlier numbers (v251)', () => {
+  it('catches up a database that applied the v8 migrations under their earlier numbers (v253)', () => {
     const named = (name: string) => MIGRATION_VERSIONS.find((mv) => mv.name === name)!
     const firstThree = ['create-project-notes', 'ga-page-metrics', 'add-backlink-domain-ranks'].map(named)
-    /** What only the previews numbered from v245 had after those three: a repair, a table since replaced, and its replacement. */
-    const latest = [
-      { version: 248, name: 'v8-preview-repair', statements: [], run: (db: DatabaseClient) => {
-        for (const mv of [...MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 245), ...firstThree]) {
+    const report = ['gsc-report-days', 'drop-gsc-ai-daily-totals'].map(named)
+    /** A preview's own repair: main's versions before that preview's, and what v8 had by then. */
+    const repair = (version: number, first: number, own: MigrationVersion[]): MigrationVersion => ({
+      version,
+      name: 'v8-preview-repair',
+      statements: [],
+      run: (db) => {
+        for (const mv of [...MIGRATION_VERSIONS.filter((main) => main.version >= 242 && main.version < first), ...own]) {
           for (const statement of mv.statements) db.run(sql.raw(statement))
           mv.run?.(db)
         }
-      } },
-      { version: 249, name: 'gsc-ai-daily-totals', statements: ['CREATE TABLE IF NOT EXISTS gsc_ai_daily_totals (id TEXT PRIMARY KEY)'] },
-      { version: 250, name: 'gsc-report-days', statements: ['gsc-report-days', 'drop-gsc-ai-daily-totals'].flatMap((name) => named(name).statements) },
-    ]
+      },
+    })
+    /** What the previews numbered from v245 and from v246 had after those three. */
+    const rest: Record<number, MigrationVersion[]> = {
+      // A repair, a table since replaced, and its replacement.
+      245: [
+        repair(248, 245, firstThree),
+        { version: 249, name: 'gsc-ai-daily-totals', statements: ['CREATE TABLE IF NOT EXISTS gsc_ai_daily_totals (id TEXT PRIMARY KEY)'] },
+        { version: 250, name: 'gsc-report-days', statements: report.flatMap((mv) => mv.statements) },
+      ],
+      246: [
+        ...report.map((mv, index) => ({ ...mv, version: 249 + index })),
+        repair(251, 246, [...firstThree, ...report]),
+      ],
+    }
     const current = schema(tempDb())
     const beforeBoth = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version < 242)).$client.serialize()
-    for (const [first, last] of [[242, 244], [243, 245], [244, 246], [245, 247], [245, 248], [245, 249], [245, 250]] as const) {
+    for (const [first, last] of [[242, 244], [243, 245], [244, 246], [245, 247], [245, 248], [245, 249], [245, 250], [246, 251]] as const) {
       const preview = [
         ...MIGRATION_VERSIONS.filter((mv) => mv.version < first),
         ...firstThree.map((mv, index) => ({ ...mv, version: first + index })),
-        ...latest,
+        ...(rest[first] ?? []),
       ].filter((mv) => mv.version <= last)
-      for (let main = first - 1; main <= 245; main += 1) {
+      for (let main = first - 1; main <= 247; main += 1) {
         const order = `main to v${main}, then the preview numbered from v${first} to v${last}`
         const db = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version <= main), beforeBoth)
         migrate(db, preview)
-        // The last preview repaired itself, so on a current main it has everything already.
-        if (main < 245 || last < 250) expect(schema(db), order).not.toEqual(current)
+        // The last previews repaired themselves, so on a current main they have everything already.
+        if (main < 247 || last < 250) expect(schema(db), order).not.toEqual(current)
         const notes = db.all(sql`SELECT 1 FROM sqlite_master WHERE name = 'project_notes'`).map(() => ({ id: 'note-1', body: 'Kept' }))
         insertLegacyProject(db, { id: 'project-1', createdAt: NOW })
         for (const note of notes) {

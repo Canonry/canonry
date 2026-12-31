@@ -56,7 +56,7 @@ const COLUMNS: readonly ReportColumn<MissingPage>[] = [
   { key: 'path', label: 'Address', value: row => missingPathLabel(row.path), render: row => <span className="block truncate" title={missingPathLabel(row.path)}>{missingPathLabel(row.path)}</span> },
   { key: 'kind', label: 'What it is', width: 'w-[120px]', value: row => KIND_LABELS[row.kind] },
   { key: 'bots', label: 'Asked for by', width: 'w-[220px]', more: true, value: row => row.bots.join(', ') || null },
-  { key: 'verified', label: 'Verified', width: 'w-[130px]', more: true, help: 'Yes when every request came from an address on the list the bot’s company publishes', value: row => row.verified },
+  { key: 'verified', label: 'Verified', width: 'w-[130px]', more: true, help: 'Yes when every request carried the bot’s signature or came from an address on the list its company publishes', value: row => row.verified },
   { key: 'status', label: 'Status code', width: 'w-[150px]', more: true, value: row => row.statuses.map(statusCodeLabel).join(', ') },
   { key: 'last', label: 'Last asked', width: 'w-[130px]', first: 'desc', value: row => row.lastAsked, render: row => <time dateTime={row.lastAsked} className="whitespace-nowrap">{formatSweepDay(row.lastAsked)}</time> },
   { key: 'hits', label: 'Requests', width: 'w-[120px]', number: true, align: 'right', value: row => row.hits },

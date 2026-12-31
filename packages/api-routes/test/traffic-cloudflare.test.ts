@@ -4,6 +4,7 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
+  agentJourneyEvents,
   trafficSources,
   crawlerEventsHourly,
   crawlerVerificationManifestsHourly,
@@ -15,7 +16,7 @@ import {
   journeyEvents,
   journeyVisitors,
 } from '@canonry/canonry-db'
-import { cloudflareWorkerIngestResponseSchema, TrafficSourceStatuses, TrafficSourceTypes, trafficSamplesResponseSchema } from '@canonry/canonry-contracts'
+import { agentJourneyDetailResponseSchema, cloudflareWorkerIngestResponseSchema, TrafficSourceStatuses, TrafficSourceTypes, trafficSamplesResponseSchema } from '@canonry/canonry-contracts'
 import { canonicalizeCloudflareJson } from '@canonry/canonry-integration-cloudflare-worker'
 import { apiRoutes } from '../src/index.js'
 import { CURRENT_CLOUDFLARE_WORKER_VERSION } from '../src/cloudflare-worker-version.js'
@@ -112,6 +113,7 @@ const GPTBOT_IP = firstPublishedIp(gptbotRanges, 4)
 // A hosted browser agent and a link fetcher, by their operators' published user agents.
 const GOOGLE_AGENT_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko; compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent) Chrome/W.X.Y.Z Safari/537.36'
 const CLAUDE_USER_UA = 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +claude-user@anthropic.com)'
+const GROK_SIGNER = { agent: 'https://cursorusercontent.com', keyId: 'Vuxu4khgzIe0b30Nd6hq2envAuVBFMTDqorSNIUb_Oo' }
 
 function buildIngestEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -437,9 +439,13 @@ describe('POST /traffic/cloudflare/ingest', () => {
     const cred = h.cloudflareCredentials.get('test-project')!
     bearer = cred.bearerToken
     secret = cred.hmacSecret
-    projectId = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.projectId
+    projectId = storedSource().projectId
   })
   afterEach(async () => { await h.close() })
+
+  function storedSource() {
+    return h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
+  }
 
   function ingest(opts: {
     body: Record<string, unknown>
@@ -494,8 +500,11 @@ describe('POST /traffic/cloudflare/ingest', () => {
     expect(crawlerRows[0]!.botId).toMatch(/.+/)
     expect(crawlerRows[0]!.sourceId).toBe(sourceId)
     expect(crawlerRows[0]!.projectId).toBe(projectId)
-    const source = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
+    const source = storedSource()
     expect(source.lastWorkerVersion).toBe(CURRENT_CLOUDFLARE_WORKER_VERSION)
+    // The Worker reported a request without a Web Bot Auth signature.
+    expect(source.webBotAuthFirstReportedAt).toBe(source.lastSyncedAt)
+    expect(source.webBotAuthCoverageStartedAt).toBe(source.lastSyncedAt)
     expect(await statusRow()).toMatchObject({
       state: 'ok', dataThrough: source.lastSyncedAt!.slice(0, 10), dataAgeDays: 0,
       doctorChecks: ['traffic.source.recent-data', 'traffic.source.worker-version'],
@@ -512,11 +521,19 @@ describe('POST /traffic/cloudflare/ingest', () => {
       sourceId, projectId, pathNormalized: '/blog/foo', userAgent: 'GPTBot/1.2',
     }])
 
+    const downgrade = await ingest({
+      body: { schemaVersion: 1, workerVersion: '1.1.0', events: [buildIngestEvent()] },
+    })
+    expect(downgrade.json()).toMatchObject({ acceptedEvents: 1 })
+    expect(storedSource()).toMatchObject({ webBotAuthFirstReportedAt: source.lastSyncedAt, webBotAuthCoverageStartedAt: null })
     const upgrade = await ingest({
       body: { schemaVersion: 1, workerVersion: '1.4.2', events: [buildIngestEvent()] },
     })
     expect(upgrade.statusCode).toBe(200)
-    expect(h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()?.lastWorkerVersion).toBe('1.4.2')
+    expect(storedSource()).toMatchObject({
+      lastWorkerVersion: '1.4.2', webBotAuthFirstReportedAt: source.lastSyncedAt,
+      webBotAuthCoverageStartedAt: storedSource().lastSyncedAt,
+    })
   })
 
   it('records an AI visitor journey once, even when the Worker retries the batch', async () => {
@@ -590,7 +607,7 @@ describe('POST /traffic/cloudflare/ingest', () => {
     const res = await ingest({
       body: {
         schemaVersion: 1,
-        workerVersion: '1.0.0',
+        workerVersion: CURRENT_CLOUDFLARE_WORKER_VERSION,
         events: [
           buildIngestEvent({ eventId: 'right-host' }),
           buildIngestEvent({ eventId: 'wrong-host', host: 'www.example.com' }),
@@ -599,7 +616,8 @@ describe('POST /traffic/cloudflare/ingest', () => {
     })
 
     expect(res.statusCode).toBe(400)
-    expect(res.payload).toMatch(/does not belong to project domain/i)
+    expect(res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: expect.stringMatching(/does not belong to project domain/i) } })
+    expect(storedSource().webBotAuthFirstReportedAt).toBeNull()
     expect(h.db.select().from(trafficEventReceipts).all()).toHaveLength(0)
     expect(h.db.select().from(crawlerEventsHourly).all()).toHaveLength(0)
     expect(h.db.select().from(rawEventSamples).all()).toHaveLength(0)
@@ -720,24 +738,16 @@ describe('POST /traffic/cloudflare/ingest', () => {
     expect(JSON.parse(res.payload)).toMatchObject({ acceptedEvents: 1, droppedEvents: 0 })
   })
 
-  it('rejects a tampered body with 401', async () => {
-    const tamperedBody = { schemaVersion: 1, workerVersion: '1.0.0', events: [buildIngestEvent()] }
+  it('rejects a Web Bot Auth claim added after the Worker signed the batch', async () => {
+    const original = { schemaVersion: 1, workerVersion: '1.4.2', events: [buildIngestEvent()] }
     const ts = Math.floor(Date.now() / 1000)
-    const sigForOriginal = sign(ts, JSON.stringify(tamperedBody), secret)
-    const mutated = { ...tamperedBody, workerVersion: '9.9.9' }
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/cloudflare/ingest',
-      payload: JSON.stringify(mutated),
-      headers: {
-        'content-type': 'application/json',
-        'Authorization': `Bearer ${bearer}`,
-        'X-Canonry-Timestamp': String(ts),
-        'X-Canonry-Signature': sigForOriginal,
-        'X-Canonry-Source-Id': sourceId,
-      },
-    })
+    const body = { ...original, events: [{ ...original.events[0], webBotAuth: GROK_SIGNER }] }
+    const res = await ingest({ body, timestamp: ts, signatureOverride: signPayload(ts, original, secret) })
     expect(res.statusCode).toBe(401)
+    expect(res.json()).toMatchObject({ error: { code: 'AUTH_REQUIRED' } })
+    expect(storedSource().webBotAuthFirstReportedAt).toBeNull()
+    expect((await ingest({ body, timestamp: ts })).json()).toMatchObject({ acceptedEvents: 1 })
+    expect(storedSource().webBotAuthFirstReportedAt).toEqual(expect.any(String))
   })
 
   it('rejects an expired timestamp (older than the 5-minute window) with 401', async () => {
@@ -809,6 +819,8 @@ describe('POST /traffic/cloudflare/ingest', () => {
   it('reports a browser agent\'s requests other than page loads on the push, and says on each sample what the request was', async () => {
     const at = (second: number) => new Date(Date.now() - 60_000 + second * 1_000).toISOString()
     const agent = { userAgent: GOOGLE_AGENT_UA, remoteIp: null, cf: null }
+    const chrome = { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/151.0.0.0 Safari/537.36', remoteIp: '192.0.2.3' }
+    const grok = { ...chrome, webBotAuth: GROK_SIGNER }
     const events = [
       buildIngestEvent({ ...agent, eventId: 'page', observedAt: at(0), path: '/pricing' }),
       buildIngestEvent({ ...agent, eventId: 'script', observedAt: at(1), path: '/_next/static/chunks/main.js' }),
@@ -817,18 +829,35 @@ describe('POST /traffic/cloudflare/ingest', () => {
       buildIngestEvent({ ...agent, eventId: 'next-page', observedAt: at(4), path: '/contact' }),
       // A link fetcher's every request counts.
       buildIngestEvent({ eventId: 'link-fetch', observedAt: at(5), userAgent: CLAUDE_USER_UA, remoteIp: null, cf: null, path: '/pricing' }),
+      // The same Chrome user agent and Cloudflare verifiedBot flag alone grant no identity.
+      buildIngestEvent({ ...chrome, eventId: 'unsigned', observedAt: at(6), path: '/shop' }),
+      buildIngestEvent({ ...grok, eventId: 'shop', observedAt: at(7), path: '/shop' }),
+      buildIngestEvent({ ...grok, eventId: 'cart', observedAt: at(8), method: 'POST', path: '/cart' }),
+      buildIngestEvent({ ...grok, eventId: 'stock', observedAt: at(9), path: '/api/stock', status: 403 }),
+      buildIngestEvent({ ...grok, eventId: 'anonymous', observedAt: at(10), userAgent: null, method: 'POST', path: '/checkout' }),
     ]
     const res = await ingest({ body: { schemaVersion: 1, workerVersion: CURRENT_CLOUDFLARE_WORKER_VERSION, events } })
 
     expect(res.statusCode, res.payload).toBe(200)
-    // Three page loads count. The script, the form post and the preflight go to
-    // no bucket, so the push response is where they show. Telemetry keeps the
-    // counts the canonry.ai collector allowlists.
-    expect(cloudflareWorkerIngestResponseSchema.parse(JSON.parse(res.payload))).toMatchObject({ acceptedEvents: 6, aiUserFetchBucketRows: 3, aiUserFetchBrowserNonPageHits: 3 })
-    expect(h.db.select().from(aiUserFetchEventsHourly).all().reduce((sum, row) => sum + row.hits, 0)).toBe(3)
+    // Three browser page loads and one link fetch count. The remaining
+    // agent requests appear only as non-page hits on the push response.
+    expect(cloudflareWorkerIngestResponseSchema.parse(JSON.parse(res.payload))).toMatchObject({ acceptedEvents: 11, aiUserFetchBucketRows: 4, aiUserFetchBrowserNonPageHits: 6 })
+    expect(h.db.select().from(aiUserFetchEventsHourly).all().reduce((sum, row) => sum + row.hits, 0)).toBe(4)
     expect(h.ingested).toEqual([
-      { sourceType: 'cloudflare', status: 'succeeded', events: 6, crawlerHits: 0, aiUserFetchHits: 3, aiReferralHits: 0, durationMs: expect.any(Number) },
+      { sourceType: 'cloudflare', status: 'succeeded', events: 11, crawlerHits: 0, aiUserFetchHits: 4, aiReferralHits: 0, durationMs: expect.any(Number) },
     ])
+
+    const stored = h.db.select().from(agentJourneyEvents).where(eq(agentJourneyEvents.agentId, 'xai-grok-browser')).orderBy(agentJourneyEvents.ts).all()
+    expect(stored.map(row => [row.path, row.correlationBasis])).toEqual([['/shop', 'ip-ua'], ['/cart', 'ip-ua'], ['/api/stock', 'ip-ua'], ['/checkout', 'unlinked']])
+    const detail = await h.app.inject(`/api/v1/projects/test-project/traffic/agent-journeys/${stored[0]!.id}?trust=verified`)
+    expect(detail.statusCode, detail.body).toBe(200)
+    const timeline = agentJourneyDetailResponseSchema.parse(detail.json())
+    expect(timeline).toMatchObject({ scope: { mode: 'simple' }, journey: { product: 'Grok Bot', requestCount: 3, errorCount: 1 } })
+    expect(timeline.events.map(event => [event.method, event.path, event.status])).toEqual([['GET', '/shop', 200], ['POST', '/cart', 200], ['GET', '/api/stock', 403]])
+    expect(timeline.events[0]).toMatchObject({
+      verificationStatus: 'verified', trust: 'verified', trustReasons: ['web-bot-auth'],
+      verificationManifest: { source: GROK_SIGNER.agent, version: GROK_SIGNER.keyId },
+    })
 
     // Samples keep no method or query, so each browser-agent sample says what its request was.
     const samples = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/samples?kind=ai-user-fetch' })
@@ -836,6 +865,10 @@ describe('POST /traffic/cloudflare/ingest', () => {
     expect(trafficSamplesResponseSchema.parse(JSON.parse(samples.payload)).samples.map(sample => [
       sample.pathNormalized, sample.classifier.aiUserFetch?.product, sample.classifier.aiUserFetch?.browser, sample.classifier.aiUserFetch?.requestKind,
     ])).toEqual([
+      ['/checkout', 'Grok Bot', true, 'action'],
+      ['/api/stock', 'Grok Bot', true, 'resource'],
+      ['/cart', 'Grok Bot', true, 'action'],
+      ['/shop', 'Grok Bot', true, 'page'],
       ['/pricing', 'Claude-User', false, undefined],
       ['/contact', 'Google-Agent', true, 'page'],
       ['/contact', 'Google-Agent', true, 'resource'],
@@ -926,31 +959,31 @@ describe('POST /traffic/cloudflare/ingest', () => {
       .where(eq(trafficSources.id, sourceId))
       .run()
     const first = await ingest({
-      body: { schemaVersion: 1, workerVersion: '1.0.0', events: [event] },
+      body: { schemaVersion: 1, workerVersion: '1.1.9+page-views', events: [event] },
     })
     expect(first.statusCode).toBe(200)
     expect(JSON.parse(first.payload)).toMatchObject({ acceptedEvents: 1, droppedEvents: 0 })
-    expect(
-      h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.lastEventIds,
-    ).toEqual(legacyReplayRing)
+    expect(storedSource()).toMatchObject({ lastEventIds: legacyReplayRing, webBotAuthFirstReportedAt: null })
 
     h.db
       .update(trafficSources)
-      .set({ lastEventIds: [] })
+      .set({ lastEventIds: [], lastSyncedAt: '2026-08-01T10:00:00.000Z' })
       .where(eq(trafficSources.id, sourceId))
       .run()
 
+    // A newer Worker replaying an old Ray ID has no fresh event to report.
     const second = await ingest({
-      body: { schemaVersion: 1, workerVersion: '1.0.0', events: [event] },
+      body: { schemaVersion: 1, workerVersion: '1.2.0+page-views', events: [event] },
     })
     expect(second.statusCode).toBe(200)
     expect(JSON.parse(second.payload)).toMatchObject({ acceptedEvents: 0, droppedEvents: 1 })
 
     const [crawlerRow] = h.db.select().from(crawlerEventsHourly).all()
     expect(crawlerRow?.hits).toBe(1)
-    expect(
-      h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.lastEventIds,
-    ).toEqual([])
+    expect(storedSource()).toMatchObject({
+      lastEventIds: [], lastWorkerVersion: '1.1.9+page-views', lastSyncedAt: '2026-08-01T10:00:00.000Z',
+      webBotAuthFirstReportedAt: null, webBotAuthCoverageStartedAt: null,
+    })
 
     const receipts = h.db.select().from(trafficEventReceipts).all()
     expect(receipts).toHaveLength(1)

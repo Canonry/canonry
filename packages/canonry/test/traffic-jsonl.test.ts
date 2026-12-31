@@ -266,7 +266,14 @@ describe('traffic jsonl output', () => {
     })
 
     it('format=text surfaces the content / infra / other crawler split', async () => {
-      mockTrafficListEvents.mockResolvedValue(eventsResponse)
+      const key = 'A'.repeat(43)
+      const id = `web-bot-auth:https://cursorusercontent.com:${key}`
+      const grok = {
+        ...eventsResponse.events[1], botId: 'xai-grok-browser', operator: 'xAI', verificationStatus: 'verified',
+        verificationManifests: [{ manifestId: id, manifest: { id, source: 'https://cursorusercontent.com', version: key }, hits: 1 }],
+        hits: 1,
+      }
+      mockTrafficListEvents.mockResolvedValue({ ...eventsResponse, events: [...eventsResponse.events, grok] })
       const out = await captureLog(() => trafficEvents('demo', {}))
       expect(out).toContain('Content crawls (window):       3')
       expect(out).toContain('Infra fetches (window):        2  (sitemap 2 · robots 0 · asset 0)')
@@ -276,6 +283,7 @@ describe('traffic jsonl output', () => {
       expect(out).toContain('/about [content]')
       expect(out).toContain('provenance 2026-05-01T00:00:00Z×2 · legacy/unattributed 1')
       expect(out).toContain('provenance none×2')
+      expect(out).toContain(`provenance Web Bot Auth https://cursorusercontent.com ${key}×1`)
     })
 
     it('format=text treats pre-provenance server rows as fully unattributed', async () => {

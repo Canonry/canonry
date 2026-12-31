@@ -14,6 +14,6 @@ a new day, and requests that are not GET or HEAD are printed as recorded. The
 visit table shows pages and non-GET requests from the API's `events=pages`
 filter, with every request one click away.
 
-Agent requests show each sequence's trust level: Verified (IP on the company's
-published list), Likely real or Unknown. Likely fake requests are never listed;
+Agent requests show each sequence's trust level: Verified (published IP match or
+valid Web Bot Auth signature), Likely real or Unknown. Likely fake requests are never listed;
 the API's count sits beside the totals with an explanation in its tooltip.

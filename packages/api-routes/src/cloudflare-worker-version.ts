@@ -1,3 +1,4 @@
+import { compareSemver, isStrictSemver } from '@canonry/canonry-contracts'
 import { CLOUDFLARE_PAGE_VIEWS_VERSION_SUFFIX } from '@canonry/canonry-integration-cloudflare-worker'
 
 /**
@@ -5,7 +6,12 @@ import { CLOUDFLARE_PAGE_VIEWS_VERSION_SUFFIX } from '@canonry/canonry-integrati
  * Worker's edge-side filter, payload shape, or auth header set changes so the
  * doctor check can identify deployments still running an older revision.
  */
-export const CURRENT_CLOUDFLARE_WORKER_VERSION = '1.1.2'
+export const CURRENT_CLOUDFLARE_WORKER_VERSION = '1.2.0'
+
+/** The first release with signature verification, independent of page forwarding and later bundle updates. */
+export function workerReportsWebBotAuth(version: string | null): boolean {
+  return version !== null && isStrictSemver(version) && compareSemver(version, '1.2.0') >= 0
+}
 
 /**
  * The version a Worker generated with these options reports. A Worker that

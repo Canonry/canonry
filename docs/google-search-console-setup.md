@@ -1,6 +1,6 @@
 # Google Search Console Setup
 
-Canonry integrates with Google Search Console (GSC) via **OAuth 2.0** to pull search performance data, inspect URL indexing status, and submit pages for indexing. This is separate from the GA4 integration (which uses a service account).
+Canonry integrates with Google Search Console (GSC) via **OAuth 2.0** to pull search performance data, inspect URL indexing status, and submit pages for indexing. [Google Analytics](google-analytics-setup.md) is a separate connection. It uses the same one-click Google sign-in, your own Google app or a service account.
 
 You can complete the entire setup via the **web dashboard** or the **CLI** — both are documented below.
 

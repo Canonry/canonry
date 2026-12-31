@@ -1380,7 +1380,8 @@ test('AI traffic history marks page fetches counted before browser agents counte
 
     expect(within(fetchesTile).getByText('69')).toBeTruthy()
     expect(within(fetchesTile).getByText(through ? AI_TRAFFIC_HISTORY_COPY.pageFetchesOlderDetail : AI_TRAFFIC_HISTORY_COPY.pageFetchesDetail)).toBeTruthy()
-    expect(within(fetchesTile).getByRole('button', { name: AI_TRAFFIC_HISTORY_COPY.pageFetchesTooltip(through) })).toBeTruthy()
+    const fetchesHelp = within(fetchesTile).getByRole('button', { name: AI_TRAFFIC_HISTORY_COPY.pageFetchesTooltip(through) })
+    expect(fetchesHelp.getAttribute('aria-label')).toContain('Grok Bot requires a verified signature. Unsigned visits may be missed.')
     expect(within(visitorsTile).getByText(AI_TRAFFIC_HISTORY_COPY.visitorsDetail)).toBeTruthy()
     // Marked with a line, not a band: the crawler series beside it never changed.
     expect(screen.queryAllByTestId('reference-area')).toEqual([])

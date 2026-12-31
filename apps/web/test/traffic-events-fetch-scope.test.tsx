@@ -1,6 +1,7 @@
 import React from 'react'
 import { afterEach, expect, test } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import { WEB_BOT_AUTH_MANIFEST_PREFIX } from '@canonry/canonry-contracts'
 
 import { trafficFetchKind, EventsTable } from '../src/pages/TrafficSourceDetailPage.js'
 
@@ -52,4 +53,15 @@ test('an empty result over a TRUNCATED set does not claim nothing matched', () =
 test('an empty result over a COMPLETE set still says nothing matched', () => {
   render(<EventsTable events={[]} truncated={false} />)
   expect(screen.getByText('No event rows match the current filters.')).toBeTruthy()
+})
+
+test('a row whose bot signed its request names the signature', () => {
+  const byAddress = {
+    kind: 'ai-user-fetch', sourceId: 'src-1', tsHour: '2026-05-07T23:00:00.000Z', operator: 'xAI', botId: 'xai-grok-browser',
+    pathNormalized: '/menu', status: 200, hits: 2, verificationStatus: 'verified',
+  } as const
+  const signed = { ...byAddress, verificationManifests: [{ manifestId: `${WEB_BOT_AUTH_MANIFEST_PREFIX}https://example.com:key`, manifest: null, hits: 2 }] }
+  render(<EventsTable events={[signed, byAddress]} />)
+  expect(screen.getByText('Verified · Web Bot Auth · HTTP 200')).toBeTruthy()
+  expect(screen.getByText('Verified · HTTP 200')).toBeTruthy()
 })
