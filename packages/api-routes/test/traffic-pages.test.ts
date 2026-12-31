@@ -524,15 +524,37 @@ describe('GET /projects/:name/traffic/pages', () => {
       return (await readBody(`${WINDOW}&engine=grok${scope}`)).traffic.aiUserFetchHits
     }
     expect(await grok()).toBeNull()
+    // An upgraded database can have a version without a known first report.
     db.update(trafficSources).set({
-      status: 'connected', createdAt: SINCE, lastSyncedAt: hour(5), lastWorkerVersion: '1.1.0+page-views',
+      status: 'connected', createdAt: SINCE, lastSyncedAt: hour(5), lastWorkerVersion: '1.2.0+page-views',
     }).where(eq(trafficSources.id, 'signed')).run()
-    expect(await grok()).toBeNull()
-    db.update(trafficSources).set({ lastWorkerVersion: '1.2.0+page-views' }).where(eq(trafficSources.id, 'signed')).run()
+    crawler('/shop', 'xai-grok-bot', 3, { operator: 'xAI', sourceId: 'signed' })
+    crawler('/pricing', 'xai-grok-bot', 1, { operator: 'xAI', sourceId: 'signed', tsHour: hour(5) })
+    const unknown = await readBody(`${WINDOW}&engine=grok&limit=1`)
+    expect(unknown.traffic.aiUserFetchHits).toBeNull()
+    expect(unknown.nextCursor).not.toBeNull()
+    db.update(trafficSources).set({ webBotAuthFirstReportedAt: hour(4, 5) }).where(eq(trafficSources.id, 'signed')).run()
+    const changed = await read(`engine=grok&limit=1&cursor=${encodeURIComponent(unknown.nextCursor!)}`)
+    expect(changed.statusCode).toBe(400)
+    expect(changed.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'evidence-changed' } } })
+    // The last hour requested ends exactly at the first report. Ordinary
+    // crawler counts stay measured even when signature-only fetches do not.
+    const earlier = `since=${SINCE}&until=${hour(4, 4)}&engine=grok&sourceId=signed`
+    const before = await readBody(earlier)
+    const unmeasured = { aiCrawlerHits: 3, aiUserFetchHits: null, redirectHops: { aiUserFetch: null } }
+    expect(before.traffic).toMatchObject(unmeasured)
+    expect(before.pages).toMatchObject([{ path: '/shop', ...unmeasured }])
     expect(await grok()).toBe(0)
-    db.update(trafficSources).set({ status: 'archived' }).where(eq(trafficSources.id, 'signed')).run()
+    db.update(trafficSources).set({ lastWorkerVersion: '1.1.0+page-views' }).where(eq(trafficSources.id, 'signed')).run()
     expect(await grok()).toBeNull()
-    userFetch('/shop', 2, 200, hour(3), 'signed', { botId: 'xai-grok-browser', operator: 'xAI' })
+    db.update(trafficSources).set({ status: 'archived', lastWorkerVersion: '1.2.0' }).where(eq(trafficSources.id, 'signed')).run()
+    expect(await grok()).toBeNull()
+    // A delayed event proves its own count, not zeros on other paths or hops.
+    userFetch('/delayed', 2, 200, hour(3), 'signed', { botId: 'xai-grok-browser', operator: 'xAI' })
+    const delayed = await readBody(earlier)
+    expect(delayed.traffic).toMatchObject({ aiUserFetchHits: 2, redirectHops: { aiUserFetch: null } })
+    expect(delayed.pages.find(row => row.path === '/shop')).toMatchObject(unmeasured)
+    expect((await readBody(`${earlier}&path=/shop`)).traffic).toMatchObject(unmeasured)
     expect(await grok()).toBe(2)
     expect(await grok('edge')).toBeNull()
 
@@ -542,6 +564,7 @@ describe('GET /projects/:name/traffic/pages', () => {
       id: 'queue', projectId, sourceType: 'cloudflare', displayName: 'Worker queue', status: 'connected',
       configJson: { deliveryMode: 'queue-pull', queueId: 'queue-1' }, lastWorkerVersion: '1.2.0',
       createdAt: '2026-09-01T00:00:00.000Z', updatedAt: hour(5), lastSyncedAt: hour(5),
+      webBotAuthFirstReportedAt: '2026-09-30T22:00:00.000Z',
       queueBacklogCount: 0, queueBacklogObservedAt: '2026-09-30T23:00:00.000Z',
     }).run()
     expect(await grok('queue')).toBeNull()

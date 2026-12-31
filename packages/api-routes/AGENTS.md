@@ -1206,6 +1206,12 @@ lookup and storage use a domain-separated HMAC scoped to the project and source,
 with raw IDs kept transient. `enforceJourneyRetention` also sweeps the dedicated
 30-day agent event and daily-counter retention.
 
+Start Web Bot Auth coverage only on the first claimed event from a capable
+Worker. Match by normalized event identity because one Queue pull can mix
+versions and repeat IDs. Write the receipt time once in the source transaction.
+For signature-only zeros, intersect this start and the last actual delivery
+watermark with the requested hours. Always preserve recorded counts.
+
 ### Stored acquisition rows
 
 `ga-acquisition.ts` aggregates stored sessions in SQL and pages grouped rows after

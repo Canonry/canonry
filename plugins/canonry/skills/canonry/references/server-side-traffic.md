@@ -1412,9 +1412,10 @@ schema change, the stored rollups are untouched.
 | MCP toolkit `traffic` | Read per-page evidence with `canonry_traffic_pages`, import log text with `canonry_traffic_import`, or set up and sync pull sources. Connect Cloudflare through the local CLI to keep Worker secrets out of MCP transcripts. |
 
 For `traffic pages --engine grok`, a dash (`null` in JSON) means unmeasured.
-A Queue reset cannot extend coverage without a pull. Check when verification
-was deployed before interpreting a zero. Canonry stores only the latest
-reported Worker version.
+Signature coverage starts when Canonry first accepts an event from Worker
+1.2.0 or later on that source. A zero requires a connected, capable source
+whose coverage overlaps the window. A Queue reset cannot extend coverage
+without a pull. Earlier recorded hits still count.
 
 Traffic analytics aggregates every matching stored row before limiting ranked
 paths. A zero count means no matching events were stored for that metric and

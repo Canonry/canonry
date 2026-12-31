@@ -168,6 +168,8 @@ export interface WriteTrafficEventBatchOptions {
   projectId: string
   sourceId: string
   events: readonly NormalizedTrafficRequest[]
+  /** Events from authenticated Worker batches that reported signature support. */
+  webBotAuthReports?: ReadonlySet<NormalizedTrafficRequest>
   receivedAt: string
   receiptTtlMs: number
   sampleLimit: number
@@ -222,6 +224,10 @@ export interface WriteTrafficEventBatchResult {
   aiReferralBucketRows: number
   socialReferralBucketRows: number
   sampleRows: number
+}
+
+function startsWebBotAuthCoverage(isWorker: boolean, recordedAt: string | null, acceptedReport: boolean): boolean {
+  return isWorker && recordedAt === null && acceptedReport
 }
 
 function observedUtcHourBounds(observedAt: string): { start: string; end: string } | null {
@@ -654,9 +660,17 @@ export function writeTrafficEventBatch(
     if (source?.sourceType !== TrafficSourceTypes.cloudflare || workerReportsPageViews(update.lastWorkerVersion ?? source.lastWorkerVersion)) {
       recordSocialCoverage(tx, opts.sourceId, claimedEvents)
     }
+    // The source lock makes this a write-once observation. Replays and
+    // non-Worker imports cannot start coverage, including on migrated rows.
+    const reports = opts.webBotAuthReports
+    const firstReport = startsWebBotAuthCoverage(
+      source?.sourceType === TrafficSourceTypes.cloudflare,
+      source?.webBotAuthFirstReportedAt ?? null,
+      reports !== undefined && claimedEvents.some(event => reports.has(event)),
+    )
     tx
       .update(trafficSources)
-      .set(update)
+      .set(firstReport ? { ...update, webBotAuthFirstReportedAt: opts.receivedAt } : update)
       .where(eq(trafficSources.id, opts.sourceId))
       .run()
   })

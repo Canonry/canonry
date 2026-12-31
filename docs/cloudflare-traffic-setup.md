@@ -126,7 +126,9 @@ The Worker automatically checks [Web Bot Auth](https://developers.cloudflare.com
 - **Grok Bot** can look like an ordinary Chrome browser. Open **Journeys → Agent requests** or run `cnry traffic agent-journeys <project> --agent xai-grok-browser --trust verified`. This works without `--forward-page-views`.
 - **YouBot and ExaSearchBot** appear as verified crawlers in **Server traffic**. Run `cnry traffic events <project> --kind crawler` to see which key verified each signed request group.
 
-In `traffic pages --engine grok`, empty user-fetch counts stay unmeasured (`—` or JSON `null`) unless a connected source reports Worker 1.2.0 or later and its recording period overlaps the window. Queue coverage advances only on a pull. Paused and archived sources retain recorded hits. Canonry stores the latest Worker version without its deployment date, so disregard zeros from before the upgrade.
+For each source, Canonry records when it first accepts an event from Worker 1.2.0 or later. Any accepted event establishes support, even an unsigned visit. For Queue delivery, this is the time Canonry pulls the event. A Queue reset cannot extend coverage.
+
+In `traffic pages --engine grok`, windows before that first report show unmeasured user fetches (`—` or JSON `null`). A zero means at least one connected source with signature support covered part of the window. Recorded hits still appear, including delayed Queue events and hits from paused or archived sources.
 
 The Worker checks requests against public keys from known signing domains. A `Signature-Agent` header or Cloudflare's general verified bot flag alone cannot confirm a specific signer. If verification fails, normal traffic rules apply. Keep your bot protection in place. Verification records who signed a request. It grants no access and cannot show requests blocked before the Worker.
 

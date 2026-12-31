@@ -439,9 +439,13 @@ describe('POST /traffic/cloudflare/ingest', () => {
     const cred = h.cloudflareCredentials.get('test-project')!
     bearer = cred.bearerToken
     secret = cred.hmacSecret
-    projectId = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.projectId
+    projectId = storedSource().projectId
   })
   afterEach(async () => { await h.close() })
+
+  function storedSource() {
+    return h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
+  }
 
   function ingest(opts: {
     body: Record<string, unknown>
@@ -496,8 +500,10 @@ describe('POST /traffic/cloudflare/ingest', () => {
     expect(crawlerRows[0]!.botId).toMatch(/.+/)
     expect(crawlerRows[0]!.sourceId).toBe(sourceId)
     expect(crawlerRows[0]!.projectId).toBe(projectId)
-    const source = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
+    const source = storedSource()
     expect(source.lastWorkerVersion).toBe(CURRENT_CLOUDFLARE_WORKER_VERSION)
+    // The Worker reported a request without a Web Bot Auth signature.
+    expect(source.webBotAuthFirstReportedAt).toBe(source.lastSyncedAt)
     expect(await statusRow()).toMatchObject({
       state: 'ok', dataThrough: source.lastSyncedAt!.slice(0, 10), dataAgeDays: 0,
       doctorChecks: ['traffic.source.recent-data', 'traffic.source.worker-version'],
@@ -518,7 +524,9 @@ describe('POST /traffic/cloudflare/ingest', () => {
       body: { schemaVersion: 1, workerVersion: '1.4.2', events: [buildIngestEvent()] },
     })
     expect(upgrade.statusCode).toBe(200)
-    expect(h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()?.lastWorkerVersion).toBe('1.4.2')
+    expect(storedSource()).toMatchObject({
+      lastWorkerVersion: '1.4.2', webBotAuthFirstReportedAt: source.lastSyncedAt,
+    })
   })
 
   it('records an AI visitor journey once, even when the Worker retries the batch', async () => {
@@ -592,7 +600,7 @@ describe('POST /traffic/cloudflare/ingest', () => {
     const res = await ingest({
       body: {
         schemaVersion: 1,
-        workerVersion: '1.0.0',
+        workerVersion: CURRENT_CLOUDFLARE_WORKER_VERSION,
         events: [
           buildIngestEvent({ eventId: 'right-host' }),
           buildIngestEvent({ eventId: 'wrong-host', host: 'www.example.com' }),
@@ -601,7 +609,8 @@ describe('POST /traffic/cloudflare/ingest', () => {
     })
 
     expect(res.statusCode).toBe(400)
-    expect(res.payload).toMatch(/does not belong to project domain/i)
+    expect(res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: expect.stringMatching(/does not belong to project domain/i) } })
+    expect(storedSource().webBotAuthFirstReportedAt).toBeNull()
     expect(h.db.select().from(trafficEventReceipts).all()).toHaveLength(0)
     expect(h.db.select().from(crawlerEventsHourly).all()).toHaveLength(0)
     expect(h.db.select().from(rawEventSamples).all()).toHaveLength(0)
@@ -723,13 +732,15 @@ describe('POST /traffic/cloudflare/ingest', () => {
   })
 
   it('rejects a Web Bot Auth claim added after the Worker signed the batch', async () => {
-    const original = { schemaVersion: 1, workerVersion: CURRENT_CLOUDFLARE_WORKER_VERSION, events: [buildIngestEvent()] }
+    const original = { schemaVersion: 1, workerVersion: '1.4.2', events: [buildIngestEvent()] }
     const ts = Math.floor(Date.now() / 1000)
     const body = { ...original, events: [{ ...original.events[0], webBotAuth: GROK_SIGNER }] }
     const res = await ingest({ body, timestamp: ts, signatureOverride: signPayload(ts, original, secret) })
     expect(res.statusCode).toBe(401)
     expect(res.json()).toMatchObject({ error: { code: 'AUTH_REQUIRED' } })
+    expect(storedSource().webBotAuthFirstReportedAt).toBeNull()
     expect((await ingest({ body, timestamp: ts })).json()).toMatchObject({ acceptedEvents: 1 })
+    expect(storedSource().webBotAuthFirstReportedAt).toEqual(expect.any(String))
   })
 
   it('rejects an expired timestamp (older than the 5-minute window) with 401', async () => {
@@ -941,13 +952,11 @@ describe('POST /traffic/cloudflare/ingest', () => {
       .where(eq(trafficSources.id, sourceId))
       .run()
     const first = await ingest({
-      body: { schemaVersion: 1, workerVersion: '1.0.0', events: [event] },
+      body: { schemaVersion: 1, workerVersion: '1.1.9+page-views', events: [event] },
     })
     expect(first.statusCode).toBe(200)
     expect(JSON.parse(first.payload)).toMatchObject({ acceptedEvents: 1, droppedEvents: 0 })
-    expect(
-      h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.lastEventIds,
-    ).toEqual(legacyReplayRing)
+    expect(storedSource()).toMatchObject({ lastEventIds: legacyReplayRing, webBotAuthFirstReportedAt: null })
 
     h.db
       .update(trafficSources)
@@ -955,17 +964,16 @@ describe('POST /traffic/cloudflare/ingest', () => {
       .where(eq(trafficSources.id, sourceId))
       .run()
 
+    // A newer Worker replaying an old Ray ID has no fresh event to report.
     const second = await ingest({
-      body: { schemaVersion: 1, workerVersion: '1.0.0', events: [event] },
+      body: { schemaVersion: 1, workerVersion: '1.2.0+page-views', events: [event] },
     })
     expect(second.statusCode).toBe(200)
     expect(JSON.parse(second.payload)).toMatchObject({ acceptedEvents: 0, droppedEvents: 1 })
 
     const [crawlerRow] = h.db.select().from(crawlerEventsHourly).all()
     expect(crawlerRow?.hits).toBe(1)
-    expect(
-      h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.lastEventIds,
-    ).toEqual([])
+    expect(storedSource()).toMatchObject({ lastEventIds: [], webBotAuthFirstReportedAt: null })
 
     const receipts = h.db.select().from(trafficEventReceipts).all()
     expect(receipts).toHaveLength(1)

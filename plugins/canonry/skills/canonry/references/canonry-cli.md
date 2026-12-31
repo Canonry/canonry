@@ -1581,7 +1581,9 @@ Both modes verify Web Bot Auth signatures automatically. For an existing source,
 regenerate and redeploy the Worker with the same delivery options. Run
 `cnry traffic events <project> --kind crawler` for YouBot and ExaSearchBot.
 For signed hits, `verificationManifests[].manifest` records the signing origin in
-`source` and public key ID in `version`. Earlier traffic stays as recorded.
+`source` and public key ID in `version`. In `traffic pages --engine grok`,
+empty user-fetch counts stay unmeasured (`—` or JSON `null`) before Canonry
+first accepts an event from Worker 1.2.0 or later on a selected source.
 
 `--forward-page-views` adds people's document loads and form posts to what the
 Worker forwards. It adds one Queue message (3 operations) or one push per page

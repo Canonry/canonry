@@ -868,18 +868,15 @@ test('traffic sync lease migration adds nullable per-source lease fields without
   expect(row.syncLeaseExpiresAt).toBeNull()
 })
 
-test('traffic queue backlog migration adds nullable observations without changing legacy rows', () => {
+test('upgrading a Queue source preserves its Worker version and leaves backlog and Web Bot Auth coverage unknown', () => {
   const db = createSchemaFixture(135)
   seedProject(db)
   const now = '2026-08-11T12:00:00.000Z'
-  db.run(sql`
-    INSERT INTO traffic_sources (
-      id, project_id, source_type, display_name, status, config_json, created_at, updated_at
-    ) VALUES (
-      ${'src_pre_backlog'}, ${'proj_1'}, ${'cloudflare'}, ${'Legacy Queue source'},
-      ${'connected'}, ${JSON.stringify({ deliveryMode: 'queue-pull' })}, ${now}, ${now}
-    )
-  `)
+  insertLegacyRow(db, 'traffic_sources', {
+    id: 'src_pre_backlog', project_id: 'proj_1', source_type: 'cloudflare', display_name: 'Legacy Queue source',
+    status: 'connected', config_json: { deliveryMode: 'queue-pull' }, last_worker_version: '1.2.0',
+    last_synced_at: now, created_at: now, updated_at: now,
+  })
 
   const backlogMigration = MIGRATION_VERSIONS.find(
     migration => migration.name === 'traffic-source-queue-backlog',
@@ -890,6 +887,9 @@ test('traffic queue backlog migration adds nullable observations without changin
   const [legacy] = db.select().from(trafficSources).where(eq(trafficSources.id, 'src_pre_backlog')).all()
   expect(legacy.queueBacklogCount).toBeNull()
   expect(legacy.queueBacklogObservedAt).toBeNull()
+  expect(legacy.lastWorkerVersion).toBe('1.2.0')
+  expect(legacy.lastSyncedAt).toBe(now)
+  expect(legacy.webBotAuthFirstReportedAt).toBeNull()
 
   db.update(trafficSources)
     .set({ queueBacklogCount: 125, queueBacklogObservedAt: now })

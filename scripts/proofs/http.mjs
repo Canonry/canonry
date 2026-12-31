@@ -19,8 +19,14 @@ const sitemapErrors = '(row.errors !== null && row.errors > 0)'
 const sitemapWarnings = '(row.warnings !== null && row.warnings > 0)'
 
 export const httpRules = [
-  route('traffic-pages.ts', 'signedWorkerInWindow(connected, supported, created, synced, since, until)', [
-    '!outcome === (!connected || !supported || created >= until || synced < since)',
+  route('traffic-pages.ts', 'measured(covered, value)', [
+    'covered || value > 0 ? outcome === value : outcome === null',
+  ], { output: 'number | null' }),
+  route('traffic-event-ingest.ts', 'startsWebBotAuthCoverage(isWorker, recordedAt, acceptedReport)', [
+    '!outcome === (!isWorker || recordedAt !== null || !acceptedReport)',
+  ]),
+  route('traffic-pages.ts', 'signedWorkerInWindow(connected, supported, firstReport, synced, since, until)', [
+    '!outcome === (!connected || !supported || firstReport === null || firstReport >= until || synced < since)',
   ]),
   route('agent-journey-capture.ts', 'canCorrelateAgentRequest(hasValidIp, userAgent)', [
     '!outcome === (!hasValidIp || userAgent === "")',

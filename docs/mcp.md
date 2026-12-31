@@ -1073,8 +1073,9 @@ for `gemini`, Microsoft for `copilot`), each kind in its usual figure
 count the answers of its sweep providers (`chatgpt`: `openai`, `cdp:chatgpt`
 and `cloro:chatgpt`; `gemini`: `gemini` and `cloro:gemini`; `meta-ai`: `muse`). A traffic
 figure is null if the operator has no matching bot or referrer or the
-selected sources cannot verify a signature-only agent. For `grok`, check
-when the Worker was upgraded before interpreting a zero in `aiUserFetchHits`.
+selected sources cannot verify a signature-only agent. For `grok`, empty
+`aiUserFetchHits` stay null before the first accepted Worker 1.2.0+ report
+from a selected source. A zero requires coverage for at least part of the window.
 Every `citedAnswers` is null for an engine with no sweep provider
 (`copilot`, `grok`, `deepseek`, `phind`, `you-com`). `scope.engine` names the operator and providers, and the
 cursor binds the engine. Before reading a zero,

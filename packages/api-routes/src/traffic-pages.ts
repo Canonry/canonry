@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { FastifyInstance } from 'fastify'
 import { and, desc, eq, gte, inArray, lt, lte, notInArray, sql, type SQL } from 'drizzle-orm'
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
@@ -20,7 +21,6 @@ import {
   CloudflareQueueDrainStopReasons,
   cloudflareQueueDrainSummarySchema,
   classifyTrafficPath,
-  compareSemver,
   compareText,
   effectiveDomains,
   hostMatchesAnyDomain,
@@ -30,7 +30,6 @@ import {
   MEASUREMENT_PLAN_V2_SCHEMA_VERSION,
   notFound,
   isIsoInstant,
-  isStrictSemver,
   parseInclusiveEndMs,
   parseStoredMeasurementPlanAnyVersion,
   parseTrafficPagesPathClasses,
@@ -69,6 +68,7 @@ import {
 import { aiReferralOlderCountUntil } from './ai-referral-arrivals.js'
 import { countableReferralCondition, referralLandedCondition } from './ai-referral-status.js'
 import { aiUserFetchOlderCountUntil } from './ai-user-fetch-counting.js'
+import { workerReportsWebBotAuth } from './cloudflare-worker-version.js'
 import {
   cursorDigest,
   decodePageCursor,
@@ -123,13 +123,13 @@ type TrafficFigures = Pick<TrafficPageEntry,
 /** Without `engine` every figure is measured. */
 const EVERY_KIND: OperatorTrafficKinds = { aiCrawler: true, searchEngineCrawler: true, aiUserFetch: true, aiReferral: true, browserAgent: true }
 
-/**
- * The published figures: a count where `kinds` says rows of its kind can be
- * read, and null where the operator or selected sources cannot supply a
- * figure, so an unmeasured figure never reads as 0.
- */
+// A delayed or archived hit establishes its own count. Only coverage can
+// establish zero, independently for each page, total and redirect count.
+function measured(covered: boolean, value: number): number | null {
+  return covered || value > 0 ? value : null
+}
+
 function publishedFigures(counts: TrafficCounts, kinds: OperatorTrafficKinds): TrafficFigures {
-  const measured = (kind: boolean, value: number) => (kind ? value : null)
   return {
     aiCrawlerHits: measured(kinds.aiCrawler, counts.aiCrawlerHits),
     aiCrawlerVerifiedHits: measured(kinds.aiCrawler, counts.aiCrawlerVerifiedHits),
@@ -209,7 +209,7 @@ function readTrafficPagesCursor(raw: string): { since: string; until: string; ev
  * offsets would then skip or repeat rows, so the cursor carries this and a
  * page that differs is refused. A sync time alone changes nothing here.
  */
-function evidenceOf(pages: PageAggregate[], scan: CitedPagesScan, basis: TrafficPagesQueryClassBasis): string {
+function evidenceOf(pages: PageAggregate[], scan: CitedPagesScan, basis: TrafficPagesQueryClassBasis, signedKinds: OperatorTrafficKinds | null): string {
   return cursorDigest([
     pages.map((page) => [
       page.path, page.aiCrawlerHits, page.aiCrawlerVerifiedHits, page.searchEngineCrawlerHits, page.aiUserFetchHits,
@@ -218,6 +218,8 @@ function evidenceOf(pages: PageAggregate[], scan: CitedPagesScan, basis: Traffic
     ]),
     scan.latestRun?.id ?? null, scan.runCount, scan.sweepsWithPages, scan.classTotals ?? null,
     scan.answersPagesNotCaptured, scan.answersPagesIncomplete, basis,
+    // Keep prior cursors intact unless signature coverage changes the figures.
+    ...(signedKinds ? [signedKinds] : []),
   ])
 }
 
@@ -330,6 +332,7 @@ function selectedSources(db: DatabaseClient, projectId: string, sourceId: string
     configJson: trafficSources.configJson,
     lastSyncedAt: trafficSources.lastSyncedAt,
     lastWorkerVersion: trafficSources.lastWorkerVersion,
+    webBotAuthFirstReportedAt: trafficSources.webBotAuthFirstReportedAt,
     createdAt: trafficSources.createdAt,
     queueBacklogCount: trafficSources.queueBacklogCount,
     queueBacklogObservedAt: trafficSources.queueBacklogObservedAt,
@@ -339,16 +342,16 @@ function selectedSources(db: DatabaseClient, projectId: string, sourceId: string
 }
 type SelectedSource = ReturnType<typeof selectedSources>[number]
 
-function signedWorkerInWindow(connected: boolean, supported: boolean, created: number, synced: number, since: number, until: number): boolean {
-  return connected && supported && created < until && synced >= since
+function signedWorkerInWindow(connected: boolean, supported: boolean, firstReport: number | null, synced: number, since: number, until: number): boolean {
+  return connected && supported && firstReport !== null && firstReport < until && synced >= since
 }
 
 function reportsSignatures(source: SelectedSource, since: number, until: number): boolean {
-  const version = source.lastWorkerVersion ?? ''
   return signedWorkerInWindow(
     source.status === TrafficSourceStatuses.connected,
-    isStrictSemver(version) && compareSemver(version, '1.2.0') >= 0,
-    Date.parse(source.createdAt), syncedMsOf(source), since, until,
+    workerReportsWebBotAuth(source.lastWorkerVersion),
+    source.webBotAuthFirstReportedAt === null ? null : Date.parse(source.webBotAuthFirstReportedAt),
+    syncedMsOf(source), since, until,
   )
 }
 
@@ -619,9 +622,11 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
     const engine = engineParsed?.data ?? null
     const identity = engine === null ? null : ANSWER_ENGINE_IDENTITIES[engine]
     const workers = selected.filter(source => source.sourceType === TrafficSourceTypes.cloudflare)
-    const readable = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator, {
-      crawler: workers.length > 0, userFetch: workers.length > 0,
-    })
+    // Read signed history even for an archived source, but only publish
+    // signature-only zeros while a capable source overlaps the window.
+    const unsigned = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator, { crawler: false, userFetch: false })
+    const readable = identity && workers.length > 0 ? operatorTrafficKinds(identity.operator) : unsigned
+    const kinds = workers.some(source => reportsSignatures(source, windowStart, windowEnd)) ? readable : unsigned
     const ofOperator = (column: SQLiteColumn): SQL[] => identity === null ? [] : [ofOperatorNamed(column, identity.operator)]
 
     // Cited answers: the same window, every query class at once. Read before
@@ -757,12 +762,6 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       page.redirectHops.aiUserFetch += Number(row.hits) - servedHits
     }
 
-    // A staged or old Worker cannot measure zero signed requests. A later
-    // pause, upgrade or removal must not hide rows already in this window.
-    const kinds = identity && workers.length > 0 && !workers.some(source => reportsSignatures(source, windowStart, windowEnd))
-      ? operatorTrafficKinds(identity.operator, { crawler: crawlerRows.length > 0, userFetch: userFetchRows.length > 0 })
-      : readable
-
     const referralScope = [
       eq(aiReferralEventsHourly.projectId, project.id),
       gte(aiReferralEventsHourly.tsHour, sinceIso),
@@ -852,7 +851,7 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
     ]
     const partialFromMs = unreadFrom.length === 0 ? null : Math.max(windowStart, Math.min(...unreadFrom))
 
-    const evidence = evidenceOf(matching, scan, basis)
+    const evidence = evidenceOf(matching, scan, basis, isDeepStrictEqual(kinds, unsigned) ? null : kinds)
     if (cursor && cursor.evidence !== evidence) {
       const pinnedMs = pagingUntilMs(windowStart, windowEnd, partialFromMs, nowMs)
       const pinned = pinnedMs === null ? null : new Date(pinnedMs).toISOString()
