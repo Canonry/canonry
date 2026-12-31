@@ -1,5 +1,5 @@
 {
-  "proofs": {"rules": 362, "lemmas": 168},
+  "proofs": {"rules": 364, "lemmas": 168},
   "projects": {
     "api": {"files": 3, "tests": 14, "isolatedFiles": 0, "cpuSeconds": 3.99},
     "api-client-generated": {"files": 1, "tests": 9, "isolatedFiles": 0, "cpuSeconds": 0.06},
@@ -28,6 +28,7 @@
     "integration-google-tag-manager": {"files": 4, "tests": 24, "isolatedFiles": 0, "cpuSeconds": 1.54},
     "integration-indexnow": {"files": 1, "tests": 27, "isolatedFiles": 0, "cpuSeconds": 0.41},
     "integration-openai-ads": {"files": 2, "tests": 65, "isolatedFiles": 0, "cpuSeconds": 0.78},
+    "integration-social-stats": {"files": 2, "tests": 29, "isolatedFiles": 0, "cpuSeconds": 0.80},
     "integration-traffic": {"files": 14, "tests": 245, "isolatedFiles": 0, "cpuSeconds": 3.69},
     "integration-typesafe": {"files": 3, "tests": 63, "isolatedFiles": 0, "cpuSeconds": 1.63},
     "integration-vercel": {"files": 2, "tests": 35, "isolatedFiles": 0, "cpuSeconds": 0.85},

@@ -911,6 +911,15 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  packages/integration-social-stats:
+    dependencies:
+      '@canonry/canonry-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@opencoredev/social-sdk':
+        specifier: 0.7.0
+        version: 0.7.0
+
   packages/integration-traffic:
     dependencies:
       '@canonry/canonry-contracts':
@@ -1815,6 +1824,11 @@ packages:
     cpu: [x64]
     os: [linux]
     libc: [glibc]
+
+  '@opencoredev/social-sdk@0.7.0':
+    resolution: {integrity: sha512-mpiHOi8MJ1C9qRqGF8r6rNEeR6JZ2j8U6Nx2XYkc4Qtql0RYojmodzRNAbf/8NHhD0BbpVBn5JuQMDmsYfobGQ==}
+    engines: {node: '>=22.12'}
+    hasBin: true
 
   '@opentelemetry/api@1.9.1':
     resolution: {integrity: sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==}
@@ -6415,6 +6429,8 @@ snapshots:
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
+
+  '@opencoredev/social-sdk@0.7.0': {}
 
   '@opentelemetry/api@1.9.1': {}
 

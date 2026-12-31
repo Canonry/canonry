@@ -33,6 +33,21 @@ export const integrationsRules = [
     '(outcome === "provider-unavailable") === (retryable && !(status in [401, 403, 413, 429]))',
     '(outcome === "provider-rejected") === (!retryable && !(status in [401, 403, 413, 429]))',
   ]),
+  // Meta answers HTTP 400 for most refusals, so its own code decides before the status does.
+  rule('social-stats/src/sdk/meta', 'metaFailureKind(code)', [
+    '(outcome === "reconnect") === (code in [102, 190])',
+    '(outcome === "permission") === (code === 10 || (code >= 200 && code <= 299))',
+    '(outcome === "rate-limited") === (code in [4, 17, 32, 341, 613] || (code >= 80000 && code <= 80014))',
+    '(outcome === "unavailable") === (code in [1, 2])',
+    '(outcome === null || outcome in ["reconnect", "permission", "rate-limited", "unavailable"])',
+  ], { output: 'string | null' }),
+  rule('social-stats/src/sdk/status', 'httpFailureKind(status)', [
+    '(outcome === "reconnect") === (status === 401)',
+    '(outcome === "permission") === (status === 403)',
+    '(outcome === "rate-limited") === (status === 429)',
+    '(outcome === "unavailable") === (status >= 500)',
+    'outcome in ["reconnect", "permission", "rate-limited", "unavailable", "rejected"]',
+  ]),
   // Waiting helps only while Bing is away or busy. Any other refusal is about the
   // instance's own client, or else the person has to sign in again.
   rule('bing/src/oauth', 'tokenRefusal(passes, status, code)', [
