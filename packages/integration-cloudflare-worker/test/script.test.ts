@@ -375,6 +375,7 @@ describe('generateWorkerScript', () => {
     let keyExpiry = now + 600
     let badBinding = false
     let badDigest = false
+    let redirect = false
     let failure = 0
     const lookups: string[] = []
     const events: CloudflareEdgeEvent[] = []
@@ -386,7 +387,7 @@ describe('generateWorkerScript', () => {
         return new Response(null)
       }
       lookups.push(input)
-      if (init?.redirect !== 'error' || new Headers(init.headers).has('cookie')) throw new Error('unsafe fetch')
+      if (init?.redirect !== 'manual' || new Headers(init.headers).has('cookie')) throw new Error('unsafe fetch')
       if (failure) {
         const status = failure
         failure = 0
@@ -394,13 +395,15 @@ describe('generateWorkerScript', () => {
       }
       const { origin, host } = new URL(input)
       const body = JSON.stringify({ keys: [
+        null,
         { kty, crv, x: 'broken' },
         { kty, crv, kid: 'rotation-2026', x, exp: keyExpiry },
       ] })
       const digest = 'sha-256=:' + createHash('sha256').update(body).digest('base64') + ':'
       const base = (origin === you ? '"@authority"' : '"@authority";req') + ': ' + (badBinding ? 'other.test' : host) +
         (origin === grok ? '\n"content-digest": ' + digest : '')
-      return new Response(badDigest ? body + ' ' : body, { headers: {
+      return new Response(badDigest ? body + ' ' : body, { status: redirect ? 302 : 200, headers: {
+        ...(redirect && { location: 'https://redirect.example.org/' }),
         'content-type': 'application/http-message-signatures-directory+json',
         ...(origin === grok && { 'content-digest': digest }),
         ...signed(base, 'http-message-signatures-directory'),
@@ -448,6 +451,9 @@ describe('generateWorkerScript', () => {
     badDigest = true
     await visit(grok)
     badDigest = false
+    redirect = true
+    await visit(grok)
+    redirect = false
     keyExpiry = now - 1
     await visit(grok)
     expect(events).toHaveLength(3)

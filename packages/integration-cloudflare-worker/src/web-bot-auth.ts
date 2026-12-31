@@ -31,7 +31,8 @@ async function fetchDirectory(url: string): Promise<Response> {
   const signal = AbortSignal.timeout(3000)
   const options = {
     signal,
-    redirect: 'error' as const,
+    // workerd supports manual or follow. Only a 200 from this origin is eligible.
+    redirect: 'manual' as const,
     headers: { accept: DIRECTORY_TYPE },
     cf: { cacheTtlByStatus: { '200': 60, '201-599': -1 } },
   }
@@ -67,7 +68,7 @@ async function directoryBytes(response: Response): Promise<Uint8Array<ArrayBuffe
 type DirectoryKey = JsonWebKey & { nbf?: number, exp?: number }
 
 async function matchingKey(bytes: Uint8Array, keyId: string, observed: number): Promise<WebBotVerifier | undefined> {
-  const directory = JSON.parse(new TextDecoder().decode(bytes)) as { keys?: DirectoryKey[] }
+  const directory = JSON.parse(new TextDecoder().decode(bytes)) as { keys?: (DirectoryKey | null)[] }
   if (!Array.isArray(directory.keys) || directory.keys.length > 32) return undefined
   for (const key of directory.keys) {
     if (key?.kty !== 'OKP' || key.crv !== 'Ed25519' || key.d !== undefined || typeof key.x !== 'string') continue

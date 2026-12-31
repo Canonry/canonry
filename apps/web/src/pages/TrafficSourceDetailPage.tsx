@@ -1004,8 +1004,8 @@ export function EventsTable({
     )
   }
   return (
-    <div className="material-base overflow-hidden">
-      <table className="w-full text-label-14">
+    <div className="material-base overflow-x-auto" role="region" aria-label="Traffic events" tabIndex={0}>
+      <table className="w-full min-w-[44rem] text-label-14">
         <thead className="bg-bg-elevated/50 text-label-12-strong normal-case text-muted">
           <tr>
             <th className="px-4 py-2 text-left">Hour</th>
@@ -1030,7 +1030,7 @@ export function EventsTable({
                 {renderIdentity(event)}
                 <span className="ml-2 text-label-12 text-muted">{event.operator}</span>
               </td>
-              <td className="px-4 py-2 text-neutral">{renderEvidence(event)}</td>
+              <td className="min-w-48 px-4 py-2 text-neutral">{renderEvidence(event)}</td>
               <td className="px-4 py-2 truncate text-label-12-mono text-neutral">{pathOf(event)}</td>
               <td className="px-4 py-2 text-right tabular-nums text-heading">{event.hits}</td>
             </tr>
