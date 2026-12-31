@@ -562,6 +562,21 @@ describe('GET /projects/:name/traffic/pages', () => {
     const covered = await readBody(`${WINDOW}&engine=grok&sourceId=signed`)
     expect(covered.traffic).toMatchObject({ webBotAuthCoverage: 'full', aiUserFetchHits: 0, redirectHops: { aiUserFetch: 0 } })
     expect(covered.pages.map(page => [page.aiUserFetchHits, page.redirectHops.aiUserFetch])).toEqual([[0, 0], [0, 0]])
+    // Today is still open: delivery through 00:00 UTC today is enough.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-10-07T17:16:00.000Z'))
+      const deliveredAt = (at: string) => db.update(trafficSources).set({ lastSyncedAt: at }).where(eq(trafficSources.id, 'signed')).run()
+      deliveredAt('2026-10-06T23:59:59.999Z')
+      expect(await grok()).toBeNull()
+      deliveredAt(hour(7, 0))
+      expect(await grok()).toBe(0)
+      // A window inside today still needs a delivery inside it.
+      const today = async () => (await readBody(`since=${hour(7, 10)}&engine=grok`)).traffic.aiUserFetchHits
+      expect(await today()).toBeNull()
+      deliveredAt(hour(7, 11))
+      expect(await today()).toBe(0)
+    } finally { vi.useRealTimers() }
     db.update(trafficSources).set({ lastWorkerVersion: '1.1.0+page-views' }).where(eq(trafficSources.id, 'signed')).run()
     expect((await readBody(`${WINDOW}&engine=grok`)).traffic).toMatchObject({ webBotAuthCoverage: 'unmeasured', aiUserFetchHits: null })
     db.update(trafficSources).set({ status: 'archived', lastWorkerVersion: '1.2.0' }).where(eq(trafficSources.id, 'signed')).run()

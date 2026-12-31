@@ -1077,7 +1077,7 @@ figure is null if the operator has no matching bot or referrer or the
 selected sources cannot verify a signature-only agent. For `grok`, check `traffic.webBotAuthCoverage`.
 With `partial` or `unmeasured` coverage, empty fetch and redirect counts are
 null. Only `full` allows a zero, when one capable source spans the requested
-hours. Counts include verified browser fetches. Unsigned visits may be missing.
+hours up to 00:00 UTC today. Counts include verified browser fetches. Unsigned visits may be missing.
 Every `citedAnswers` is null for an engine with no sweep provider
 (`copilot`, `grok`, `deepseek`, `phind`, `you-com`). `scope.engine` names the operator and providers, and the
 cursor binds the engine. Before reading a zero,

@@ -344,9 +344,9 @@ function selectedSources(db: DatabaseClient, projectId: string, sourceId: string
 }
 type SelectedSource = ReturnType<typeof selectedSources>[number]
 
-function signedWorkerCoverage(connected: boolean, supported: boolean, firstReport: number | null, synced: number, through: number, since: number, until: number): WebBotAuthCoverage {
+function signedWorkerCoverage(connected: boolean, supported: boolean, firstReport: number | null, synced: number, through: number, since: number, until: number, settled: number): WebBotAuthCoverage {
   if (!connected || !supported || firstReport === null || !(firstReport < until && synced >= since)) return 'unmeasured'
-  return firstReport <= since && through >= until ? 'full' : 'partial'
+  return firstReport <= since && through >= settled ? 'full' : 'partial'
 }
 
 function bestSignatureCoverage(full: boolean, partial: boolean): WebBotAuthCoverage {
@@ -355,14 +355,16 @@ function bestSignatureCoverage(full: boolean, partial: boolean): WebBotAuthCover
 
 // A late first report on one source cannot supply the missing end of
 // another. Keep the strongest bounds observed on a single Worker.
-function signatureCoverageOf(workers: SelectedSource[], queueUnread: ReadonlyMap<string, number>, since: number, until: number): WebBotAuthCoverage {
+// Today is still filling, so delivery only has to reach 00:00 UTC today.
+function signatureCoverageOf(workers: SelectedSource[], queueUnread: ReadonlyMap<string, number>, since: number, until: number, nowMs: number): WebBotAuthCoverage {
+  const settled = Math.max(since, Math.min(until, Math.floor(nowMs / DAY_MS) * DAY_MS))
   const states = new Set(workers.map(source => {
     const synced = syncedMsOf(source)
     return signedWorkerCoverage(
       source.status === TrafficSourceStatuses.connected,
       workerReportsWebBotAuth(source.lastWorkerVersion),
       source.webBotAuthCoverageStartedAt === null ? null : Date.parse(source.webBotAuthCoverageStartedAt),
-      synced, queueUnread.get(source.id) ?? synced, since, until,
+      synced, queueUnread.get(source.id) ?? synced, since, until, settled,
     )
   }))
   return bestSignatureCoverage(states.has(WebBotAuthCoverages.full), states.has(WebBotAuthCoverages.partial))
@@ -867,7 +869,7 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
 
     const webBotAuthCoverage = isDeepStrictEqual(signed, unsigned)
       ? undefined
-      : signatureCoverageOf(workers, queueUnread, windowStart, windowEnd)
+      : signatureCoverageOf(workers, queueUnread, windowStart, windowEnd, nowMs)
     const kinds = webBotAuthCoverage === WebBotAuthCoverages.full ? signed : unsigned
     const evidence = evidenceOf(matching, scan, basis, webBotAuthCoverage)
     if (cursor && cursor.evidence !== evidence) {

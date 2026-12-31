@@ -134,9 +134,9 @@ In `traffic pages --engine grok`, check `traffic.webBotAuthCoverage` before inte
 | --- | --- | --- |
 | `unmeasured` | No active, capable source reported in or across the window. | `—` or JSON `null` |
 | `partial` | A source reported during the window, but no single source spans it. | `—` or JSON `null` |
-| `full` | One connected, capable source began its current reporting period by the start and delivered through the exclusive end. Queue delivery accounts for backlog and a 30-minute delay. | `0` |
+| `full` | One connected, capable source began its current reporting period by the start and delivered through the exclusive end, or through 00:00 UTC today if the window includes today. Queue delivery accounts for backlog and a 30-minute delay. | `0` |
 
-The report reads whole UTC hours. The current hour is still open, so a window through now can be partial. Earlier hits, including late Queue deliveries and hits on archived sources, still count.
+The report reads whole UTC hours. Today is still filling, so a zero in a window that includes today means none so far. Earlier hits, including late Queue deliveries and hits on archived sources, still count.
 
 These bounds cannot prove uninterrupted collection or how often Grok signs requests. A zero means Canonry recorded no verified Grok page fetches. An unsigned visit can look like ordinary Chrome traffic. To check signing frequency, compare independently confirmed Grok page loads on a controlled site with the requests seen at the edge before filtering. Separate missing signatures from signatures that failed verification.
 

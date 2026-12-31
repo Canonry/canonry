@@ -33,9 +33,9 @@ export const httpRules = [
     '!older && start !== null ==> outcome === start',
     '!older && start === null ==> (supported ? outcome === receipt : outcome === null)',
   ], { output: 'string | null' }),
-  route('traffic-pages.ts', 'signedWorkerCoverage(connected, supported, firstReport, synced, through, since, until)', [
+  route('traffic-pages.ts', 'signedWorkerCoverage(connected, supported, firstReport, synced, through, since, until, settled)', [
     '(outcome === "unmeasured") === (!connected || !supported || firstReport === null || firstReport >= until || synced < since)',
-    'outcome !== "unmeasured" ==> ((outcome === "full") === (firstReport !== null && firstReport <= since && through >= until))',
+    'outcome !== "unmeasured" ==> ((outcome === "full") === (firstReport !== null && firstReport <= since && through >= settled))',
     'outcome === "unmeasured" || outcome === "partial" || outcome === "full"',
   ], { output: 'string' }),
   route('traffic-pages.ts', 'bestSignatureCoverage(full, partial)', [

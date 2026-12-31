@@ -29,7 +29,7 @@ export const trafficPagesSortSchema = z.enum(['cited', 'arrivals', 'user-fetches
 export type TrafficPagesSort = z.infer<typeof trafficPagesSortSchema>
 export const TrafficPagesSorts = trafficPagesSortSchema.enum
 
-/** Whether the observed bounds of one capable Worker span the requested hours. */
+/** Whether the observed bounds of one capable Worker span the requested hours. Today (UTC) may still be open. */
 export const webBotAuthCoverageSchema = z.enum(['unmeasured', 'partial', 'full'])
 export type WebBotAuthCoverage = z.infer<typeof webBotAuthCoverageSchema>
 export const WebBotAuthCoverages = webBotAuthCoverageSchema.enum

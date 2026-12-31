@@ -1414,7 +1414,8 @@ schema change, the stored rollups are untouched.
 For `traffic pages --engine grok`, a dash (`null` in JSON) means unmeasured.
 Signature coverage starts when Canonry first accepts an event from Worker
 1.2.0 or later on that source. `traffic.webBotAuthCoverage` is `full` only
-when a connected, capable source spans all requested hours. Queue pulls allow
+when a connected, capable source spans all requested hours. Today's hours
+(UTC) may still be open. Queue pulls allow
 for backlog and 30 minutes of lag. A reset cannot extend coverage. Pauses,
 Queue replacements and older Worker events end the current period.
 With `partial` or `unmeasured` coverage, empty fetch and redirect counts stay
