@@ -551,15 +551,19 @@ describe('GET /projects/:name/traffic/pages', () => {
     const unmeasured = { aiCrawlerHits: 3, aiUserFetchHits: null, redirectHops: { aiUserFetch: null } }
     expect(before.traffic).toMatchObject({ ...unmeasured, webBotAuthCoverage: 'unmeasured' })
     expect(before.pages).toMatchObject([{ path: '/shop', ...unmeasured }])
-    // Advancing the right bound leaves the wider window partial. The narrower
-    // read ends precisely at the receipt time and starts at the first report.
-    db.update(trafficSources).set({ lastSyncedAt: hour(8, 1) }).where(eq(trafficSources.id, 'signed')).run()
+    // Even a millisecond of missing coverage rules out a zero. Move the
+    // report back to the exact start while holding the delivery end fixed.
+    const reportAt = (at: string) => db.update(trafficSources).set({
+      webBotAuthCoverageStartedAt: at, lastSyncedAt: hour(8, 1),
+    }).where(eq(trafficSources.id, 'signed')).run()
+    reportAt('2026-10-01T00:00:00.001Z')
     expect(await grok()).toBeNull()
-    const covered = await readBody(`since=${hour(4, 5)}&until=${UNTIL}&engine=grok&sourceId=signed`)
+    reportAt(SINCE)
+    const covered = await readBody(`${WINDOW}&engine=grok&sourceId=signed`)
     expect(covered.traffic).toMatchObject({ webBotAuthCoverage: 'full', aiUserFetchHits: 0, redirectHops: { aiUserFetch: 0 } })
-    expect(covered.pages).toMatchObject([{ path: '/pricing', aiUserFetchHits: 0, redirectHops: { aiUserFetch: 0 } }])
+    expect(covered.pages.map(page => [page.aiUserFetchHits, page.redirectHops.aiUserFetch])).toEqual([[0, 0], [0, 0]])
     db.update(trafficSources).set({ lastWorkerVersion: '1.1.0+page-views' }).where(eq(trafficSources.id, 'signed')).run()
-    expect((await readBody(`since=${hour(4, 5)}&until=${UNTIL}&engine=grok`)).traffic.webBotAuthCoverage).toBe('unmeasured')
+    expect((await readBody(`${WINDOW}&engine=grok`)).traffic).toMatchObject({ webBotAuthCoverage: 'unmeasured', aiUserFetchHits: null })
     db.update(trafficSources).set({ status: 'archived', lastWorkerVersion: '1.2.0' }).where(eq(trafficSources.id, 'signed')).run()
     expect(await grok()).toBeNull()
     // A delayed event proves its own count, not zeros on other paths or hops.
