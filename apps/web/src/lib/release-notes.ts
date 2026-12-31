@@ -40,11 +40,7 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'One click GSC, GA, Bing setup',
       text: 'Sign in during project setup or in Settings, and your data starts syncing. Read-only, no developer account needed.',
-    }] : [],
-  },
-  {
-    version: '7.210.0',
-    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+    }, {
       title: 'See what your AI agent can do with your data',
       text: 'Once you connect Google or finish a first scan or check, project setup lists prompts to copy into your AI agent, such as the searches you nearly rank for. Open project now takes you to the first report that has data.',
     }] : [],
