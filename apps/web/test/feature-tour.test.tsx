@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 vi.mock('@tanstack/react-router', async importOriginal => ({
@@ -10,7 +10,7 @@ vi.mock('@tanstack/react-router', async importOriginal => ({
 
 import { FeatureTour } from '../src/components/setup/FeatureTour.js'
 import { AGENT_WORKFLOWS } from '../src/lib/agent-workflows.js'
-import { resetFeatureTour, showFeatureTourOnce } from '../src/lib/feature-tour.js'
+import { openFeatureTour, resetFeatureTour, showFeatureTourOnce } from '../src/lib/feature-tour.js'
 
 const project = { projectName: 'acme', domain: 'acme.example' }
 
@@ -53,11 +53,15 @@ test('shows the features and agent prompts once per browser', () => {
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-test.each(['Close', 'Got it'])('the %s button closes it', (name) => {
-  render(<FeatureTour />)
-  open()
+test.each(['Close', 'Got it'])('the %s button closes it', async (name) => {
+  render(<><button type="button" onClick={() => { openFeatureTour(project) }}>Opener</button><FeatureTour /></>)
+  const opener = screen.getByRole('button', { name: 'Opener' })
+  opener.focus()
+  fireEvent.click(opener)
   fireEvent.click(screen.getByRole('button', { name }))
   expect(screen.queryByRole('dialog')).toBeNull()
+  // Focus goes back to where the person was.
+  await waitFor(() => expect(document.activeElement).toBe(opener))
 })
 
 test('closes when a feature is opened', () => {

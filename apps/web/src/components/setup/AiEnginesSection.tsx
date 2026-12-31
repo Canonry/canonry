@@ -33,7 +33,7 @@ const ENGINE_GUIDANCE: Readonly<Partial<Record<string, ReactNode>>> = {
   [ProviderNames.gemini]: (
     <>
       Recommended: Gemini is free to start. To run checks,{' '}
-      <a className="text-link hover:underline" href="https://aistudio.google.com/projects" target="_blank" rel="noreferrer">add a payment method in Google AI Studio</a>.
+      <a className="text-link hover:underline" href="https://aistudio.google.com/projects" target="_blank" rel="noreferrer">add a payment method with Google</a>.
     </>
   ),
   [ProviderNames.openai]: "OpenAI's GPT models, answering with web search.",

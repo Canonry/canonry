@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Sparkles } from 'lucide-react'
 import {
   AiVisibilitySetupBlockers,
   ONBOARDING_FLOW_VERSION,
@@ -36,7 +36,7 @@ import {
 
 import { heyClient } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
-import { showFeatureTourOnce } from '../lib/feature-tour.js'
+import { canShowFeatureTour, openFeatureTour, showFeatureTourOnce } from '../lib/feature-tour.js'
 import { GOOGLE_SOURCES, GoogleConnectionPanel, useCanConnectGoogle } from '../components/project/GoogleConnectionPanel.js'
 import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
 import { useBingConnection } from '../hooks/use-bing-connection.js'
@@ -239,7 +239,15 @@ export function ProjectSetupTracker({
           <h1 ref={headingRef} tabIndex={-1} className="text-heading-24 text-heading outline-none">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
           <p className="mt-1 text-copy-14 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
         </div>
-        {setup.complete ? <Button asChild className="shrink-0"><Link {...exit} params={{ projectName }} onClick={onOpenProject}>Open project</Link></Button> : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {canWrite && canShowFeatureTour() ? (
+            <Button type="button" variant="outline" onClick={() => openFeatureTour({ projectName, domain })}>
+              <Sparkles className="size-4" aria-hidden="true" />
+              See what Canonry can do
+            </Button>
+          ) : null}
+          {setup.complete ? <Button asChild className="shrink-0"><Link {...exit} params={{ projectName }} onClick={onOpenProject}>Open project</Link></Button> : null}
+        </div>
       </header>
 
       <SetupTrackerList label="Setup progress">

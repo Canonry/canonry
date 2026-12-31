@@ -22,9 +22,19 @@ function alreadySeen(): boolean {
   try { return window.localStorage.getItem(SEEN_KEY) !== null } catch { return false }
 }
 
-/** Opens the feature tour the first time this browser finishes or leaves setup, and never again. */
+/** An embed and the public demo never show the tour. */
+export function canShowFeatureTour(): boolean {
+  return !isEmbed() && !isPublicDemo()
+}
+
+/** Opens the feature tour the first time this browser finishes or leaves setup, and never again by itself. */
 export function showFeatureTourOnce(project: FeatureTourProject): void {
-  if (isEmbed() || isPublicDemo() || alreadySeen()) return
+  if (!alreadySeen()) openFeatureTour(project)
+}
+
+/** Opens the feature tour because a person asked for it. It then no longer opens by itself. */
+export function openFeatureTour(project: FeatureTourProject): void {
+  if (!canShowFeatureTour()) return
   seen = true
   try { window.localStorage.setItem(SEEN_KEY, '1') } catch { /* `seen` still holds. */ }
   publish(project)

@@ -9,7 +9,7 @@ import { heyClient } from '../src/api.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
-import { readFeatureTour, resetFeatureTour } from '../src/lib/feature-tour.js'
+import { closeFeatureTour, readFeatureTour, resetFeatureTour } from '../src/lib/feature-tour.js'
 import { getToasts } from '../src/lib/toast-store.js'
 import { markOnboardingRunLaunched } from '../src/lib/onboarding-telemetry.js'
 import { ProjectSetupTracker } from '../src/pages/ProjectSetupTracker.js'
@@ -716,6 +716,12 @@ test('leaving setup opens the feature tour', async () => {
   fireEvent.click(open, { metaKey: true })
   expect(readFeatureTour()).toBeNull()
   fireEvent.click(open)
+  expect(readFeatureTour()).toEqual({ projectName: PROJECT, domain: 'canonry.ai' })
+  closeFeatureTour()
+  // It never opens by itself again, but the button on the page always opens it.
+  fireEvent.click(open)
+  expect(readFeatureTour()).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'See what Canonry can do' }))
   expect(readFeatureTour()).toEqual({ projectName: PROJECT, domain: 'canonry.ai' })
 })
 

@@ -22,10 +22,12 @@ const ICONS: Record<(typeof PROJECT_FEATURES)[number]['id'], LucideIcon> = {
   backlinks: Link2,
 }
 
-/** What Canonry and an AI agent can do, shown once after setup (`showFeatureTourOnce`). */
+/** What Canonry and an AI agent can do, shown once after setup (`showFeatureTourOnce`) and from the button on the setup page. */
 export function FeatureTour() {
   const project = useSyncExternalStore(subscribeFeatureTour, readFeatureTour, readFeatureTour)
   const contentRef = useRef<HTMLDivElement>(null)
+  /** What had focus before the tour, such as the button that opened it. Without a Radix trigger, the dialog does not go back by itself. */
+  const openerRef = useRef<Element | null>(null)
   if (!project) return null
   const { projectName, domain } = project
   const scope = {
@@ -41,7 +43,15 @@ export function FeatureTour() {
         <Dialog.Content
           ref={contentRef}
           tabIndex={-1}
-          onOpenAutoFocus={event => { event.preventDefault(); contentRef.current?.focus() }}
+          onOpenAutoFocus={event => {
+            event.preventDefault()
+            openerRef.current = document.activeElement
+            contentRef.current?.focus()
+          }}
+          onCloseAutoFocus={event => {
+            event.preventDefault()
+            if (openerRef.current instanceof HTMLElement) openerRef.current.focus()
+          }}
           className="material-modal fixed left-1/2 top-1/2 z-50 flex max-h-[min(90dvh,760px)] w-[min(calc(100vw-24px),820px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden focus:outline-none"
         >
           <header className="flex shrink-0 items-start justify-between gap-4 px-6 pb-4 pt-5">
