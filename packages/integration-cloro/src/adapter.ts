@@ -15,6 +15,12 @@ const RESULTS_PER_PAGE = 10
  * Google asks for sign-in on results page 4 and later.
  */
 const MAX_DEPTH = 30
+/**
+ * What cloro charges for a redirect lookup, in credits. It counts for a lookup whose own charge
+ * never arrived: an unknown charge counts as the rest of the refresh's limit and stops the
+ * refresh, which is right for a lost search but not for a lookup of a known 0.1 credits.
+ */
+const LOOKUP_CREDITS = '0.1'
 
 /**
  * Where cloro searches from. A Google Ads country criterion (2840 is the United States) is sent
@@ -229,17 +235,18 @@ function marketRankings(sites: OrganicSite[], request: SeoAdapterRequest, collec
  * leaves the address unknown and never fails the search; its receipt still records the charge.
  */
 async function resolveRedirect(auth: CloroCredentials, redirect: string, signal?: AbortSignal): Promise<{ url: string | null; task: SeoAdapterReceipt }> {
+  const price = costMicros(LOOKUP_CREDITS, auth.creditMicros)
   try {
     const response = await cloroFetch(auth, 'monitor/google/goto', { url: redirect }, signal)
     const parsed = gotoSchema.safeParse(response.body)
     const url = parsed.success ? parseUrl(parsed.data.url) : null
     return {
       url: url && /^https?:$/.test(url.protocol) && !isGoogleRedirect(url) ? url.href : null,
-      task: { remoteTaskId: response.requestId, statusCode: response.status, costMicros: costMicros(response.creditsCharged, auth.creditMicros) },
+      task: { remoteTaskId: response.requestId, statusCode: response.status, costMicros: costMicros(response.creditsCharged, auth.creditMicros) ?? price },
     }
   } catch (error) {
     const refused = error instanceof CloroTransportError
-    return { url: null, task: { remoteTaskId: null, statusCode: refused ? error.status : null, costMicros: refused ? 0 : null } }
+    return { url: null, task: { remoteTaskId: null, statusCode: refused ? error.status : null, costMicros: refused ? 0 : price } }
   }
 }
 

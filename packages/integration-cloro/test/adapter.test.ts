@@ -268,7 +268,7 @@ describe('cloro market rankings', () => {
     // A successful redirect lookup costs 0.1 credits, and cloro sends it as `X-Credits-Charged: 0.1`.
     const charged = (credits: string) => () => Response.json({ url: page }, { headers: { 'X-Credits-Charged': credits, 'X-Request-ID': 'goto-1' } })
     for (const [creditMicros, credits, costMicros] of [
-      [800, '0.1', 80], [805, '0.1', 81], [800, '0.10', 80], [805, '2.5', 2_013], [800, '1e-1', null], [800, '-0.1', null], [800, '0.1.0', null],
+      [800, '0.1', 80], [805, '0.1', 81], [800, '0.10', 80], [805, '2.5', 2_013],
     ] as const) {
       vi.stubGlobal('fetch', cloro(() => answer(organic), lookUp(charged(credits))))
       const result = await createCloroSeoAdapter({ ...credentials, creditMicros }).execute(request)
@@ -281,10 +281,11 @@ describe('cloro market rankings', () => {
     expect(createCloroSeoAdapter(credentials).requestTimeoutMs).toBe(780_000)
   })
 
-  it('keeps the ranking when the redirect does not resolve, with the lookup on the receipts', async () => {
+  it('keeps the ranking when the redirect does not resolve, and counts a lookup that reports no charge at its price', async () => {
     for (const [goto, receipt] of [
       [() => resolvedTo('', 502), { statusCode: 502, costMicros: 0 }],
-      [() => Promise.reject(new TypeError('socket hang up')), { statusCode: null, costMicros: null }],
+      [() => Promise.reject(new TypeError('socket hang up')), { statusCode: null, costMicros: 80 }],
+      [() => Response.json({}), { statusCode: 200, costMicros: 80 }],
       [() => resolvedTo(redirect), { statusCode: 200, costMicros: 80 }],
     ] as const) {
       vi.stubGlobal('fetch', cloro(() => answer(organic), lookUp(goto)))
@@ -319,13 +320,15 @@ describe('cloro market rankings', () => {
     }
   })
 
-  it('leaves the charge unknown when cloro does not report one', async () => {
+  it('leaves a search\'s charge unknown when cloro does not report one it can read', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('socket hang up')))
     const lost = await createCloroSeoAdapter(credentials).execute(request)
     expect(lost).toMatchObject({ outcome: SeoAdapterOutcomes.unknown, tasks: [{ remoteTaskId: null, statusCode: null, costMicros: null }] })
-    vi.stubGlobal('fetch', cloro(() => answer(organic, { 'X-Request-ID': 'request-2' })))
-    const unpriced = await createCloroSeoAdapter(credentials).execute(request)
-    expect(unpriced).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ remoteTaskId: 'request-2', costMicros: null }, { remoteTaskId: 'goto-1', costMicros: 80 }, { remoteTaskId: 'goto-1', costMicros: 80 }] })
+    for (const charged of [{}, ...['5e0', '-5', '5.0.0'].map(credits => ({ 'X-Credits-Charged': credits }))]) {
+      vi.stubGlobal('fetch', cloro(() => answer(organic, { 'X-Request-ID': 'request-2', ...charged })))
+      const unpriced = await createCloroSeoAdapter(credentials).execute(request)
+      expect(unpriced, JSON.stringify(charged)).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ remoteTaskId: 'request-2', costMicros: null }, { remoteTaskId: 'goto-1', costMicros: 80 }, { remoteTaskId: 'goto-1', costMicros: 80 }] })
+    }
   })
 
   it('sends nothing when the refresh is cancelled first', async () => {
