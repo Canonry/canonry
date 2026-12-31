@@ -597,8 +597,7 @@ export function ProviderConnectionsSection({ projects }: { projects: { name: str
   }
 
   // Setup's order, so an engine sits in the same place on both. Chrome has its own card below the list.
-  const inSetupOrder = <T extends { name: string }>(entries: readonly T[]): T[] => { const { first, more } = setupEngineOrder(entries); return [...first, ...more] }
-  const listed = connections && inSetupOrder(connections.filter(connection => connection.mode !== 'browser'))
+  const listed = connections && setupEngineOrder(connections.filter(connection => connection.mode !== 'browser'))
   const connected = listed?.filter(connection => connection.configured) ?? []
   const available = listed?.filter(connection => !connection.configured) ?? []
 
@@ -643,7 +642,7 @@ export function ProviderConnectionsSection({ projects }: { projects: { name: str
       {available.length > 0 && <div role="group" aria-label="Engines you can connect" className={`grid gap-x-12 md:grid-cols-2 ${connected.length > 0 ? 'border-t border-default pt-2' : 'mt-2'}`}>{available.map(connectionRow)}</div>}
     </> : settings.data && <div className="divide-y divide-default">
       <p className="py-4 text-copy-14 text-secondary">This host supports connection setup. Saved credential details, resets and disconnect are unavailable here.</p>
-      {inSetupOrder(settings.data.providers).map(legacyConnectionRow)}
+      {setupEngineOrder(settings.data.providers).map(legacyConnectionRow)}
     </div>}
     {guard.dialog}
     <Dialog.Root open={disconnecting !== null} onOpenChange={open => { if (!open && !busy) setDisconnecting(null) }}><Dialog.Portal>

@@ -166,7 +166,7 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
   // from nothing gets the first engine setup lists.
   const startingProvider = isAdmin && providerReadiness === false
     ? projectProviders.length === 0
-      ? connections.find(provider => isConnected(provider) && (isOpenRouterConnection(provider) || isAnswerService(provider))) ?? setupEngineOrder(connections).first[0]
+      ? connections.find(provider => isConnected(provider) && (isOpenRouterConnection(provider) || isAnswerService(provider))) ?? setupEngineOrder(connections)[0]
       : projectProviders.map(findConnection).find(provider => provider !== undefined)
     : undefined
   const openProvider = chosenProvider === undefined
