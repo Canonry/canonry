@@ -199,3 +199,34 @@ The plugin does not weaken or expand Canonry's server-enforced authorization mod
 - Canonry remains single-tenant: run a separate service and database for each unrelated team.
 
 The plugin never embeds a Canonry key or provider secret. Authentication is inherited from the same Canonry configuration described in the [MCP guide](mcp.md). Treat a write-capable key like teammate access to the instance. Get explicit operator approval before every mutation or quota-consuming sweep, including publishing, indexing, schedule changes, and paid operations.
+
+## OpenAI public directory (desktop skills only)
+
+The public ChatGPT/Codex directory has a separate skills-only listing. Do not
+upload the native repository plugin or add its MCP adapter to that listing.
+The ZIP includes the two canonical skill trees, desktop safety instructions,
+the MIT license, listing metadata and the approved Canonry icons. It does not
+include a server, hook, runtime, credentials or auto-installation.
+
+The [OpenAI directory skills artifact workflow](https://github.com/Canonry/canonry/actions/workflows/openai-directory-artifact.yml)
+builds review candidates when the skills or listing package change, not when
+the npm version alone changes. It checks the native plugin mirrors and
+builds twice to verify identical ZIP bytes.
+
+To prepare a marketplace update:
+
+1. Run the workflow from main. Set the optional marketplace version to an
+   unused version greater than the version already submitted or published
+   in the OpenAI portal. If omitted, it uses the native plugin manifest
+   version; verify that this is suitable before uploading.
+2. Download and unzip the Actions artifact wrapper, then inspect the inner
+   `canonry-skills-<version>-data-analytics.zip`.
+3. Upload the inner ZIP to the existing skills-only listing in the
+   [OpenAI developer portal](https://platform.openai.com/plugins/manage).
+   Review the current metadata, review prompts, test cases and platform
+   requirements; submit for review manually, and publish only after approval.
+
+For a local candidate build, run
+`python3 scripts/build-openai-directory.py --output-dir dist/openai-directory --version <version>`
+after `pnpm plugin:check`. No marketplace credentials are needed, and the
+workflow cannot upload, submit, or publish to OpenAI.
