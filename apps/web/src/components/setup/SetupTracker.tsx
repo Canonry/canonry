@@ -68,13 +68,13 @@ function RowGlyph({ mark }: { mark: SetupRowMark }) {
 
 /**
  * The setup tracker: every part of a project's setup as one list, in a fixed
- * order, so the same row is always in the same place. One material; rows are
- * divided, never nested cards.
+ * order, so the same row is always in the same place. Each row is its own
+ * surface with a gap between, so a rule inside a row never reads as the end of it.
  */
 export function SetupTrackerList({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <section className="material-base mt-6" aria-label={label}>
-      <ol className="m-0 list-none p-0">{children}</ol>
+    <section className="mt-6" aria-label={label}>
+      <ol className="m-0 list-none space-y-4 p-0">{children}</ol>
     </section>
   )
 }
@@ -129,7 +129,7 @@ export function SetupTrackerRow({
   return (
     <li
       id={id}
-      className="scroll-mt-24 border-t border-default px-4 py-4 first:border-t-0 sm:px-5"
+      className="material-base scroll-mt-24 px-4 py-4 sm:px-5"
       onFocus={(event) => { lastFocused.current = event.target }}
       onBlur={(event) => {
         // A control removed while focused sends no blur, so it stays recorded.

@@ -19,7 +19,7 @@ cnry research run my-site --provider <service>:<profile> --query "best roofer in
 
 The endpoint is fixed by the descriptor: a base URL or a connection model is refused, so a key can never be sent elsewhere. A key is checked with a metadata request when the vendor documents a free one; otherwise it is saved and marked "not verified" until the first real request.
 
-In the dashboard, open the **AI Visibility** step of project setup. A service that asks several AI apps, such as cloro, is under **One key, many engines**; the others are under **Other ways**. Connecting one there also adds the profiles you leave ticked to that project.
+In the dashboard, open the **AI Visibility** step of project setup. cloro and DataForSEO are in the first row; the others are under **More engines**. Connecting one there also adds the profiles you leave ticked to that project.
 
 ## Never selected implicitly
 

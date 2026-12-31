@@ -112,6 +112,16 @@ describe('provider settings lifecycle through the running host', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('refuses a DataForSEO credential that is not a login and password, and keeps SEO data out of it', async () => {
+    await start()
+    expect((await request('PUT', 'dataforseo', { apiKey: 'only-a-password' })).json()).toMatchObject({ error: { message: 'DataForSEO needs its API login and password as login:password' } })
+    expect(await connection('dataforseo')).toMatchObject({ configured: false, apiKeyConfigured: false })
+    expect((await request('PUT', 'dataforseo', { apiKey: 'ops@example.test:private-own' })).statusCode).toBe(200)
+    expect(await connection('dataforseo')).toMatchObject({ configured: true, apiKeyConfigured: true })
+    expect(loadConfig(configPath).seo).toBeUndefined()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('removes legacy Gemini credentials so a restart cannot reconnect the provider', async () => {
     config.providers = {}
     config.geminiApiKey = 'private-legacy-gemini-key'

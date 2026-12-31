@@ -1082,6 +1082,8 @@ export function fetchSettings(): Promise<ApiSettings> {
 export interface ApiSessionState {
   authenticated: boolean
   setupRequired?: boolean
+  /** No password is set and this browser runs on the server's own machine, so the dashboard opens without one. */
+  localAccess?: boolean
 }
 
 // /session* routes are not in the OpenAPI spec — keep on raw apiFetch.
@@ -1114,6 +1116,11 @@ export function setupWithToken(token: string): Promise<ApiSessionState> {
     method: 'POST',
     body: JSON.stringify({ token }),
   })
+}
+
+/** Sign in without a password. The server accepts it only while `/session` answers `localAccess`. */
+export function openLocalSession(): Promise<ApiSessionState> {
+  return apiFetch('/session/local', { method: 'POST' })
 }
 
 export function loginWithPassword(password: string): Promise<ApiSessionState> {

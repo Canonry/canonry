@@ -207,7 +207,7 @@ test('Overview shows project activity and keeps the title, sidebar and breadcrum
   expect(sidebar.textContent?.match(/vphase-1/g)).toEqual(['vphase-1'])
   expect(sidebar.querySelector('.brand-version')?.textContent).toBe('vphase-1')
   expect(sidebar.querySelector('.footer-version')).toBeNull()
-  expect([...sidebar.querySelectorAll('.footer a')].map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['GitHub', 'Discord', 'X', 'YouTube'])
+  expect([...sidebar.querySelectorAll('.footer a')].map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['Docs', 'GitHub', 'Discord', 'X', 'YouTube'])
 })
 
 test('the setup breadcrumb names the page as its heading does', async () => {

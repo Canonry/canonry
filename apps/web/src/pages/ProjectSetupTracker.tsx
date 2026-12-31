@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Sparkles } from 'lucide-react'
 import {
   AiVisibilitySetupBlockers,
   ONBOARDING_FLOW_VERSION,
@@ -36,8 +36,7 @@ import {
 
 import { heyClient } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
-import { AgentIdeas } from '../components/setup/AgentIdeas.js'
-import type { AgentIdeaSource } from '../lib/agent-ideas.js'
+import { canShowFeatureTour, openFeatureTour, showFeatureTourOnce } from '../lib/feature-tour.js'
 import { GOOGLE_SOURCES, GoogleConnectionPanel, useCanConnectGoogle } from '../components/project/GoogleConnectionPanel.js'
 import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
 import { useBingConnection } from '../hooks/use-bing-connection.js'
@@ -158,8 +157,20 @@ export function ProjectSetupTracker({
   useEffect(() => {
     if (loaded) headingRef.current?.focus({ preventScroll: true })
   }, [loaded])
+  // Setup that ends while this page is open introduces the rest of Canonry once.
+  const setupData = setupQuery.data
+  const unfinishedProject = useRef<string | null>(null)
+  useEffect(() => {
+    if (!setupData || !canWrite) return
+    if (!setupData.complete) {
+      unfinishedProject.current = projectName
+    } else if (unfinishedProject.current === projectName) {
+      unfinishedProject.current = null
+      showFeatureTourOnce({ projectName, domain: normalizeProjectDomain(setupData.project.canonicalDomain) })
+    }
+  }, [setupData, projectName, canWrite])
   const setOpenTrack = (next: SetupTrackName | undefined) => {
-    void navigate({ to: '/setup', search: prev => ({ ...prev, track: next }), replace: true })
+    void navigate({ to: '/setup', search: prev => ({ ...prev, track: next }), replace: true, resetScroll: false })
   }
   const openAiPanel = (step: SetupPanelStep) => {
     setAiPanelStep(step)
@@ -175,7 +186,7 @@ export function ProjectSetupTracker({
     const notFound = extractApiErrorInfo(setupQuery.error).code === 'NOT_FOUND'
     return (
       <div className="page-container max-w-3xl">
-        <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
+        <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up your first project' : 'Project setup'}</h1>
         <div role="alert" className="mt-6 rounded-md border border-negative bg-negative-soft p-4">
           <p className="text-copy-14-strong text-heading">{notFound ? `No project named ${projectName}.` : 'Setup status could not be loaded.'}</p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -195,19 +206,24 @@ export function ProjectSetupTracker({
   const locale = project ? formatLocaleLabel(project.country, project.language) : null
   const scan = setup.tracks.agentReadiness
   const ai = setup.tracks.aiVisibility
-  const agentSources: AgentIdeaSource[] = [
+  const projectData: ProjectData[] = [
     ...google.sources.filter(source => source.property !== null).map(({ source }) => source),
     ...(bing.siteUrl !== null ? ['bing' as const] : []),
     ...(scan.result ? ['scan' as const] : []),
     ...(ai.result?.answers ? ['check' as const] : []),
   ]
-  const exit = projectExit(agentSources)
+  const exit = projectExit(projectData)
+  const onOpenProject = (event: MouseEvent) => {
+    // The project may open in another tab, where this page's tour would not follow.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (canWrite) showFeatureTourOnce({ projectName, domain })
+  }
   const checkStarting = pendingCheck !== null && ai.runId === pendingCheck.listedRunId && ai.runId !== pendingCheck.runId
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
   // One primary per view: the open panel owns it; then the way out, once search
   // or visitor data is in the project; otherwise the first row, in order, whose next step
   // starts something.
-  const hasSourceData = agentSources.some(source => source === 'gsc' || source === 'ga4' || source === 'bing')
+  const hasSourceData = projectData.some(source => source === 'gsc' || source === 'ga4' || source === 'bing')
   const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite || hasSourceData
     ? null
     : needsStart(scan.state)
@@ -220,10 +236,18 @@ export function ProjectSetupTracker({
     <div className="page-container max-w-3xl">
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
-          <h1 ref={headingRef} tabIndex={-1} className="text-heading-24 text-heading outline-none">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="text-heading-24 text-heading outline-none">{firstRun ? 'Set up your first project' : 'Project setup'}</h1>
           <p className="mt-1 text-copy-14 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
         </div>
-        {setup.complete ? <Button asChild className="shrink-0"><Link {...exit} params={{ projectName }}>Open project</Link></Button> : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {canWrite && canShowFeatureTour() ? (
+            <Button type="button" variant="outline" onClick={() => openFeatureTour({ projectName, domain })}>
+              <Sparkles className="size-4" aria-hidden="true" />
+              See what Canonry can do
+            </Button>
+          ) : null}
+          {setup.complete ? <Button asChild className="shrink-0"><Link {...exit} params={{ projectName }} onClick={onOpenProject}>Open project</Link></Button> : null}
+        </div>
       </header>
 
       <SetupTrackerList label="Setup progress">
@@ -303,16 +327,16 @@ export function ProjectSetupTracker({
       {setup.complete ? null : (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="min-w-0 grow basis-64">
-            <p className="text-copy-14-strong text-heading">{!canWrite ? 'Setup is not finished.' : agentSources.length > 0 ? 'Your project is ready.' : 'You can finish these steps later.'}</p>
+            <p className="text-copy-14-strong text-heading">{!canWrite ? 'Setup is not finished.' : projectData.length > 0 ? 'Your project is ready.' : 'You can finish these steps later.'}</p>
             {isAdmin && canWrite ? (
               <p className="mt-0.5 text-copy-14 text-secondary">
-                {agentSources.length > 0 ? 'Finish the rest later, and set up other projects' : 'Set up other projects'} any time in{' '}
+                {projectData.length > 0 ? 'Finish the rest later, and set up other projects' : 'Set up other projects'} any time in{' '}
                 <Link to="/projects" className="text-link hover:underline">Projects</Link>.
               </p>
             ) : null}
           </div>
           <Button asChild variant={hasSourceData && !aiPanelOpen ? 'default' : 'secondary'} className="max-sm:w-full">
-            <Link {...exit} params={{ projectName }}>
+            <Link {...exit} params={{ projectName }} onClick={onOpenProject}>
               Open project
               <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
@@ -325,19 +349,21 @@ export function ProjectSetupTracker({
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
 
-      {canWrite ? <AgentIdeas projectName={projectName} domain={domain} sources={agentSources} /> : null}
       {setup.complete ? (
         <NextSteps
           projectName={projectName}
-          omit={[...(canConnectGoogle ? ['search-console', 'analytics'] : []), ...(canWrite && agentSources.length > 0 ? ['agent'] : [])]}
+          omit={canConnectGoogle ? ['search-console', 'analytics'] : []}
         />
       ) : null}
     </div>
   )
 }
 
+/** What this project already has data from. */
+type ProjectData = 'gsc' | 'ga4' | 'bing' | 'scan' | 'check'
+
 /** Where leaving setup lands: the first project page that already has data, so nobody meets an empty report. */
-function projectExit(sources: readonly AgentIdeaSource[]) {
+function projectExit(sources: readonly ProjectData[]) {
   if (sources.includes('check')) return { to: '/projects/$projectName' } as const
   if (sources.includes('gsc')) return { to: '/projects/$projectName/search-console' } as const
   if (sources.includes('ga4')) return { to: '/projects/$projectName/activity' } as const

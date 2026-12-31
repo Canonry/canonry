@@ -30,7 +30,7 @@ export function engineAgentPrompt({ projectName, instanceUrl, engines }: {
     '',
     'Do this in order:',
     `1. Ask which of these I have an account with: ${engines.join(', ')}. One is enough. If I have none, help me pick one and show me where to create an API key.`,
-    `2. Give me this command with the account filled in. I add the key and run it myself, on the computer that runs Canonry: ${commands.save}`,
+    `2. Give me this command with the account filled in. I add the key and run it myself, on the computer that runs Canonry: ${commands.save}${engines.includes('dataforseo') ? '. For dataforseo, the key is my API login and API password joined by a colon, as login:password, in quotes.' : ''}`,
     `3. Check that it was saved, and see what it offers: ${commands.list}`,
     `4. If it reaches several engines or models, ask me which ones to check. Then save the project's whole list, with one --provider for each, including the ones it already uses: ${commands.choose}`,
     `5. Tell me what setup still needs: ${commands.setup}`,

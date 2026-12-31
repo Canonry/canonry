@@ -320,6 +320,8 @@ export interface ProviderStatusVm {
   /** Absent means an answer engine. An answer service counts toward sweep readiness only through a profile a project saved. */
   kind?: 'answer-engine' | 'model-gateway' | 'answer-service'
   keyUrl?: string
+  /** What the connection's one secret is called when it is not an API key, such as a login and password. */
+  keyLabel?: string
   modelHint?: string
   model?: string
   defaultModel?: string

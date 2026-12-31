@@ -16,6 +16,10 @@ vendor checklist: `docs/providers/answer-services.md`.
   api-routes, canonry, the web app, the shared docs page or the agent skill
   reference (they read the descriptor or point at it). If it seems to need
   one, the shared contract is missing a concept: change it for every vendor.
+  Three choices are made by name outside the vendor: the engine it answers as
+  (`answer-engine-identity.ts`), a product name that formatting would misspell
+  (`ANSWER_SERVICE_NAMES`), and its place and note in setup
+  (`apps/web/src/lib/setup-engines.ts`, `AiEnginesSection`).
 - The request builder returns the request and the location it actually
   carries (`sentLocation`); the factory records the location treatment from
   that, so leave out any value the vendor does not document accepting.

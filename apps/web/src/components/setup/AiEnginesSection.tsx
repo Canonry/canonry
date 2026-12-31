@@ -1,5 +1,5 @@
-import { useId, useState, type ReactNode } from 'react'
-import { Check } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { Check, ChevronDown } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { ProviderNames, describeError, isOpenRouterRoute, openRouterRouteModel } from '@canonry/canonry-contracts'
 
@@ -7,7 +7,7 @@ import { getPublicBase, shouldShowDashboardLocalAgentSetup } from '../../api.js'
 import { CDP_PROVIDER_NAME, normalizeProviderName } from '../../lib/ai-visibility-provider-readiness.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { engineAgentPrompt } from '../../lib/engine-agent-prompt.js'
-import { asksAiApps, connectionRoutes, isAnswerService, isConnected, isOpenRouterConnection, setupEngineGroup, type SetupEngineGroup } from '../../lib/setup-engines.js'
+import { asksAiApps, connectionRoutes, isAnswerService, isConnected, isOpenRouterConnection, setupEngineOrder } from '../../lib/setup-engines.js'
 import type { ProviderStatusVm } from '../../view-models.js'
 import { ProjectEngineSettingsSection } from '../project/ProjectEngineSettingsSection.js'
 import { ProviderConfigForm } from '../settings/ProviderConfigForm.js'
@@ -28,8 +28,14 @@ export const SETUP_TOUCH_TARGET = 'pointer-coarse:min-h-11 max-md:min-h-11'
  * What each direct engine is, as its adapter (`packages/provider-*`) and
  * `docs/providers/` describe it. An answer service describes itself.
  */
-const ENGINE_GUIDANCE: Readonly<Partial<Record<string, string>>> = {
-  [ProviderNames.gemini]: "Google's Gemini models, answering with Google Search.",
+const ENGINE_GUIDANCE: Readonly<Partial<Record<string, ReactNode>>> = {
+  // A free key passes the connection test, but Google gives Search on its current models only to projects with billing.
+  [ProviderNames.gemini]: (
+    <>
+      Recommended: Gemini is free to start. To run checks,{' '}
+      <a className="text-link hover:underline" href="https://aistudio.google.com/projects" target="_blank" rel="noreferrer">add a payment method with Google</a>.
+    </>
+  ),
   [ProviderNames.openai]: "OpenAI's GPT models, answering with web search.",
   [ProviderNames.claude]: "Anthropic's Claude models, answering with web search.",
   [ProviderNames.perplexity]: 'Perplexity, answering with web search.',
@@ -105,30 +111,32 @@ export function AiEnginesSection({ engines, headingLevel, separated = false }: {
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
 
 /**
- * Every way to get AI answers, grouped by what one key brings: accounts that
- * reach many engines first, then engines direct from their maker, then the
- * rest. One opens at a time, in place.
+ * One row to pick an engine and one form for the picked one. Gemini is open
+ * first; engines few people start with wait behind "More engines".
  */
 function EngineChoices({ engines, Heading, headingClassName, rule }: { engines: AiEngineSetup; Heading: 'h2' | 'h3'; headingClassName: string; rule: string }) {
   const { openProvider, choosingChrome, connections, providerReadiness } = engines
-  const inGroup = (group: SetupEngineGroup) => connections.filter(provider => setupEngineGroup(provider) === group)
-  const accounts = inGroup('accounts')
-  const makers = inGroup('makers')
-  const others = inGroup('other')
+  const [showMore, setShowMore] = useState(false)
   const chromeInUse = engines.cdpConfigured === true
   // Chrome runs on the computer that runs Canonry, so a hosted dashboard offers it only once it is there.
   const offerChrome = chromeInUse || shouldShowDashboardLocalAgentSetup()
+  const { first, more } = setupEngineOrder(connections)
+  // An engine in use, or open while the rest is folded, is never hidden behind "More engines".
+  const chromeShown = chromeInUse || (choosingChrome && !showMore)
+  const shown = [...first, ...more.filter(provider => engines.usesConnection(provider) || (openProvider === provider && !showMore))]
+  const hidden = more.filter(provider => !shown.includes(provider))
   const tile = (provider: ProviderStatusVm) => (
-    <EngineTile key={provider.name} label={connectionLabel(provider)} mark={connectionLabel(provider)} inUse={engines.usesConnection(provider)} open={openProvider === provider} focusRef={openProvider === provider ? engines.providerFocusRef : undefined} onToggle={() => engines.toggleProvider(provider.name)} />
+    <EngineTile key={provider.name} label={connectionLabel(provider)} inUse={engines.usesConnection(provider)} open={openProvider === provider} focusRef={openProvider === provider ? engines.providerFocusRef : undefined} onToggle={() => engines.toggleProvider(provider.name)} />
   )
-  const panelFor = (group: readonly ProviderStatusVm[]) => openProvider && group.includes(openProvider)
-    ? <div className="mt-3 rounded-md border border-default p-4"><ConnectionPanel key={openProvider.name} engines={engines} provider={openProvider} /></div>
+  const chromeTile = offerChrome
+    ? <EngineTile label={CHROME_LABEL} inUse={chromeInUse} open={choosingChrome} focusRef={choosingChrome ? engines.providerFocusRef : undefined} onToggle={() => engines.toggleProvider(CDP_PROVIDER_NAME)} />
     : null
+  const hasMore = hidden.length > 0 || (chromeTile !== null && !chromeShown)
   return (
-    <section aria-labelledby="setup-provider-heading" className={`space-y-6${rule}`}>
+    <section aria-labelledby="setup-provider-heading" className={`space-y-5${rule}`}>
       <div>
-        <Heading id="setup-provider-heading" className={headingClassName}>Where should Canonry check?</Heading>
-        <p className="mt-1 text-copy-14 text-secondary">Connect one to start. You can add more at any time.</p>
+        <Heading id="setup-provider-heading" className={headingClassName}>Connect an AI engine</Heading>
+        <p className="mt-1 text-copy-14 text-secondary">{providerReadiness === true ? 'Add more here at any time.' : 'One is enough to start.'}</p>
       </div>
       {connections.length === 0 ? (
         <div className="space-y-2">
@@ -138,39 +146,38 @@ function EngineChoices({ engines, Heading, headingClassName, rule }: { engines: 
             <RefreshConnections engines={engines} />
           </div>
         </div>
-      ) : null}
-      {accounts.length > 0 ? (
-        <EngineGroup title="One key, many engines">
-          <ul className="divide-y divide-default rounded-md border border-default">
-            {accounts.map(provider => <AccountRow key={provider.name} engines={engines} provider={provider} open={openProvider === provider} />)}
-          </ul>
-        </EngineGroup>
-      ) : null}
-      {makers.length > 0 ? (
-        <EngineGroup title="Straight from the maker" detail="One key each">
-          <div className="flex flex-wrap gap-2">{makers.map(tile)}</div>
-          {panelFor(makers)}
-        </EngineGroup>
-      ) : null}
-      {others.length > 0 || offerChrome ? (
-        <EngineGroup title="Other ways">
-          <div className="flex flex-wrap gap-2">
-            {offerChrome ? <EngineTile label={CHROME_LABEL} mark={CHROME_LABEL} inUse={chromeInUse} open={choosingChrome} focusRef={choosingChrome ? engines.providerFocusRef : undefined} onToggle={() => engines.toggleProvider(CDP_PROVIDER_NAME)} /> : null}
-            {others.map(tile)}
+      ) : (
+        <div role="group" aria-label="AI engine choices" className="space-y-5">
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              {shown.map(tile)}
+              {chromeShown ? chromeTile : null}
+              {hasMore ? (
+                <button
+                  type="button"
+                  aria-expanded={showMore}
+                  onClick={() => setShowMore(!showMore)}
+                  className={`inline-flex h-10 items-center gap-1.5 rounded-md px-3 text-label-14 text-secondary transition-colors hover:text-heading ${SETUP_TOUCH_TARGET} ${FOCUS_RING}`}
+                >
+                  {showMore ? 'Fewer engines' : 'More engines'}
+                  <ChevronDown className={`size-4 shrink-0 ${showMore ? 'rotate-180' : ''}`} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+            {showMore ? <div className="flex flex-wrap gap-2">{hidden.map(tile)}{chromeShown ? null : chromeTile}</div> : null}
           </div>
-          {choosingChrome ? engines.chromeUnused ? (
-            <div className="mt-3 rounded-md border border-default p-4"><UseHere engines={engines} label={CHROME_LABEL} name={CDP_PROVIDER_NAME} /></div>
-          ) : (
-            <div className="mt-3 space-y-3 rounded-md border border-default p-4">
+          {openProvider ? <ConnectionPanel key={openProvider.name} engines={engines} provider={openProvider} /> : null}
+          {choosingChrome ? engines.chromeUnused ? <UseHere engines={engines} label={CHROME_LABEL} name={CDP_PROVIDER_NAME} /> : (
+            <div className="space-y-3">
               <p className="max-w-prose text-copy-14 text-secondary">Asks ChatGPT in a Chrome window on the computer that runs Canonry. No API key needed. Turn it on in Settings, then come back.</p>
               <div className="flex flex-wrap gap-2">
                 <Button type="button" variant="outline" size="sm" asChild><Link to="/settings" target="_blank" rel="noopener noreferrer">Open provider settings</Link></Button>
                 <RefreshConnections engines={engines} />
               </div>
             </div>
-          ) : panelFor(others)}
-        </EngineGroup>
-      ) : null}
+          ) : null}
+        </div>
+      )}
       <EngineStatus engines={engines} />
       {providerReadiness !== true && connections.length > 0 && shouldShowDashboardLocalAgentSetup() && engines.engineProject ? (
         <DisclosureRow summary="Set up with your AI agent">
@@ -197,20 +204,7 @@ function RefreshConnections({ engines }: { engines: AiEngineSetup }) {
   return <Button type="button" variant="ghost" size="sm" className={SETUP_TOUCH_TARGET} onClick={engines.refreshConnections}>Refresh connections</Button>
 }
 
-function EngineGroup({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
-  const id = useId()
-  return (
-    <div role="group" aria-labelledby={id}>
-      <div className="mb-2 flex items-baseline justify-between gap-3">
-        <p id={id} className="text-label-14-strong text-heading">{title}</p>
-        {detail ? <p className="text-label-13 text-secondary">{detail}</p> : null}
-      </div>
-      {children}
-    </div>
-  )
-}
-
-function EngineTile({ label, mark, inUse, open, focusRef, onToggle }: { label: string; mark: string; inUse: boolean; open: boolean; focusRef?: React.Ref<HTMLButtonElement>; onToggle: () => void }) {
+function EngineTile({ label, inUse, open, focusRef, onToggle }: { label: string; inUse: boolean; open: boolean; focusRef?: React.Ref<HTMLButtonElement>; onToggle: () => void }) {
   return (
     <button
       ref={focusRef}
@@ -219,38 +213,10 @@ function EngineTile({ label, mark, inUse, open, focusRef, onToggle }: { label: s
       onClick={onToggle}
       className={`inline-flex h-10 items-center gap-2 rounded-md border px-3 text-label-14 text-heading transition-colors hover:bg-surface-hover ${SETUP_TOUCH_TARGET} ${FOCUS_RING} ${open ? 'border-mono-400 bg-surface-hover' : 'border-default'}`}
     >
-      <EngineMark name={mark} />
+      <EngineMark name={label} />
       <span>{label}{inUse ? <span className="sr-only">, connected</span> : null}</span>
       {inUse ? <Check className="size-4 shrink-0 text-positive" aria-hidden="true" /> : null}
     </button>
-  )
-}
-
-/** An account whose one key reaches several engines: its name, the engines it brings, and its connection in place. */
-function AccountRow({ engines, provider, open }: { engines: AiEngineSetup; provider: ProviderStatusVm; open: boolean }) {
-  const label = connectionLabel(provider)
-  const inUse = engines.usesConnection(provider)
-  // Before it is used, every engine it brings; after, the ones this project checks.
-  const reaches = isOpenRouterConnection(provider)
-    ? ['ChatGPT', 'Gemini', 'Claude']
-    : (provider.profiles ?? []).filter(profile => !inUse || engines.projectProviders.includes(profile.route)).map(profile => profile.displayName)
-  return (
-    <li className={open ? 'bg-surface-subtle px-4 py-3' : 'px-4 py-3'}>
-      <div className="flex items-center gap-3">
-        <EngineMark name={label} className="size-5" />
-        <div className="min-w-0 grow">
-          <p className="flex items-center gap-1.5 text-label-14 text-heading">{label}{inUse ? <><Check className="size-4 shrink-0 text-positive" aria-hidden="true" /><span className="sr-only">, connected</span></> : null}</p>
-          <p className="text-copy-13 text-secondary">{isOpenRouterConnection(provider) ? 'Models from OpenAI, Google, Anthropic and more' : 'The answers people see in the apps'}</p>
-        </div>
-        {open ? null : <span className="hidden shrink-0 items-center gap-2 text-secondary sm:flex">{reaches.map(name => <EngineMark key={name} name={name} />)}</span>}
-        <Button ref={open ? engines.providerFocusRef : undefined} type="button" variant={open ? 'ghost' : 'outline'} size="sm" className={`shrink-0 ${SETUP_TOUCH_TARGET}`} aria-expanded={open} onClick={() => engines.toggleProvider(provider.name)}>
-          {open ? 'Close' : isConnected(provider) ? inUse ? 'Change' : 'Choose engines' : 'Connect'}
-          {' '}
-          <span className="sr-only">{label}</span>
-        </Button>
-      </div>
-      {open ? <div className="mt-3"><ConnectionPanel engines={engines} provider={provider} /></div> : null}
-    </li>
   )
 }
 
@@ -289,6 +255,7 @@ function ConnectionPanel({ engines, provider }: { engines: AiEngineSetup; provid
       displayName={provider.displayName}
       kind={provider.kind}
       keyUrl={provider.keyUrl}
+      keyLabel={provider.keyLabel}
       modelHint={provider.modelHint}
       defaultModel={provider.defaultModel}
       saveLabel="Connect"
@@ -312,10 +279,7 @@ function ConnectionPanel({ engines, provider }: { engines: AiEngineSetup; provid
     return (
       <div className="space-y-3">
         {ENGINE_GUIDANCE[name] ? (
-          <p className="max-w-prose text-copy-14 text-secondary">
-            {ENGINE_GUIDANCE[name]}
-            {name === ProviderNames.gemini ? <>{' '}Free usage depends on the model and your account.{' '}<a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer" className="text-link hover:underline">Pricing and limits</a></> : null}
-          </p>
+          <p className="max-w-prose text-copy-14 text-secondary">{ENGINE_GUIDANCE[name]}</p>
         ) : null}
         {form}
         {alert}
@@ -323,13 +287,15 @@ function ConnectionPanel({ engines, provider }: { engines: AiEngineSetup; provid
     )
   }
 
+  const detail = service
+    ? name === 'dataforseo' ? "This login is for AI answers. SEO data keeps its own." : asksAiApps(provider) ? 'The answers people see in these apps, with one key.' : null
+    : connected ? null : 'Models from OpenAI, Google, Anthropic and more, with one key. You choose the models next.'
   const choices = service ? (
     <ProfileChoices label={label} provider={provider} routes={routes} disabled={saving} onChange={setRoutes} />
-  ) : connected ? <OpenRouterModels engines={engines} /> : (
-    <p className="text-copy-14 text-secondary">You choose the models next.</p>
-  )
+  ) : connected ? <OpenRouterModels engines={engines} /> : null
   return (
     <div className="space-y-4">
+      {detail ? <p className="max-w-prose text-copy-14 text-secondary">{detail}</p> : null}
       {connected ? null : form}
       {choices}
       {alert}

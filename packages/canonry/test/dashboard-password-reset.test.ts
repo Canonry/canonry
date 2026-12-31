@@ -154,7 +154,7 @@ describe('canonry dashboard reset-password', () => {
       namedAccounts: false,
       nextSteps: [
         expect.stringMatching(/^Restart the server .*old password/),
-        expect.stringMatching(/create the new password right away.*port forwarder/),
+        expect.stringMatching(/set the new password right away.*port forwarder/),
       ],
     })
     expect(onDisk()).toEqual(baseConfig())
@@ -168,7 +168,7 @@ describe('canonry dashboard reset-password', () => {
     expect(lines[0]).toBe(`Dashboard password cleared from ${getConfigPath()}.`)
     expect(lines.slice(1)).toEqual([
       expect.stringMatching(/^Restart the server .*old password/),
-      expect.stringMatching(/create the new password right away.*port forwarder/),
+      expect.stringMatching(/set the new password right away.*port forwarder/),
     ])
   })
 

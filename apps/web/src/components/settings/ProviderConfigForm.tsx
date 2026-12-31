@@ -12,6 +12,7 @@ import { ToneBadge } from '../shared/ToneBadge.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { keyLabelOf } from '../../lib/setup-engines.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { DisclosureRow } from '../shared/DisclosureRow.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
@@ -36,6 +37,7 @@ export function ProviderConfigForm(props: ComponentProps<typeof NewProviderConfi
     <ProviderConnectionEditor
       key={`${connection.data.name}:${connection.data.revision}`}
       compact={props.compact}
+      keyLabel={props.keyLabel}
       connection={connection.data}
       onDirtyChange={props.onDirtyChange ?? (() => {})}
       onBusyChange={props.onBusyChange ?? (() => {})}
@@ -53,11 +55,13 @@ export function ProviderConfigForm(props: ComponentProps<typeof NewProviderConfi
   </div>
 }
 
-function NewProviderConfigForm({ providerName, displayName = providerDisplayName(providerName), keyUrl, modelHint, defaultModel, kind, compact = false, saveLabel, onSaved, onDirtyChange, onBusyChange }: {
+function NewProviderConfigForm({ providerName, displayName = providerDisplayName(providerName), keyUrl, keyLabel = 'API key', modelHint, defaultModel, kind, compact = false, saveLabel, onSaved, onDirtyChange, onBusyChange }: {
   providerName: string
   /** The server's name for the connection; the built-in one when left out. */
   displayName?: string
   keyUrl?: string
+  /** What the service calls its one secret, such as an API login and password. */
+  keyLabel?: string
   /** The server's example for the model field, shown only when the default model is unknown. */
   modelHint?: string
   /** The model the provider runs when the model field is left blank. */
@@ -214,7 +218,7 @@ function NewProviderConfigForm({ providerName, displayName = providerDisplayName
       <div className={compact ? 'flex items-center justify-between gap-3' : 'flex items-center justify-between'}>
         <span className="flex items-center gap-2">
           <label className={labelClassName} htmlFor={`api-key-${providerName}`}>
-            API key{isLocal ? ' (optional)' : ''}
+            {keyLabel}{isLocal ? ' (optional)' : ''}
           </label>
           {isOpenRouter && <InfoTooltip text="OpenRouter bills your account for each answer, including its web search. An AI Visibility check asks every query once per model." />}
         </span>
@@ -225,7 +229,7 @@ function NewProviderConfigForm({ providerName, displayName = providerDisplayName
             rel="noopener noreferrer"
             className={compact ? 'text-label-14 text-link hover:underline' : 'text-label-14 text-secondary hover:text-neutral underline underline-offset-2'}
           >
-            Get API key {'\u2197'}
+            {keyLabel === 'API key' ? 'Get API key' : 'Get login'} {'\u2197'}
           </a>
         )}
       </div>
@@ -236,7 +240,7 @@ function NewProviderConfigForm({ providerName, displayName = providerDisplayName
         autoCapitalize="none"
         spellCheck={false}
         className={inputClassName}
-        placeholder={isLocal ? 'Optional. Most local servers do not need one.' : `Enter ${displayName} API key`}
+        placeholder={isLocal ? 'Optional. Most local servers do not need one.' : `Enter ${displayName} ${keyLabel}`}
         value={apiKey}
         onChange={(e) => setApiKey(e.target.value)}
       />
@@ -255,11 +259,12 @@ function NewProviderConfigForm({ providerName, displayName = providerDisplayName
     <div className={compact ? 'space-y-3' : 'mt-3 space-y-2'}>
       {/* The one required field and its button share a line; Local has a second field between them. */}
       {compact && !secondField ? <div className="flex flex-wrap items-end gap-2"><div className="min-w-0 grow basis-60">{firstField}</div>{saveButton}</div> : <>{firstField}{secondField}</>}
-      {compact ? (
-        <DisclosureRow summary={routedConnection ? 'Limits' : 'Model and limits'}>
+      {/* Only a local server has no usable default model; every other engine's model and limits wait in Settings. */}
+      {compact ? isLocal ? (
+        <DisclosureRow summary="Model and limits">
           <div className="space-y-3">{optionalFields}</div>
         </DisclosureRow>
-      ) : optionalFields}
+      ) : null : optionalFields}
       {error && <p role="alert" className="text-copy-14 text-negative-400">{error}</p>}
       {success && <p className="text-copy-14 text-positive-400">Provider updated.</p>}
       {compact && !secondField ? null : saveButton}
@@ -273,10 +278,12 @@ const quotaFields: { key: ProviderQuotaField; label: string }[] = [
   { key: ProviderQuotaFields.maxRequestsPerDay, label: 'Requests per day' },
 ]
 
-function ProviderConnectionEditor({ connection, catalog, compact = false, onDirtyChange, onBusyChange, onSaved, onCancel }: {
+function ProviderConnectionEditor({ connection, catalog, keyLabel = keyLabelOf(catalog) ?? 'API key', compact = false, onDirtyChange, onBusyChange, onSaved, onCancel }: {
   connection: ProviderConnectionSettingsDto
   compact?: boolean
   catalog?: ProviderCatalogEntryDto
+  /** What the service calls its one secret; read from the catalog when left out. */
+  keyLabel?: string
   onDirtyChange: (dirty: boolean) => void
   onBusyChange: (busy: boolean) => void
   onSaved: () => Promise<void>
@@ -352,10 +359,10 @@ function ProviderConnectionEditor({ connection, catalog, compact = false, onDirt
     {connection.blockers.map(blocker => <p key={blocker.code} role="status" className="text-copy-14 text-caution-400">{blocker.message}</p>)}
     <fieldset disabled={saving} className="space-y-5">
       {(capabilities.apiKey || connection.apiKeyConfigured) && <div className="max-w-xl space-y-2">
-        <label htmlFor={`${id}-key`} className="block text-label-14 text-heading">{connection.apiKeyConfigured ? 'Replace API key' : 'API key'}</label>
-        {capabilities.apiKey ? <input id={`${id}-key`} className="setup-input w-full" type="password" autoComplete="new-password" value={apiKey} disabled={clearKey || batchPending} onChange={event => setApiKey(event.target.value)} placeholder={connection.apiKeyConfigured ? 'Leave blank to keep the saved key' : 'Enter API key'} /> : <p className="text-copy-14 text-secondary">Managed on the host.</p>}
-        <p className="text-copy-14 text-secondary">{connection.apiKeyConfigured ? 'Saved key. Test the connection to verify access.' : 'No API key is saved.'}{catalog?.keyUrl && <> <a className="text-link" href={catalog.keyUrl} target="_blank" rel="noreferrer">Get an API key</a></>}</p>
-        {capabilities.clearApiKey && connection.apiKeyConfigured && <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={clearKey} disabled={batchPending} onChange={event => { setClearKey(event.target.checked); setApiKey('') }} />Remove the saved API key</label>}
+        <label htmlFor={`${id}-key`} className="block text-label-14 text-heading">{connection.apiKeyConfigured ? `Replace ${keyLabel}` : keyLabel}</label>
+        {capabilities.apiKey ? <input id={`${id}-key`} className="setup-input w-full" type="password" autoComplete="new-password" value={apiKey} disabled={clearKey || batchPending} onChange={event => setApiKey(event.target.value)} placeholder={connection.apiKeyConfigured ? 'Leave blank to keep the saved key' : `Enter ${keyLabel}`} /> : <p className="text-copy-14 text-secondary">Managed on the host.</p>}
+        <p className="text-copy-14 text-secondary">{connection.apiKeyConfigured ? 'Saved key. Test the connection to verify access.' : `No ${keyLabel} is saved.`}{catalog?.keyUrl && <> <a className="text-link" href={catalog.keyUrl} target="_blank" rel="noreferrer">{keyLabel === 'API key' ? 'Get an API key' : 'Get login'}</a></>}</p>
+        {capabilities.clearApiKey && connection.apiKeyConfigured && <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={clearKey} disabled={batchPending} onChange={event => { setClearKey(event.target.checked); setApiKey('') }} />Remove the saved {keyLabel}</label>}
       </div>}
       {(capabilities.baseUrl || connection.baseUrl) && <details open={connection.name === ProviderNames.local || connection.baseUrl !== null} className="max-w-xl">
         <summary className="cursor-pointer text-label-14 text-heading">Endpoint</summary>
@@ -629,7 +636,7 @@ export function ProviderConnectionsSection({ projects }: { projects: { name: str
   function legacyConnectionRow(provider: SettingsDto['providers'][number]) {
     return <div key={provider.name} id={`provider-${provider.name}`} className="scroll-mt-24 py-4">
       <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-copy-14-strong text-heading">{provider.displayName ?? provider.name}</p><p className="text-copy-14 text-secondary">{provider.model ?? provider.defaultModel}</p></div><div className="flex items-center gap-2">{provider.configured ? <ConnectionStatusBadge result={testResult(provider.name)} /> : <ToneBadge tone="caution">Not configured</ToneBadge>}<Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => guard.request(() => { setFallbackEditing(current => current === provider.name ? null : provider.name); setDirty(false) })}>{fallbackEditing === provider.name ? 'Cancel' : provider.configured ? 'Update' : 'Configure'}</Button></div></div>
-      {fallbackEditing === provider.name && <ProviderConfigForm key={provider.name} providerName={provider.name} keyUrl={provider.keyUrl} modelHint={provider.modelHint} defaultModel={provider.defaultModel} {...(provider.kind ? { kind: provider.kind } : {})} onDirtyChange={setDirty} onBusyChange={setBusy} onSaved={() => { setFallbackEditing(null); setDirty(false); void refresh() }} />}
+      {fallbackEditing === provider.name && <ProviderConfigForm key={provider.name} providerName={provider.name} keyUrl={provider.keyUrl} keyLabel={keyLabelOf(settings.data?.providerCatalog?.find(entry => entry.name === provider.name))} modelHint={provider.modelHint} defaultModel={provider.defaultModel} {...(provider.kind ? { kind: provider.kind } : {})} onDirtyChange={setDirty} onBusyChange={setBusy} onSaved={() => { setFallbackEditing(null); setDirty(false); void refresh() }} />}
       {provider.configured && (provider.name === ProviderNames.openrouter || provider.kind === ProviderKinds['model-gateway'] || provider.kind === ProviderKinds['answer-service']) && projectSelection(provider.name, provider.kind)}
     </div>
   }
