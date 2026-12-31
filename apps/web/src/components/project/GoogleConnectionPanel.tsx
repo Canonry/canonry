@@ -321,10 +321,10 @@ function ReuseGoogleAccount({ signIns, source, busy, disabled, onUse }: {
   return (
     <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
       {signIns.length === 1
-        ? <p className="min-w-0 break-words text-copy-14 text-secondary">Already connected for {websitesLabel(selected.websites)}.</p>
+        ? <p className="min-w-0 break-words text-copy-14 text-secondary">Already connected: {websitesLabel(selected.websites)}</p>
         : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
-            <label htmlFor={selectId} className="text-copy-14 text-secondary">Already connected for</label>
+            <label htmlFor={selectId} className="text-copy-14 text-secondary">Already connected</label>
             <select id={selectId} className="setup-input h-8 min-w-0 py-0 max-sm:w-full" value={selected.project} disabled={disabled} onChange={event => setChosen(event.target.value)}>
               {signIns.map(signIn => <option key={signIn.project} value={signIn.project}>{websitesLabel(signIn.websites)}</option>)}
             </select>
