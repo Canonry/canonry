@@ -13,9 +13,9 @@ describe('ANSWER_ENGINE_IDENTITIES', () => {
       return [engine, { engine: identity.engine, operator: identity.operator, sweepProviders: [...identity.sweepProviders] }]
     }))
     expect(mapping).toEqual({
-      chatgpt: { engine: 'chatgpt', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt'] },
+      chatgpt: { engine: 'chatgpt', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt', 'dataforseo:chatgpt'] },
       perplexity: { engine: 'perplexity', operator: 'Perplexity', sweepProviders: ['perplexity'] },
-      gemini: { engine: 'gemini', operator: 'Google', sweepProviders: ['gemini', 'cloro:gemini'] },
+      gemini: { engine: 'gemini', operator: 'Google', sweepProviders: ['gemini', 'cloro:gemini', 'dataforseo:gemini'] },
       claude: { engine: 'claude', operator: 'Anthropic', sweepProviders: ['claude'] },
       copilot: { engine: 'copilot', operator: 'Microsoft', sweepProviders: [] },
       grok: { engine: 'grok', operator: 'xAI', sweepProviders: [] },
@@ -35,10 +35,10 @@ describe('ANSWER_ENGINE_IDENTITIES', () => {
     expect(new Set(operators).size).toBe(operators.length)
   })
 
-  it('maps sweep providers and two answer-service routes, and leaves exactly local and openrouter to no engine', () => {
+  it('maps sweep providers and four answer-service routes, and leaves exactly local and openrouter to no engine', () => {
     const mapped = new Set<string>(Object.values(ANSWER_ENGINE_IDENTITIES).flatMap((identity) => identity.sweepProviders))
     // The answer-services package checks these routes against the registered ones.
-    expect([...mapped].filter((provider) => !(SWEEP_PROVIDER_IDS as readonly string[]).includes(provider))).toEqual(['cloro:chatgpt', 'cloro:gemini'])
+    expect([...mapped].filter((provider) => !(SWEEP_PROVIDER_IDS as readonly string[]).includes(provider))).toEqual(['cloro:chatgpt', 'dataforseo:chatgpt', 'cloro:gemini', 'dataforseo:gemini'])
     // A new provider fails here until someone decides which engine it answers as.
     expect(PROVIDER_NAMES.filter((provider) => !mapped.has(provider))).toEqual(['local', 'openrouter'])
   })

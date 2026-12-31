@@ -48,6 +48,20 @@ export interface AnswerServiceSettingField {
 export type AnswerServiceAuth =
   | { scheme: 'bearer' }
   | { scheme: 'header'; header: string }
+  /** HTTP Basic. The one `apiKey` value holds `login:password`; see {@link parseBasicCredential}. */
+  | { scheme: 'basic' }
+
+/**
+ * Split a `login:password` credential at its first colon, or null when either
+ * part is missing. A login cannot contain a colon (RFC 7617); a password can.
+ */
+export function parseBasicCredential(value: string | null | undefined): { login: string; password: string } | null {
+  const text = value?.trim() ?? ''
+  const colon = text.indexOf(':')
+  const login = text.slice(0, Math.max(colon, 0)).trim()
+  const password = text.slice(colon + 1)
+  return login && password ? { login, password } : null
+}
 
 /** A request that proves a key works without generating an answer or spending. */
 export interface AnswerServiceKeyCheck {
@@ -223,6 +237,9 @@ const ANSWER_SURFACE_NAMES: ReadonlyMap<string, string> = new Map([
   ['bing-aimode', 'Bing AI Mode'],
 ])
 
+/** Service names that word-by-word formatting would misspell, for viewers without the catalog. */
+const ANSWER_SERVICE_NAMES: ReadonlyMap<string, string> = new Map([['dataforseo', 'DataForSEO']])
+
 /** Display stored profile routes even when the viewer cannot read the provider catalog. */
 export function formatAnswerServiceRouteLabel(name: string, catalog?: ReadonlyArray<{
   name: string
@@ -237,7 +254,7 @@ export function formatAnswerServiceRouteLabel(name: string, catalog?: ReadonlyAr
     || ANSWER_SURFACE_NAMES.get(profile)
     || formatModelName(profile)
   const serviceLabel = connection?.displayName?.trim()
-  return `${profileLabel} via ${serviceLabel && serviceLabel !== service ? serviceLabel : formatModelName(service)}`
+  return `${profileLabel} via ${serviceLabel && serviceLabel !== service ? serviceLabel : ANSWER_SERVICE_NAMES.get(service) ?? formatModelName(service)}`
 }
 
 /** Credential-free description of one profile, the same for API, CLI, MCP and the dashboard. */

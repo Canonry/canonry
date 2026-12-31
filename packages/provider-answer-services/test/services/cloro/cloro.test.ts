@@ -167,7 +167,7 @@ describe('cloro key check', () => {
 
   it('reports a rejected key as a failed check', async () => {
     const { stub, adapter } = setup([cloroError(401, 'INVALID_OR_EXPIRED_API_KEY', 'Invalid or expired API key')])
-    expect(await adapter.healthcheck(config)).toEqual({ ok: false, provider: 'cloro', message: 'cloro request failed (HTTP 401)' })
+    expect(await adapter.healthcheck(config)).toEqual({ ok: false, provider: 'cloro', message: 'cloro request failed (HTTP 401): The cloro API key is missing or invalid. cloro said: Invalid or expired API key (INVALID_OR_EXPIRED_API_KEY)' })
     expect(stub.calls).toHaveLength(1)
   })
 })
