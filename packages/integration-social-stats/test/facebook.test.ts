@@ -124,11 +124,19 @@ describe('facebook posts', () => {
   it.each([
     ['an expired token', () => refusal(190, 401), 'reconnect', 1],
     ['a wrong app secret', () => json({ error: { message: 'Invalid appsecret_proof provided in the API argument', code: 100 } }, 400), 'reconnect', 1],
+    ['another bad parameter', () => refusal(100), 'rejected', 1],
     ['a missing permission sent as HTTP 400', () => refusal(10), 'permission', 1],
     ['a used-up quota sent as HTTP 400', () => refusal(80001), 'rate-limited', 1],
+    ['a throttle with an hour to wait', () => new Response('{}', { status: 429, headers: { 'retry-after': '3600' } }), 'rate-limited', 1],
+    ['an expired token that names a wait', () => new Response(JSON.stringify({ error: { code: 190 } }), { status: 400, headers: { 'retry-after': '5' } }), 'reconnect', 1],
+    ['an outage page that is not JSON', () => new Response('<html>', { status: 503, headers: { 'retry-after': '5' } }), 'unavailable', 4],
+    ['an endless refusal', () => new Response(new ReadableStream({ pull: (stream) => { stream.enqueue(new Uint8Array(64 * 1024)) } }), { status: 400 }), 'rejected', 1],
     ['an outage', () => refusal(2, 500), 'unavailable', 4],
     ['a dropped connection', () => { throw new TypeError('fetch failed') }, 'unavailable', 4],
     ['a next page without a cursor', () => json({ data: [], paging: { next: 'https://graph.facebook.com/next' } }), 'rejected', 1],
+    ['an answer that is not JSON', () => new Response('<html>'), 'rejected', 1],
+    ['a post without an id', () => json({ data: [{ created_time: '2026-12-20T15:00:00+0000' }] }), 'rejected', 1],
+    ['a post without a date', () => json({ data: [{ id: '1' }] }), 'rejected', 1],
     ['a body that is not a post list', () => json({ data: 'none' }), 'rejected', 1],
   ])('reports %s by what helps, and retries only an outage', async (_name, answer, kind, attempts) => {
     const { requests, options } = graph(answer, answer, answer, answer, answer)
@@ -159,6 +167,13 @@ describe('facebook posts', () => {
       return new Promise(() => undefined)
     }
     await expect(fetchSocialPosts(provider, connection, SINCE, { fetchImpl, signal: controller.signal })).rejects.toBe(reason)
+
+    // Cancelled while it waits to try again: no second request.
+    const waiting = new AbortController()
+    const { requests, options } = graph(() => refusal(2, 500), () => json({ data: [] }))
+    const sleep = async () => { waiting.abort(reason) }
+    await expect(fetchSocialPosts(provider, connection, SINCE, { ...options, sleep, signal: waiting.signal })).rejects.toBe(reason)
+    expect(requests).toHaveLength(1)
   })
 
   it('refuses unusable input without a request, and never quotes a credential', async () => {

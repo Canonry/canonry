@@ -11,6 +11,8 @@ import { parseFacebookPosts } from './parse.js'
 const POSTS_PER_PAGE = 100
 const REQUEST_TIMEOUT_MS = 60_000
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+/** Meta's error answers are far smaller; anything longer is not one. */
+const MAX_ERROR_BYTES = 16 * 1024
 const BACKEND = 'canonry'
 
 /**
@@ -36,13 +38,37 @@ interface GraphRefusal {
   retryAfter?: string
 }
 
-/** Notes Meta's error code on the way through: the SDK keeps only the HTTP status. */
+/** Meta's `error` object from a refused answer, or undefined when the body is not one. */
+async function graphError(response: Response): Promise<Record<string, unknown> | undefined> {
+  const reader = response.body?.getReader()
+  if (!reader) return undefined
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > MAX_ERROR_BYTES) {
+        // The SDK holds the other copy of this body, so do not wait for it here.
+        void reader.cancel().catch(() => undefined)
+        return undefined
+      }
+      text += decoder.decode(value, { stream: true })
+    }
+    return asRecord(asRecord(JSON.parse(text) as unknown)?.error) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Notes Meta's error code on the way through: apart from code 190, the SDK keeps only the HTTP status. */
 function noteRefusals(fetchImpl: typeof fetch, note: (refusal: GraphRefusal) => void): typeof fetch {
   return async (input, init) => {
     const response = await fetchImpl(input, init)
     if (!response.ok) {
-      const body: unknown = await response.clone().json().catch(() => null)
-      const error = asRecord(asRecord(body)?.error)
+      const error = await graphError(response.clone())
       const retryAfter = response.headers.get('retry-after')
       note({
         status: response.status,
