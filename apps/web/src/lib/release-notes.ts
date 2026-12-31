@@ -39,16 +39,16 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     version: '7.211.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'One click GSC, GA, Bing setup',
-      text: 'Sign in during project setup or in Settings, and your data starts syncing. Read-only, no developer account needed. Your other projects can use the same Google account and just pick a property.',
+      text: 'Sign in during setup or in Settings, and your data starts syncing. Read-only. Your other projects can use the same Google account.',
     }, {
       title: 'A simpler AI engine step',
-      text: 'AI Visibility setup starts with Gemini and keeps the other engines one click away. DataForSEO is new: one login brings ChatGPT, Gemini and Google AI Mode answers. Settings lists every engine in one place.',
+      text: 'AI Visibility setup starts with Gemini. DataForSEO is new: one login for ChatGPT, Gemini and Google AI Mode answers.',
     }, {
       title: 'See what Canonry and your AI agent can do',
-      text: 'After setup, a popup shows the project features and workflows to copy into your AI agent, such as where competitors get cited and your top site fixes. Open it any time with “See what Canonry can do” on the setup page.',
+      text: 'After setup, a popup shows every feature and five agent prompts to copy. Reopen it from the setup page.',
     }, {
       title: 'No password on your own computer',
-      text: 'The dashboard opens right away on the computer that runs Canonry. To ask for a password there, set one in Settings.',
+      text: 'The dashboard opens right away on the computer that runs Canonry. You can set a password in Settings.',
     }] : [],
   },
   {
