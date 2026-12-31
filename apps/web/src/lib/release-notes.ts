@@ -39,7 +39,7 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     version: '7.211.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'One click GSC, GA, Bing setup',
-      text: 'Sign in during project setup or in Settings, and your data starts syncing. Read-only, no developer account needed. Your next website can use the same Google account without signing in again.',
+      text: 'Sign in during project setup or in Settings, and your data starts syncing. Read-only, no developer account needed. Your other projects can use the same Google account and just pick a property.',
     }, {
       title: 'A simpler AI engine step',
       text: 'AI Visibility setup starts with Gemini and keeps the other engines one click away. DataForSEO is new: one login brings ChatGPT, Gemini and Google AI Mode answers. Settings lists every engine in one place.',
