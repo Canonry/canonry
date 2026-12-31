@@ -80,9 +80,8 @@ analytics change already leave earlier hours out. Compare browser-agent counts
 only from that point on.
 
 Grok Bot follows the same browser counting rules. It can present as Chrome.
-In `traffic pages --engine grok`, empty fetch counts stay unmeasured until
-the source first reports Web Bot Auth support. A zero can cover just part
-of the window. Look for `web-bot-auth` in the request's `trustReasons`.
+In `traffic pages --engine grok`, empty fetch counts stay unmeasured unless
+the source reported Web Bot Auth support by the start of the window. Look for `web-bot-auth` in the request's `trustReasons`.
 Keep these signed agent requests separate from xAI crawls and human referrals.
 
 ## Check the instrument before you report a zero

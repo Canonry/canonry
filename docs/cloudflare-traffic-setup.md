@@ -128,7 +128,7 @@ The Worker automatically checks [Web Bot Auth](https://developers.cloudflare.com
 
 For each source, Canonry records when it first accepts an event from Worker 1.2.0 or later. Any accepted event establishes support, even an unsigned visit. For Queue delivery, this is the time Canonry pulls the event. A Queue reset cannot extend coverage.
 
-In `traffic pages --engine grok`, windows before that first report show unmeasured user fetches (`—` or JSON `null`). A zero means at least one connected source with signature support covered part of the window. Recorded hits still appear, including delayed Queue events and hits from paused or archived sources.
+In `traffic pages --engine grok`, windows that start before that first report show unmeasured user fetches (`—` or JSON `null`). A zero means at least one connected source supported signatures from the start of the window. After a redeploy, choose a later `--since` to read a shorter window. Recorded hits still appear, including delayed Queue events and hits from paused or archived sources.
 
 The Worker checks requests against public keys from known signing domains. A `Signature-Agent` header or Cloudflare's general verified bot flag alone cannot confirm a specific signer. If verification fails, normal traffic rules apply. Keep your bot protection in place. Verification records who signed a request. It grants no access and cannot show requests blocked before the Worker.
 

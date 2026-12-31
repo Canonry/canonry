@@ -25,8 +25,8 @@ export const httpRules = [
   route('traffic-event-ingest.ts', 'startsWebBotAuthCoverage(isWorker, recordedAt, acceptedReport)', [
     '!outcome === (!isWorker || recordedAt !== null || !acceptedReport)',
   ]),
-  route('traffic-pages.ts', 'signedWorkerInWindow(connected, supported, firstReport, synced, since, until)', [
-    '!outcome === (!connected || !supported || firstReport === null || firstReport >= until || synced < since)',
+  route('traffic-pages.ts', 'signedWorkerInWindow(connected, supported, firstReport, synced, since)', [
+    '!outcome === (!connected || !supported || firstReport === null || firstReport > since || synced < since)',
   ]),
   route('agent-journey-capture.ts', 'canCorrelateAgentRequest(hasValidIp, userAgent)', [
     '!outcome === (!hasValidIp || userAgent === "")',

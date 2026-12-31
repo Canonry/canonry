@@ -342,16 +342,18 @@ function selectedSources(db: DatabaseClient, projectId: string, sourceId: string
 }
 type SelectedSource = ReturnType<typeof selectedSources>[number]
 
-function signedWorkerInWindow(connected: boolean, supported: boolean, firstReport: number | null, synced: number, since: number, until: number): boolean {
-  return connected && supported && firstReport !== null && firstReport < until && synced >= since
+// A zero needs signature support from the start of the window. A window still
+// filling reports its unread end in `partialFrom`, like every other figure.
+function signedWorkerInWindow(connected: boolean, supported: boolean, firstReport: number | null, synced: number, since: number): boolean {
+  return connected && supported && firstReport !== null && firstReport <= since && synced >= since
 }
 
-function reportsSignatures(source: SelectedSource, since: number, until: number): boolean {
+function reportsSignatures(source: SelectedSource, since: number): boolean {
   return signedWorkerInWindow(
     source.status === TrafficSourceStatuses.connected,
     workerReportsWebBotAuth(source.lastWorkerVersion),
     source.webBotAuthFirstReportedAt === null ? null : Date.parse(source.webBotAuthFirstReportedAt),
-    syncedMsOf(source), since, until,
+    syncedMsOf(source), since,
   )
 }
 
@@ -623,10 +625,10 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
     const identity = engine === null ? null : ANSWER_ENGINE_IDENTITIES[engine]
     const workers = selected.filter(source => source.sourceType === TrafficSourceTypes.cloudflare)
     // Read signed history even for an archived source, but only publish
-    // signature-only zeros while a capable source overlaps the window.
+    // signature-only zeros while a capable source covers the window from its start.
     const unsigned = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator, { crawler: false, userFetch: false })
     const readable = identity && workers.length > 0 ? operatorTrafficKinds(identity.operator) : unsigned
-    const kinds = workers.some(source => reportsSignatures(source, windowStart, windowEnd)) ? readable : unsigned
+    const kinds = workers.some(source => reportsSignatures(source, windowStart)) ? readable : unsigned
     const ofOperator = (column: SQLiteColumn): SQL[] => identity === null ? [] : [ofOperatorNamed(column, identity.operator)]
 
     // Cited answers: the same window, every query class at once. Read before

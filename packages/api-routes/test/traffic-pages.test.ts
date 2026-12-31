@@ -534,9 +534,6 @@ describe('GET /projects/:name/traffic/pages', () => {
     expect(unknown.traffic.aiUserFetchHits).toBeNull()
     expect(unknown.nextCursor).not.toBeNull()
     db.update(trafficSources).set({ webBotAuthFirstReportedAt: hour(4, 5) }).where(eq(trafficSources.id, 'signed')).run()
-    const changed = await read(`engine=grok&limit=1&cursor=${encodeURIComponent(unknown.nextCursor!)}`)
-    expect(changed.statusCode).toBe(400)
-    expect(changed.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'evidence-changed' } } })
     // The last hour requested ends exactly at the first report. Ordinary
     // crawler counts stay measured even when signature-only fetches do not.
     const earlier = `since=${SINCE}&until=${hour(4, 4)}&engine=grok&sourceId=signed`
@@ -544,7 +541,16 @@ describe('GET /projects/:name/traffic/pages', () => {
     const unmeasured = { aiCrawlerHits: 3, aiUserFetchHits: null, redirectHops: { aiUserFetch: null } }
     expect(before.traffic).toMatchObject(unmeasured)
     expect(before.pages).toMatchObject([{ path: '/shop', ...unmeasured }])
+    // Support that began inside the window leaves its earlier hours unread.
+    const reportAt = (at: string) => db.update(trafficSources).set({ webBotAuthFirstReportedAt: at }).where(eq(trafficSources.id, 'signed')).run()
+    expect(await grok()).toBeNull()
+    reportAt('2026-10-01T00:00:00.001Z')
+    expect(await grok()).toBeNull()
+    reportAt(SINCE)
     expect(await grok()).toBe(0)
+    const changed = await read(`engine=grok&limit=1&cursor=${encodeURIComponent(unknown.nextCursor!)}`)
+    expect(changed.statusCode).toBe(400)
+    expect(changed.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'evidence-changed' } } })
     db.update(trafficSources).set({ lastWorkerVersion: '1.1.0+page-views' }).where(eq(trafficSources.id, 'signed')).run()
     expect(await grok()).toBeNull()
     db.update(trafficSources).set({ status: 'archived', lastWorkerVersion: '1.2.0' }).where(eq(trafficSources.id, 'signed')).run()
