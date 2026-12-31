@@ -76,63 +76,44 @@ test('resets model, endpoint and quota overrides rather than pinning current def
   await waitFor(() => expect(writes[0]?.body).toEqual({ expectedRevision: 'saved-revision', reset: { model: true, baseUrl: true, quota: ['maxConcurrency'] } }))
 })
 
-test('with nothing connected the catalog is open, and adding a local connection saves endpoint and an optional key', async () => {
+test('with nothing connected, adding a local connection saves endpoint and an optional key', async () => {
   const local = connectionFixture({ name: 'local', displayName: 'Local', configured: false, apiKeyConfigured: false })
   local.capabilities.resetBaseUrl = false
   local.capabilities.clearApiKey = true
   const writes = renderConnections([local])
   expect(await screen.findByText(PROVIDER_CONNECTIONS_COPY.noneConnected)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Add provider' })).toBeNull()
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Add provider' }), { target: { value: 'local' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Configure' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Connect Local' }))
   const form = await screen.findByRole('form')
-  expect(screen.queryByRole('searchbox', { name: 'Add provider' })).toBeNull()
   fireEvent.change(within(form).getByLabelText('Endpoint URL'), { target: { value: 'http://localhost:11434/v1' } })
   fireEvent.change(within(form).getByLabelText('API key'), { target: { value: 'local-test-key' } })
   fireEvent.click(within(form).getByRole('button', { name: 'Save connection' }))
   await waitFor(() => expect(writes[0]?.body).toEqual({ expectedRevision: 'saved-revision', apiKey: 'local-test-key', baseUrl: 'http://localhost:11434/v1' }))
 })
 
-test('searching Add provider finds an existing connection and opens its saved settings', async () => {
-  const writes = renderConnections([connectionFixture({ model: 'saved-model', effectiveModel: 'saved-model' })])
-  fireEvent.click(await screen.findByRole('button', { name: 'Add provider' }))
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Add provider' }), { target: { value: ' OpenAI ' } })
-  expect(screen.getByText('Already connected')).toBeTruthy()
-  expect(screen.queryByText('No matching providers.')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Manage OpenAI' }))
-  const form = await screen.findByRole('form', { name: 'OpenAI connection settings' })
-  expect(screen.queryByRole('searchbox', { name: 'Add provider' })).toBeNull()
-  expect(within(form).getByLabelText('Model ID')).toHaveProperty('value', 'saved-model')
-  expect(within(form).getByLabelText('Replace API key')).toHaveProperty('value', '')
-  expect(writes).toEqual([])
-})
-
-test('keeps unconfigured answer services under Other providers and reveals a deliberate search match', async () => {
+test('lists every engine in setup order under the connected ones, with nothing folded away', async () => {
   const kind = ProviderKinds['answer-service']
+  const off = { configured: false, apiKeyConfigured: false }
   const writes = renderConnections([
-    connectionFixture({ configured: false, apiKeyConfigured: false }),
-    connectionFixture({ name: 'exa', displayName: 'Exa', kind, configured: false, apiKeyConfigured: false }),
+    connectionFixture({ name: 'local', displayName: 'Local', ...off }),
+    connectionFixture({ name: 'exa', displayName: 'Exa', kind, ...off }),
+    connectionFixture({ name: 'dataforseo', displayName: 'DataForSEO', kind, ...off }),
+    connectionFixture({ name: 'gemini', displayName: 'Gemini', ...off }),
     connectionFixture({ name: 'parallel', displayName: 'Parallel', kind }),
+    connectionFixture({ name: 'cdp:chatgpt', displayName: 'ChatGPT (Browser)', mode: 'browser' }),
   ], { router: true })
-  fireEvent.click(await screen.findByRole('button', { name: 'Add provider' }))
-  const search = screen.getByRole('searchbox', { name: 'Add provider' })
-  const toggle = screen.getByText('Other providers', { selector: 'summary' })
-  const otherProviders = toggle.parentElement!
-  expect(otherProviders).toHaveProperty('open', false)
-  expect(within(otherProviders).getByText('Exa')).toBeTruthy()
-  expect(within(otherProviders).queryByText('OpenAI')).toBeNull()
+  const available = await screen.findByRole('group', { name: 'Engines you can connect' })
+  expect(within(available).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['Connect Gemini', 'Connect DataForSEO', 'Connect Exa', 'Connect Local'])
+  expect(within(available).queryByText('Parallel')).toBeNull()
   expect(screen.getByText('Parallel')).toBeTruthy()
-  expect(within(otherProviders).queryByText('Parallel')).toBeNull()
-  fireEvent.click(toggle)
-  expect(otherProviders).toHaveProperty('open', true)
-  fireEvent.click(toggle)
-  expect(otherProviders).toHaveProperty('open', false)
+  // Chrome has its own card on the page.
+  expect(screen.queryByText('ChatGPT (Browser)')).toBeNull()
+  expect(available.closest('details')).toBeNull()
 
-  fireEvent.change(search, { target: { value: 'exa' } })
-  expect(otherProviders).toHaveProperty('open', true)
-  fireEvent.click(within(otherProviders).getByRole('button', { name: 'Configure' }))
-  const editor = await screen.findByRole('form', { name: 'Exa connection settings' })
+  fireEvent.click(within(available).getByRole('button', { name: 'Connect DataForSEO' }))
+  const editor = await within(available).findByRole('form', { name: 'DataForSEO connection settings' })
   expect(within(editor).getByLabelText('API key')).toBeTruthy()
+  fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Connect DataForSEO' })))
   expect(writes).toEqual([])
 })
 
@@ -173,17 +154,6 @@ test('blocks actual router navigation until the connection draft is discarded', 
   expect(await screen.findByText('Other page')).toBeTruthy()
 })
 
-test('browser settings stays on the Settings route when the document has a base URL', async () => {
-  const base = document.createElement('base')
-  base.href = '/'
-  document.head.append(base)
-  onTestFinished(() => base.remove())
-  const browser = connectionFixture({ name: 'cdp:chatgpt', displayName: 'ChatGPT (Browser)', mode: 'browser' })
-  renderConnections([browser], { router: true })
-  const link = await screen.findByRole('link', { name: 'Browser settings' })
-  expect(link.getAttribute('href')).toBe('/settings#browser-connection')
-})
-
 test('disconnect previews project impact, including unreadable projects, and sends its reviewed revision', async () => {
   const connection = connectionFixture({ usage: {
     projectCount: 1,
@@ -191,7 +161,7 @@ test('disconnect previews project impact, including unreadable projects, and sen
     unknown: { projectCount: 1, projects: [{ name: 'drafted', displayName: 'Drafted project', sources: [ProviderConnectionUsageSources['measurement-draft']] }] },
   } })
   const writes = renderConnections([connection])
-  expect(await screen.findByText(`Used by 1 project · ${PROVIDER_CONNECTIONS_COPY.usageUnknown(1)}`)).toBeTruthy()
+  expect(await screen.findByText(`Used by 1 project · ${PROVIDER_CONNECTIONS_COPY.usageUnknown(1)}`, { exact: false })).toBeTruthy()
   await manage()
   fireEvent.click(screen.getByRole('button', { name: 'Disconnect OpenAI' }))
   const dialog = await screen.findByRole('dialog')
@@ -205,7 +175,7 @@ test('disconnect previews project impact, including unreadable projects, and sen
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   // Disconnecting the last connection leaves choosing a provider as the next step.
   expect(await screen.findByText(PROVIDER_CONNECTIONS_COPY.noneConnected)).toBeTruthy()
-  expect(screen.getByRole('searchbox', { name: 'Add provider' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Connect OpenAI' })).toBeTruthy()
 })
 
 test('a stale disconnect preview stays open and requires a refreshed impact', async () => {
@@ -279,9 +249,8 @@ test('an unreadable host configuration shows the server reason, keeps configured
   expect(within(alert).getByText(unreadable.message)).toBeTruthy()
   // Nothing claims the host has no connections, or that it lacks lifecycle support.
   expect(screen.queryByText(PROVIDER_CONNECTIONS_COPY.noneConnected)).toBeNull()
-  expect(screen.queryByRole('searchbox', { name: 'Add provider' })).toBeNull()
+  expect(screen.queryByRole('group', { name: 'Engines you can connect' })).toBeNull()
   expect(screen.queryByText(/This host supports connection setup/)).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Add provider' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   const configured = screen.getByRole('heading', { name: PROVIDER_CONNECTIONS_COPY.configuredOnServer }).parentElement!
   expect(within(configured).getByText('OpenAI')).toBeTruthy()
@@ -310,10 +279,8 @@ test('hosts without lifecycle metadata keep the existing provider setup path', a
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   render(<QueryClientProvider client={client}><ProviderConnectionsSection projects={[]} /></QueryClientProvider>)
-  const otherProviders = (await screen.findByText('Other providers', { selector: 'summary' })).parentElement!
-  expect(otherProviders).toHaveProperty('open', false)
-  expect(within(otherProviders).getByText('Exa')).toBeTruthy()
-  fireEvent.click(within(screen.getByText('OpenAI').closest('#provider-openai') as HTMLElement).getByRole('button', { name: 'Configure' }))
+  expect(await screen.findByText('Exa')).toBeTruthy()
+  fireEvent.click(within(screen.getByText('OpenAI').closest('#provider-openai') as HTMLElement).getByRole('button', { name: 'Connect' }))
   // A blank model still runs one, so the form names it from the provider list.
   expect(screen.getByRole('textbox', { name: 'Model (optional)', description: 'Default model: gpt-default' })).toBeTruthy()
   fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'legacy-host-test-key' } })

@@ -1,18 +1,18 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type ComponentProps } from 'react'
+import { useEffect, useId, useRef, useState, type ComponentProps } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import * as Dialog from '@radix-ui/react-dialog'
-import { ChevronRight } from 'lucide-react'
 import { describeError, isOpenRouterRoute, ProviderConnectionsUnavailableReasons, ProviderKinds, ProviderNames, ProviderQuotaFields, type ProviderCatalogEntryDto, type ProviderConnectionSettingsDto, type ProviderConnectionsUnavailableReason, type ProviderQuotaField, type ProviderSettingsUpdateRequest, type SettingsDto } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { disconnectProvider, fetchProviderConnection, fetchSettings, reloadProviderConnections, updateProviderConfig } from '../../api.js'
 import { useUnsavedChanges } from '../../hooks/use-unsaved-changes.js'
+import { EngineMark } from '../shared/EngineMark.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
-import { keyLabelOf } from '../../lib/setup-engines.js'
+import { keyLabelOf, setupEngineOrder } from '../../lib/setup-engines.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { DisclosureRow } from '../shared/DisclosureRow.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
@@ -361,7 +361,7 @@ function ProviderConnectionEditor({ connection, catalog, keyLabel = keyLabelOf(c
       {(capabilities.apiKey || connection.apiKeyConfigured) && <div className="max-w-xl space-y-2">
         <label htmlFor={`${id}-key`} className="block text-label-14 text-heading">{connection.apiKeyConfigured ? `Replace ${keyLabel}` : keyLabel}</label>
         {capabilities.apiKey ? <input id={`${id}-key`} className="setup-input w-full" type="password" autoComplete="new-password" value={apiKey} disabled={clearKey || batchPending} onChange={event => setApiKey(event.target.value)} placeholder={connection.apiKeyConfigured ? 'Leave blank to keep the saved key' : `Enter ${keyLabel}`} /> : <p className="text-copy-14 text-secondary">Managed on the host.</p>}
-        <p className="text-copy-14 text-secondary">{connection.apiKeyConfigured ? 'Saved key. Test the connection to verify access.' : `No ${keyLabel} is saved.`}{catalog?.keyUrl && <> <a className="text-link" href={catalog.keyUrl} target="_blank" rel="noreferrer">{keyLabel === 'API key' ? 'Get an API key' : 'Get login'}</a></>}</p>
+        <p className="text-copy-14 text-secondary">{connection.apiKeyConfigured && 'Saved. '}{catalog?.keyUrl && <><a className="text-link" href={catalog.keyUrl} target="_blank" rel="noreferrer">{keyLabel === 'API key' ? 'Get an API key' : 'Get login'}</a></>}</p>
         {capabilities.clearApiKey && connection.apiKeyConfigured && <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={clearKey} disabled={batchPending} onChange={event => { setClearKey(event.target.checked); setApiKey('') }} />Remove the saved {keyLabel}</label>}
       </div>}
       {(capabilities.baseUrl || connection.baseUrl) && <details open={connection.name === ProviderNames.local || connection.baseUrl !== null} className="max-w-xl">
@@ -419,7 +419,7 @@ export const PROVIDER_CONNECTIONS_COPY = {
   configUnreadable: 'Saved connection settings could not be read',
   internalError: 'Connection details could not be loaded',
   configuredOnServer: 'Configured on this server',
-  noneConnected: 'No answer engines are connected yet.',
+  noneConnected: 'Connect one to start checking AI answers.',
   usageUnknown: (count: number) => `Usage unknown for ${count} ${count === 1 ? 'project' : 'projects'}`,
   usageUnknownDetail: (count: number) => count === 1
     ? 'Saved measurement settings could not be read for 1 project, so whether it uses this connection is unknown.'
@@ -447,28 +447,18 @@ function ConnectionStatusBadge({ result }: { result: ProviderConnectionTestRecor
   return <ToneBadge tone={status.tone}>{status.label}</ToneBadge>
 }
 
-function OtherProviders({ reveal, children }: { reveal: boolean; children: ReactNode }) {
-  return (
-    <details className="group mt-4 border-t border-default pt-2" open={reveal || undefined}>
-      <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-sm py-2 text-label-14 text-secondary hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-400 [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="size-3.5 shrink-0 group-open:rotate-90" aria-hidden="true" />
-        Other providers
-      </summary>
-      <div className="divide-y divide-default">{children}</div>
-    </details>
-  )
+/** A connection's mark and name, the same pair setup shows. */
+function ConnectionName({ name, displayName }: { name: string; displayName: string }) {
+  return <p className="flex items-center gap-2.5 text-copy-14-strong text-heading"><EngineMark name={name === ProviderNames.local ? 'Your own model' : displayName} />{displayName}</p>
 }
 
 export function ProviderConnectionsSection({ projects }: { projects: { name: string; displayName?: string | null; providers: string[] }[] }) {
   const queryClient = useQueryClient()
   // Typed by the wire contract so the connection-list state the server reports is readable here.
   const settings = useQuery<SettingsDto>({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000 })
-  const [adding, setAdding] = useState(() => window.location.hash.startsWith('#provider-'))
   const [fallbackEditing, setFallbackEditing] = useState<string | null>(null)
-  const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<ProviderConnectionSettingsDto | null>(null)
   const connectionActions = useRef(new Map<string, HTMLButtonElement>())
-  const addProviderAction = useRef<HTMLButtonElement | null>(null)
   const returnFocusToConnection = useRef<string | null>(null)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -494,11 +484,9 @@ export function ProviderConnectionsSection({ projects }: { projects: { name: str
 
   useEffect(() => {
     if (editing || busy || returnFocusToConnection.current === null) return
-    const action = connectionActions.current.get(returnFocusToConnection.current) ?? addProviderAction.current
+    const action = connectionActions.current.get(returnFocusToConnection.current)
     returnFocusToConnection.current = null
-    const closedSection = action?.closest('details:not([open])')
-    if (closedSection) closedSection.querySelector('summary')?.focus()
-    else action?.focus()
+    action?.focus()
   }, [editing, busy])
 
   function closeEditor() {
@@ -518,7 +506,6 @@ export function ProviderConnectionsSection({ projects }: { projects: { name: str
     try {
       const connection = await fetchProviderConnection(name)
       setEditing(connection)
-      setAdding(false)
       setDirty(false)
     } catch (cause) { setError(describeError(cause)) }
     finally { setBusy(false) }
@@ -577,25 +564,22 @@ export function ProviderConnectionsSection({ projects }: { projects: { name: str
     const active = editing?.name === connection.name
     const managed = !connection.capabilities.apiKey && !connection.capabilities.baseUrl
     const usage = usageSummary(connection.usage)
-    const browser = connection.mode === 'browser'
-    const record = connection.configured && !browser ? testRecord(connection.name) : undefined
-    const status = browser ? { label: 'Configured', tone: 'neutral' as const } : providerConnectionStatus([connection.configured ? testResult(connection.name) : undefined])
-    // A catalog row sits under a heading that already names its kind, so it repeats only a saved endpoint.
-    const inCatalog = !connection.configured && !active
-    const kindLine = browser ? 'Browser connection' : connection.kind === ProviderKinds['model-gateway'] ? 'Model gateway' : connection.kind === ProviderKinds['answer-service'] ? 'Search answer service · choose profiles in each project' : connection.effectiveModel ?? 'Direct answer engine'
-    const detail = inCatalog ? connection.baseUrl : `${kindLine}${connection.baseUrl ? ` · ${connection.baseUrl}` : ''}`
-    return <div key={connection.name} id={`provider-${connection.name}`} className={`scroll-mt-24 ${inCatalog ? 'py-3' : 'py-4'}`}>
-      <div className={`flex flex-wrap justify-between gap-x-4 gap-y-2 ${detail || usage ? 'items-start' : 'items-center'}`}>
-        <div className="min-w-0 grow basis-64">
-          <p className="text-copy-14-strong text-heading">{connection.displayName}</p>
+    const record = connection.configured ? testRecord(connection.name) : undefined
+    const status = providerConnectionStatus([connection.configured ? testResult(connection.name) : undefined])
+    // Only what tells this connection apart: the model a direct engine runs, a saved endpoint, and who uses it.
+    const model = connection.kind === ProviderKinds['answer-engine'] && connection.configured ? connection.effectiveModel : null
+    const detail = [model, connection.baseUrl, usage].filter(Boolean).join(' · ')
+    return <div key={connection.name} id={`provider-${connection.name}`} className={`scroll-mt-24 ${connection.configured ? 'py-4' : active ? 'py-2.5 md:col-span-2' : 'py-2.5'}`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className={`min-w-0 grow ${connection.configured ? 'basis-64' : 'basis-32'}`}>
+          <ConnectionName name={connection.name} displayName={connection.displayName} />
           {detail && <p className="mt-1 break-words text-copy-14 text-secondary">{detail}</p>}
-          {usage && <p className="mt-1 text-label-12 text-secondary">{usage}</p>}
           {!active && record && !isConnectedRecord(record) && <div className="mt-1"><ProviderConnectionTestLine record={record} /></div>}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {(connection.configured || active) && <ToneBadge tone={connection.configured ? status.tone : 'caution'}>{connection.configured ? status.label : 'Not configured'}</ToneBadge>}
-          {managed && connection.mode !== 'browser' && <span className="text-label-12 text-secondary">Host managed</span>}
-          {connection.mode === 'browser' ? <Button type="button" variant="outline" size="sm" asChild><Link to="/settings" hash="browser-connection">Browser settings</Link></Button> : <Button ref={node => { if (node) connectionActions.current.set(connection.name, node); else connectionActions.current.delete(connection.name) }} type="button" variant="outline" size="sm" disabled={busy} onClick={() => guard.request(() => { if (active) closeEditor(); else void openEditor(connection.name) })}>{active ? 'Close' : connection.configured ? 'Manage' : 'Configure'}</Button>}
+          {connection.configured && <ToneBadge tone={status.tone}>{status.label}</ToneBadge>}
+          {managed && <span className="text-label-12 text-secondary">Host managed</span>}
+          <Button ref={node => { if (node) connectionActions.current.set(connection.name, node); else connectionActions.current.delete(connection.name) }} type="button" variant="outline" size="sm" aria-label={active || connection.configured ? undefined : `Connect ${connection.displayName}`} disabled={busy} onClick={() => guard.request(() => { if (active) closeEditor(); else void openEditor(connection.name) })}>{active ? 'Close' : connection.configured ? 'Manage' : 'Connect'}</Button>
         </div>
       </div>
       {active && editing && <ProviderConnectionEditor key={`${editing.name}:${editing.revision}`} connection={editing} {...(catalog ? { catalog } : {})} onDirtyChange={setDirty} onBusyChange={setBusy} onCancel={() => guard.request(closeEditor)} onSaved={async () => {
@@ -612,30 +596,18 @@ export function ProviderConnectionsSection({ projects }: { projects: { name: str
     </div>
   }
 
-  const providerSearch = search.trim().toLowerCase()
-  const matchesSearch = (connection: ProviderConnectionSettingsDto) => `${connection.displayName} ${connection.name} ${connection.kind}`.toLowerCase().includes(providerSearch)
-  const available = connections?.filter(connection => !connection.configured && connection.name !== editing?.name && matchesSearch(connection)) ?? []
-  const existingMatches = providerSearch ? connections?.filter(connection => connection.configured && matchesSearch(connection)) ?? [] : []
-  const answerServices = available.filter(connection => connection.kind === ProviderKinds['answer-service'])
-  const catalogGroups = [
-    { label: 'Direct providers', entries: available.filter(connection => connection.mode !== 'browser' && connection.kind === ProviderKinds['answer-engine']) },
-    { label: 'Model gateways', entries: available.filter(connection => connection.kind === ProviderKinds['model-gateway']) },
-    { label: 'Browser providers', entries: available.filter(connection => connection.mode === 'browser') },
-  ]
-  const legacyProviders = settings.data?.providers ?? []
-  const legacyAnswerServices = legacyProviders.filter(provider => provider.kind === ProviderKinds['answer-service'] && !provider.configured)
-  const legacyVisible = legacyProviders.filter(provider => !legacyAnswerServices.includes(provider))
-  const isLinkedProvider = (provider: { name: string }) => window.location.hash === `#provider-${provider.name}`
+  // Setup's order, so an engine sits in the same place on both. Chrome has its own card below the list.
+  const inSetupOrder = <T extends { name: string }>(entries: readonly T[]): T[] => { const { first, more } = setupEngineOrder(entries); return [...first, ...more] }
+  const listed = connections && inSetupOrder(connections.filter(connection => connection.mode !== 'browser'))
+  const connected = listed?.filter(connection => connection.configured) ?? []
+  const available = listed?.filter(connection => !connection.configured) ?? []
 
   const unavailableState = unavailable ? { ...unavailableView(unavailable.reason), message: unavailable.message } : null
-  // With nothing connected, choosing a provider is the only next step, so the catalog is open.
-  const noneConfigured = connections !== undefined && !connections.some(connection => connection.configured)
-  const catalogOpen = adding || (noneConfigured && !editing)
   const configuredOnServer = settings.data?.providers.filter(provider => provider.configured) ?? []
 
   function legacyConnectionRow(provider: SettingsDto['providers'][number]) {
     return <div key={provider.name} id={`provider-${provider.name}`} className="scroll-mt-24 py-4">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-copy-14-strong text-heading">{provider.displayName ?? provider.name}</p><p className="text-copy-14 text-secondary">{provider.model ?? provider.defaultModel}</p></div><div className="flex items-center gap-2">{provider.configured ? <ConnectionStatusBadge result={testResult(provider.name)} /> : <ToneBadge tone="caution">Not configured</ToneBadge>}<Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => guard.request(() => { setFallbackEditing(current => current === provider.name ? null : provider.name); setDirty(false) })}>{fallbackEditing === provider.name ? 'Cancel' : provider.configured ? 'Update' : 'Configure'}</Button></div></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><ConnectionName name={provider.name} displayName={provider.displayName ?? provider.name} />{provider.configured && <p className="mt-1 text-copy-14 text-secondary">{provider.model ?? provider.defaultModel}</p>}</div><div className="flex items-center gap-2">{provider.configured && <ConnectionStatusBadge result={testResult(provider.name)} />}<Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => guard.request(() => { setFallbackEditing(current => current === provider.name ? null : provider.name); setDirty(false) })}>{fallbackEditing === provider.name ? 'Cancel' : provider.configured ? 'Update' : 'Connect'}</Button></div></div>
       {fallbackEditing === provider.name && <ProviderConfigForm key={provider.name} providerName={provider.name} keyUrl={provider.keyUrl} keyLabel={keyLabelOf(settings.data?.providerCatalog?.find(entry => entry.name === provider.name))} modelHint={provider.modelHint} defaultModel={provider.defaultModel} {...(provider.kind ? { kind: provider.kind } : {})} onDirtyChange={setDirty} onBusyChange={setBusy} onSaved={() => { setFallbackEditing(null); setDirty(false); void refresh() }} />}
       {provider.configured && (provider.name === ProviderNames.openrouter || provider.kind === ProviderKinds['model-gateway'] || provider.kind === ProviderKinds['answer-service']) && projectSelection(provider.name, provider.kind)}
     </div>
@@ -644,10 +616,10 @@ export function ProviderConnectionsSection({ projects }: { projects: { name: str
   return <section aria-labelledby="provider-connections-title" aria-busy={busy || settings.isLoading}>
     <div className="section-head flex-wrap">
       <div className="flex items-center gap-1">
-        <h2 id="provider-connections-title" className="text-heading-16 text-heading">Provider connections</h2>
-        <InfoTooltip text="Save credentials and defaults here. Each project chooses the answer engines it runs." />
+        <h2 id="provider-connections-title" className="text-heading-16 text-heading">AI engines</h2>
+        <InfoTooltip text="Connect an engine here once. Each project chooses which ones it checks." />
       </div>
-      {(connections || unavailable) && <div className="flex flex-wrap gap-2">{(unavailable || connections?.some(connection => connection.capabilities.reload)) && <span className="inline-flex items-center"><Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => guard.request(() => void reload())}>Reload from config file</Button><InfoTooltip text="Re-read provider keys, models and quotas from this server's config file, for example after editing it. Makes no provider calls." /></span>}{connections && !noneConfigured && <Button ref={addProviderAction} type="button" variant="outline" size="sm" disabled={busy} onClick={() => setAdding(current => !current)}>{adding ? 'Close catalog' : 'Add provider'}</Button>}</div>}
+      {(connections || unavailable) && <div className="flex flex-wrap gap-2">{(unavailable || connections?.some(connection => connection.capabilities.reload)) && <span className="inline-flex items-center"><Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => guard.request(() => void reload())}>Reload from config file</Button><InfoTooltip text="Re-read provider keys, models and quotas from this server's config file, for example after editing it. Makes no provider calls." /></span>}</div>}
     </div>
     {settings.isLoading && <p role="status" className="text-copy-14 text-secondary">Loading connections…</p>}
     {(settings.isError || error) && <div className="mb-4 space-y-2"><p role="alert" className="text-copy-14 text-negative-400">{error ?? 'Could not load provider connections.'}</p><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { setError(null); void settings.refetch() }}>Retry</Button></div>}
@@ -667,20 +639,11 @@ export function ProviderConnectionsSection({ projects }: { projects: { name: str
         </div>)}</div>
       </div>}
     </div> : connections ? <>
-      <div className="divide-y divide-default">{connections.filter(connection => connection.configured || connection.name === editing?.name).map(connectionRow)}</div>
-      {noneConfigured && !editing && <p className="mt-2 text-copy-14 text-secondary">{PROVIDER_CONNECTIONS_COPY.noneConnected}</p>}
-      {catalogOpen && <div className={noneConfigured && !editing ? 'mt-4' : 'mt-5 border-t border-default pt-4'}>
-        <label htmlFor="provider-catalog-search" className="text-label-14 text-heading">Add provider</label>
-        <input id="provider-catalog-search" type="search" className="setup-input mt-2 w-full" placeholder="Search providers" value={search} onChange={event => setSearch(event.target.value)} />
-        {existingMatches.length > 0 && <div className="mt-4"><h3 className="text-label-12 text-secondary">Already connected</h3><div className="mt-1 space-y-2">{existingMatches.map(connection => <div key={connection.name} className="flex items-center justify-between gap-3"><span className="text-copy-14 text-heading">{connection.displayName}</span><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => guard.request(() => { setAdding(false); void openEditor(connection.name) })}>Manage {connection.displayName}</Button></div>)}</div></div>}
-        {catalogGroups.filter(group => group.entries.length > 0).map(group => <div key={group.label} className="mt-4"><h3 className="text-label-12 text-secondary">{group.label}</h3><div className="mt-1 divide-y divide-default">{group.entries.map(connectionRow)}</div></div>)}
-        {answerServices.length > 0 && <OtherProviders reveal={Boolean(providerSearch) || answerServices.some(isLinkedProvider)}>{answerServices.map(connectionRow)}</OtherProviders>}
-        {available.length === 0 && existingMatches.length === 0 && <p className="py-4 text-copy-14 text-secondary">{search ? 'No matching providers.' : 'All available providers are configured.'}</p>}
-      </div>}
+      {connected.length > 0 ? <div className="divide-y divide-default">{connected.map(connectionRow)}</div> : <p className="text-copy-14 text-secondary">{PROVIDER_CONNECTIONS_COPY.noneConnected}</p>}
+      {available.length > 0 && <div role="group" aria-label="Engines you can connect" className={`grid gap-x-12 md:grid-cols-2 ${connected.length > 0 ? 'border-t border-default pt-2' : 'mt-2'}`}>{available.map(connectionRow)}</div>}
     </> : settings.data && <div className="divide-y divide-default">
       <p className="py-4 text-copy-14 text-secondary">This host supports connection setup. Saved credential details, resets and disconnect are unavailable here.</p>
-      {legacyVisible.map(legacyConnectionRow)}
-      {legacyAnswerServices.length > 0 && <OtherProviders reveal={legacyAnswerServices.some(isLinkedProvider)}>{legacyAnswerServices.map(legacyConnectionRow)}</OtherProviders>}
+      {inSetupOrder(settings.data.providers).map(legacyConnectionRow)}
     </div>}
     {guard.dialog}
     <Dialog.Root open={disconnecting !== null} onOpenChange={open => { if (!open && !busy) setDisconnecting(null) }}><Dialog.Portal>

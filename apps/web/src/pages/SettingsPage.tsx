@@ -4,6 +4,7 @@ import { normalizeProjectDomain } from '@canonry/canonry-contracts'
 import { Button } from '../components/ui/button.js'
 import { GoogleConnectionPanel } from '../components/project/GoogleConnectionPanel.js'
 import { AdminOnly } from '../components/shared/AccessControls.js'
+import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { ProviderConnectionsSection } from '../components/settings/ProviderConfigForm.js'
 import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
@@ -77,22 +78,24 @@ function SettingsPageBody() {
       <div className="page-header">
         <div className="page-header-left">
           <h1 className="page-title">Settings</h1>
-          <p className="page-subtitle">Connections and answer engines.</p>
         </div>
       </div>
 
       <div className="space-y-8">
-        <ProviderConnectionsSection projects={projects.map(project => project.project)} />
+        <div className="space-y-2">
+          <ProviderConnectionsSection projects={projects.map(project => project.project)} />
+          <div className="border-t border-default"><CdpConfigCard /></div>
+        </div>
 
         <section aria-labelledby="search-connections-title" className="border-t border-default pt-6">
           <div className="section-head">
-            <h2 id="search-connections-title" className="text-heading-16 text-heading">Search and browser connections</h2>
+            <h2 id="search-connections-title" className="text-heading-16 text-heading">Google and Bing</h2>
           </div>
           <div className="divide-y divide-default">
             <SettingsConnectionRow
               id="google"
               title="Google Search Console and Analytics"
-              purpose={googleProjectInfo ? 'Sign in with Google for each project.' : 'Create a project, then sign in with Google to connect it.'}
+              purpose={googleProjectInfo ? null : 'Create a project, then sign in with Google to connect it.'}
               status={null}
               action={googleProjectInfo && projects.length > 1 ? projectPicker('Project for Google', googleProjectInfo.name, setGoogleProject) : null}
             >
@@ -106,7 +109,7 @@ function SettingsPageBody() {
             <SettingsConnectionRow
               id="google-app"
               title="Your own Google app"
-              purpose="Submits sitemaps and requests indexing. Business Profile, Google Ads and Tag Manager need it. Once saved, new Google sign-ins use it."
+              purpose={<>Only for sitemaps, indexing, Business Profile, Ads and Tag Manager. <InfoTooltip text="Once saved, new Google sign-ins use your app instead of connect.canonry.ai." /></>}
               status={googleReady ? <ToneBadge tone="neutral">Configured</ToneBadge> : null}
               action={(
                 <Button type="button" variant="outline" size="sm" aria-expanded={configuringGoogle} onClick={() => setConfiguringGoogle(!configuringGoogle)}>
@@ -120,7 +123,7 @@ function SettingsPageBody() {
             <SettingsConnectionRow
               id="bing"
               title="Bing Webmaster Tools"
-              purpose={bingProjectInfo ? 'Sign in to Bing for each project.' : 'Create a project, then sign in to Bing to connect it.'}
+              purpose={bingProjectInfo ? null : 'Create a project, then sign in to Bing to connect it.'}
               status={null}
               action={bingProjectInfo && projects.length > 1 ? projectPicker('Project for Bing', bingProjectInfo.name, setBingProject) : null}
             >
@@ -133,7 +136,7 @@ function SettingsPageBody() {
 
             <SettingsConnectionRow
               title="Shared Bing API key"
-              purpose="Optional. Projects can connect to Bing with it instead of signing in."
+              purpose="Optional, instead of signing in."
               status={bingReady ? <ToneBadge tone="neutral">Configured</ToneBadge> : null}
               action={(
                 <Button type="button" variant="outline" size="sm" onClick={() => setConfiguringBing(!configuringBing)}>
@@ -189,8 +192,6 @@ function SettingsPageBody() {
                 </div>
               )}
             </SettingsConnectionRow>
-
-            <CdpConfigCard />
           </div>
         </section>
 

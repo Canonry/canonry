@@ -301,7 +301,7 @@ test('settings route loads connection details while retaining integration and se
   const html = await renderApp('/settings')
 
   expect(html).toMatch(/Settings/)
-  expect(html).toMatch(/Provider connections/)
+  expect(html).toMatch(/AI engines/)
   expect(html).toMatch(/Loading connections/)
   expect(html).toMatch(/Service health/)
   expect(html).toMatch(/Google Search Console and Analytics/)

@@ -48,7 +48,7 @@ export function DashboardPasswordSection() {
         <h2 id="dashboard-password-title" className="text-heading-16 text-heading">Dashboard password</h2>
       </div>
       <p className="max-w-prose text-copy-14 text-secondary">
-        No password is set, so anyone using this computer can open the dashboard. Set one before you share access to it.
+        Not set. Anyone using this computer can open the dashboard.
       </p>
       <form className="mt-4 flex max-w-2xl flex-wrap items-end gap-3" onSubmit={asyncHandler(save)}>
         <label className="grow basis-52 space-y-1.5 text-label-14 text-heading">

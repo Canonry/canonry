@@ -231,9 +231,10 @@ In the chart legend and saved answers, show the profile and collecting service t
 
 ### Provider connection settings
 
-`Add provider` puts unconfigured hosted answer services in the collapsed
-`Other providers` disclosure. Searching the catalog or following a provider
-link reveals matching services. Configured connections remain in the main list.
+Settings lists every engine under "AI engines": connected ones first, then the
+rest by name with its logo, both in setup's order (`setupEngineOrder`). Fold none
+of them away, and give a row text only when someone needs it to act or to tell a
+connection apart. Chrome keeps its own card below the list.
 
 `ProviderConnectionsSection` separates instance connections from project answer
 engines. Its editor reads credential-free saved values and capabilities from

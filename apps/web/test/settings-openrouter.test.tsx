@@ -43,10 +43,7 @@ test('saving the OpenRouter key offers project model selection without choosing 
   })
   onTestFinished(restore)
   await renderSettings(fixture)
-  // Nothing is connected, so the provider catalog is already open.
-  await screen.findByRole('searchbox', { name: 'Add provider' })
-  const provider = screen.getByText('OpenRouter').closest('#provider-openrouter') as HTMLElement
-  fireEvent.click(within(provider).getByRole('button', { name: 'Configure' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect OpenRouter' }))
   expect(screen.queryByRole('textbox', { name: 'Model (optional)' })).toBeNull()
   fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'openrouter-test-key' } })
   expect(screen.queryByText('Instance model')).toBeNull()
@@ -90,7 +87,7 @@ test.each([true, false])('shows saved models for the selected project with conne
   expect(screen.queryByText('Gemini 2.5 Flash via OpenRouter')).toBeNull()
 })
 
-test.each(['ok', 'error'] as const)('shows every connection and %s service health without opening anything, and links browser connections to the Chrome row', async state => {
+test.each(['ok', 'error'] as const)('shows every connection and %s service health without opening anything, with Chrome under AI engines', async state => {
   const fixture = createDashboardFixture()
   fixture.health.workerStatus = { label: 'Worker', state, detail: state === 'ok' ? 'Worker is healthy.' : 'Worker heartbeat has stopped.' }
   const browser = connectionFixture({ name: 'cdp:chatgpt', displayName: 'ChatGPT (Browser)', mode: 'browser' })
@@ -101,14 +98,13 @@ test.each(['ok', 'error'] as const)('shows every connection and %s service healt
     throw new Error(`Unexpected fetch: ${init?.method} ${path}`)
   })
   onTestFinished(restore)
-  const router = await renderSettings(fixture)
-  const connections = screen.getByRole('region', { name: 'Search and browser connections' })
+  await renderSettings(fixture)
+  const connections = screen.getByRole('region', { name: 'Google and Bing' })
   const health = screen.getByRole('region', { name: 'Service health' })
-  expect(screen.queryByText('Search and browser connections', { selector: 'summary' })).toBeNull()
   expect(screen.queryByText('Service health', { selector: 'summary' })).toBeNull()
   expect(within(connections).getByRole('heading', { name: 'Google Search Console and Analytics' })).toBeTruthy()
   expect(within(connections).getByRole('heading', { name: 'Bing Webmaster Tools' })).toBeTruthy()
-  const chrome = within(connections).getByRole('heading', { name: 'ChatGPT in Chrome' }).closest('#browser-connection') as HTMLElement
+  const chrome = screen.getByRole('heading', { name: 'ChatGPT in Chrome' }).closest('#browser-connection') as HTMLElement
   expect(within(chrome).getByRole('button', { name: 'Configure' })).toBeTruthy()
   if (state === 'error') expect(within(health).getByText('Worker heartbeat has stopped.')).toBeTruthy()
   else {
@@ -116,8 +112,4 @@ test.each(['ok', 'error'] as const)('shows every connection and %s service healt
     // A healthy service needs no explanation line under its name.
     expect(within(health).queryByText('Worker is healthy.')).toBeNull()
   }
-
-  fireEvent.click(await screen.findByRole('link', { name: 'Browser settings' }))
-  await waitFor(() => expect(router.state.location.hash).toBe('browser-connection'))
-  expect(document.getElementById('browser-connection')).toBe(chrome)
 })

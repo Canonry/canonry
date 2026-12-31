@@ -13,7 +13,7 @@ cnry settings provider dataforseo --api-key 'you@example.com:your-api-password'
 cnry settings provider test dataforseo
 ```
 
-In the dashboard, choose DataForSEO in the **AI Visibility** step of project setup, or open **Settings → Provider connections → Other providers**. `cnry bootstrap` reads `DATAFORSEO_API_KEY` in the same form. The test reads your account details, which is free.
+In the dashboard, choose DataForSEO in the **AI Visibility** step of project setup, or open **Settings → AI engines**. `cnry bootstrap` reads `DATAFORSEO_API_KEY` in the same form. The test reads your account details, which is free.
 
 Then name a route wherever you choose engines. Connecting the account changes nothing on its own.
 

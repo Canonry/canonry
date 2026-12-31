@@ -13,11 +13,11 @@ export const isConnected = (provider: Pick<ProviderStatusVm, 'state'>): boolean 
 const FIRST_ENGINES: readonly string[] = [ProviderNames.gemini, 'cloro', 'dataforseo', ProviderNames.openrouter]
 
 /** The connections the server offers, split into the short first row and the rest. An install that offers none of the first row shows every engine there. */
-export function setupEngineOrder(connections: readonly ProviderStatusVm[]): { first: ProviderStatusVm[]; more: ProviderStatusVm[] } {
+export function setupEngineOrder<T extends Pick<ProviderStatusVm, 'name'>>(connections: readonly T[]): { first: T[]; more: T[] } {
   const first = FIRST_ENGINES.flatMap(name => connections.find(provider => normalizeProviderName(provider.name) === name) ?? [])
   if (first.length === 0) return { first: [...connections], more: [] }
   // A model someone runs themselves is the least common start, so it goes last.
-  const isLocal = (provider: ProviderStatusVm) => normalizeProviderName(provider.name) === ProviderNames.local
+  const isLocal = (provider: T) => normalizeProviderName(provider.name) === ProviderNames.local
   const rest = connections.filter(provider => !first.includes(provider))
   return { first, more: [...rest.filter(provider => !isLocal(provider)), ...rest.filter(isLocal)] }
 }
