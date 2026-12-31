@@ -1,0 +1,52 @@
+name: OpenAI directory skills artifact
+
+on:
+  pull_request:
+    paths:
+      - 'skills/**'
+      - 'plugins/canonry/skills/**'
+      - 'plugins/canonry/LICENSE'
+      - 'plugins/canonry-openai-directory/**'
+      - 'scripts/build-openai-directory.py'
+      - '.github/workflows/openai-directory-artifact.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'skills/**'
+      - 'plugins/canonry/skills/**'
+      - 'plugins/canonry/LICENSE'
+      - 'plugins/canonry-openai-directory/**'
+      - 'scripts/build-openai-directory.py'
+      - '.github/workflows/openai-directory-artifact.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional marketplace version (MAJOR.MINOR.PATCH); defaults to native manifest
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  artifact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and check reproducibility
+        env:
+          MARKETPLACE_VERSION: ${{ inputs.version }}
+        run: |
+          args=()
+          if [[ -n "$MARKETPLACE_VERSION" ]]; then args=(--version "$MARKETPLACE_VERSION"); fi
+          python3 scripts/build-openai-directory.py --output-dir dist/openai-directory "${args[@]}"
+          python3 scripts/build-openai-directory.py --output-dir "$RUNNER_TEMP/openai-directory" "${args[@]}"
+          diff -qr dist/openai-directory "$RUNNER_TEMP/openai-directory"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canonry-openai-directory-review-candidate
+          path: dist/openai-directory/*.zip
+          if-no-files-found: error
