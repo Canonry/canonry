@@ -1,7 +1,7 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { RunKinds, onboardingTelemetryEventSchema, projectSetupDtoSchema, type ProjectSetupDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSetupQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
 
@@ -9,6 +9,7 @@ import { heyClient } from '../src/api.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
+import { readFeatureTour, resetFeatureTour } from '../src/lib/feature-tour.js'
 import { getToasts } from '../src/lib/toast-store.js'
 import { markOnboardingRunLaunched } from '../src/lib/onboarding-telemetry.js'
 import { ProjectSetupTracker } from '../src/pages/ProjectSetupTracker.js'
@@ -21,8 +22,8 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   return {
     ...actual,
     useNavigate: () => navigate,
-    Link: ({ children, to, search, className }: { children: ReactNode; to: string; search?: { siteHealthRunId?: string }; className?: string }) => (
-      <a href={search?.siteHealthRunId ? `${to}?siteHealthRunId=${encodeURIComponent(search.siteHealthRunId)}` : to} className={className}>{children}</a>
+    Link: ({ children, to, search, className, onClick }: { children: ReactNode; to: string; search?: { siteHealthRunId?: string }; className?: string; onClick?: (event: MouseEvent) => void }) => (
+      <a href={search?.siteHealthRunId ? `${to}?siteHealthRunId=${encodeURIComponent(search.siteHealthRunId)}` : to} className={className} onClick={event => { event.preventDefault(); onClick?.(event) }}>{children}</a>
     ),
   }
 })
@@ -44,6 +45,8 @@ afterEach(() => {
   cleanup()
   navigate.mockReset()
   window.sessionStorage.clear()
+  window.localStorage.removeItem('canonry:featureTourSeen')
+  resetFeatureTour()
 })
 
 const PROJECT = 'canonry-ai'
@@ -710,6 +713,32 @@ test('agent prompts and the way out follow the data this project has', async () 
   expect(exit()).toBe('/projects/$projectName/search-console')
   // With data in the project, going there is the main action.
   expect(primaryActions().map(action => action.textContent)).toEqual(['Open project'])
+})
+
+test('leaving setup opens the feature tour', async () => {
+  renderTracker({ setup: setupRead() })
+  const open = await screen.findByRole('link', { name: 'Open project' })
+  // A click that opens another tab leaves the tour for later.
+  fireEvent.click(open, { metaKey: true })
+  expect(readFeatureTour()).toBeNull()
+  fireEvent.click(open)
+  expect(readFeatureTour()).toEqual({ projectName: PROJECT, domain: 'canonry.ai' })
+})
+
+test('the feature tour opens when setup finishes here, not on setup that was already finished', async () => {
+  let complete = true
+  renderTracker({ setup: () => jsonResponse(setupRead({ complete })) })
+  await screen.findByRole('link', { name: 'Open project' })
+  expect(readFeatureTour()).toBeNull()
+  cleanup()
+
+  complete = false
+  const { queryClient } = renderTracker({ setup: () => jsonResponse(setupRead({ complete })) })
+  await screen.findByText('You can finish these steps later.')
+  expect(readFeatureTour()).toBeNull()
+  complete = true
+  await queryClient.invalidateQueries()
+  await waitFor(() => expect(readFeatureTour()?.projectName).toBe(PROJECT))
 })
 
 test('a data source’s row folds only once its last sync finished', async () => {

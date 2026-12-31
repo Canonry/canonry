@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight } from 'lucide-react'
@@ -38,6 +38,7 @@ import { heyClient } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { AgentIdeas } from '../components/setup/AgentIdeas.js'
 import type { AgentIdeaSource } from '../lib/agent-ideas.js'
+import { showFeatureTourOnce } from '../lib/feature-tour.js'
 import { GOOGLE_SOURCES, GoogleConnectionPanel, useCanConnectGoogle } from '../components/project/GoogleConnectionPanel.js'
 import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
 import { useBingConnection } from '../hooks/use-bing-connection.js'
@@ -158,6 +159,18 @@ export function ProjectSetupTracker({
   useEffect(() => {
     if (loaded) headingRef.current?.focus({ preventScroll: true })
   }, [loaded])
+  // Setup that ends while this page is open introduces the rest of Canonry once.
+  const setupData = setupQuery.data
+  const unfinishedProject = useRef<string | null>(null)
+  useEffect(() => {
+    if (!setupData || !canWrite) return
+    if (!setupData.complete) {
+      unfinishedProject.current = projectName
+    } else if (unfinishedProject.current === projectName) {
+      unfinishedProject.current = null
+      showFeatureTourOnce({ projectName, domain: normalizeProjectDomain(setupData.project.canonicalDomain) })
+    }
+  }, [setupData, projectName, canWrite])
   const setOpenTrack = (next: SetupTrackName | undefined) => {
     void navigate({ to: '/setup', search: prev => ({ ...prev, track: next }), replace: true, resetScroll: false })
   }
@@ -202,6 +215,11 @@ export function ProjectSetupTracker({
     ...(ai.result?.answers ? ['check' as const] : []),
   ]
   const exit = projectExit(agentSources)
+  const onOpenProject = (event: MouseEvent) => {
+    // The project may open in another tab, where this page's tour would not follow.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (canWrite) showFeatureTourOnce({ projectName, domain })
+  }
   const checkStarting = pendingCheck !== null && ai.runId === pendingCheck.listedRunId && ai.runId !== pendingCheck.runId
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
   // One primary per view: the open panel owns it; then the way out, once search
@@ -223,7 +241,7 @@ export function ProjectSetupTracker({
           <h1 ref={headingRef} tabIndex={-1} className="text-heading-24 text-heading outline-none">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
           <p className="mt-1 text-copy-14 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
         </div>
-        {setup.complete ? <Button asChild className="shrink-0"><Link {...exit} params={{ projectName }}>Open project</Link></Button> : null}
+        {setup.complete ? <Button asChild className="shrink-0"><Link {...exit} params={{ projectName }} onClick={onOpenProject}>Open project</Link></Button> : null}
       </header>
 
       <SetupTrackerList label="Setup progress">
@@ -312,7 +330,7 @@ export function ProjectSetupTracker({
             ) : null}
           </div>
           <Button asChild variant={hasSourceData && !aiPanelOpen ? 'default' : 'secondary'} className="max-sm:w-full">
-            <Link {...exit} params={{ projectName }}>
+            <Link {...exit} params={{ projectName }} onClick={onOpenProject}>
               Open project
               <ArrowRight className="size-4" aria-hidden="true" />
             </Link>

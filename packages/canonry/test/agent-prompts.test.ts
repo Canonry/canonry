@@ -1,6 +1,8 @@
 import { parseArgs } from 'node:util'
 import { expect, test } from 'vitest'
-import { AGENT_IDEAS, agentIdeaPrompt } from '../../../apps/web/src/lib/agent-ideas.js'
+import { notificationEventSchema } from '@canonry/canonry-contracts'
+import { AGENT_IDEAS, AGENT_WORKFLOWS, agentIdeaPrompt } from '../../../apps/web/src/lib/agent-ideas.js'
+import { PROJECT_FEATURES } from '../../../apps/web/src/lib/project-features.js'
 import { googleAgentPrompt, googleAgentSteps } from '../../../apps/web/src/lib/google-agent-prompt.js'
 import { BING_PROMPT_TOOLS, bingAgentCommands, bingAgentPrompt } from '../../../apps/web/src/lib/bing-agent-prompt.js'
 import { engineAgentCommands, engineAgentPrompt } from '../../../apps/web/src/lib/engine-agent-prompt.js'
@@ -73,7 +75,7 @@ test('the AI engine prompt names only commands this version ships and keeps the 
 test('every agent idea names tools that ship and only read', () => {
   const access = new Map<string, string>(canonryMcpTools.map(tool => [tool.name, tool.access]))
   expect(access.get('canonry_gsc_sync')).toBe('write')
-  for (const idea of AGENT_IDEAS) {
+  for (const idea of [...AGENT_IDEAS, ...AGENT_WORKFLOWS]) {
     const prompt = agentIdeaPrompt(idea, { projectName: 'acme', domain: 'acme.example', instanceUrl: 'https://team.example', commandLine: false })
     for (const tool of idea.tools) {
       expect(access.get(tool), `${idea.id}: ${tool}`).toBe('read')
@@ -81,4 +83,12 @@ test('every agent idea names tools that ship and only read', () => {
     }
     expect(prompt).not.toContain('canonry help')
   }
+})
+
+test('an agent can read every feature the tour lists, and its webhook events exist', () => {
+  const access = new Map<string, string>(canonryMcpTools.map(tool => [tool.name, tool.access]))
+  for (const { label, agentTool } of PROJECT_FEATURES) expect(access.get(agentTool), label).toBe('read')
+  const events = AGENT_WORKFLOWS.find(workflow => workflow.id === 'webhook-alerts')!.ask.match(/\b[a-z]+\.[a-z][a-z-]+\b/g)!
+  expect(events).toHaveLength(4)
+  for (const event of events) expect(notificationEventSchema.safeParse(event).success, event).toBe(true)
 })

@@ -5,6 +5,7 @@ import { render, screen, act, cleanup, fireEvent, waitFor } from '@testing-libra
 
 import { handleAuthExpired } from '../src/api.js'
 import { AuthGate, SETUP_DESCRIPTION, SETUP_ROOT_KEY_COPY } from '../src/components/auth/AuthGate.js'
+import { resetFeatureTour } from '../src/lib/feature-tour.js'
 import { mockFetch as installMockFetch, jsonResponse } from './mock-fetch.js'
 
 function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
@@ -287,6 +288,19 @@ describe('AuthGate', () => {
         render(<AuthGate />)
         expect(await dashboard()).toBeTruthy()
         expect(server.opened).toBe(1)
+      })
+
+      test('leaving setup shows the feature tour over the project', async () => {
+        window.history.pushState({}, '', '/setup?project=auth-gate-project')
+        onTestFinished(() => {
+          window.history.pushState({}, '', '/')
+          window.localStorage.removeItem('canonry:featureTourSeen')
+          act(() => { resetFeatureTour() })
+        })
+        serveLocal()
+        render(<AuthGate />)
+        fireEvent.click(await screen.findByRole('link', { name: 'Open project' }))
+        expect(await screen.findByRole('dialog', { name: 'What you can do with Canonry' })).toBeTruthy()
       })
     })
 
