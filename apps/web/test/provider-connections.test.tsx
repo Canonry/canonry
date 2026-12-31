@@ -342,18 +342,15 @@ test('a new local connection leads with its required Base URL and saves each quo
     compact
     providerName="local"
     defaultModel="llama3"
-    leadingField={<div><label htmlFor="setup-provider">Provider to connect</label><select id="setup-provider" defaultValue="local"><option value="local">Local</option></select></div>}
     onSaved={onSaved}
   />)
 
   // Reading and keyboard order reach the field a local server needs before the key it rarely does.
-  const provider = screen.getByRole('combobox', { name: 'Provider to connect' })
   const baseUrl = screen.getByRole('textbox', { name: 'Base URL' })
   const apiKey = screen.getByLabelText('API key (optional)')
-  expect(provider.compareDocumentPosition(baseUrl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(baseUrl.compareDocumentPosition(apiKey) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
-  fireEvent.click(screen.getByText('Advanced provider settings'))
+  fireEvent.click(screen.getByText('Model and limits'))
   expect(screen.getByRole('textbox', { name: 'Model (optional)', description: 'Default model: llama3' })).toBeTruthy()
   const quota = screen.getByRole('group', { name: 'Quota (optional)' })
   fireEvent.change(baseUrl, { target: { value: 'http://localhost:11434/v1' } })
@@ -368,7 +365,7 @@ test('a new local connection leads with its required Base URL and saves each quo
 
 test('a provider with no known default model says the provider default applies', () => {
   renderNewConnection(<ProviderConfigForm compact providerName="perplexity" onSaved={vi.fn()} />)
-  fireEvent.click(screen.getByText('Advanced provider settings'))
+  fireEvent.click(screen.getByText('Model and limits'))
   expect(screen.getByRole('textbox', { name: 'Model (optional)', description: 'Leave blank to use the provider’s default model.' })).toBeTruthy()
 })
 

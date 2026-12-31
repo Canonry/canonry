@@ -63,7 +63,7 @@ function dashboardReads(requests: readonly string[]): string[] {
 test('an administrator\'s panel lists the engines from the settings read, without the dashboard read', async () => {
   const { requests } = renderPanel()
 
-  const engines = await screen.findByRole('region', { name: 'AI engines' })
+  const engines = await screen.findByRole('region', { name: 'Where should Canonry check?' })
   expect(within(within(engines).getByRole('list', { name: 'Saved AI engines' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Gemini'])
   expect(within(engines).getByText(PROVIDER_CONNECTION_TEST_COPY.savedNotVerified)).toBeTruthy()
   expect(requests).toEqual(expect.arrayContaining(['/api/v1/projects', '/api/v1/settings']))

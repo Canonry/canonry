@@ -599,7 +599,7 @@ export function domClaims() {
       '(and (or (not resumeProjectName) resumeQueriesQuery_isSuccess) (not (or projectSaving queries_saving competitorsSaving runSaving)))')
     check(setup + 'SetupQueriesForm', 'SetupQueriesForm', 'queries_generate', '(and queries_selectedProvider (not queries_generating))')
     check(setup + 'SetupQueriesForm', 'SetupQueriesForm', 'queries_save', '(not (or queries_saving count__zero))')
-    check(setup + 'AiEnginesSection', 'AiEnginesSection', 'connectionTests_test',
+    check(setup + 'AiEnginesSection', 'EngineStatus', 'connectionTests_test',
       '(and providerReadiness__true connectionNames_length__positive (not (or engines_providerFormVisible connectionTests_testing)))', { branches: true })
     check('pages/RunsPage', 'RunAllConfirmation', 'onConfirm', '(and canWrite (not pending))')
     check('pages/ProjectPage', 'ProjectSweepConfirmation', 'onConfirm',
