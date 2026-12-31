@@ -78,7 +78,9 @@ export async function fetchSocialPosts(
     for (const post of page.posts) {
       if (Date.parse(post.publishedAt) >= sinceMs) posts.set(post.postId, post)
     }
-    cursor = page.nextCursor
+    // A platform that cannot filter by date would page through the whole account.
+    const pastStart = page.posts.length > 0 && page.posts.every(post => Date.parse(post.publishedAt) < sinceMs)
+    cursor = pastStart ? null : page.nextCursor
     if (cursor !== null) {
       if (seenCursors.has(cursor)) throw new SocialStatsError(`${provider.platform} returned the same page of posts twice.`, 'rejected')
       seenCursors.add(cursor)

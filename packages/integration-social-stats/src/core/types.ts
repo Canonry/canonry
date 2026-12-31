@@ -61,13 +61,18 @@ export interface SocialStatsRequestContext {
 /**
  * A social platform whose own posts Canonry reads. Members are function-typed
  * properties, never methods, because the shared layer passes them on detached.
- * Each call makes one request; the shared layer retries, pages and checks.
+ * The shared layer retries, pages and checks each call, so a provider does none
+ * of it.
  */
 export interface SocialStatsProvider {
   platform: SocialPlatform
   /** Reads which account the credentials belong to. */
   readAccount: (connection: SocialStatsConnection, context: SocialStatsRequestContext) => Promise<SocialStatsAccount>
-  /** Reads one page of the account's published posts since `since` (UTC ISO), newest first. */
+  /**
+   * Reads one page of the account's published posts, newest first. `since` (UTC
+   * ISO) lets a platform that can filter by date send less; the shared layer
+   * drops older posts and stops at the first page that holds only those.
+   */
   readPosts: (
     connection: SocialStatsConnection,
     input: { since: string; cursor: string | null },

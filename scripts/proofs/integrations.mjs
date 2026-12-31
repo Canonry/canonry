@@ -9,11 +9,6 @@ const webflow = 'webflow/src/webflow-client'
 const vercel = 'vercel/src/drain'
 const traffic = 'traffic/src/rollup'
 const amplitude = 'web-analytics/src/providers/amplitude/index'
-const metaQuota = '(code in [4, 17, 32, 341, 613] || (code >= 80000 && code <= 80014))'
-const metaPermission = '(code === 10 || (code >= 200 && code <= 299))'
-const metaKnown = '(code in [102, 190] || ' + metaPermission + ' || ' + metaQuota + ')'
-const metaOther = '(!appSecretRefused && !' + metaKnown + ')'
-const metaDown = '(code in [1, 2] || status >= 500)'
 const modelMatches = '(provider === "openrouter" ? model === "typesafe/jev-1.13" : model === "jev-1.13.0")'
 
 const bingClientRefused = '(code !== null && code in ["invalid_client", "unauthorized_client"])'
@@ -39,11 +34,18 @@ export const integrationsRules = [
     '(outcome === "provider-rejected") === (!retryable && !(status in [401, 403, 413, 429]))',
   ]),
   // Meta answers HTTP 400 for most refusals, so its own code decides before the status does.
-  rule('social-stats/src/providers/facebook/failure', 'facebookFailureKind(status, code, appSecretRefused)', [
-    '(outcome === "reconnect") === (appSecretRefused || code in [102, 190] || (' + metaOther + ' && !' + metaDown + ' && status === 401))',
-    '(outcome === "permission") === ((!appSecretRefused && ' + metaPermission + ') || (' + metaOther + ' && !' + metaDown + ' && status === 403))',
-    '(outcome === "rate-limited") === ((!appSecretRefused && ' + metaQuota + ') || (' + metaOther + ' && !' + metaDown + ' && status === 429))',
-    '(outcome === "unavailable") === (' + metaOther + ' && ' + metaDown + ')',
+  rule('social-stats/src/sdk/meta', 'metaFailureKind(code)', [
+    '(outcome === "reconnect") === (code in [102, 190])',
+    '(outcome === "permission") === (code === 10 || (code >= 200 && code <= 299))',
+    '(outcome === "rate-limited") === (code in [4, 17, 32, 341, 613] || (code >= 80000 && code <= 80014))',
+    '(outcome === "unavailable") === (code in [1, 2])',
+    '(outcome === null || outcome in ["reconnect", "permission", "rate-limited", "unavailable"])',
+  ], { output: 'string | null' }),
+  rule('social-stats/src/sdk/status', 'httpFailureKind(status)', [
+    '(outcome === "reconnect") === (status === 401)',
+    '(outcome === "permission") === (status === 403)',
+    '(outcome === "rate-limited") === (status === 429)',
+    '(outcome === "unavailable") === (status >= 500)',
     'outcome in ["reconnect", "permission", "rate-limited", "unavailable", "rejected"]',
   ]),
   // Waiting helps only while Bing is away or busy. Any other refusal is about the
