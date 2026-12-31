@@ -1,3 +1,4 @@
+import { BookOpen } from 'lucide-react'
 import { CANONRY_COMMUNITY_LINKS } from '@canonry/canonry-contracts'
 
 // The same monochrome brand marks used in the canonry.ai footer.
@@ -33,6 +34,9 @@ function footerLink(label: keyof typeof brandPaths, href: string) {
 export function FooterLinks({ showCommunity }: { showCommunity: boolean }) {
   return (
     <div className="footer-links">
+      <a href="https://docs.canonry.ai" target="_blank" rel="noopener noreferrer" title="Docs" aria-label="Docs" className="footer-icon">
+        <BookOpen className="size-4" aria-hidden="true" />
+      </a>
       {footerLink('GitHub', 'https://github.com/Canonry/canonry')}
       {showCommunity && (
         <nav aria-label="Canonry community" className="flex items-center gap-1">

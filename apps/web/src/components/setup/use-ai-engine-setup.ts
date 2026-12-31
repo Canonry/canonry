@@ -9,7 +9,7 @@ import { useUnsavedChanges } from '../../hooks/use-unsaved-changes.js'
 import { CDP_PROVIDER_NAME, normalizeProviderName, resolveAiVisibilityProviderReadiness } from '../../lib/ai-visibility-provider-readiness.js'
 import { getLaunchBlockedReason } from '../../lib/health-helpers.js'
 import { onboardingSystemBlockReason } from '../../lib/onboarding-telemetry.js'
-import { connectionRoutes, isAnswerService, isConnected, isOpenRouterConnection, setupRouteFamilies, withEngines } from '../../lib/setup-engines.js'
+import { connectionRoutes, isAnswerService, isConnected, isOpenRouterConnection, setupEngineOrder, setupRouteFamilies, withEngines } from '../../lib/setup-engines.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { useProviderConnectionTests } from '../../queries/provider-connection-tests.js'
 import type { HealthSnapshot, ProviderStatusVm, SettingsVm } from '../../view-models.js'
@@ -163,10 +163,10 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     : projectProviders.length === 0 || projectProviders.includes(normalizeProviderName(provider.name)))
   // Open what only needs finishing: an account saved without a choice of
   // engines, else an engine the project already asks for. A person who starts
-  // from nothing sees every choice closed.
+  // from nothing gets the first engine setup lists.
   const startingProvider = isAdmin && providerReadiness === false
     ? projectProviders.length === 0
-      ? connections.find(provider => isConnected(provider) && (isOpenRouterConnection(provider) || isAnswerService(provider)))
+      ? connections.find(provider => isConnected(provider) && (isOpenRouterConnection(provider) || isAnswerService(provider))) ?? setupEngineOrder(connections).first[0]
       : projectProviders.map(findConnection).find(provider => provider !== undefined)
     : undefined
   const openProvider = chosenProvider === undefined
@@ -307,9 +307,10 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
       if (isAdmin || selectionCanUseCdp) void cdpStatusQuery.refetch()
       if (openRouterPickerOpen) void openRouterSettingsQuery.refetch()
     },
-    /** Opens one connection, or closes the open one, after asking about unsaved edits. */
+    /** Opens one connection, or closes the open one, after asking about unsaved edits. Until an engine is connected one form stays open: it is the step. */
     toggleProvider: (name: string) => {
       const open = choosingChrome ? CDP_PROVIDER_NAME : openProvider?.name
+      if (name === open && providerReadiness !== true) return
       providerGuard.request(() => {
         if (name === open) { closeOpen(); return }
         restoreProviderFocus.current = true

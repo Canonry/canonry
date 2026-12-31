@@ -1,6 +1,8 @@
 import { parseArgs } from 'node:util'
 import { expect, test } from 'vitest'
-import { AGENT_IDEAS, agentIdeaPrompt } from '../../../apps/web/src/lib/agent-ideas.js'
+import { notificationEventSchema } from '@canonry/canonry-contracts'
+import { AGENT_WORKFLOWS, agentWorkflowPrompt } from '../../../apps/web/src/lib/agent-workflows.js'
+import { PROJECT_FEATURES } from '../../../apps/web/src/lib/project-features.js'
 import { googleAgentPrompt, googleAgentSteps } from '../../../apps/web/src/lib/google-agent-prompt.js'
 import { BING_PROMPT_TOOLS, bingAgentCommands, bingAgentPrompt } from '../../../apps/web/src/lib/bing-agent-prompt.js'
 import { engineAgentCommands, engineAgentPrompt } from '../../../apps/web/src/lib/engine-agent-prompt.js'
@@ -70,15 +72,22 @@ test('the AI engine prompt names only commands this version ships and keeps the 
   expect(engineAgentCommands('my shop; rm').setup).toContain("'my shop; rm'")
 })
 
-test('every agent idea names tools that ship and only read', () => {
+test('every agent workflow names tools that ship and only read', () => {
   const access = new Map<string, string>(canonryMcpTools.map(tool => [tool.name, tool.access]))
   expect(access.get('canonry_gsc_sync')).toBe('write')
-  for (const idea of AGENT_IDEAS) {
-    const prompt = agentIdeaPrompt(idea, { projectName: 'acme', domain: 'acme.example', instanceUrl: 'https://team.example', commandLine: false })
-    for (const tool of idea.tools) {
-      expect(access.get(tool), `${idea.id}: ${tool}`).toBe('read')
-      expect(prompt).toContain(tool)
-    }
+  for (const workflow of AGENT_WORKFLOWS) {
+    const prompt = agentWorkflowPrompt(workflow, { projectName: 'acme', domain: 'acme.example', instanceUrl: 'https://team.example', commandLine: false })
+    const named = prompt.match(/\bcanonry_[a-z_]+[a-z]/g) ?? []
+    expect(named.length, workflow.id).toBeGreaterThan(0)
+    for (const tool of named) expect(access.get(tool), `${workflow.id}: ${tool}`).toBe('read')
     expect(prompt).not.toContain('canonry help')
   }
+})
+
+test('an agent can read every feature the tour lists, and its webhook events exist', () => {
+  const access = new Map<string, string>(canonryMcpTools.map(tool => [tool.name, tool.access]))
+  for (const { label, agentTool } of PROJECT_FEATURES) expect(access.get(agentTool), label).toBe('read')
+  const events = AGENT_WORKFLOWS.find(workflow => workflow.id === 'webhook-alerts')!.result.match(/\b[a-z]+\.[a-z][a-z-]+\b/g)!
+  expect(events).toHaveLength(4)
+  for (const event of events) expect(notificationEventSchema.safeParse(event).success, event).toBe(true)
 })

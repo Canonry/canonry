@@ -43,7 +43,8 @@ async function runCase(definition: AnswerServiceDefinition, testCase: Conformanc
   const stub = fakeFetch(testCase.responses)
   const adapter = createAnswerServiceAdapter(definition, { fetchImpl: stub.impl, sleep: async () => undefined })
   const route = answerServiceRouteName(definition.descriptor.id, testCase.profile)
-  const config = { provider: route, apiKey: 'test-key', model: testCase.profile, quotaPolicy: definition.descriptor.defaultQuota }
+  const apiKey = definition.descriptor.auth.scheme === 'basic' ? 'test-login:test-key' : 'test-key'
+  const config = { provider: route, apiKey, model: testCase.profile, quotaPolicy: definition.descriptor.defaultQuota }
   const input = {
     query: testCase.query ?? 'best roofing contractor near me',
     canonicalDomains: ['acme-roofing.example'],

@@ -10,6 +10,7 @@ import { BingConnectionPanel } from '../components/project/BingConnectionPanel.j
 import { GoogleOAuthConfigForm } from '../components/settings/GoogleOAuthConfigForm.js'
 import { updateBingSettings } from '../api.js'
 import { CdpConfigCard } from '../components/settings/CdpConfigCard.js'
+import { DashboardPasswordSection } from '../components/settings/DashboardPasswordSection.js'
 import { SettingsConnectionRow } from '../components/settings/SettingsConnectionRow.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { CHECKING_HEALTH_SNAPSHOT, serviceStatusTooltip } from '../lib/health-helpers.js'
@@ -192,6 +193,8 @@ function SettingsPageBody() {
             <CdpConfigCard />
           </div>
         </section>
+
+        <DashboardPasswordSection />
 
         <section aria-labelledby="service-health-title" className="border-t border-default pt-6">
           <div className="section-head">
