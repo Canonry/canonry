@@ -34,6 +34,8 @@ test('shows the features and agent prompts once per browser', () => {
 
   const dialog = screen.getByRole('dialog', { name: 'What you can do with Canonry' })
   expect(within(dialog).getByText('Your agent can do all of this and more. Think of the UI as secondary.')).toBeTruthy()
+  // The project's features come first, the agent workflows second.
+  expect(within(dialog).getAllByRole('region').map(region => region.querySelector('h3')!.textContent)).toEqual(['In your project', 'Workflows for your agent'])
   const features = within(dialog).getByRole('region', { name: 'In your project' })
   expect(within(features).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
     '/projects/acme', '/projects/acme/search-console', '/projects/acme/seo-data', '/projects/acme/activity', '/projects/acme/agent-readiness',
@@ -81,7 +83,7 @@ test('copies a prompt about this project that only reads', async () => {
   })
   render(<FeatureTour />)
   open()
-  fireEvent.click(screen.getByRole('button', { name: 'Copy prompt: Every morning' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Copy prompt: See where your competitors get cited' }))
   expect(await screen.findByText('Prompt copied.')).toBeTruthy()
   const prompt = writeText.mock.calls[0]![0]
   expect(prompt).toContain('Use my Canonry project "acme" (acme.example)')

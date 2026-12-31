@@ -170,7 +170,7 @@ describe('AuthGate', () => {
       // The link lands on the project's first-run setup tracker (#1503
       // consolidated onboarding onto it): the token flow is what this test
       // owns, the tracker page is just where it lands.
-      await screen.findByRole('heading', { name: 'Set up Canonry' })
+      await screen.findByRole('heading', { name: 'Set up your first project' })
       expect(tokenRequests).toBe(1)
       // The token is spent: only it is stripped, the other params stay.
       expect(window.location.search).toBe('?project=acme&onboarding=first-run')

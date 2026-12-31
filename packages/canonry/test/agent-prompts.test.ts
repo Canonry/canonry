@@ -77,10 +77,9 @@ test('every agent workflow names tools that ship and only read', () => {
   expect(access.get('canonry_gsc_sync')).toBe('write')
   for (const workflow of AGENT_WORKFLOWS) {
     const prompt = agentWorkflowPrompt(workflow, { projectName: 'acme', domain: 'acme.example', instanceUrl: 'https://team.example', commandLine: false })
-    for (const tool of workflow.tools) {
-      expect(access.get(tool), `${workflow.id}: ${tool}`).toBe('read')
-      expect(prompt).toContain(tool)
-    }
+    const named = prompt.match(/\bcanonry_[a-z_]+[a-z]/g) ?? []
+    expect(named.length, workflow.id).toBeGreaterThan(0)
+    for (const tool of named) expect(access.get(tool), `${workflow.id}: ${tool}`).toBe('read')
     expect(prompt).not.toContain('canonry help')
   }
 })
@@ -88,7 +87,7 @@ test('every agent workflow names tools that ship and only read', () => {
 test('an agent can read every feature the tour lists, and its webhook events exist', () => {
   const access = new Map<string, string>(canonryMcpTools.map(tool => [tool.name, tool.access]))
   for (const { label, agentTool } of PROJECT_FEATURES) expect(access.get(agentTool), label).toBe('read')
-  const events = AGENT_WORKFLOWS.find(workflow => workflow.id === 'webhook-alerts')!.ask.match(/\b[a-z]+\.[a-z][a-z-]+\b/g)!
+  const events = AGENT_WORKFLOWS.find(workflow => workflow.id === 'webhook-alerts')!.result.match(/\b[a-z]+\.[a-z][a-z-]+\b/g)!
   expect(events).toHaveLength(4)
   for (const event of events) expect(notificationEventSchema.safeParse(event).success, event).toBe(true)
 })

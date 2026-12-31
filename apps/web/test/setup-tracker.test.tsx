@@ -170,7 +170,7 @@ test('a partial scan with a score gives the recorded depth limit in plain words'
 test('a new project leads with the free audit scan and keeps AI Visibility beside it, with no optional or skipped steps', async () => {
   renderTracker({ setup: setupRead() })
 
-  expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   // The stored domain is raw; the page shows the normalized host.
   expect(screen.getByText('Canonry · canonry.ai')).toBeTruthy()
   expect(within(row('Website')).getByText('canonry.ai · United States · English')).toBeTruthy()

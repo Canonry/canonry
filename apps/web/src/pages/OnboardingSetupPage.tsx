@@ -270,7 +270,7 @@ function SetupEntry({ addProject }: { addProject: boolean }) {
 
 function NewProjectSetup({ firstRun }: { firstRun: boolean }) {
   return (
-    <AdminOnly title={firstRun ? 'Set up Canonry' : 'Add a project'}>
+    <AdminOnly title={firstRun ? 'Set up your first project' : 'Add a project'}>
       <NewProjectSetupBody firstRun={firstRun} />
     </AdminOnly>
   )
@@ -455,7 +455,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
     <div className="page-container max-w-3xl">
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
-          <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up Canonry' : 'Add a project'}</h1>
+          <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up your first project' : 'Add a project'}</h1>
           {firstRun ? (
             <p className="mt-1 max-w-prose text-copy-14 text-secondary">
               Add your first website to get its Agent Readiness score and first AI Visibility result.

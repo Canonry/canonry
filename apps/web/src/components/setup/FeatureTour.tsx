@@ -52,7 +52,7 @@ export function FeatureTour() {
             event.preventDefault()
             if (openerRef.current instanceof HTMLElement) openerRef.current.focus()
           }}
-          className="material-modal fixed left-1/2 top-1/2 z-50 flex max-h-[min(90dvh,760px)] w-[min(calc(100vw-24px),820px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden focus:outline-none"
+          className="material-modal fixed left-1/2 top-1/2 z-50 flex max-h-[min(90dvh,760px)] w-[min(calc(100vw-24px),960px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden focus:outline-none"
         >
           <header className="flex shrink-0 items-start justify-between gap-4 px-6 pb-4 pt-5">
             <div className="min-w-0">
@@ -65,21 +65,7 @@ export function FeatureTour() {
               </Button>
             </Dialog.Close>
           </header>
-          <div className="grid min-h-0 gap-x-10 gap-y-7 overflow-y-auto px-6 pb-6 md:grid-cols-2">
-            <section aria-labelledby="tour-agent">
-              <h3 id="tour-agent" className="text-label-14 text-secondary">Workflows for your agent</h3>
-              <ul className="mt-1 divide-y divide-default">
-                {AGENT_WORKFLOWS.map(workflow => (
-                  <li key={workflow.id} className="py-3">
-                    <CopyPrompt title={workflow.title} detail={workflow.detail} prompt={agentWorkflowPrompt(workflow, scope)} compact />
-                  </li>
-                ))}
-              </ul>
-              <p className="border-t border-default pt-3 text-copy-14 text-secondary">
-                Works with Claude, ChatGPT, Codex and others.{' '}
-                <Link to="/agent-setup" onClick={closeFeatureTour} className="text-link hover:underline">Connect your agent</Link>
-              </p>
-            </section>
+          <div className="grid min-h-0 gap-x-10 gap-y-7 overflow-y-auto px-6 pb-6 md:grid-cols-[5fr_6fr]">
             <section aria-labelledby="tour-dashboard">
               <h3 id="tour-dashboard" className="text-label-14 text-secondary">In your project</h3>
               <ul className="-mx-2 mt-2">
@@ -99,6 +85,20 @@ export function FeatureTour() {
                   )
                 })}
               </ul>
+            </section>
+            <section aria-labelledby="tour-agent">
+              <h3 id="tour-agent" className="text-label-14 text-secondary">Workflows for your agent</h3>
+              <ul className="mt-1 divide-y divide-default">
+                {AGENT_WORKFLOWS.map(workflow => (
+                  <li key={workflow.id} className="py-3">
+                    <CopyPrompt title={workflow.title} detail={workflow.detail} prompt={agentWorkflowPrompt(workflow, scope)} compact />
+                  </li>
+                ))}
+              </ul>
+              <p className="border-t border-default pt-3 text-copy-14 text-secondary">
+                Works with Claude, ChatGPT, Codex and others.{' '}
+                <Link to="/agent-setup" onClick={closeFeatureTour} className="text-link hover:underline">Connect your agent</Link>
+              </p>
             </section>
           </div>
           <footer className="flex shrink-0 justify-end border-t border-default px-6 py-4">

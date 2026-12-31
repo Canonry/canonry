@@ -186,7 +186,7 @@ export function ProjectSetupTracker({
     const notFound = extractApiErrorInfo(setupQuery.error).code === 'NOT_FOUND'
     return (
       <div className="page-container max-w-3xl">
-        <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
+        <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up your first project' : 'Project setup'}</h1>
         <div role="alert" className="mt-6 rounded-md border border-negative bg-negative-soft p-4">
           <p className="text-copy-14-strong text-heading">{notFound ? `No project named ${projectName}.` : 'Setup status could not be loaded.'}</p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -236,7 +236,7 @@ export function ProjectSetupTracker({
     <div className="page-container max-w-3xl">
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
-          <h1 ref={headingRef} tabIndex={-1} className="text-heading-24 text-heading outline-none">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="text-heading-24 text-heading outline-none">{firstRun ? 'Set up your first project' : 'Project setup'}</h1>
           <p className="mt-1 text-copy-14 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
