@@ -9,8 +9,8 @@ export const isAnswerService = (provider: Pick<ProviderStatusVm, 'kind'>): boole
 
 export const isConnected = (provider: Pick<ProviderStatusVm, 'state'>): boolean => provider.state === 'ready' || provider.state === 'configured'
 
-/** The engines listed first: the easiest start, then the accounts whose one key reaches several AI apps or models. */
-const FIRST_ENGINES: readonly string[] = [ProviderNames.gemini, 'cloro', 'dataforseo', ProviderNames.openrouter]
+/** The engines listed first: the easiest start, then the names people know best. Any other follows in the server's order. */
+const FIRST_ENGINES: readonly string[] = [ProviderNames.gemini, ProviderNames.openrouter, ProviderNames.openai, ProviderNames.claude, ProviderNames.perplexity, 'cloro', 'dataforseo']
 
 /** The connections the server offers, in the order setup and Settings list them. */
 export function setupEngineOrder<T extends Pick<ProviderStatusVm, 'name'>>(connections: readonly T[]): T[] {
