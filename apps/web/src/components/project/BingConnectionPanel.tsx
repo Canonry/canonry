@@ -60,11 +60,18 @@ export function BingConnectionPanel({ projectName, domain, agentPrompt = true, o
   const oneClick = !ownClient && bing.oauth?.oneClick === BingOneClickStates.ready
   const canSignIn = ownClient || oneClick
 
-  async function attempt(step: NonNullable<typeof busy>, fallback: string, work: () => Promise<void>) {
+  /** Whether the work succeeded. A failure is shown here. */
+  async function attempt(step: NonNullable<typeof busy>, fallback: string, work: () => Promise<void>): Promise<boolean> {
     setBusy(step)
     setError('')
     setNotice('')
-    try { await work() } catch (cause) { setError(cause instanceof Error ? cause.message : fallback) } finally { setBusy(null) }
+    try {
+      await work()
+      return true
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : fallback)
+      return false
+    } finally { setBusy(null) }
   }
 
   function showSites(all: ApiBingSite[]) {
@@ -227,7 +234,8 @@ function SetUpBingYourself({ prompt, keyInUse, ownClient, redirectUri, startOpen
   redirectUri: string | null
   startOpen: boolean
   connecting: boolean
-  onKey: (apiKey: string) => Promise<void>
+  /** Whether the key connected. */
+  onKey: (apiKey: string) => Promise<boolean>
   onClientSaved: () => void
 }) {
   const keyId = useId()
@@ -249,7 +257,11 @@ function SetUpBingYourself({ prompt, keyInUse, ownClient, redirectUri, startOpen
         open={form === 'api-key'}
         onToggle={() => toggle('api-key')}
       >
-        <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); void onKey(apiKey.trim()).then(() => setApiKey('')) }}>
+        <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+          event.preventDefault()
+          // A refused key stays: with the field empty, the same button would connect with the key in Settings.
+          void onKey(apiKey.trim()).then(connected => { if (connected) setApiKey('') })
+        }}>
           <Field label="API key" htmlFor={keyId} className="w-auto min-w-0 grow basis-64">
             <input id={keyId} type="password" autoComplete="off" placeholder="Leave blank to use the key in Settings" value={apiKey} onChange={event => setApiKey(event.target.value)} />
           </Field>

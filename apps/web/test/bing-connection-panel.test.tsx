@@ -34,6 +34,7 @@ function install(oauth: object, authUrl = 'https://connect.canonry.ai/bing/start
         { url: 'https://other.example/', verified: true }, { url: 'https://unverified.example/', verified: false }, { url: SITE, verified: true },
       ] })
       case 'POST projects/test/bing/connect':
+        if ((JSON.parse(String(init?.body)) as { apiKey?: string }).apiKey) return jsonResponse({ error: { code: 'VALIDATION_ERROR', message: 'Bing refused this key.' } }, 400)
         expect(JSON.parse(String(init?.body))).toEqual({ useSavedKey: true })
         Object.assign(state, { connected: true, authMethod: 'api-key' })
         return jsonResponse({ connected: true, domain: 'test.example', siteUrl: null, availableSites: [{ url: SITE, verified: true }] })
@@ -106,6 +107,13 @@ test('without the one-click sign-in, a key or an own client is open to set up', 
   fireEvent.click(screen.getByRole('button', { name: 'Save OAuth client' }))
   await waitFor(() => expect(writes()).toEqual(['PUT settings/bing']))
   fireEvent.click(screen.getByRole('button', { name: 'Use a key' }))
+  // A refused key stays in its field: with the field empty, the same button would connect with the saved key.
+  const key = screen.getByLabelText<HTMLInputElement>('API key')
+  fireEvent.change(key, { target: { value: 'client-key' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Bing refused this key.')
+  expect(key.value).toBe('client-key')
+  fireEvent.change(key, { target: { value: '' } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect with saved key' }))
   expect(await screen.findByRole('combobox', { name: 'Bing site' })).toBeTruthy()
 })
