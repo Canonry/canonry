@@ -57,6 +57,11 @@ const COVERAGE: GscCoverageSummaryDto = {
  */
 function renderSection({ connected, googleConfigured = true, viewer = false }: { connected: boolean; googleConfigured?: boolean; viewer?: boolean }) {
   const settingsRead = vi.fn()
+  const signedIn = {
+    id: 'gsc-1', domain: 'example.com', connectionType: 'gsc', propertyId: null, scopes: [],
+    createdAt: '2026-07-01T00:00:00.000Z', updatedAt: '2026-07-04T00:00:00.000Z',
+  }
+  let connections: object[] = connected ? [{ ...signedIn, propertyId: 'sc-domain:example.com', sitemapUrl: 'https://example.com/sitemap.xml' }] : []
   const restoreFetch = mockFetch((url) => {
     const path = pathOf(url)
     if (path.split('?')[0]?.endsWith('/runs')) return jsonResponse([])
@@ -67,16 +72,12 @@ function renderSection({ connected, googleConfigured = true, viewer = false }: {
         google: { configured: googleConfigured }, bing: { configured: false },
       })
     }
-    if (path.endsWith('/google/connections/gsc/sign-ins')) return jsonResponse({ signIns: [] })
-    if (path.endsWith('/google/connections')) {
-      return jsonResponse(connected
-        ? [{
-            id: 'gsc-1', domain: 'example.com', connectionType: 'gsc',
-            propertyId: 'sc-domain:example.com', sitemapUrl: 'https://example.com/sitemap.xml',
-            scopes: [], createdAt: '2026-07-01T00:00:00.000Z', updatedAt: '2026-07-04T00:00:00.000Z',
-          }]
-        : [])
+    if (path.endsWith('/google/connections/gsc/sign-ins')) return jsonResponse({ signIns: [{ project: 'another-site', websites: ['another.example'] }] })
+    if (path.endsWith('/google/connections/gsc/reuse')) {
+      connections = [signedIn]
+      return jsonResponse(signedIn)
     }
+    if (path.endsWith('/google/connections')) return jsonResponse(connections)
     if (path.includes('/google/properties')) {
       return jsonResponse({ sites: [{ siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner' }] })
     }
@@ -172,6 +173,12 @@ test('a page without a connection says so, and gives the one next step', async (
   expect(await screen.findByRole('button', { name: 'Sign in with Google for Search Console' })).not.toBeNull()
   expect(screen.getByText(/^It brings the queries people search before they reach your site/)).not.toBeNull()
   expect(screen.queryByText(/OAuth|scope|authoriz/i)).toBeNull()
+
+  // Signed in, the page names the step that is left and offers a way back.
+  fireEvent.click(await screen.findByRole('button', { name: 'Use the same Google account for Search Console' }))
+  expect(await screen.findByRole('heading', { name: 'Choose your Google Search Console property' })).not.toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Google Search Console is not connected' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Disconnect' })).not.toBeNull()
 })
 
 

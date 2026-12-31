@@ -268,6 +268,13 @@ function GscWorkspace({ projectName, projectDomain, refreshNonce, onSiteChange }
   // Canonry's own Google app only reads, so nothing here offers to submit with it.
   const builtInSignIn = gscConn?.googleApp === GoogleApps.canonry
   const choosesProperty = canQueryGoogle && !gscConn?.propertyId
+  // The panel in the empty page signs in and saves the property itself. This reads what it saved, and asks nothing.
+  const savedConnections = useQuery({
+    ...getApiV1ProjectsByNameGoogleConnectionsOptions({ client: heyClient, path: { name: projectName } }),
+    enabled: false,
+  })
+  // After a failed read the cache keeps what it had, also once access is gone. `loadSection` tells those apart.
+  const panelConn = savedConnections.isError ? gscConn : savedConnections.data?.find(connection => connection.connectionType === 'gsc')
   const canUseLiveReport = Boolean(gscConn && (canQueryGoogle || (publicDemo && !isEmbed())))
   const canSaveProperty = canQueryGoogle && !propertiesLoading && !savingProperty && Boolean(selectedProperty)
     && properties.some(site => site.siteUrl === selectedProperty)
@@ -688,11 +695,11 @@ function GscWorkspace({ projectName, projectDomain, refreshNonce, onSiteChange }
         <>
           {choosesProperty ? (
             <EmptyState
-              title={gscConn ? `Choose your ${engine} property` : `${engine} is not connected`}
+              title={!panelConn ? `${engine} is not connected` : panelConn.propertyId ? `${engine} is connected` : `Choose your ${engine} property`}
               setup={(
                 <>
                   <GoogleConnectionPanel projectName={projectName} domain={projectDomain && normalizeProjectDomain(projectDomain)} sources={SEARCH_CONSOLE_ONLY} onConnected={resetSite} />
-                  {gscConn && <Button type="button" variant="ghost" size="lg" className="-ml-4 mt-2" onClick={asyncHandler(handleDisconnect)}>Disconnect</Button>}
+                  {panelConn && <Button type="button" variant="ghost" size="lg" className="-ml-4 mt-2" onClick={asyncHandler(handleDisconnect)}>Disconnect</Button>}
                 </>
               )}
             >
