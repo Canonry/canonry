@@ -26,7 +26,7 @@ const LIMITS: readonly { key: keyof SeoSpendingLimits; label: string; start: str
   { key: 'accountMonthlyLimitMicros', label: 'One account, per month', start: '50' },
   { key: 'projectMonthlyLimitMicros', label: 'One project, per month', start: '25' },
 ]
-const LIMITS_HELP = 'An update that would cost more does not start, and a running one stops. AI answers are not counted here.'
+const LIMITS_HELP = 'Updates stop when spending reaches a limit, so the last request can go over it. AI answers are not counted here.'
 
 const toMicros = (usd: string) => Math.round(Number(usd) * MICROS)
 const toUsd = (micros: number) => String(micros / MICROS)

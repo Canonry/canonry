@@ -21440,19 +21440,19 @@ export type SeoSettingsDto = {
      */
     limits: {
         /**
-         * The most one update may cost.
+         * One update sends no further request once it has cost this much.
          */
         maxRunCostMicros: number;
         /**
-         * The most one account may spend in a day.
+         * One account sends no further request that day once it has cost this much.
          */
         accountDailyLimitMicros: number;
         /**
-         * The most one account may spend in a month.
+         * One account sends no further request that month once it has cost this much.
          */
         accountMonthlyLimitMicros: number;
         /**
-         * The most one project may spend in a month.
+         * One project sends no further request that month once it has cost this much.
          */
         projectMonthlyLimitMicros: number;
     } | null;
@@ -21506,19 +21506,19 @@ export type SeoSettingsUpdate = {
     enabled?: boolean;
     limits?: {
         /**
-         * The most one update may cost.
+         * One update sends no further request once it has cost this much.
          */
         maxRunCostMicros?: number;
         /**
-         * The most one account may spend in a day.
+         * One account sends no further request that day once it has cost this much.
          */
         accountDailyLimitMicros?: number;
         /**
-         * The most one account may spend in a month.
+         * One account sends no further request that month once it has cost this much.
          */
         accountMonthlyLimitMicros?: number;
         /**
-         * The most one project may spend in a month.
+         * One project sends no further request that month once it has cost this much.
          */
         projectMonthlyLimitMicros?: number;
     };

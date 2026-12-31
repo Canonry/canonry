@@ -1,12 +1,15 @@
 import { z } from 'zod'
 import { seoCapabilitySchema, seoProviderSchema } from './seo.js'
 
-/** What SEO data may cost, in microUSD (1,000,000 is $1). AI answers on the same account are not counted. */
+/**
+ * What SEO data may cost, in microUSD (1,000,000 is $1). AI answers on the same account are not counted.
+ * Requests stop once the recorded charges reach a limit, so the request that reaches it can pass it.
+ */
 export const seoSpendingLimitsSchema = z.object({
-  maxRunCostMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe('The most one update may cost.'),
-  accountDailyLimitMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe('The most one account may spend in a day.'),
-  accountMonthlyLimitMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe('The most one account may spend in a month.'),
-  projectMonthlyLimitMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe('The most one project may spend in a month.'),
+  maxRunCostMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe('One update sends no further request once it has cost this much.'),
+  accountDailyLimitMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe('One account sends no further request that day once it has cost this much.'),
+  accountMonthlyLimitMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe('One account sends no further request that month once it has cost this much.'),
+  projectMonthlyLimitMicros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe('One project sends no further request that month once it has cost this much.'),
 }).strict()
 export type SeoSpendingLimits = z.infer<typeof seoSpendingLimitsSchema>
 
