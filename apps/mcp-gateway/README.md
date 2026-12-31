@@ -3,8 +3,7 @@
 The gateway is configured for one public MCP address, `https://mcp.canonry.ai/mcp`.
 This source and hostname do not establish a live deployment.
 During authorization the user enters a workspace slug or registered domain,
-then signs in through
-that instance's existing Canonry login and consents to read access. One grant
+then signs in to that instance and approves the requested access. One grant
 belongs to one instance and its immutable local user ID. It cannot switch
 workspaces through MCP arguments or combine multiple instances.
 
@@ -14,8 +13,7 @@ Its protected-resource metadata names that address as the OAuth resource, so a
 token issued there works only there and only for a grant to that workspace, and the
 consent page fills in that workspace and keeps it. Every well-formed workspace
 address answers metadata, registered or not, so an address never reveals whether a
-workspace exists; the registry lookup still happens only at consent. The shared
-address is unchanged.
+workspace exists. The registry lookup happens only at consent.
 
 ```mermaid
 flowchart LR
@@ -25,7 +23,7 @@ flowchart LR
   Instance --- Data[Users, permissions and business data]
 ```
 
-The independently deployed app forwards the complete supported read-only
+By default the independently deployed app forwards the complete supported read-only
 catalog. Canonry remains the owner of business tools, resources, prompts and
 permissions. Simple and Advanced Measurement use the same connection. The
 synthetic reviewer instance uses exactly the same transport and catalog policy.
@@ -35,7 +33,7 @@ returns a persisted opaque profile ID plus available display labels from the
 current authorized connection. It adds no business operation and accepts no
 workspace/user override. IDs survive refresh, reconnection and display changes;
 the same local user ID on two instances remains two different profiles. Every
-tool descriptor declares the gateway's `read` OAuth scope at top level and in
+read tool descriptor declares the gateway's `read` OAuth scope at top level and in
 `_meta`. These declarations supplement server-enforced authorization. See the
 [OpenAI profile/authentication contract](https://developers.openai.com/plugins/build/auth).
 
@@ -73,7 +71,8 @@ The JSON configuration contains:
 | `databasePath` | Persistent path such as `/data/gateway.sqlite`; never `:memory:`. |
 | `clients` | Approved public OAuth clients and exact redirect URIs. `native` clients may also register portless loopback URIs. |
 | `tenants` | Approved workspace registrations described below. |
-| `requestTimeoutMs` | Bounded upstream request timeout; default 30000. |
+| `offerSharedActions` | Offer optional writes at `/mcp` for tenants with [actions](#optional-action-connection). Defaults to `false`. |
+| `requestTimeoutMs` | Upstream timeout for discovery, sign-in and reads. Defaults to 30000. |
 | `rateLimitPerMinute` | Request budget; default 120. |
 | `maxBodyBytes` | Maximum request body size; default 1048576. |
 | `trustedProxyAddresses` | Exact proxy peer IPs allowed to supply a single `X-Forwarded-For` client address for rate limiting. Default empty. |
@@ -110,7 +109,7 @@ third entry:
 { "client_id": "canonry-claude", "client_name": "Claude", "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"] }
 ```
 
-Authorization server metadata lists only the granted scopes, `read` and
+Shared authorization server metadata lists the default scopes, `read` and
 `offline_access`. oidc-provider always adds `openid`, which the gateway refuses,
 and Codex requests every listed scope, so the gateway removes it from
 `scopes_supported`.
@@ -126,6 +125,42 @@ negotiates a supported MCP version and enforces the read-only annotation policy.
 `catalogVersion` selects that gateway policy contract; it is not a version
 attested by the upstream profile or initialization response.
 Never derive a destination from an email address, tool input or incoming header.
+
+### Optional action connection
+
+Only enable this for an upstream that implements the [action contract](../../docs/mcp-gateway-contract.md#optional-actions). Add this field to its existing tenant entry, using that tenant's exact resource followed by `/actions`.
+
+```json
+{
+  "actions": {
+    "catalogVersion": "canonry-actions-v1",
+    "mcpUrl": "https://tenant.example/canonry/api/v1/mcp/actions"
+  }
+}
+```
+
+Set `"offerSharedActions": true` at the top level of the registry to let people
+reconnect at `https://mcp.canonry.ai/mcp`. The shared address then advertises
+`read write offline_access` in its protected-resource metadata and authentication
+challenge. Authorization server metadata keeps the default read scopes.
+
+When the client requests `read write`, the person can check **Allow changes**,
+choose **Approve access**, then approve changes in the selected workspace.
+Leaving the box unchecked gives read-only access. Existing read grants and
+their refresh tokens stay read-only.
+
+`/mcp/<workspace ID>` stays read-only. The separate address
+`/mcp/<workspace ID>/actions` still requires `read write` and both approvals.
+Remove the tenant's `actions` field and restart the gateway to disable both
+ways of making changes for that workspace. Disconnect action grants before
+re-enabling them.
+
+The gateway allows seven minutes for a verified write-capable tool to return
+a receipt. Set the response timeout on each proxy to at least eight minutes
+for `POST /mcp/<workspace ID>/actions` and, when enabled, `POST /mcp`.
+A client can disconnect sooner. Check saved state before repeating a request.
+
+### Workspace privacy
 
 The public consent page does not list workspace names, IDs or origins. The
 workspace field accepts an exact registry ID or registered host, including a
@@ -175,9 +210,10 @@ is reachable or its user credentials remain valid.
 
 ## Request capacity and reuse
 
-Each authenticated MCP HTTP request checks current instance authority once. Long-lived notification
-streams check authority again before delivery. Each tool call still checks the
-read-only catalog, and the instance enforces its current permissions.
+Each authenticated MCP HTTP request checks current instance authority. The
+gateway checks again before sending notifications or dispatching action tool
+calls. Each tool call checks its connection's catalog. The instance enforces
+its current permissions.
 
 The gateway reuses HTTP connections within one tenant, origin and network policy.
 Every new socket still uses the validated DNS lookup. Modern requests exclusively

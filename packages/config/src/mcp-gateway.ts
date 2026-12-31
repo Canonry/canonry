@@ -18,6 +18,10 @@ export const gatewayTenantSchema = z.object({
   allowPrivateNetwork: z.boolean().default(false),
   protocolVersions: z.array(nonempty).min(1),
   catalogVersion: z.literal('canonry-readonly-v1'),
+  actions: z.strictObject({
+    catalogVersion: z.literal('canonry-actions-v1'),
+    mcpUrl: url,
+  }).optional(),
   upstreamClientId: nonempty.optional(),
 }).strict()
 
@@ -51,6 +55,8 @@ export const gatewayConfigSchema = z.object({
   databasePath: nonempty,
   clients: z.array(clientSchema).min(1),
   tenants: z.array(gatewayTenantSchema).min(1),
+  /** Offer fresh consent on the shared address. Each workspace still needs its own action transport. */
+  offerSharedActions: z.boolean().default(false),
   requestTimeoutMs: z.number().int().min(100).max(120_000).default(30_000),
   trustedProxyAddresses: z.array(z.union([z.ipv4(), z.ipv6()])).default([]),
   rateLimitPerMinute: z.number().int().min(1).max(100_000).default(120),
@@ -87,6 +93,9 @@ export const gatewayConfigSchema = z.object({
     }
     if (!new URL(tenant.mcpUrl).pathname.endsWith('/api/v1/mcp/readonly')) {
       ctx.addIssue({ code: 'custom', path: ['tenants', index, 'mcpUrl'], message: 'Only the Canonry read-only MCP endpoint is permitted' })
+    }
+    if (tenant.actions && tenant.actions.mcpUrl !== tenant.resource + '/actions') {
+      ctx.addIssue({ code: 'custom', path: ['tenants', index, 'actions', 'mcpUrl'], message: 'Actions must use the registered resource followed by /actions' })
     }
     if (!new URL(tenant.resource).pathname.endsWith('/api/v1/mcp')) {
       ctx.addIssue({ code: 'custom', path: ['tenants', index, 'resource'], message: 'Canonical MCP resource must end in /api/v1/mcp' })

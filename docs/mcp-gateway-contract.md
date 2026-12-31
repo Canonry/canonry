@@ -11,7 +11,7 @@ upstream transport is `POST /api/v1/mcp/readonly`, with the configured base path
 The same surface serves customer instances and the synthetic review instance.
 Each instance retains its users, roles, permissions, and data.
 
-The gateway must request `read offline_access`. The instance also supports
+The default connection must request `read offline_access`. The instance also supports
 `research.run` for existing clients. The gateway does not request that scope.
 The readonly transport permits stored evidence reads only. It excludes writes,
 live provider reads, research execution, and administrative mutations.
@@ -20,6 +20,15 @@ Existing stdio and other hosted endpoints retain their separate policies.
 Gateway tokens and instance tokens have different audiences. The gateway keeps
 instance tokens private. It never forwards a gateway bearer to an instance.
 Instance selection comes from the gateway allowlist, never from a tool argument.
+
+## Optional actions
+
+A workspace can register a second transport at `${resource}/actions`. This requires upstream implementation and an explicit [gateway registry entry](../apps/mcp-gateway/README.md#optional-action-connection). The default Canonry engine and its read-only endpoints stay unchanged.
+
+1. Publish protected-resource metadata for the action transport with the same canonical upstream resource and issuer. The gateway binds each token to the exact address used for consent. An action grant can use `/mcp/<workspace ID>/actions` or, when `offerSharedActions` is enabled, `/mcp`. The shared address accepts both read and action grants. Only a fresh request for `read write` with explicit approval at both prompts grants changes. Refresh preserves the original permission limit.
+2. Require fresh consent for `read write offline_access`. Bind the grant, tokens and refresh family to the account. For action profiles, return the consented registry ID as the top-level `actionTenant` and report `read` and `write` while both remain authorized. The gateway requires an exact, case-sensitive ID match at sign-in, after refresh and on each request. Check user permissions on each operation and reject read tokens at the action transport.
+3. Describe reads with `readOnlyHint: true` and `destructiveHint: false`. For a tool that can write, including one that can also preview, use `readOnlyHint: false` and `destructiveHint: true`. Every descriptor on an action connection declares both required scopes, including the profile tool.
+4. Record intent and provide a way to check uncertain outcomes. The gateway never replays tool calls on this connection after session loss. Clients should check saved state before trying again.
 
 ## Discovery and audience
 
@@ -75,7 +84,7 @@ not serve as an identity key. `issuer` and `resource` identify the configured
 instance deployment. They are not a global user identity or a new database UUID.
 The gateway keys users by configured instance identity plus `userId`.
 
-The profile reports effective read authority only. It never returns credentials,
+The default profile reports effective read authority only. It never returns credentials,
 password fields, email assumptions, or general administrative capabilities.
 It requires a named user with instance-wide read access. An ordinary API key
 without a delegated user receives 403. A project-scoped key also receives 403.

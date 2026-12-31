@@ -79,8 +79,17 @@ export const providersRules = [
   decision('packages/contracts/src/telemetry', 'ghostSweep(eventName, withoutProviders, location)', [
     'outcome === (withoutProviders && eventName in ["run.completed", "run.aborted"] && location in ["lax","nyc","chi"])',
   ], ),
-  decision(gateway + 'server', 'permitsGatewayScopes(requested)', [
-    '!outcome === exists(s:string, s in requested && !(s in ["read", "offline_access"]))',
+  decision(gateway + 'server', 'permitsGatewayScopes(requested, actions)', [
+    '!outcome === (("write" in requested) !== actions || (actions && !("read" in requested)) || exists(s:string, s in requested && !(s in ["read", "offline_access", "write"])))',
+  ]),
+  decision(gateway + 'server', 'matchesActionGrant(dedicated, shared, scope, grant, optedIn)', [
+    'outcome === ((!scope && !grant && !dedicated && !optedIn) || (scope && grant && ((dedicated && !shared && !optedIn) || (!dedicated && shared && optedIn))))',
+  ]),
+  decision(gateway + 'server', 'requestsActions(dedicated, shared, write)', [
+    'outcome === (dedicated || (shared && write))',
+  ]),
+  decision(gateway + 'upstream', 'matchesTokenScopes(scopes, actions)', [
+    '!outcome === (!("read" in scopes) || ("write" in scopes) !== actions || exists(s:string, s in scopes && !(s in ["read", "offline_access", "write"])))',
   ]),
   decision(gateway + 'server', 'acceptsGatewayAudience(audience, workspace)', [
     'workspace === undefined ==> outcome === (audience !== undefined)',
@@ -92,8 +101,15 @@ export const providersRules = [
     '!outcome.userFull === (user < 32)',
     '!outcome.globalFull === (total < 1000)',
   ], { output: 'GatewayCapacity' }),
-  decision(gateway + 'proxy', 'catalogReadOnly(readOnly, destructive)', [
-    '!outcome === (readOnly === undefined || readOnly === false || destructive === undefined || destructive === true)',
+  decision(gateway + 'proxy', 'acceptsTool(actions, readOnly, destructive)', [
+    '!actions ==> (!outcome === (readOnly === undefined || readOnly === false || destructive === undefined || destructive === true))',
+    'actions ==> (outcome === (readOnly !== undefined && destructive !== undefined && readOnly !== destructive))',
+  ]),
+  decision(gateway + 'proxy', 'toolTimeoutMs(actions, destructive, normal)', [
+    'actions && destructive === true ? outcome === 420000 : outcome === normal',
+  ], { output: 'number' }),
+  decision(gateway + 'proxy', 'canReplay(method, actions)', [
+    '!outcome === (actions && method === "tools/call")',
   ]),
   decision(gateway + 'proxy', 'canEvictLease(active, grantFull, sameGrant, userFull, sameUser)', [
     '!outcome === (active || (userFull && !sameUser) || (grantFull && !sameGrant))',
