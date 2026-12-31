@@ -800,7 +800,6 @@ importers:
       '@canonry/canonry-integration-traffic':
         specifier: workspace:*
         version: link:../integration-traffic
-    devDependencies:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2

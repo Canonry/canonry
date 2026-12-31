@@ -11,7 +11,7 @@ const buildCommit = readGitCommit()
 export default defineConfig({
   define: {
     ...(buildCommit && { __CANONRY_BUILD_COMMIT__: JSON.stringify(buildCommit) }),
-    __CANONRY_BOT_AUTH_WORKER__: JSON.stringify(buildWebBotAuth(resolve('../integration-cloudflare-worker/src'))),
+    __CANONRY_BOT_AUTH_WORKER__: JSON.stringify(buildWebBotAuth(resolve(import.meta.dirname, '../integration-cloudflare-worker/src'))),
   },
   entry: {
     cli: 'src/cli.ts',
