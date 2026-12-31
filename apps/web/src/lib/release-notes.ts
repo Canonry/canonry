@@ -41,11 +41,14 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
       title: 'One click GSC, GA, Bing setup',
       text: 'Sign in during project setup or in Settings, and your data starts syncing. Read-only, no developer account needed.',
     }, {
-      title: 'See what your AI agent can do with your data',
-      text: 'Once you connect Google or finish a first scan or check, project setup lists prompts to copy into your AI agent, such as the searches you nearly rank for. Open project now takes you to the first report that has data.',
+      title: 'A simpler AI engine step',
+      text: 'AI Visibility setup starts with Gemini and keeps the other engines one click away. One OpenRouter or cloro key covers several AI apps, and you pick which ones each project checks.',
     }, {
-      title: 'Every AI engine in one setup step',
-      text: 'The AI Visibility step now shows every way to check AI answers. One OpenRouter or cloro key covers several engines, and you pick which ones each project uses.',
+      title: 'See what Canonry and your AI agent can do',
+      text: 'After setup, a popup shows the project features and workflows to copy into your AI agent, such as where competitors get cited and your top site fixes. Open it any time with “See what Canonry can do” on the setup page.',
+    }, {
+      title: 'No password on your own computer',
+      text: 'The dashboard opens right away on the computer that runs Canonry. To ask for a password there, set one in Settings.',
     }] : [],
   },
   {

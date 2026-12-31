@@ -108,9 +108,10 @@ widen a stored-only request.
 `config.yaml` under `$CANONRY_CONFIG_DIR` on this machine and never calls the
 server, so run it where the server's config lives. A missing file is a
 `CONFIG_REQUIRED` error, not "nothing to reset". Restart the server afterward:
-until then it still accepts the old password. The dashboard then asks for a new
-password under the first-run rules, so stop any port forwarder first and set it
-right away. `--format json` returns
+until then it still accepts the old password. On the machine that runs it, the
+dashboard then opens without a password until one is set in Settings; elsewhere
+it asks for the root API key and a new password. So stop any port forwarder
+first and set the new password right away. `--format json` returns
 `{ reset, configPath, restartRequired, namedAccounts, nextSteps[] }`; `reset` is
 `false` when no password was set. On an install with named accounts
 (`namedAccounts: true`) the shared password is not used, so clearing it changes
@@ -1617,7 +1618,7 @@ cnry traffic events <project> --path /faq --group-by agent --since 2026-10-26 --
 cnry traffic events <project> --agent openai-searchbot --group-by path --since 2026-10-26 --format json   # which pages one bot read; --agent is the bot ID, or the AI product on ai-referral rows
 cnry traffic events <project> --kind crawler --since 2026-10-26 --limit 5000 --cursor <eventRows.nextCursor> --format json   # next page of rows; repeat the filters, the cursor keeps the first page's window
 cnry traffic pages <project> --since 2026-10-01 --format json   # per page, one window: AI crawler hits (verified apart), search-engine crawler hits, AI user fetches, AI referral arrivals (organic, paid ad clicks and unknown apart), redirect hops counted apart, and cited answers split non-brand / branded / unclassified; the one call for "which cited pages get AI traffic"
-cnry traffic pages <project> --engine chatgpt --format json   # one answer engine in both halves: OpenAI's bots and referrals, and the answers of its sweep providers (openai, cdp:chatgpt, cloro:chatgpt); a figure the operator has no bot or referrer for, and every cited figure of an engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com), is null (— in text): not measured
+cnry traffic pages <project> --engine chatgpt --format json   # one answer engine in both halves: OpenAI's bots and referrals, and the answers of its sweep providers (openai, cdp:chatgpt, cloro:chatgpt, dataforseo:chatgpt); a figure the operator has no bot or referrer for, and every cited figure of an engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com), is null (— in text): not measured
 cnry traffic pages <project> --path /pricing --sort arrivals --format json   # a page and the pages under it; --sort cited|arrivals|user-fetches|crawls (arrivals ranks by organic arrivals), --path-class content,... , --domain <own host> narrows cited pages to one own site (a project domain, or one a sweep's plan froze), --source narrows traffic only; a plan sweep's links join on the sites its plan froze, any other sweep's on the project's domains now
 cnry traffic pages <project> --since 2026-10-01 --limit 100 --cursor <nextCursor> --format json   # next page of rows; the cursor keeps the first page's window and filters, and is refused (evidence-changed) once that window's traffic or sweeps change, its answers would be classed another way, or a change to the project's own sites moves a cited page: read the first page again, or read it with --since <window.since> --until <pagingUntil> to keep routine syncs out of the window
 cnry traffic referral-assessment <project> --start-date 2026-08-01 --end-date 2026-08-31 --burst-threshold 100 --ratio-threshold 3 --limit 100 --format json
