@@ -141,13 +141,6 @@ export async function fetchChatGptMetadata(fetchImpl: FetchLike): Promise<ChatGp
   }
 }
 
-/** S256 PKCE pair. The verifier is 43 base64url characters of randomness. */
-export function createPkcePair(): { verifier: string; challenge: string } {
-  const verifier = crypto.randomBytes(32).toString('base64url')
-  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url')
-  return { verifier, challenge }
-}
-
 export interface AuthorizeUrlInput {
   clientId: string
   redirectUri: string

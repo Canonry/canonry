@@ -93,6 +93,8 @@ export interface BingDataRoutesOptions {
   onSyncRequested?: (runId: string, projectId: string) => void
   /** Resolves the project's Bing credential and selected site, or throws the usual "connect first" errors. */
   requireSite: (project: BingProject) => BingSiteAccess
+  /** `requireSite` for a call that submits something. Refuses the read-only sign-in; `action` names what was refused. */
+  requireWritableSite: (project: BingProject, action: string) => BingSiteAccess
   /** Resolves just the credential (keyword research needs no site). */
   requireCredential: (project: BingProject) => BingCredential
 }
@@ -292,7 +294,7 @@ export async function bingDataRoutes(app: FastifyInstance, opts: BingDataRoutesO
   app.post<{ Params: { name: string }; Body: { sitemapUrl?: string } }>('/projects/:name/bing/sitemaps', async (request): Promise<BingSubmitSitemapResponseDto> => {
     const project = resolveProject(app.db, request.params.name)
     const sitemapUrl = requireHttpUrl(request.body?.sitemapUrl, 'sitemapUrl')
-    const { credential, siteUrl } = opts.requireSite(project)
+    const { credential, siteUrl } = opts.requireWritableSite(project, 'submit sitemaps')
     try {
       await submitFeed(credential, siteUrl, sitemapUrl)
     } catch (err) {

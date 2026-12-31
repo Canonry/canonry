@@ -29,6 +29,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`mcp.md`](mcp.md) | current | operators, agent users, contributors | Stdio and hosted HTTP MCP setup, authentication, tool discovery, and access limits |
 | [`chatgpt-sign-in.md`](chatgpt-sign-in.md) | current | operators | Sign in with ChatGPT for invited people, invitations, and Aero on a person's own ChatGPT plan |
 | [`mcp-gateway-contract.md`](mcp-gateway-contract.md) | current | gateway engineers | Instance OAuth, identity, stored-read policy, modern/legacy transport, and synthetic integration contract |
+| [`../apps/connect/README.md`](../apps/connect/README.md) | implementation | operators, reviewers | Google and Bing sign-in service for installs without their own app: routes, settings, deployment |
 | [`../apps/mcp-gateway/README.md`](../apps/mcp-gateway/README.md) | implementation | operators, reviewers | Independent remote MCP gateway, encrypted routing/auth state, deployment and synthetic review procedure |
 | [`seo-data.md`](seo-data.md) | current | operators, developers | Provider-neutral SEO profiles, explicit refreshes, stored evidence and host-only financial controls |
 | [`report-retirement.md`](report-retirement.md) | current | operators, agents | Alternatives to the retired Report commands in Canonry 7 |

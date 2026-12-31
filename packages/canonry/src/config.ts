@@ -10,7 +10,7 @@ import { AGENT_REASONING_LEVELS, agentAllowViewersSchema, agentModelSchema, agen
 import type { AgentReasoningLevel, SentimentInstallConfigInput } from '@canonry/canonry-config'
 import { isChatGptTokenKey, AGENT_PROVIDER_IDS, ProviderNames, isRetiredAgentProviderId } from '@canonry/canonry-contracts'
 import { seoInstallConfigSchema, type SeoInstallConfig } from '@canonry/canonry-config'
-import type { AgentProviderId, EmbedConfigEntry, ProviderBatchConfig, ProviderPricing, ProviderQuotaPolicy, SchedulableRunKind, WebflowConnectionRecord } from '@canonry/canonry-contracts'
+import type { AgentProviderId, EmbedConfigEntry, GoogleApp, ProviderBatchConfig, ProviderPricing, ProviderQuotaPolicy, SchedulableRunKind, WebflowConnectionRecord } from '@canonry/canonry-contracts'
 import type { BingGrant } from '@canonry/canonry-integration-bing'
 import { isAgentModelAccepted } from './agent/providers.js'
 import { CliError } from './cli-error.js'
@@ -55,6 +55,8 @@ export interface GoogleConnectionConfigEntry {
   accessToken?: string
   refreshToken?: string | null
   tokenExpiresAt?: string | null
+  /** The Google app that signed in, and the only one that can refresh the token. Absent: the app saved in `google`. */
+  googleApp?: GoogleApp
   scopes?: string[]
   /**
    * Project ID that first established this connection. Mirrors the

@@ -80,6 +80,7 @@ import { useRunDetail } from './queries/use-run-detail.js'
 import { useDrawer } from './hooks/use-drawer.js'
 import { useInitialDashboard } from './contexts/dashboard-context.js'
 import { Toaster } from './components/layout/Toaster.js'
+import { FeatureTour } from './components/setup/FeatureTour.js'
 import { AvailableUpdateBadge, ReleaseNotesBadge } from './components/layout/ReleaseNotesBadge.js'
 import { DemoNotice } from './components/layout/DemoNotice.js'
 import { TaskCenter } from './components/layout/TaskCenter.js'
@@ -1010,6 +1011,7 @@ export function RootLayout() {
       ) : null}
 
       <RunNotificationObserver />
+      <FeatureTour />
       <Toaster />
       {agentBarVisible && currentProjectName ? <Suspense fallback={null}><AeroBarHost /></Suspense> : null}
     </div>

@@ -599,7 +599,7 @@ export function domClaims() {
       '(and (or (not resumeProjectName) resumeQueriesQuery_isSuccess) (not (or projectSaving queries_saving competitorsSaving runSaving)))')
     check(setup + 'SetupQueriesForm', 'SetupQueriesForm', 'queries_generate', '(and queries_selectedProvider (not queries_generating))')
     check(setup + 'SetupQueriesForm', 'SetupQueriesForm', 'queries_save', '(not (or queries_saving count__zero))')
-    check(setup + 'AiEnginesSection', 'AiEnginesSection', 'connectionTests_test',
+    check(setup + 'AiEnginesSection', 'EngineStatus', 'connectionTests_test',
       '(and providerReadiness__true connectionNames_length__positive (not (or engines_providerFormVisible connectionTests_testing)))', { branches: true })
     check('pages/RunsPage', 'RunAllConfirmation', 'onConfirm', '(and canWrite (not pending))')
     check('pages/ProjectPage', 'ProjectSweepConfirmation', 'onConfirm',
@@ -702,11 +702,11 @@ export function domClaims() {
       '(and canWrite googleAdsCustomerId (not (or googleAdsSelectionMutation_isPending googleAdsCustomersQuery_isLoading googleAdsCustomersQuery_isError googleAdsSavedCustomerUnavailable)))')
     check(project + 'ConversionIntegrityWorkspace', 'ConversionIntegrityWorkspace', 'saveGtmSelection',
       '(and canWrite gtmAccountId gtmContainerId (or (not gtmWorkspaceId) (not gtmWorkspacesQuery_isLoading)) (not (or gtmSelectionFetchBlocked gtmSavedSelectionUnavailable gtmSelectionMutation_isPending gtmAccountsQuery_isLoading gtmContainersQuery_isLoading)))')
-    check(project + 'BingSection', 'BingSection', 'handleConnect', '(and canWrite (or isAdmin apiKeyInput__trim))')
+    check(project + 'BingSection', 'BingSection', 'handleConnect', '(and canWrite apiKeyInput__trim)')
     check(project + 'BingSection', 'BingFirstSyncCard', 'handleSync', '(and canWrite (not (or running starting)))')
     check(project + 'BingSection', 'BingIndexCard', 'submit', '(and canWrite (not submitting))', { count: 2 })
     check(project + 'BingSection', 'BingIndexCard', 'inspect', '(and canWrite inspectionUrl__trim (not inspecting))')
-    check(project + 'BingSection', 'BingSection', 'handleDisconnect', 'canWrite')
+    check(project + 'BingSection', 'BingSection', 'handleDisconnect', 'canWrite', { count: 2 })
     check(project + 'BingSection', 'BingWorkspace', 'onDisconnect', 'canWrite')
     check(project + 'GbpSection', 'GbpSection', 'handleConnect',
       '(and canWrite isAdmin (not (or isEmbed__called isPublicDemo__called connecting settingsQuery_isLoading)))',
@@ -728,9 +728,9 @@ export function domClaims() {
     check(project + 'GscSection', 'GscWorkspace', 'handleSaveProperty',
       '(and selectedProperty properties__some_siteUrl_equals__selectedProperty (not (or propertiesLoading savingProperty)))', { expand: ['canSaveProperty'] })
     check(project + 'GscSection', 'GscWorkspace', 'handleSync', '(and gscConn_propertyId (not triggerGscSyncMutation_isPending))')
-    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexing', '(not requestingIndexing)', { count: 2 })
-    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexingAllUnindexed', '(not requestingIndexing)')
-    check(project + 'ActivitySection', 'Ga4ConnectForm', 'handleConnect', '(and propertyId__trim keyJson (not connecting))')
+    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexing', '(and (not requestingIndexing) (not builtInSignIn))', { count: 2 })
+    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexingAllUnindexed', '(and (not requestingIndexing) (not builtInSignIn))')
+    check(project + 'Ga4ServiceAccountForm', 'Ga4ServiceAccountForm', 'handleConnect', '(and propertyId__trim keyJson (not connecting))')
     check(project + 'SeoDataSection', 'SeoProfileWorkspace', 'refresh',
       '(and overview_data context_available connection (not (or busy active)))')
     check(project + 'BacklinksSection', 'BacklinksSection', 'handleExtract',

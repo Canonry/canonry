@@ -6,7 +6,35 @@ You can complete the entire setup via the **web dashboard** or the **CLI** — b
 
 ---
 
-## Prerequisites
+## Quick path: sign in with Google
+
+Canonry has its own Google app, so you need no Google Cloud project. Choose **Sign in with Google** in project setup, global **Settings**, or your project’s Search Console report. To have an AI agent do it, open **Use your AI agent or your own Google Cloud project** and copy the prompt. From the CLI, run `canonry google connect <project>`, with `--type ga4` for Analytics.
+
+**More websites, one Google account.** Once one website is connected, other projects show **Use the same Google account** beside Search Console and Google Analytics, in setup and in Settings. Choose it, then pick the property: there is no new sign-in. Canonry stores no email address, so it names the account by the websites that use it. Each website keeps its own connection, so disconnecting one leaves the others working. Removing Canonry in your Google account ends all of them. This needs an administrator. From the CLI:
+
+```bash
+canonry google sign-ins <project>
+canonry google connect <project> --from-project <other-project>
+```
+
+Add `--type ga4` for Analytics.
+
+One-click sign-in works where Canonry is open at an `https` address, or at `http://localhost` on the computer that runs it. At an `https` address, a page first names your server, so you can check that it is yours.
+
+The sign-in passes through `connect.canonry.ai`, which holds the secret of Canonry's Google app. It hands Google's tokens to your server and does not save them. Its host, Google Cloud, keeps performance records of some requests for up to 30 days, without tokens. The [privacy page](https://canonry.ai/privacy) has the details. Your server asks it for a new token about once an hour of use. Your Search Console and Analytics data goes from Google straight to your server. To turn this off, set `CANONRY_GOOGLE_SIGN_IN_SERVICE=off` in the server's environment.
+
+The same sign-in connects [Google Analytics](google-analytics-setup.md), each with its own approval. It can only read. Use your own Google app, set up in the steps below, when you want to:
+
+- submit sitemaps or request indexing
+- connect Google Business Profile, Google Ads or Tag Manager
+- open Canonry over plain `http` from another computer
+- have no Canonry server in the sign-in
+
+An app saved in Settings is used for every new sign-in. A project that already used the built-in sign-in keeps it, and still syncs, until you connect it again. `canonry google status <project>` shows which one a project uses.
+
+---
+
+## Prerequisites for your own Google app
 
 - A Google Cloud project
 - A site verified in [Google Search Console](https://search.google.com/search-console)
@@ -74,16 +102,16 @@ This means you'd need to register a separate redirect URI for **each project** y
 
 ## Step 3 — Configure Canonry with OAuth Credentials
 
-This is a one-time setup that tells canonry your Google OAuth app credentials. You need to do this before connecting any project to GSC.
+This is a one-time setup that tells canonry your Google OAuth app credentials.
 
 ### Web UI
 
 1. Go to **Settings** (gear icon in the sidebar)
-2. Find the **Google Search Console** card
-3. Enter your **Client ID** and **Client Secret**
-4. Click **Configure Google OAuth** (or **Update OAuth app** if already configured)
+2. Find **Your own Google app** and choose **Add your app** (or **Update app**)
+3. Enter your **Client ID** and **Client secret**
+4. Click **Save Google OAuth app**
 
-The card shows "Ready" when credentials are saved.
+The row shows **Configured** when credentials are saved. The same form is in project setup, under **Use your AI agent or your own Google Cloud project**.
 
 ### CLI
 
@@ -111,7 +139,8 @@ canonry bootstrap
 ### MCP
 
 1. Call `canonry_gsc_connect` with the project name and open the returned
-   `authUrl` in your browser to grant Google access.
+   `authUrl` in your browser to grant Google access. Without a saved Google app
+   this is the [built-in sign-in](#quick-path-sign-in-with-google).
 2. With an instance administrator credential, call `canonry_gsc_properties`.
    Pass the exact `siteUrl` you want to `canonry_gsc_set_property`.
 3. Check the saved selection with `canonry_google_connections_list`.

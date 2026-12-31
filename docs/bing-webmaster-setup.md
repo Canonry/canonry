@@ -2,24 +2,35 @@
 
 Canonry connects to Bing Webmaster Tools (WMT) with an API key or with a sign-in. It pulls URL coverage, indexing status, search performance, crawl stats, sitemaps, site settings and keyword search volume, and it submits pages for indexing.
 
-You can connect a project through MCP using the account key saved in Canonry Settings. The CLI also accepts a key directly. Both can also start a [sign-in](#sign-in-instead-of-an-api-key).
+| | One-click sign-in | API key | Your own OAuth client |
+|---|---|---|---|
+| Setup | None | You copy one key. | You register one client for the instance. |
+| Reads Bing data | Yes | Yes | Yes |
+| Submits pages and sitemaps | No | Yes | Yes |
 
-| | API key | Sign-in |
-|---|---|---|
-| Setup | You copy one key. | You register one OAuth client for the instance. |
-| Connection | You save the key in Canonry. | A person approves the access in the browser. Nobody copies a key. |
-| Where you connect | Dashboard, CLI, MCP | CLI, MCP |
-| Use it for | One person | Teams and hosted instances |
-
-If one person uses Canonry, use the API key. It is quicker.
+All three work in the dashboard, the CLI and MCP.
 
 ---
 
-## Prerequisites
+## Quick path: sign in to Bing
+
+Choose **Sign in to Bing** in project setup, global **Settings** or your project's Search Console tab. The first sync starts by itself. If Canonry cannot tell which site is yours, choose it from the list. To have an AI agent do it, open **Use your AI agent, an API key or your own OAuth client** and copy the prompt. From the CLI, run `canonry bing connect <project> --sign-in`.
+
+Your site must be [verified in Bing](#step-1--verify-your-site-in-bing-webmaster-tools).
+
+It works where Canonry is open at an `https` address, or at `http://localhost` on the computer that runs it. At an `https` address, a page first names your server, so you can check that it is yours.
+
+The sign-in passes through `connect.canonry.ai`, which holds the secret of Canonry's Bing app. It hands Bing's tokens to your server and does not save them. The [privacy page](https://canonry.ai/privacy) has the details. Your server asks it for a new token about once an hour of use. Your Bing data goes from Bing straight to your server. To turn this off, set `CANONRY_GOOGLE_SIGN_IN_SERVICE=off` in the server's environment.
+
+An OAuth client saved in Settings is used for every new sign-in. A project that already used the built-in sign-in keeps it until you connect it again.
+
+---
+
+## Prerequisites for an API key or your own OAuth client
 
 - A [Bing Webmaster Tools](https://www.bing.com/webmasters/) account
 - Your site verified in Bing WMT
-- An API key from your Bing WMT account, or an OAuth client for the [sign-in](#sign-in-instead-of-an-api-key)
+- An API key from your Bing WMT account, or an [OAuth client](#sign-in-with-your-own-oauth-client)
 
 ---
 
@@ -58,11 +69,10 @@ This is a one-time setup that stores your Bing API key so canonry can authentica
 ### Web UI
 
 1. Go to **Settings** (gear icon in the sidebar)
-2. Find the **Bing Webmaster Tools** card
-3. Enter your **API Key**
-4. Click **Configure Bing** (or **Update API key** if already configured)
+2. Find **Shared Bing API key** and click **Add API key** (or **Update API key**)
+3. Enter your key and click **Save Bing API key**
 
-The card shows "Ready" when the key is saved.
+The row shows **Configured** when the key is saved.
 
 ### CLI
 
@@ -86,10 +96,10 @@ Saved Bing measurements belong to one site. Disconnecting or selecting another s
 
 ### Web UI
 
-1. Navigate to your project page
-2. The Bing integration section shows your connection status
-3. If connected, select your site from the dropdown of verified sites
-4. Canonry saves the selection and begins pulling coverage data
+1. In project setup, **Settings** or your project's Search Console tab, find Bing Webmaster Tools
+2. Open **Use your AI agent, an API key or your own OAuth client** and click **Use a key**
+3. Enter a key, or leave it blank to use the one in Settings
+4. Choose your site and click **Connect and sync**
 
 ### CLI
 
@@ -108,15 +118,15 @@ canonry bing set-site <project> https://example.com/
 
 ---
 
-## Sign In Instead of an API Key
+## Sign In with Your Own OAuth Client
 
-With a sign-in, a person approves the access to Bing in the browser. Canonry then renews the access itself, until that person revokes it. Bing accepts a Microsoft, Google or Facebook account.
+Use this instead of the one-click sign-in when you also want to submit URLs and sitemaps, or when no Canonry server may take part. A person approves the access to Bing in the browser. Canonry then renews the access itself, until that person revokes it. Bing accepts a Microsoft, Google or Facebook account.
 
 Do steps 1 to 3 one time for each Canonry instance. Do step 4 for each project.
 
 ### 1. Find the Redirect URI
 
-After the sign-in, Bing sends the browser to the Redirect URI of your instance. To see it, run this command:
+After the sign-in, Bing sends the browser to the Redirect URI of your instance. The dashboard shows it under **Your own OAuth client**. Or run this command:
 
 ```bash
 canonry settings
@@ -142,7 +152,7 @@ The two addresses must be exactly the same. One OAuth client has one Redirect UR
 
 ### 3. Save the client in Canonry
 
-An install administrator runs this command:
+An install administrator saves it under **Your own OAuth client** in the dashboard, or runs this command:
 
 ```bash
 canonry settings bing --client-id <CLIENT_ID> --client-secret <CLIENT_SECRET>
@@ -153,6 +163,7 @@ You do not have to restart Canonry. Canonry keeps the client in `config.yaml` an
 ### 4. Sign in
 
 1. Get the address of the sign-in:
+   - **Dashboard:** choose **Sign in to Bing**.
    - **CLI:** run `canonry bing connect <project> --sign-in`.
    - **MCP:** call `canonry_bing_sign_in` with the project name.
 2. Open the address in your browser. It is valid for 15 minutes.
@@ -322,18 +333,18 @@ Bing WMT enforces these limits on URL submissions via the API:
 
 You haven't connected Bing to this project yet.
 
-**UI:** Go to **Settings** and enter your Bing API key, then return to the project page.
+**UI:** Choose **Sign in to Bing** in **Settings** or on the project page.
 
 **CLI:**
 ```bash
-canonry bing connect <project> --api-key <key>
+canonry bing connect <project> --sign-in
 ```
 
 ### `Bing API returned 401 Unauthorized`
 
 Your API key is invalid or expired. Get a fresh key from Bing WMT → Settings → API Access.
 
-**UI:** Go to **Settings**, update the API key in the Bing Webmaster Tools card.
+**UI:** Go to **Settings**, update the **Shared Bing API key**.
 
 **CLI:**
 ```bash

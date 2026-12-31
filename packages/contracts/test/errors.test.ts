@@ -236,7 +236,7 @@ describe('errors that name their cause and next step', () => {
 
   it('connectSteps leads with the dashboard action, then the CLI command with every required input', () => {
     expect(connectSteps('gsc', 'demo')).toBe('Connect Google Search Console from the project. From the CLI: `canonry google connect demo`.')
-    expect(connectSteps('bing', 'demo')).toBe('Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect demo --api-key <key>`.')
+    expect(connectSteps('bing', 'demo')).toBe('Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect demo --sign-in`, or with `--api-key <key>`.')
     expect(connectSteps('traffic-vercel', 'demo')).toBe("Connect Vercel from the project's Server traffic tab. From the CLI: `canonry traffic connect vercel demo --project-id <prj> --team-id <team> --token-file <path>`.")
     // GA4 connects with a service account key, or through Google sign-in and then a property.
     expect(connectSteps('ga4', 'demo')).toBe('Connect Google Analytics 4 from the project. From the CLI: `canonry ga connect demo --property-id <id> --key-file <path>` with a service account key, or `canonry google connect demo --type ga4`, then `canonry ga connect demo --property-id <id>`.')
@@ -249,7 +249,7 @@ describe('errors that name their cause and next step', () => {
 
   it('connectSteps shell-quotes a real name, keeps <project> when the name is unknown, and says Reconnect for a broken connection', () => {
     expect(connectSteps('gbp', "Acme's site")).toBe("Connect Google Business Profile from the project. From the CLI: `canonry gbp connect 'Acme'\\''s site'`.")
-    expect(connectSteps('bing')).toBe('Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect <project> --api-key <key>`.')
+    expect(connectSteps('bing')).toBe('Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect <project> --sign-in`, or with `--api-key <key>`.')
     expect(connectSteps('gbp', 'demo', { reconnect: true })).toBe('Reconnect Google Business Profile from the project. From the CLI: `canonry gbp connect demo`.')
     expect(connectSteps('openai-ads', 'demo', { reconnect: true })).toBe('Reconnect it from the CLI: `canonry ads connect demo --api-key <sdk-key>`.')
   })

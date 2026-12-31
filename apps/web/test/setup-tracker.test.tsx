@@ -1,7 +1,7 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { RunKinds, onboardingTelemetryEventSchema, projectSetupDtoSchema, type ProjectSetupDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSetupQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
 
@@ -9,6 +9,7 @@ import { heyClient } from '../src/api.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
+import { closeFeatureTour, readFeatureTour, resetFeatureTour } from '../src/lib/feature-tour.js'
 import { getToasts } from '../src/lib/toast-store.js'
 import { markOnboardingRunLaunched } from '../src/lib/onboarding-telemetry.js'
 import { ProjectSetupTracker } from '../src/pages/ProjectSetupTracker.js'
@@ -21,8 +22,8 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   return {
     ...actual,
     useNavigate: () => navigate,
-    Link: ({ children, to, search, className }: { children: ReactNode; to: string; search?: { siteHealthRunId?: string }; className?: string }) => (
-      <a href={search?.siteHealthRunId ? `${to}?siteHealthRunId=${encodeURIComponent(search.siteHealthRunId)}` : to} className={className}>{children}</a>
+    Link: ({ children, to, search, className, onClick }: { children: ReactNode; to: string; search?: { siteHealthRunId?: string }; className?: string; onClick?: (event: MouseEvent) => void }) => (
+      <a href={search?.siteHealthRunId ? `${to}?siteHealthRunId=${encodeURIComponent(search.siteHealthRunId)}` : to} className={className} onClick={event => { event.preventDefault(); onClick?.(event) }}>{children}</a>
     ),
   }
 })
@@ -44,6 +45,8 @@ afterEach(() => {
   cleanup()
   navigate.mockReset()
   window.sessionStorage.clear()
+  window.localStorage.removeItem('canonry:featureTourSeen')
+  resetFeatureTour()
 })
 
 const PROJECT = 'canonry-ai'
@@ -94,6 +97,7 @@ function renderTracker(options: {
     if (path === `/api/v1/projects/${PROJECT}`) {
       return jsonResponse({ id: 'project-1', name: PROJECT, displayName: 'Canonry', canonicalDomain: 'canonry.ai', country: 'US', language: 'en' })
     }
+    if (path.endsWith('/google/connections')) return jsonResponse([])
     return jsonResponse({})
   })
   onTestFinished(restore)
@@ -166,7 +170,7 @@ test('a partial scan with a score gives the recorded depth limit in plain words'
 test('a new project leads with the free audit scan and keeps AI Visibility beside it, with no optional or skipped steps', async () => {
   renderTracker({ setup: setupRead() })
 
-  expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   // The stored domain is raw; the page shows the normalized host.
   expect(screen.getByText('Canonry · canonry.ai')).toBeTruthy()
   expect(within(row('Website')).getByText('canonry.ai · United States · English')).toBeTruthy()
@@ -176,6 +180,7 @@ test('a new project leads with the free audit scan and keeps AI Visibility besid
   const ai = row('AI Visibility')
   expect(within(ai).getByText('Whether AI answers mention Canonry and cite canonry.ai. Needs an AI engine.')).toBeTruthy()
 
+  expect(screen.getAllByRole('heading', { level: 2 }).slice(0, 5).map(heading => heading.textContent)).toEqual(['Website', 'Agent Readiness', 'Google Search Console and Analytics', 'Bing Webmaster Tools', 'AI Visibility'])
   expect(primaryActions().map(action => action.textContent)).toEqual(['Run audit scan'])
   expect(within(ai).getByRole('button', { name: 'Connect an AI engine' }).classList.contains('bg-accent')).toBe(false)
   expect(screen.queryByText(/optional|skipped|skip/i)).toBeNull()
@@ -593,6 +598,8 @@ test.each([
   renderTracker({ setup: setupRead({ aiVisibility: { blockedBy, engines: blockedBy === 'no_engine' ? [] : ['openrouter'] } }) })
   fireEvent.click(await within(await findRow('AI Visibility')).findByRole('button', { name: action }))
   expect((await screen.findByTestId('setup-panel')).getAttribute('data-initial-step')).toBe(step)
+  // Naming the open row in the address must not send the page back to its top.
+  expect(navigate).toHaveBeenLastCalledWith(expect.objectContaining({ to: '/setup', resetScroll: false }))
 })
 
 test.each([
@@ -682,4 +689,86 @@ test.each([
   const second = renderTracker({ setup: read })
   await findRow('AI Visibility')
   expect(telemetry(second.requests)).toEqual([])
+})
+
+test('the way out follows the data this project has', async () => {
+  const google = (propertyId: string | null) => (path: string) => path.endsWith('/google/connections')
+    ? jsonResponse([{ id: 'gsc', domain: 'canonry.ai', connectionType: 'gsc', propertyId, scopes: [], createdAt: '2026-12-30', updatedAt: '2026-12-30' }])
+    : path.endsWith('/runs') ? jsonResponse([]) : undefined
+  const exit = () => screen.getByRole('link', { name: 'Open project' }).getAttribute('href')
+  // Signed in, but no property chosen: there is nothing to read yet.
+  renderTracker({ setup: setupRead(), onRequest: google(null) })
+  await screen.findByRole('button', { name: 'Choose property' })
+  expect(exit()).toBe('/projects/$projectName')
+  expect(primaryActions().map(action => action.textContent)).toEqual(['Run audit scan'])
+  cleanup()
+
+  renderTracker({ setup: setupRead(), onRequest: google('sc-domain:canonry.ai') })
+  await waitFor(() => expect(exit()).toBe('/projects/$projectName/search-console'))
+  // With data in the project, going there is the main action.
+  expect(primaryActions().map(action => action.textContent)).toEqual(['Open project'])
+})
+
+test('leaving setup opens the feature tour', async () => {
+  renderTracker({ setup: setupRead() })
+  const open = await screen.findByRole('link', { name: 'Open project' })
+  // A click that opens another tab leaves the tour for later.
+  fireEvent.click(open, { metaKey: true })
+  expect(readFeatureTour()).toBeNull()
+  fireEvent.click(open)
+  expect(readFeatureTour()).toEqual({ projectName: PROJECT, domain: 'canonry.ai' })
+  closeFeatureTour()
+  // It never opens by itself again, but the button on the page always opens it.
+  fireEvent.click(open)
+  expect(readFeatureTour()).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'See what Canonry can do' }))
+  expect(readFeatureTour()).toEqual({ projectName: PROJECT, domain: 'canonry.ai' })
+})
+
+test('the feature tour opens when setup finishes here, not on setup that was already finished', async () => {
+  let complete = true
+  renderTracker({ setup: () => jsonResponse(setupRead({ complete })) })
+  await screen.findByRole('link', { name: 'Open project' })
+  expect(readFeatureTour()).toBeNull()
+  cleanup()
+
+  complete = false
+  const { queryClient } = renderTracker({ setup: () => jsonResponse(setupRead({ complete })) })
+  await screen.findByText('You can finish these steps later.')
+  expect(readFeatureTour()).toBeNull()
+  complete = true
+  await queryClient.invalidateQueries()
+  await waitFor(() => expect(readFeatureTour()?.projectName).toBe(PROJECT))
+})
+
+test('a data source’s row folds only once its last sync finished', async () => {
+  const google = (analytics: string) => (path: string) => {
+    if (path.endsWith('/google/connections')) return jsonResponse([{ id: 'gsc', domain: 'canonry.ai', connectionType: 'gsc', propertyId: 'sc-domain:canonry.ai', scopes: [], createdAt: '2026-12-30', updatedAt: '2026-12-30' }])
+    if (path.endsWith('/ga/status')) return jsonResponse({ connected: true, propertyId: '123' })
+    if (path.includes('/runs?')) return jsonResponse([{ id: 'run', projectId: 'project-1', kind: 'sync', status: analytics, error: null, createdAt: '2026-12-30' }])
+    return undefined
+  }
+  renderTracker({ setup: setupRead(), onRequest: google('failed') })
+  // A failed sync stays in view, with the button that tries it again.
+  expect(await screen.findAllByText('The last sync failed.')).toHaveLength(2)
+  expect(screen.getAllByRole('button', { name: 'Sync now' })).toHaveLength(2)
+  cleanup()
+
+  renderTracker({ setup: setupRead(), onRequest: google('completed') })
+  const details = await screen.findByRole('button', { name: /^Details/ })
+  expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
+  fireEvent.click(details)
+  expect(screen.getAllByRole('button', { name: 'Sync now' })).toHaveLength(2)
+  cleanup()
+
+  // Bing alone: the same fold, and a way out to the Bing report.
+  renderTracker({ setup: setupRead(), onRequest: path => {
+    if (path.endsWith('/bing/status')) return jsonResponse({ connected: true, domain: 'canonry.ai', siteUrl: 'https://canonry.ai/', authMethod: 'oauth', createdAt: null, updatedAt: null })
+    if (path.includes('/runs?')) return jsonResponse([{ id: 'run', projectId: 'project-1', kind: 'bing-sync', status: 'completed', error: null, createdAt: '2026-12-30' }])
+    return undefined
+  } })
+  expect(await screen.findByRole('button', { name: /^Details\s*for Bing$/ })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
+  expect(screen.getByRole('link', { name: 'Open project' }).getAttribute('href')).toBe('/projects/$projectName/search-console')
+  expect(primaryActions().map(action => action.textContent)).toEqual(['Open project'])
 })

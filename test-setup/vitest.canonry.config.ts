@@ -45,7 +45,7 @@ const runtimeSuites = new Set([
   'server-config-refusals', 'server-embed', 'server-host-validation', 'server-install-state',
   'server-listen-lifecycle', 'server-not-found-machine-paths', 'server-provider-connection-test',
   'server-provider-reload', 'server-provider-reload-batches', 'server-provider-settings',
-  'session-setup-authority', 'session-setup-token', 'site-audit-recovery',
+  'session-local-access', 'session-setup-authority', 'session-setup-token', 'site-audit-recovery',
   'site-audit-recovery-telemetry', 'sync-claim-server', 'sync-outcome', 'sync-outcome-server',
   'telemetry-disabled-server', 'topics-cli', 'traffic-commands', 'update-check', 'wordpress-commands',
 ])

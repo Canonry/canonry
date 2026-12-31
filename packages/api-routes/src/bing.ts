@@ -3,7 +3,7 @@ import { eq, and, desc, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
 import { validationError, integrationNotConnected, notConnectedRefusal, runCancelled, shellQuote, notFound, RunKinds, RunStatuses, RunTriggers, describeError, parseDecimalInteger, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
-import { AppError, bingAuthMethod, bingConnectRequestSchema, bingProjectSiteUrl, bingSignInOutcome, bingSiteUrlSchema, forbidden, operationInProgress, batchItemErrorCode, batchItemRefusal, batchItemSent, BatchItemErrorCodes, type BatchItemErrorCode } from '@canonry/canonry-contracts'
+import { AppError, BingApps, bingAuthMethod, bingConnectRequestSchema, bingOwnAccessNeeded, bingProjectSiteUrl, bingSignInOutcome, bingSiteUrlSchema, forbidden, operationInProgress, batchItemErrorCode, batchItemRefusal, batchItemSent, BatchItemErrorCodes, type BatchItemErrorCode } from '@canonry/canonry-contracts'
 import { requireInstanceAdministrator } from './auth.js'
 import { madeByAnotherProject, ownsConnectionAlone, resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -197,11 +197,19 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     return { credential: requireCredential(project), siteUrl: conn.siteUrl }
   }
 
+  /** The site of a connection that may also submit to Bing, which Canonry's own read-only app may not. */
+  function requireWritableSite(project: BingProject, action: string) {
+    const connection = requireConnection(requireConnectionStore(), project.canonicalDomain)
+    if (connection.oauth?.app === BingApps.canonry) throw bingOwnAccessNeeded(action, project.name)
+    return requireSite(project)
+  }
+
   await bingDataRoutes(app, {
     claimScheduledSync: opts.claimScheduledSync,
     onSyncRequested: opts.onSyncRequested,
     requireCredential,
     requireSite,
+    requireWritableSite,
   })
 
   await bingSignInRoutes(app, {
@@ -353,6 +361,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       domain: project.canonicalDomain,
       siteUrl: conn?.siteUrl ?? null,
       authMethod: bingAuthMethod(Boolean(conn?.apiKey), Boolean(conn?.oauth)),
+      bingApp: conn?.oauth ? conn.oauth.app ?? BingApps.own : null,
       createdAt: conn?.createdAt ?? null,
       updatedAt: conn?.updatedAt ?? null,
     }
@@ -785,7 +794,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     Body: { urls?: string[]; allUnindexed?: boolean }
   }>('/projects/:name/bing/request-indexing', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const conn = requireSite(project)
+    const conn = requireWritableSite(project, 'submit URLs')
 
     let urlsToSubmit: string[] = request.body?.urls ?? []
 

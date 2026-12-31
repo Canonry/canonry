@@ -95,6 +95,16 @@ rule(400, 'googleOAuthNotConfigured', 'target', 'VALIDATION_ERROR', ({ target })
   const remediation = ['googleOAuthSetupSteps', target]
   return [[remediation], { reason: 'google-oauth-not-configured', remediation }]
 })
+for (const id of ['googleSignInNeedsSafeAddress', 'builtInGoogleSignInOff']) {
+  rule(400, id, 'target', 'VALIDATION_ERROR', ({ target }) => {
+    const remediation = [['googleOAuthSetupSteps', target]]
+    return [remediation, { reason: 'google-oauth-not-configured', remediation }]
+  })
+}
+rule(400, 'googleOwnAppNeeded', 'action projectName ownAppSaved', 'VALIDATION_ERROR', ({ action, projectName, ownAppSaved }) => {
+  const remediation = ['ownGoogleAppSteps', projectName, ownAppSaved]
+  return [[action, remediation], { reason: 'google-own-app-needed', remediation }]
+})
 // This higher-order helper keeps whichever refusal its caller supplied.
 rule(null, 'notConnectedRefusal', 'factory cause integration projectName', 'caller', ({ cause, integration, projectName }) => {
   const remediation = ['connectSteps', integration, projectName]
@@ -139,7 +149,7 @@ function project(node, scope) {
   if (ts.isTemplateExpression(node)) return new Template(node.templateSpans.map(span => read(span.expression)))
   if (ts.isCallExpression(node)) {
     const helper = name(node.expression)
-    assert.ok(!node.questionDotToken && ['activeRunRemediation', 'googleOAuthSetupSteps', 'connectSteps', 'shellQuote'].includes(helper))
+    assert.ok(!node.questionDotToken && ['activeRunRemediation', 'googleOAuthSetupSteps', 'connectSteps', 'ownGoogleAppSteps', 'shellQuote'].includes(helper))
     return [helper, ...node.arguments.map(read)]
   }
   if (ts.isBinaryExpression(node)) {
@@ -292,7 +302,7 @@ export function errorSites() {
   const sites = []
   for (const { tree } of proofSources([{ file }])) {
     const bindings = declarations(tree)
-    for (const key of ['AppError', 'activeRunRemediation', 'connectSteps', 'googleOAuthSetupSteps', 'shellQuote',
+    for (const key of ['AppError', 'activeRunRemediation', 'connectSteps', 'googleOAuthSetupSteps', 'ownGoogleAppSteps', 'shellQuote',
       'PROVIDER_RATE_LIMITED_REASON', 'PROVIDER_SETUP_STEPS', ...policy.keys()]) assert.equal(bindings.get(key), 1, key)
     assert.ok(!bindings.has('undefined') && !bindings.has('Error'))
     const globals = new Map()

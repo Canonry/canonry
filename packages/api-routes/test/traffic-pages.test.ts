@@ -457,7 +457,7 @@ describe('GET /projects/:name/traffic/pages', () => {
     // OpenAI runs no search-engine crawler, so that figure is not measured.
     const chatgpt = await readBody(`${WINDOW}&engine=chatgpt`)
     expect(chatgpt.filters.engine).toBe('chatgpt')
-    expect(chatgpt.scope.engine).toEqual({ label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt'] })
+    expect(chatgpt.scope.engine).toEqual({ label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt', 'dataforseo:chatgpt'] })
     expect(chatgpt.pages).toEqual([
       {
         path: '/pricing', pathClass: 'content',
@@ -489,7 +489,7 @@ describe('GET /projects/:name/traffic/pages', () => {
 
     // Gemini: Google's rows, Googlebot still a search engine, and gemini's answers in both sweeps.
     const gemini = await readBody(`${WINDOW}&engine=gemini`)
-    expect(gemini.scope.engine).toEqual({ label: 'Gemini', operator: 'Google', sweepProviders: ['gemini', 'cloro:gemini'] })
+    expect(gemini.scope.engine).toEqual({ label: 'Gemini', operator: 'Google', sweepProviders: ['gemini', 'cloro:gemini', 'dataforseo:gemini'] })
     expect(gemini.pages).toEqual([
       {
         path: '/pricing', pathClass: 'content',
@@ -1497,7 +1497,7 @@ describe('GET /projects/:name/traffic/pages', () => {
     const chatgpt = await readBody(`${WINDOW}&engine=chatgpt`)
     expect(chatgpt.scope).toEqual({
       mode: 'advanced', planRevision: 1, queryClassBasis: 'plan-assignments', unavailableDimensions: ['property', 'target', 'market'],
-      engine: { label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt'] },
+      engine: { label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt', 'dataforseo:chatgpt'] },
     })
     expect(rows(chatgpt)).toEqual([
       // openai's branded answer counts under both classes the plan assigns its query.

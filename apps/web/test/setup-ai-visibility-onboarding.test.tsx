@@ -8,6 +8,7 @@ import { querySnapshotDtoSchema, runDetailDtoSchema, RunKinds, type ProviderConn
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { AccountProvider, type ApiKeyAccess } from '../src/contexts/account-context.js'
 import { heyClient } from '../src/api.js'
+import type { ProviderStatusVm } from '../src/view-models.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { clearOnboardingRunLaunched, readOnboardingLaunchedRun } from '../src/lib/onboarding-telemetry.js'
 import { getToasts } from '../src/lib/toast-store.js'
@@ -79,8 +80,12 @@ function renderProjectSetup(options: {
   previewResponse?: () => Response | Promise<Response>
   includeLocalProvider?: boolean
   /** More connections that still need setup, as `/settings` lists them. */
-  extraProviders?: Array<{ name: string; displayName: string }>
+  extraProviders?: Array<Pick<ProviderStatusVm, 'name' | 'displayName' | 'kind' | 'profiles' | 'keyLabel'>>
   openRouter?: boolean
+  /** Answers the project update that saves its engines. */
+  projectUpdates?: boolean
+  /** The engines the server has once an agent or another tab changed them after this page read the project. */
+  providersChangedElsewhere?: string[]
   /** Replaces the administrator settings read (the OpenRouter catalog source). */
   settingsResponse?: () => Response | Promise<Response>
   /** Answers `POST /projects/:name/queries/generate`. */
@@ -145,8 +150,9 @@ function renderProjectSetup(options: {
   let canonicalQueryCount = options.complete ? 1 : 0
   const restore = mockFetch(async (url, init) => {
     requests.push({ path: pathOf(url), method: init?.method, body: init?.body })
-    if (options.openRouter && pathOf(url) === `/api/v1/projects/${encodeURIComponent(project.project.name)}`) {
+    if ((options.openRouter || options.projectUpdates) && pathOf(url) === `/api/v1/projects/${encodeURIComponent(project.project.name)}`) {
       if (init?.method === 'PUT') Object.assign(project.project, JSON.parse(String(init.body)))
+      else if (options.providersChangedElsewhere) return jsonResponse({ ...project.project, providers: options.providersChangedElsewhere })
       return jsonResponse(project.project)
     }
     if (pathOf(url) === '/api/v1/projects' || pathOf(url).split('?')[0] === '/api/v1/runs') return jsonResponse([])
@@ -187,7 +193,7 @@ function renderProjectSetup(options: {
       <AccountProvider account={null} apiKey={options.apiKey}>
         <DashboardProvider value={fixture}>
           {options.panel
-            ? <AiVisibilitySetupPanel projectName={project.project.name} initialStep={panel.initialStep} hasBaseline={options.panelHasBaseline} onClose={panel.onClose} onLaunched={panel.onLaunched} />
+            ? <ul><li><AiVisibilitySetupPanel projectName={project.project.name} initialStep={panel.initialStep} hasBaseline={options.panelHasBaseline} onClose={panel.onClose} onLaunched={panel.onLaunched} /></li></ul>
             : <SetupPage visibilityProjectName={options.projectScoped === false ? undefined : project.project.name} />}
         </DashboardProvider>
       </AccountProvider>
@@ -217,16 +223,11 @@ function renderProjectSetup(options: {
 
 test('picks and saves several OpenRouter models in the AI engine step before allowing the first check', async () => {
   const { requests, projectName } = renderProjectSetup({ panel: true, openRouter: true, projectProviders: [], readyProviderNames: [], queryResponse: () => jsonResponse([{ id: 'query-1', query: 'best local dentist' }]) })
-  expect(await screen.findByText('Choose models')).toBeTruthy()
-  expect(screen.getByRole('heading', { name: 'AI engines' })).toBeTruthy()
-  expect(screen.queryByLabelText('Provider to connect')).toBeNull()
-  expect(screen.queryByLabelText('API key')).toBeNull()
-  // The models are picked right here: one picker with no Add models step, and
-  // changing the key stays a secondary action.
+  // A saved key with no models yet opens by itself on what is missing: the models.
   const picker = await screen.findByRole('group', { name: 'Choose OpenRouter models' })
+  expect(screen.getByRole('button', { name: 'OpenRouter' }).getAttribute('aria-expanded')).toBe('true')
   expect(screen.queryByRole('button', { name: 'Add models', exact: true })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save engines' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Connect another engine' })).toBeTruthy()
   fireEvent.click(within(picker).getByRole('checkbox', { name: 'Model A' }))
   fireEvent.click(within(picker).getByRole('checkbox', { name: 'Model B' }))
   fireEvent.click(within(picker).getByRole('button', { name: 'Save 2 models' }))
@@ -240,7 +241,6 @@ test('picks and saves several OpenRouter models in the AI engine step before all
   // The saved models are named from OpenRouter's catalog, not by raw ID.
   const engines = await screen.findByRole('list', { name: 'Saved AI engines' })
   expect(within(engines).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Model AOpenRouter', 'Model BOpenRouter'])
-  expect(screen.queryByText('Choose models')).toBeNull()
   expect(screen.queryByRole('group', { name: 'Choose OpenRouter models' })).toBeNull()
 
   // On through the saved queries to the check, which can now start.
@@ -265,11 +265,7 @@ test('a corrected OpenRouter key refreshes the model list without leaving the st
   const settingsLink = screen.getByRole('link', { name: 'Settings' })
   expect(settingsLink.getAttribute('target')).toBe('_blank')
 
-  fireEvent.click(screen.getByRole('button', { name: 'Connect another engine' }))
-  // OpenRouter is already connected: no free-tier pitch, and the OpenRouter
-  // form says how it bills.
-  expect(screen.queryByRole('heading', { name: 'Connect Gemini' })).toBeNull()
-  fireEvent.change(screen.getByLabelText('Provider to connect'), { target: { value: 'openrouter' } })
+  fireEvent.click(screen.getByText('Change key', { selector: 'summary' }))
   expect(await screen.findByPlaceholderText('Leave blank to keep the saved key')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('Replace API key'), { target: { value: 'sk-or-v1-corrected' } })
   models = [{ id: 'vendor/model-a', displayName: 'Model A' }]
@@ -300,12 +296,17 @@ test('shows the model list loading, and a failed read offers Retry', async () =>
 })
 
 test('the tracker panel shows one step at a time under the row: the AI engine, then queries, with no page header or skip', async () => {
+  const scrolled: Array<[string, unknown]> = []
+  HTMLElement.prototype.scrollIntoView = function (options) { scrolled.push([this.tagName, options]) }
+  onTestFinished(() => { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView })
   const { panel } = renderProjectSetup({ panel: true, providerReady: false })
 
   // The tracker row is the panel's heading, so a step's sections sit one level below it.
-  const engines = await screen.findByRole('heading', { level: 3, name: 'AI engines' })
+  const engines = await screen.findByRole('heading', { level: 3, name: 'Connect an AI engine' })
   // The panel replaced the button that opened it, so its first heading takes the focus.
   await waitFor(() => expect(document.activeElement).toBe(engines))
+  // The panel is taller than that button, so its row moves to the top of the screen, once.
+  await waitFor(() => expect(scrolled).toEqual([['LI', { block: 'start' }]]))
   const steps = screen.getByRole('list', { name: 'AI Visibility steps' })
   expect(within(steps).getAllByRole('listitem').map(item => [item.textContent, item.getAttribute('aria-current')])).toEqual([
     ['1AI engine', 'step'],
@@ -315,7 +316,11 @@ test('the tracker panel shows one step at a time under the row: the AI engine, t
   expect(screen.queryByRole('heading', { name: 'Add queries' })).toBeNull()
   expect(screen.queryAllByRole('heading', { level: 1 })).toEqual([])
   expect(screen.queryByRole('list', { name: 'Setup progress' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Save connection' })).toBeTruthy()
+  // Starting from nothing, Gemini is open and ready for its key.
+  expect(screen.getByRole('button', { name: 'Gemini' }).getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByLabelText('API key')).toBeTruthy()
+  // A free key saves and tests, but a check needs billing, so the way to turn it on is here.
+  expect(screen.getByRole('link', { name: 'add a payment method with Google' }).getAttribute('href')).toBe('https://aistudio.google.com/projects')
   // Not starting AI Visibility is the skip, so the panel offers none.
   for (const name of ['Reset unsaved fields', 'Finish without AI Visibility', 'Skip for now']) {
     expect(screen.queryByRole('button', { name })).toBeNull()
@@ -325,13 +330,13 @@ test('the tracker panel shows one step at a time under the row: the AI engine, t
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
   const queries = await screen.findByRole('heading', { level: 3, name: 'Add queries' })
   await waitFor(() => expect(document.activeElement).toBe(queries))
-  expect(screen.queryByRole('heading', { name: 'AI engines' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Connect an AI engine' })).toBeNull()
   expect(within(steps).getByText('Queries').closest('li')?.getAttribute('aria-current')).toBe('step')
   expect(screen.getByRole('textbox', { name: 'Queries (one per line)' })).toBeTruthy()
 
   // Back steps through the panel before it hands the row back to the tracker; nothing navigates.
   fireEvent.click(await screen.findByRole('button', { name: 'Back' }))
-  expect(await screen.findByRole('heading', { level: 3, name: 'AI engines' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 3, name: 'Connect an AI engine' })).toBeTruthy()
   expect(panel.onClose).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
   expect(panel.onClose).toHaveBeenCalledTimes(1)
@@ -396,10 +401,8 @@ test('allows a project-scoped write key to configure its exact project', async (
   expect(screen.queryByText(/for administrators/i)).toBeNull()
   expect(screen.getByRole('button', { name: /administrator/ })).toBeTruthy()
   expect(screen.queryByText('Not connected')).toBeNull()
-  expect(screen.queryByLabelText('Provider to connect')).toBeNull()
+  expect(screen.queryByRole('group', { name: 'AI engine choices' })).toBeNull()
   expect(screen.queryByRole('link', { name: 'Open provider settings' })).toBeNull()
-  expect(screen.queryByRole('heading', { name: 'Connect Gemini' })).toBeNull()
-  expect(screen.queryByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeNull()
 })
 
 test('keeps Gemini onboarding guidance out of administrator-only setup for a read-only key', async () => {
@@ -410,43 +413,38 @@ test('keeps Gemini onboarding guidance out of administrator-only setup for a rea
     apiKey: { id: 'read-only-key', scopes: ['read'], projectId: null, readOnly: true },
   })
   expect(await screen.findByText('Set up AI Visibility is for administrators')).toBeTruthy()
-  expect(screen.queryByRole('heading', { name: 'Connect Gemini' })).toBeNull()
-  expect(screen.queryByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeNull()
   expect(screen.queryByLabelText('API key')).toBeNull()
 })
 
-test('keeps provider-switch keyboard focus while resetting credentials and advanced fields', async () => {
+test('asks before switching engines drops a typed key, and each engine opens on empty fields', async () => {
   const { requests } = renderProjectSetup({ panel: true, providerReady: false, includeLocalProvider: true })
   // A query drafted on the next step survives everything the provider form does.
   fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
   fireEvent.change(await screen.findByLabelText('Queries (one per line)'), { target: { value: 'keep this query draft' } })
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-  fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'synthetic-gemini-key' } })
-  const advanced = screen.getByText('Advanced provider settings').closest('details')!
-  advanced.open = true
-  fireEvent.change(screen.getByLabelText('Model (optional)'), { target: { value: 'gemini-test-model' } })
-  fireEvent.change(screen.getByPlaceholderText('Concurrent'), { target: { value: '3' } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Gemini' }))
+  fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'synthetic-gemini-key' } })
 
-  const selector = screen.getByLabelText('Provider to connect') as HTMLSelectElement
-  selector.focus()
-  fireEvent.change(selector, { target: { value: 'Claude' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Claude' }))
   fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
   expect(screen.getByLabelText('API key')).toHaveProperty('value', 'synthetic-gemini-key')
-  fireEvent.change(selector, { target: { value: 'Claude' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Claude' }))
   fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Provider to connect')))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Claude' }).getAttribute('aria-expanded')).toBe('true'))
+  // The dialog and the old form are gone, so the keyboard carries on from the engine now open.
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Claude' })))
+  expect(screen.getByRole('button', { name: 'Gemini' }).getAttribute('aria-expanded')).toBe('false')
   expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('')
-  expect((screen.getByLabelText('Model (optional)') as HTMLInputElement).value).toBe('')
-  expect((screen.getByPlaceholderText('Concurrent') as HTMLInputElement).value).toBe('')
-  expect(screen.getByText('Advanced provider settings').closest('details')?.open).toBe(false)
 
-  fireEvent.change(screen.getByLabelText('Provider to connect'), { target: { value: 'local' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Your own model' }))
   fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'http://localhost:11434/v1' } })
-  fireEvent.change(screen.getByLabelText('Provider to connect'), { target: { value: 'Gemini' } })
+  // Pressing the open engine again changes nothing: until one is connected, its form is the step.
+  fireEvent.click(screen.getByRole('button', { name: 'Your own model' }))
+  expect((screen.getByLabelText('Base URL') as HTMLInputElement).value).toBe('http://localhost:11434/v1')
+  fireEvent.click(screen.getByRole('button', { name: 'Gemini' }))
   fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
-  await waitFor(() => expect(screen.getByLabelText('Provider to connect')).toHaveProperty('value', 'Gemini'))
-  fireEvent.change(screen.getByLabelText('Provider to connect'), { target: { value: 'local' } })
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Provider to connect')))
+  await waitFor(() => expect(screen.queryByLabelText('Base URL')).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: 'Your own model' }))
   expect((screen.getByLabelText('Base URL') as HTMLInputElement).value).toBe('')
   expect(requests.filter(request => request.method === 'PUT')).toEqual([])
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -511,7 +509,7 @@ test('uses project-readable provider readiness for a cold scoped-writer setup', 
   expect(requests).not.toContain('/api/v1/settings')
   expect(requests).not.toContain('/api/v1/cdp/status')
   expect(screen.queryByLabelText('API key')).toBeNull()
-  expect(screen.queryByLabelText('Provider to connect')).toBeNull()
+  expect(screen.queryByRole('group', { name: 'AI engine choices' })).toBeNull()
   expect(screen.queryByRole('link', { name: 'Open provider settings' })).toBeNull()
   await waitFor(() => expect((screen.getByRole('button', { name: 'Run check' }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'Run check' }))
@@ -695,21 +693,20 @@ test('lets a project save queries before an engine is connected, then the check 
   const connect = screen.getByRole('button', { name: 'Connect an AI engine' })
   expect(connect.classList.contains('bg-accent')).toBe(true)
   fireEvent.click(connect)
-  expect(await screen.findByRole('heading', { name: 'AI engines' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: 'Connect an AI engine' })).toBeTruthy()
   const steps = screen.getByRole('list', { name: 'AI Visibility steps' })
   expect(within(steps).getAllByRole('listitem').map(item => item.textContent)).toEqual(['1AI engine', '·Queries, done', '·3First check'])
 })
 
 test('offers provider setup before queries and keeps the draft after saving and refreshing readiness', async () => {
   const { requests, markProviderReady } = renderProjectSetup({ panel: true, providerReady: false })
-  expect(await screen.findByText('Not connected')).toBeTruthy()
   // The engine is the panel's first step; queries wait on the next one.
-  expect(screen.getByRole('heading', { name: 'AI engines' })).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: 'Gemini' }))
   expect(screen.queryByRole('heading', { name: 'Add queries' })).toBeNull()
-  const saveConnection = screen.getByRole('button', { name: 'Save connection' }) as HTMLButtonElement
-  expect(saveConnection.disabled).toBe(true)
-  expect(saveConnection.parentElement).toBe(screen.getByRole('button', { name: 'Refresh connections' }).parentElement)
-  expect(screen.getByText('Advanced provider settings').closest('details')?.open).toBe(false)
+  expect((screen.getByRole('button', { name: 'Connect' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByRole('link', { name: 'Get API key ↗' }).getAttribute('href')).toBe('https://aistudio.google.com/apikey')
+  // Only the key is asked for here; the model and limits are in Settings.
+  expect(screen.queryByText('Model and limits')).toBeNull()
   // This is a provider secret, not the dashboard login password.
   const apiKeyField = screen.getByLabelText('API key')
   expect(apiKeyField.getAttribute('autocomplete')).toBe('new-password')
@@ -720,23 +717,24 @@ test('offers provider setup before queries and keeps the draft after saving and 
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
   fireEvent.change(await screen.findByLabelText('Queries (one per line)'), { target: { value: 'unsubmitted customer question' } })
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-  fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'synthetic-test-key' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save connection' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Gemini' }))
+  fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'synthetic-test-key' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
 
-  expect(await screen.findByText('Provider updated.')).toBeTruthy()
+  // Saved: the form closes on its own.
+  await waitFor(() => expect(screen.queryByLabelText('API key')).toBeNull())
   // The notice names the provider as people know it, not by its internal id.
   expect(getToasts().map(toast => toast.detail)).toContain('Gemini configuration saved.')
   expect(requests.find(request => request.path === '/api/v1/settings/providers/gemini')).toMatchObject({
     method: 'PUT', body: JSON.stringify({ apiKey: 'synthetic-test-key' }),
   })
-  expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('')
   expect(requests.some(request => request.path === '/api/v1/settings')).toBe(true)
-  expect(screen.getByRole('heading', { name: 'AI engines' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Connect an AI engine' })).toBeTruthy()
 
   // Readiness comes from refreshed settings, not an optimistic key-save result.
   markProviderReady('gemini')
   expect(await screen.findByText(PROVIDER_CONNECTION_TEST_COPY.savedNotVerified)).toBeTruthy()
-  expect(screen.queryByLabelText('API key')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Gemini, connected' })).toBeTruthy()
   // With the engine connected, Continue is the step's primary action.
   const next = screen.getByRole('button', { name: 'Continue' })
   expect(next.classList.contains('bg-accent')).toBe(true)
@@ -769,7 +767,7 @@ test.each([
       return jsonResponse({ provider: name, displayName: 'Gemini', model: 'gemini-2.5-flash', checkedAt: '2026-11-08T10:00:00.000Z', durationMs: 900, ...result })
     },
   })
-  const engines = await screen.findByRole('region', { name: 'AI engines' })
+  const engines = await screen.findByRole('region', { name: 'Connect an AI engine' })
   expect(within(engines).getByText(PROVIDER_CONNECTION_TEST_COPY.savedNotVerified)).toBeTruthy()
   expect(tested).toEqual([])
   // The test is a live request on the provider account, so the button says so before it is pressed.
@@ -789,7 +787,7 @@ test('the engine step reads a stored passing test as Connected without testing a
     providerLastTests: { gemini: { status: 'connected', ok: true, message: 'gemini api key verified', model: 'gemini-2.5-flash', checkedAt, durationMs: 800 } },
     providerTestResponse: name => { tested.push(name); return jsonResponse({}) },
   })
-  const engines = await screen.findByRole('region', { name: 'AI engines' })
+  const engines = await screen.findByRole('region', { name: 'Connect an AI engine' })
   expect(within(engines).getByText(PROVIDER_CONNECTION_TEST_COPY.connected)).toBeTruthy()
   const results = within(engines).getByRole('list', { name: PROVIDER_CONNECTION_TEST_COPY.results })
   expect(within(results).getAllByRole('listitem').map(item => item.textContent)).toEqual([
@@ -810,7 +808,7 @@ test('tests each saved connection behind the listed engines once, and says first
       return jsonResponse({ provider: name, displayName: name, status: 'connected', ok: true, message: `${name} verified`, model: null, checkedAt: '2026-11-08T10:00:00.000Z', durationMs: 500 })
     },
   })
-  const engines = await screen.findByRole('region', { name: 'AI engines' })
+  const engines = await screen.findByRole('region', { name: 'Connect an AI engine' })
   // Both OpenRouter models run on the one OpenRouter connection, which is what gets tested.
   const button = await within(engines).findByRole('button', {
     name: PROVIDER_CONNECTION_TEST_COPY.testMany,
@@ -834,7 +832,7 @@ test.each([
     providerTestResponse: name => jsonResponse({ provider: name, displayName: 'Gemini', status: 'connected', ok: true, message: 'gemini api key verified', model: 'gemini-2.5-flash', checkedAt: '2026-11-08T10:00:00.000Z', durationMs: 900 }),
     settingsResponse: () => jsonResponse(settingsFixture([connectionFixture({ name: 'gemini', displayName: 'Gemini', revision })])),
   })
-  const engines = await screen.findByRole('region', { name: 'AI engines' })
+  const engines = await screen.findByRole('region', { name: 'Connect an AI engine' })
   fireEvent.click(within(engines).getByRole('button', { name: PROVIDER_CONNECTION_TEST_COPY.testOne }))
   await within(engines).findByText(PROVIDER_CONNECTION_TEST_COPY.connected)
   // Leave setup for Settings in the same tab.
@@ -862,13 +860,13 @@ test('keeps failed provider setup retryable without losing queries', async () =>
   fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
   fireEvent.change(await screen.findByLabelText('Queries (one per line)'), { target: { value: 'keep this query' } })
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-  const keyInput = await screen.findByLabelText('API key')
-  fireEvent.change(keyInput, { target: { value: 'synthetic-test-key' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save connection' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Gemini' }))
+  fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'synthetic-test-key' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
   expect(await screen.findByText('Key could not be saved')).toBeTruthy()
-  expect((screen.getByRole('button', { name: 'Save connection' }) as HTMLButtonElement).disabled).toBe(false)
-  fireEvent.click(screen.getByRole('button', { name: 'Save connection' }))
-  expect(await screen.findByText('Provider updated.')).toBeTruthy()
+  expect((screen.getByRole('button', { name: 'Connect' }) as HTMLButtonElement).disabled).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  await waitFor(() => expect(screen.queryByLabelText('API key')).toBeNull())
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
   expect((await screen.findByLabelText('Queries (one per line)') as HTMLTextAreaElement).value).toBe('keep this query')
 })
@@ -876,16 +874,14 @@ test('keeps failed provider setup retryable without losing queries', async () =>
 test('requires the local endpoint, not an API key, when Local is selected', async () => {
   const { requests } = renderProjectSetup({ panel: true, providerReady: false, projectProviders: ['local'], includeLocalProvider: true })
   const baseUrl = await screen.findByLabelText('Base URL')
-  expect(screen.queryByRole('heading', { name: 'Connect Gemini' })).toBeNull()
-  expect(screen.queryByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeNull()
   expect(screen.getByLabelText('API key (optional)')).toBeTruthy()
   // A blank model field names the model it runs, from the server's settings.
-  screen.getByText('Advanced provider settings', { selector: 'summary' }).closest('details')!.open = true
+  screen.getByText('Model and limits', { selector: 'summary' }).closest('details')!.open = true
   expect(screen.getByRole('textbox', { name: 'Model (optional)', description: 'Default model: llama3' })).toHaveProperty('value', '')
-  expect((screen.getByRole('button', { name: 'Save connection' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: 'Connect' }) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.change(baseUrl, { target: { value: 'http://localhost:11434/v1' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save connection' }))
-  expect(await screen.findByText('Provider updated.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  await waitFor(() => expect(screen.queryByLabelText('Base URL')).toBeNull())
   expect(requests.find(request => request.path === '/api/v1/settings/providers/local')).toMatchObject({
     method: 'PUT', body: JSON.stringify({ baseUrl: 'http://localhost:11434/v1' }),
   })
@@ -897,12 +893,11 @@ test('keeps unknown browser readiness distinct from missing configuration', asyn
     panel: true, providerReady: false,
     cdpResponse: () => new Promise<Response>(resolve => { resolveCdp = resolve }),
   })
-  expect(await screen.findByText('Checking')).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Checking connected AI engines. You can choose queries meanwhile.' })).toBeTruthy()
-  expect(screen.queryByText('Not connected')).toBeNull()
+  expect(await screen.findByText('Checking connected AI engines…')).toBeTruthy()
   await waitFor(() => expect(resolveCdp).toBeTypeOf('function'))
   resolveCdp?.(jsonResponse({}))
-  expect(await screen.findByText('Not connected')).toBeTruthy()
+  await waitFor(() => expect(screen.queryByText('Checking connected AI engines…')).toBeNull())
+  expect(screen.queryByRole('list', { name: 'Saved AI engines' })).toBeNull()
 })
 
 test('copies a project-specific Research request without starting provider work or changing tracking', async () => {
@@ -963,10 +958,10 @@ test('blocks launch when the ready provider is outside the project allowlist', a
   // The ready engine is not one this project allows, so the check cannot run and leads to the AI engine step.
   expect(screen.queryByRole('button', { name: 'Run first check' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Connect an AI engine' }))
-  expect((await screen.findByLabelText('Provider to connect') as HTMLSelectElement).value).toBe('Claude')
-  expect(within(screen.getByLabelText('Provider to connect')).queryByRole('option', { name: 'Gemini' })).toBeNull()
-  expect(screen.queryByRole('heading', { name: 'Connect Gemini' })).toBeNull()
-  expect(screen.queryByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeNull()
+  // The engine this project asks for opens by itself; the one connected for others is not marked as in use.
+  expect((await screen.findByRole('button', { name: 'Claude' })).getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: 'Gemini' }))
+  expect(await screen.findByRole('button', { name: 'Use Gemini here' })).toBeTruthy()
 })
 
 test('treats a registered project-selected CDP provider as runnable', async () => {
@@ -1341,11 +1336,13 @@ test('restores unsaved setup queries after reload and resets to saved queries wi
   renderProjectSetup(options)
   fireEvent.click(await screen.findByRole('button', { name: 'Edit queries' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Queries (one per line)' }), { target: { value: 'saved customer query\nunsaved customer query' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Gemini' }))
   fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'synthetic-unsaved-provider-secret' } })
   expect(Object.values(window.sessionStorage).join(' ')).not.toContain('synthetic-unsaved-provider-secret')
   cleanup()
   renderProjectSetup(options)
-  expect((await screen.findByLabelText('API key') as HTMLInputElement).value).toBe('')
+  fireEvent.click(await screen.findByRole('button', { name: 'Gemini' }))
+  expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('')
   expect((await screen.findByRole('textbox', { name: 'Queries (one per line)' }) as HTMLTextAreaElement).value).toBe('saved customer query\nunsaved customer query')
   expect(screen.queryByRole('button', { name: 'Edit queries' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Reset unsaved fields' }))
@@ -1456,7 +1453,7 @@ test('keeps the first saved answer mounted while a completed run refreshes the p
   )
   fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Run check' })).toHaveProperty('disabled', false))
-  expect(screen.queryByRole('region', { name: 'AI engines' })).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Connect an AI engine' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Run check' }))
   await screen.findByText(RUNNING_NOTE)
   // The start time reads in the viewer's zone, as the dashboard's "Last sweep" does.
@@ -1656,92 +1653,85 @@ test('a running check says which engine is failing before it ends, with its mess
   expect(within(disclosure).getByText('Engine message', { selector: 'summary' })).toBeTruthy()
 })
 
-test('names every available engine before connecting and describes the selected provider', async () => {
-  const extraProviders = [
-    { name: 'perplexity', displayName: 'Perplexity' },
-    { name: 'muse', displayName: 'Muse' },
+const cloroProfiles = [['chatgpt', 'ChatGPT'], ['gemini', 'Gemini'], ['aimode', 'Google AI Mode']].map(([id, displayName]) => ({ id: id!, route: `cloro:${id}`, displayName: displayName!, description: `${displayName} answer.` }))
+const exaProfiles = [['fast', 'Fast'], ['pro', 'Pro']].map(([id, displayName]) => ({ id: id!, route: `exa:${id}`, displayName: displayName!, description: `Exa ${displayName}.` }))
+
+test('starts on Gemini with every engine in sight, in order', async () => {
+  renderProjectSetup({ panel: true, providerReady: false, includeLocalProvider: true, extraProviders: [
     { name: 'openrouter', displayName: 'OpenRouter' },
-  ]
-  const { requests } = renderProjectSetup({ panel: true, providerReady: false, includeLocalProvider: true, extraProviders })
-  // The form opens on Gemini, so this line is where the others show up: the
-  // server's own list, OpenRouter's one key spelled out, local models last.
-  const engines = await screen.findByRole('region', { name: 'AI engines' })
-  expect(await within(engines).findByText(
-    'Works with Gemini, OpenAI, Claude, Perplexity, Muse, OpenRouter (many models with one key) and models you run yourself. Start with one and add more any time in Settings.',
-  )).toBeTruthy()
-  const provider = () => screen.getByRole('combobox', { name: 'Provider to connect' }) as HTMLSelectElement
-  // Gemini stays the first choice.
-  expect((await screen.findByRole('combobox', { name: 'Provider to connect' }) as HTMLSelectElement).value).toBe('Gemini')
-  const heading = await screen.findByRole('heading', { name: 'Connect Gemini' })
-  const keyInput = screen.getByLabelText('API key')
-  expect(heading.compareDocumentPosition(keyInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  const keyLink = screen.getByRole('link', { name: 'Get a key in Google AI Studio ↗' })
-  expect(keyLink.getAttribute('href')).toBe('https://aistudio.google.com/apikey')
-  expect(keyLink.getAttribute('target')).toBe('_blank')
-  expect(keyLink.getAttribute('rel')).toContain('noopener')
-  const pricingLink = screen.getByRole('link', { name: 'Pricing and limits' })
-  expect(pricingLink.getAttribute('href')).toBe('https://ai.google.dev/gemini-api/docs/pricing')
-  expect(pricingLink.getAttribute('target')).toBe('_blank')
-  expect(screen.queryByRole('link', { name: 'Get API key ↗' })).toBeNull()
-  for (const [value, guidance] of [
-    ['Gemini', "Google's Gemini models, answering with Google Search. Needs an API key."],
-    ['OpenAI', "OpenAI's GPT models, answering with web search. Needs an API key."],
-    ['Claude', "Anthropic's Claude models, answering with web search. Needs an API key."],
-    ['local', 'A model you run on an OpenAI-compatible server, without web search. Needs its base URL; an API key is optional.'],
-    ['perplexity', 'Perplexity, answering with web search. Needs an API key.'],
-    ['muse', "Meta's Muse models, answering with web search. Needs a Meta Model API key."],
-    ['openrouter', 'Models from several makers through one API key. Save the key, then choose which models to check.'],
-  ] as const) {
-    if (provider().value !== value) fireEvent.change(provider(), { target: { value } })
-    expect(screen.getByRole('combobox', { name: 'Provider to connect', description: guidance })).toHaveProperty('value', value)
-    if (value === 'Claude') {
-      expect(screen.queryByRole('heading', { name: 'Connect Gemini' })).toBeNull()
-      expect(screen.queryByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeNull()
-      expect(screen.queryByRole('link', { name: 'Pricing and limits' })).toBeNull()
-      expect(screen.getByRole('link', { name: 'Get API key ↗' }).getAttribute('href')).toBe('https://platform.claude.com/settings/keys')
-    }
-  }
-  expect(await screen.findByRole('button', { name: 'Save and choose models' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Save connection' })).toBeNull()
-  fireEvent.change(screen.getByLabelText('Provider to connect'), { target: { value: 'Gemini' } })
-  expect(screen.getByRole('heading', { name: 'Connect Gemini' })).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeTruthy()
-  expect(screen.queryByRole('link', { name: 'Get API key ↗' })).toBeNull()
-  expect(requests.filter(request => request.method === 'PUT')).toEqual([])
-  cleanup()
-
-  renderProjectSetup({ panel: true, includeLocalProvider: true, extraProviders })
-  const connected = await screen.findByRole('region', { name: 'AI engines' })
-  // Connected: the step offers another engine instead of a first connection.
-  expect(await within(connected).findByRole('button', { name: 'Connect another engine' })).toBeTruthy()
-  expect(within(connected).queryByText(/^Works with /)).toBeNull()
+    { name: 'exa', displayName: 'Exa', kind: 'answer-service', profiles: exaProfiles },
+    { name: 'cloro', displayName: 'cloro', kind: 'answer-service', profiles: cloroProfiles },
+    { name: 'dataforseo', displayName: 'DataForSEO', kind: 'answer-service', profiles: cloroProfiles.map(profile => ({ ...profile, route: `dataforseo:${profile.id}` })), keyLabel: 'API login:password' },
+  ] })
+  const choices = within(await screen.findByRole('group', { name: 'AI engine choices' }))
+  const tiles = () => choices.getAllByRole('button').filter(button => button.hasAttribute('aria-expanded')).map(button => button.textContent)
+  expect(tiles()).toEqual(['Gemini', 'OpenRouter', 'OpenAI', 'Claude', 'cloro', 'DataForSEO', 'Exa', 'Your own model', 'ChatGPT in Chrome'])
+  await waitFor(() => expect(choices.getByRole('button', { name: 'Gemini' }).getAttribute('aria-expanded')).toBe('true'))
+  // Exa's answer modes each cost their own answers, so none is picked for the person.
+  fireEvent.click(choices.getByRole('button', { name: 'Exa' }))
+  expect(screen.getAllByRole('checkbox').map(box => (box as HTMLInputElement).checked)).toEqual([false, false])
+  // DataForSEO signs in with a login and password, apart from the one people may have saved for SEO data.
+  fireEvent.click(choices.getByRole('button', { name: 'DataForSEO' }))
+  expect(screen.getByLabelText('API login:password').getAttribute('type')).toBe('password')
+  expect(screen.getByText(/This login is for AI answers/)).toBeTruthy()
+  expect(screen.getAllByRole('checkbox').map(box => (box as HTMLInputElement).checked)).toEqual([true, true, true])
 })
 
-test('offers to connect another engine only while one this project can use is unconnected', async () => {
-  // Gemini is connected and others are not: the button adds one, opening on the next.
-  renderProjectSetup({ panel: true, projectProviders: [], readyProviderNames: ['gemini'] })
-  const engines = await screen.findByRole('region', { name: 'AI engines' })
-  fireEvent.click(await within(engines).findByRole('button', { name: 'Connect another engine' }))
-  expect((screen.getByRole('combobox', { name: 'Provider to connect' }) as HTMLSelectElement).value).toBe('OpenAI')
-  cleanup()
-
-  // The project may only use Gemini, and Gemini is connected: the form can only
-  // edit that saved connection, so the button does not promise another engine.
-  renderProjectSetup({ panel: true, projectProviders: ['gemini'], readyProviderNames: ['gemini'] })
-  const limited = await screen.findByRole('region', { name: 'AI engines' })
-  fireEvent.click(await within(limited).findByRole('button', { name: 'Change engine settings' }))
-  expect(within(limited).queryByRole('button', { name: 'Connect another engine' })).toBeNull()
-  // The form reads the saved connection first, then lists the one engine it can edit.
-  const only = await screen.findByRole('combobox', { name: 'Provider to connect' }) as HTMLSelectElement
-  expect([...only.options].map(option => option.value)).toEqual(['Gemini'])
+test.each([
+  { state: 'nothing else is connected', ready: [], chrome: {}, kept: [] },
+  // The settings read lists no browser, so Chrome has to be asked for before the list is written down.
+  { state: 'Gemini and ChatGPT in Chrome already run', ready: ['gemini'], chrome: { browserVersion: 'Chrome/140' }, kept: ['gemini', 'cdp:chatgpt'] },
+])('one cloro key adds the AI apps left ticked and lets the project check when $state', async ({ ready, chrome, kept }) => {
+  const { requests, projectName, markProviderReady } = renderProjectSetup({
+    panel: true, projectProviders: [], readyProviderNames: ready, cdpStatus: chrome, projectUpdates: true,
+    extraProviders: [{ name: 'cloro', displayName: 'cloro', kind: 'answer-service', profiles: cloroProfiles }],
+    queryResponse: () => jsonResponse([{ id: 'query-1', query: 'best local dentist' }]),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'cloro' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Google AI Mode' }))
+  fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'synthetic-cloro-key' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  const projectPath = `/api/v1/projects/${encodeURIComponent(projectName)}`
+  await waitFor(() => expect(requests.some(request => request.path === projectPath && request.method === 'PUT')).toBe(true))
+  // An empty list ran every direct engine, so those are written down beside the new ones.
+  expect(JSON.parse(String(requests.find(request => request.path === projectPath && request.method === 'PUT')?.body)).providers).toEqual([...kept, 'cloro:chatgpt', 'cloro:gemini'])
+  markProviderReady('cloro')
+  const saved = await screen.findByRole('list', { name: 'Saved AI engines' })
+  await waitFor(() => expect(within(saved).getAllByRole('listitem').slice(-2).map(item => item.textContent)).toEqual(['ChatGPTcloro', 'Geminicloro']))
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Run first check' }) as HTMLButtonElement).disabled).toBe(false))
+  expect(requests.some(request => request.path.endsWith('/runs') && request.method === 'POST')).toBe(false)
 })
 
-test('a connected engine defers OpenRouter model selection after saving its key', async () => {
-  const openRouter = [{ name: 'openrouter', displayName: 'OpenRouter' }]
-  // Gemini is already connected, so OpenRouter's models are chosen later and the button only saves.
-  renderProjectSetup({ panel: true, projectProviders: [], readyProviderNames: ['gemini'], extraProviders: openRouter })
-  fireEvent.click(await screen.findByRole('button', { name: 'Connect another engine' }))
-  fireEvent.change(screen.getByRole('combobox', { name: 'Provider to connect' }), { target: { value: 'openrouter' } })
-  expect(await screen.findByRole('button', { name: 'Save connection' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Save and choose models' })).toBeNull()
+test('adds an engine to the list the server has now, not the one this page read earlier', async () => {
+  const { requests, projectName } = renderProjectSetup({
+    panel: true, projectProviders: ['gemini'], readyProviderNames: ['gemini', 'claude'], projectUpdates: true, providersChangedElsewhere: ['openai'],
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Claude' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Use Claude here' }))
+  const projectPath = `/api/v1/projects/${encodeURIComponent(projectName)}`
+  await waitFor(() => expect(requests.some(request => request.path === projectPath && request.method === 'PUT')).toBe(true))
+  // Gemini was taken off elsewhere, so it must not come back and bill again.
+  expect(JSON.parse(String(requests.find(request => request.path === projectPath && request.method === 'PUT')?.body)).providers).toEqual(['openai', 'claude'])
+})
+
+test('a new key for a connected account changes no engine and keeps choices not saved yet', async () => {
+  const { requests, markProviderReady } = renderProjectSetup({
+    panel: true, projectProviders: ['gemini'], readyProviderNames: ['gemini'], projectUpdates: true,
+    extraProviders: [{ name: 'cloro', displayName: 'cloro', kind: 'answer-service', profiles: cloroProfiles }],
+  })
+  await screen.findByRole('button', { name: 'cloro' })
+  markProviderReady('cloro')
+  fireEvent.click(await screen.findByRole('button', { name: 'cloro' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Google AI Mode' }))
+  fireEvent.click(screen.getByText('Change key', { selector: 'summary' }))
+  fireEvent.change(await screen.findByLabelText('Replace API key'), { target: { value: 'synthetic-new-key' } })
+  const form = screen.getByLabelText('Replace API key').closest('form')!
+  fireEvent.submit(form)
+  await waitFor(() => expect(requests.some(request => request.path === '/api/v1/settings/providers/cloro' && request.method === 'PUT')).toBe(true))
+  await waitFor(() => expect(form.getAttribute('aria-busy')).toBe('false'))
+  expect(requests.some(request => request.path.startsWith('/api/v1/projects/') && request.method === 'PUT')).toBe(false)
+  expect((screen.getByRole('checkbox', { name: 'Google AI Mode' }) as HTMLInputElement).checked).toBe(false)
+  expect((screen.getByRole('button', { name: 'Save engines' }) as HTMLButtonElement).disabled).toBe(false)
 })

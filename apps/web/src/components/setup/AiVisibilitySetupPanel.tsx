@@ -160,7 +160,7 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
     projectName,
     initialText: draft.queriesText ?? savedText,
     initialSaved: draft.queriesText === undefined && savedQueryCount > 0,
-    generateProviders: engines.runnableApiProviders,
+    generateProviders: engines.textProviders,
     research: { projectName, domain: project.canonicalDomain },
     telemetry,
     refreshAfterSave: name => refreshSavedQueries(queryClient, name),
@@ -225,7 +225,18 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
     if (!heading) return
     panelFocusPending.current = false
     heading.tabIndex = -1
-    heading.focus()
+    heading.focus({ preventScroll: true })
+    rowScrollPending.current = true
+  })
+
+  // The panel is much taller than the button it replaced, so its row moves to
+  // the top once the step has its full height (the engine form needs readiness).
+  const rowScrollPending = useRef(false)
+  const stepReady = step !== 'engine' || engines.providerReadiness !== undefined || engines.providerReadinessFailed
+  useEffect(() => {
+    if (!rowScrollPending.current || !stepReady) return
+    rowScrollPending.current = false
+    panelRef.current?.closest('li')?.scrollIntoView?.({ block: 'start' })
   })
 
   const managedSweeps = isDashboardManagedSweeps()
@@ -307,12 +318,13 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
     }
   }
 
-  // A provider form or OpenRouter's model picker carries the engine step's own primary action.
-  const engineStepHasOwnAction = engines.isAdmin && (engines.providerFormVisible || engines.inlineModelPicker)
+  // Until an engine is connected, connecting one is the step's main action; an open connection carries its own.
+  const engineStepHasOwnAction = engines.isAdmin && (engines.providerFormVisible || engines.providerReadiness === false)
   // Queries were saved without an engine: the next step is to connect one.
   const needsEngine = engines.providerReadiness === false && !runError
   return (
-    <div ref={panelRef}>
+    // Headings take focus so a screen reader follows the step; they are not controls, so they show no ring.
+    <div ref={panelRef} className="[&_:is(h2,h3)[tabindex='-1']]:outline-none">
       <PanelStepLine current={step} done={{ engine: engines.providerReadiness === true, queries: savedQueryCount > 0, 'first-check': false }} hasBaseline={hasBaseline} />
       <div ref={stepContentRef}>
         {step === 'engine' ? (

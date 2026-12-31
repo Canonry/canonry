@@ -1,4 +1,5 @@
 import type {
+  GoogleApp,
   GscPerformanceDailyDto,
   GscReportParams,
   GscQueryTotalsDto,
@@ -7,11 +8,12 @@ import type {
   IndexingRequestResultDto,
   RunDetailDto,
 } from '@canonry/canonry-contracts'
+import { GOOGLE_AUTH_URL } from '@canonry/canonry-integration-google'
 import { type ApiClient, createApiClient } from '../client.js'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
-import { formatPercent, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, GscRichResultSeverities, type GscRichResultIssue, type GscRichResultSeverity, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
+import { formatPercent, GoogleApps, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, GscRichResultSeverities, type GscRichResultIssue, type GscRichResultSeverity, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -103,8 +105,47 @@ function finishedRunFields(run: RunDetailDto) {
   }
 }
 
-export async function googleConnect(project: string, opts: { type: string; publicUrl?: string; format?: string }): Promise<void> {
+/** Only these can use the sign-in of another project. */
+function reusableType(type: string): 'gsc' | 'ga4' {
+  if (type === 'gsc' || type === 'ga4') return type
+  throw new CliError({ code: 'VALIDATION_ERROR', message: '--type must be gsc or ga4' })
+}
+
+function propertySteps(project: string, type: 'gsc' | 'ga4'): string {
+  const name = shellQuote(project)
+  return type === 'gsc'
+    ? `Next: canonry google properties ${name}, then canonry google set-property ${name} <url>`
+    : `Next: canonry ga properties ${name}, then canonry ga connect ${name} --property-id <id>`
+}
+
+/** Google accounts other websites already use, named by those websites. */
+export async function googleSignIns(project: string, opts: { type: string; format?: string }): Promise<void> {
+  const type = reusableType(opts.type)
+  const { signIns } = await getClient().googleSignIns(project, type)
+  if (opts.format === 'json') return printJson({ project, type, signIns })
+  if (opts.format === 'jsonl') return emitJsonl(signIns.map(signIn => ({ for: project, type, ...signIn })))
+  if (signIns.length === 0) {
+    console.log(`No other website here has a Google sign-in to use. Run: canonry google connect ${shellQuote(project)} --type ${type}`)
+    return
+  }
+  console.log(`Google accounts "${project}" can use:\n`)
+  for (const signIn of signIns) {
+    console.log(`  ${signIn.websites.join(', ')}`)
+    console.log(`    canonry google connect ${shellQuote(project)} --type ${type} --from-project ${shellQuote(signIn.project)}`)
+  }
+}
+
+export async function googleConnect(project: string, opts: { type: string; fromProject?: string; publicUrl?: string; format?: string }): Promise<void> {
   const client = getClient()
+  if (opts.fromProject !== undefined) {
+    if (opts.publicUrl !== undefined) throw new CliError({ code: 'VALIDATION_ERROR', message: 'Use --from-project or --public-url, not both' })
+    const type = reusableType(opts.type)
+    const connection = await client.googleReuseSignIn(project, type, opts.fromProject)
+    if (isMachineFormat(opts.format)) return printJson({ project, type, fromProject: opts.fromProject, connection })
+    console.log(`"${project}" now uses the Google account of "${opts.fromProject}".`)
+    console.log(connection.propertyId ? `Property: ${connection.propertyId}` : propertySteps(project, type))
+    return
+  }
   const { authUrl, redirectUri } = await client.googleConnect(project, {
     type: opts.type,
     publicUrl: opts.publicUrl,
@@ -125,10 +166,19 @@ export async function googleConnect(project: string, opts: { type: string; publi
 
   if (redirectUri) {
     console.log(`Redirect URI: ${redirectUri}`)
-    console.log('(Ensure this URI is listed in your Google Cloud Console OAuth client\'s authorized redirect URIs)\n')
+    // Your own app sends the browser straight to Google. Canonry's app goes through its sign-in service first.
+    console.log(new URL(authUrl).origin === new URL(GOOGLE_AUTH_URL).origin
+      ? '(Ensure this URI is listed in your Google Cloud Console OAuth client\'s authorized redirect URIs)\n'
+      : '(Canonry\'s own Google app, read-only. There is nothing to set up in Google Cloud.)\n')
   }
 
-  // Try to open browser automatically
+  console.log(await openInBrowser(authUrl)
+    ? '(Browser opened automatically)'
+    : '(Could not open browser automatically — please copy the URL above)')
+}
+
+/** Starts the system's browser opener. False when this computer has none, as on most servers. */
+async function openInBrowser(authUrl: string): Promise<boolean> {
   try {
     const { spawn } = await import('node:child_process')
     const platform = process.platform
@@ -137,10 +187,17 @@ export async function googleConnect(project: string, opts: { type: string; publi
       : platform === 'win32'
         ? ['cmd', '/c', 'start', '', authUrl]
         : ['xdg-open', authUrl]
-    spawn(cmd!, [...extraArgs], { detached: true, stdio: 'ignore' }).unref()
-    console.log('(Browser opened automatically)')
+    const opener = spawn(cmd!, [...extraArgs], { detached: true, stdio: 'ignore' })
+    // A missing opener is reported as an event, not thrown.
+    return await new Promise<boolean>(resolve => {
+      opener.once('error', () => resolve(false))
+      opener.once('spawn', () => {
+        opener.unref()
+        resolve(true)
+      })
+    })
   } catch {
-    console.log('(Could not open browser automatically — please copy the URL above)')
+    return false
   }
 }
 
@@ -163,6 +220,7 @@ export async function googleStatus(project: string, format?: string): Promise<vo
   const connections = await client.googleConnections(project) as Array<{
     connectionType: string
     propertyId?: string | null
+    googleApp?: GoogleApp
     scopes: string[]
     createdAt: string
     updatedAt: string
@@ -188,6 +246,7 @@ export async function googleStatus(project: string, format?: string): Promise<vo
     const property = conn.propertyId ?? '(not set)'
     console.log(`  ${type}`)
     console.log(`    Property:   ${property}`)
+    if (conn.googleApp === GoogleApps.canonry) console.log('    Sign-in:    built in, read-only')
     console.log(`    Connected:  ${conn.createdAt}`)
     console.log(`    Updated:    ${conn.updatedAt}`)
     console.log()

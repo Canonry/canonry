@@ -103,8 +103,8 @@ describe('Bing', () => {
     expect(response.statusCode).toBe(400)
     expect(response.json().error).toEqual({
       code: 'INTEGRATION_NOT_CONNECTED',
-      message: 'No Bing connection found for this domain. Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect <project> --api-key <key>`.',
-      details: { reason: 'integration-not-connected', integration: 'bing', remediation: 'Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect <project> --api-key <key>`.' },
+      message: 'No Bing connection found for this domain. Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect <project> --sign-in`, or with `--api-key <key>`.',
+      details: { reason: 'integration-not-connected', integration: 'bing', remediation: 'Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect <project> --sign-in`, or with `--api-key <key>`.' },
     })
     await app.close()
   })

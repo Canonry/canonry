@@ -263,7 +263,7 @@ describe('live Search Console routes — credential refresh failure mapping', ()
     {
       cause: 'a Google app that Google refuses', madeBy: 'proj_1', status: 401, code: 'invalid_client',
       said: 'the stored Google credentials are no longer valid (token refresh failed: invalid_client).',
-      remediation: `Make sure that the client ID and secret of the Google app are correct. ${RECONNECT_HERE}`,
+      remediation: `If you use your own Google app, make sure that its client ID and secret are correct. ${RECONNECT_HERE}`,
     },
   ])('answers 403 FORBIDDEN gsc-reconnect with the repair on every route for $cause', async ({ madeBy, status, code, said, remediation }) => {
     connection.createdByProjectId = madeBy

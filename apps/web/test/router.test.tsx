@@ -532,7 +532,7 @@ test('back/forward navigation works via router history', async () => {
     await router.navigate({ to: '/settings' })
   })
   await waitFor(() => {
-    expect(container.innerHTML).toMatch(/Connections and answer engines/)
+    expect(container.innerHTML).toMatch(/Dashboard password|Service health/)
   })
 
   // Go back to /runs

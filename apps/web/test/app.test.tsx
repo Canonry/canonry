@@ -207,7 +207,7 @@ test('Overview shows project activity and keeps the title, sidebar and breadcrum
   expect(sidebar.textContent?.match(/vphase-1/g)).toEqual(['vphase-1'])
   expect(sidebar.querySelector('.brand-version')?.textContent).toBe('vphase-1')
   expect(sidebar.querySelector('.footer-version')).toBeNull()
-  expect([...sidebar.querySelectorAll('.footer a')].map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['GitHub', 'Discord', 'X', 'YouTube'])
+  expect([...sidebar.querySelectorAll('.footer a')].map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['Docs', 'GitHub', 'Discord', 'X', 'YouTube'])
 })
 
 test('the setup breadcrumb names the page as its heading does', async () => {
@@ -301,13 +301,13 @@ test('settings route loads connection details while retaining integration and se
   const html = await renderApp('/settings')
 
   expect(html).toMatch(/Settings/)
-  expect(html).toMatch(/Provider connections/)
+  expect(html).toMatch(/AI engines/)
   expect(html).toMatch(/Loading connections/)
   expect(html).toMatch(/Service health/)
-  expect(html).toMatch(/Google OAuth/)
+  expect(html).toMatch(/Google Search Console and Analytics/)
   // The config folder is named by how it is chosen, since a server can start with CANONRY_CONFIG_DIR.
   expect(html).toMatch(/config\.yaml in the config folder: ~\/\.canonry, or the folder CANONRY_CONFIG_DIR names/)
-  expect(html).toMatch(/Configure Google OAuth|Update OAuth app/)
+  expect(html).toMatch(/Add your app|Update app/)
 })
 
 test('traffic route offers a source-agnostic connect entry point', async () => {
