@@ -84,7 +84,9 @@ function refreshScope(db: DatabaseClient, projectId: string, kind: RefreshKind, 
       ])).sort()]
     }
     case RunKinds['social-stats-sync']:
-      return (config.socialStats?.connections ?? []).filter(conn => conn.projectId === projectId)
-        .map(conn => JSON.stringify([conn.platform, conn.accountId, conn.connectedAt])).sort()
+      // Every stored post names its account, so whichever accounts are connected
+      // when the sync starts are the right ones. Reading them here would drop a
+      // day's readings when config.yaml changes after the receipt is saved.
+      return null
   }
 }

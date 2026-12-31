@@ -40,6 +40,19 @@ export const SchedulableRunKinds = schedulableRunKindSchema.enum
 /** The adapter accepts independent schedules and preserves omitted enablement. */
 export const INTEGRATION_SCHEDULES_HEADER = 'x-canonry-integration-schedules'
 
+/**
+ * The schedule kinds a client knows, comma separated. The header above covers
+ * the kinds of 7.200.0 only, and a released MCP adapter refuses a whole list
+ * that holds one it has never seen.
+ */
+export const SCHEDULE_KINDS_HEADER = 'x-canonry-schedule-kinds'
+
+/** What a current client sends to list every schedule. */
+export const SCHEDULE_LIST_HEADERS = {
+  [INTEGRATION_SCHEDULES_HEADER]: 'true',
+  [SCHEDULE_KINDS_HEADER]: schedulableRunKindSchema.options.join(','),
+}
+
 /** Refresh timers supported by servers that default omitted enabled to true. */
 export function isLegacyRefreshSchedule(kind: string | undefined): boolean {
   return kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync'] || kind === SchedulableRunKinds['data-refresh']

@@ -36354,6 +36354,10 @@ export type GetApiV1ProjectsByNameSchedulesData = {
          * Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.
          */
         'x-canonry-integration-schedules'?: string;
+        /**
+         * Comma-separated schedule kinds the client knows. Integration kinds added after 7.200.0, such as social-stats-sync, are listed only when named here.
+         */
+        'x-canonry-schedule-kinds'?: string;
     };
     path: {
         /**

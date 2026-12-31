@@ -9799,7 +9799,7 @@ export const getApiV1ProjectsByNameSocialStatsStatusOptions = (options: Options<
 /**
  * Read connected social accounts' posts and their numbers
  *
- * Runs one social-stats-sync run per account and waits for it. Every post in the window is stored with its totals as that UTC day's reading; a second sync on the same day replaces the day's reading. Without days, an account's first sync reads posts of the last 365 days and later ones the last 90, or back to the newest stored post when that is older. Omit platform and accountId to sync every account. A failure carries the failed run id in details.runId and the accounts that synced in details.completed.
+ * Runs one social-stats-sync run per account and waits for it. Every post in the window is stored with its totals as that UTC day's reading; a second sync on the same day replaces the day's reading, except for a number the platform left out. Without days, an account's first sync reads posts of the last 365 days and later ones the last 90, or back to the newest stored post when that is older. Omit platform and accountId to sync every account. A failure carries the failed run id in details.runId and the accounts that synced in details.completed.
  */
 export const postApiV1ProjectsByNameSocialStatsSyncMutation = (options?: Partial<Options<PostApiV1ProjectsByNameSocialStatsSyncData>>): UseMutationOptions<PostApiV1ProjectsByNameSocialStatsSyncResponse, PostApiV1ProjectsByNameSocialStatsSyncError, Options<PostApiV1ProjectsByNameSocialStatsSyncData>> => {
     const mutationOptions: UseMutationOptions<PostApiV1ProjectsByNameSocialStatsSyncResponse, PostApiV1ProjectsByNameSocialStatsSyncError, Options<PostApiV1ProjectsByNameSocialStatsSyncData>> = {

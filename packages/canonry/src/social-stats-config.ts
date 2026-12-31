@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { conflict, socialPlatformSchema, type SocialPlatform } from '@canonry/canonry-contracts'
-import { loadConfigRaw, type CanonryConfig, type SocialStatsConfigEntry, type SocialStatsConnectionConfigEntry } from './config.js'
+import { socialPlatformSchema, type SocialPlatform } from '@canonry/canonry-contracts'
+import { loadConfigRaw, unreadableSocialStats, type CanonryConfig, type SocialStatsConfigEntry, type SocialStatsConnectionConfigEntry } from './config.js'
 
 const savedSection = z.object({
   connections: z.array(z.object({
@@ -34,7 +34,7 @@ export function createSocialStatsCredentialStore(
       const disk = loadConfigRaw(configPath)
       const section = disk ? savedSection.safeParse(disk.socialStats) : undefined
       if (!section?.success) {
-        throw conflict('Cannot read the social accounts in the server configuration. Check it before retrying.', { reason: 'social-stats-config-invalid' })
+        throw unreadableSocialStats()
       }
       config.socialStats = section.data
     }
@@ -51,13 +51,12 @@ export function createSocialStatsCredentialStore(
   return {
     list: (projectId: string) => structuredClone(current().filter(entry => entry.projectId === projectId)),
     hasConnection: (projectId: string): boolean => {
-      const known = () => (config.socialStats?.connections ?? []).some(entry => entry.projectId === projectId)
       try {
-        current()
+        return current().some(entry => entry.projectId === projectId)
       } catch {
-        // The file cannot be read: answer with the accounts known before that.
+        // The file cannot be read: answer with the accounts known before that, which it may never have held.
+        return savedSection.safeParse(config.socialStats).data?.connections?.some(entry => entry.projectId === projectId) ?? false
       }
-      return known()
     },
     upsert: (connection: SocialStatsConnectionConfigEntry): void => {
       const others = current().filter(entry => !isAccount(entry, connection.projectId, connection.platform, connection.accountId))

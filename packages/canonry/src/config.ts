@@ -1157,6 +1157,10 @@ function writeConfigAtomically(configPath: string, contents: string): void {
   }
 }
 
+export function unreadableSocialStats() {
+  return conflict('Cannot read the social accounts in the server configuration. Check it before retrying.', { reason: 'social-stats-config-invalid' })
+}
+
 /**
  * Persist config to disk using a **read-modify-write** strategy.
  *
@@ -1188,6 +1192,11 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
     throw conflict('Cannot read web analytics settings. Check the server configuration before retrying.', {
       reason: 'web-analytics-config-invalid',
     })
+  }
+
+  if (config.socialStats && fs.existsSync(configPath) &&
+      (!onDisk || typeof onDisk !== 'object' || Array.isArray(onDisk))) {
+    throw unreadableSocialStats()
   }
 
   // Start with on-disk state as the base so that fields untouched by the
@@ -1314,6 +1323,7 @@ export function saveConfigPatch(
     if (base.webAnalytics) merged.webAnalytics = base.webAnalytics
     else delete merged.webAnalytics
   }
+  if (!baseRead && (patch.socialStats || options.editsSocialStats)) throw unreadableSocialStats()
   if (baseRead && !options.editsSocialStats) {
     // An unrelated server patch can carry a stale startup snapshot.
     if (base.socialStats) merged.socialStats = base.socialStats

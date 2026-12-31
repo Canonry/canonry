@@ -491,6 +491,11 @@ describe('createServer config persistence', () => {
       expect(refused.json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason: 'social-stats-config-invalid' } } })
     }
     expect(fs.readFileSync(file, 'utf8')).toBe(broken)
+    fs.writeFileSync(file, 'socialStats: [')
+    const stale = { ...original, socialStats: { connections: [page!] } }
+    const invalid = expect.objectContaining({ details: expect.objectContaining({ reason: 'social-stats-config-invalid' }) })
+    expect(() => saveConfig(stale, file)).toThrow(invalid)
+    expect(() => saveConfigPatch(stale, { configPath: file })).toThrow(invalid)
 
     fs.writeFileSync(file, valid)
     db!.$client.exec(`CREATE TRIGGER reject_social_delete BEFORE DELETE ON projects

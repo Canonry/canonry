@@ -38,11 +38,11 @@ canonry schedule set <project> --kind social-stats-sync --preset daily
 
 Sync daily. Platforms report a post's total since it went out and keep no history, so the numbers of a day without a sync cannot be recovered.
 
-An account's first sync reads the last 365 days of posts. Later syncs read the last 90 days again, or back to the newest stored post when that is older. `days` in the sync request, 1 to 730, overrides both. A post older than the window keeps its last reading.
+An account's first sync reads the last 365 days of posts. Later syncs read the last 90 days again, or back to the newest stored post when that is older. `days` in the sync request, 1 to 730, overrides both. If an account's first sync asks for fewer days, the older posts are not read later on their own: ask for them with a larger `days`. A post older than the window keeps its last reading.
 
 ## Read the numbers
 
-- **One reading per post and UTC day:** a second sync on the same day replaces that day's reading.
+- **One reading per post and UTC day:** a second sync on the same day replaces that day's reading. A number the platform leaves out the second time keeps its earlier value.
 - **Totals, not daily counts:** each number counts everything since the post went out. The growth between two days is the difference between their readings.
 - **`null` is not zero:** it means the platform gave no number. `0` is a measured zero.
 - **Views and viewers:** `views` counts every time the post was seen, `viewers` the different people who saw it.

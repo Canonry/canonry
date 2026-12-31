@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { and, asc, count, desc, eq, gte, inArray, lt, max, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, inArray, lt, lte, max, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { runs, socialPostReadings, socialPosts, type DatabaseClient } from '@canonry/canonry-db'
 import {
@@ -109,6 +109,10 @@ function accountSourceId(platform: SocialPlatform, accountId: string): string {
   return `${platform}:${accountId}`
 }
 
+function accountScope(projectId: string, platform: SocialPlatform, accountId: string) {
+  return and(eq(socialPosts.projectId, projectId), eq(socialPosts.platform, platform), eq(socialPosts.accountId, accountId))
+}
+
 /**
  * How far back a sync reads. Without a request: a year for an account with no
  * stored post, then 90 days, and further when the newest stored post is older,
@@ -153,29 +157,39 @@ class SyncStopped extends Error {
   }
 }
 
-/** Store one read of an account's posts: each post, and its totals as the reading of that UTC day. Returns the posts not stored before. */
-function storePosts(tx: Pick<DatabaseClient, 'select' | 'insert'>, account: Pick<SocialStatsStoredConnection, 'projectId' | 'platform' | 'accountId'>, posts: readonly SocialPost[], readAt: string): number {
+/**
+ * Store one read of an account's posts: each post, and its totals as the reading
+ * of that UTC day. `readAt` is when the read began, so a slow sync never puts its
+ * older numbers over those of one that began later. A number the platform left
+ * out keeps the one it gave earlier that day. Returns the posts not stored before.
+ */
+function storePosts(tx: Pick<DatabaseClient, 'select' | 'insert' | 'update'>, account: Pick<SocialStatsStoredConnection, 'projectId' | 'platform' | 'accountId'>, posts: readonly SocialPost[], readAt: string): number {
   let newPosts = 0
-  for (const post of posts) {
-    const id = crypto.randomUUID()
-    const stored = tx.insert(socialPosts).values({
-      id,
-      projectId: account.projectId,
-      platform: account.platform,
-      accountId: account.accountId,
-      postId: post.postId,
-      publishedAt: post.publishedAt,
-      url: post.url,
-      text: post.text,
-      createdAt: readAt,
-      updatedAt: readAt,
-    }).onConflictDoUpdate({
-      target: [socialPosts.projectId, socialPosts.platform, socialPosts.accountId, socialPosts.postId],
-      set: { publishedAt: post.publishedAt, url: post.url, text: post.text, updatedAt: readAt },
-    }).returning({ id: socialPosts.id }).get()
-    if (stored.id === id) newPosts += 1
-    tx.insert(socialPostReadings).values({ socialPostId: stored.id, date: readAt.slice(0, 10), readAt, ...post.metrics })
-      .onConflictDoUpdate({ target: [socialPostReadings.socialPostId, socialPostReadings.date], set: { readAt, ...post.metrics } })
+  for (const { postId, metrics, ...content } of posts) {
+    const key = { projectId: account.projectId, platform: account.platform, accountId: account.accountId, postId }
+    const stored = tx.select({ id: socialPosts.id, updatedAt: socialPosts.updatedAt }).from(socialPosts)
+      .where(and(accountScope(key.projectId, key.platform, key.accountId), eq(socialPosts.postId, postId))).get()
+    const id = stored?.id ?? crypto.randomUUID()
+    if (!stored) {
+      tx.insert(socialPosts).values({ id, ...key, ...content, createdAt: readAt, updatedAt: readAt }).run()
+      newPosts += 1
+    } else if (stored.updatedAt <= readAt) {
+      tx.update(socialPosts).set({ ...content, updatedAt: readAt }).where(eq(socialPosts.id, id)).run()
+    }
+    tx.insert(socialPostReadings).values({ socialPostId: id, date: readAt.slice(0, 10), readAt, ...metrics })
+      .onConflictDoUpdate({
+        target: [socialPostReadings.socialPostId, socialPostReadings.date],
+        set: {
+          readAt,
+          views: sql`COALESCE(excluded.views, ${socialPostReadings.views})`,
+          viewers: sql`COALESCE(excluded.viewers, ${socialPostReadings.viewers})`,
+          clicks: sql`COALESCE(excluded.clicks, ${socialPostReadings.clicks})`,
+          reactions: sql`COALESCE(excluded.reactions, ${socialPostReadings.reactions})`,
+          comments: sql`COALESCE(excluded.comments, ${socialPostReadings.comments})`,
+          shares: sql`COALESCE(excluded.shares, ${socialPostReadings.shares})`,
+        },
+        setWhere: lte(socialPostReadings.readAt, readAt),
+      })
       .run()
   }
   return newPosts
@@ -217,14 +231,17 @@ export async function socialStatsRoutes(app: FastifyInstance, opts: SocialStatsR
   }
 
   function notConnected(projectName: string) {
+    if (!opts.socialStatsCredentialStore) {
+      const remediation = 'Ask the operator to enable social account storage.'
+      return integrationNotConnected(`Social account storage is not configured for this deployment. ${remediation}`, {
+        reason: 'credential-storage-unavailable', integration: 'social-stats', remediation,
+      })
+    }
     const remediation = 'Connect an account first.'
     return integrationNotConnected(`No matching social account is connected to project "${projectName}". ${remediation}`, {
       reason: 'integration-not-connected', integration: 'social-stats', remediation,
     })
   }
-
-  const accountScope = (projectId: string, platform: SocialPlatform, accountId: string) =>
-    and(eq(socialPosts.projectId, projectId), eq(socialPosts.platform, platform), eq(socialPosts.accountId, accountId))
 
   function connectionDto(stored: SocialStatsStoredConnection): SocialStatsConnectionDto {
     const lastSync = app.db.select({ runId: runs.id, status: runs.status, startedAt: runs.startedAt, finishedAt: runs.finishedAt, error: runs.error })
@@ -349,14 +366,13 @@ export async function socialStatsRoutes(app: FastifyInstance, opts: SocialStatsR
     const stillRunning = and(eq(runs.id, runId), eq(runs.status, RunStatuses.running))
     try {
       const posts = await fetchSocialPosts(provider, { accountId, credentials: stored.credentials }, since, transport())
-      // Nothing yields from here to the commit, so a sync that read later also stores later.
-      const readAt = now().toISOString()
+      // Nothing yields from here to the commit.
       const current = opts.socialStatsCredentialStore?.list(projectId).find(entry => entry.platform === platform && entry.accountId === accountId)
       if (current?.connectedAt !== stored.connectedAt) throw new SyncStopped('disconnected')
       const newPosts = app.db.transaction((tx) => {
-        const added = storePosts(tx, stored, posts, readAt)
+        const added = storePosts(tx, stored, posts, startedAt)
         const summary: SocialStatsSyncSummary = { type: 'social-stats', platform, accountId, since, posts: posts.length, newPosts: added }
-        const completed = tx.update(runs).set({ status: RunStatuses.completed, finishedAt: readAt, syncSummary: summary }).where(stillRunning).run()
+        const completed = tx.update(runs).set({ status: RunStatuses.completed, finishedAt: now().toISOString(), syncSummary: summary }).where(stillRunning).run()
         // Rolls the posts back too.
         if (completed.changes !== 1) throw new SyncStopped('cancelled')
         return added
@@ -365,7 +381,7 @@ export async function socialStatsRoutes(app: FastifyInstance, opts: SocialStatsR
       outcome.report(posts.length === 0
         ? { status: OutcomeStatuses.skipped, reasonCode: OutcomeReasonCodes.NO_DATA, counts: { rows: 0 } }
         : { status: OutcomeStatuses.succeeded, counts: { rows: posts.length } })
-      return { platform, accountId, targetKey: stored.targetKey ?? null, runId, since, posts: posts.length, newPosts, readAt }
+      return { platform, accountId, targetKey: stored.targetKey ?? null, runId, since, posts: posts.length, newPosts, readAt: startedAt }
     } catch (err) {
       const finishedAt = now().toISOString()
       if (err instanceof SyncStopped) {

@@ -640,13 +640,13 @@ it('asks for a schedule for every other source a data refresh covers, unless som
   await putSchedule({ kind: 'gsc-sync', preset: 'daily', enabled: false })
   expect(await refresh()).toMatchObject({
     code: 'data-refresh.schedule.missing',
-    remediation: expect.stringMatching(/^Add one each: (`canonry schedule set example --kind [a-z-]+-sync --preset daily`(, | and |\.$)){5}$/),
-    alert: { next: 'Run `canonry doctor --project example --check data-refresh.schedule` for the 5 commands that fix it.' },
+    remediation: expect.stringMatching(/^Add one each: (`canonry schedule set example --kind [a-z-]+-sync --preset daily`(, | and |\.$)){6}$/),
+    alert: { next: 'Run `canonry doctor --project example --check data-refresh.schedule` for the 6 commands that fix it.' },
   })
   await putSchedule({ kind: 'data-refresh', preset: 'daily' })
   expect(await refresh()).toMatchObject({
     status: 'ok',
-    summary: 'The data-refresh schedule refreshes Business Profile, OpenAI ads, Google Ads, Tag Manager and web analytics (0 6 * * *, UTC).',
+    summary: 'The data-refresh schedule refreshes Business Profile, OpenAI ads, Google Ads, Tag Manager, web analytics and social stats (0 6 * * *, UTC).',
   })
 })
 
