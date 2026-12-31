@@ -84,6 +84,8 @@ function renderProjectSetup(options: {
   openRouter?: boolean
   /** Answers the project update that saves its engines. */
   projectUpdates?: boolean
+  /** The engines the server has once an agent or another tab changed them after this page read the project. */
+  providersChangedElsewhere?: string[]
   /** Replaces the administrator settings read (the OpenRouter catalog source). */
   settingsResponse?: () => Response | Promise<Response>
   /** Answers `POST /projects/:name/queries/generate`. */
@@ -150,6 +152,7 @@ function renderProjectSetup(options: {
     requests.push({ path: pathOf(url), method: init?.method, body: init?.body })
     if ((options.openRouter || options.projectUpdates) && pathOf(url) === `/api/v1/projects/${encodeURIComponent(project.project.name)}`) {
       if (init?.method === 'PUT') Object.assign(project.project, JSON.parse(String(init.body)))
+      else if (options.providersChangedElsewhere) return jsonResponse({ ...project.project, providers: options.providersChangedElsewhere })
       return jsonResponse(project.project)
     }
     if (pathOf(url) === '/api/v1/projects' || pathOf(url).split('?')[0] === '/api/v1/runs') return jsonResponse([])
@@ -1671,11 +1674,12 @@ test('shows every way to check at once, grouped by what one key brings', async (
 })
 
 test.each([
-  { state: 'nothing else is connected', ready: [], kept: [] },
-  { state: 'Gemini already runs', ready: ['gemini'], kept: ['gemini'] },
-])('one cloro key adds the AI apps left ticked and lets the project check when $state', async ({ ready, kept }) => {
+  { state: 'nothing else is connected', ready: [], chrome: {}, kept: [] },
+  // The settings read lists no browser, so Chrome has to be asked for before the list is written down.
+  { state: 'Gemini and ChatGPT in Chrome already run', ready: ['gemini'], chrome: { browserVersion: 'Chrome/140' }, kept: ['gemini', 'cdp:chatgpt'] },
+])('one cloro key adds the AI apps left ticked and lets the project check when $state', async ({ ready, chrome, kept }) => {
   const { requests, projectName, markProviderReady } = renderProjectSetup({
-    panel: true, projectProviders: [], readyProviderNames: ready, projectUpdates: true,
+    panel: true, projectProviders: [], readyProviderNames: ready, cdpStatus: chrome, projectUpdates: true,
     extraProviders: [{ name: 'cloro', displayName: 'cloro', kind: 'answer-service', profiles: cloroProfiles }],
     queryResponse: () => jsonResponse([{ id: 'query-1', query: 'best local dentist' }]),
   })
@@ -1694,4 +1698,36 @@ test.each([
   fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
   await waitFor(() => expect((screen.getByRole('button', { name: 'Run first check' }) as HTMLButtonElement).disabled).toBe(false))
   expect(requests.some(request => request.path.endsWith('/runs') && request.method === 'POST')).toBe(false)
+})
+
+test('adds an engine to the list the server has now, not the one this page read earlier', async () => {
+  const { requests, projectName } = renderProjectSetup({
+    panel: true, projectProviders: ['gemini'], readyProviderNames: ['gemini', 'claude'], projectUpdates: true, providersChangedElsewhere: ['openai'],
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Claude' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Use Claude here' }))
+  const projectPath = `/api/v1/projects/${encodeURIComponent(projectName)}`
+  await waitFor(() => expect(requests.some(request => request.path === projectPath && request.method === 'PUT')).toBe(true))
+  // Gemini was taken off elsewhere, so it must not come back and bill again.
+  expect(JSON.parse(String(requests.find(request => request.path === projectPath && request.method === 'PUT')?.body)).providers).toEqual(['openai', 'claude'])
+})
+
+test('a new key for a connected account changes no engine and keeps choices not saved yet', async () => {
+  const { requests, markProviderReady } = renderProjectSetup({
+    panel: true, projectProviders: ['gemini'], readyProviderNames: ['gemini'], projectUpdates: true,
+    extraProviders: [{ name: 'cloro', displayName: 'cloro', kind: 'answer-service', profiles: cloroProfiles }],
+  })
+  await screen.findByRole('button', { name: 'Connect cloro' })
+  markProviderReady('cloro')
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose engines cloro' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Google AI Mode' }))
+  fireEvent.click(screen.getByText('Change key', { selector: 'summary' }))
+  fireEvent.change(await screen.findByLabelText('Replace API key'), { target: { value: 'synthetic-new-key' } })
+  const form = screen.getByLabelText('Replace API key').closest('form')!
+  fireEvent.submit(form)
+  await waitFor(() => expect(requests.some(request => request.path === '/api/v1/settings/providers/cloro' && request.method === 'PUT')).toBe(true))
+  await waitFor(() => expect(form.getAttribute('aria-busy')).toBe('false'))
+  expect(requests.some(request => request.path.startsWith('/api/v1/projects/') && request.method === 'PUT')).toBe(false)
+  expect((screen.getByRole('checkbox', { name: 'Google AI Mode' }) as HTMLInputElement).checked).toBe(false)
+  expect((screen.getByRole('button', { name: 'Save engines' }) as HTMLButtonElement).disabled).toBe(false)
 })

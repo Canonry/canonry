@@ -39,7 +39,7 @@ export function ProviderConfigForm(props: ComponentProps<typeof NewProviderConfi
       connection={connection.data}
       onDirtyChange={props.onDirtyChange ?? (() => {})}
       onBusyChange={props.onBusyChange ?? (() => {})}
-      onCancel={props.onCancel ?? props.onSaved}
+      onCancel={props.onCancel ?? (() => { void props.onSaved() })}
       onSaved={async () => {
         forgetProviderConnectionTests(queryClient, providerName)
         await Promise.all([
@@ -47,7 +47,7 @@ export function ProviderConfigForm(props: ComponentProps<typeof NewProviderConfi
           invalidateProjectQueryDomain(queryClient, 'runAdmission'),
         ])
         addToast({ title: 'Connection saved', detail: 'Test the connection to verify access.', tone: 'positive' })
-        props.onSaved()
+        await props.onSaved()
       }}
     />
   </div>
@@ -68,7 +68,8 @@ function NewProviderConfigForm({ providerName, displayName = providerDisplayName
   compact?: boolean
   /** Names what saving leads to when the caller shows a next step, such as choosing models. */
   saveLabel?: string
-  onSaved: () => void
+  /** The form stays busy until this settles. */
+  onSaved: () => void | Promise<void>
   onDirtyChange?: (dirty: boolean) => void
   onBusyChange?: (busy: boolean) => void
 }) {
@@ -135,7 +136,7 @@ function NewProviderConfigForm({ providerName, displayName = providerDisplayName
         dedupeKey: `settings:provider:${providerName}`,
         dedupeMode: 'replace',
       })
-      onSaved()
+      await onSaved()
     } catch (err) {
       setError(describeError(err))
     } finally {

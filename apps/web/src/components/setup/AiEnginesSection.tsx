@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react'
 import { Check } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
-import { ProviderNames, isOpenRouterRoute, openRouterRouteModel } from '@canonry/canonry-contracts'
+import { ProviderNames, describeError, isOpenRouterRoute, openRouterRouteModel } from '@canonry/canonry-contracts'
 
 import { getPublicBase, shouldShowDashboardLocalAgentSetup } from '../../api.js'
 import { CDP_PROVIDER_NAME, normalizeProviderName } from '../../lib/ai-visibility-provider-readiness.js'
@@ -158,7 +158,9 @@ function EngineChoices({ engines, Heading, headingClassName, rule }: { engines: 
             {offerChrome ? <EngineTile label={CHROME_LABEL} mark={CHROME_LABEL} inUse={chromeInUse} open={choosingChrome} focusRef={choosingChrome ? engines.providerFocusRef : undefined} onToggle={() => engines.toggleProvider(CDP_PROVIDER_NAME)} /> : null}
             {others.map(tile)}
           </div>
-          {choosingChrome ? (
+          {choosingChrome ? engines.chromeUnused ? (
+            <div className="mt-3 rounded-md border border-default p-4"><UseHere engines={engines} label={CHROME_LABEL} name={CDP_PROVIDER_NAME} /></div>
+          ) : (
             <div className="mt-3 space-y-3 rounded-md border border-default p-4">
               <p className="max-w-prose text-copy-14 text-secondary">Asks ChatGPT in a Chrome window on the computer that runs Canonry. No API key needed. Turn it on in Settings, then come back.</p>
               <div className="flex flex-wrap gap-2">
@@ -271,10 +273,9 @@ function ConnectionPanel({ engines, provider }: { engines: AiEngineSetup; provid
     setSaving(true)
     setError(null)
     try {
-      await engines.changeEngines(change)
-      engines.closeProvider()
+      await engines.chooseEngines(change)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'The engines could not be saved. Try again.')
+      setError(describeError(cause))
     } finally {
       setSaving(false)
     }
@@ -294,7 +295,10 @@ function ConnectionPanel({ engines, provider }: { engines: AiEngineSetup; provid
       onDirtyChange={engines.setProviderDirty}
       onBusyChange={engines.setProviderBusy}
       onCancel={engines.closeProvider}
-      onSaved={() => { void engines.providerSaved(provider, service ? routes : []) }}
+      // Only a first connection brings its ticked engines along: a new key for a saved one changes no engine.
+      onSaved={() => connected
+        ? engines.keyChanged(shared && (changed || savedRoutes.length === 0))
+        : engines.providerSaved(provider, service ? routes : [])}
     />
   )
   const problem = error ?? engines.enginesError
@@ -303,13 +307,7 @@ function ConnectionPanel({ engines, provider }: { engines: AiEngineSetup; provid
   if (!shared) {
     // Connected for another project: this one keeps its own list, so it asks before joining it.
     if (connected && !engines.usesConnection(provider)) {
-      return (
-        <div className="space-y-3">
-          <p className="max-w-prose text-copy-14 text-secondary">{label} is connected, but this project does not use it yet.</p>
-          {alert}
-          <Button type="button" size="sm" disabled={saving} onClick={asyncHandler(() => save({ add: [name] }))}>{saving ? 'Saving…' : `Use ${label} here`}</Button>
-        </div>
-      )
+      return <UseHere engines={engines} label={label} name={name} />
     }
     return (
       <div className="space-y-3">
@@ -345,6 +343,30 @@ function ConnectionPanel({ engines, provider }: { engines: AiEngineSetup; provid
   )
 }
 
+/** An engine connected on this install that the project's own list leaves out. */
+function UseHere({ engines, label, name }: { engines: AiEngineSetup; label: string; name: string }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  async function add() {
+    setSaving(true)
+    setError(null)
+    try {
+      await engines.chooseEngines({ add: [name] })
+    } catch (cause) {
+      setError(describeError(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div className="space-y-3">
+      <p className="max-w-prose text-copy-14 text-secondary">{label} is connected, but this project does not use it yet.</p>
+      {error ? <p role="alert" className="text-copy-14 text-negative">{error}</p> : null}
+      <Button type="button" size="sm" disabled={saving} onClick={asyncHandler(add)}>{saving ? 'Saving…' : `Use ${label} here`}</Button>
+    </div>
+  )
+}
+
 function ProfileChoices({ label, provider, routes, disabled, onChange }: { label: string; provider: ProviderStatusVm; routes: readonly string[]; disabled: boolean; onChange: (routes: readonly string[]) => void }) {
   return (
     <fieldset disabled={disabled}>
@@ -365,7 +387,7 @@ function ProfileChoices({ label, provider, routes, disabled, onChange }: { label
 
 function OpenRouterModels({ engines }: { engines: AiEngineSetup }) {
   if (engines.openRouterCatalog) {
-    return <OpenRouterModelPicker inline catalog={engines.openRouterCatalog} selected={engines.projectProviders} onAdd={async routes => { await engines.changeEngines({ add: routes }); engines.closeProvider() }} />
+    return <OpenRouterModelPicker inline catalog={engines.openRouterCatalog} selected={engines.projectProviders} onAdd={routes => engines.chooseEngines({ add: routes })} />
   }
   if (engines.openRouterCatalogPending) return <p role="status" className="text-copy-14 text-secondary">Loading OpenRouter models…</p>
   return (

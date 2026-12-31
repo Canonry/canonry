@@ -1,9 +1,9 @@
 import { useCallback, useId, useRef, useState, type RefCallback } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getApiV1CdpStatusOptions, getApiV1ProjectsByNameMeasurementSetupOptions } from '@canonry/canonry-api-client/react-query'
 import { describeError, isOpenRouterRoute, openRouterRouteModel, providerConnectionName, type OnboardingBlockReason } from '@canonry/canonry-contracts'
 
-import { fetchSettings, heyClient, updateProject, type ApiProject } from '../../api.js'
+import { ApiError, fetchProject, fetchSettings, heyClient, updateProject, type ApiProject } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { useUnsavedChanges } from '../../hooks/use-unsaved-changes.js'
 import { CDP_PROVIDER_NAME, normalizeProviderName, resolveAiVisibilityProviderReadiness } from '../../lib/ai-visibility-provider-readiness.js'
@@ -34,10 +34,12 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
   refresh: () => Promise<unknown>
 }) {
   const { isAdmin } = useAccount()
-  // Engines saved here win over a project read taken before the save.
-  const [engineProject, setEngineProject] = useState<ApiProject | null>(project)
+  const queryClient = useQueryClient()
+  // Engines saved here win over a project read taken before the save, until the next read this hook asks for.
+  const [savedProject, setEngineProject] = useState<ApiProject | null>(null)
+  const engineProject = savedProject && (!project || savedProject.id === project.id) ? savedProject : project
   const openRouterConnected = settings.providerStatuses.some(provider => provider.name === 'openrouter' && (provider.state === 'ready' || provider.state === 'configured'))
-  const projectProviders = (engineProject?.providers ?? project?.providers ?? []).map(normalizeProviderName)
+  const projectProviders = (engineProject?.providers ?? []).map(normalizeProviderName)
   // OpenRouter routes are named from OpenRouter's catalog (the administrator
   // settings read), so setup shows a readable model name via OpenRouter rather
   // than the raw model ID.
@@ -84,7 +86,7 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
   )
   const cdpStatusQuery = useQuery({
     ...getApiV1CdpStatusOptions({ client: heyClient }),
-    enabled: !usesProjectProviderReadiness && selectionCanUseCdp && !selectedApiProviderReady,
+    enabled: !usesProjectProviderReadiness && (isAdmin || (selectionCanUseCdp && !selectedApiProviderReady)),
     staleTime: 60_000,
     retry: false,
   })
@@ -181,10 +183,20 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     enabled: openRouterPickerOpen,
   })
   const openRouterCatalog = (openRouterSettingsQuery.data?.providerCatalog ?? []).find(provider => provider.name === 'openrouter')
-  const directEngines = [
-    ...connections.filter(provider => isConnected(provider) && !isOpenRouterConnection(provider) && !isAnswerService(provider)).map(provider => normalizeProviderName(provider.name)),
-    ...(cdpConfigured === true || settings.providerStatuses.some(provider => normalizeProviderName(provider.name) === CDP_PROVIDER_NAME && isConnected(provider)) ? [CDP_PROVIDER_NAME] : []),
-  ]
+  const directEngines = connections
+    .filter(provider => isConnected(provider) && !isOpenRouterConnection(provider) && !isAnswerService(provider))
+    .map(provider => normalizeProviderName(provider.name))
+  // The settings read lists no browser, so Chrome is asked for on its own. An
+  // unanswered read is not a "no": the save stops rather than drop Chrome.
+  const readChromeInUse = async (): Promise<boolean> => {
+    try {
+      const status = await queryClient.fetchQuery({ ...getApiV1CdpStatusOptions({ client: heyClient }), staleTime: 0, retry: false })
+      return typeof status.browserVersion === 'string'
+    } catch (error) {
+      if (error instanceof ApiError && error.statusCode === 501) return false
+      throw error
+    }
+  }
 
   // The project's engines, saved through the same project update the Answer
   // engines section uses. The returned project drives provider readiness here.
@@ -197,8 +209,13 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
   }
   /** Adds and removes engines, keeping every other one the project runs and its model. */
   const changeEngines = async (change: { add: readonly string[]; remove?: readonly string[] }) => {
-    const providers = withEngines({ projectProviders, directEngines, ...change })
-    const models = engineProject?.providerModels ?? {}
+    if (!engineProject) throw new Error('Create a project before choosing engines.')
+    // An agent or another tab may have changed the list since it was read here.
+    const latest = await fetchProject(engineProject.name)
+    const current = latest.providers.map(normalizeProviderName)
+    const running = current.length === 0 && await readChromeInUse() ? [...directEngines, CDP_PROVIDER_NAME] : directEngines
+    const providers = withEngines({ projectProviders: current, directEngines: running, ...change })
+    const models = latest.providerModels
     await saveEngines({ providers, providerModels: Object.fromEntries(Object.entries(models).filter(([name]) => providers.includes(name))) })
   }
   const choose = (name: string | null | undefined) => {
@@ -213,6 +230,15 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     if (toggle && (focused === null || focused === document.body || toggle.closest('[role="group"]')?.contains(focused))) toggle.focus()
     choose(null)
   }
+  /** Opens one connection with focus on its button, also when it is already open. */
+  const openWithFocus = (name: string | null) => {
+    if (name !== null && name === openProvider?.name && openToggle.current?.isConnected) {
+      openToggle.current.focus()
+      return
+    }
+    restoreProviderFocus.current = true
+    choose(name)
+  }
 
   return {
     isAdmin,
@@ -220,7 +246,16 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     engineProject,
     setEngineProject,
     saveEngines,
-    changeEngines,
+    /** Saves an engine choice and closes its connection. Nothing else opens meanwhile, and a key typed there is kept. */
+    chooseEngines: async (change: { add: readonly string[]; remove?: readonly string[] }) => {
+      setProviderBusy(true)
+      try {
+        await changeEngines(change)
+        if (!providerDirty) closeOpen()
+      } finally {
+        setProviderBusy(false)
+      }
+    },
     enginesError,
     /** A shared account (OpenRouter, an answer service) is connected, so a project can be ready without a direct engine. */
     sharedAccountConnected: connections.some(provider => isConnected(provider) && (isOpenRouterConnection(provider) || isAnswerService(provider))),
@@ -235,6 +270,8 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     textProviders: runnableApiProviders.filter(provider => !('kind' in provider) || provider.kind !== 'answer-service'),
     runnableProviderCount,
     cdpConfigured,
+    /** Chrome is set up on this install, but this project keeps its own list without it. */
+    chromeUnused: !selectionCanUseCdp && typeof cdpStatusQuery.data?.browserVersion === 'string',
     usesProjectProviderReadiness,
     /** True once an engine this project may use is ready; undefined while that is being checked. */
     providerReadiness,
@@ -265,7 +302,9 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     canChangeEngines: isAdmin && runnableApiProviders.some(provider => providerConnectionName(normalizeProviderName(provider.name), engineRouteFamilies) !== normalizeProviderName(provider.name)),
     refreshConnections: () => {
       void refresh()
-      if (selectionCanUseCdp) void cdpStatusQuery.refetch()
+      // The engines may have been changed elsewhere, such as by an agent.
+      if (engineProject) void fetchProject(engineProject.name).then(setEngineProject, () => {})
+      if (isAdmin || selectionCanUseCdp) void cdpStatusQuery.refetch()
       if (openRouterPickerOpen) void openRouterSettingsQuery.refetch()
     },
     /** Opens one connection, or closes the open one, after asking about unsaved edits. */
@@ -303,16 +342,18 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
       // An account without a choice of engines stays open for it.
       if (!shared || routes.length > 0 || connectionRoutes(provider, projectProviders).length > 0) closeOpen()
     },
-    /** Opens the first connection still to make, with focus on it. */
-    startConnecting: () => {
-      restoreProviderFocus.current = true
-      choose((openProvider ?? connections.find(provider => !isConnected(provider)))?.name ?? null)
+    /** A saved connection got a new key. Engine choices not saved yet stay on screen. */
+    keyChanged: async (keepOpen: boolean) => {
+      setProviderDirty(false)
+      await refresh()
+      if (!keepOpen) closeOpen()
     },
+    /** Opens the first connection still to make, with focus on it. */
+    startConnecting: () => openWithFocus((openProvider ?? connections.find(provider => !isConnected(provider)))?.name ?? null),
     /** Reopens the saved connection a failed check used, with focus on it. */
     repairConnection: () => {
-      restoreProviderFocus.current = true
       const failed = runnableApiProviders.at(0)?.name
-      choose((failed ? findConnection(failed)?.name : undefined) ?? connections.at(0)?.name ?? null)
+      openWithFocus((failed ? findConnection(failed)?.name : undefined) ?? connections.at(0)?.name ?? null)
     },
   }
 }
