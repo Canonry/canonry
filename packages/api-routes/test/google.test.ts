@@ -808,8 +808,9 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
         row('/fixed', 1, [crumb]), row('/fixed', 3, []),
         // Unknown now, which does not make the problem it last had go away.
         row('/unknown', 1, [crumb]), row('/unknown', 2, null),
-        // One page under two addresses: the https inspection stands for it.
+        // One page under several addresses: the one the project serves stands for it, as in the coverage summary.
         row('/b', 4, [crumb], { url: 'http://issues.example.com/b' }),
+        row('/fixed', 4, [crumb], { url: 'https://www.issues.example.com/fixed/?utm_source=mail' }),
         row('/elsewhere', 4, [crumb], { projectId: 'other' }),
       ]).run()
 
@@ -824,6 +825,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
       const page = (path: string, day: number, itemNames: string[] = []) => ({
         url: `https://issues.example.com${path}`, itemCount: 1, itemNames, crawlTime: `2026-05-0${day}T01:00:00Z`, inspectedAt: `2026-05-0${day}T08:00:00.000Z`,
       })
+      expect(coverage.summary.total).toBe(4)
       expect(res.json()).toEqual({
         pagesChecked: 3, pagesUnknown: 1, lastInspectedAt: '2026-05-03T08:00:00.000Z',
         issues: [

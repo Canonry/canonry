@@ -2028,6 +2028,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const newest = (...where: SQL[]) => app.db
       .select({
         url: gscUrlInspections.url,
+        indexingState: gscUrlInspections.indexingState,
         crawlTime: gscUrlInspections.crawlTime,
         richResultIssues: gscUrlInspections.richResultIssues,
         inspectedAt: sql<string>`MAX(${gscUrlInspections.inspectedAt})`,
@@ -2036,7 +2037,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       .where(and(eq(gscUrlInspections.projectId, project.id), ...where))
       .groupBy(gscUrlInspections.url)
       .all()
-    return buildRichResultIssues(newest(), newest(isNotNull(gscUrlInspections.richResultIssues)))
+    return buildRichResultIssues(newest(), newest(isNotNull(gscUrlInspections.richResultIssues)), project.canonicalDomain)
   })
 
   // GET /projects/:name/google/gsc/deindexed
