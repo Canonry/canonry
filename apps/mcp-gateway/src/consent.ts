@@ -43,6 +43,9 @@ input::placeholder { color: var(--secondary); opacity: 1; }
 .permissions { margin-top: 24px; padding: 20px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .permissions p { color: var(--secondary); }
 .permissions p + p { margin-top: 8px; }
+.changes { display: flex; align-items: flex-start; gap: 10px; margin: 0; cursor: pointer; }
+.changes input { width: 16px; height: 16px; flex: none; margin: 2px 0; accent-color: var(--text); cursor: pointer; }
+.changes .hint { display: block; margin-top: 4px; font-weight: 400; }
 details { margin-top: 16px; }
 summary { width: fit-content; max-width: 100%; padding: 6px 0; color: var(--secondary); cursor: pointer; font-size: 13px; line-height: 20px; border-radius: 2px; }
 summary:hover { color: var(--text); }
@@ -81,11 +84,15 @@ interface ConsentPage {
   action: string
   csrf: string
   unavailable?: boolean
+  actions?: boolean
+  offerActions?: boolean
   /** The workspace a workspace's own address names; shown filled in and not editable. */
   workspace?: string
 }
 
 export function renderConsentPage(input: ConsentPage): string {
+  const access = input.actions ? 'read and write' : 'read'
+  const request = input.offerActions ? 'read access and the option to make changes' : input.actions ? 'read and write access' : 'read-only access'
   return `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -96,18 +103,21 @@ export function renderConsentPage(input: ConsentPage): string {
 <div class="brand"><span class="brand-icon" aria-hidden="true">${mark}</span><span>Canonry</span></div>
 <section class="panel" aria-labelledby="consent-title">
 <header><h1 id="consent-title">Connect a workspace</h1>
-<p class="intro"><strong>${html(input.clientName)}</strong> requests read-only access.</p></header>
+<p class="intro"><strong>${html(input.clientName)}</strong> requests ${request}.</p></header>
 <form method="post" action="${html(input.action)}">
 <input type="hidden" name="csrf" value="${html(input.csrf)}">
 <label for="workspace">Workspace</label>
 <input id="workspace" type="text" name="tenant" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Workspace slug or domain"${input.workspace === undefined ? '' : ` value="${html(input.workspace)}" readonly`}${input.unavailable ? ' aria-invalid="true" aria-describedby="workspace-error"' : ''}>
 ${input.unavailable ? '<p id="workspace-error" class="hint" role="alert">Unable to connect. Check your workspace and try again.</p>' : ''}
 <div class="permissions">
-<p>Can read stored data. Cannot make changes or start paid work.</p>
-<p>Access lasts until you disconnect or it expires.</p>
+${input.offerActions ? `<label class="changes">
+<input type="checkbox" name="changes" value="yes" autocomplete="off" aria-labelledby="changes-label" aria-describedby="changes-hint">
+<span><span id="changes-label">Allow changes</span><span class="hint" id="changes-hint">Your agent acts in your name with your workspace permissions.</span></span>
+</label>` : `<p>${input.actions ? 'Can read data and make changes as you, within your workspace permissions.' : 'Can read stored data. Cannot make changes or start paid work.'}</p>
+<p>Access lasts until you disconnect or it expires.</p>`}
 </div>
-<details><summary>Connection details</summary><dl><dt>Return address</dt><dd>${html(input.redirectUri)}</dd></dl></details>
-<div class="actions"><button class="primary" type="submit" name="approve" value="yes">Approve read access</button><button class="secondary" type="submit" name="approve" value="no" formnovalidate>Cancel</button></div>
+<details><summary>Connection details</summary><dl><dt>Return address</dt><dd>${html(input.redirectUri)}</dd>${input.offerActions ? '<dt>Duration</dt><dd>Until you disconnect or access expires.</dd>' : ''}</dl></details>
+<div class="actions"><button class="primary" type="submit" name="approve" value="yes">${input.offerActions ? 'Approve access' : `Approve ${access} access`}</button><button class="secondary" type="submit" name="approve" value="no" formnovalidate>Cancel</button></div>
 </form></section>
 </div></main></body></html>`
 }

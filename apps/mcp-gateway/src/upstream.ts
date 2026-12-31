@@ -119,7 +119,10 @@ const tokenSchema = z.object({
   expires_in: z.number().positive(), scope: z.string(),
 })
 export type UpstreamTokens = z.infer<typeof tokenSchema> & { expiresAt: number }
-const profileSchema = z.object({ userId: z.string().min(1), displayName: z.string(), instance: z.object({ issuer: z.string(), resource: z.string() }), scopes: z.array(z.string()) })
+const profileSchema = z.object({
+  userId: z.string().min(1), displayName: z.string(), instance: z.object({ issuer: z.string(), resource: z.string() }),
+  scopes: z.array(z.string()), actionTenant: z.unknown().optional(),
+})
 export type Profile = z.infer<typeof profileSchema>
 
 async function boundedJson(response: Response, timeoutMs: number, tenantId: string): Promise<unknown> {
@@ -163,7 +166,12 @@ export async function discoverTenant(tenant: GatewayTenant, timeoutMs: number, p
   return discovery
 }
 
-export async function exchangeUpstream(tenant: GatewayTenant, discovery: Discovery, params: Record<string, string>, timeoutMs: number, pool?: TenantHttpPool): Promise<UpstreamTokens> {
+function matchesTokenScopes(scopes: readonly string[], actions: boolean): boolean {
+  return scopes.includes('read') && scopes.includes('write') === actions
+    && !scopes.some(scope => scope !== 'read' && scope !== 'write' && scope !== 'offline_access')
+}
+
+export async function exchangeUpstream(tenant: GatewayTenant, discovery: Discovery, params: Record<string, string>, timeoutMs: number, pool?: TenantHttpPool, actions = false): Promise<{ tokens: UpstreamTokens; permitted: boolean }> {
   if (!tenant.upstreamClientId) throw new UpstreamError(503)
   const response = await tenantFetch(tenant, timeoutMs, pool)(discovery.token_endpoint, {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -172,16 +180,20 @@ export async function exchangeUpstream(tenant: GatewayTenant, discovery: Discove
   const parsed = tokenSchema.safeParse(await boundedJson(response, timeoutMs, tenant.id))
   if (!parsed.success) throw new UpstreamError(502, 'invalid_upstream_response', tenant.id)
   const tokens = parsed.data
-  const scopes = new Set(tokens.scope.split(/\s+/))
-  if (tokens.token_type.toLowerCase() !== 'bearer' || !scopes.has('read') || [...scopes].some(scope => scope !== 'read' && scope !== 'offline_access')) throw new UpstreamError(403, 'upstream_scope_mismatch', tenant.id)
-  return { ...tokens, expiresAt: Date.now() + tokens.expires_in * 1000 }
+  // The caller must retain revocation authority even for a rejected token pair.
+  const permitted = tokens.token_type.toLowerCase() === 'bearer' && matchesTokenScopes(tokens.scope.split(/\s+/), actions)
+  return { tokens: { ...tokens, expiresAt: Date.now() + tokens.expires_in * 1000 }, permitted }
 }
 
-export async function readProfile(tenant: GatewayTenant, token: string, timeoutMs: number, pool?: TenantHttpPool): Promise<Profile> {
+export async function readProfile(tenant: GatewayTenant, token: string, timeoutMs: number, pool?: TenantHttpPool, actions = false): Promise<Profile> {
   const parsed = profileSchema.safeParse(await boundedJson(await tenantFetch(tenant, timeoutMs, pool)(`${tenant.resource}/profile`, { headers: { authorization: `Bearer ${token}` } }), timeoutMs, tenant.id))
   if (!parsed.success) throw new UpstreamError(502, 'invalid_upstream_response', tenant.id)
   const profile = parsed.data
-  if (profile.instance.issuer !== tenant.issuer || profile.instance.resource !== tenant.resource || !profile.scopes.includes('read')) throw new UpstreamError(403, 'upstream_identity_mismatch', tenant.id)
+  // A single upstream can serve multiple registry IDs. The grant must name this exact workspace.
+  if (profile.instance.issuer !== tenant.issuer || profile.instance.resource !== tenant.resource
+    || !matchesTokenScopes(profile.scopes, actions) || (actions && profile.actionTenant !== tenant.id)) {
+    throw new UpstreamError(403, 'upstream_identity_mismatch', tenant.id)
+  }
   return profile
 }
 
