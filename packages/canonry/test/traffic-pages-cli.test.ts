@@ -376,6 +376,27 @@ describe('canonry traffic pages', () => {
     expect(copilot).toContain('  AI referral arrivals:         2  (organic 2 · paid 0)')
     expect(copilot).toContain('  Cited answers: no sweep provider answers as Copilot, so no page has a cited figure.')
     expect(row(copilot, '/pricing')).toEqual(['/pricing', 'content', '—', '5', '—', '2', '0', '—', '—', '—'])
+    expect(copilot.join('\n')).not.toContain('Web Bot Auth coverage')
+
+    // Grok's crawler is measurable even when only part of the window can identify its browser.
+    const grokCounts = {
+      aiCrawlerHits: 3, aiCrawlerVerifiedHits: 0, searchEngineCrawlerHits: null, aiUserFetchHits: null,
+      aiReferralArrivals: 0, aiReferralOrganicArrivals: 0, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0,
+      redirectHops: { ...noHops, searchEngineCrawler: null, aiUserFetch: null },
+    }
+    mockTrafficPages.mockResolvedValueOnce({
+      ...response,
+      filters: { ...response.filters, engine: 'grok' },
+      scope: { ...response.scope, engine: { label: 'Grok', operator: 'xAI', sweepProviders: [] } },
+      traffic: { ...response.traffic, ...grokCounts, webBotAuthCoverage: 'partial' },
+      citations: noSweep,
+      total: 1, returned: 1, truncated: false, nextCursor: null,
+      pages: [page('/pricing', { ...grokCounts, citedAnswers: null })],
+    } satisfies TrafficPagesResponse)
+    const grok = (await captureConsole(() => trafficPages('demo', { engine: 'grok' }))).out
+    expect(grok).toContain('  Web Bot Auth coverage is partial for this window. Only browser fetches with verified signatures count. Unsigned visits can look like Chrome traffic.')
+    expect(grok).toContain('  AI user fetches:              —')
+    expect(row(grok, '/pricing')).toEqual(['/pricing', 'content', '3', '—', '—', '0', '0', '—', '—', '—'])
 
     // DeepSeek sends no referral the rules know: arrivals are not measured, not 0.
     const arrivalsUnmeasured = { aiReferralArrivals: null, aiReferralOrganicArrivals: null, aiReferralPaidArrivals: null, aiReferralUnknownArrivals: null }

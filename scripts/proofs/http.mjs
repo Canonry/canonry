@@ -25,9 +25,16 @@ export const httpRules = [
   route('traffic-event-ingest.ts', 'startsWebBotAuthCoverage(isWorker, recordedAt, acceptedReport)', [
     '!outcome === (!isWorker || recordedAt !== null || !acceptedReport)',
   ]),
-  route('traffic-pages.ts', 'signedWorkerInWindow(connected, supported, firstReport, synced, since, until)', [
-    '!outcome === (!connected || !supported || firstReport === null || firstReport >= until || synced < since)',
-  ]),
+  route('traffic-pages.ts', 'signedWorkerCoverage(connected, supported, firstReport, synced, through, since, until)', [
+    '(outcome === "unmeasured") === (!connected || !supported || firstReport === null || firstReport >= until || synced < since)',
+    'outcome !== "unmeasured" ==> ((outcome === "full") === (firstReport !== null && firstReport <= since && through >= until))',
+    'outcome === "unmeasured" || outcome === "partial" || outcome === "full"',
+  ], { output: 'string' }),
+  route('traffic-pages.ts', 'bestSignatureCoverage(full, partial)', [
+    '(outcome === "full") === full',
+    '(outcome === "partial") === (!full && partial)',
+    '(outcome === "unmeasured") === (!full && !partial)',
+  ], { output: 'string' }),
   route('agent-journey-capture.ts', 'canCorrelateAgentRequest(hasValidIp, userAgent)', [
     '!outcome === (!hasValidIp || userAgent === "")',
   ]),

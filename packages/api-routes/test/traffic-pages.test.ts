@@ -533,7 +533,14 @@ describe('GET /projects/:name/traffic/pages', () => {
     const unknown = await readBody(`${WINDOW}&engine=grok&limit=1`)
     expect(unknown.traffic.aiUserFetchHits).toBeNull()
     expect(unknown.nextCursor).not.toBeNull()
-    db.update(trafficSources).set({ webBotAuthFirstReportedAt: hour(4, 5) }).where(eq(trafficSources.id, 'signed')).run()
+    db.update(trafficSources).set({
+      webBotAuthFirstReportedAt: hour(4, 5), lastSyncedAt: '2026-10-04T05:01:00.000Z',
+    }).where(eq(trafficSources.id, 'signed')).run()
+    // A minute inside a month establishes neither empty fetches nor empty hops.
+    const month = await readBody(`since=${SINCE}&until=2026-10-30&engine=grok`)
+    expect(month.traffic.aiUserFetchHits).toBeNull()
+    expect(month.traffic).toMatchObject({ webBotAuthCoverage: 'partial', aiCrawlerHits: 4, redirectHops: { aiUserFetch: null } })
+    expect(month.pages.map(page => [page.aiUserFetchHits, page.redirectHops.aiUserFetch])).toEqual([[null, null], [null, null]])
     const changed = await read(`engine=grok&limit=1&cursor=${encodeURIComponent(unknown.nextCursor!)}`)
     expect(changed.statusCode).toBe(400)
     expect(changed.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'evidence-changed' } } })
@@ -542,11 +549,17 @@ describe('GET /projects/:name/traffic/pages', () => {
     const earlier = `since=${SINCE}&until=${hour(4, 4)}&engine=grok&sourceId=signed`
     const before = await readBody(earlier)
     const unmeasured = { aiCrawlerHits: 3, aiUserFetchHits: null, redirectHops: { aiUserFetch: null } }
-    expect(before.traffic).toMatchObject(unmeasured)
+    expect(before.traffic).toMatchObject({ ...unmeasured, webBotAuthCoverage: 'unmeasured' })
     expect(before.pages).toMatchObject([{ path: '/shop', ...unmeasured }])
-    expect(await grok()).toBe(0)
-    db.update(trafficSources).set({ lastWorkerVersion: '1.1.0+page-views' }).where(eq(trafficSources.id, 'signed')).run()
+    // Advancing the right bound leaves the wider window partial. The narrower
+    // read ends precisely at the receipt time and starts at the first report.
+    db.update(trafficSources).set({ lastSyncedAt: hour(8, 1) }).where(eq(trafficSources.id, 'signed')).run()
     expect(await grok()).toBeNull()
+    const covered = await readBody(`since=${hour(4, 5)}&until=${UNTIL}&engine=grok&sourceId=signed`)
+    expect(covered.traffic).toMatchObject({ webBotAuthCoverage: 'full', aiUserFetchHits: 0, redirectHops: { aiUserFetch: 0 } })
+    expect(covered.pages).toMatchObject([{ path: '/pricing', aiUserFetchHits: 0, redirectHops: { aiUserFetch: 0 } }])
+    db.update(trafficSources).set({ lastWorkerVersion: '1.1.0+page-views' }).where(eq(trafficSources.id, 'signed')).run()
+    expect((await readBody(`since=${hour(4, 5)}&until=${UNTIL}&engine=grok`)).traffic.webBotAuthCoverage).toBe('unmeasured')
     db.update(trafficSources).set({ status: 'archived', lastWorkerVersion: '1.2.0' }).where(eq(trafficSources.id, 'signed')).run()
     expect(await grok()).toBeNull()
     // A delayed event proves its own count, not zeros on other paths or hops.
@@ -568,7 +581,11 @@ describe('GET /projects/:name/traffic/pages', () => {
       queueBacklogCount: 0, queueBacklogObservedAt: '2026-09-30T23:00:00.000Z',
     }).run()
     expect(await grok('queue')).toBeNull()
-    db.update(trafficSources).set({ lastSyncedAt: hour(6), queueBacklogObservedAt: hour(6) }).where(eq(trafficSources.id, 'queue')).run()
+    // A pull at the end of the window can still leave half an hour pending.
+    db.update(trafficSources).set({ lastSyncedAt: hour(8, 1), queueBacklogObservedAt: hour(8, 1) }).where(eq(trafficSources.id, 'queue')).run()
+    expect((await readBody(`${WINDOW}&engine=grok&sourceId=queue`)).traffic).toMatchObject({ webBotAuthCoverage: 'partial', aiUserFetchHits: null })
+    const drained = '2026-10-08T01:30:00.000Z'
+    db.update(trafficSources).set({ lastSyncedAt: drained, queueBacklogObservedAt: drained }).where(eq(trafficSources.id, 'queue')).run()
     expect(await grok('queue')).toBe(0)
 
     // A Microsoft row of a kind no rule gives Microsoft now (an AI crawler an older rule knew):
@@ -1528,6 +1545,22 @@ describe('GET /projects/:name/traffic/pages', () => {
     expect(claudeSite.citations).toMatchObject({ runCount: 1, citedHosts: [] })
     const copilotSite = await readBody(`${WINDOW}&engine=copilot&domain=northstar.example`)
     expect(rows(copilotSite)).toEqual([['/locations/harbor', null, 4, null, []]])
+    // Two partial Workers cannot establish full coverage by combining the
+    // first one's start with the second one's end. Verified hits still count.
+    const worker = {
+      projectId, sourceType: 'cloudflare', status: 'connected', lastWorkerVersion: '1.2.0',
+      createdAt: SINCE, updatedAt: WRITTEN,
+    } as const
+    db.insert(trafficSources).values([
+      { ...worker, id: 'early', displayName: 'Early', webBotAuthFirstReportedAt: SINCE, lastSyncedAt: hour(3) },
+      { ...worker, id: 'late', displayName: 'Late', webBotAuthFirstReportedAt: hour(5), lastSyncedAt: hour(8, 1) },
+    ]).run()
+    userFetch('/locations/harbor', 1, 200, hour(2), 'early', { botId: 'xai-grok-browser', operator: 'xAI' })
+    crawler('/locations/bayside', 'xai-grok-bot', 2, { operator: 'xAI', sourceId: 'late', tsHour: hour(6) })
+    const grok = await readBody(`${WINDOW}&engine=grok`)
+    expect(grok.scope).toMatchObject({ mode: 'advanced', planRevision: 1, unavailableDimensions: ['property', 'target', 'market'] })
+    expect(grok.traffic).toMatchObject({ webBotAuthCoverage: 'partial', aiUserFetchHits: 1, aiCrawlerHits: 2, redirectHops: { aiUserFetch: null } })
+    expect(grok.pages.map(row => [row.path, row.aiUserFetchHits])).toEqual([['/locations/harbor', 1], ['/locations/bayside', null]])
     // A site neither the plan nor the project owns is still refused under an engine.
     for (const engine of ['claude', 'copilot']) {
       const refused = await read(`${WINDOW}&engine=${engine}&domain=competitor.example`)

@@ -1469,6 +1469,9 @@ function printTrafficPages(project: string, result: TrafficPagesResponse): void 
   line('AI crawler hits:', traffic.aiCrawlerHits === null ? '—' : `${traffic.aiCrawlerHits}  (${figure(traffic.aiCrawlerVerifiedHits)} verified)`)
   line('Search-engine crawler hits:', traffic.searchEngineCrawlerHits === null ? '—' : `${traffic.searchEngineCrawlerHits}  (Googlebot, Bingbot, ...; not AI crawling)`)
   line('AI user fetches:', figure(traffic.aiUserFetchHits))
+  if (traffic.webBotAuthCoverage !== undefined) {
+    console.log(`  Web Bot Auth coverage is ${traffic.webBotAuthCoverage} for this window. Only browser fetches with verified signatures count. Unsigned visits can look like Chrome traffic.`)
+  }
   const unknownArrivals = (traffic.aiReferralUnknownArrivals ?? 0) > 0
     ? ` · unclassified ${traffic.aiReferralUnknownArrivals}, stored before the paid/organic split`
     : ''

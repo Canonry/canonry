@@ -23129,6 +23129,7 @@ export type TrafficPagesResponse = {
             aiUserFetch: number | null;
             aiReferral: number | null;
         };
+        webBotAuthCoverage?: 'unmeasured' | 'partial' | 'full';
         coverageStart: string | null;
         recordedThrough: string | null;
         allSourcesRecordedThrough: string | null;

@@ -131,7 +131,7 @@ export const AI_TRAFFIC_HISTORY_COPY = {
   pageFetchesOlderDetail: 'older days counted differently',
   /** Help for the page fetches total; `olderThrough` is the last day counted under the older rules. */
   pageFetchesTooltip: (olderThrough: string | null) =>
-    'An AI assistant fetching a page for someone. For browser agents such as Grok Bot, Google-Agent and Claude-Agent, only page loads count. Files and background requests are excluded.'
+    'An AI assistant fetching a page for someone. For browser agents such as Google-Agent and Claude-Agent, only page loads count. Files and background requests are excluded. Grok Bot requires a verified signature. Unsigned visits may be missed.'
     + (olderThrough === null
       ? ''
       : ` Days through ${formatChartDateLabel(olderThrough)} were counted under older rules, which counted some of those files and missed some page loads, so they can read high or low. They were not recounted.`),

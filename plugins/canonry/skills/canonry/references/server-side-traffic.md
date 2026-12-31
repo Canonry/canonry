@@ -1413,9 +1413,11 @@ schema change, the stored rollups are untouched.
 
 For `traffic pages --engine grok`, a dash (`null` in JSON) means unmeasured.
 Signature coverage starts when Canonry first accepts an event from Worker
-1.2.0 or later on that source. A zero requires a connected, capable source
-whose coverage overlaps the window. A Queue reset cannot extend coverage
-without a pull. Earlier recorded hits still count.
+1.2.0 or later on that source. `traffic.webBotAuthCoverage` is `full` only
+when a connected, capable source spans all requested hours. Queue pulls allow
+for backlog and 30 minutes of lag. A reset cannot extend coverage.
+With `partial` or `unmeasured` coverage, empty fetch and redirect counts stay
+null. Recorded hits still count. Unsigned Grok browser visits may be missing.
 
 Traffic analytics aggregates every matching stored row before limiting ranked
 paths. A zero count means no matching events were stored for that metric and

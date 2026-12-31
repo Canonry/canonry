@@ -128,7 +128,17 @@ The Worker automatically checks [Web Bot Auth](https://developers.cloudflare.com
 
 For each source, Canonry records when it first accepts an event from Worker 1.2.0 or later. Any accepted event establishes support, even an unsigned visit. For Queue delivery, this is the time Canonry pulls the event. A Queue reset cannot extend coverage.
 
-In `traffic pages --engine grok`, windows before that first report show unmeasured user fetches (`—` or JSON `null`). A zero means at least one connected source with signature support covered part of the window. Recorded hits still appear, including delayed Queue events and hits from paused or archived sources.
+In `traffic pages --engine grok`, check `traffic.webBotAuthCoverage` before interpreting browser fetches.
+
+| Coverage | What Canonry observed | Empty fetch count |
+| --- | --- | --- |
+| `unmeasured` | No active, capable source reported in or across the window. | `—` or JSON `null` |
+| `partial` | A source reported during the window, but no single source spans it. | `—` or JSON `null` |
+| `full` | One connected, capable source first reported by the start and delivered through the exclusive end. Queue delivery accounts for backlog and a 30-minute delay. | `0` |
+
+The report reads whole UTC hours. The current hour is still open, so a window through now can be partial. Earlier hits, including late Queue deliveries and hits on archived sources, still count.
+
+These bounds cannot prove uninterrupted collection or how often Grok signs requests. A zero means Canonry recorded no verified Grok page fetches. An unsigned visit can look like ordinary Chrome traffic. To check signing frequency, compare independently confirmed Grok page loads on a controlled site with the requests seen at the edge before filtering. Separate missing signatures from signatures that failed verification.
 
 The Worker checks requests against public keys from known signing domains. A `Signature-Agent` header or Cloudflare's general verified bot flag alone cannot confirm a specific signer. If verification fails, normal traffic rules apply. Keep your bot protection in place. Verification records who signed a request. It grants no access and cannot show requests blocked before the Worker.
 
