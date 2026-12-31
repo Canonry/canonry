@@ -123,7 +123,7 @@ export function SettingRow({
           'disabled:cursor-not-allowed disabled:opacity-50',
         )}
       >
-        <span className="flex min-w-0 items-center gap-3.5 text-copy-15-strong text-primary">
+        <span className={cn('flex min-w-0 items-center gap-3.5 text-copy-15-strong text-primary', showRowPrompt && 'max-sm:pr-11')}>
           {mark ? (
             <span
               data-setting-mark=""
