@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util'
 import { expect, test } from 'vitest'
 import { notificationEventSchema } from '@canonry/canonry-contracts'
-import { AGENT_IDEAS, AGENT_WORKFLOWS, agentIdeaPrompt } from '../../../apps/web/src/lib/agent-ideas.js'
+import { AGENT_WORKFLOWS, agentWorkflowPrompt } from '../../../apps/web/src/lib/agent-workflows.js'
 import { PROJECT_FEATURES } from '../../../apps/web/src/lib/project-features.js'
 import { googleAgentPrompt, googleAgentSteps } from '../../../apps/web/src/lib/google-agent-prompt.js'
 import { BING_PROMPT_TOOLS, bingAgentCommands, bingAgentPrompt } from '../../../apps/web/src/lib/bing-agent-prompt.js'
@@ -72,13 +72,13 @@ test('the AI engine prompt names only commands this version ships and keeps the 
   expect(engineAgentCommands('my shop; rm').setup).toContain("'my shop; rm'")
 })
 
-test('every agent idea names tools that ship and only read', () => {
+test('every agent workflow names tools that ship and only read', () => {
   const access = new Map<string, string>(canonryMcpTools.map(tool => [tool.name, tool.access]))
   expect(access.get('canonry_gsc_sync')).toBe('write')
-  for (const idea of [...AGENT_IDEAS, ...AGENT_WORKFLOWS]) {
-    const prompt = agentIdeaPrompt(idea, { projectName: 'acme', domain: 'acme.example', instanceUrl: 'https://team.example', commandLine: false })
-    for (const tool of idea.tools) {
-      expect(access.get(tool), `${idea.id}: ${tool}`).toBe('read')
+  for (const workflow of AGENT_WORKFLOWS) {
+    const prompt = agentWorkflowPrompt(workflow, { projectName: 'acme', domain: 'acme.example', instanceUrl: 'https://team.example', commandLine: false })
+    for (const tool of workflow.tools) {
+      expect(access.get(tool), `${workflow.id}: ${tool}`).toBe('read')
       expect(prompt).toContain(tool)
     }
     expect(prompt).not.toContain('canonry help')

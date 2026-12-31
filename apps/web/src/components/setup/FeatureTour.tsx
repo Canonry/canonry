@@ -4,7 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { Activity, BadgeCheck, ChartNoAxesColumn, Link2, MapPin, Search, Server, Sparkles, Target, X, type LucideIcon } from 'lucide-react'
 
 import { getPublicBase, shouldShowDashboardLocalAgentSetup } from '../../api.js'
-import { AGENT_WORKFLOWS, agentIdeaPrompt } from '../../lib/agent-ideas.js'
+import { AGENT_WORKFLOWS, agentWorkflowPrompt } from '../../lib/agent-workflows.js'
 import { closeFeatureTour, readFeatureTour, subscribeFeatureTour } from '../../lib/feature-tour.js'
 import { PROJECT_FEATURES } from '../../lib/project-features.js'
 import { CopyPrompt } from '../shared/CopyPrompt.js'
@@ -61,7 +61,7 @@ export function FeatureTour() {
               <ul className="mt-1 divide-y divide-default">
                 {AGENT_WORKFLOWS.map(workflow => (
                   <li key={workflow.id} className="py-3">
-                    <CopyPrompt title={workflow.title} detail={workflow.detail} prompt={agentIdeaPrompt(workflow, scope)} compact />
+                    <CopyPrompt title={workflow.title} detail={workflow.detail} prompt={agentWorkflowPrompt(workflow, scope)} compact />
                   </li>
                 ))}
               </ul>

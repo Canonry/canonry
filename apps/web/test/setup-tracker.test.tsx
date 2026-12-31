@@ -691,26 +691,20 @@ test.each([
   expect(telemetry(second.requests)).toEqual([])
 })
 
-test('agent prompts and the way out follow the data this project has', async () => {
+test('the way out follows the data this project has', async () => {
   const google = (propertyId: string | null) => (path: string) => path.endsWith('/google/connections')
     ? jsonResponse([{ id: 'gsc', domain: 'canonry.ai', connectionType: 'gsc', propertyId, scopes: [], createdAt: '2026-12-30', updatedAt: '2026-12-30' }])
     : path.endsWith('/runs') ? jsonResponse([]) : undefined
   const exit = () => screen.getByRole('link', { name: 'Open project' }).getAttribute('href')
-  const ideas = () => screen.queryByText('What your AI agent can do now')
   // Signed in, but no property chosen: there is nothing to read yet.
   renderTracker({ setup: setupRead(), onRequest: google(null) })
   await screen.findByRole('button', { name: 'Choose property' })
-  expect(ideas()).toBeNull()
   expect(exit()).toBe('/projects/$projectName')
   expect(primaryActions().map(action => action.textContent)).toEqual(['Run audit scan'])
   cleanup()
 
   renderTracker({ setup: setupRead(), onRequest: google('sc-domain:canonry.ai') })
-  fireEvent.click(await screen.findByText('What your AI agent can do now'))
-  expect(within(ideas()!.closest('details')!).getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent)).toEqual([
-    'Copy prompt: Find searches you nearly rank for', 'Copy prompt: See which pages Google leaves out',
-  ])
-  expect(exit()).toBe('/projects/$projectName/search-console')
+  await waitFor(() => expect(exit()).toBe('/projects/$projectName/search-console'))
   // With data in the project, going there is the main action.
   expect(primaryActions().map(action => action.textContent)).toEqual(['Open project'])
 })
@@ -761,7 +755,7 @@ test('a data source’s row folds only once its last sync finished', async () =>
   expect(screen.getAllByRole('button', { name: 'Sync now' })).toHaveLength(2)
   cleanup()
 
-  // Bing alone: the same fold, its own prompts, and a way out to the Bing report.
+  // Bing alone: the same fold, and a way out to the Bing report.
   renderTracker({ setup: setupRead(), onRequest: path => {
     if (path.endsWith('/bing/status')) return jsonResponse({ connected: true, domain: 'canonry.ai', siteUrl: 'https://canonry.ai/', authMethod: 'oauth', createdAt: null, updatedAt: null })
     if (path.includes('/runs?')) return jsonResponse([{ id: 'run', projectId: 'project-1', kind: 'bing-sync', status: 'completed', error: null, createdAt: '2026-12-30' }])
@@ -771,6 +765,4 @@ test('a data source’s row folds only once its last sync finished', async () =>
   expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
   expect(screen.getByRole('link', { name: 'Open project' }).getAttribute('href')).toBe('/projects/$projectName/search-console')
   expect(primaryActions().map(action => action.textContent)).toEqual(['Open project'])
-  fireEvent.click(screen.getByText('What your AI agent can do now'))
-  expect(screen.getAllByRole('button', { name: /^Copy prompt: / })).toHaveLength(2)
 })

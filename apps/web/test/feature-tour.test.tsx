@@ -9,7 +9,7 @@ vi.mock('@tanstack/react-router', async importOriginal => ({
 }))
 
 import { FeatureTour } from '../src/components/setup/FeatureTour.js'
-import { AGENT_WORKFLOWS } from '../src/lib/agent-ideas.js'
+import { AGENT_WORKFLOWS } from '../src/lib/agent-workflows.js'
 import { resetFeatureTour, showFeatureTourOnce } from '../src/lib/feature-tour.js'
 
 const project = { projectName: 'acme', domain: 'acme.example' }

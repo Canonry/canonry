@@ -36,8 +36,6 @@ import {
 
 import { heyClient } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
-import { AgentIdeas } from '../components/setup/AgentIdeas.js'
-import type { AgentIdeaSource } from '../lib/agent-ideas.js'
 import { showFeatureTourOnce } from '../lib/feature-tour.js'
 import { GOOGLE_SOURCES, GoogleConnectionPanel, useCanConnectGoogle } from '../components/project/GoogleConnectionPanel.js'
 import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
@@ -208,13 +206,13 @@ export function ProjectSetupTracker({
   const locale = project ? formatLocaleLabel(project.country, project.language) : null
   const scan = setup.tracks.agentReadiness
   const ai = setup.tracks.aiVisibility
-  const agentSources: AgentIdeaSource[] = [
+  const projectData: ProjectData[] = [
     ...google.sources.filter(source => source.property !== null).map(({ source }) => source),
     ...(bing.siteUrl !== null ? ['bing' as const] : []),
     ...(scan.result ? ['scan' as const] : []),
     ...(ai.result?.answers ? ['check' as const] : []),
   ]
-  const exit = projectExit(agentSources)
+  const exit = projectExit(projectData)
   const onOpenProject = (event: MouseEvent) => {
     // The project may open in another tab, where this page's tour would not follow.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -225,7 +223,7 @@ export function ProjectSetupTracker({
   // One primary per view: the open panel owns it; then the way out, once search
   // or visitor data is in the project; otherwise the first row, in order, whose next step
   // starts something.
-  const hasSourceData = agentSources.some(source => source === 'gsc' || source === 'ga4' || source === 'bing')
+  const hasSourceData = projectData.some(source => source === 'gsc' || source === 'ga4' || source === 'bing')
   const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite || hasSourceData
     ? null
     : needsStart(scan.state)
@@ -321,10 +319,10 @@ export function ProjectSetupTracker({
       {setup.complete ? null : (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="min-w-0 grow basis-64">
-            <p className="text-copy-14-strong text-heading">{!canWrite ? 'Setup is not finished.' : agentSources.length > 0 ? 'Your project is ready.' : 'You can finish these steps later.'}</p>
+            <p className="text-copy-14-strong text-heading">{!canWrite ? 'Setup is not finished.' : projectData.length > 0 ? 'Your project is ready.' : 'You can finish these steps later.'}</p>
             {isAdmin && canWrite ? (
               <p className="mt-0.5 text-copy-14 text-secondary">
-                {agentSources.length > 0 ? 'Finish the rest later, and set up other projects' : 'Set up other projects'} any time in{' '}
+                {projectData.length > 0 ? 'Finish the rest later, and set up other projects' : 'Set up other projects'} any time in{' '}
                 <Link to="/projects" className="text-link hover:underline">Projects</Link>.
               </p>
             ) : null}
@@ -343,19 +341,21 @@ export function ProjectSetupTracker({
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
 
-      {canWrite ? <AgentIdeas projectName={projectName} domain={domain} sources={agentSources} /> : null}
       {setup.complete ? (
         <NextSteps
           projectName={projectName}
-          omit={[...(canConnectGoogle ? ['search-console', 'analytics'] : []), ...(canWrite && agentSources.length > 0 ? ['agent'] : [])]}
+          omit={canConnectGoogle ? ['search-console', 'analytics'] : []}
         />
       ) : null}
     </div>
   )
 }
 
+/** What this project already has data from. */
+type ProjectData = 'gsc' | 'ga4' | 'bing' | 'scan' | 'check'
+
 /** Where leaving setup lands: the first project page that already has data, so nobody meets an empty report. */
-function projectExit(sources: readonly AgentIdeaSource[]) {
+function projectExit(sources: readonly ProjectData[]) {
   if (sources.includes('check')) return { to: '/projects/$projectName' } as const
   if (sources.includes('gsc')) return { to: '/projects/$projectName/search-console' } as const
   if (sources.includes('ga4')) return { to: '/projects/$projectName/activity' } as const
