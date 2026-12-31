@@ -39,7 +39,7 @@ async function renderProjects(apiKey?: ApiKeyAccess, emptyPortfolio = false, con
 test.each([
   { emptyPortfolio: false, action: 'Add project', title: 'Add a project' },
   // With nothing tracked yet, adding the first project is the install's first setup.
-  { emptyPortfolio: true, action: 'Add a project', title: 'Set up Canonry' },
+  { emptyPortfolio: true, action: 'Add a project', title: 'Set up your first project' },
 ])('routes $action to the website form, past the legacy wizard, without starting work (empty=$emptyPortfolio)', async ({ emptyPortfolio, action, title }) => {
   window.__CANONRY_CONFIG__ = { dashboard: { onboardingMode: 'legacy' } }
   const projects = emptyPortfolio ? [] : createDashboardFixture().dashboard.projects.map(entry => entry.project)

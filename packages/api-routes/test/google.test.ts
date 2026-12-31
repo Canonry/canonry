@@ -2638,7 +2638,7 @@ describe('googleRoutes: OAuth state replay and browser binding', () => {
     const ctx = await buildReplayApp({ publicUrl: 'https://canonry.example' })
     try {
       const exchangedCodes: string[] = []
-      const exchangeSpy = vi.spyOn(googleIntegration, 'exchangeCode').mockImplementation(async (_id, _secret, code) => {
+      const exchangeSpy = vi.spyOn(googleIntegration, 'exchangeCode').mockImplementation(async (_client, code) => {
         exchangedCodes.push(code)
         return {
           access_token: `access-${code}`,
@@ -2730,7 +2730,7 @@ describe('googleRoutes: OAuth state replay and browser binding', () => {
       const state5 = await startBearer('gsc')
       const exchangeStarted = Promise.withResolvers<void>()
       const releaseExchange = Promise.withResolvers<void>()
-      exchangeSpy.mockImplementationOnce(async (_id, _secret, code) => {
+      exchangeSpy.mockImplementationOnce(async (_client, code) => {
         exchangedCodes.push(code)
         exchangeStarted.resolve()
         await releaseExchange.promise
@@ -2806,7 +2806,7 @@ describe('googleRoutes: OAuth state replay and browser binding', () => {
     const ctx = await buildReplayApp({ publicUrl: 'https://canonry.example/canonry', routePrefix: '/canonry/api/v1' })
     try {
       const exchangedCodes: string[] = []
-      vi.spyOn(googleIntegration, 'exchangeCode').mockImplementation(async (_id, _secret, code) => {
+      vi.spyOn(googleIntegration, 'exchangeCode').mockImplementation(async (_client, code) => {
         exchangedCodes.push(code)
         return {
           access_token: `access-${code}`,
@@ -2983,7 +2983,7 @@ describe('googleRoutes: OAuth state replay and browser binding', () => {
   it('invalidates superseded starts, revokes in-flight flows on GSC/GBP/GA4 disconnect, and bounds pending flows', async () => {
     const ctx = await buildReplayApp({ publicUrl: 'https://canonry.example' })
     try {
-      const exchangeSpy = vi.spyOn(googleIntegration, 'exchangeCode').mockImplementation(async (_id, _secret, code) => ({
+      const exchangeSpy = vi.spyOn(googleIntegration, 'exchangeCode').mockImplementation(async (_client, code) => ({
         access_token: `access-${code}`,
         refresh_token: `refresh-${code}`,
         expires_in: 3600,
@@ -3027,7 +3027,7 @@ describe('googleRoutes: OAuth state replay and browser binding', () => {
       const gscInflight1 = new URL((await start('acme', 'gsc')).body.authUrl!).searchParams.get('state')!
       const supersedeEntered = Promise.withResolvers<void>()
       const supersedeResume = Promise.withResolvers<void>()
-      exchangeSpy.mockImplementationOnce(async (_id, _secret, code) => {
+      exchangeSpy.mockImplementationOnce(async (_client, code) => {
         supersedeEntered.resolve()
         await supersedeResume.promise
         return {
@@ -3069,7 +3069,7 @@ describe('googleRoutes: OAuth state replay and browser binding', () => {
         const pendingState = new URL((await start('acme', testCase.type)).body.authUrl!).searchParams.get('state')!
         const entered = Promise.withResolvers<void>()
         const resume = Promise.withResolvers<void>()
-        exchangeSpy.mockImplementationOnce(async (_id, _secret, code) => {
+        exchangeSpy.mockImplementationOnce(async (_client, code) => {
           entered.resolve()
           await resume.promise
           return {

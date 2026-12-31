@@ -126,7 +126,7 @@ export function googleAppRefusedRepair(signIn: GoogleSignIn, reconnectFrom?: str
   const code = refreshError && /^[a-z_]+$/.test(refreshError) ? `: ${refreshError}` : ''
   return {
     summary: `The stored Google credentials are no longer valid (token refresh failed${code}).`,
-    remediation: `Make sure that the client ID and secret of the Google app are correct. ${googleReconnectSteps(signIn, reconnectFrom)}`,
+    remediation: `If you use your own Google app, make sure that its client ID and secret are correct. ${googleReconnectSteps(signIn, reconnectFrom)}`,
   }
 }
 

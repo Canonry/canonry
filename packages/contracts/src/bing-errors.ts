@@ -9,8 +9,7 @@ import { shellQuote } from './shell.js'
  * The first three are the reader's to fix and no retry changes them, so they are
  * `VALIDATION_ERROR` (400, CLI exit 1), like a source that is not connected.
  * Never 401 for a Bing cause: the dashboard reads any 401 as its own session
- * ending and signs the person out. The dashboard has no Bing sign-in, so the
- * next step is the CLI's.
+ * ending and signs the person out.
  *
  * The last two stop work that already used the sign-in: somebody connected
  * another way or disconnected meanwhile (409), or this server could not save
@@ -74,6 +73,32 @@ export function bingOAuthNotConfigured(): AppError {
     'Signing in to Bing is not set up on this instance.',
     `Register an OAuth client in Bing Webmaster Tools (Settings, API Access) with the Redirect URI that \`canonry settings\` shows, then run ${SAVE_BING_CLIENT_COMMAND}.`,
   )
+}
+
+/** The connection was made with Canonry's own Bing app, whose sign-in service is turned off here. */
+export function builtInBingSignInOff(): AppError {
+  return signInRefusal(
+    BingSignInReasons['bing-oauth-not-configured'],
+    'This connection uses the built-in Bing sign-in, which is turned off on this server.',
+    "Remove CANONRY_GOOGLE_SIGN_IN_SERVICE=off from the server's environment, or connect with an API key.",
+  )
+}
+
+/** Canonry's own Bing app can sign in, but the tokens would return over plain http to another computer. */
+export function bingSignInNeedsSafeAddress(): AppError {
+  return signInRefusal(
+    BingSignInReasons['bing-oauth-not-configured'],
+    'The built-in Bing sign-in needs a safe address to return to.',
+    'Set `publicUrl` in config.yaml to an https address, open Canonry at http://localhost on the computer that runs it, or connect with an API key.',
+  )
+}
+
+/** The built-in Bing sign-in only reads. `action` says what was refused. */
+export function bingOwnAccessNeeded(action: string, projectName: string): AppError {
+  const remediation = `Connect with an API key. From the CLI: \`canonry bing connect ${shellQuote(projectName)} --api-key <key>\`. Your own OAuth client works too.`
+  return validationError(`The built-in Bing sign-in can only read, so it cannot ${action}. ${remediation}`, {
+    reason: 'bing-own-access-needed', remediation,
+  })
 }
 
 /** The instance does not know its own address, so Bing cannot send anybody back to it. */

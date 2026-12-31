@@ -1,5 +1,6 @@
 import type { BingSearchComparisonDto, BingSubmitResultDto, BingTrafficResponseDto, BingUrlInspectionDto, RunDetailDto } from '@canonry/canonry-contracts'
-import { BingAuthMethods, describeError, formatPercent, formatRunErrorOneLine, localBlockLabel, shellQuote } from '@canonry/canonry-contracts'
+import { BingApps, BingAuthMethods, describeError, formatPercent, formatRunErrorOneLine, localBlockLabel, shellQuote } from '@canonry/canonry-contracts'
+import { BING_OAUTH_AUTHORIZE_URL } from '@canonry/canonry-integration-bing'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { type ApiClient, createApiClient } from '../client.js'
 import { type CliExitCode, CliError, errorCodeFor, exitCodeFor, isMachineFormat, mostSevereExitCode, usageError } from '../cli-error.js'
@@ -71,7 +72,10 @@ async function startBingSignIn(project: string, format?: string): Promise<void> 
   console.log('\nOpen this URL in your browser to sign in to Bing Webmaster Tools:\n')
   console.log(`  ${authUrl}\n`)
   console.log(`Redirect URI: ${redirectUri}`)
-  console.log('(The OAuth client in Bing Webmaster Tools must have exactly this Redirect URI)\n')
+  // Your own OAuth client sends the browser straight to Bing. Canonry's goes through its sign-in service first.
+  console.log(new URL(authUrl).origin === new URL(BING_OAUTH_AUTHORIZE_URL).origin
+    ? '(The OAuth client in Bing Webmaster Tools must have exactly this Redirect URI)\n'
+    : '(Canonry\'s own Bing app, read-only. There is nothing to set up in Bing.)\n')
   console.log(`After you sign in, run \`canonry bing status ${shellQuote(project)}\` to see the selected site.`)
 }
 
@@ -137,13 +141,13 @@ export async function bingStatus(project: string, format?: string): Promise<void
 
   if (!result.connected) {
     console.log(`No Bing connection for project "${project}".`)
-    console.log(`Run "canonry bing connect ${shellQuote(project)} --api-key <key>" or "canonry bing connect ${shellQuote(project)} --sign-in" to connect.`)
+    console.log(`Run "canonry bing connect ${shellQuote(project)} --sign-in" or "canonry bing connect ${shellQuote(project)} --api-key <key>" to connect.`)
     return
   }
 
   console.log(`Bing Webmaster Tools for "${project}":\n`)
   console.log(`  Site URL:     ${result.siteUrl ?? '(not set)'}`)
-  if (result.authMethod) console.log(`  Method:       ${result.authMethod === BingAuthMethods.oauth ? 'sign-in' : 'API key'}`)
+  if (result.authMethod) console.log(`  Method:       ${result.authMethod === BingAuthMethods.oauth ? (result.bingApp === BingApps.canonry ? 'built-in sign-in, read-only' : 'sign-in') : 'API key'}`)
   console.log(`  Connected:    ${result.createdAt}`)
   console.log(`  Updated:      ${result.updatedAt}`)
 }

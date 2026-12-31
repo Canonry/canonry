@@ -106,6 +106,8 @@ function mockSetupApi(options: {
     if (project && projectPath?.[2] === '/setup') return jsonResponse(setupRead(project))
     if (project && projectPath?.[2] === undefined) return jsonResponse(project)
     if (path.endsWith('/queries') || path.includes('/runs')) return jsonResponse([])
+    if (path === '/api/v1/settings') return jsonResponse({ google: { configured: false, builtInSources: ['gsc', 'ga4'] } })
+    if (path.endsWith('/google/connections')) return jsonResponse([])
     return jsonResponse({})
   }))
   return { projects, requests, events }
@@ -203,7 +205,7 @@ test('a bare /setup on an install with one project opens that project’s setup'
   // Replaced, so Back does not return to a page that only redirects.
   expect(router.history.length).toBe(1)
   expect(await screen.findByText('Example · example.com')).toBeTruthy()
-  expect(screen.getByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(screen.getByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   expect(screen.queryByRole('textbox', { name: 'Website URL' })).toBeNull()
   expect(nonTelemetryWrites(api.requests)).toEqual([])
 })
@@ -237,7 +239,7 @@ test('a failed project read pauses setup with a retry instead of guessing', asyn
 
   failed = false
   fireEvent.click(screen.getByRole('button', { name: 'Retry project check' }))
-  expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   expect(screen.getByRole('textbox', { name: 'Website URL' })).toBeTruthy()
 })
 
@@ -273,7 +275,7 @@ test('saving the website creates the project and opens its setup, starting no sc
   const api = mockSetupApi({ createGate: new Promise<void>(resolve => { release = resolve }) })
   const { router } = await renderSetup('/setup')
 
-  expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Set up with an agent' }).getAttribute('href')).toBe('/agent-setup')
   expect(screen.queryByRole('link', { name: 'Cancel' })).toBeNull()
   const tracker = screen.getByRole('region', { name: 'Setup progress' })
@@ -309,6 +311,7 @@ test('saving the website creates the project and opens its setup, starting no sc
   // The project's own tracker: each track starts from its own button.
   expect(await within(await findRow('Agent Readiness')).findByRole('button', { name: 'Run audit scan' })).toBeTruthy()
   expect(screen.getByText('Example Brand · example.com')).toBeTruthy()
+  expect(await within(await findRow('Google Search Console and Analytics')).findByRole('button', { name: 'Sign in with Google for Search Console' })).toBeTruthy()
 
   expect(nonTelemetryWrites(api.requests)).toEqual(['POST /api/v1/projects'])
   const create = api.requests.find(request => request.method === 'POST' && request.path === '/api/v1/projects')!
@@ -427,7 +430,7 @@ test('on a first run, a create that lost a race keeps its conflict on screen ins
   // The list reread after the conflict now holds exactly one project; the page
   // keeps the form and its recovery link instead of redirecting to that project.
   expect((await screen.findByRole('link', { name: 'Open example-com' })).getAttribute('href')).toBe('/projects/example-com')
-  expect(screen.getByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(screen.getByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   expect(router.state.location.href).toBe('/setup')
 })
 
@@ -479,10 +482,10 @@ test('offers accessible supported locale selects with exact API codes', async ()
 
 test.each([
   { pathname: '/setup?project=example-com', title: 'Project setup' },
-  { pathname: '/setup?project=example-com&onboarding=first-run', title: 'Set up Canonry' },
+  { pathname: '/setup?project=example-com&onboarding=first-run', title: 'Set up your first project' },
   // Links from before the tracker named their project in first-run setup.
-  { pathname: '/setup?onboarding=site-health&setupProject=example-com&siteHealthRunId=scan-1', title: 'Set up Canonry' },
-  { pathname: '/setup?onboarding=complete&setupProject=example-com&skipped=visibility', title: 'Set up Canonry' },
+  { pathname: '/setup?onboarding=site-health&setupProject=example-com&siteHealthRunId=scan-1', title: 'Set up your first project' },
+  { pathname: '/setup?onboarding=complete&setupProject=example-com&skipped=visibility', title: 'Set up your first project' },
 ])('$pathname opens the project’s setup tracker', async ({ pathname, title }) => {
   // Two projects, so only the link itself can name the one to open.
   const api = mockSetupApi({ projects: [EXAMPLE, HARBOR] })
@@ -565,7 +568,7 @@ function signWithBrowserKey() {
 }
 
 test.each([
-  { scenario: 'a cookie session in first setup', key: false, pathname: '/setup', projects: [] as ProjectFixture[], title: 'Set up Canonry' },
+  { scenario: 'a cookie session in first setup', key: false, pathname: '/setup', projects: [] as ProjectFixture[], title: 'Set up your first project' },
   { scenario: 'an operator key adding a project', key: true, pathname: '/setup?experience=platform', projects: [EXAMPLE], title: 'Add a project' },
 ])('$scenario never asks for operator-only telemetry', async ({ key, pathname, projects, title }) => {
   if (key) signWithBrowserKey()

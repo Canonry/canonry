@@ -1,8 +1,9 @@
-import { bingSignInEnded, bingSignInNotSaved, describeError } from '@canonry/canonry-contracts'
+import { BingApps, bingSignInEnded, bingSignInNotSaved, describeError, type BingApp } from '@canonry/canonry-contracts'
 import { reconnectProject, type BingProject } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { bingSignIn, type BingCredential, type BingOAuthClient } from '@canonry/canonry-integration-bing'
+import { bingSignIn, type BingClient, type BingCredential, type BingOAuthClient } from '@canonry/canonry-integration-bing'
 import type { BingConnectionConfigEntry, CanonryConfig } from './config.js'
+import { googleSignInService } from './google-sign-in-service.js'
 import { createLogger } from './logger.js'
 import { isLoopbackBindHost } from './serve-endpoint.js'
 
@@ -17,6 +18,19 @@ export function getBingConnection(config: CanonryConfig, domain: string): BingCo
 export function getBingOAuthClient(config: CanonryConfig): BingOAuthClient | undefined {
   const { clientId, clientSecret } = config.bing ?? {}
   return clientId && clientSecret ? { clientId, clientSecret } : undefined
+}
+
+/** The client of one Bing app: the instance's own, or Canonry's through the same sign-in service as Google's. */
+export function getBingClient(config: CanonryConfig, app: BingApp): BingClient | undefined {
+  if (app === BingApps.own) return getBingOAuthClient(config)
+  const signInService = googleSignInService()
+  return signInService ? { signInService } : undefined
+}
+
+/** Where the sign-in service sends people back to. Unlike Bing itself, it accepts `localhost`. */
+export function bingOneClickRedirectUri(publicUrl: string | undefined): string | undefined {
+  if (!publicUrl || !URL.canParse(publicUrl)) return undefined
+  return `${publicUrl.replace(/\/$/, '')}/api/v1/bing/callback`
 }
 
 /**
@@ -77,7 +91,7 @@ export function bingCredentialFor(
         throw bingSignInNotSaved()
       }
     },
-    client: () => getBingOAuthClient(config),
+    client: app => getBingClient(config, app),
     ended: () => bingSignInEnded(reconnectProject(db, project, getBingConnection(config, domain))),
   })
 }

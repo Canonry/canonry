@@ -158,6 +158,12 @@ export const httpRules = [
   route('helpers.ts', 'isAnotherProjectsConnection(projectId, madeBy, makerHasDomain)', [
     'outcome === (madeBy !== null && madeBy !== undefined && madeBy !== "" && madeBy !== projectId && makerHasDomain)',
   ]),
+  route('google-sign-in-reuse.ts', 'signInReuse(sameWebsite, sourceSignedIn, madeElsewhere)', [
+    '(outcome === "allowed") === (!sameWebsite && sourceSignedIn && !madeElsewhere)',
+    '(outcome === "same-website") === sameWebsite',
+    '(outcome === "no-sign-in") === (!sameWebsite && !sourceSignedIn)',
+    '(outcome === "connected-elsewhere") === (!sameWebsite && sourceSignedIn && madeElsewhere)',
+  ]),
   route('helpers.ts', 'isOwnUnsharedConnection(projectId, madeBy, sharedWithOthers)', [
     'outcome === ((madeBy === null || madeBy === undefined || madeBy === "" || madeBy === projectId) && !sharedWithOthers)',
   ]),

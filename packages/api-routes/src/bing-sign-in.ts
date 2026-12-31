@@ -4,17 +4,24 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { projects } from '@canonry/canonry-db'
 import {
   AppError,
+  BING_OAUTH_COMPLETE_MESSAGE,
   BING_RECONNECT_ELSEWHERE,
+  BingApps,
   bingConnectionMadeElsewhere,
   bingOAuthAddressUnknown,
   bingOAuthNotConfigured,
   bingProjectSiteUrl,
   bingSignInFailure,
+  bingSignInNeedsSafeAddress,
   bingSignInOutcome,
+  builtInBingSignInOff,
   describeError,
+  googleAppForSignIn,
   hostOf,
+  isBingSignInReturnAddress,
   isRetryableHttpError,
   shellQuote,
+  type BingApp,
   type BingOAuthStartResponse,
   type OutcomeReasonCode,
 } from '@canonry/canonry-contracts'
@@ -22,19 +29,21 @@ import {
   BingApiError,
   BingAuthError,
   bingAuthorizeUrl,
+  bingSignInServiceUrl,
   bingSignInAccountKey,
   bingTokenExpiry,
   exchangeBingCode,
   getSites,
+  type BingClient,
   type BingOAuthClient,
   type BingSite,
 } from '@canonry/canonry-integration-bing'
 import { isInstanceAdministrator } from './auth.js'
 import type { BingConnectionRecord, BingConnectionStore } from './bing.js'
-import { connectionRoute, oauthStateAttribution, telemetryRead, unverifiedOAuthStateField } from './connection-telemetry.js'
+import { connectionRoute, googleConnectionMethod, oauthStateAttribution, telemetryRead, unverifiedOAuthStateField } from './connection-telemetry.js'
 import { verifySignedGoogleOAuthState } from './google-oauth-state.js'
 import { madeByAnotherProject, ownsConnectionAlone, resolveProject, writeAuditLog } from './helpers.js'
-import { escapeHtml, PendingOAuthFlows } from './oauth-flow.js'
+import { createPkcePair, escapeHtml, PendingOAuthFlows } from './oauth-flow.js'
 import { changeSearchSite, isSameSearchSite } from './search-site-change.js'
 
 /** What a host supplies so that people can sign in to Bing. */
@@ -43,13 +52,20 @@ export interface BingSignInHost {
   client: () => BingOAuthClient | undefined
   /** Where Bing sends people back to. Undefined when the host does not know its own address. */
   redirectUri?: string
+  /** Canonry's sign-in service, which signs people in with Canonry's own Bing app, read-only. Absent when it is turned off. */
+  signInService?: string
+  /** Where that service sends people back to. Unlike Bing, it accepts `localhost`. */
+  oneClickRedirectUri?: string
 }
+
+/** The app that asked and the PKCE verifier. The callback uses these, even if Settings changed meanwhile. */
+export interface BingSignInContext { app: BingApp; codeVerifier: string }
 
 export interface BingSignInRoutesOptions {
   host?: BingSignInHost
   stateSecret?: string
   routePrefix?: string
-  pending: PendingOAuthFlows<'bing'>
+  pending: PendingOAuthFlows<'bing', BingSignInContext>
   requireConnectionStore: () => BingConnectionStore
   /** Refuses a caller who may not change a connection that another project made or uses. */
   requireSharedConnectionAuthority: (
@@ -58,7 +74,7 @@ export interface BingSignInRoutesOptions {
   onConnected: (domain: string) => void
 }
 
-export function createPendingBingSignIns(): PendingOAuthFlows<'bing'> {
+export function createPendingBingSignIns(): PendingOAuthFlows<'bing', BingSignInContext> {
   return new PendingOAuthFlows(['bing'], { name: 'Bing', cookiePrefix: 'canonry_bing_oauth_' })
 }
 
@@ -103,6 +119,7 @@ function bingSiteChoice(
 }
 
 const FAILED = 'Sign-in to Bing failed'
+const CONNECTED = 'Connected to Bing'
 const NOTHING_CHANGED = 'Nothing changed.'
 const startAgain = (project = '<project>') =>
   `${NOTHING_CHANGED} Start the sign-in again. From the CLI: \`canonry bing connect ${project} --sign-in\`.`
@@ -124,12 +141,15 @@ const REFUSALS: Record<Exclude<ReturnType<typeof bingSignInAction>, 'wrong-accou
 }
 
 /** The page a person sees when Bing sends them back. Its text is escaped here; `code` marks become code. */
-function signInPage(title: string, paragraphs: readonly string[]): string {
+function signInPage(title: string, paragraphs: readonly string[], tellOpener: boolean): string {
   const body = [...paragraphs, 'You can close this tab.']
     .map(text => `<p>${escapeHtml(text).replace(/`([^`]+)`/g, '<code>$1</code>')}</p>`)
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>`
-    + `<body style="font-family:system-ui;padding:40px;max-width:600px;margin:0 auto"><h2>${escapeHtml(title)}</h2>${body.join('')}</body></html>`
+    + `<body style="font-family:system-ui;padding:40px;max-width:600px;margin:0 auto"><h2>${escapeHtml(title)}</h2>${body.join('')}${tellOpener ? TELL_OPENER : ''}</body></html>`
 }
+
+/** Tells the dashboard window that opened this one, which then shows the result itself. A tab that somebody opened from a link stays. */
+const TELL_OPENER = `<script>if (window.opener && !window.opener.closed) { window.opener.postMessage(${JSON.stringify({ type: BING_OAUTH_COMPLETE_MESSAGE })}, '*'); window.close() }</script>`
 
 /** The account's sites, or null when Bing cannot answer now. Throws when Bing refuses the new sign-in. */
 async function listSites(accountKey: string, accessToken: string): Promise<BingSite[] | null> {
@@ -156,6 +176,13 @@ export async function bingSignInRoutes(app: FastifyInstance, opts: BingSignInRou
     throw new Error('googleStateSecret must be a non-empty, non-default secret to enable signing in to Bing.')
   }
 
+  /** The client of one Bing app, or undefined when this server does not have it. */
+  function bingClient(app: BingApp): BingClient | undefined {
+    if (app === BingApps.own) return opts.host?.client()
+    const signInService = opts.host?.signInService
+    return signInService ? { signInService } : undefined
+  }
+
   const verifyState = (state: unknown) => typeof state === 'string' ? verifySignedGoogleOAuthState(state, stateSecret) : null
 
   function siteAfterSignIn(
@@ -177,10 +204,20 @@ export async function bingSignInRoutes(app: FastifyInstance, opts: BingSignInRou
   // POST /projects/:name/bing/oauth/connect
   app.post<{ Params: { name: string } }>('/projects/:name/bing/oauth/connect', connectionRoute(app, () => ({ integration: 'bing', action: 'connect' }), async (request, reply, attempt): Promise<BingOAuthStartResponse> => {
     const store = opts.requireConnectionStore()
-    const client = opts.host?.client()
-    if (!client) throw bingOAuthNotConfigured()
-    const redirectUri = opts.host?.redirectUri
+    const ownClient = opts.host?.client()
+    const service = opts.host?.signInService
+    const oneClickAddress = opts.host?.oneClickRedirectUri
+    // The rule Google's sign-ins follow: the instance's own app always comes first.
+    const chosen = googleAppForSignIn(ownClient !== undefined, service !== undefined, oneClickAddress !== undefined && isBingSignInReturnAddress(oneClickAddress))
+    if (chosen === 'missing') throw bingOAuthNotConfigured()
+    const signInApp = chosen === BingApps.own ? BingApps.own : BingApps.canonry
+    // An address the one-click sign-in cannot use is still a one-click attempt.
+    const method = googleConnectionMethod(signInApp)
+    attempt.update({ method })
+    const redirectUri = signInApp === BingApps.own ? opts.host?.redirectUri : oneClickAddress
     if (!redirectUri) throw bingOAuthAddressUnknown()
+    if (chosen === 'needs-safe-address') throw bingSignInNeedsSafeAddress()
+    const pkce = createPkcePair()
 
     const project = resolveProject(app.db, request.params.name)
     const existing = store.getConnection(project.canonicalDomain)
@@ -199,7 +236,11 @@ export async function bingSignInRoutes(app: FastifyInstance, opts: BingSignInRou
       callbackPath: `${(opts.routePrefix ?? '/api/v1').replace(/\/$/, '')}/bing/callback`,
       instanceAdministrator: isInstanceAdministrator(request),
       stateSecret,
-      authorizeUrl: state => bingAuthorizeUrl(client.clientId, redirectUri, state),
+      authorizeUrl: state => ownClient
+        ? bingAuthorizeUrl(ownClient.clientId, redirectUri, state)
+        : bingSignInServiceUrl(service!, redirectUri, state, pkce.challenge),
+      context: { app: signInApp, codeVerifier: pkce.verifier },
+      method,
     })
     attempt.started()
     return { authUrl, redirectUri }
@@ -224,7 +265,7 @@ export async function bingSignInRoutes(app: FastifyInstance, opts: BingSignInRou
   }, async (request, reply, attempt) => {
     const answer = (status: number, title: string, ...text: string[]) => reply
       .header('cache-control', 'no-store').header('referrer-policy', 'no-referrer')
-      .status(status).type('text/html').send(signInPage(title, text))
+      .status(status).type('text/html').send(signInPage(title, text, title === CONNECTED))
     const refuse = (status: number, reasonCode: OutcomeReasonCode, ...text: string[]) => {
       attempt.failed(undefined, reasonCode)
       return answer(status, FAILED, ...text)
@@ -262,17 +303,18 @@ export async function bingSignInRoutes(app: FastifyInstance, opts: BingSignInRou
 
     try {
       const store = opts.requireConnectionStore()
-      const client = opts.host?.client()
-      if (!client) return refuse(400, 'UNSUPPORTED', bingOAuthNotConfigured().message)
+      const { app: signInApp, codeVerifier } = flow.context
+      const client = bingClient(signInApp)
+      if (!client) return refuse(400, 'UNSUPPORTED', (signInApp === BingApps.own ? bingOAuthNotConfigured() : builtInBingSignInOff()).message)
       const { domain, projectId, redirectUri, instanceAdministrator } = flow
       const name = shellQuote(flow.projectName)
       let tokens: Awaited<ReturnType<typeof exchangeBingCode>>
       try {
         // The address from the signed state: it must be the one that Bing was given at the start.
-        tokens = await exchangeBingCode(client, code, redirectUri)
+        tokens = await exchangeBingCode(client, code, redirectUri, codeVerifier)
       } catch (err) {
         // Bing refuses an address that is not exactly the registered one, and names no cause.
-        const refused = err instanceof BingAuthError && !err.isTemporary
+        const refused = signInApp === BingApps.own && err instanceof BingAuthError && !err.isTemporary
         return bingFailed(err, ...(refused
           ? [`Make sure that the OAuth client in Bing Webmaster Tools has exactly this Redirect URI: \`${redirectUri}\``]
           : []), ...(bingSignInFailure(err) ? [] : [startAgain(name)]))
@@ -322,6 +364,7 @@ export async function bingSignInRoutes(app: FastifyInstance, opts: BingSignInRou
               accessToken: tokens.accessToken,
               refreshToken: tokens.refreshToken,
               tokenExpiresAt: bingTokenExpiry(tokens),
+              app: signInApp,
             },
             siteUrl,
             createdByProjectId: projectId,
@@ -341,7 +384,7 @@ export async function bingSignInRoutes(app: FastifyInstance, opts: BingSignInRou
 
       const howToSelect = `${instanceAdministrator ? '' : 'An administrator of this instance can select a site: '}`
         + `\`canonry bing sites ${name}\` lists the sites, then \`canonry bing set-site ${name} <url>\` selects one.`
-      return answer(200, 'Connected to Bing', ...(sites ? [] : ["Bing did not list the account's sites just now."]), siteUrl
+      return answer(200, CONNECTED, ...(sites ? [] : ["Bing did not list the account's sites just now."]), siteUrl
         ? `Canonry reads ${siteUrl}.`
         : `No site is selected yet. Make sure that the site is verified in Bing Webmaster Tools. ${howToSelect}`)
     } finally {

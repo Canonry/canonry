@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type {
+  GoogleSettingsSummaryDto,
   AnswerServiceProfileSummary,
   BingSettingsSummaryDto,
   BingSettingsUpdateRequest,
@@ -90,9 +91,7 @@ export interface ProviderSummaryEntry {
   kind?: ProviderKind
 }
 
-export interface GoogleSettingsSummary {
-  configured: boolean
-}
+export type GoogleSettingsSummary = GoogleSettingsSummaryDto
 
 export interface ProviderAdapterInfo {
   name: string

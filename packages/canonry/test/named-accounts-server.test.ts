@@ -100,7 +100,7 @@ afterEach(async () => {
 describe('shared dashboard password alongside named accounts', () => {
   it('still works exactly as before while there are no accounts', async () => {
     const before = await app.inject({ method: 'GET', url: '/api/v1/session' })
-    expect(JSON.parse(before.body)).toEqual({ authenticated: false, setupRequired: true })
+    expect(JSON.parse(before.body)).toEqual({ authenticated: false, setupRequired: true, localAccess: true })
 
     const setup = await app.inject({
       method: 'POST',

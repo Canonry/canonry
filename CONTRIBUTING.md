@@ -54,6 +54,7 @@ packages/integration-*/           Third-party integrations (Google, GA4, Busines
 packages/wordpress-traffic-logger-plugin/  PHP plugin that sends WordPress traffic events to Canonry
 apps/web/                         Vite SPA source (bundled into packages/canonry/assets/)
 apps/api/                         Cloud Run REST entry point over packages/api-routes
+apps/connect/                     Google and Bing sign-in service at connect.canonry.ai, deployed separately
 apps/mcp-gateway/                 Remote MCP gateway, deployed separately from Canonry instances
 skills/                           Canonical agent skills (`canonry`, `aero`) and their references
 plugins/                          Claude Code and Codex plugins, mirrored from skills/ by `pnpm plugin:sync`

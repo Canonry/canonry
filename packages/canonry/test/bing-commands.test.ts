@@ -109,11 +109,13 @@ describe('bing CLI commands', () => {
     const redirectUri = 'https://canonry.example/app/api/v1/bing/callback'
     await client.putProject(project, { displayName: 'Test', canonicalDomain: 'example.com', country: 'US', language: 'en' })
     expect((await invokeCli(['bing', 'status', project])).stdout)
-      .toContain('Run "canonry bing connect test-proj --api-key <key>" or "canonry bing connect test-proj --sign-in" to connect.')
+      .toContain('Run "canonry bing connect test-proj --sign-in" or "canonry bing connect test-proj --api-key <key>" to connect.')
     const signIn = ['bing', 'connect', project, '--sign-in']
-    const early = await invokeCli([...signIn, '--format', 'json'])
-    expect(early.exitCode).toBe(1)
-    expect(JSON.parse(early.stderr)).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'bing-oauth-not-configured' } } })
+    // Without an app of its own, the instance signs in with Canonry's.
+    const builtIn = (await invokeCli(signIn)).stdout
+    expect(builtIn).toContain('https://connect.canonry.ai/bing/start?')
+    expect(builtIn).toContain("(Canonry's own Bing app, read-only.")
+    expect((await invokeCli(['settings'])).stdout).toContain('Sign-in:      built in, read-only')
 
     // Half an app is refused before anything is sent.
     const app = ['settings', 'bing', '--client-id', 'bing-client-id', '--client-secret', 'bing-client-secret']

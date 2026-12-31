@@ -84,7 +84,7 @@ function buildServeOpenLine(input: {
 }): string {
   // A first-run setup token turns the setup URL into a one-click sign-in
   // (#1176). The token is hex, so it needs no encoding; without one the URL
-  // opens the password form as before. A project that already has a site
+  // opens the dashboard on this machine, or the password form elsewhere. A project that already has a site
   // audit opens the dashboard root instead — the token rides on that URL
   // too, so the printed link signs in whenever the server issues one.
   const withToken = (url: string) => input.setupToken

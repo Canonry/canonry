@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { getUrlInfo, getSites, submitUrl, submitUrlBatch, __resetBingThrottleCooldownForTest } from '../src/bing-client.js'
 import { BING_OAUTH_TOKEN_URL } from '../src/constants.js'
-import type { BingOAuthClient } from '../src/oauth.js'
+import type { BingClient } from '../src/oauth.js'
 import { bingSignIn, type BingCredential, type BingGrant } from '../src/sign-in.js'
 import { BingApiError, BingErrorCodes, BING_SERVER_FAULT_ERROR_CODES, BING_THROTTLE_ERROR_CODES } from '../src/types.js'
 import { BING_RECONNECT_ELSEWHERE, bingSignInEnded, isRetryableHttpError } from '@canonry/canonry-contracts'
@@ -379,8 +379,10 @@ describe('calls made with a sign-in', () => {
 
   let originalFetch: typeof globalThis.fetch
   let grant: BingGrant | undefined
-  let app: BingOAuthClient | undefined
+  let app: BingClient | undefined
   let saved: unknown[]
+  /** The app that each renewal asked for. */
+  let asked: string[]
   /** What Bing's token address and its API answer, in order. A missing answer fails the call that needed it. */
   let bing: { token: Array<() => Response | Promise<Response>>; api: Array<() => Response> }
   /** Every request, as `token:<refresh token>` or `<authorization> <operation>`. */
@@ -390,7 +392,7 @@ describe('calls made with a sign-in', () => {
   const credential = (project: string | null = 'acme') => bingSignIn('account-1', {
     read: () => grant,
     save: (next) => { saved.push(next); grant = { ...grant!, ...next } },
-    client: () => app,
+    client: (usedApp) => { asked.push(usedApp); return app },
     ended: () => bingSignInEnded(project),
   })
   const ended = (remediation: string) => ({
@@ -410,6 +412,7 @@ describe('calls made with a sign-in', () => {
     grant = signedIn()
     app = { clientId: 'client-id', clientSecret: 'client-secret' }
     saved = []
+    asked = []
     sent = []
     bing = { token: [], api: [] }
     globalThis.fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -440,8 +443,7 @@ describe('calls made with a sign-in', () => {
     bing.api = [() => jsonResponse({ d: [] }), () => jsonResponse({ d: { HttpStatus: 200 } })]
     await Promise.all([getSites(credential()), getUrlInfo(credential(), SITE, SITE)])
     expect(sent).toEqual(['token:refresh-1', 'Bearer access-2 GetUserSites', 'Bearer access-2 GetUrlInfo'])
-    // Bing sends no new refresh token with a renewal, so the one it was asked with stays.
-    expect(saved).toEqual([{ accessToken: 'access-2', refreshToken: 'refresh-1', tokenExpiresAt: '2026-12-01T12:59:59.000Z' }])
+    expect(saved).toEqual([{ accessToken: 'access-2', tokenExpiresAt: '2026-12-01T12:59:59.000Z' }])
 
     // Bing refuses a token before it acts, so even a submission goes out again. A plain 401 says the same.
     sent = []
@@ -449,7 +451,8 @@ describe('calls made with a sign-in', () => {
     bing.api = [() => errorResponse(401, ''), () => jsonResponse({ d: null })]
     await submitUrl(credential(), SITE, SITE)
     expect(sent).toEqual(['Bearer access-2 SubmitUrl', 'token:refresh-1', 'Bearer access-3 SubmitUrl'])
-    expect(grant).toMatchObject({ accessToken: 'access-3', refreshToken: 'refresh-2' })
+    // Bing refuses the refresh token it sends with a renewal and keeps taking the first one.
+    expect(grant).toMatchObject({ accessToken: 'access-3', refreshToken: 'refresh-1' })
 
     // A new token that Bing refuses too, then a renewal that Bing refuses. Two
     // projects wait for that one renewal, and only one of them may sign in again.
@@ -462,9 +465,27 @@ describe('calls made with a sign-in', () => {
       expect(getSites(credential(null))).rejects.toMatchObject(ended(BING_RECONNECT_ELSEWHERE)),
     ])
     expect(sent).toEqual([
-      'Bearer access-3 GetUserSites', 'token:refresh-2', 'Bearer access-4 GetUserSites',
-      'Bearer access-4 GetUserSites', 'Bearer access-4 GetUserSites', 'token:refresh-2',
+      'Bearer access-3 GetUserSites', 'token:refresh-1', 'Bearer access-4 GetUserSites',
+      'Bearer access-4 GetUserSites', 'Bearer access-4 GetUserSites', 'token:refresh-1',
     ])
+  })
+
+  it("renews Canonry's own sign-in through its service, without an ID or a secret", async () => {
+    app = { signInService: 'https://connect.canonry.ai' }
+    grant = signedIn({ app: 'canonry', tokenExpiresAt: new Date(START).toISOString() })
+    const requests: Array<[string, unknown]> = []
+    globalThis.fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input)
+      if (!url.startsWith('https://connect.canonry.ai/')) return jsonResponse({ d: [] })
+      requests.push([url, Object.fromEntries(new URLSearchParams(String(init?.body)))])
+      return requests.length === 1 ? tokens({ access_token: 'access-2' }) : refusal('invalid_grant')
+    })
+    await expect(getSites(credential())).resolves.toEqual([])
+    expect(requests).toEqual([['https://connect.canonry.ai/bing/token', { grant_type: 'refresh_token', refresh_token: 'refresh-1' }]])
+    expect(asked).toEqual(['canonry'])
+
+    grant = { ...grant, tokenExpiresAt: new Date(START).toISOString() }
+    await expect(getSites(credential())).rejects.toMatchObject(ended(AGAIN))
   })
 
   it('never saves a renewal over a newer sign-in, an API key or a disconnect', async () => {

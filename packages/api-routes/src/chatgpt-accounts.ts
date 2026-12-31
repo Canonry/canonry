@@ -52,7 +52,6 @@ import {
   buildAuthorizeUrl,
   ChatGptJwks,
   ChatGptProtocolError,
-  createPkcePair,
   exchangeChatGptCode,
   fetchChatGptMetadata,
   listChatGptPlanModels,
@@ -64,6 +63,7 @@ import {
   type ChatGptPlanModel,
   type FetchLike,
 } from './chatgpt-oidc.js'
+import { createPkcePair } from './oauth-flow.js'
 
 /** How long a started sign-in may take before its state is refused. */
 export const CHATGPT_SIGN_IN_TTL_MS = 10 * 60 * 1000

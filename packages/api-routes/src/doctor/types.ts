@@ -87,6 +87,8 @@ export interface DoctorContext {
   adsCredentialStore?: AdsCredentialStore
   webAnalyticsCredentialStore?: WebAnalyticsCredentialStore
   getGoogleAuthConfig?: () => { clientId?: string; clientSecret?: string }
+  /** See `GoogleRoutesOptions.googleSignInService`. */
+  googleSignInService?: string
   /**
    * Resolved Google Places config (key + tier + refresh cadence) for the
    * `gbp.places.api-key` check. Wired by `canonry serve`; cloud deployments

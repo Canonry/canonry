@@ -75,7 +75,7 @@ const SIGN_IN_CODES: Record<BingSignInReason, string> = {
 
 /** Both ways to connect, for a project name that is already shell-quoted. */
 const connectCommands = (project: string) =>
-  `\`canonry bing connect ${project} --api-key <key>\` or \`canonry bing connect ${project} --sign-in\``
+  `\`canonry bing connect ${project} --sign-in\` or \`canonry bing connect ${project} --api-key <key>\``
 
 export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
   {

@@ -108,9 +108,10 @@ widen a stored-only request.
 `config.yaml` under `$CANONRY_CONFIG_DIR` on this machine and never calls the
 server, so run it where the server's config lives. A missing file is a
 `CONFIG_REQUIRED` error, not "nothing to reset". Restart the server afterward:
-until then it still accepts the old password. The dashboard then asks for a new
-password under the first-run rules, so stop any port forwarder first and set it
-right away. `--format json` returns
+until then it still accepts the old password. On the machine that runs it, the
+dashboard then opens without a password until one is set in Settings; elsewhere
+it asks for the root API key and a new password. So stop any port forwarder
+first and set the new password right away. `--format json` returns
 `{ reset, configPath, restartRequired, namedAccounts, nextSteps[] }`; `reset` is
 `false` when no password was set. On an install with named accounts
 (`namedAccounts: true`) the shared password is not used, so clearing it changes
@@ -1153,12 +1154,23 @@ cnry key whoami [--format json]                # introspect the CURRENT key (nam
 
 ## Google Search Console
 
+Without a saved Google app, sign-in uses Canonry's own. It works when Canonry is
+open at `https` or `http://localhost`, and it is read-only: submitting sitemaps
+and requesting indexing need your own app. A person opens the link, picks a
+Google account and allows access. At an `https` address they first confirm the
+server's name. `googleApp: canonry` in `google status --format json` (MCP:
+`canonry_google_connections_list`) means the project uses Canonry's app. With a
+key narrower than administrator, ask an administrator to choose the site in
+**Project settings → Connections**. Analytics (`--type ga4`) works the same way.
+
 ```bash
-cnry google connect <project>                          # initiate OAuth flow
+cnry google connect <project>                          # initiate OAuth flow; without a saved Google app, signs in read-only with Canonry's own (https or localhost)
+cnry google sign-ins <project>                         # Google accounts other websites here already use (administrator key; --type ga4 for Analytics)
+cnry google connect <project> --from-project <other>    # use that account, no browser; then set the property (administrator key)
 cnry google disconnect <project>                       # disconnect GSC
 cnry google status <project>                           # connection status
-cnry google properties <project>                       # list websites and platform profiles
-cnry google set-property <project> <url>               # select a website for sync
+cnry google properties <project>                       # list websites and platform profiles (administrator key)
+cnry google set-property <project> <url>               # select a website for sync (administrator key)
 cnry google report <project> --start 2026-11-01 --end 2026-11-30 --dashboard --dimension page
 cnry google report <project> --start 2026-11-01 --end 2026-11-30 --site-url '<sc-creator-profile:…>' --type discover --dimension total
 # Full-instance access required. Copy the platform siteUrl from google properties.
@@ -1313,7 +1325,7 @@ After probing, the configured classifier labels recurring cited domains. Gemini 
 ```bash
 cnry bing connect <project> --use-saved-key   # administrator, using the Bing key in Canonry Settings
 cnry bing connect <project> --api-key <key>   # supply a Bing Webmaster Tools key for this project
-cnry bing connect <project> --sign-in         # sign in to Bing in the browser, without a key
+cnry bing connect <project> --sign-in         # sign in to Bing in the browser, read-only, without a key or setup
 cnry bing disconnect <project>                # disconnect
 cnry bing status <project>                    # connection status
 cnry bing sites <project>                     # list verified sites
@@ -1349,7 +1361,9 @@ cnry bing fetched-urls <project> [--url <url>]  # Fetch as Bingbot history, or w
 cnry bing keywords <project> <keyword> [--country us] [--language en-US]  # any keyword's Bing volume, weekly history, related keywords
 ```
 
-**API key or sign-in.** For one person, the API key is quicker. The sign-in suits teams and hosted instances: a person approves the access in the browser, and nobody copies a key. It needs one setup for each instance:
+**Sign-in or API key.** `cnry bing connect <project> --sign-in` needs no setup. Without an OAuth client of its own, the instance signs in with Canonry's Bing app, through `connect.canonry.ai`. This sign-in only reads. It works where Canonry is open at an `https` address, or at `http://localhost` on the computer that runs it. `cnry settings --format json` shows `bing.oauth.oneClick`: `ready`, `needs-safe-address` (set `publicUrl`) or `off` (`CANONRY_GOOGLE_SIGN_IN_SERVICE=off`). `cnry bing status` shows the app as `bingApp`: `canonry` or `own`.
+
+`request-indexing` and `submit-sitemap` need an API key or an OAuth client of your own. With the built-in sign-in they fail with `bing-own-access-needed` (`VALIDATION_ERROR`, exit `1`). An own client always comes first. To set one up:
 
 1. Run `cnry settings`. Its Bing part shows the `Redirect URI`, such as `http://canonry.localhost:4100/api/v1/bing/callback`. Bing refuses `localhost`, and `canonry.localhost` is your own computer too. If it is `unknown`, set `publicUrl` in `config.yaml` and restart Canonry.
 2. In Bing Webmaster Tools, go to Settings → API Access → OAuth Client. Register a client with exactly that Redirect URI. One client has one Redirect URI.
@@ -1614,7 +1628,7 @@ cnry traffic events <project> --path /faq --group-by agent --since 2026-10-26 --
 cnry traffic events <project> --agent openai-searchbot --group-by path --since 2026-10-26 --format json   # which pages one bot read; --agent is the bot ID, or the AI product on ai-referral rows
 cnry traffic events <project> --kind crawler --since 2026-10-26 --limit 5000 --cursor <eventRows.nextCursor> --format json   # next page of rows; repeat the filters, the cursor keeps the first page's window
 cnry traffic pages <project> --since 2026-10-01 --format json   # per page, one window: AI crawler hits (verified apart), search-engine crawler hits, AI user fetches, AI referral arrivals (organic, paid ad clicks and unknown apart), redirect hops counted apart, and cited answers split non-brand / branded / unclassified; the one call for "which cited pages get AI traffic"
-cnry traffic pages <project> --engine chatgpt --format json   # OpenAI's bots and referrals alongside answers from openai, cdp:chatgpt and cloro:chatgpt. Unmeasured figures are null (— in text).
+cnry traffic pages <project> --engine chatgpt --format json   # OpenAI's bots and referrals alongside answers from openai, cdp:chatgpt, cloro:chatgpt and dataforseo:chatgpt. Unmeasured figures are null (— in text).
 cnry traffic pages <project> --path /pricing --sort arrivals --format json   # a page and the pages under it; --sort cited|arrivals|user-fetches|crawls (arrivals ranks by organic arrivals), --path-class content,... , --domain <own host> narrows cited pages to one own site (a project domain, or one a sweep's plan froze), --source narrows traffic only; a plan sweep's links join on the sites its plan froze, any other sweep's on the project's domains now
 cnry traffic pages <project> --since 2026-10-01 --limit 100 --cursor <nextCursor> --format json   # next page of rows; the cursor keeps the first page's window and filters, and is refused (evidence-changed) once that window's traffic or sweeps change, its answers would be classed another way, or a change to the project's own sites moves a cited page: read the first page again, or read it with --since <window.since> --until <pagingUntil> to keep routine syncs out of the window
 cnry traffic referral-assessment <project> --start-date 2026-08-01 --end-date 2026-08-31 --burst-threshold 100 --ratio-threshold 3 --limit 100 --format json
@@ -1711,7 +1725,7 @@ upgrade reads high on that side.
 
 ## Google Analytics 4
 
-GA4 integration supports service-account auth and OAuth (`canonry google connect <project> --type ga4`). With OAuth, `ga properties` lists the readable properties so the numeric id `ga connect --property-id` needs can be discovered without leaving canonry. The service account must have Viewer access on the GA4 property. `ga sync` writes the traffic tables (`gaTrafficSnapshots`, `gaAiReferrals`, `gaSocialReferrals`, `gaTrafficSummaries`) plus the GA4 Search Console landing-page snapshot (`gaSearchLandingWindows`, `gaSearchLandingPages`); every subsequent read command queries the local store rather than re-fetching from GA4, so reads are fast and quotaless. AI-referral rows are sessions GA4 puts in its `AI Assistant` channel (medium `ai-assistant`, since 2026-05-13, not retroactive) plus sessions whose source is an AI engine's host or a subdomain of it (`chatgpt.com`, `www.perplexity.ai`, `gemini.google.com`, `claude.ai`, `copilot.microsoft.com`, `grok.com`, `meta.ai`, `you.com`, …), its bare name (`chatgpt`, `gemini`, `grok`), its official Android app id, bare or as `android-app://` (`com.openai.chatgpt`, `com.microsoft.copilot`), or, for ChatGPT, Perplexity, Claude, DeepSeek and Phind, a tag that starts with the name or host (`perplexity_ai`, `chatgpt.com_ads`). These cover older history and AI visits GA4 files elsewhere. An engine name inside another source is never matched, so unrelated tunnel hosts, `philanthropic.org` and the Gemini exchange stay out. A channel row whose source names no engine is kept under its own source and counted in every AI total; visits that send no referrer still land in Direct. Rows are tracked across three GA4 attribution dimensions (`session` / `first_user` / `manual_utm`; the manual UTM lens matches sources only, since GA4 has no channel for it) and joined to landing pages. Social referrals are split Organic vs Paid via GA4's `sessionDefaultChannelGroup`. Synced rows carry no GA4 property, so anything that changes the property a project resolves to (`ga connect` to another property, `ga disconnect`, or `google disconnect --type ga4` with no service account behind it) puts the project's GA rows away. They return when that property is connected again; until then `ga sync` fills them from the new one. All commands support `--format json`.
+GA4 integration supports service-account auth and OAuth (`canonry google connect <project> --type ga4`; without a saved Google app it signs in read-only with Canonry's own, at `https` or `http://localhost`). With OAuth, `ga properties` lists the readable properties so the numeric id `ga connect --property-id` needs can be discovered without leaving canonry. The service account must have Viewer access on the GA4 property. `ga sync` writes the traffic tables (`gaTrafficSnapshots`, `gaAiReferrals`, `gaSocialReferrals`, `gaTrafficSummaries`) plus the GA4 Search Console landing-page snapshot (`gaSearchLandingWindows`, `gaSearchLandingPages`); every subsequent read command queries the local store rather than re-fetching from GA4, so reads are fast and quotaless. AI-referral rows are sessions GA4 puts in its `AI Assistant` channel (medium `ai-assistant`, since 2026-05-13, not retroactive) plus sessions whose source is an AI engine's host or a subdomain of it (`chatgpt.com`, `www.perplexity.ai`, `gemini.google.com`, `claude.ai`, `copilot.microsoft.com`, `grok.com`, `meta.ai`, `you.com`, …), its bare name (`chatgpt`, `gemini`, `grok`), its official Android app id, bare or as `android-app://` (`com.openai.chatgpt`, `com.microsoft.copilot`), or, for ChatGPT, Perplexity, Claude, DeepSeek and Phind, a tag that starts with the name or host (`perplexity_ai`, `chatgpt.com_ads`). These cover older history and AI visits GA4 files elsewhere. An engine name inside another source is never matched, so unrelated tunnel hosts, `philanthropic.org` and the Gemini exchange stay out. A channel row whose source names no engine is kept under its own source and counted in every AI total; visits that send no referrer still land in Direct. Rows are tracked across three GA4 attribution dimensions (`session` / `first_user` / `manual_utm`; the manual UTM lens matches sources only, since GA4 has no channel for it) and joined to landing pages. Social referrals are split Organic vs Paid via GA4's `sessionDefaultChannelGroup`. Synced rows carry no GA4 property, so anything that changes the property a project resolves to (`ga connect` to another property, `ga disconnect`, or `google disconnect --type ga4` with no service account behind it) puts the project's GA rows away. They return when that property is connected again; until then `ga sync` fills them from the new one. All commands support `--format json`.
 
 ```bash
 cnry ga connect <project> --property-id <id> --key-file ./sa-key.json

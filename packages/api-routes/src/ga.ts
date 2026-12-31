@@ -3,7 +3,7 @@ import { eq, desc, and, exists, inArray, lt, or, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs, type DatabaseClient } from '@canonry/canonry-db'
-import { parseDecimalInteger, GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, googleOAuthNotConfigured, googleApiDisabledRepair, googleReconnectSteps, googleRepairText, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
+import { parseDecimalInteger, GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, conflict, builtInGoogleSignInOff, GoogleApps, googleOAuthNotConfigured, googleApiDisabledRepair, googleReconnectSteps, googleRepairText, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
 import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, ResolvedDateRange } from '@canonry/canonry-contracts'
 import { madeByAnotherProject, ownsConnectionAlone, reconnectProject, resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -40,10 +40,10 @@ import {
   GA4ApiError,
   type GA4DateRange,
 } from '@canonry/canonry-integration-google-analytics'
-import { googleConnectionOwnedElsewhere, googleRefreshRefusal, type GoogleConnectionStore } from './google.js'
-import { connectionRoute } from './connection-telemetry.js'
+import { googleConnectionOwnedElsewhere, googleRefreshRefusal, type GoogleConnectionStore, type GoogleConnectionRecord } from './google.js'
+import { connectionRoute, googleConnectionMethod } from './connection-telemetry.js'
 import { createRefusalBackoff, createVerifyCache, isInteractiveCaller, verifyCacheKey } from './connection-verify-cache.js'
-import { describeGoogleFailure, GoogleAuthError, refreshAccessToken } from '@canonry/canonry-integration-google'
+import { describeGoogleFailure, GoogleAuthError, googleClientOfConnection, refreshAccessToken, commitGoogleTokenRefresh } from '@canonry/canonry-integration-google'
 
 /**
  * What `ga disconnect` removes, or why it refuses. A project can always remove
@@ -631,6 +631,8 @@ export interface GA4RoutesOptions {
   ga4CredentialStore?: Ga4CredentialStore
   googleConnectionStore?: GoogleConnectionStore
   getGoogleAuthConfig?: () => GoogleAuthConfig
+  /** See `GoogleRoutesOptions.googleSignInService`. */
+  googleSignInService?: string
   /** Revokes pending/in-flight Google GA4 OAuth starts when disconnected through `/ga/disconnect`. */
   onGaOAuthDisconnected?: (domain: string) => void
 }
@@ -639,26 +641,27 @@ export interface GA4RoutesOptions {
  * Refresh an OAuth token if expired (or within 5 minutes of expiry).
  * Returns the current or refreshed access token.
  */
+function changedGa4Connection() {
+  return conflict('The GA4 connection changed. Review the current property before trying again.', { reason: 'ga4-connection-changed' })
+}
+
 async function refreshOAuthTokenIfNeeded(
   googleStore: GoogleConnectionStore,
-  authConfig: GoogleAuthConfig,
+  opts: Pick<GA4RoutesOptions, 'getGoogleAuthConfig' | 'googleSignInService'>,
   canonicalDomain: string,
-  oauthConn: { accessToken: string; refreshToken: string; tokenExpiresAt?: string | null },
+  oauthConn: GoogleConnectionRecord & { accessToken: string; refreshToken: string },
 ): Promise<string> {
   const expiresAt = oauthConn.tokenExpiresAt ? new Date(oauthConn.tokenExpiresAt).getTime() : 0
   const fiveMinutes = 5 * 60 * 1000
   if (Date.now() > expiresAt - fiveMinutes) {
-    if (!authConfig.clientId || !authConfig.clientSecret) {
-      throw googleOAuthNotConfigured('ga4')
-    }
-    const tokens = await refreshAccessToken(authConfig.clientId, authConfig.clientSecret, oauthConn.refreshToken)
-    const newExpiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString()
-    googleStore.updateConnection(canonicalDomain, 'ga4', {
-      accessToken: tokens.access_token,
-      tokenExpiresAt: newExpiresAt,
-      updatedAt: new Date().toISOString(),
-    })
-    return tokens.access_token
+    const client = googleClientOfConnection(oauthConn, opts.getGoogleAuthConfig?.(), opts.googleSignInService)
+    if (!client) throw oauthConn.googleApp === GoogleApps.canonry ? builtInGoogleSignInOff('ga4') : googleOAuthNotConfigured('ga4')
+    const tokens = await refreshAccessToken(client, oauthConn.refreshToken)
+    const current = googleStore.getConnection(canonicalDomain, 'ga4')
+    if (current?.googleApp !== oauthConn.googleApp) throw changedGa4Connection()
+    return commitGoogleTokenRefresh(oauthConn, current, tokens, patch =>
+      googleStore.updateConnection(canonicalDomain, 'ga4', patch),
+    ).accessToken
   }
   return oauthConn.accessToken
 }
@@ -807,8 +810,7 @@ async function resolveGa4AccessToken(
 
   // 2. Fall back to OAuth token from google connect --type ga4
   const googleStore = opts.googleConnectionStore
-  const authConfig = opts.getGoogleAuthConfig?.()
-  if (!googleStore || !authConfig) {
+  if (!googleStore || !opts.getGoogleAuthConfig) {
     throw validationError(
       'No GA4 credentials found. Connect a service account or authorize Google Analytics in the browser.',
     )
@@ -827,10 +829,8 @@ async function resolveGa4AccessToken(
     )
   }
 
-  const accessToken = await refreshOAuthTokenIfNeeded(googleStore, authConfig, canonicalDomain, {
-    accessToken: oauthConn.accessToken,
-    refreshToken: oauthConn.refreshToken,
-    tokenExpiresAt: oauthConn.tokenExpiresAt,
+  const accessToken = await refreshOAuthTokenIfNeeded(googleStore, opts, canonicalDomain, {
+    ...oauthConn, accessToken: oauthConn.accessToken, refreshToken: oauthConn.refreshToken,
   })
   return { accessToken, propertyId: oauthConn.propertyId }
 }
@@ -914,7 +914,9 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
   }>('/projects/:name/ga/connect', connectionRoute(app, (request) => {
     const body = request.body as { keyJson?: unknown } | undefined
     // A key file connects; without one this picks the property for an OAuth connection.
-    return { integration: 'ga4', action: typeof body?.keyJson === 'string' && body.keyJson ? 'connect' : 'select' }
+    return typeof body?.keyJson === 'string' && body.keyJson
+      ? { integration: 'ga4', action: 'connect', method: 'service_account' }
+      : { integration: 'ga4', action: 'select' }
   }, async (request, _reply, attempt) => {
     const project = resolveProject(app.db, request.params.name)
     const { propertyId, keyJson } = request.body ?? {}
@@ -991,8 +993,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     // --- OAuth path: no key provided, use existing OAuth token ---
     requireInstanceAdministrator(request)
     const googleStore = opts.googleConnectionStore
-    const authConfig = opts.getGoogleAuthConfig?.()
-    if (!googleStore || !authConfig) {
+    if (!googleStore || !opts.getGoogleAuthConfig) {
       throw validationError(
         'Google OAuth storage is not configured on this instance. Configure it or connect a GA4 service account.',
       )
@@ -1006,15 +1007,16 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       )
     }
 
+    attempt.update({ method: googleConnectionMethod(oauthConn.googleApp) })
+
     // Verify the (possibly refreshed) token works for this property
+    const beforeGrant = { ...oauthConn }
     const { accessToken: storedAccessToken, refreshToken } = oauthConn
     const check = await checkGa4Access(
       verifyCacheKey('ga4-oauth', project.id, propertyId, refreshToken),
       async () => {
-        const accessToken = await refreshOAuthTokenIfNeeded(googleStore, authConfig, project.canonicalDomain, {
-          accessToken: storedAccessToken,
-          refreshToken,
-          tokenExpiresAt: oauthConn.tokenExpiresAt,
+        const accessToken = await refreshOAuthTokenIfNeeded(googleStore, opts, project.canonicalDomain, {
+          ...beforeGrant, accessToken: storedAccessToken, refreshToken,
         })
         return verifyConnectionWithToken(accessToken, propertyId)
       },
@@ -1024,6 +1026,16 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       gaLog('error', 'connect.verify-failed.oauth', { projectId: project.id, propertyId, error: check.error.message })
       attempt.failed(check.cause)
       throw check.error
+    }
+    const currentGrant = googleStore.getConnection(project.canonicalDomain, 'ga4')
+    if (!currentGrant
+        || currentGrant.grantId !== beforeGrant.grantId
+        || currentGrant.refreshToken !== beforeGrant.refreshToken
+        || currentGrant.createdAt !== beforeGrant.createdAt
+        || currentGrant.createdByProjectId !== beforeGrant.createdByProjectId
+        || currentGrant.googleApp !== beforeGrant.googleApp
+        || currentGrant.propertyId !== beforeGrant.propertyId) {
+      throw changedGa4Connection()
     }
     gaLog('info', 'connect.verified.oauth', { projectId: project.id, propertyId })
     // Same rule as the service-account path, for every project on this domain:
@@ -1120,8 +1132,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     const project = resolveProject(app.db, request.params.name)
 
     const googleStore = opts.googleConnectionStore
-    const authConfig = opts.getGoogleAuthConfig?.()
-    if (!googleStore || !authConfig) {
+    if (!googleStore || !opts.getGoogleAuthConfig) {
       throw googleOAuthNotConfigured('ga4')
     }
 
@@ -1134,10 +1145,8 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     }
 
     try {
-      const accessToken = await refreshOAuthTokenIfNeeded(googleStore, authConfig, project.canonicalDomain, {
-        accessToken: oauthConn.accessToken,
-        refreshToken: oauthConn.refreshToken,
-        tokenExpiresAt: oauthConn.tokenExpiresAt,
+      const accessToken = await refreshOAuthTokenIfNeeded(googleStore, opts, project.canonicalDomain, {
+        ...oauthConn, accessToken: oauthConn.accessToken, refreshToken: oauthConn.refreshToken,
       })
 
       return { properties: await listProperties(accessToken) }

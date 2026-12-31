@@ -118,18 +118,21 @@ function publish(tree, decision) {
   assert.ok(ts.isForOfStatement(loop) && !loop.awaitModifier)
   assert.equal(loop.initializer.getText(), 'const [provider, served]')
   assert.equal(loop.expression.getText(), 'Object.entries(servedModelAttribution)')
-  const [configured, missing, agreed, report] = loop.statement.statements
-  assert.equal(loop.statement.statements.length, 4)
+  const [configured, missing, agreed, profile, report] = loop.statement.statements
+  assert.equal(loop.statement.statements.length, 5)
   assert.equal(configured.getText(), 'const configured = ownValue(modelAttribution, provider)?.latestObservation')
   const fields = {
     configured: 'present', 'configured.observedAt': 'requestedAt', 'served.latestObservation.observedAt': 'servedAt',
     'modelEvidenceMismatched(configured.state, served.latestObservation.state)': decision,
+    'configured.state.status': 'requestedStatus', "'known'": '"known"',
+    'isOpenRouterRoute(provider)': 'openRouter', 'provider.endsWith(`:${configured.state.model}`)': 'routeNamesIt',
   }
+  imported(tree, '@canonry/canonry-contracts', 'isOpenRouterRoute')
   // Preserve short-circuit access. Reading state before the availability
   // test is invalid even if a total Boolean formula simplifies identically.
   assert.ok(ts.isBinaryExpression(missing.expression) && missing.expression.operatorToken.kind === ts.SyntaxKind.BarBarToken)
   assert.equal(missing.expression.left.getText(), '!configured')
-  const skips = [guard(missing, 'continue', fields), guard(agreed, 'continue', fields)]
+  const skips = [guard(missing, 'continue', fields), guard(agreed, 'continue', fields), guard(profile, 'continue', fields)]
   assert.ok(ts.isExpressionStatement(report) && ts.isBinaryExpression(report.expression))
   assert.equal(report.expression.operatorToken.kind, ts.SyntaxKind.EqualsToken)
   assert.equal(report.expression.left.getText(), 'modelServiceMismatch[provider]')
@@ -156,8 +159,8 @@ export function mismatchClaims() {
         actual: decision, expected })
     } else {
       claims.push({ name: 'models.currentSubstitution',
-        variables: { ...variables, requestedStatus: 'String', servedStatus: 'String', present: 'Bool', requestedAt: 'String', servedAt: 'String' },
-        actual: publish(tree, decision), expected: '(and present (= requestedAt servedAt) ' + expected + ')' })
+        variables: { ...variables, requestedStatus: 'String', servedStatus: 'String', present: 'Bool', openRouter: 'Bool', routeNamesIt: 'Bool', requestedAt: 'String', servedAt: 'String' },
+        actual: publish(tree, decision), expected: '(and present (= requestedAt servedAt) (or openRouter (not routeNamesIt)) ' + expected + ')' })
     }
   }
   return claims

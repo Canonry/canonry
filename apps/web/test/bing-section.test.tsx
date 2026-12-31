@@ -56,7 +56,7 @@ function listBody(groupBy: string, key: 'query' | 'page', rows: unknown[]) {
 
 const snapshot = (kind: string, payload: unknown, status = 'ok', error: string | null = null) => ({ kind, status, payload, error, syncedAt: SYNCED_AT })
 
-function mountBing({ scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [] }: { scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>> } = {}) {
+function mountBing({ scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [], readOnlySignIn = false }: { scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>>; readOnlySignIn?: boolean } = {}) {
   // The project's bing-sync runs, newest first. Starting a sync adds a queued one.
   let syncRuns = runs
   let connected = scopedSetup !== 'new'
@@ -71,7 +71,7 @@ function mountBing({ scopedSetup, synced = true, liveFails = false, embed = fals
     if (demo && !/\/bing\/(?:status|coverage|inspections)$/.test(path)) {
       return jsonResponse({ error: { code: 'DEMO_READ_ONLY', message: 'This action is unavailable in the view-only demo.' } }, 403)
     }
-    if (path.endsWith('/bing/status')) return jsonResponse({ connected, domain: 'example.com', siteUrl, createdAt: SYNCED_AT, updatedAt: SYNCED_AT })
+    if (path.endsWith('/bing/status')) return jsonResponse({ connected, domain: 'example.com', siteUrl, bingApp: readOnlySignIn ? 'canonry' : null, createdAt: SYNCED_AT, updatedAt: SYNCED_AT })
     if (path.endsWith('/bing/connect')) {
       expect(JSON.parse(String(init?.body))).toEqual({ apiKey: 'own-key' })
       connected = true
@@ -314,6 +314,14 @@ test('a sitemap Bing refuses stays missing, so it can be added again', async () 
   expect(within(row).getByText('Missing')).not.toBeNull()
   expect(within(row).queryByText('Sent')).toBeNull()
   expect(screen.getByText('1 missing')).not.toBeNull()
+})
+
+test('the built-in sign-in, which only reads, offers nothing to submit', async () => {
+  mountBing({ readOnlySignIn: true })
+  expect(await screen.findByRole('button', { name: /built-in sign-in is read-only/ })).not.toBeNull()
+  await screen.findByTitle(`${SITE}old/`)
+  expect(screen.queryByRole('button', { name: /^Submit/ })).toBeNull()
+  expect((screen.getByRole('button', { name: 'Add to Bing' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 test('crawl figures live in Crawl by day, with errors flagged on the card', async () => {

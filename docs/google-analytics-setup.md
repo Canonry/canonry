@@ -4,7 +4,7 @@ Canonry can read a Google Analytics 4 property through Google OAuth or a service
 
 ## Connect with MCP and Google OAuth
 
-Use a write-capable MCP connection to an instance with Google OAuth configured.
+Use a write-capable MCP connection and an instance administrator key. At localhost or an HTTPS installation, Canonry's built-in Google app can authorize read-only Analytics access without a Google Cloud project of your own. A configured own app still takes precedence.
 
 1. Call `canonry_ga_oauth_start` with the project name. Open the returned
    `authUrl` in your browser and grant access.
@@ -13,6 +13,14 @@ Use a write-capable MCP connection to an instance with Google OAuth configured.
 3. Pass the selected numeric `propertyId` to `canonry_ga_connect`. It verifies
    access with Google. Read `canonry_ga_status` to confirm the effective
    property. A project with a service account uses that account first.
+
+## Connect in the dashboard
+
+1. In project setup or Settings, find **Google Search Console and Analytics**. With several projects, Settings asks which one.
+2. Beside Google Analytics, choose **Sign in with Google** and consent to read-only access. If another website here is already connected, you can choose **Use the same Google account** instead.
+3. Your properties load after you sign in. Check the suggested property, then choose **Connect and sync**. For an existing connection, choose **Sync now**.
+
+The broker at `connect.canonry.ai` exchanges and refreshes the tokens without storing them. The tokens and Google reports are stored on your Canonry install; reports go directly from Google. See [privacy](https://canonry.ai/privacy). You can still configure your own app, or connect a service account as below. Plain HTTP on a remote host requires an own OAuth app.
 
 The steps below cover service-account setup in the web dashboard and CLI.
 
@@ -82,10 +90,10 @@ The service account needs **Viewer** (or higher) access to your GA4 property.
 
 ### Web UI
 
-1. Navigate to your project → **Traffic** tab
-2. Enter your **GA4 Property ID** (the numeric ID from Step 4)
+1. In project setup, **Settings** or your project's **Activity** tab, find Google Analytics, open **Use your AI agent or your own Google Cloud project** and choose **Add key file**
+2. Enter your **Analytics property ID** (the numeric ID from Step 4)
 3. Click **Upload .json key file** and select the service account key file you downloaded in Step 2
-4. Click **Connect GA4**
+4. Click **Connect Analytics**
 
 Canonry verifies the credentials by making a test API call. On success, the page refreshes to show your traffic data.
 

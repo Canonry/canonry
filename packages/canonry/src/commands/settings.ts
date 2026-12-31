@@ -2,7 +2,7 @@ import { loadConfig, saveConfigPatch, getConfigPath } from '../config.js'
 import { createApiClient } from '../client.js'
 import { CliError, EXIT_SYSTEM_ERROR, isMachineFormat } from '../cli-error.js'
 import { setGoogleAuthConfig } from '../google-config.js'
-import { formatDurationSeconds, ProviderConnectionTestStatuses } from '@canonry/canonry-contracts'
+import { BingOneClickStates, formatDurationSeconds, GOOGLE_SOURCE_NAMES, ProviderConnectionTestStatuses } from '@canonry/canonry-contracts'
 import type { BingSettingsSummaryDto, BingSettingsUpdateRequest, ProviderConnectionLastTestDto, ProviderConnectionSettingsDto, ProviderConnectionTestStatus, ProviderSettingsUpdateRequest } from '@canonry/canonry-contracts'
 import { printJson } from '../cli-output.js'
 
@@ -125,6 +125,9 @@ export async function showSettings(format?: string): Promise<void> {
 
   console.log('\nGoogle OAuth:\n')
   console.log(`  ${settings.google.configured ? 'configured' : 'not configured'}`)
+  if (!settings.google.configured && settings.google.builtInSources?.length) {
+    console.log(`  ${settings.google.builtInSources.map(source => GOOGLE_SOURCE_NAMES[source]).join(' and ')} can sign in without it, read-only, at an https address or http://localhost`)
+  }
 
   console.log('\nBing Webmaster Tools:\n')
   printBingSettings(settings.bing)
@@ -133,7 +136,13 @@ export async function showSettings(format?: string): Promise<void> {
 function printBingSettings(bing: BingSettingsSummaryDto): void {
   console.log(`  Access:       ${bing.configured ? 'configured' : 'no saved API key and no connected project'}`)
   if (!bing.oauth) return // A server older than the sign-in.
-  console.log(`  Sign-in:      ${bing.oauth.configured ? 'configured' : 'not configured'}`)
+  console.log(`  Sign-in:      ${bing.oauth.configured
+    ? 'configured'
+    : bing.oauth.oneClick === BingOneClickStates.ready
+      ? 'built in, read-only'
+      : bing.oauth.oneClick === BingOneClickStates['needs-safe-address']
+        ? 'built in, once publicUrl is an https address or http://localhost'
+        : 'not configured'}`)
   console.log(`  Redirect URI: ${bing.oauth.redirectUri ?? 'unknown; set publicUrl in config.yaml, then restart Canonry'}`)
 }
 
