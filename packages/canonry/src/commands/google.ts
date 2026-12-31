@@ -105,8 +105,47 @@ function finishedRunFields(run: RunDetailDto) {
   }
 }
 
-export async function googleConnect(project: string, opts: { type: string; publicUrl?: string; format?: string }): Promise<void> {
+/** Only these can use the sign-in of another project. */
+function reusableType(type: string): 'gsc' | 'ga4' {
+  if (type === 'gsc' || type === 'ga4') return type
+  throw new CliError({ code: 'VALIDATION_ERROR', message: '--type must be gsc or ga4' })
+}
+
+function propertySteps(project: string, type: 'gsc' | 'ga4'): string {
+  const name = shellQuote(project)
+  return type === 'gsc'
+    ? `Next: canonry google properties ${name}, then canonry google set-property ${name} <url>`
+    : `Next: canonry ga properties ${name}, then canonry ga connect ${name} --property-id <id>`
+}
+
+/** Google accounts other websites already use, named by those websites. */
+export async function googleSignIns(project: string, opts: { type: string; format?: string }): Promise<void> {
+  const type = reusableType(opts.type)
+  const { signIns } = await getClient().googleSignIns(project, type)
+  if (opts.format === 'json') return printJson({ project, type, signIns })
+  if (opts.format === 'jsonl') return emitJsonl(signIns.map(signIn => ({ for: project, type, ...signIn })))
+  if (signIns.length === 0) {
+    console.log(`No other website here has a Google sign-in to use. Run: canonry google connect ${shellQuote(project)} --type ${type}`)
+    return
+  }
+  console.log(`Google accounts "${project}" can use:\n`)
+  for (const signIn of signIns) {
+    console.log(`  ${signIn.websites.join(', ')}`)
+    console.log(`    canonry google connect ${shellQuote(project)} --type ${type} --from-project ${shellQuote(signIn.project)}`)
+  }
+}
+
+export async function googleConnect(project: string, opts: { type: string; fromProject?: string; publicUrl?: string; format?: string }): Promise<void> {
   const client = getClient()
+  if (opts.fromProject !== undefined) {
+    if (opts.publicUrl !== undefined) throw new CliError({ code: 'VALIDATION_ERROR', message: 'Use --from-project or --public-url, not both' })
+    const type = reusableType(opts.type)
+    const connection = await client.googleReuseSignIn(project, type, opts.fromProject)
+    if (isMachineFormat(opts.format)) return printJson({ project, type, fromProject: opts.fromProject, connection })
+    console.log(`"${project}" now uses the Google account of "${opts.fromProject}".`)
+    console.log(connection.propertyId ? `Property: ${connection.propertyId}` : propertySteps(project, type))
+    return
+  }
   const { authUrl, redirectUri } = await client.googleConnect(project, {
     type: opts.type,
     publicUrl: opts.publicUrl,

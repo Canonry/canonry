@@ -159,6 +159,7 @@ import {
   GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX,
   googleAdsMetricsWindowSchema,
   googleConnectionDtoSchema,
+  googleReusableSignInListSchema,
   googleOAuthStartResponseSchema,
   gscReportDtoSchema,
   gscReportParamsSchema,
@@ -247,6 +248,7 @@ const overviewFiltersSchema = z.object({
   location: z.string().optional().describe('Filter to runs from this location label (e.g. "Boston, MA, US"). Omit for all locations.'),
   since: z.string().optional().describe('ISO 8601 datetime — only include runs at or after this time. Omit for full history.'),
 })
+const googleReuseSourceSchema = z.enum(['gsc', 'ga4']).describe('gsc (Search Console) or ga4 (Analytics).')
 const runTriggerInputSchema = z.object({
   project: projectNameSchema,
   request: runTriggerRequestSchema.optional(),
@@ -3414,6 +3416,32 @@ const rawCanonryMcpTools = [
     annotations: writeAnnotations({ idempotentHint: false }),
     openApiOperations: ['POST /api/v1/projects/{name}/google/connect'],
     handler: (client, input) => client.googleConnect(input.project, { type: 'gsc' }),
+  }),
+  defineTool({
+    requiredScope: WILDCARD_SCOPE, requiresInstance: true,
+    name: 'canonry_google_sign_ins',
+    title: 'List Google sign-ins to reuse',
+    description: 'List Google sign-ins that other websites here already use for Search Console (gsc) or Analytics (ga4), so this project needs no new one. Each is named by its websites, because Canonry stores no email address. Reads saved connections only and requires an instance administrator. Ask the operator which account can see this website, then pass its project to canonry_google_reuse_sign_in.',
+    access: 'read',
+    tier: 'gsc',
+    inputSchema: projectInputSchema.extend({ type: googleReuseSourceSchema }).strict(),
+    outputSchema: googleReusableSignInListSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/google/connections/{type}/sign-ins'],
+    handler: (client, input) => client.googleSignIns(input.project, input.type),
+  }),
+  defineTool({
+    requiredScope: WILDCARD_SCOPE, requiresInstance: true,
+    name: 'canonry_google_reuse_sign_in',
+    title: 'Reuse a Google sign-in',
+    description: 'Connect this project with the Google account another project already uses, without opening a browser. Requires an instance administrator. Replaces the account this website uses for that source. Then choose the property: canonry_gsc_properties and canonry_gsc_set_property for gsc, canonry_ga_properties and canonry_ga_connect for ga4. Disconnecting one website leaves the other connected.',
+    access: 'write',
+    tier: 'gsc',
+    inputSchema: projectInputSchema.extend({ type: googleReuseSourceSchema, fromProject: z.string().min(1).describe('A project from canonry_google_sign_ins.') }).strict(),
+    outputSchema: googleConnectionDtoSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/google/connections/{type}/reuse'],
+    handler: (client, input) => client.googleReuseSignIn(input.project, input.type, input.fromProject),
   }),
   defineTool({
     requiredScope: WILDCARD_SCOPE, requiresInstance: true,

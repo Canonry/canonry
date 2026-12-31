@@ -67,6 +67,7 @@ import {
   postApiV1ProjectsByNameGoogleConnect,
   getApiV1ProjectsByNameGoogleConnections,
   deleteApiV1ProjectsByNameGoogleConnectionsByType,
+  postApiV1ProjectsByNameGoogleConnectionsByTypeReuse,
   getApiV1ProjectsByNameGoogleProperties,
   putApiV1ProjectsByNameGoogleConnectionsByTypeProperty,
   putApiV1ProjectsByNameGoogleConnectionsByTypeSitemap,
@@ -1430,6 +1431,13 @@ export function googleConnect(project: string, type: 'gsc' | 'ga4' | 'gbp'): Pro
       path: { name: project },
       body: { type, ...(publicUrl ? { publicUrl } : {}) } as never,
     }),
+  )
+}
+
+/** Connects this website with the Google account another project already uses. */
+export function reuseGoogleSignIn(project: string, type: 'gsc' | 'ga4', fromProject: string): Promise<ApiGoogleConnection> {
+  return invokeWeb<ApiGoogleConnection>(() =>
+    postApiV1ProjectsByNameGoogleConnectionsByTypeReuse({ client: heyClient, path: { name: project, type }, body: { fromProject } }),
   )
 }
 
