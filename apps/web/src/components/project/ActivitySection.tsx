@@ -2126,7 +2126,7 @@ function AiCrawlerLandingPagesPanel({
         <div>
           <div className="mb-2 flex items-center gap-1.5">
             <h3 className="text-heading-14 text-primary">Most crawled pages by AI bots</h3>
-            <InfoTooltip text="Top paths fetched by AI crawlers from your server traffic logs in this period. Verified hits match published operator IP ranges; unverified hits identify as an AI crawler without IP confirmation." />
+            <InfoTooltip text="Pages AI crawlers requested most often in this period. Verified hits match the operator’s published IP ranges or have a valid Web Bot Auth signature. Unverified hits rely on the crawler’s name alone." />
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[36rem] text-label-14" aria-label="Most crawled pages by AI bots">

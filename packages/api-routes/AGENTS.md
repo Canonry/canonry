@@ -1197,7 +1197,10 @@ Its savepoint rolls back capture alone on failure, except when SQLite has alread
 lost the outer transaction. A source event is retained at most once; the source's
 UTC-day counter permits 10,000 events and marks truncation only when a new event
 would exceed that cap. Missing secret means no capture. Missing IP means an
-event-specific unlinked correlation key, never a UA cohort. Raw IP/UA never enter
+event-specific unlinked correlation key, as does a verified agent without a UA.
+The Cloudflare Worker verifies Web Bot Auth before delivery. Only its authenticated
+push or a trusted Queue producer may supply the verified signing origin and key
+thumbprint. Both flow through the existing verification manifest. Raw IP/UA never enter
 the tables or response DTOs. Provider event IDs may contain private URLs; dedupe
 lookup and storage use a domain-separated HMAC scoped to the project and source,
 with raw IDs kept transient. `enforceJourneyRetention` also sweeps the dedicated

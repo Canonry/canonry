@@ -43,6 +43,14 @@ instance, never to a canonry-hosted SaaS relay.
   decisions happen in `packages/integration-traffic` once the event lands
   server-side. Updating the strict list does not require a Worker
   redeploy; updating the generic list does.
+- **Web Bot Auth is evidence only.** Register a unique HTTPS origin on the
+  classifier rule (`signatureAgent`). The standalone Worker bundles Cloudflare's
+  verifier and accepts only the signed, quoted origin from that registry. It
+  retrieves the origin's public directory without redirects or visitor headers,
+  verifies its binding, and checks the request at observation time. Both transports
+  carry only the verified origin and JWK thumbprint. Keep lookup and verification
+  in `waitUntil`. Failed verification preserves the original filter. Never use
+  this signal to change access controls or claim individual actions were signed.
 - **Page views are opt-in and leave the default Worker unchanged.**
   `forwardPageViews` adds an `isPageView` filter (document loads and form posts
   from browsers; no assets, data calls, prefetches or non-browser clients) only

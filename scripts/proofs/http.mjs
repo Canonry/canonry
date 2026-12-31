@@ -19,6 +19,9 @@ const sitemapErrors = '(row.errors !== null && row.errors > 0)'
 const sitemapWarnings = '(row.warnings !== null && row.warnings > 0)'
 
 export const httpRules = [
+  route('agent-journey-capture.ts', 'canCorrelateAgentRequest(hasValidIp, userAgent)', [
+    '!outcome === (!hasValidIp || userAgent === "")',
+  ]),
   route('measurement-run-completeness.ts', 'isCompleteMeasurement(planned, readable, missingSlots, hasUnboundSnapshot)', [
     '!planned ==> outcome',
     'planned && (!readable || hasUnboundSnapshot || missingSlots !== 0) ==> !outcome',

@@ -20,7 +20,7 @@ export const STATUS_CLASS_OPTIONS: ReadonlyArray<{ value: StatusClassFilter; lab
 /**
  * Verification-class filter for crawler / AI-user-fetch claims. `'all'` is the
  * no-op default. The three concrete values mirror `VerificationStatuses` —
- * `verified` (source IP in the operator's published range), `claimed_unverified`
+ * `verified` (published IP match or valid Web Bot Auth signature), `claimed_unverified`
  * (UA-only match), and `unknown_ai_like` (behavioral heuristic, reserved). Picking
  * a concrete value excludes `ai-referral` events, which have no verification
  * concept (they're session referrers, not bot fetches).

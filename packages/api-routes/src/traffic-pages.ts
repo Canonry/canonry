@@ -319,15 +319,12 @@ function operatorCountingChangedAt(
   }
 }
 
-/**
- * The selected sources, as `trafficRecordedThrough` selects them: the one
- * asked for in any status, or every source of the project that should be
- * reporting (not archived or paused).
- */
+/** Archived and paused sources may still have rows in the requested window. */
 function selectedSources(db: DatabaseClient, projectId: string, sourceId: string | null) {
   return db.select({
     id: trafficSources.id,
     sourceType: trafficSources.sourceType,
+    status: trafficSources.status,
     configJson: trafficSources.configJson,
     lastSyncedAt: trafficSources.lastSyncedAt,
     createdAt: trafficSources.createdAt,
@@ -335,10 +332,7 @@ function selectedSources(db: DatabaseClient, projectId: string, sourceId: string
     queueBacklogObservedAt: trafficSources.queueBacklogObservedAt,
   }).from(trafficSources).where(sourceId !== null
     ? and(eq(trafficSources.projectId, projectId), eq(trafficSources.id, sourceId))
-    : and(
-        eq(trafficSources.projectId, projectId),
-        notInArray(trafficSources.status, [TrafficSourceStatuses.archived, TrafficSourceStatuses.paused]),
-      )).all()
+    : eq(trafficSources.projectId, projectId)).all()
 }
 type SelectedSource = ReturnType<typeof selectedSources>[number]
 
@@ -600,21 +594,16 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
 
     // A misspelled source would read as a source with no traffic.
     const sourceId = optionalQueryString(query, 'sourceId')
-    if (sourceId !== null) {
-      const source = app.db
-        .select({ id: trafficSources.id })
-        .from(trafficSources)
-        .where(and(eq(trafficSources.projectId, project.id), eq(trafficSources.id, sourceId)))
-        .get()
-      if (!source) throw notFound('Traffic source', sourceId)
-    }
+    const selected = selectedSources(app.db, project.id, sourceId)
+    if (sourceId !== null && selected.length === 0) throw notFound('Traffic source', sourceId)
 
     const engineParam = optionalQueryString(query, 'engine')
     const engineParsed = engineParam === null ? null : aiReferralEngineSchema.safeParse(engineParam)
     if (engineParsed && !engineParsed.success) throw validationError(`"engine" must be one of: ${aiReferralEngineSchema.options.join(', ')}`)
     const engine = engineParsed?.data ?? null
     const identity = engine === null ? null : ANSWER_ENGINE_IDENTITIES[engine]
-    const kinds = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator)
+    const webBotAuthAvailable = selected.some(source => source.sourceType === TrafficSourceTypes.cloudflare)
+    const kinds = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator, webBotAuthAvailable)
     const ofOperator = (column: SQLiteColumn): SQL[] => identity === null ? [] : [ofOperatorNamed(column, identity.operator)]
 
     // Cited answers: the same window, every query class at once. Read before
@@ -829,7 +818,9 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
     // no watermark, and misses its traffic from where it should have begun.
     // A queue's next pull can still bring requests from before its last one.
     const recorded = trafficRecordedThrough(app.db, project.id, sourceId)
-    const sources = selectedSources(app.db, project.id, sourceId)
+    // Keep the same reporting scope as trafficRecordedThrough.
+    const sources = sourceId !== null ? selected : selected.filter(source =>
+      source.status !== TrafficSourceStatuses.archived && source.status !== TrafficSourceStatuses.paused)
     const neverSynced = neverSyncedReadFrom(sources).filter((fromMs) => fromMs < windowEnd)
     const unreadFrom = [
       ...(recorded.allThroughMs === null ? [] : [hourStart(recorded.allThroughMs)]),

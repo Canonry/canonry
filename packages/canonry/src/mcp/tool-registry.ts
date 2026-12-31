@@ -4417,7 +4417,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_traffic_samples',
     title: 'Read stored traffic samples',
-    description: 'Read the stored sampled tail of server-side traffic with 30-day retention. Sample rows are not a count of visits. Default kind excludes unknown requests. A browser agent\'s (Google-Agent, Claude-Agent) AI user fetch sample carries classifier.aiUserFetch.requestKind; unless it is likely fake, only a page sample was counted as an AI user fetch. Project/source only; Property, Target and market dimensions are unavailable. No provider call or write.',
+    description: 'Read the stored sampled tail of server-side traffic with 30-day retention. Sample rows are not a count of visits. Default kind excludes unknown requests. A browser agent\'s (Google-Agent, Claude-Agent, Grok Bot) AI user fetch sample carries classifier.aiUserFetch.requestKind; unless it is likely fake, only a page sample was counted as an AI user fetch. Project/source only; Property, Target and market dimensions are unavailable. No provider call or write.',
     access: 'read', tier: 'traffic', inputSchema: trafficSamplesQuerySchema.extend({ project: projectNameSchema }), annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/traffic/samples'],
     handler: (client, input) => { const { project, ...query } = input; return client.trafficListSamples(project, query) },
@@ -4425,7 +4425,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_traffic_agent_journeys',
     title: 'List agent journeys',
-    description: 'Read stored user-triggered agent request sequences with trust levels (verified by published IP list, likely real, or unknown), inferred or unlinked correlation, and source/retention/cap limits. Likely fake requests are counted in coverage.likelyFakeRequests, never listed. IP and user-agent grouping does not prove a single user task. Simple and Advanced projects use the same evidence; targetKey filters URL matches against the current plan, not historical task intent. No provider calls or writes.',
+    description: 'Read stored user-triggered agent request sequences with trust levels (verified by Web Bot Auth or published IP list, likely real, or unknown), inferred or unlinked correlation, and source/retention/cap limits. Likely fake requests are counted in coverage.likelyFakeRequests, never listed. IP and user-agent grouping does not prove a single user task. Simple and Advanced projects use the same evidence; targetKey filters URL matches against the current plan, not historical task intent. No provider calls or writes.',
     access: 'read', tier: 'traffic', inputSchema: agentJourneysQuerySchema.extend({ project: projectNameSchema }), annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/traffic/agent-journeys'],
     handler: (client, input) => { const { project, ...query } = input; return client.trafficAgentJourneys(project, query) },
@@ -4560,7 +4560,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_traffic_sync',
     title: 'Sync traffic source',
-    description: 'Pull a Cloud Run, WordPress, Vercel, or Cloudflare Queue traffic source, classify crawler / AI user fetch / AI-referral / unknown traffic, and upsert hourly rollups plus raw samples. A browser agent\'s (Google-Agent, Claude-Agent) requests other than page loads go to no rollup; the result counts them in aiUserFetchBrowserNonPageHits. Time-window pulls clamp forward to lastSyncedAt. WordPress uses a fixed bounded window, defaults a new or idle source to 365d, validates the returned events remain inside that window, and serializes syncs with a source lease.',
+    description: 'Pull a Cloud Run, WordPress, Vercel, or Cloudflare Queue traffic source, classify crawler / AI user fetch / AI-referral / unknown traffic, and upsert hourly rollups plus raw samples. A browser agent\'s (Google-Agent, Claude-Agent, Grok Bot) requests other than page loads go to no rollup; the result counts them in aiUserFetchBrowserNonPageHits. Time-window pulls clamp forward to lastSyncedAt. WordPress uses a fixed bounded window, defaults a new or idle source to 365d, validates the returned events remain inside that window, and serializes syncs with a source lease.',
     access: 'write',
     tier: 'traffic',
     inputSchema: trafficSyncInputSchema,

@@ -35,6 +35,8 @@ Compare properties, brands, locations and markets with separate branded and non-
 
 Connect [Cloudflare](/cloudflare-traffic-setup), [Cloud Run](/server-traffic#connecting-a-cloud-run-source), [Vercel](/server-traffic#connecting-a-vercel-source) and [WordPress traffic logs](/server-traffic#connecting-a-wordpress-source), or [import nginx and Apache logs](/server-traffic#importing-an-access-log). Distinguish AI crawler requests, user-triggered assistant fetches, referral arrivals and visitor journeys. [Compare server traffic with cited answers by page and engine](/guides/crawlers-citations-referrals).
 
+The Cloudflare Worker [verifies signed requests](/cloudflare-traffic-setup#web-bot-auth) from Grok Bot, YouBot and ExaSearchBot.
+
 - CLI: [traffic](/cli/traffic), [journeys](/cli/journeys).
 - REST: [traffic](/api/traffic).
 - MCP: [traffic](/tools/traffic).

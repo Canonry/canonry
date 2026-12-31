@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react
 import {
   TrafficEventKinds,
   TrafficSourceTypes,
+  WEB_BOT_AUTH_MANIFEST_PREFIX,
   type TrafficEventEntry,
   type TrafficSeriesPoint,
 } from '@canonry/canonry-contracts'
@@ -972,8 +973,10 @@ function renderIdentity(event: TrafficEventEntry): string {
 function renderEvidence(event: TrafficEventEntry): string {
   switch (event.kind) {
     case TrafficEventKinds.crawler:
-    case TrafficEventKinds['ai-user-fetch']:
-      return `${event.verificationStatus} · HTTP ${event.status}`
+    case TrafficEventKinds['ai-user-fetch']: {
+      const signed = event.verificationManifests?.some(({ manifestId }) => manifestId.startsWith(WEB_BOT_AUTH_MANIFEST_PREFIX))
+      return `${event.verificationStatus}${signed ? ' · Web Bot Auth' : ''} · HTTP ${event.status}`
+    }
     case TrafficEventKinds['ai-referral']:
     case TrafficEventKinds['social-referral']:
       return `${event.evidenceType} · ${event.sourceDomain}`

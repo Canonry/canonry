@@ -1577,6 +1577,12 @@ cnry traffic connect cloudflare <project> \
 cnry traffic connect cloudflare <project> --forward-page-views [same delivery options]
 ```
 
+Both modes verify Web Bot Auth signatures automatically. For an existing source,
+regenerate and redeploy the Worker with the same delivery options. Run
+`cnry traffic events <project> --kind crawler` for YouBot and ExaSearchBot.
+For signed hits, `verificationManifests[].manifest` records the signing origin in
+`source` and public key ID in `version`. Earlier traffic stays as recorded.
+
 `--forward-page-views` adds people's document loads and form posts to what the
 Worker forwards. It adds one Queue message (3 operations) or one push per page
 view, not Worker invocations. Queue pull drains for up to 4 minutes per sync;
@@ -2608,8 +2614,8 @@ cnry traffic samples <project> --source <id> --path /blog --limit 100 --offset 1
 
 A stored sampled tail with 30-day retention, not visits or sessions. Use `traffic
 events` for totals. Default `--kind all` includes crawler, AI user-fetch, and AI
-referral samples; unknown requests require `--kind unknown`. A Claude-Agent or
-Google-Agent sample carries `classifier.aiUserFetch.requestKind` (`page`,
+referral samples; unknown requests require `--kind unknown`. A browser agent
+sample carries `classifier.aiUserFetch.requestKind` (`page`,
 `action` or `resource`). Browser agents count only page loads, so unless a
 sample is likely fake, only a `page` sample was counted; sync results count
 their other requests in `aiUserFetchBrowserNonPageHits`, and text output labels
@@ -2625,6 +2631,7 @@ viewers and embeds cannot read samples; API read keys retain project scope.
 
 ```bash
 cnry traffic agent-journeys <project> --since 2026-10-20 --until 2026-10-27 --source <source-id> --format json
+cnry traffic agent-journeys <project> --agent xai-grok-browser --trust verified --format json
 cnry traffic agent-journey <project> <journey-id> --since 2026-10-20 --until 2026-10-27 --source <source-id> --limit 50 --offset 0
 ```
 
@@ -2637,14 +2644,15 @@ page. Reads over 20,000 selected source/agent events require a narrower window.
 Limits are 1 to 200. JSON matches the API response;
 JSONL streams a `journey` or an `event` with its full scope and coverage context.
 
-IP and user-agent grouping is inferred and can merge tasks. Requests without
-an IP stay unlinked; trust does not prove a user session. Each request carries
-`trust` and `trustReasons`: verified by the operator's published IP list, likely
-real (unchecked, but the operator's published user agent), or unknown. Likely
+IP and user-agent grouping is inferred and can merge tasks. Requests missing
+either value stay unlinked. Each request carries `trust` and `trustReasons`.
+An agent can be verified by a published IP list or a valid signature
+(`web-bot-auth`), likely real (unchecked, but the operator's published user
+agent), or unknown. Likely
 fake requests are counted in `coverage.likelyFakeRequests` and never listed;
 with `--target-key` that count is null, because hourly totals carry no page
 path. `cnry traffic sync` reports them as `aiUserFetchLikelyFakeHits`.
-Claude-Agent and Google-Agent journeys keep page loads, actions such as form
+Grok Bot, Claude-Agent and Google-Agent journeys keep page loads, actions such as form
 posts and failed requests only; `coverage.limitations` lists what they leave
 out.
 The API reports retention, inactivity gap, daily caps and source gaps. Advanced

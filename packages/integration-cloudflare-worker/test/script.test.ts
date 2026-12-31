@@ -1,3 +1,5 @@
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { cloudflareEdgeEventBatchSchema, type CloudflareEdgeEvent, type CloudflareEdgeEventBatch } from '@canonry/canonry-contracts'
 import { DEFAULT_AI_REFERRER_RULES } from '@canonry/canonry-integration-traffic'
 import { describe, expect, it, vi } from 'vitest'
 import { ruleTokens } from '../../integration-traffic/test/fixtures/rule-tokens.js'
@@ -348,6 +350,113 @@ describe('generateWorkerScript', () => {
     const visit = request('https://example.com/')
     expect(filter({ ...visit, cf: { botScore: 41 } })).toBe(true)
     expect(filter({ ...visit, cf: { botScore: 42 } })).toBe(false)
+  })
+
+  it('attests only signed requests for registered origins and keeps failed checks on the ordinary filter', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+    const { crv, kty, x } = publicKey.export({ format: 'jwk' })
+    const keyId = createHash('sha256').update(JSON.stringify({ crv, kty, x })).digest('base64url')
+    const now = Math.floor(Date.now() / 1000)
+    const grok = 'https://cursorusercontent.com'
+    const you = 'https://you.com'
+    const exa = 'https://crawler.exa.ai'
+    // Construct the two RFC 9421 signature bases independently of the Worker.
+    function signed(base: string, tag: string, expires = now + 90, created = now - 1) {
+      const fields = base.split('\n').map(line => line.split(': ')[0]).join(' ')
+      const params = '(' + fields + ');created=' + created + ';expires=' + expires +
+        ';keyid="' + keyId + '";alg="ed25519";tag="' + tag + '"'
+      const bytes = Buffer.from(base + '\n"@signature-params": ' + params)
+      return {
+        'signature-input': 'sig1=' + params,
+        signature: 'sig1=:' + sign(null, bytes, privateKey).toString('base64') + ':',
+      }
+    }
+
+    let keyExpiry = now + 600
+    let badBinding = false
+    let badDigest = false
+    let failure = 0
+    const lookups: string[] = []
+    const events: CloudflareEdgeEvent[] = []
+    const send = (batch: CloudflareEdgeEventBatch) => { events.push(...batch.events) }
+    const fetchMock = async (input: Request | string, init?: RequestInit) => {
+      if (typeof input !== 'string') return new Response('unchanged', { status: 403 })
+      if (input === WORKER_ENV.CANONRY_INGEST_URL) {
+        send(cloudflareEdgeEventBatchSchema.parse(JSON.parse(String(init?.body))))
+        return new Response(null)
+      }
+      lookups.push(input)
+      if (init?.redirect !== 'error' || new Headers(init.headers).has('cookie')) throw new Error('unsafe fetch')
+      if (failure) {
+        const status = failure
+        failure = 0
+        return new Response(null, { status })
+      }
+      const { origin, host } = new URL(input)
+      const body = JSON.stringify({ keys: [
+        { kty, crv, x: 'broken' },
+        { kty, crv, kid: 'rotation-2026', x, exp: keyExpiry },
+      ] })
+      const digest = 'sha-256=:' + createHash('sha256').update(body).digest('base64') + ':'
+      const base = (origin === you ? '"@authority"' : '"@authority";req') + ': ' + (badBinding ? 'other.test' : host) +
+        (origin === grok ? '\n"content-digest": ' + digest : '')
+      return new Response(badDigest ? body + ' ' : body, { headers: {
+        'content-type': 'application/http-message-signatures-directory+json',
+        ...(origin === grok && { 'content-digest': digest }),
+        ...signed(base, 'http-message-signatures-directory'),
+      } })
+    }
+    function worker(deliveryMode: 'direct-push' | 'queue-pull'): GeneratedWorker {
+      const source = generateWorkerScript({ ...BASE_OPTS, deliveryMode })
+      return new Function('fetch', source.replace('export default', 'return'))(fetchMock) as GeneratedWorker
+    }
+    const queue = worker('queue-pull')
+    const push = worker('direct-push')
+    const queueEnv = { ...QUEUE_WORKER_ENV, CANONRY_TRAFFIC_QUEUE: { send } }
+    async function visit(agent: string, options: { host?: string, expires?: number, created?: number, userAgent?: string, unsignedAgent?: boolean, push?: boolean } = {}) {
+      const signer = JSON.stringify(agent)
+      const base = '"@authority": example.com' + (options.unsignedAgent ? '' : '\n"signature-agent": ' + signer)
+      const req = new Request('https://' + (options.host ?? 'example.com') + '/shop', { headers: {
+        'user-agent': options.userAgent ?? 'Mozilla/5.0 Chrome/151.0.0.0',
+        'signature-agent': signer, cookie: 'private=never-forward', ...signed(base, 'web-bot-auth', options.expires, options.created),
+      } })
+      const tasks: Promise<unknown>[] = []
+      const response = await (options.push ? push : queue).fetch(
+        req, options.push ? WORKER_ENV : queueEnv, { waitUntil: task => { tasks.push(task) } },
+      )
+      expect(response.status).toBe(403)
+      expect(await response.text()).toBe('unchanged')
+      await Promise.all(tasks)
+    }
+
+    await visit('https://cursorusercontent.com.example.org')
+    await visit(grok, { unsignedAgent: true })
+    expect(lookups).toEqual([])
+    failure = 503
+    await visit(grok)
+    expect(lookups).toEqual(Array(2).fill(grok + '/.well-known/http-message-signatures-directory'))
+    await visit(you, { push: true })
+    await visit(exa, { expires: now + 3600 })
+    expect(events.map(event => event.webBotAuth)).toEqual([grok, you, exa].map(agent => ({ agent, keyId })))
+    expect(JSON.stringify(events)).not.toMatch(/never-forward|signature-input|sig1=/)
+    await visit(grok, { host: 'other.test' })
+    await visit(grok, { created: now - 301 })
+    await visit(grok, { expires: now - 1 })
+    badBinding = true
+    await visit(grok)
+    badBinding = false
+    badDigest = true
+    await visit(grok)
+    badDigest = false
+    keyExpiry = now - 1
+    await visit(grok)
+    expect(events).toHaveLength(3)
+    keyExpiry = now + 600
+    failure = 404
+    await visit(you, { userAgent: 'YouBot/1.0' })
+    expect(events).toHaveLength(4)
+    expect(events.at(-1)).toMatchObject({ userAgent: 'YouBot/1.0', status: 403 })
+    expect(events.at(-1)).not.toHaveProperty('webBotAuth')
   })
 
   it('sends the same edge batch to the Queue binding inside waitUntil', async () => {

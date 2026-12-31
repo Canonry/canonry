@@ -1,5 +1,5 @@
 {
-  "proofs": {"rules": 345, "lemmas": 168},
+  "proofs": {"rules": 351, "lemmas": 168},
   "projects": {
     "api": {"files": 3, "tests": 14, "isolatedFiles": 0, "cpuSeconds": 3.99},
     "api-client-generated": {"files": 1, "tests": 9, "isolatedFiles": 0, "cpuSeconds": 0.06},
@@ -15,7 +15,7 @@
     "integration-bing": {"files": 3, "tests": 64, "isolatedFiles": 0, "cpuSeconds": 1.22},
     "integration-cloud-run": {"files": 1, "tests": 5, "isolatedFiles": 0, "cpuSeconds": 0.40},
     "integration-cloudflare-queue": {"files": 1, "tests": 39, "isolatedFiles": 0, "cpuSeconds": 0.05},
-    "integration-cloudflare-worker": {"files": 4, "tests": 54, "isolatedFiles": 0, "cpuSeconds": 0.78},
+    "integration-cloudflare-worker": {"files": 4, "tests": 55, "isolatedFiles": 0, "cpuSeconds": 0.78},
     "integration-commoncrawl:isolated": {"files": 1, "tests": 6, "isolatedFiles": 1, "cpuSeconds": 0.41},
     "integration-commoncrawl:shared": {"files": 8, "tests": 35, "isolatedFiles": 0, "cpuSeconds": 0.66},
     "integration-dataforseo": {"files": 1, "tests": 44, "isolatedFiles": 1, "cpuSeconds": 0.42},

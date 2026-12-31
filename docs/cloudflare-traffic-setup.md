@@ -1,6 +1,6 @@
 # Cloudflare Server-Side Traffic Setup
 
-Canonry runs a small Worker on your zone to capture **server-side** evidence that AI crawlers and AI referrals reached your site. This is the only source that sees a crawler at all: a bot that never executes JavaScript is invisible to Google Analytics, so without this you are guessing about whether GPTBot, ClaudeBot or PerplexityBot actually fetch your pages.
+Canonry runs a Worker on your zone to record AI crawlers, assistant requests and AI referrals, including requests that never run Google Analytics.
 
 Two delivery modes exist. This guide covers **Queue pull**, which keeps the API token server-side in Canonry so your zone holds no Canonry credential. For direct push, see `skills/canonry/references/server-side-traffic.md`.
 
@@ -40,7 +40,7 @@ Measured after deploy: **958 invocations in 4 minutes**, about 345k/day. The est
 
 You have three options:
 
-1. **Exclude static assets from the route** (below). On the example above this removed 27 of every 28 requests and brought it to ~14,500/day. No data is lost: crawlers request pages, not JS bundles.
+1. **Exclude static assets from the route** (below). On the example above this removed 27 of every 28 requests and brought it to ~14,500/day. Canonry cannot report requests or errors on excluded paths.
 2. **Workers Paid**, $5/month for 10M requests.
 3. Accept the cap with **Fail open** set, and lose data once it trips.
 
@@ -114,14 +114,27 @@ canonry traffic connect cloudflare <project> --delivery-mode queue-pull \
 This writes `worker.js` and `wrangler.toml` into `./canonry-cloudflare-<project>/`. Both are secret-free — the Worker gets only a Queue producer binding, and the API token stays in `~/.canonry/config.yaml`. Confirm before deploying:
 
 ```bash
-grep -iE 'bearer|secret|token|hmac' canonry-cloudflare-<project>/worker.js
+grep -E 'CANONRY_(BEARER_TOKEN|HMAC_SECRET|INGEST_URL)' canonry-cloudflare-<project>/worker.js
 ```
 
-The only matches should be the AI-referrer matching list.
+Queue Workers should return no matches for those direct-push bindings.
+
+### Web Bot Auth
+
+The Worker automatically checks [Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/) signatures in both delivery modes. For an existing source, regenerate and redeploy the Worker using the same delivery options. Earlier traffic lacks this evidence.
+
+- **Grok Bot** can look like an ordinary Chrome browser. Open **Journeys → Agent requests** or run `cnry traffic agent-journeys <project> --agent xai-grok-browser --trust verified`. This works without `--forward-page-views`. In `traffic pages --engine grok`, user fetches are unmeasured when the selected sources exclude Cloudflare.
+- **YouBot and ExaSearchBot** appear as verified crawlers in **Server traffic**. Run `cnry traffic events <project> --kind crawler` to see which key verified each signed request group.
+
+The Worker checks requests against public keys from known signing domains. A `Signature-Agent` header or Cloudflare's general verified bot flag alone cannot confirm a specific signer. If verification fails, normal traffic rules apply. Keep your bot protection in place. Verification records who signed a request. It grants no access and cannot show requests blocked before the Worker.
+
+Canonry accepts a quoted `Signature-Agent` and a valid Ed25519 signature covering the signer and destination. Verification uses the arrival time and stops at expiry or after five minutes, whichever comes first. The Worker requests a one-minute edge cache for key directories. A key change can take time to appear. Signatures may omit the path, method and body. A signature replayed within the window can appear as another request. Use this evidence for traffic analysis only.
 
 ### Optional: forward page views for AI visitor journeys
 
-By default the Worker forwards only AI-referred requests and requests from bots and agents: known names, anything with `bot`, `crawler` or `spider` in its user agent, and any other client that is neither a normal browser nor a generic HTTP tool such as `curl`, when it requests a page, text file, sitemap, feed or PDF. Canonry decides server-side what each agent is, so a new agent needs no Worker redeploy. Each forwarded request is one delivery, priced like a page view in the table below. AI visitor journeys from a Cloudflare source record the AI landing but not the visitor's later visits. Add `--forward-page-views` to `traffic connect cloudflare` to also forward people's page views: document loads and form posts from browsers (Sec-Fetch-Dest `document`, or a GET that accepts HTML on older browsers). Assets, API and data calls, prefetches and non-browser clients are never page views. A reconnect without the flag keeps the current setting; `--no-forward-page-views` turns it off.
+By default the Worker forwards AI-referred requests and requests with bot or agent signals, including signatures, known names, user agents containing `bot`, `crawler` or `spider`, and page, text file, sitemap, feed or PDF requests from clients other than normal browsers and generic HTTP tools such as `curl`. Canonry classifies these requests server-side. Each forwarded request is one delivery, priced like a page view in the table below.
+
+AI visitor journeys from a Cloudflare source record the AI landing but miss the visitor's later visits by default. Add `--forward-page-views` to `traffic connect cloudflare` to also forward people's page views, including document loads and form posts from browsers (Sec-Fetch-Dest `document`, or a GET that accepts HTML on older browsers). Assets, API and data calls, prefetches and non-browser clients are never page views. A reconnect without the flag keeps the current setting. `--no-forward-page-views` turns it off.
 
 It does not add Worker invocations: the route already runs the Worker on every page. It adds one delivery per page view:
 
@@ -228,7 +241,7 @@ AI referral hits: 0
 Unknown hits:     4
 ```
 
-`Unknown` is ordinary human traffic. `Crawler hits` is the signal this integration exists for.
+`Unknown` includes any requests Canonry could not classify. A request in this group could come from a browser or an unidentified bot.
 
 Confirm the site is unaffected:
 

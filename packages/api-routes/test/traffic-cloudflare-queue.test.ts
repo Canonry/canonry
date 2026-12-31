@@ -6,7 +6,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { projects, runs, schedules, trafficEventReceipts, trafficSources } from '@canonry/canonry-db'
+import { crawlerVerificationManifestsHourly, projects, runs, schedules, trafficEventReceipts, trafficSources } from '@canonry/canonry-db'
 import { RunStatuses, SchedulableRunKinds, TrafficSourceStatuses, TrafficSourceTypes } from '@canonry/canonry-contracts'
 import { CloudflareQueueApiError } from '@canonry/canonry-integration-cloudflare-queue'
 import { apiRoutes } from '../src/index.js'
@@ -482,12 +482,13 @@ describe('Cloudflare Queue pull lifecycle', () => {
 
   it('commits receipts before Queue ACK and dedupes a redelivery', async () => {
     let ackSawCommittedReceipt = false
+    const signer = { agent: 'https://crawler.exa.ai', keyId: 'sDCpsJpgItYcmF_KhZozOUGIGL6a49yxE3f0yQR5SIA' }
     const body = {
       schemaVersion: 1,
       workerVersion: CURRENT_CLOUDFLARE_WORKER_VERSION,
       events: [{
         eventId: 'ray-queue-redelivery', observedAt: '2026-08-11T12:00:00.000Z', method: 'GET', host: 'example.com',
-        path: '/queue', queryString: null, status: 200, userAgent: 'GPTBot/1.0', remoteIp: null, referer: null,
+        path: '/queue', queryString: null, status: 200, userAgent: 'ExaSearchBot/1.0', remoteIp: null, referer: null, webBotAuth: signer,
         cf: { verifiedBot: true, botScore: null, country: null, asn: null, asOrganization: null },
       }],
     }
@@ -520,6 +521,10 @@ describe('Cloudflare Queue pull lifecycle', () => {
     expect(JSON.parse(second.payload).queueDrain).toEqual(redelivery)
     expect(storedDrain(h, sourceId)).toEqual(redelivery)
     expect(ackSawCommittedReceipt).toBe(true)
+    expect(h.db.select().from(crawlerVerificationManifestsHourly).all()).toMatchObject([{
+      botId: 'exa-searchbot', verificationStatus: 'verified', hits: 1,
+      manifestId: `web-bot-auth:${signer.agent}:${signer.keyId}`, manifestJson: { source: signer.agent, version: signer.keyId },
+    }])
     expect(h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()?.lastWorkerVersion)
       .toBe(CURRENT_CLOUDFLARE_WORKER_VERSION)
     const [receipt] = h.db.select().from(trafficEventReceipts).all()

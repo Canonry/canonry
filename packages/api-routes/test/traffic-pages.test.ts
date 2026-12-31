@@ -514,6 +514,14 @@ describe('GET /projects/:name/traffic/pages', () => {
 
   it('leaves a half null, never 0, where nothing stands for the engine', async () => {
     seedEngines()
+    // A signature-only browser can have history on an archived Worker. A
+    // Cloud Run log in the same project cannot identify that browser.
+    db.insert(trafficSources).values({
+      id: 'signed', projectId, sourceType: 'cloudflare', displayName: 'Worker', status: 'archived', createdAt: WRITTEN, updatedAt: WRITTEN,
+    }).run()
+    userFetch('/shop', 2, 200, hour(3), 'signed', { botId: 'xai-grok-browser', operator: 'xAI' })
+    expect((await readBody(`${WINDOW}&engine=grok`)).traffic.aiUserFetchHits).toBe(2)
+    expect((await readBody(`${WINDOW}&engine=grok&sourceId=edge`)).traffic.aiUserFetchHits).toBeNull()
     // A Microsoft row of a kind no rule gives Microsoft now (an AI crawler an older rule knew):
     // AI crawling is not measured for Copilot, so it adds no row and no figure.
     crawler('/legacy', 'microsoft-retired-bot', 4, { operator: 'Microsoft' })

@@ -1173,8 +1173,8 @@ with the operator.
 traffic toolkit. It exposes no IP hashes and makes no provider call. `kind: all`
 excludes unknown requests; select `unknown` explicitly. `sourceId`, inclusive ISO
 `since`/`until`, literal `path` prefix, `limit` (1 to 500), and `offset` filter and
-page stored samples. Sample rows are not visits. A browser agent's (Google-Agent,
-Claude-Agent) AI user fetch sample carries `requestKind` (`page`, `action` or
+page stored samples. Sample rows are not visits. An AI user fetch sample from
+a browser agent such as Grok Bot carries `requestKind` (`page`, `action` or
 `resource`); unless it is likely fake, only a `page` sample was counted as an AI
 user fetch. Project/source scope only, for Simple and Advanced projects. Viewers
 and embeds are denied.
@@ -1182,10 +1182,12 @@ and embeds are denied.
 `canonry_traffic_agent_journeys` lists stored user-triggered agent request
 sequences; `canonry_traffic_agent_journey` reads a sequence's ordered requests.
 Both are stored reads in the traffic toolkit. Preserve `since`, `until`,
-`sourceId`, `agentId`, `verificationStatus`, and `targetKey` when opening a
-detail; `limit` and `offset` page the result. IP/UA correlation is inferred,
-not a confirmed user task; requests without an IP stay unlinked. Operator
-verification is separate from correlation. Responses carry source limitations
+`sourceId`, `agentId`, `trust`, and `targetKey` when opening a
+detail. Use `limit` and `offset` to page the result. IP and user-agent grouping
+can merge tasks. Requests missing either value stay unlinked. Operator
+verification is separate from correlation. To inspect signed Grok Bot requests,
+use `agentId: "xai-grok-browser"` and `trust: "verified"`. The detail response
+names `web-bot-auth` in `trustReasons`. Responses carry source limitations
 (including what a browser agent's journey leaves out: it keeps page loads,
 actions and failed requests), retention and cap evidence. Advanced Property attribution uses the current
 plan's URL coverage, with its revision; market, model, query class and task

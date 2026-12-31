@@ -22788,6 +22788,10 @@ export type CloudflareWorkerIngestRequest = {
         userAgent: string | null;
         remoteIp: string | null;
         referer: string | null;
+        webBotAuth?: {
+            agent: string;
+            keyId: string;
+        };
         cf: {
             verifiedBot: boolean | null;
             botScore: number | null;
@@ -23179,7 +23183,7 @@ export type TrafficSamplesResponse = {
                 } | null;
                 matchedUserAgent?: string | null;
                 trust?: 'verified' | 'likely_real' | 'unknown' | 'likely_fake' | null;
-                trustReasons?: Array<'ip-in-published-list' | 'ip-outside-published-list' | 'no-ip' | 'no-published-list' | 'documented-user-agent' | 'unusual-user-agent' | 'scanner-path' | 'scanner-burst'> | null;
+                trustReasons?: Array<'web-bot-auth' | 'ip-in-published-list' | 'ip-outside-published-list' | 'no-ip' | 'no-published-list' | 'documented-user-agent' | 'unusual-user-agent' | 'scanner-path' | 'scanner-burst'> | null;
                 purpose?: string | null;
             } | null;
             aiUserFetch: {
@@ -23194,7 +23198,7 @@ export type TrafficSamplesResponse = {
                 } | null;
                 matchedUserAgent?: string | null;
                 trust?: 'verified' | 'likely_real' | 'unknown' | 'likely_fake' | null;
-                trustReasons?: Array<'ip-in-published-list' | 'ip-outside-published-list' | 'no-ip' | 'no-published-list' | 'documented-user-agent' | 'unusual-user-agent' | 'scanner-path' | 'scanner-burst'> | null;
+                trustReasons?: Array<'web-bot-auth' | 'ip-in-published-list' | 'ip-outside-published-list' | 'no-ip' | 'no-published-list' | 'documented-user-agent' | 'unusual-user-agent' | 'scanner-path' | 'scanner-burst'> | null;
                 browser?: boolean | null;
                 requestKind?: 'page' | 'action' | 'resource' | null;
             } | null;
@@ -23407,7 +23411,7 @@ export type AgentJourneyDetailResponse = {
             version: string;
         } | null;
         trust: 'verified' | 'likely_real' | 'unknown';
-        trustReasons: Array<'ip-in-published-list' | 'ip-outside-published-list' | 'no-ip' | 'no-published-list' | 'documented-user-agent' | 'unusual-user-agent' | 'scanner-path' | 'scanner-burst'>;
+        trustReasons: Array<'web-bot-auth' | 'ip-in-published-list' | 'ip-outside-published-list' | 'no-ip' | 'no-published-list' | 'documented-user-agent' | 'unusual-user-agent' | 'scanner-path' | 'scanner-burst'>;
         targetKey: string | null;
         attribution: 'matched' | 'unmatched' | 'ambiguous' | 'unknown-host' | 'redacted' | 'not-configured';
     }>;
@@ -48854,7 +48858,7 @@ export type GetApiV1ProjectsByNameTrafficAgentJourneysData = {
          */
         agentId?: string;
         /**
-         * Keep requests at this agent trust level. verified: IP in the operator's published list. likely_real: no IP check was possible but the user agent matches the operator's published string. unknown: anything else that was not judged likely fake. Likely fake requests are counted in coverage.likelyFakeRequests, never listed. Trust does not verify session continuity.
+         * Keep requests at this agent trust level. Verified requests match a published IP range or have a valid Web Bot Auth signature. likely_real: no IP check was possible but the user agent matches the operator's published string. unknown: anything else that was not judged likely fake. Likely fake requests are counted in coverage.likelyFakeRequests, never listed. Trust does not verify session continuity.
          */
         trust?: 'verified' | 'likely_real' | 'unknown';
         /**
@@ -48929,7 +48933,7 @@ export type GetApiV1ProjectsByNameTrafficAgentJourneysByJourneyIdData = {
          */
         agentId?: string;
         /**
-         * Keep requests at this agent trust level. verified: IP in the operator's published list. likely_real: no IP check was possible but the user agent matches the operator's published string. unknown: anything else that was not judged likely fake. Likely fake requests are counted in coverage.likelyFakeRequests, never listed. Trust does not verify session continuity.
+         * Keep requests at this agent trust level. Verified requests match a published IP range or have a valid Web Bot Auth signature. likely_real: no IP check was possible but the user agent matches the operator's published string. unknown: anything else that was not judged likely fake. Likely fake requests are counted in coverage.likelyFakeRequests, never listed. Trust does not verify session continuity.
          */
         trust?: 'verified' | 'likely_real' | 'unknown';
         /**

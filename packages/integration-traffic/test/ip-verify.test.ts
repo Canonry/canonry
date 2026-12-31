@@ -434,7 +434,7 @@ describe('hasVerificationDataFor', () => {
   const RULES_WITHOUT_RANGES = [
     'parallel-shap-user', 'mistral-ai-training', 'mistral-bot', 'deepseek', 'bytespider',
     'meta-externalagent', 'meta-webindexer', 'meta-externalfetcher', 'you-youbot', 'exa-searchbot', 'cohere-ai',
-    'diffbot', 'xai-grok-bot', 'yandexbot', 'baiduspider',
+    'diffbot', 'xai-grok-bot', 'xai-grok-browser', 'yandexbot', 'baiduspider',
   ]
 
   it('lists every rule exactly once', () => {

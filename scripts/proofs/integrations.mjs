@@ -14,7 +14,7 @@ const modelMatches = '(provider === "openrouter" ? model === "typesafe/jev-1.13"
 const bingClientRefused = '(code !== null && code in ["invalid_client", "unauthorized_client"])'
 const bingIsBusy = '(passes || (code !== null && code in ["temporarily_unavailable", "server_error"]))'
 
-const verified = '("ip-in-published-list" in reasons)'
+const verified = '("ip-in-published-list" in reasons || "web-bot-auth" in reasons)'
 const suspicious = '("scanner-path" in reasons || "scanner-burst" in reasons || "unusual-user-agent" in reasons)'
 const documented = '(("no-ip" in reasons || "no-published-list" in reasons) && "documented-user-agent" in reasons)'
 
@@ -50,6 +50,12 @@ export const integrationsRules = [
   ]),
   rule('wordpress-traffic/src/client', 'inWordpressWindow(at, since, until)', [
     '!outcome === ((since !== undefined && at < since) || (until !== undefined && at >= until))',
+  ]),
+  rule('cloudflare-worker/src/web-bot-auth', 'currentSignature(created, expires, observed)', [
+    '!outcome === (observed < created || observed >= expires || created + 300 < observed)',
+  ]),
+  rule('cloudflare-worker/src/web-bot-auth', 'activeKey(start, end, observed)', [
+    '!outcome === ((start !== undefined && observed < start) || (end !== undefined && observed >= end))',
   ]),
   rule('cloudflare-queue/src/client', 'completeQueueAck(ack, retry, expectedAck, expectedRetry)', [
     '!outcome === ((ack !== undefined && ack !== expectedAck) || (retry !== undefined && retry !== expectedRetry))',
@@ -120,6 +126,19 @@ export const integrationsRules = [
     'host !== null && query === null ? outcome === "https://" + host + path : true',
     'host !== null && query !== null ? outcome === "https://" + host + path + "?" + query : true',
   ], { output: 'string | null' }),
+  rule('traffic/src/classifier', 'canMeasureBot(hasToken, signedAvailable)', [
+    '!outcome === (!hasToken && !signedAvailable)',
+  ]),
+  rule('traffic/src/classifier', 'signatureMatches(source, agent, registered)', [
+    '!outcome === (source !== "cloudflare" || registered === undefined || registered !== agent)',
+  ], { strings: ['TrafficSourceType'] }),
+  rule('traffic/src/agent-trust', 'verificationReason(verified, signed, hasManifest, listPublished)', [
+    '(outcome === "web-bot-auth") === (verified && signed)',
+    '(outcome === "ip-in-published-list") === (verified && !signed)',
+    '(outcome === "ip-outside-published-list") === (!verified && hasManifest)',
+    '(outcome === "no-ip") === (!verified && !hasManifest && listPublished)',
+    '(outcome === "no-published-list") === (!verified && !hasManifest && !listPublished)',
+  ]),
   rule('traffic/src/agent-trust', 'trustFor(reasons)', [
     '(outcome === "verified") === ' + verified,
     '(outcome === "likely_fake") === (!' + verified + ' && ' + suspicious + ')',

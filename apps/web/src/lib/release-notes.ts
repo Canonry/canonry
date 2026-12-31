@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.210.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Verify signed bot traffic on Cloudflare',
+      text: 'Regenerate and redeploy your Canonry Worker to verify requests from Grok Bot, YouBot and ExaSearchBot.',
+      bullets: ['Open Journeys → Agent requests for Grok Bot visits.', 'See verified YouBot and ExaSearchBot crawls in Server traffic.'],
+    }] : [],
+  },
+  {
     version: '7.209.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Allow changes on your existing MCP connection',

@@ -121,7 +121,7 @@ export type TrafficPagesRedirectHops = z.infer<typeof trafficPagesRedirectHopsSc
 const trafficFigures = {
   /** Requests from AI crawlers (GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, ...), every verification status, no redirect hops. */
   aiCrawlerHits: figure(),
-  /** The part of `aiCrawlerHits` whose IP matched the operator's published ranges. */
+  /** The part of `aiCrawlerHits` verified through a published IP range or Web Bot Auth signature. */
   aiCrawlerVerifiedHits: figure(),
   /** Requests from classic search-engine crawlers (Googlebot, Bingbot, DuckDuckBot, YandexBot, Baiduspider), no redirect hops. Never in `aiCrawlerHits`. */
   searchEngineCrawlerHits: figure(),

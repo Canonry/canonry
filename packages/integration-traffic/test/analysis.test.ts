@@ -18,9 +18,12 @@ import {
   classifyCrawler,
   DEFAULT_AI_CRAWLER_RULES,
   DEFAULT_AI_CRAWLER_USER_AGENT_SUBSTRINGS,
+  extractAgentJourneyRequests,
+  extractJourneyRequests,
   findAiReferralFollowOns,
   normalizeTrafficPathPattern,
   trafficPagePath,
+  WEB_BOT_AUTH_AGENTS,
 } from '../src/index.js'
 import { ruleTokens } from './fixtures/rule-tokens.js'
 import { firstPublishedIp, vendoredManifest } from './fixtures/vendored-ranges.js'
@@ -108,15 +111,23 @@ describe('traffic analysis', () => {
     }
   })
 
-  it('publishes a user-agent token that classifies for every crawler and user-fetch rule', () => {
+  it('reaches every rule by its published user-agent token or a distinct registered signer', () => {
     // These tokens drive the Cloudflare edge filter and the documented WordPress
-    // page-cache bypass list, so every rule needs one and none may go stale.
+    // page-cache bypass list. A signature-only agent has no token to publish.
     const reached = new Set<string>()
     for (const token of DEFAULT_AI_CRAWLER_USER_AGENT_SUBSTRINGS) {
       const evt = event({ userAgent: `Mozilla/5.0 (compatible; ${token.replace(/\/$/, '')}/1.0)` })
       const match = classifyCrawler(evt) ?? classifyAiUserFetch(evt)
       expect(match, token).not.toBeNull()
       reached.add(match!.botId)
+    }
+    const withTokens = DEFAULT_AI_CRAWLER_RULES.filter(rule => rule.userAgentPatterns.length > 0)
+    expect([...reached].sort()).toEqual(withTokens.map(rule => rule.id).sort())
+    for (const agent of WEB_BOT_AUTH_AGENTS) {
+      const evt = { ...event({ userAgent: WINDOWS_EDGE }), sourceType: TrafficSourceTypes.cloudflare, webBotAuth: { agent, keyId: 'A'.repeat(43) } }
+      const matches = [classifyCrawler(evt), classifyAiUserFetch(evt)].filter(match => match !== null)
+      expect(matches.map(match => match.botId), agent).toEqual(DEFAULT_AI_CRAWLER_RULES.filter(rule => rule.signatureAgent === agent).map(rule => rule.id))
+      reached.add(matches[0]!.botId)
     }
     expect([...reached].sort()).toEqual(DEFAULT_AI_CRAWLER_RULES.map((rule) => rule.id).sort())
   })
@@ -243,48 +254,74 @@ describe('traffic analysis', () => {
     })
   })
 
-  it('classifies xAI Grok as a crawler (xAI-Bot / Grok-Bot UAs)', () => {
-    // xAI ships at least one documented crawler UA at https://x.ai/bots/.
-    // We use a permissive pattern (`xAI` family + `Grok-Bot` variant)
-    // because xAI has been less consistent than OpenAI/Anthropic about
-    // documenting every UA they ship — better to over-match the operator
-    // family than miss real hits and leave them in the `unknown` bucket.
-    expect(classifyCrawler(event({
-      userAgent: 'Mozilla/5.0 (compatible; xAI-Bot/1.0; +https://x.ai/bots/)',
-    }))).toMatchObject({
-      botId: 'xai-grok-bot',
-      operator: 'xAI',
+  it('keeps Grok Bot browser visits separate from xAI crawler claims and human referrals', () => {
+    const agent = 'https://cursorusercontent.com'
+    const keyId = 'A'.repeat(43)
+    const page = {
+      ...event({ eventId: 'page', userAgent: WINDOWS_EDGE, path: '/product', referer: 'https://grok.com/' }),
+      sourceType: TrafficSourceTypes.cloudflare,
+      webBotAuth: { agent, keyId },
+    }
+    const visits = [
+      event({ userAgent: 'Mozilla/5.0 (compatible; xAI-Bot/1.0; +https://x.ai/bots/)' }),
+      event({ userAgent: 'Mozilla/5.0 (compatible; Grok-Bot/1.0; +https://x.ai)' }),
+      page,
+      { ...page, eventId: 'asset', path: '/main.js', userAgent: 'AINYC-AEO-Audit/1.0' },
+      { ...page, eventId: 'post', path: '/cart', method: 'POST', userAgent: 'GrokBot/1.0' },
+      { ...page, eventId: 'failed', path: '/api/items', userAgent: null, status: 403 },
+      { ...page, eventId: 'other-source', sourceType: TrafficSourceTypes.vercel },
+      { ...page, eventId: 'unknown', webBotAuth: { agent: agent + '.example', keyId } },
+      { ...page, eventId: 'generic', webBotAuth: undefined, providerLabels: { verifiedBot: 'true', signatureAgent: agent } },
+    ]
+    const report = buildTrafficProbeReport(visits)
+    expect(report.totals).toMatchObject({
+      crawlerHits: 2, aiUserFetchHits: 1, aiUserFetchBrowserNonPageHits: 3, aiReferralHits: 3, unknownHits: 0,
     })
-
-    expect(classifyCrawler(event({
-      userAgent: 'Mozilla/5.0 (compatible; Grok-Bot/1.0; +https://x.ai)',
-    }))).toMatchObject({
-      botId: 'xai-grok-bot',
-      operator: 'xAI',
-    })
+    expect(report.crawlerEventsHourly).toMatchObject([{ botId: 'xai-grok-bot', operator: 'xAI', verificationStatus: 'claimed_unverified', hits: 2 }])
+    const verificationManifest = { id: `web-bot-auth:${agent}:${keyId}`, source: agent, version: keyId }
+    expect(report.aiUserFetchEventsHourly).toMatchObject([{
+      botId: 'xai-grok-browser', operator: 'xAI', product: 'Grok Bot', pathNormalized: '/product', verificationStatus: 'verified', verificationManifest,
+    }])
+    const journey = extractAgentJourneyRequests(visits)
+    expect(journey.map(row => [row.sourceEventId, row.agentId, row.trust, row.trustReasons])).toEqual([
+      ['page', 'xai-grok-browser', 'verified', ['web-bot-auth']],
+      ['post', 'xai-grok-browser', 'verified', ['web-bot-auth']],
+      ['failed', 'xai-grok-browser', 'verified', ['web-bot-auth']],
+    ])
+    expect(journey[2]).toMatchObject({ userAgent: '', status: 403, verificationManifest })
+    expect(extractJourneyRequests(visits).map(row => row.eventId)).toEqual(['other-source', 'unknown', 'generic'])
   })
 
-  it('classifies signed YouBot traffic while leaving IP verification unclaimed', () => {
-    expect(classifyCrawler(event({
-      userAgent: 'Mozilla/5.0 (compatible; YouBot/1.0; +https://you.com/youbot)',
-    }))).toMatchObject({
-      botId: 'you-youbot',
-      operator: 'You.com',
-      verificationStatus: 'claimed_unverified',
-      verificationManifest: null,
-    })
+  it('keeps YouBot verification separate across key rotation and unsigned hits', () => {
+    const agent = 'https://you.com'
+    const keyId = 'A'.repeat(43)
+    const next = 'B'.repeat(42) + 'A'
+    const claimed = { ...event({ userAgent: 'Mozilla/5.0 (compatible; YouBot/1.0; +https://you.com/youbot)' }), sourceType: TrafficSourceTypes.cloudflare }
+    const report = buildTrafficProbeReport([
+      claimed,
+      { ...claimed, eventId: 'first', webBotAuth: { agent, keyId } },
+      { ...claimed, eventId: 'next', webBotAuth: { agent, keyId: next } },
+    ])
+    expect(report.crawlerEventsHourly).toHaveLength(3)
+    expect(report.crawlerEventsHourly).toEqual(expect.arrayContaining([
+      expect.objectContaining({ botId: 'you-youbot', operator: 'You.com', verificationStatus: 'claimed_unverified', verificationManifest: null, hits: 1 }),
+      ...[keyId, next].map(version => expect.objectContaining({
+        botId: 'you-youbot', verificationStatus: 'verified', hits: 1,
+        verificationManifest: { id: `web-bot-auth:${agent}:${version}`, source: agent, version },
+      })),
+    ]))
   })
 
-  it('classifies signed ExaSearchBot traffic as Exa search, unverified', () => {
-    expect(classifyCrawler(event({
-      userAgent: 'Mozilla/5.0 (compatible; ExaSearchBot/1.0; +https://crawler.exa.ai/)',
-    }))).toMatchObject({
-      botId: 'exa-searchbot',
-      operator: 'Exa',
-      purpose: 'search',
-      verificationStatus: 'claimed_unverified',
-      verificationManifest: null,
-    })
+  it('prefers verified ExaSearchBot identity even when a UA claims a hosted browser', () => {
+    const claimed = event({ userAgent: 'Mozilla/5.0 (compatible; ExaSearchBot/1.0; +https://crawler.exa.ai/)' })
+    const exa = { botId: 'exa-searchbot', operator: 'Exa', purpose: 'search' }
+    expect(classifyCrawler(claimed)).toMatchObject({ ...exa, verificationStatus: 'claimed_unverified', verificationManifest: null })
+    const signed = {
+      ...claimed, userAgent: CLAUDE_AGENT_UA, sourceType: TrafficSourceTypes.cloudflare,
+      webBotAuth: { agent: 'https://crawler.exa.ai', keyId: 'A'.repeat(43) },
+    }
+    expect(classifyCrawler(signed)).toMatchObject({ ...exa, verificationStatus: 'verified' })
+    expect(classifyAiUserFetch(signed)).toBeNull()
   })
 
   it('classifies Meta AI search indexing as a crawler and Meta AI user fetches as user fetches', () => {

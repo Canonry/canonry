@@ -4,8 +4,10 @@ import {
   DEFAULT_AI_REFERRER_RULES,
   GENERIC_HTTP_CLIENTS,
   UNLISTED_AGENT_SKIPPED_EXTENSIONS,
+  WEB_BOT_AUTH_AGENTS,
 } from '@canonry/canonry-integration-traffic'
 import { canonicalizeCloudflareJson } from './canonical-json.js'
+import { webBotAuthSource } from './worker-bundle.js'
 import {
   CLOUDFLARE_DIRECT_PUSH_SECRET_BINDINGS,
   CLOUDFLARE_WORKER_GENERATED_MARKER,
@@ -24,7 +26,7 @@ import {
  * `traffic.source.worker-version` detects stale deployments.
  */
 export const DEFAULT_BOT_LIST: CloudflareWorkerBotList = {
-  version: '2026-11-11',
+  version: '2026-12-31',
   uaKeywords: [
     ...DEFAULT_AI_CRAWLER_USER_AGENT_SUBSTRINGS,
     // Preserve a small forward-looking machine-traffic net. The shared
@@ -257,6 +259,8 @@ async function deliverViaQueue(env, batch) {
 // bot-list version: ${opts.botList.version}
 // delivery mode: ${opts.deliveryMode}${pageViewHeader}
 
+${webBotAuthSource()}
+const SIGNATURE_AGENTS = ${jsArray(WEB_BOT_AUTH_AGENTS)}
 const UA_KEYWORDS = ${jsArray(opts.botList.uaKeywords)}
 const REFERER_DOMAINS = ${jsArray(opts.botList.refererDomains)}
 const UTM_SOURCE_TOKENS = ${jsArray(opts.botList.utmSourceTokens)}
@@ -389,9 +393,14 @@ async function deliverEdgeEventBatch(env, batch) {
   throw new Error('Unsupported Canonry delivery mode: ' + deliveryMode)
 }
 
-async function deliverSelectedRequest(env, request, status, observedAt) {
+async function deliverSelectedRequest(env, request, status, observedAt, selection) {
   try {
+    const evidence = selection.agent
+      ? await webBotAuth.evidence(request, selection.agent, observedAt)
+      : undefined
+    if (!evidence && !selection.forward) return
     const batch = buildEdgeEventBatch(env, request, status, observedAt)
+    if (evidence) batch.events[0].webBotAuth = evidence
     await deliverEdgeEventBatch(env, batch)
   } catch (err) {
     // Delivery is statistical and must never mask the customer response.
@@ -405,9 +414,11 @@ async function deliverSelectedRequest(env, request, status, observedAt) {
   }
 }
 
-function shouldForwardSafely(env, request) {
+function selectRequest(env, request) {
   try {
-    return shouldForward(request)
+    const agent = webBotAuth.candidate(request.headers, SIGNATURE_AGENTS)
+    const forward = shouldForward(request)
+    return forward || agent ? { forward, agent } : null
   } catch (err) {
     console.warn('Canonry traffic filter failed', {
       sourceId: typeof env.${CLOUDFLARE_WORKER_BINDINGS.sourceId} === 'string'
@@ -415,13 +426,13 @@ function shouldForwardSafely(env, request) {
         : null,
       message: err instanceof Error ? err.message : String(err),
     })
-    return false
+    return null
   }
 }
 
-function scheduleSelectedRequest(ctx, env, request, status, observedAt) {
+function scheduleSelectedRequest(ctx, env, request, status, observedAt, selection) {
   try {
-    ctx.waitUntil(deliverSelectedRequest(env, request, status, observedAt))
+    ctx.waitUntil(deliverSelectedRequest(env, request, status, observedAt, selection))
   } catch (err) {
     console.warn('Canonry traffic delivery scheduling failed', {
       sourceId: typeof env.${CLOUDFLARE_WORKER_BINDINGS.sourceId} === 'string'
@@ -435,18 +446,18 @@ function scheduleSelectedRequest(ctx, env, request, status, observedAt) {
 export default {
   async fetch(request, env, ctx) {
     const observedAt = new Date().toISOString()
-    const shouldLog = shouldForwardSafely(env, request)
+    const selection = selectRequest(env, request)
     let response
     try {
       response = await fetch(request)
     } catch (err) {
-      if (shouldLog) {
-        scheduleSelectedRequest(ctx, env, request, null, observedAt)
+      if (selection) {
+        scheduleSelectedRequest(ctx, env, request, null, observedAt, selection)
       }
       throw err
     }
-    if (shouldLog) {
-      scheduleSelectedRequest(ctx, env, request, response.status, observedAt)
+    if (selection) {
+      scheduleSelectedRequest(ctx, env, request, response.status, observedAt, selection)
     }
     return response
   },

@@ -1,4 +1,4 @@
-import { credentialTextProblem, formatValidationIssues, trafficSamplesQuerySchema, type TrafficSamplesQuery, trafficUnrecognizedAgentsQuerySchema, type TrafficUnrecognizedAgentsQuery, referralAssessmentQuerySchema, type ReferralAssessmentQuery } from '@canonry/canonry-contracts'
+import { credentialTextProblem, formatValidationIssues, trafficSamplesQuerySchema, type TrafficSamplesQuery, trafficUnrecognizedAgentsQuerySchema, type TrafficUnrecognizedAgentsQuery, referralAssessmentQuerySchema, type ReferralAssessmentQuery, WEB_BOT_AUTH_MANIFEST_PREFIX } from '@canonry/canonry-contracts'
 import type {
   AgentTrust,
   BrowserAgentRequestKind,
@@ -1073,7 +1073,9 @@ function formatVerificationProvenance(
   event: Extract<TrafficEventEntry, { kind: 'crawler' | 'ai-user-fetch' }>,
 ): string {
   const parts = (event.verificationManifests ?? []).map(({ manifestId, manifest, hits }) =>
-    `${manifest?.version ?? manifestId}×${hits}`,
+    manifest && manifestId.startsWith(WEB_BOT_AUTH_MANIFEST_PREFIX)
+      ? `Web Bot Auth ${manifest.source} ${manifest.version}×${hits}`
+      : `${manifest?.version ?? manifestId}×${hits}`,
   )
   const unattributedHits = event.verificationUnattributedHits ?? event.hits
   if (unattributedHits > 0) {
