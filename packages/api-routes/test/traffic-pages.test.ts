@@ -517,10 +517,20 @@ describe('GET /projects/:name/traffic/pages', () => {
     // A signature-only browser can have history on an archived Worker. A
     // Cloud Run log in the same project cannot identify that browser.
     db.insert(trafficSources).values({
-      id: 'signed', projectId, sourceType: 'cloudflare', displayName: 'Worker', status: 'archived', createdAt: WRITTEN, updatedAt: WRITTEN,
+      id: 'signed', projectId, sourceType: 'cloudflare', displayName: 'Worker', status: 'paused', createdAt: WRITTEN, updatedAt: WRITTEN,
     }).run()
+    const grok = () => readBody(`${WINDOW}&engine=grok`).then(body => body.traffic.aiUserFetchHits)
+    expect(await grok()).toBeNull()
+    db.update(trafficSources).set({
+      status: 'connected', createdAt: SINCE, lastSyncedAt: hour(5), lastWorkerVersion: '1.1.0+page-views',
+    }).where(eq(trafficSources.id, 'signed')).run()
+    expect(await grok()).toBeNull()
+    db.update(trafficSources).set({ lastWorkerVersion: '1.2.0+page-views' }).where(eq(trafficSources.id, 'signed')).run()
+    expect(await grok()).toBe(0)
+    db.update(trafficSources).set({ status: 'archived' }).where(eq(trafficSources.id, 'signed')).run()
+    expect(await grok()).toBeNull()
     userFetch('/shop', 2, 200, hour(3), 'signed', { botId: 'xai-grok-browser', operator: 'xAI' })
-    expect((await readBody(`${WINDOW}&engine=grok`)).traffic.aiUserFetchHits).toBe(2)
+    expect(await grok()).toBe(2)
     expect((await readBody(`${WINDOW}&engine=grok&sourceId=edge`)).traffic.aiUserFetchHits).toBeNull()
     // A Microsoft row of a kind no rule gives Microsoft now (an AI crawler an older rule knew):
     // AI crawling is not measured for Copilot, so it adds no row and no figure.

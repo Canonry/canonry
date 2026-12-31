@@ -19,6 +19,9 @@ const sitemapErrors = '(row.errors !== null && row.errors > 0)'
 const sitemapWarnings = '(row.warnings !== null && row.warnings > 0)'
 
 export const httpRules = [
+  route('traffic-pages.ts', 'signedWorkerInWindow(connected, supported, created, synced, since, until)', [
+    '!outcome === (!connected || !supported || created >= until || synced < since)',
+  ]),
   route('agent-journey-capture.ts', 'canCorrelateAgentRequest(hasValidIp, userAgent)', [
     '!outcome === (!hasValidIp || userAgent === "")',
   ]),

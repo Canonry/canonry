@@ -488,10 +488,13 @@ function canMeasureBot(hasToken: boolean, signedAvailable: boolean): boolean {
   return hasToken || signedAvailable
 }
 
-export function operatorTrafficKinds(operator: string, webBotAuthAvailable = true): OperatorTrafficKinds {
+export function operatorTrafficKinds(operator: string, signed = { crawler: true, userFetch: true }): OperatorTrafficKinds {
   const key = operator.toLowerCase()
-  const bots = DEFAULT_AI_CRAWLER_RULES.filter((rule) => rule.operator.toLowerCase() === key
-    && canMeasureBot(rule.userAgentPatterns.length > 0, webBotAuthAvailable && rule.signatureAgent !== undefined))
+  const bots = DEFAULT_AI_CRAWLER_RULES.filter((rule) => {
+    if (rule.operator.toLowerCase() !== key) return false
+    const covered = rule.purpose === USER_FETCH_PURPOSE ? signed.userFetch : signed.crawler
+    return canMeasureBot(rule.userAgentPatterns.length > 0, covered && rule.signatureAgent !== undefined)
+  })
   const crawlers = bots.filter((rule) => rule.purpose !== USER_FETCH_PURPOSE)
   return {
     aiCrawler: crawlers.some((rule) => rule.searchEngine !== true),

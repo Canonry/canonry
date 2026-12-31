@@ -20,6 +20,7 @@ import {
   CloudflareQueueDrainStopReasons,
   cloudflareQueueDrainSummarySchema,
   classifyTrafficPath,
+  compareSemver,
   compareText,
   effectiveDomains,
   hostMatchesAnyDomain,
@@ -29,6 +30,7 @@ import {
   MEASUREMENT_PLAN_V2_SCHEMA_VERSION,
   notFound,
   isIsoInstant,
+  isStrictSemver,
   parseInclusiveEndMs,
   parseStoredMeasurementPlanAnyVersion,
   parseTrafficPagesPathClasses,
@@ -327,6 +329,7 @@ function selectedSources(db: DatabaseClient, projectId: string, sourceId: string
     status: trafficSources.status,
     configJson: trafficSources.configJson,
     lastSyncedAt: trafficSources.lastSyncedAt,
+    lastWorkerVersion: trafficSources.lastWorkerVersion,
     createdAt: trafficSources.createdAt,
     queueBacklogCount: trafficSources.queueBacklogCount,
     queueBacklogObservedAt: trafficSources.queueBacklogObservedAt,
@@ -335,6 +338,19 @@ function selectedSources(db: DatabaseClient, projectId: string, sourceId: string
     : eq(trafficSources.projectId, projectId)).all()
 }
 type SelectedSource = ReturnType<typeof selectedSources>[number]
+
+function signedWorkerInWindow(connected: boolean, supported: boolean, created: number, synced: number, since: number, until: number): boolean {
+  return connected && supported && created < until && synced >= since
+}
+
+function reportsSignatures(source: SelectedSource, since: number, until: number): boolean {
+  const version = source.lastWorkerVersion ?? ''
+  return signedWorkerInWindow(
+    source.status === TrafficSourceStatuses.connected,
+    isStrictSemver(version) && compareSemver(version, '1.2.0') >= 0,
+    Date.parse(source.createdAt), Date.parse(source.lastSyncedAt ?? ''), since, until,
+  )
+}
 
 const syncedMsOf = (source: SelectedSource) => {
   const pulledAt = trafficSourcePullWatermark(source)
@@ -602,8 +618,10 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
     if (engineParsed && !engineParsed.success) throw validationError(`"engine" must be one of: ${aiReferralEngineSchema.options.join(', ')}`)
     const engine = engineParsed?.data ?? null
     const identity = engine === null ? null : ANSWER_ENGINE_IDENTITIES[engine]
-    const webBotAuthAvailable = selected.some(source => source.sourceType === TrafficSourceTypes.cloudflare)
-    const kinds = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator, webBotAuthAvailable)
+    const workers = selected.filter(source => source.sourceType === TrafficSourceTypes.cloudflare)
+    const readable = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator, {
+      crawler: workers.length > 0, userFetch: workers.length > 0,
+    })
     const ofOperator = (column: SQLiteColumn): SQL[] => identity === null ? [] : [ofOperatorNamed(column, identity.operator)]
 
     // Cited answers: the same window, every query class at once. Read before
@@ -684,9 +702,9 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       ...ofOperator(crawlerEventsHourly.operator),
     ]
     if (sourceId !== null) crawlerScope.push(eq(crawlerEventsHourly.sourceId, sourceId))
-    if (!kinds.aiCrawler) crawlerScope.push(inArray(crawlerEventsHourly.botId, [...SEARCH_ENGINE_CRAWLER_BOT_IDS]))
-    if (!kinds.searchEngineCrawler) crawlerScope.push(aiCrawler)
-    const crawlerRows = !kinds.aiCrawler && !kinds.searchEngineCrawler ? [] : app.db
+    if (!readable.aiCrawler) crawlerScope.push(inArray(crawlerEventsHourly.botId, [...SEARCH_ENGINE_CRAWLER_BOT_IDS]))
+    if (!readable.searchEngineCrawler) crawlerScope.push(aiCrawler)
+    const crawlerRows = !readable.aiCrawler && !readable.searchEngineCrawler ? [] : app.db
       .select({
         path: crawlerEventsHourly.pathNormalized,
         hits: sumAll(crawlerEventsHourly.hits),
@@ -722,7 +740,7 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       ...ofOperator(aiUserFetchEventsHourly.operator),
     ]
     if (sourceId !== null) userFetchScope.push(eq(aiUserFetchEventsHourly.sourceId, sourceId))
-    const userFetchRows = !kinds.aiUserFetch ? [] : app.db
+    const userFetchRows = !readable.aiUserFetch ? [] : app.db
       .select({
         path: aiUserFetchEventsHourly.pathNormalized,
         hits: sumAll(aiUserFetchEventsHourly.hits),
@@ -738,6 +756,12 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       page.aiUserFetchHits += servedHits
       page.redirectHops.aiUserFetch += Number(row.hits) - servedHits
     }
+
+    // A staged or old Worker cannot measure zero signed requests. A later
+    // pause, upgrade or removal must not hide rows already in this window.
+    const kinds = identity && workers.length > 0 && !workers.some(source => reportsSignatures(source, windowStart, windowEnd))
+      ? operatorTrafficKinds(identity.operator, { crawler: crawlerRows.length > 0, userFetch: userFetchRows.length > 0 })
+      : readable
 
     const referralScope = [
       eq(aiReferralEventsHourly.projectId, project.id),
