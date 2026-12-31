@@ -39,9 +39,9 @@ function nextStepsFor(cleared: boolean, namedAccounts: boolean): string[] {
   }
   return [
     'Restart the server to apply the reset. Until then it still accepts the old password.',
-    // First-run setup on a loopback bind takes the password from any process
-    // that can open a loopback connection (docs/deployment.md).
-    'Then open the dashboard and create the new password right away. Until one is set, a server that listens only on this machine accepts it from any local connection, so stop any port forwarder (ssh -R, ngrok tcp, tailscale serve --tcp) first.',
+    // On a loopback bind, any process that can open a loopback connection gets
+    // in while no password is set (docs/deployment.md).
+    'Then open the dashboard and set the new password right away, in Settings if the dashboard opens without asking. Until one is set, a server that listens only on this machine opens for any local connection, so stop any port forwarder (ssh -R, ngrok tcp, tailscale serve --tcp) first.',
   ]
 }
 

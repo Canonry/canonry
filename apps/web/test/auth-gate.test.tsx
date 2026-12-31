@@ -1,7 +1,7 @@
 import { test, expect, onTestFinished, describe, vi, afterEach } from 'vitest'
 
 import React from 'react'
-import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, act, cleanup, fireEvent, waitFor } from '@testing-library/react'
 
 import { handleAuthExpired } from '../src/api.js'
 import { AuthGate, SETUP_DESCRIPTION, SETUP_ROOT_KEY_COPY } from '../src/components/auth/AuthGate.js'
@@ -219,6 +219,51 @@ describe('AuthGate', () => {
       expect(screen.getByText('This setup link has already been used or is no longer valid. Create a dashboard password to continue.')).toBeTruthy()
       expect(tokenRequests).toBe(1)
       expect(window.location.search).toBe('')
+    })
+
+    test('opens without a password on this computer, and again when the session ends', async () => {
+      let authenticated = false
+      let opened = 0
+      mockFetch((url, init) => {
+        if (url.includes('/auth/session')) return jsonResponse({ authRequired: false, user: null })
+        if (url.endsWith('/session/local') && init?.method === 'POST') {
+          opened += 1
+          authenticated = true
+          return jsonResponse({ authenticated: true })
+        }
+        if (url.endsWith('/session')) return jsonResponse({ authenticated, setupRequired: true, localAccess: true })
+        return dashboardFallback(url)
+      })
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('navigation', { name: 'Dashboard' })).toBeTruthy()
+      expect(opened).toBe(1)
+
+      authenticated = false
+      act(() => { handleAuthExpired() })
+      await waitFor(() => expect(opened).toBe(2))
+      expect(await screen.findByRole('navigation', { name: 'Dashboard' })).toBeTruthy()
+      expect(screen.queryByText('Create a dashboard password')).toBeNull()
+
+      // The server refuses a request but still calls the session valid: sign in, never loop.
+      act(() => { handleAuthExpired() })
+      expect(await screen.findByRole('button', { name: 'Open dashboard' })).toBeTruthy()
+      expect(opened).toBe(2)
+    })
+
+    test('shows the password form when the server refuses to open without one', async () => {
+      mockFetch((url, init) => {
+        if (url.includes('/auth/session')) return jsonResponse({ authRequired: false, user: null })
+        if (url.endsWith('/session/local') && init?.method === 'POST') {
+          return jsonResponse({ error: { code: 'AUTH_INVALID', message: 'Server API key not found — run canonry bootstrap' } }, 401)
+        }
+        if (url.endsWith('/session')) return jsonResponse({ authenticated: false, setupRequired: true, localAccess: true })
+        return dashboardFallback(url)
+      })
+
+      render(<AuthGate />)
+      expect(await screen.findByText('Create a dashboard password')).toBeTruthy()
+      expect(screen.getByText('Server API key not found — run canonry bootstrap')).toBeTruthy()
     })
 
     test('recovers failed access verification without creating the dashboard password twice', async () => {

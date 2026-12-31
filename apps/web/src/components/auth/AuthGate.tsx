@@ -14,12 +14,14 @@ import {
   isEmbed,
   loginWithApiKey,
   loginWithPassword,
+  openLocalSession,
   setupDashboardPassword,
   setupWithToken,
   setOnAuthExpired,
   signInWithAccount,
   chatGptStartUrl,
   type ApiAccountSession,
+  type ApiSessionState,
 } from '../../api.js'
 import { AccountProvider, type ApiKeyAccess, type SignedInAccount } from '../../contexts/account-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
@@ -83,6 +85,8 @@ export function AuthGate() {
   // must not retry it.
   const [setupToken] = useState(() => new URLSearchParams(window.location.search).get('token'))
   const setupTokenAttemptedRef = useRef(false)
+  // Whether the last session answer let this browser in without a password.
+  const localAccessRef = useRef(false)
   const [setupRootKey, setSetupRootKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -226,6 +230,7 @@ export function AuthGate() {
         }
 
         const session = legacyResult.value
+        localAccessRef.current = session.localAccess === true
         if (session.authenticated && isEmbed()) {
           // An embedded dashboard reaches the engine only through the Embed proxy,
           // which injects a project-scoped read-only key the browser never sees
@@ -243,13 +248,13 @@ export function AuthGate() {
           // no key and no account grants the install's full-access default.
           setApiKeyPending(true)
           void hydrateApiKey('api-key-error', true)
+        } else if (session.localAccess) {
+          void openLocally()
         } else if (session.setupRequired && setupToken && !setupTokenAttemptedRef.current) {
           // A setup link with a one-time token signs in without the password
           // form (#1176). The gate stays on "Connecting…" until the mint
           // answers, then shows the dashboard or the form.
           setupTokenAttemptedRef.current = true
-          setApiKey(null)
-          setApiKeyPending(false)
           void trySetupToken(setupToken)
         } else {
           setApiKey(null)
@@ -292,7 +297,10 @@ export function AuthGate() {
       }
       fetchSession()
         .then((session) => {
-          if (!session.authenticated) {
+          localAccessRef.current = session.localAccess === true
+          if (!session.authenticated && session.localAccess) {
+            void openLocally()
+          } else if (!session.authenticated) {
             setSessionExpired(true)
             setApiKey(null)
             setAuthState(session.setupRequired ? 'setup' : 'login')
@@ -304,13 +312,25 @@ export function AuthGate() {
         })
     }, SESSION_RECHECK_MS)
 
-    // Immediate auth expiry handler (triggered by apiFetch on 401/403)
-    setOnAuthExpired(() => {
+    const showSignIn = () => {
       setSessionExpired(true)
       setAccount(null)
       setApiKey(null)
       setApiKeyPending(false)
       setAuthState(accountsInUse ? 'account-login' : 'login')
+    }
+    // Immediate auth expiry handler (triggered by apiFetch on 401/403)
+    setOnAuthExpired(() => {
+      if (!localAccessRef.current) {
+        showSignIn()
+        return
+      }
+      // Ask again first: a password may have been set since. A session the
+      // server still calls valid is not renewed, so a refused key cannot loop.
+      setAuthState('checking')
+      fetchSession()
+        .then(session => session.localAccess && !session.authenticated ? openLocally() : showSignIn())
+        .catch(showSignIn)
     })
 
     return () => {
@@ -319,48 +339,42 @@ export function AuthGate() {
     }
   }, [authState, accountsInUse, explicitBrowserApiKey])
 
-  // Mint the session with the first-run setup token from the URL, if one was
-  // printed there (#1176). Success signs in like a completed password setup;
-  // failure falls back to the password form, which stays the way in.
-  const trySetupToken = async (token: string) => {
-     const stripTokenFromUrl = () => {
-       const url = new URL(window.location.href)
-       url.searchParams.delete('token')
-       window.history.replaceState(null, '', url)
-     }
-     try {
-       const session = await setupWithToken(token)
-       if (!session.authenticated) {
-         throw new Error('Setup failed')
-       }
-       stripTokenFromUrl()
-       setSessionExpired(false)
-       setApiKey(null)
-       setApiKeyPending(true)
-       setAuthState('checking')
-       try {
-         const currentApiKey = await fetchCurrentApiKey()
-         setApiKey(currentApiKey)
-         setApiKeyPending(false)
-         setAuthState('ready')
-       } catch (err) {
-         // Stay fail-closed. The existing retry reloads the authenticated
-         // session and verifies access without creating another password.
-         setError(err instanceof Error ? err.message : 'Could not verify API key access')
-         setAuthState('api-key-error')
-       }
-     } catch (err) {
-       // The link is spent, expired, or not usable from here. The password
-       // form is still the way in; say so instead of failing the page.
-       stripTokenFromUrl()
-       setError(err instanceof ApiError && err.statusCode === 401
-         ? 'This setup link has already been used or is no longer valid. Create a dashboard password to continue.'
-         : err instanceof Error ? err.message : 'Setup failed')
-       setApiKey(null)
-       setApiKeyPending(false)
-       setAuthState('setup')
-     }
-   }
+  // Sign in without the password form, then verify access as every other
+  // sign-in does. When the server refuses, the form is still the way in.
+  const signInWithoutPassword = async (mint: () => Promise<ApiSessionState>, refusal: (err: unknown) => string) => {
+    setAuthState('checking')
+    setApiKey(null)
+    try {
+      const session = await mint()
+      if (!session.authenticated) throw new Error('Setup failed')
+    } catch (err) {
+      setError(refusal(err))
+      setApiKeyPending(false)
+      setAuthState('setup')
+      return
+    }
+    setSessionExpired(false)
+    setApiKeyPending(true)
+    try {
+      setApiKey(await fetchCurrentApiKey())
+      setApiKeyPending(false)
+      setAuthState('ready')
+    } catch (err) {
+      // Stay fail-closed. The existing retry reloads the authenticated
+      // session and verifies access.
+      setError(err instanceof Error ? err.message : 'Could not verify API key access')
+      setAuthState('api-key-error')
+    }
+  }
+
+  // The dashboard on this computer, while no password is set.
+  const openLocally = () => signInWithoutPassword(openLocalSession, err => err instanceof Error ? err.message : 'Setup failed')
+
+  // The first-run setup token from the URL, if one was printed there (#1176).
+  const trySetupToken = (token: string) => signInWithoutPassword(() => setupWithToken(token), err =>
+    err instanceof ApiError && err.statusCode === 401
+      ? 'This setup link has already been used or is no longer valid. Create a dashboard password to continue.'
+      : err instanceof Error ? err.message : 'Setup failed')
 
   const handleSetup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()

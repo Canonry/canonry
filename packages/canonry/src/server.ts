@@ -2842,6 +2842,8 @@ export async function createServer(opts: {
       ? 'POST /api/v1/session/setup'
       : route.endsWith('/session/setup-token')
         ? 'POST /api/v1/session/setup-token'
+      : route.endsWith('/session/local')
+        ? 'POST /api/v1/session/local'
       : `${request.method.toUpperCase()} /api/v1/session`;
     const error = storedOnlyRefused('Stored-only mode refuses this operation', { operation, access: OperationAccesses.write });
     return reply.status(error.statusCode).send(error.toJSON());
@@ -2854,6 +2856,14 @@ export async function createServer(opts: {
     preHandler: rejectLegacySessionStoredOnly,
   } as const;
 
+  // While no password is set, a dashboard opened directly on this machine needs
+  // none: the same request could already create the password without a key.
+  const opensWithoutPassword = (request: FastifyRequest): boolean =>
+    dashboardRequirePassword
+    && !opts.config.dashboardPasswordHash
+    && keylessLocalSetup
+    && isDirectLocalRequest(request);
+
   app.get(apiPrefix + "/session", legacySessionRouteOptions, async (request, reply) => {
     if (namedAccountsInUse()) {
       return reply.send({ authenticated: false, setupRequired: false });
@@ -2865,7 +2875,42 @@ export async function createServer(opts: {
     return reply.send({
       authenticated: Boolean(sessionId && resolveSessionApiKeyId(sessionId)),
       setupRequired: !opts.config.dashboardPasswordHash,
+      ...(opensWithoutPassword(request) ? { localAccess: true } : {}),
     });
+  });
+
+  // Sign in without a password, for `opensWithoutPassword` requests only. Every
+  // other caller gets the same answer, whatever the reason, and writes nothing.
+  // The origin check stops another website from signing this browser in.
+  app.post(apiPrefix + "/session/local", { ...legacySessionRouteOptions, config: { skipInstanceAuth: true } }, async (request, reply) => {
+    if (namedAccountsInUse() || !opensWithoutPassword(request)) {
+      const err = authRequired("Sign in to open this dashboard.");
+      return reply.status(err.statusCode).send(err.toJSON());
+    }
+    try {
+      assertCookieWriteOrigin(request);
+    } catch (err) {
+      if (err instanceof AppError) return reply.status(err.statusCode).send(err.toJSON());
+      throw err;
+    }
+    const defaultKey = getDefaultApiKey();
+    if (!defaultKey || defaultKey.revokedAt) {
+      const err = serverApiKeyMissing();
+      return reply.status(err.statusCode).send(err.toJSON());
+    }
+    const sessionId = opts.db.transaction((tx) => {
+      writeAuditLog(tx, auditFromRequest(request, {
+        actor: `api-key:${defaultKey.id}`,
+        credentialId: null,
+        requestId: request.id,
+        action: "dashboard-session.created",
+        entityType: "dashboard-session",
+        diff: { authorizedBy: "local-request" },
+      }));
+      return createSession(defaultKey, true, tx);
+    });
+    setSessionCookie(reply, sessionId);
+    return reply.send({ authenticated: true });
   });
 
   // One-time password setup — only works when no password is configured yet.
