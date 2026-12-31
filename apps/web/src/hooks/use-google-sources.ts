@@ -3,6 +3,7 @@ import { getApiV1ProjectsByNameGaStatusOptions, getApiV1ProjectsByNameGoogleConn
 import { RunKinds, type GoogleSettingsSummaryDto } from '@canonry/canonry-contracts'
 
 import { heyClient } from '../api.js'
+import { isAccessRefused } from '../lib/extract-error-message.js'
 import { latestSyncOptions } from './use-latest-sync.js'
 
 export type GoogleSource = 'gsc' | 'ga4'
@@ -47,7 +48,9 @@ export function useGoogleSources(projectName: string, sources: readonly GoogleSo
   const withAnalytics = sources.includes('ga4')
   const analytics = useQuery({ ...getApiV1ProjectsByNameGaStatusOptions({ client: heyClient, path }), enabled: active && withAnalytics })
   const states = sourceStates(sources, connections.data, analytics.data)
-  const missing = [settings, connections, ...(withAnalytics ? [analytics] : [])].filter(query => query.data === undefined)
+  // The cache keeps an earlier answer when a later read fails. A refusal ends that answer too.
+  const missing = [settings, connections, ...(withAnalytics ? [analytics] : [])]
+    .filter(query => query.data === undefined || isAccessRefused(query.error))
   return {
     loading: active && missing.some(query => !query.isError),
     failed: missing.some(query => query.isError),

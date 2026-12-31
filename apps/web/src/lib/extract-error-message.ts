@@ -47,6 +47,12 @@ export function extractApiErrorInfo(error: unknown, fallback?: string): ApiError
   }
 }
 
+/** Whether the server refused access. Any other failed read says nothing about what an earlier one showed. */
+export function isAccessRefused(error: unknown): boolean {
+  const { code } = extractApiErrorInfo(error)
+  return code === 'AUTH_REQUIRED' || code === 'AUTH_INVALID' || code === 'FORBIDDEN' || code === 'NOT_FOUND'
+}
+
 /**
  * Normalize an unknown thrown value into a human-readable message.
  *

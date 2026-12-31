@@ -618,9 +618,9 @@ test('a stored refresh preserves the live report until a grant changes or discon
 })
 
 test.each([
-  { reason: 'a disconnect', read: () => jsonResponse([]) },
-  { reason: 'an access refusal', read: () => jsonResponse({ error: { code: 'FORBIDDEN', message: 'Access ended' } }, 403) },
-])('an older refresh cannot restore Search Console after $reason', async ({ read }) => {
+  { reason: 'a disconnect', read: () => jsonResponse([]), panel: 'Searches, clicks and indexed pages.' },
+  { reason: 'an access refusal', read: () => jsonResponse({ error: { code: 'FORBIDDEN', message: 'Access ended' } }, 403), panel: 'Could not load Google connections.' },
+])('an older refresh cannot restore Search Console after $reason', async ({ read, panel }) => {
   const earlierSettings = Promise.withResolvers<void>()
   onTestFinished(() => { earlierSettings.resolve() })
   let delaySettings = false
@@ -651,6 +651,8 @@ test.each([
   refreshStoredData(2)
   await screen.findByRole('heading', { name: 'Google Search Console is not connected' })
   expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
+  // The way to connect below agrees, instead of showing the property the page read before.
+  expect(await screen.findByText(panel)).toBeTruthy()
 
   await act(async () => { earlierSettings.resolve() })
   expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()

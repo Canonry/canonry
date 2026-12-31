@@ -28,7 +28,7 @@ import { SitemapsCard } from './SitemapsCard.js'
 import { formatTimestamp, formatBooleanState } from '../../lib/format-helpers.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
-import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
+import { extractApiErrorInfo, isAccessRefused } from '../../lib/extract-error-message.js'
 import { googleSignInApp } from '../../lib/google-sign-in.js'
 import { gscActionNeededFromError, type GscActionNeeded } from '../../lib/gsc-remediation.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
@@ -475,10 +475,8 @@ function GscWorkspace({ projectName, projectDomain, refreshNonce, onSiteChange }
           ...getApiV1ProjectsByNameGoogleConnectionsOptions({ client: heyClient, path: { name: projectName } }),
           staleTime: refreshConnection ? 0 : GSC_STALE_MS,
         }).catch((error: unknown) => {
-          const { code } = extractApiErrorInfo(error)
           // A failed background read cannot establish that the grant changed.
-          const accessLost = code === 'AUTH_REQUIRED' || code === 'AUTH_INVALID' || code === 'FORBIDDEN' || code === 'NOT_FOUND'
-          if (refreshConnection && !accessLost) return undefined
+          if (refreshConnection && !isAccessRefused(error)) return undefined
           return []
         }),
       ])
