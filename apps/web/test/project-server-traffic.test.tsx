@@ -21,7 +21,7 @@ afterEach(cleanup)
 const sources = [
   { id: 'origin', displayName: 'Origin logs', status: 'paused' },
   { id: 'edge', displayName: 'Edge logs', status: 'connected' },
-].map(source => ({ ...source, sourceType: 'cloudflare', lastSyncedAt: '2026-10-30T23:00:00.000Z', lastError: null }))
+].map(source => ({ ...source, sourceType: 'cloudflare', config: {}, lastSyncedAt: '2026-10-30T23:00:00.000Z', lastError: null }))
 
 async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewer = false, pages: { path: string; aiCrawlerHits: number; aiUserFetchHits: number; aiReferralArrivals: number }[] = []) {
   const fixture = createDashboardFixture()

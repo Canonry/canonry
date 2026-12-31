@@ -449,7 +449,7 @@ function SourceSyncFooterItem({
     ? <AccessLogImportButton projectName={projectName} />
     : (
       <SyncNowButton
-        sourceType={source.sourceType}
+        source={source}
         canSync
         pending={sync.isPending}
         onSync={() => { void handleSync() }}

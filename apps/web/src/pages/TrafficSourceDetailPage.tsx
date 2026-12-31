@@ -3,6 +3,7 @@ import { Link, useCanGoBack, useParams } from '@tanstack/react-router'
 import { ArrowLeft, RefreshCw, X } from 'lucide-react'
 
 import {
+  CloudflareTrafficDeliveryModes,
   formatRunErrorOneLine,
   parseRunError,
   TrafficEventKinds,
@@ -193,14 +194,22 @@ export function TrafficSourceDetailPage() {
   )
 }
 
-/** The Sync now button; none for a source fed by access-log imports, which nothing syncs. */
-export function SyncNowButton({ sourceType, canSync, pending, onSync }: {
-  sourceType: ApiTrafficSourceDetail['sourceType']
+type SyncableSource = Pick<ApiTrafficSourceDetail, 'sourceType' | 'config'>
+
+/** Whether a Cloudflare Worker sends this source its requests, so there is nothing to pull. An older source names no mode. */
+function isSentByWorker({ sourceType, config }: SyncableSource): boolean {
+  return sourceType === TrafficSourceTypes.cloudflare
+    && (config.deliveryMode ?? CloudflareTrafficDeliveryModes['direct-push']) === CloudflareTrafficDeliveryModes['direct-push']
+}
+
+/** The Sync now button; none for a source that nothing syncs: access-log imports, or a Worker that sends its own requests. */
+export function SyncNowButton({ source, canSync, pending, onSync }: {
+  source: SyncableSource
   canSync: boolean
   pending: boolean
   onSync: () => void
 }) {
-  if (!canSync || sourceType === TrafficSourceTypes['generic-log']) return null
+  if (!canSync || source.sourceType === TrafficSourceTypes['generic-log'] || isSentByWorker(source)) return null
   return (
     <Button type="button" variant="outline" size="sm" disabled={pending} onClick={onSync}>
       <RefreshCw className={`size-3.5 ${pending ? 'animate-spin' : ''}`} />
@@ -209,9 +218,9 @@ export function SyncNowButton({ sourceType, canSync, pending, onSync }: {
   )
 }
 
-/** The latest sync run, or, for a source fed by access-log imports, how far its imports reach. */
+/** The latest sync run, or, for a source that nothing syncs, how far its requests reach. */
 export function LatestSyncSection({ detail, canSync, action }: {
-  detail: Pick<ApiTrafficSourceDetail, 'sourceType' | 'lastSyncedAt' | 'latestRun'>
+  detail: SyncableSource & Pick<ApiTrafficSourceDetail, 'lastSyncedAt' | 'latestRun'>
   canSync: boolean
   /** Shown beside the heading (the Sync now button when the page header does not hold it). */
   action?: ReactNode
@@ -226,6 +235,17 @@ export function LatestSyncSection({ detail, canSync, action }: {
         <Card className="px-4 py-3 text-label-14 text-secondary">
           This source holds imported access logs, so nothing syncs it.{' '}
           {detail.lastSyncedAt ? `Newest request read from a log: ${trafficTimeAgo(detail.lastSyncedAt)}.` : 'No log has been imported yet.'}
+        </Card>
+      </section>
+    )
+  }
+  if (isSentByWorker(detail)) {
+    return (
+      <section>
+        <p className="eyebrow mb-4">Cloudflare Worker</p>
+        <Card className="px-4 py-3 text-label-14 text-secondary">
+          The Worker on your site sends requests as they happen, so there is nothing to sync.{' '}
+          {detail.lastSyncedAt ? `Last received: ${trafficTimeAgo(detail.lastSyncedAt)}.` : 'Nothing has arrived yet.'}
         </Card>
       </section>
     )
@@ -489,7 +509,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
 
   const sourceAction = detail.sourceType === TrafficSourceTypes['generic-log']
     ? <AccessLogImportButton projectName={projectName} />
-    : <SyncNowButton sourceType={detail.sourceType} canSync={canSync} pending={sync.isPending} onSync={() => void handleSync()} />
+    : <SyncNowButton source={detail} canSync={canSync} pending={sync.isPending} onSync={() => void handleSync()} />
 
   return (
     <div className="space-y-6 [overflow-wrap:anywhere]">
