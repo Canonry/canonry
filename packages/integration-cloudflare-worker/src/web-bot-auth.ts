@@ -121,15 +121,18 @@ async function directoryVerifier(agent: string, keyId: string, observed: number)
   if (!verifier) return undefined
   const digest = response.headers.get('content-digest')
   if (digest !== null) {
-    const hash = await crypto.subtle.digest('SHA-256', bytes)
-    if (digest !== 'sha-256=:' + btoa(String.fromCharCode(...new Uint8Array(hash))) + ':') return undefined
+    const sha256 = parseDictionary(digest).get('sha-256')?.[0]
+    if (!(sha256 instanceof ArrayBuffer)) return undefined
+    const expected = new Uint8Array(sha256)
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+    if (expected.length !== hash.length || !hash.every((byte, i) => byte === expected[i])) return undefined
   }
 
   // A rotating directory has a separate binding for each key. YouBot still
   // signs the request authority in the earlier profile without the req flag.
   const inputs = parseDictionary(response.headers.get('signature-input') ?? '')
   for (const [label, member] of inputs) {
-    if (!isInnerList(member) || member[1].get('keyid') !== keyId) continue
+    if (!isInnerList(member) || member[1].get('keyid') !== keyId || member[1].get('tag') !== DIRECTORY_TAG) continue
     const legacy = member[0].some(([name, params]) => name === '@authority' && !params.has('req'))
     const message = legacy
       ? new Request(url, { headers: response.headers })
@@ -146,10 +149,10 @@ async function directoryVerifier(agent: string, keyId: string, observed: number)
         requiredParameters: ['created', 'expires', 'keyid', 'tag'],
       },
       resolveVerifier: () => verifier,
-    })
-    if (binding.parameters.tag !== DIRECTORY_TAG || binding.parameters.keyid !== keyId) return undefined
+    }).catch(() => undefined)
+    if (!binding || binding.parameters.tag !== DIRECTORY_TAG || binding.parameters.keyid !== keyId) continue
     if (binding.parameters.created! >= binding.parameters.expires!
-      || binding.parameters.expires! <= Math.floor(Date.now() / 1000)) return undefined
+      || binding.parameters.expires! <= Math.floor(Date.now() / 1000)) continue
     return verifier
   }
   return undefined

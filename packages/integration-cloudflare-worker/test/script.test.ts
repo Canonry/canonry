@@ -382,6 +382,8 @@ describe('generateWorkerScript', () => {
     let keyExpiry = now + 600
     let badBinding = false
     let badDigest = false
+    let multipleDigests = false
+    let multipleLabels = false
     let redirect = false
     let failure = 0
     const lookups: string[] = []
@@ -406,14 +408,23 @@ describe('generateWorkerScript', () => {
         { kty, crv, x: 'broken' },
         { kty, crv, kid: 'rotation-2026', x, exp: keyExpiry },
       ] })
-      const digest = 'sha-256=:' + createHash('sha256').update(body).digest('base64') + ':'
+      const sha256 = 'sha-256=:' + createHash('sha256').update(body).digest('base64') + ':'
+      const digest = multipleDigests
+        ? 'sha-512=:' + createHash('sha512').update(body).digest('base64') + ':, ' + sha256 + ';v=1'
+        : sha256
       const base = (origin === you ? '"@authority"' : '"@authority";req') + ': ' + (badBinding ? 'other.test' : host) +
         (origin === grok ? '\n"content-digest": ' + digest : '')
+      const binding = signed(base, 'http-message-signatures-directory', directoryExpires, directoryCreated)
+      if (multipleLabels) {
+        const other = signed(base, 'other-purpose')
+        binding['signature-input'] = other['signature-input'].replace('sig1=', 'other=') + ', ' + binding['signature-input']
+        binding.signature = other.signature.replace('sig1=', 'other=') + ', ' + binding.signature
+      }
       return new Response(badDigest ? body + ' ' : body, { status: redirect ? 302 : 200, headers: {
         ...(redirect && { location: 'https://redirect.example.org/' }),
         'content-type': 'application/http-message-signatures-directory+json',
         ...(origin === grok && { 'content-digest': digest }),
-        ...signed(base, 'http-message-signatures-directory', directoryExpires, directoryCreated),
+        ...binding,
       } })
     }
     function worker(deliveryMode: 'direct-push' | 'queue-pull'): GeneratedWorker {
@@ -476,9 +487,17 @@ describe('generateWorkerScript', () => {
     badBinding = true
     await visit(grok)
     badBinding = false
+    multipleLabels = true
+    await visit(grok)
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    multipleLabels = false
+    multipleDigests = true
+    await visit(grok)
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
     badDigest = true
     await visit(grok)
     badDigest = false
+    multipleDigests = false
     redirect = true
     await visit(grok)
     redirect = false
