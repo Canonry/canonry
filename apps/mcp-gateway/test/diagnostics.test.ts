@@ -388,7 +388,10 @@ describe('gateway sanitized diagnostics', () => {
     await wrong.body?.cancel()
     const peer = new Client({ name: 'fixture', version: '1' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } })
     cleanups.push(() => peer.close())
-    await peer.connect(new StreamableHTTPClientTransport(new URL(resource), { requestInit: { headers } }))
+    // Keep the SDK's socket out of the fetch pool across the gateway restart.
+    await peer.connect(new StreamableHTTPClientTransport(new URL(resource), {
+      requestInit: { headers: { ...headers, connection: 'close' } },
+    }))
     expect(await peer.callTool({ name: 'save' })).toMatchObject({ content: [{ text: 'saved' }] })
     await built.restart(false)
     const suspended = await built.request('/mcp', { headers })
