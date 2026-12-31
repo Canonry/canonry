@@ -346,7 +346,7 @@ function ReuseGoogleAccount({ signIns, source, busy, disabled, onUse }: {
             </select>
           </div>
         )}
-      <Button type="button" variant="outline" size="lg" className="max-sm:w-full" aria-label={`Use the same Google account for ${source}`} disabled={disabled} onClick={() => onUse(selected.project)}>
+      <Button type="button" variant="outline" size="lg" className="max-sm:w-full sm:ml-auto" aria-label={`Use the same Google account for ${source}`} disabled={disabled} onClick={() => onUse(selected.project)}>
         {busy ? 'Connecting…' : 'Use the same Google account'}
       </Button>
     </div>
