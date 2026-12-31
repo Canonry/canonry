@@ -37,7 +37,7 @@
     "integration-wordpress-traffic": {"files": 1, "tests": 23, "isolatedFiles": 0, "cpuSeconds": 0.41},
     "intelligence": {"files": 27, "tests": 258, "isolatedFiles": 0, "cpuSeconds": 3.88},
     "mcp-gateway": {"files": 6, "tests": 94, "isolatedFiles": 0, "cpuSeconds": 11.18},
-    "provider-answer-services": {"files": 7, "tests": 139, "isolatedFiles": 0, "cpuSeconds": 1.71},
+    "provider-answer-services": {"files": 7, "tests": 140, "isolatedFiles": 0, "cpuSeconds": 1.71},
     "provider-cdp:isolated": {"files": 1, "tests": 4, "isolatedFiles": 1, "cpuSeconds": 0.39},
     "provider-cdp:shared": {"files": 3, "tests": 22, "isolatedFiles": 0, "cpuSeconds": 1.07},
     "provider-claude": {"files": 6, "tests": 67, "isolatedFiles": 0, "cpuSeconds": 2.23},
@@ -47,7 +47,7 @@
     "provider-openai": {"files": 5, "tests": 22, "isolatedFiles": 0, "cpuSeconds": 2.11},
     "provider-openrouter": {"files": 1, "tests": 12, "isolatedFiles": 1, "cpuSeconds": 0.41},
     "provider-perplexity": {"files": 4, "tests": 50, "isolatedFiles": 0, "cpuSeconds": 1.83},
-    "web (dom)": {"files": 159, "tests": 2433, "isolatedFiles": 159, "cpuSeconds": 107.95},
+    "web (dom)": {"files": 159, "tests": 2431, "isolatedFiles": 159, "cpuSeconds": 107.95},
     "web (native)": {"files": 2, "tests": 2, "isolatedFiles": 0, "cpuSeconds": 2.37},
     "web (node)": {"files": 37, "tests": 281, "isolatedFiles": 0, "cpuSeconds": 4.60}
   },
