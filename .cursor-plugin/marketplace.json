@@ -1,0 +1,30 @@
+{
+  "name": "canonry",
+  "owner": {
+    "name": "Canonry"
+  },
+  "metadata": {
+    "description": "Official Canonry agent plugin for Grok Build (Cursor)."
+  },
+  "plugins": [
+    {
+      "name": "canonry",
+      "source": "plugins/canonry",
+      "description": "Run an entire AEO operation with your agents. Track AI mentions, correlate real traffic and audit pages with Canonry's MIT-licensed, self-hosted platform.",
+      "category": "productivity",
+      "logo": "assets/logo.svg",
+      "homepage": "https://canonry.ai/open-source-platform",
+      "repository": "https://github.com/Canonry/canonry",
+      "license": "MIT",
+      "keywords": [
+        "aeo",
+        "ai-seo",
+        "geo",
+        "ai-visibility",
+        "mcp"
+      ],
+      "skills": "skills",
+      "mcpServers": "mcp.json"
+    }
+  ]
+}

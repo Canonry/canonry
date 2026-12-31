@@ -230,3 +230,7 @@ For a local candidate build, run
 `python3 scripts/build-openai-directory.py --output-dir dist/openai-directory --version <version>`
 after `pnpm plugin:check`. No marketplace credentials are needed, and the
 workflow cannot upload, submit, or publish to OpenAI.
+
+## Grok Build (Cursor)
+
+See [Install Canonry for Grok Build](cursor-plugin.md) for the repository marketplace and local installation.
