@@ -1,7 +1,7 @@
 import { useCallback, useId, useRef, useState, type RefCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getApiV1CdpStatusOptions, getApiV1ProjectsByNameMeasurementSetupOptions } from '@canonry/canonry-api-client/react-query'
-import { isOpenRouterRoute, openRouterRouteModel, providerConnectionName, type OnboardingBlockReason } from '@canonry/canonry-contracts'
+import { describeError, isOpenRouterRoute, openRouterRouteModel, providerConnectionName, type OnboardingBlockReason } from '@canonry/canonry-contracts'
 
 import { fetchSettings, heyClient, updateProject, type ApiProject } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
@@ -9,10 +9,10 @@ import { useUnsavedChanges } from '../../hooks/use-unsaved-changes.js'
 import { CDP_PROVIDER_NAME, normalizeProviderName, resolveAiVisibilityProviderReadiness } from '../../lib/ai-visibility-provider-readiness.js'
 import { getLaunchBlockedReason } from '../../lib/health-helpers.js'
 import { onboardingSystemBlockReason } from '../../lib/onboarding-telemetry.js'
-import { catalogRouteFamilies } from '../../lib/provider-routes.js'
+import { connectionRoutes, isAnswerService, isConnected, isOpenRouterConnection, setupRouteFamilies, withEngines } from '../../lib/setup-engines.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { useProviderConnectionTests } from '../../queries/provider-connection-tests.js'
-import type { HealthSnapshot, SettingsVm } from '../../view-models.js'
+import type { HealthSnapshot, ProviderStatusVm, SettingsVm } from '../../view-models.js'
 import { PROVIDER_CONNECTION_TEST_COPY, connectionUsesProviderAccount, providerConnectionStatus } from '../settings/ProviderConnectionTest.js'
 
 export type AiEngineSetup = ReturnType<typeof useAiEngineSetup>
@@ -48,9 +48,12 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     enabled: isAdmin && openRouterConnected && projectProviders.some(isOpenRouterRoute),
   })
   const readyProviders = [
-    // A search answer service runs only where a project picks its profiles, so it never makes setup ready.
-    ...settings.providerStatuses.filter(provider => (provider.state === 'ready' || provider.state === 'configured') && provider.name !== 'openrouter' && provider.kind !== 'answer-service'),
+    ...settings.providerStatuses.filter(provider => isConnected(provider) && !isOpenRouterConnection(provider) && !isAnswerService(provider)),
     ...(openRouterConnected ? projectProviders.filter(isOpenRouterRoute).map(name => ({ name, displayName: providerDisplayName(name, settingsCatalogQuery.data?.providerCatalog), model: openRouterRouteModel(name), state: 'ready' as const, detail: 'OpenRouter model configured.' })) : []),
+    // A search answer service runs only the profiles a project picks: its key alone never makes setup ready.
+    ...settings.providerStatuses.filter(provider => isConnected(provider) && isAnswerService(provider)).flatMap(service => (service.profiles ?? [])
+      .filter(profile => projectProviders.includes(profile.route))
+      .map(profile => ({ name: profile.route, displayName: `${profile.displayName} via ${service.displayName ?? service.name}`, kind: service.kind, model: undefined, state: 'ready' as const, detail: profile.description }))),
   ]
   const runnableApiProviders = readyProviders.filter(provider => (
     projectProviders.length === 0 || projectProviders.includes(normalizeProviderName(provider.name))
@@ -104,24 +107,10 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     })
   const openRouterModelsNeeded = openRouterConnected && projectProviders.length === 0 && providerReadiness === false
   const providerNeedsConnection = providerReadiness === false && !openRouterModelsNeeded
-  // An administrator picks OpenRouter models right in the provider step, so
-  // connecting OpenRouter finishes here as a direct provider does. The catalog
-  // is the administrator settings read the project Answer engines section uses.
-  const inlineModelPicker = projectScoped && isAdmin && openRouterModelsNeeded
-  // Saving a first OpenRouter key opens that picker in this step; with another
-  // engine already connected, the models are chosen later instead.
-  const openRouterModelsFollowSave = projectScoped && isAdmin && projectProviders.length === 0 && providerReadiness === false
-  const openRouterSettingsQuery = useQuery({
-    queryKey: ['settings'],
-    queryFn: fetchSettings,
-    staleTime: 60_000,
-    enabled: inlineModelPicker,
-  })
-  const openRouterCatalog = (openRouterSettingsQuery.data?.providerCatalog ?? []).find(provider => provider.name === 'openrouter')
   const runnableProviderCount = runnableApiProviders.length + (cdpConfigured === true ? 1 : 0)
   // The saved connections behind the listed engines: every route of a routed
   // family (OpenRouter models, answer-service profiles) shares its connection.
-  const engineRouteFamilies = catalogRouteFamilies(settingsCatalogQuery.data?.providerCatalog ?? [])
+  const engineRouteFamilies = setupRouteFamilies(settings.providerStatuses)
   const connectionNames = [...new Set([
     ...runnableApiProviders.map(provider => providerConnectionName(normalizeProviderName(provider.name), engineRouteFamilies)),
     ...(runnableApiProviders.length === 0 && cdpConfigured === true ? [CDP_PROVIDER_NAME] : []),
@@ -145,37 +134,57 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
   const connectionTestNoticeId = useId()
   const connectionTestNotice = connectionNames.includes(CDP_PROVIDER_NAME)
     ? null
-    : PROVIDER_CONNECTION_TEST_COPY.sends(connectionNames.map(name => ({ label: connectionLabel(name), usesAccount: connectionUsesProviderAccount(name) })))
+    : PROVIDER_CONNECTION_TEST_COPY.sends(connectionNames.map(name => ({ label: connectionLabel(name), usesAccount: connectionUsesProviderAccount(name) && connectionStatusOf(name)?.kind !== 'answer-service' })))
   // Connected only after a passing test of every listed connection; saved settings alone prove nothing.
   const connectionStatus = providerConnectionStatus(connectionTests.results)
 
-  const [configuringProvider, setConfiguringProvider] = useState('')
+  // Null is closed by the operator; undefined leaves the choice to `startingProvider`.
+  const [chosenProvider, setChosenProvider] = useState<string | null | undefined>(undefined)
   const restoreProviderFocus = useRef(false)
-  const scrollProviderFocus = useRef(false)
-  const providerSelectorRef = useCallback<RefCallback<HTMLSelectElement>>((node) => {
-    if (!node || !restoreProviderFocus.current) return
-    // The keyed form must reset credentials and advanced fields on switch.
-    // Restore only focus the user already had, not focus after background reads.
+  // The open connection's own button, which stays on screen after its form closes.
+  const openToggle = useRef<HTMLButtonElement | null>(null)
+  const providerFocusRef = useCallback<RefCallback<HTMLButtonElement>>((node) => {
+    if (!node) return
+    openToggle.current = node
+    if (!restoreProviderFocus.current) return
     restoreProviderFocus.current = false
-    node.focus({ preventScroll: !scrollProviderFocus.current })
-    scrollProviderFocus.current = false
+    node.focus()
   }, [])
-  const [showProviderConfig, setShowProviderConfig] = useState(false)
   const [providerDirty, setProviderDirty] = useState(false)
   const [providerBusy, setProviderBusy] = useState(false)
+  const [enginesError, setEnginesError] = useState<string | null>(null)
   const providerGuard = useUnsavedChanges(providerDirty, providerBusy)
-  const configurableProviders = settings.providerStatuses.filter(provider => (
-    normalizeProviderName(provider.name) !== CDP_PROVIDER_NAME
-    && provider.kind !== 'answer-service'
-    && (projectProviders.length === 0 || projectProviders.includes(normalizeProviderName(provider.name)) || (provider.name === 'openrouter' && projectProviders.some(isOpenRouterRoute)))
-  ))
-  const isUnconnected = (provider: { state: string }) => provider.state !== 'ready' && provider.state !== 'configured'
-  // The provider form opens on an unconnected engine when there is one; with
-  // none left it can only edit a saved connection, and its button says so.
-  const canConnectAnotherEngine = configurableProviders.some(isUnconnected)
-  const providerToConfigure = configurableProviders.find(provider => provider.name === configuringProvider)
-    ?? configurableProviders.find(isUnconnected)
-    ?? configurableProviders.at(0)
+  const connections = settings.providerStatuses.filter(provider => normalizeProviderName(provider.name) !== CDP_PROVIDER_NAME)
+  const findConnection = (name: string) => connections.find(provider => normalizeProviderName(provider.name) === providerConnectionName(normalizeProviderName(name), engineRouteFamilies))
+  const usesConnection = (provider: ProviderStatusVm) => isConnected(provider) && (isOpenRouterConnection(provider) || isAnswerService(provider)
+    ? connectionRoutes(provider, projectProviders).length > 0
+    : projectProviders.length === 0 || projectProviders.includes(normalizeProviderName(provider.name)))
+  // Open what only needs finishing: an account saved without a choice of
+  // engines, else an engine the project already asks for. A person who starts
+  // from nothing sees every choice closed.
+  const startingProvider = isAdmin && providerReadiness === false
+    ? projectProviders.length === 0
+      ? connections.find(provider => isConnected(provider) && (isOpenRouterConnection(provider) || isAnswerService(provider)))
+      : projectProviders.map(findConnection).find(provider => provider !== undefined)
+    : undefined
+  const openProvider = chosenProvider === undefined
+    ? startingProvider
+    : connections.find(provider => provider.name === chosenProvider)
+  const choosingChrome = chosenProvider === CDP_PROVIDER_NAME
+  // OpenRouter's models come from the administrator settings read the project
+  // Answer engines section uses.
+  const openRouterPickerOpen = isAdmin && openProvider !== undefined && isOpenRouterConnection(openProvider) && isConnected(openProvider)
+  const openRouterSettingsQuery = useQuery({
+    queryKey: ['settings'],
+    queryFn: fetchSettings,
+    staleTime: 60_000,
+    enabled: openRouterPickerOpen,
+  })
+  const openRouterCatalog = (openRouterSettingsQuery.data?.providerCatalog ?? []).find(provider => provider.name === 'openrouter')
+  const directEngines = [
+    ...connections.filter(provider => isConnected(provider) && !isOpenRouterConnection(provider) && !isAnswerService(provider)).map(provider => normalizeProviderName(provider.name)),
+    ...(cdpConfigured === true || settings.providerStatuses.some(provider => normalizeProviderName(provider.name) === CDP_PROVIDER_NAME && isConnected(provider)) ? [CDP_PROVIDER_NAME] : []),
+  ]
 
   // The project's engines, saved through the same project update the Answer
   // engines section uses. The returned project drives provider readiness here.
@@ -186,6 +195,24 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     setEngineProject(saved)
     await refresh()
   }
+  /** Adds and removes engines, keeping every other one the project runs and its model. */
+  const changeEngines = async (change: { add: readonly string[]; remove?: readonly string[] }) => {
+    const providers = withEngines({ projectProviders, directEngines, ...change })
+    const models = engineProject?.providerModels ?? {}
+    await saveEngines({ providers, providerModels: Object.fromEntries(Object.entries(models).filter(([name]) => providers.includes(name))) })
+  }
+  const choose = (name: string | null | undefined) => {
+    setProviderDirty(false)
+    setEnginesError(null)
+    setChosenProvider(name)
+  }
+  /** Closes the open connection. Focus inside its form, or lost with it, goes to the button that opened it. */
+  const closeOpen = () => {
+    const toggle = openToggle.current
+    const focused = document.activeElement
+    if (toggle && (focused === null || focused === document.body || toggle.closest('[role="group"]')?.contains(focused))) toggle.focus()
+    choose(null)
+  }
 
   return {
     isAdmin,
@@ -193,6 +220,10 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     engineProject,
     setEngineProject,
     saveEngines,
+    changeEngines,
+    enginesError,
+    /** A shared account (OpenRouter, an answer service) is connected, so a project can be ready without a direct engine. */
+    sharedAccountConnected: connections.some(provider => isConnected(provider) && (isOpenRouterConnection(provider) || isAnswerService(provider))),
     openRouterConnected,
     openRouterCatalog,
     openRouterCatalogPending: openRouterSettingsQuery.isPending,
@@ -200,6 +231,8 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     projectProviders,
     /** Ready API engines this project may use. */
     runnableApiProviders,
+    /** Ready engines that can also write text, such as query suggestions. */
+    textProviders: runnableApiProviders.filter(provider => !('kind' in provider) || provider.kind !== 'answer-service'),
     runnableProviderCount,
     cdpConfigured,
     usesProjectProviderReadiness,
@@ -210,8 +243,6 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     refreshProjectReadiness: () => { void projectProviderQuery.refetch() },
     openRouterModelsNeeded,
     providerNeedsConnection,
-    inlineModelPicker,
-    openRouterModelsFollowSave,
     connectionNames,
     connectionTests,
     connectionLabel,
@@ -220,46 +251,68 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     connectionStatus,
     /** The model a listed engine runs: the project's own choice first. */
     projectModel: (providerName: string) => engineProject?.providerModels[providerName] ?? project?.providerModels[providerName],
-    configurableProviders,
-    canConnectAnotherEngine,
-    providerToConfigure,
-    providerFormVisible: (providerNeedsConnection || showProviderConfig) && !!providerToConfigure,
-    showProviderConfig,
-    setShowProviderConfig,
+    connections,
+    usesConnection,
+    openProvider,
+    choosingChrome,
+    /** Something is open that carries its own action. */
+    providerFormVisible: isAdmin && (openProvider !== undefined || choosingChrome),
     setProviderDirty,
     setProviderBusy,
     providerGuard,
-    providerSelectorRef,
-    /** OpenRouter models can still change before the first check. */
-    canChangeEngines: isAdmin && openRouterConnected && !inlineModelPicker,
-    showRefreshConnections: providerReadiness !== true || cdpConfigured === true,
+    providerFocusRef,
+    /** Engines behind a shared account can still change before the first check. */
+    canChangeEngines: isAdmin && runnableApiProviders.some(provider => providerConnectionName(normalizeProviderName(provider.name), engineRouteFamilies) !== normalizeProviderName(provider.name)),
     refreshConnections: () => {
       void refresh()
       if (selectionCanUseCdp) void cdpStatusQuery.refetch()
-      if (inlineModelPicker) void openRouterSettingsQuery.refetch()
+      if (openRouterPickerOpen) void openRouterSettingsQuery.refetch()
     },
-    chooseProvider: (nextProvider: string) => {
-      if (nextProvider === providerToConfigure?.name) return
+    /** Opens one connection, or closes the open one, after asking about unsaved edits. */
+    toggleProvider: (name: string) => {
+      const open = choosingChrome ? CDP_PROVIDER_NAME : openProvider?.name
       providerGuard.request(() => {
+        if (name === open) { closeOpen(); return }
         restoreProviderFocus.current = true
-        setProviderDirty(false)
-        setConfiguringProvider(nextProvider)
+        choose(name)
       })
     },
-    cancelProviderForm: () => providerGuard.request(() => { setProviderDirty(false); setShowProviderConfig(false) }),
+    closeProvider: () => providerGuard.request(closeOpen),
     /** Closes the form without asking; callers ask first through `providerGuard`. */
-    closeProviderForm: () => { setProviderDirty(false); setShowProviderConfig(false) },
-    providerSaved: () => {
+    closeProviderForm: () => choose(undefined),
+    /**
+     * A key was saved. The engines chosen with it, or the engine itself when
+     * the project keeps an explicit list, join the project; a failure there
+     * leaves the connection open with the reason.
+     */
+    providerSaved: async (provider: ProviderStatusVm, routes: readonly string[] = []) => {
       setProviderDirty(false)
-      setShowProviderConfig(false)
-      void refresh()
+      setEnginesError(null)
+      setChosenProvider(provider.name)
+      const shared = isOpenRouterConnection(provider) || isAnswerService(provider)
+      const add = shared ? routes : projectProviders.length > 0 ? [normalizeProviderName(provider.name)] : []
+      await refresh()
+      if (add.some(name => !projectProviders.includes(name))) {
+        try {
+          await changeEngines({ add })
+        } catch (error) {
+          setEnginesError(describeError(error))
+          return
+        }
+      }
+      // An account without a choice of engines stays open for it.
+      if (!shared || routes.length > 0 || connectionRoutes(provider, projectProviders).length > 0) closeOpen()
     },
-    /** Reopens the saved connection a failed check used, with focus on its provider. */
+    /** Opens the first connection still to make, with focus on it. */
+    startConnecting: () => {
+      restoreProviderFocus.current = true
+      choose((openProvider ?? connections.find(provider => !isConnected(provider)))?.name ?? null)
+    },
+    /** Reopens the saved connection a failed check used, with focus on it. */
     repairConnection: () => {
       restoreProviderFocus.current = true
-      scrollProviderFocus.current = true
-      setConfiguringProvider(runnableApiProviders.at(0)?.name ?? providerToConfigure?.name ?? '')
-      setShowProviderConfig(true)
+      const failed = runnableApiProviders.at(0)?.name
+      choose((failed ? findConnection(failed)?.name : undefined) ?? connections.at(0)?.name ?? null)
     },
   }
 }

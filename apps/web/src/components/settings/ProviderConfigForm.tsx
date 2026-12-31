@@ -13,6 +13,7 @@ import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
+import { DisclosureRow } from '../shared/DisclosureRow.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { forgetProviderConnectionTests, isConnectedRecord, useProviderConnectionTestRecords, useProviderConnectionTests, type ProviderConnectionTestRecord, type ProviderConnectionTestTarget } from '../../queries/provider-connection-tests.js'
 import { PROVIDER_CONNECTION_TEST_COPY, ProviderConnectionTestLine, connectionUsesProviderAccount, providerConnectionStatus } from './ProviderConnectionTest.js'
@@ -32,7 +33,6 @@ export function ProviderConfigForm(props: ComponentProps<typeof NewProviderConfi
   if (connection.isPending) return <p role="status" className="text-copy-14 text-secondary">Loading connection…</p>
   if (connection.isError) return <div className="space-y-3"><p role="alert" className="text-copy-14 text-negative">{describeError(connection.error)}</p><Button type="button" variant="outline" onClick={() => { void connection.refetch() }}>Retry loading connection</Button></div>
   return <div className="space-y-3">
-    {props.leadingField}
     <ProviderConnectionEditor
       key={`${connection.data.name}:${connection.data.revision}`}
       compact={props.compact}
@@ -50,12 +50,13 @@ export function ProviderConfigForm(props: ComponentProps<typeof NewProviderConfi
         props.onSaved()
       }}
     />
-    {props.secondaryActions}
   </div>
 }
 
-function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, kind, compact = false, offerFreeTier = true, leadingField, secondaryActions, saveLabel, onSaved, onDirtyChange, onBusyChange }: {
+function NewProviderConfigForm({ providerName, displayName = providerDisplayName(providerName), keyUrl, modelHint, defaultModel, kind, compact = false, saveLabel, onSaved, onDirtyChange, onBusyChange }: {
   providerName: string
+  /** The server's name for the connection; the built-in one when left out. */
+  displayName?: string
   keyUrl?: string
   /** The server's example for the model field, shown only when the default model is unknown. */
   modelHint?: string
@@ -65,12 +66,6 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
   kind?: 'answer-engine' | 'model-gateway' | 'answer-service'
   /** Keep optional tuning out of the first-run provider connection path. */
   compact?: boolean
-  /** Lead the compact Gemini form with its free tier. Off once another provider is connected. */
-  offerFreeTier?: boolean
-  /** An adjacent provider selector for the compact connection form. */
-  leadingField?: ReactNode
-  /** Keep connection actions together in the compact form footer. */
-  secondaryActions?: ReactNode
   /** Names what saving leads to when the caller shows a next step, such as choosing models. */
   saveLabel?: string
   onSaved: () => void
@@ -81,7 +76,6 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
   const isLocal = providerName.toLowerCase() === 'local'
   const isOpenRouter = providerName.toLowerCase() === 'openrouter'
   const routedConnection = isOpenRouter || kind === 'model-gateway' || kind === 'answer-service'
-  const showGeminiFreeTier = compact && offerFreeTier && providerName.toLowerCase() === 'gemini' && !!keyUrl
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
@@ -136,7 +130,7 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
       void queryClient.invalidateQueries({ queryKey: ['settings'] })
       addToast({
         title: 'Provider updated',
-        detail: `${providerDisplayName(providerName)} configuration saved.`,
+        detail: `${displayName} configuration saved.`,
         tone: 'positive',
         dedupeKey: `settings:provider:${providerName}`,
         dedupeMode: 'replace',
@@ -223,12 +217,12 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
           </label>
           {isOpenRouter && <InfoTooltip text="OpenRouter bills your account for each answer, including its web search. An AI Visibility check asks every query once per model." />}
         </span>
-        {keyUrl && !showGeminiFreeTier && (
+        {keyUrl && (
           <a
             href={keyUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-label-14 text-secondary hover:text-neutral underline underline-offset-2"
+            className={compact ? 'text-label-14 text-link hover:underline' : 'text-label-14 text-secondary hover:text-neutral underline underline-offset-2'}
           >
             Get API key {'\u2197'}
           </a>
@@ -241,14 +235,14 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
         autoCapitalize="none"
         spellCheck={false}
         className={inputClassName}
-        placeholder={isLocal ? 'Optional. Most local servers do not need one.' : `Enter ${providerDisplayName(providerName)} API key`}
+        placeholder={isLocal ? 'Optional. Most local servers do not need one.' : `Enter ${displayName} API key`}
         value={apiKey}
         onChange={(e) => setApiKey(e.target.value)}
       />
     </div>
   )
   const saveButton = (
-    <Button type="button" size={compact ? 'default' : 'sm'} className={compact ? 'pointer-coarse:min-h-11' : undefined} disabled={!canSave || saving} onClick={asyncHandler(handleSave)}>
+    <Button type="button" size={compact ? 'default' : 'sm'} className={compact ? 'min-h-11' : undefined} disabled={!canSave || saving} onClick={asyncHandler(handleSave)}>
       {saving ? 'Saving\u2026' : saveLabel ?? (compact ? 'Save connection' : 'Save')}
     </Button>
   )
@@ -258,39 +252,16 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
 
   return (
     <div className={compact ? 'space-y-3' : 'mt-3 space-y-2'}>
-      {showGeminiFreeTier && (
-        <div className="space-y-1 pb-2">
-          <h3 className="text-heading-16 text-heading">Connect Gemini</h3>
-          {/* The key link stays in the sentence so pasting a key and saving remain the primary path. */}
-          <p className="max-w-prose text-copy-14 text-secondary">
-            <a href={keyUrl} target="_blank" rel="noopener noreferrer" className="text-link underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
-              Get a key in Google AI Studio {'\u2197'}
-            </a>
-            . Free usage depends on the model and your account.{' '}
-            <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer" className="text-link underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
-              Pricing and limits
-            </a>
-          </p>
-        </div>
-      )}
+      {/* The one required field and its button share a line; Local has a second field between them. */}
+      {compact && !secondField ? <div className="flex flex-wrap items-end gap-2"><div className="min-w-0 grow basis-60">{firstField}</div>{saveButton}</div> : <>{firstField}{secondField}</>}
       {compact ? (
-        <>
-          <div className={leadingField ? 'grid items-start gap-3 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)]' : undefined}>
-            {leadingField}
-            {firstField}
-          </div>
-          {secondField}
-        </>
-      ) : <>{firstField}{secondField}</>}
-      {compact ? (
-        <details>
-          <summary className="min-h-11 cursor-pointer text-label-14 text-secondary py-3">Advanced provider settings</summary>
-          <div className="space-y-3 pt-2">{optionalFields}</div>
-        </details>
+        <DisclosureRow summary={routedConnection ? 'Limits' : 'Model and limits'}>
+          <div className="space-y-3">{optionalFields}</div>
+        </DisclosureRow>
       ) : optionalFields}
       {error && <p role="alert" className="text-copy-14 text-negative-400">{error}</p>}
       {success && <p className="text-copy-14 text-positive-400">Provider updated.</p>}
-      {compact ? <div className="flex flex-wrap items-center gap-2">{saveButton}{secondaryActions}</div> : saveButton}
+      {compact && !secondField ? null : saveButton}
     </div>
   )
 }

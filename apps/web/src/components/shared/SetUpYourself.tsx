@@ -1,18 +1,16 @@
 import type { ReactNode } from 'react'
-import { ChevronRight } from 'lucide-react'
 
+import { DisclosureRow } from './DisclosureRow.js'
 import { Button } from '../ui/button.js'
 
 /** The ways to connect other than the one-click sign-in, closed until someone asks for them. */
 export function SetUpYourselfList({ summary, startOpen, children }: { summary: string; startOpen: boolean; children: ReactNode }) {
   return (
-    <details className="group mt-3" open={startOpen || undefined}>
-      <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-sm py-1 text-label-14 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="size-4 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
-        {summary}
-      </summary>
-      <ul className="mt-2 divide-y divide-default border-t border-default">{children}</ul>
-    </details>
+    <div className="mt-3">
+      <DisclosureRow summary={summary} startOpen={startOpen}>
+        <ul className="divide-y divide-default border-t border-default">{children}</ul>
+      </DisclosureRow>
+    </div>
   )
 }
 

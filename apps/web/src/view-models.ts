@@ -317,7 +317,7 @@ export interface SetupWizardVm {
 export interface ProviderStatusVm {
   name: string
   displayName?: string
-  /** Absent means an answer engine. An answer service never counts toward sweep readiness. */
+  /** Absent means an answer engine. An answer service counts toward sweep readiness only through a profile a project saved. */
   kind?: 'answer-engine' | 'model-gateway' | 'answer-service'
   keyUrl?: string
   modelHint?: string
@@ -330,6 +330,8 @@ export interface ProviderStatusVm {
     maxRequestsPerMinute: number
     maxRequestsPerDay: number
   }
+  /** An answer service's profiles that can run AI Visibility checks, in the service's order. */
+  profiles?: ReadonlyArray<{ id: string; route: string; displayName: string; description: string }>
   /** The saved connection revision, when the settings read lists connection details. */
   revision?: string
   /** The server's latest test of the connection's active settings, when the settings read lists connection details. */

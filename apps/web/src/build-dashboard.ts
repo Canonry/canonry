@@ -1,5 +1,5 @@
 import type { ProjectDto, InsightDto, MentionShareBreakdownDto, ProjectOverviewDto, ProjectOverviewSummaryDto, QueryClassifier, RunErrorDto, RunKind } from '@canonry/canonry-contracts'
-import { changedModels, RunKinds, RunStatuses, RunTriggers, CitationStates, MentionStates, VisibilityStates, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
+import { changedModels, ProviderKinds, RunKinds, RunStatuses, RunTriggers, CitationStates, MentionStates, VisibilityStates, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
 import type {
   ApiCompetitor,
   ApiBingCoverageSummary,
@@ -30,6 +30,7 @@ import { mapInsightDtosToVms } from './mappers/insight-mapper.js'
 import { addEvidenceAnswer, consensusModel, type EvidenceSlot } from './lib/evidence-slot.js'
 import { mentionDisplayStatus, mentionDisplayTransition } from './lib/mention-display-status.js'
 import { formatSweepInstant } from './lib/format-helpers.js'
+import { SWEEP_WORKFLOW } from './lib/provider-routes.js'
 
 function toProjectDto(p: ApiProject): ProjectDto {
   return {
@@ -943,10 +944,14 @@ export function buildSettingsVm(apiSettings?: ApiSettings | null): SettingsVm {
     providerStatuses: (apiSettings?.providers ?? []).map(p => {
       // Present only for an install administrator: the connection's revision and stored last test.
       const connection = apiSettings?.providerConnections?.find(entry => entry.name === p.name)
+      const profiles = p.kind === ProviderKinds['answer-service']
+        ? apiSettings?.providerCatalog?.find(entry => entry.name === p.name)?.profiles?.filter(profile => profile.workflows.includes(SWEEP_WORKFLOW))
+        : undefined
       return {
         name: p.name,
         displayName: p.displayName,
         ...(p.kind ? { kind: p.kind } : {}),
+        ...(profiles ? { profiles: profiles.map(({ id, route, displayName, description }) => ({ id, route, displayName, description })) } : {}),
         keyUrl: p.keyUrl,
         modelHint: p.modelHint,
         model: p.model,

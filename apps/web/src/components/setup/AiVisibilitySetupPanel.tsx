@@ -160,7 +160,7 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
     projectName,
     initialText: draft.queriesText ?? savedText,
     initialSaved: draft.queriesText === undefined && savedQueryCount > 0,
-    generateProviders: engines.runnableApiProviders,
+    generateProviders: engines.textProviders,
     research: { projectName, domain: project.canonicalDomain },
     telemetry,
     refreshAfterSave: name => refreshSavedQueries(queryClient, name),
@@ -307,8 +307,8 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
     }
   }
 
-  // A provider form or OpenRouter's model picker carries the engine step's own primary action.
-  const engineStepHasOwnAction = engines.isAdmin && (engines.providerFormVisible || engines.inlineModelPicker)
+  // Until an engine is connected, connecting one is the step's main action; an open connection carries its own.
+  const engineStepHasOwnAction = engines.isAdmin && (engines.providerFormVisible || engines.providerReadiness === false)
   // Queries were saved without an engine: the next step is to connect one.
   const needsEngine = engines.providerReadiness === false && !runError
   return (

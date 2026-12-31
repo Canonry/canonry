@@ -3,7 +3,9 @@ import { expect, test } from 'vitest'
 import { AGENT_IDEAS, agentIdeaPrompt } from '../../../apps/web/src/lib/agent-ideas.js'
 import { googleAgentPrompt, googleAgentSteps } from '../../../apps/web/src/lib/google-agent-prompt.js'
 import { BING_PROMPT_TOOLS, bingAgentCommands, bingAgentPrompt } from '../../../apps/web/src/lib/bing-agent-prompt.js'
+import { engineAgentCommands, engineAgentPrompt } from '../../../apps/web/src/lib/engine-agent-prompt.js'
 import { REGISTERED_CLI_COMMANDS } from '../src/cli-commands.js'
+import { commandOptions } from '../src/cli-dispatch.js'
 import { canonryMcpTools } from '../src/mcp/tool-registry.js'
 
 /** Refuses a line the CLI would refuse: an unknown command or flag. */
@@ -13,7 +15,7 @@ function parseCommand(line: string) {
     .filter(candidate => candidate.path.every((part, index) => args[index] === part))
     .sort((a, b) => b.path.length - a.path.length)[0]
   if (!spec) throw new Error(`No such command: ${line}`)
-  const { positionals } = parseArgs({ args: args.slice(spec.path.length), strict: true, allowPositionals: true, options: { ...spec.options } })
+  const { positionals } = parseArgs({ args: args.slice(spec.path.length), strict: true, allowPositionals: true, options: commandOptions(spec) })
   // A bare group such as "canonry google" takes any word, so an unknown subcommand would pass as one.
   const group = REGISTERED_CLI_COMMANDS.filter(item => item.path[0] === spec.path[0])
   if (spec.path.length === 1 && positionals.length > 0 && group.length > 1) throw new Error(`No such subcommand: ${line}`)
@@ -54,6 +56,18 @@ test('the Bing prompt names only commands and tools this version ships, and no c
     expect(hosted).toContain(tool)
   }
   expect(hosted).not.toMatch(/canonry bing |command line/)
+})
+
+test('the AI engine prompt names only commands this version ships and keeps the key out of the chat', () => {
+  const prompt = engineAgentPrompt({ projectName: 'acme', instanceUrl: 'http://localhost:4100', engines: ['openrouter', 'cloro'] })
+  const commands = engineAgentCommands('acme')
+  for (const command of Object.values(commands)) {
+    expect(() => parseCommand(command), command).not.toThrow()
+    expect(prompt).toContain(command)
+  }
+  // The person runs the one command that holds the key.
+  expect(prompt).toContain(`I add the key and run it myself, on the computer that runs Canonry: ${commands.save}`)
+  expect(engineAgentCommands('my shop; rm').setup).toContain("'my shop; rm'")
 })
 
 test('every agent idea names tools that ship and only read', () => {
