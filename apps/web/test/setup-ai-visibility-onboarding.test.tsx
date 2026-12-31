@@ -319,6 +319,8 @@ test('the tracker panel shows one step at a time under the row: the AI engine, t
   // Starting from nothing, Gemini is open and ready for its key.
   expect(screen.getByRole('button', { name: 'Gemini' }).getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByLabelText('API key')).toBeTruthy()
+  // A free key saves and tests, but a check needs billing, so the way to turn it on is here.
+  expect(screen.getByRole('link', { name: 'add a payment method in Google AI Studio' }).getAttribute('href')).toBe('https://aistudio.google.com/projects')
   // Not starting AI Visibility is the skip, so the panel offers none.
   for (const name of ['Reset unsaved fields', 'Finish without AI Visibility', 'Skip for now']) {
     expect(screen.queryByRole('button', { name })).toBeNull()

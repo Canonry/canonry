@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { ProviderNames, describeError, isOpenRouterRoute, openRouterRouteModel } from '@canonry/canonry-contracts'
@@ -28,9 +28,14 @@ export const SETUP_TOUCH_TARGET = 'pointer-coarse:min-h-11 max-md:min-h-11'
  * What each direct engine is, as its adapter (`packages/provider-*`) and
  * `docs/providers/` describe it. An answer service describes itself.
  */
-const ENGINE_GUIDANCE: Readonly<Partial<Record<string, string>>> = {
+const ENGINE_GUIDANCE: Readonly<Partial<Record<string, ReactNode>>> = {
   // A free key passes the connection test, but Google gives Search on its current models only to projects with billing.
-  [ProviderNames.gemini]: 'Recommended to start: a key is free. Checks use Google Search, so turn on billing in Google AI Studio.',
+  [ProviderNames.gemini]: (
+    <>
+      Recommended: Gemini is free to start. To run checks,{' '}
+      <a className="text-link hover:underline" href="https://aistudio.google.com/projects" target="_blank" rel="noreferrer">add a payment method in Google AI Studio</a>.
+    </>
+  ),
   [ProviderNames.openai]: "OpenAI's GPT models, answering with web search.",
   [ProviderNames.claude]: "Anthropic's Claude models, answering with web search.",
   [ProviderNames.perplexity]: 'Perplexity, answering with web search.',
