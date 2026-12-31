@@ -480,7 +480,11 @@ describe('POST /traffic/cloudflare/ingest', () => {
     // Connecting sets lastSyncedAt too, so only the first batch may end "never synced".
     const statusRow = async () => (await h.app.inject({ url: '/api/v1/status?project=test-project' })).json().projects[0].integrations
       .find((row: { sourceId: string | null }) => row.sourceId === sourceId)
+    const readTraffic = async (path: string) => (await h.app.inject({ url: `/api/v1/projects/test-project/traffic/${path}` })).json()
+    expect(storedSource().lastSyncedAt).not.toBeNull()
     expect(await statusRow()).toMatchObject({ state: 'never-synced', dataThrough: null })
+    expect((await readTraffic('status')).sources).toMatchObject([{ id: sourceId, status: 'connected', lastSyncedAt: null }])
+    expect((await readTraffic('agent-journeys')).coverage.sources[0].limitations).toContain('No completed sync has been recorded for this source.')
     const res = await ingest({
       body: {
         schemaVersion: 1,
@@ -509,6 +513,8 @@ describe('POST /traffic/cloudflare/ingest', () => {
       state: 'ok', dataThrough: source.lastSyncedAt!.slice(0, 10), dataAgeDays: 0,
       doctorChecks: ['traffic.source.recent-data', 'traffic.source.worker-version'],
     })
+    expect((await readTraffic('status')).sources).toMatchObject([{ id: sourceId, lastSyncedAt: source.lastSyncedAt }])
+    expect((await readTraffic('agent-journeys')).coverage.sources[0].limitations).toContain(`Last recorded sync: ${source.lastSyncedAt}.`)
     const manifests = h.db.select().from(crawlerVerificationManifestsHourly).all()
     expect(manifests).toHaveLength(1)
     expect(manifests[0]!.manifestJson).toEqual(expect.objectContaining({

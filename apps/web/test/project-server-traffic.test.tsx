@@ -19,9 +19,9 @@ beforeAll(async () => {
 afterEach(cleanup)
 
 const sources = [
-  { id: 'origin', displayName: 'Origin logs', status: 'paused' },
-  { id: 'edge', displayName: 'Edge logs', status: 'connected' },
-].map(source => ({ ...source, sourceType: 'cloudflare', config: {}, lastSyncedAt: '2026-10-30T23:00:00.000Z', lastError: null }))
+  { id: 'origin', displayName: 'Origin logs', status: 'paused', config: { deliveryMode: 'queue-pull' } },
+  { id: 'edge', displayName: 'Edge logs', status: 'connected', config: {} },
+].map(source => ({ ...source, sourceType: 'cloudflare', lastSyncedAt: '2026-10-30T23:00:00.000Z', lastError: null }))
 
 async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewer = false, pages: { path: string; aiCrawlerHits: number; aiUserFetchHits: number; aiReferralArrivals: number }[] = []) {
   const fixture = createDashboardFixture()
@@ -37,14 +37,14 @@ async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewe
     if (pathname === traffic + '/status') {
       if (state === 'error') return jsonResponse({ error: { message: 'Traffic sources temporarily unavailable' } }, 503)
       if (state === 'empty') return jsonResponse({ sources: [] })
-      return jsonResponse({ sources: [{
-        ...sources[1], latestRun: null, totals24h: {
+      return jsonResponse({ sources: sources.map(source => ({
+        ...source, latestRun: null, totals24h: {
           crawlerHits: 147, crawlerContentHits: 137, crawlerInfraHits: 10,
           crawlerSegments: { content: 137, sitemap: 7, robots: 3, asset: 0, other: 0 },
           aiUserFetchHits: 35, aiUserFetchLikelyFakeHits: 0, aiReferralHits: 50,
           aiReferralLandedHits: 46, aiReferralRedirectedHits: 4, sampleCount: 0,
         },
-      }] })
+      })) })
     }
     if (pathname === traffic + '/sources') return state === 'error'
       ? jsonResponse({ error: { message: 'Traffic sources temporarily unavailable' } }, 503)
@@ -125,7 +125,13 @@ test('Traffic sources separates crawler types, excludes redirected referrals and
   expect(count('Infrastructure crawls')).toBe('10')
   expect(count('AI user fetches')).toBe('35')
   expect(count('AI referral sessions')).toBe('46')
-  expect(within(row).getByRole('link', { name: /View/ }).getAttribute('href')).toBe(`/traffic/${encodeURIComponent(project)}/edge`)
+  const view = within(row).getByRole('link', { name: /View/ })
+  expect(view.getAttribute('href')).toBe(`/traffic/${encodeURIComponent(project)}/edge`)
+
+  // Its Worker sends the requests, so its page has nothing to sync.
+  fireEvent.click(view)
+  expect(await screen.findByText(/sends requests as they happen, so there is nothing to sync/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
 })
 
 test('Server traffic keeps partial days within the chart window and allows measured zero but not a stalled day', async () => {
@@ -143,6 +149,10 @@ test('Server traffic keeps partial days within the chart window and allows measu
   expect(valueFor('Oct 31')).toBe('Not measured')
   expect(dailyReads.some(q => q.get('granularity') === 'day' && q.has('since') && q.has('until'))).toBe(true)
   expect(await screen.findByRole('heading', { name: 'Connected sources' })).toBeTruthy()
+  // Canonry reads one from a Cloudflare Queue. The other's Worker sends its requests, so nothing syncs it.
+  const source = (name: string) => within(screen.getByRole('heading', { level: 3, name }).parentElement!)
+  expect(source('Origin logs').getByRole('button', { name: 'Sync now' })).toBeTruthy()
+  expect(source('Edge logs').queryByRole('button')).toBeNull()
 
   // Which logs feed the page, and their settings, are the operator's. A client gets the time they were read.
   cleanup()

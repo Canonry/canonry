@@ -11,7 +11,7 @@ import { and, desc, eq, gt, gte, inArray, lt, lte, sql, type SQL } from 'drizzle
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify'
 import { cloudflareWorkerVersionFor, workerReportsWebBotAuth } from './cloudflare-worker-version.js'
-import { isCloudflareDirectPush, trafficRecordedThrough } from './traffic-recording.js'
+import { isCloudflareDirectPush, trafficRecordedThrough, trafficSourceReceivedAt } from './traffic-recording.js'
 import {
   CLOUDFLARE_QUEUE_BATCH_SIZE,
   DEFAULT_CLOUDFLARE_QUEUE_EMPTY_PULL_BACKOFF_MS,
@@ -1280,7 +1280,7 @@ function rowToDto(row: typeof trafficSources.$inferSelect): TrafficSourceDto {
     sourceType: row.sourceType as TrafficSourceDto['sourceType'],
     displayName: row.displayName,
     status: row.status as TrafficSourceStatus,
-    lastSyncedAt: row.lastSyncedAt ?? null,
+    lastSyncedAt: trafficSourceReceivedAt(row),
     lastCursor: row.lastCursor ?? null,
     lastError: row.lastError ?? null,
     skippedThroughAt: row.skippedThroughAt ?? null,

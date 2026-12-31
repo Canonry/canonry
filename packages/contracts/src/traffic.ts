@@ -255,6 +255,7 @@ export const trafficSourceDtoSchema = z.object({
   sourceType: trafficSourceTypeSchema,
   displayName: z.string(),
   status: trafficSourceStatusSchema,
+  /** On a Worker that pushes, when its newest batch arrived: null until the first one. */
   lastSyncedAt: z.string().nullable(),
   lastCursor: z.string().nullable(),
   lastError: z.string().nullable(),
@@ -331,6 +332,17 @@ export type TrafficConnectVercelRequest = z.infer<typeof trafficConnectVercelReq
 export const cloudflareTrafficDeliveryModeSchema = z.enum(['direct-push', 'queue-pull'])
 export type CloudflareTrafficDeliveryMode = z.infer<typeof cloudflareTrafficDeliveryModeSchema>
 export const CloudflareTrafficDeliveryModes = cloudflareTrafficDeliveryModeSchema.enum
+
+/**
+ * Whether a Cloudflare Worker pushes a source's requests to Canonry, so nothing
+ * pulls them and no watermark says how far its traffic is complete. A missing
+ * mode is the legacy direct-push shape. Queue pull, and any future mode, is a
+ * pull source with a watermark like the others.
+ */
+export function isDirectPushSource(sourceType: string, deliveryMode: string | undefined): boolean {
+  return sourceType === TrafficSourceTypes.cloudflare
+    && (deliveryMode === undefined || deliveryMode === CloudflareTrafficDeliveryModes['direct-push'])
+}
 
 /** Cloudflare Queue names are 1-63 alphanumeric/dash characters with alphanumeric ends. */
 export const cloudflareQueueNameSchema = z.string().regex(

@@ -3,10 +3,11 @@ import { Link, useCanGoBack, useParams } from '@tanstack/react-router'
 import { ArrowLeft, RefreshCw, X } from 'lucide-react'
 
 import {
-  CloudflareTrafficDeliveryModes,
   formatRunErrorOneLine,
+  isDirectPushSource,
   parseRunError,
   TrafficEventKinds,
+  TrafficSourceStatuses,
   TrafficSourceTypes,
   type TrafficEventEntry,
 } from '@canonry/canonry-contracts'
@@ -196,10 +197,9 @@ export function TrafficSourceDetailPage() {
 
 type SyncableSource = Pick<ApiTrafficSourceDetail, 'sourceType' | 'config'>
 
-/** Whether a Cloudflare Worker sends this source its requests, so there is nothing to pull. An older source names no mode. */
+/** Whether a Cloudflare Worker sends this source its requests, so there is nothing to pull. */
 function isSentByWorker({ sourceType, config }: SyncableSource): boolean {
-  return sourceType === TrafficSourceTypes.cloudflare
-    && (config.deliveryMode ?? CloudflareTrafficDeliveryModes['direct-push']) === CloudflareTrafficDeliveryModes['direct-push']
+  return isDirectPushSource(sourceType, config.deliveryMode as string | undefined)
 }
 
 /** The Sync now button; none for a source that nothing syncs: access-log imports, or a Worker that sends its own requests. */
@@ -220,7 +220,7 @@ export function SyncNowButton({ source, canSync, pending, onSync }: {
 
 /** The latest sync run, or, for a source that nothing syncs, how far its requests reach. */
 export function LatestSyncSection({ detail, canSync, action }: {
-  detail: SyncableSource & Pick<ApiTrafficSourceDetail, 'lastSyncedAt' | 'latestRun'>
+  detail: SyncableSource & Pick<ApiTrafficSourceDetail, 'status' | 'lastSyncedAt' | 'latestRun'>
   canSync: boolean
   /** Shown beside the heading (the Sync now button when the page header does not hold it). */
   action?: ReactNode
@@ -244,7 +244,9 @@ export function LatestSyncSection({ detail, canSync, action }: {
       <section>
         <p className="eyebrow mb-4">Cloudflare Worker</p>
         <Card className="px-4 py-3 text-label-14 text-secondary">
-          The Worker on your site sends requests as they happen, so there is nothing to sync.{' '}
+          {detail.status === TrafficSourceStatuses.connected
+            ? 'The Worker on your site sends requests as they happen, so there is nothing to sync.'
+            : `This source is ${detail.status}, so Canonry does not take what its Worker sends.`}{' '}
           {detail.lastSyncedAt ? `Last received: ${trafficTimeAgo(detail.lastSyncedAt)}.` : 'Nothing has arrived yet.'}
         </Card>
       </section>

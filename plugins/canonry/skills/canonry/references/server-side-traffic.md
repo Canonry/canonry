@@ -1036,7 +1036,8 @@ must report current Worker version and recent traffic.
 6. Rehearse rollback and make sure that the origin stays healthy.
 
 A direct-push source does not use `cnry traffic sync` or a traffic-sync
-schedule.
+schedule. Its `lastSyncedAt` is the time of its newest batch, and `null` until
+the first one arrives.
 
 ### Rollback and teardown
 

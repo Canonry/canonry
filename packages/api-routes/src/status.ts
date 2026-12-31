@@ -50,7 +50,7 @@ import { FRESH_SNAPSHOT_WARN_DAYS } from './doctor/checks/google-marketing.js'
 import { RECENT_DATA_WARN_DAYS, SYNC_LAG_WARN_MS } from './doctor/checks/traffic-source.js'
 import { RECENT_SYNC_WARN_DAYS as GBP_SYNC_STALE_DAYS } from './doctor/checks/gbp-auth.js'
 import type { ProjectInfo } from './doctor/types.js'
-import { isCloudflareDirectPush } from './traffic-recording.js'
+import { isCloudflareDirectPush, trafficSourceReceivedAt } from './traffic-recording.js'
 import type { DoctorRoutesOptions } from './doctor.js'
 
 export interface StatusRoutesOptions {
@@ -203,12 +203,11 @@ function receivedTrafficState(newestAgeDays: number | null): IntegrationStatusRo
 
 /**
  * Access-log imports and a Cloudflare Worker that pushes have no sync runs, so
- * their newest request (`lastSyncedAt`) grades them. Connecting a Worker sets
- * that time before anything arrives: only a batch records the Worker's version.
+ * their newest request grades them.
  */
 function receivedTrafficRow(source: typeof trafficSources.$inferSelect): IntegrationStatusRow {
   const pushed = isCloudflareDirectPush(source)
-  const newestAt = pushed && source.lastWorkerVersion === null ? null : source.lastSyncedAt
+  const newestAt = trafficSourceReceivedAt(source)
   const age = ageDays(newestAt)
   return {
     integration: 'traffic',

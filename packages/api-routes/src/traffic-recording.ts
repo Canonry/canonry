@@ -2,21 +2,28 @@ import { and, eq, notInArray } from 'drizzle-orm'
 import { trafficSources, type DatabaseClient } from '@canonry/canonry-db'
 import {
   CloudflareTrafficDeliveryModes,
+  isDirectPushSource,
   TrafficSourceStatuses,
   TrafficSourceTypes,
 } from '@canonry/canonry-contracts'
 
-/**
- * A Cloudflare Worker that pushes each batch to Canonry has no Canonry-side
- * pull watermark: nothing records how far its traffic is complete. A missing
- * mode is the legacy direct-push shape. Queue pull, and any future mode, is a
- * pull source with a watermark like the others.
- */
+/** `isDirectPushSource` for a stored source. */
 export function isCloudflareDirectPush(source: { sourceType: string; configJson: Record<string, unknown> }): boolean {
-  if (source.sourceType !== TrafficSourceTypes.cloudflare) return false
-  const deliveryMode = source.configJson.deliveryMode
-  return deliveryMode === undefined
-    || deliveryMode === CloudflareTrafficDeliveryModes['direct-push']
+  return isDirectPushSource(source.sourceType, source.configJson.deliveryMode as string | undefined)
+}
+
+/**
+ * When a source last got requests, or null when it never did. Connecting a
+ * Worker that pushes sets `lastSyncedAt` before anything arrives: only a batch
+ * records the Worker's version.
+ */
+export function trafficSourceReceivedAt(source: {
+  sourceType: string
+  configJson: Record<string, unknown>
+  lastWorkerVersion: string | null
+  lastSyncedAt: string | null
+}): string | null {
+  return isCloudflareDirectPush(source) && source.lastWorkerVersion === null ? null : source.lastSyncedAt
 }
 
 /** A queue reset moves its recovery cursor, but only a pull observes its backlog. */
