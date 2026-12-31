@@ -6446,16 +6446,20 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
         position REAL,
         PRIMARY KEY (project_id, scope, search_type, dimension, date, value)
       ) WITHOUT ROWID`,
-      // An earlier table for the same report, which only v8 previews had. Its days are not
-      // copied: a saved day stands for its pages, countries and devices too, so the next
-      // sync reads them all.
-      `DROP TABLE IF EXISTS gsc_ai_daily_totals`,
     ],
+  },
+  {
+    version: 250,
+    name: 'drop-gsc-ai-daily-totals',
+    // An earlier table for v249's report, which only v8 previews had. Its days are not
+    // copied: a saved day stands for its pages, countries and devices too, so the next
+    // sync reads them all.
+    statements: [`DROP TABLE IF EXISTS gsc_ai_daily_totals`],
   },
   {
     version: 251,
     name: 'v8-preview-repair',
-    // v242 to v249 again. v8's own migrations took their numbers from 242 up,
+    // v242 to v250 again. v8's own migrations took their numbers from 242 up,
     // and each release on main that used one of those numbers moved them on, so
     // v8 previews reached 250 under several numberings. Only versions above the
     // highest applied one run, so a database that opened a v8 preview skipped

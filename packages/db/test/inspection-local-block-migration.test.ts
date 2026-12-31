@@ -40,9 +40,13 @@ function columns(db: DatabaseClient, table: string) {
     .filter((entry) => entry.name === 'local_blocked' || entry.name === 'local_block_reason')
 }
 
-/** Every table, index and trigger, with the SQL that made it. */
+/**
+ * Every table, index and trigger, with the words of the SQL that made it. The words are
+ * sorted, because added columns stand in the order their migrations happened to run.
+ */
 function schema(db: DatabaseClient) {
-  return db.all(sql.raw("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"))
+  return (db.all(sql.raw("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")) as Array<{ type: string; name: string; sql: string }>)
+    .map((entry) => ({ ...entry, sql: entry.sql.split(/[\s,()]+/).sort().join(' ') }))
 }
 
 describe('inspection local block (v244)', () => {
@@ -119,7 +123,7 @@ describe('inspection local block (v244)', () => {
         }
       } },
       { version: 249, name: 'gsc-ai-daily-totals', statements: ['CREATE TABLE IF NOT EXISTS gsc_ai_daily_totals (id TEXT PRIMARY KEY)'] },
-      { ...named('gsc-report-days'), version: 250 },
+      { version: 250, name: 'gsc-report-days', statements: ['gsc-report-days', 'drop-gsc-ai-daily-totals'].flatMap((name) => named(name).statements) },
     ]
     const current = schema(tempDb())
     const beforeBoth = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version < 242)).$client.serialize()
@@ -133,7 +137,8 @@ describe('inspection local block (v244)', () => {
         const order = `main to v${main}, then the preview numbered from v${first} to v${last}`
         const db = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version <= main), beforeBoth)
         migrate(db, preview)
-        expect(schema(db), order).not.toEqual(current)
+        // The last preview repaired itself, so on a current main it has everything already.
+        if (main < 245 || last < 250) expect(schema(db), order).not.toEqual(current)
         const notes = db.all(sql`SELECT 1 FROM sqlite_master WHERE name = 'project_notes'`).map(() => ({ id: 'note-1', body: 'Kept' }))
         insertLegacyProject(db, { id: 'project-1', createdAt: NOW })
         for (const note of notes) {
