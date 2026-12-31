@@ -29,6 +29,11 @@ export const trafficPagesSortSchema = z.enum(['cited', 'arrivals', 'user-fetches
 export type TrafficPagesSort = z.infer<typeof trafficPagesSortSchema>
 export const TrafficPagesSorts = trafficPagesSortSchema.enum
 
+/** Whether the observed bounds of one capable Worker span the requested hours. Today (UTC) may still be open. */
+export const webBotAuthCoverageSchema = z.enum(['unmeasured', 'partial', 'full'])
+export type WebBotAuthCoverage = z.infer<typeof webBotAuthCoverageSchema>
+export const WebBotAuthCoverages = webBotAuthCoverageSchema.enum
+
 /**
  * How the read put each cited answer in a query class.
  * - `plan-assignments`: the published measurement plan's frozen assignments
@@ -77,9 +82,8 @@ export function parseTrafficPagesPathClasses(value: string): TrafficPathClass[] 
 
 const count = () => z.number().int().nonnegative()
 /**
- * A traffic figure: never null without `engine`. With it, null when the
- * engine's operator runs no bot, or sends no referral, of the figure's kind
- * that the traffic rules know: not measured, which is not 0.
+ * A traffic figure: never null without `engine`. With it, null for an
+ * unsupported kind or an empty signature-only count without full coverage.
  */
 const figure = () => count().nullable()
 
@@ -121,7 +125,7 @@ export type TrafficPagesRedirectHops = z.infer<typeof trafficPagesRedirectHopsSc
 const trafficFigures = {
   /** Requests from AI crawlers (GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, ...), every verification status, no redirect hops. */
   aiCrawlerHits: figure(),
-  /** The part of `aiCrawlerHits` whose IP matched the operator's published ranges. */
+  /** The part of `aiCrawlerHits` verified through a published IP range or Web Bot Auth signature. */
   aiCrawlerVerifiedHits: figure(),
   /** Requests from classic search-engine crawlers (Googlebot, Bingbot, DuckDuckBot, YandexBot, Baiduspider), no redirect hops. Never in `aiCrawlerHits`. */
   searchEngineCrawlerHits: figure(),
@@ -245,6 +249,12 @@ export const trafficPagesResponseSchema = z.object({
    */
   traffic: z.object({
     ...trafficFigures,
+    /**
+     * Present for engines with signature-only figures. Only full permits a
+     * measured zero. The bounds cannot establish uptime or how often the
+     * agent signs requests. Recorded hits count even with partial coverage.
+     */
+    webBotAuthCoverage: webBotAuthCoverageSchema.optional(),
     /** The earliest stored traffic hour of the selected sources, in any window; null when none was ever stored. Hours before it read 0 because nothing was recording. */
     coverageStart: z.string().nullable(),
     /**

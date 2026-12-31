@@ -6335,6 +6335,20 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       }
     },
   },
+  {
+    version: 246,
+    name: 'traffic-source-web-bot-auth-coverage',
+    statements: [
+      `ALTER TABLE traffic_sources ADD COLUMN web_bot_auth_first_reported_at TEXT`,
+    ],
+  },
+  {
+    version: 247,
+    name: 'traffic-source-web-bot-auth-coverage-period',
+    statements: [
+      `ALTER TABLE traffic_sources ADD COLUMN web_bot_auth_coverage_started_at TEXT`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

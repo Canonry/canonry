@@ -1,3 +1,8 @@
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { cloudflareEdgeEventBatchSchema, type CloudflareEdgeEvent, type CloudflareEdgeEventBatch } from '@canonry/canonry-contracts'
 import { DEFAULT_AI_REFERRER_RULES } from '@canonry/canonry-integration-traffic'
 import { describe, expect, it, vi } from 'vitest'
 import { ruleTokens } from '../../integration-traffic/test/fixtures/rule-tokens.js'
@@ -154,8 +159,10 @@ async function runGeneratedWorker(
 }
 
 describe('generateWorkerScript', () => {
-  it('contains no bearer or HMAC secret values', () => {
+  it('ships the complete signature library notices without any bearer or HMAC secrets', () => {
     const script = generateWorkerScript(BASE_OPTS)
+    const library = createRequire(import.meta.url).resolve('http-message-sig')
+    expect(script).toContain(readFileSync(resolve(library, '../../LICENSE'), 'utf8').replaceAll('\r\n', '\n'))
     expect(script).not.toContain(WORKER_ENV.CANONRY_BEARER_TOKEN)
     expect(script).not.toContain(WORKER_ENV.CANONRY_HMAC_SECRET)
     expect(script).toContain(`env.${CLOUDFLARE_WORKER_BINDINGS.bearerToken}`)
@@ -348,6 +355,225 @@ describe('generateWorkerScript', () => {
     const visit = request('https://example.com/')
     expect(filter({ ...visit, cf: { botScore: 41 } })).toBe(true)
     expect(filter({ ...visit, cf: { botScore: 42 } })).toBe(false)
+  })
+
+  it('attests only signed requests for registered origins and keeps failed checks on the ordinary filter', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+    const { crv, kty, x } = publicKey.export({ format: 'jwk' })
+    const keyId = createHash('sha256').update(JSON.stringify({ crv, kty, x })).digest('base64url')
+    const now = Math.floor(Date.now() / 1000)
+    // Pin the generated Worker's wall clock across the real retry delay.
+    class EdgeDate extends Date {
+      constructor(value?: string | number) { super(value ?? now * 1000) }
+      static override now() { return now * 1000 }
+    }
+    const grok = 'https://cursorusercontent.com'
+    const you = 'https://you.com'
+    const exa = 'https://crawler.exa.ai'
+    // Construct the two RFC 9421 signature bases independently of the Worker.
+    function signed(base: string, tag: string, expires = now + 90, created = now - 1) {
+      const fields = base.split('\n').map(line => line.split(': ')[0]).join(' ')
+      const params = '(' + fields + ');created=' + created + ';expires=' + expires +
+        ';keyid="' + keyId + '";alg="ed25519";tag="' + tag + '"'
+      const bytes = Buffer.from(base + '\n"@signature-params": ' + params)
+      return {
+        'signature-input': 'sig1=' + params,
+        signature: 'sig1=:' + sign(null, bytes, privateKey).toString('base64') + ':',
+      }
+    }
+
+    let directoryCreated = now
+    let directoryExpires = now + 90
+    let keyExpiry = now + 600
+    let badBinding = false
+    let badDigest = false
+    let multipleDigests = false
+    let multipleLabels = false
+    let extraSignedField = false
+    let redirect = false
+    let failure = 0
+    const lookups: string[] = []
+    const entries = new Map<string, Response>()
+    let cacheAvailable = false
+    const storage = {
+      async open() {
+        if (!cacheAvailable) throw new Error('cache unavailable')
+        return {
+          async match(key: string) { return entries.get(key)?.clone() },
+          async put(key: string, response: Response) { entries.set(key, response.clone()) },
+        }
+      },
+    }
+    const events: CloudflareEdgeEvent[] = []
+    const send = (batch: CloudflareEdgeEventBatch) => { events.push(...batch.events) }
+    const fetchMock = async (input: Request | string, init?: RequestInit) => {
+      if (typeof input !== 'string') return new Response('unchanged', { status: 403 })
+      if (input === WORKER_ENV.CANONRY_INGEST_URL) {
+        send(cloudflareEdgeEventBatchSchema.parse(JSON.parse(String(init?.body))))
+        return new Response(null)
+      }
+      lookups.push(input)
+      if (init?.redirect !== 'manual' || new Headers(init.headers).has('cookie')) throw new Error('unsafe fetch')
+      if (failure) {
+        const status = failure
+        failure = 0
+        return new Response(null, { status })
+      }
+      const { origin, host } = new URL(input)
+      const body = JSON.stringify({ keys: [
+        null,
+        { kty, crv, x: 'broken' },
+        { kty, crv, kid: 'rotation-2026', x, exp: keyExpiry },
+      ] })
+      const sha256 = 'sha-256=:' + createHash('sha256').update(body).digest('base64') + ':'
+      const digest = multipleDigests
+        ? 'sha-512=:' + createHash('sha512').update(body).digest('base64') + ':, ' + sha256 + ';v=1'
+        : sha256
+      const base = (origin === you ? '"@authority"' : '"@authority";req') + ': ' + (badBinding ? 'other.test' : host) +
+        (origin === grok ? '\n"content-digest": ' + digest : '') +
+        (extraSignedField ? '\n"cache-control": private' : '')
+      const binding = signed(base, 'http-message-signatures-directory', directoryExpires, directoryCreated)
+      if (multipleLabels) {
+        const other = signed(base, 'other-purpose')
+        binding['signature-input'] = other['signature-input'].replace('sig1=', 'other=') + ', ' + binding['signature-input']
+        binding.signature = other.signature.replace('sig1=', 'other=') + ', ' + binding.signature
+      }
+      return new Response(badDigest ? body + ' ' : body, { status: redirect ? 302 : 200, headers: {
+        ...(redirect && { location: 'https://redirect.example.org/' }),
+        'content-type': 'application/http-message-signatures-directory+json',
+        ...(origin === grok && { 'content-digest': digest }),
+        'set-cookie': 'private=directory-only',
+        'cache-control': 'private',
+        ...binding,
+      } })
+    }
+    function worker(deliveryMode: 'direct-push' | 'queue-pull'): GeneratedWorker {
+      const source = generateWorkerScript({ ...BASE_OPTS, deliveryMode })
+      return new Function('fetch', 'Date', 'caches', source.replace('export default', 'return'))(fetchMock, EdgeDate, storage) as GeneratedWorker
+    }
+    const queue = worker('queue-pull')
+    const push = worker('direct-push')
+    const queueEnv = { ...QUEUE_WORKER_ENV, CANONRY_TRAFFIC_QUEUE: { send } }
+    async function visit(agent: string, options: {
+      host?: string, expires?: number, created?: number, userAgent?: string, push?: boolean,
+      unsignedAgent?: boolean, dictionary?: boolean, malformed?: boolean, shortSignature?: boolean,
+      ambiguous?: boolean, unknownKey?: boolean,
+    } = {}) {
+      const signer = JSON.stringify(agent)
+      const agentField = options.dictionary ? '"signature-agent";key="sig1"' : '"signature-agent"'
+      const base = '"@authority": example.com' + (options.unsignedAgent ? '' : '\n' + agentField + ': ' + signer)
+      const header = options.dictionary ? 'first="' + you + '", sig1=' + signer : signer
+      const fields = signed(base, 'web-bot-auth', options.expires, options.created)
+      if (options.ambiguous) {
+        fields['signature-input'] += ', ' + fields['signature-input'].replace('sig1=', 'second=')
+        fields.signature += ', ' + fields.signature.replace('sig1=', 'second=')
+      }
+      if (options.unknownKey) fields['signature-input'] = fields['signature-input'].replace(keyId, 'a'.repeat(43))
+      const req = new Request('https://' + (options.host ?? 'example.com') + '/shop', { headers: {
+        'user-agent': options.userAgent ?? 'Mozilla/5.0 Chrome/151.0.0.0',
+        'signature-agent': options.malformed ? 'sig1=' : header, cookie: 'private=never-forward',
+        ...fields,
+        ...(options.shortSignature && { signature: 'sig1=:AQID:' }),
+      } })
+      const tasks: Promise<unknown>[] = []
+      const response = await (options.push ? push : queue).fetch(
+        req, options.push ? WORKER_ENV : queueEnv, { waitUntil: task => { tasks.push(task) } },
+      )
+      expect(response.status).toBe(403)
+      expect(await response.text()).toBe('unchanged')
+      await Promise.all(tasks)
+    }
+
+    await visit('https://cursorusercontent.com.example.org')
+    await visit(grok, { unsignedAgent: true })
+    await visit('https://other.test', { dictionary: true })
+    await visit(grok, { shortSignature: true })
+    await visit(grok, { ambiguous: true })
+    expect(lookups).toEqual([])
+    failure = 503
+    await visit(grok)
+    expect(lookups).toEqual(Array(2).fill(grok + '/.well-known/http-message-signatures-directory'))
+    await visit(you, { push: true })
+    await visit(exa, { expires: now + 3600 })
+    expect(events.map(event => event.webBotAuth)).toEqual([grok, you, exa].map(agent => ({ agent, keyId })))
+    expect(JSON.stringify(events)).not.toMatch(/never-forward|signature-input|sig1=/)
+    await visit(grok, { dictionary: true })
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    expect(lookups.at(-1)).toBe(grok + '/.well-known/http-message-signatures-directory')
+    directoryCreated = now + 10
+    await visit(grok, { created: now + 10 })
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    await visit(grok, { created: now - 300 })
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    const beforeStale = lookups.length
+    await visit(grok, { created: now + 11 })
+    await visit(grok, { created: now - 301 })
+    await visit(grok, { expires: now - 1, created: now - 3 })
+    await visit(grok, { expires: now })
+    expect(lookups).toHaveLength(beforeStale)
+    directoryCreated = now + 11
+    await visit(grok)
+    directoryCreated = now - 5
+    directoryExpires = now - 1
+    await visit(grok)
+    directoryExpires = now + 90
+    await visit(grok, { host: 'other.test' })
+    badBinding = true
+    await visit(grok)
+    badBinding = false
+    multipleLabels = true
+    await visit(grok)
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    multipleLabels = false
+    multipleDigests = true
+    await visit(grok)
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    cacheAvailable = true
+    badDigest = true
+    await visit(grok)
+    badDigest = false
+    multipleDigests = false
+    redirect = true
+    await visit(grok)
+    redirect = false
+    keyExpiry = now - 1
+    await visit(grok)
+    expect(events).toHaveLength(3)
+    keyExpiry = now + 600
+    failure = 404
+    await visit(you, { userAgent: 'YouBot/1.0' })
+    expect(events).toHaveLength(4)
+    expect(events.at(-1)).toMatchObject({ userAgent: 'YouBot/1.0', status: 403 })
+    expect(events.at(-1)).not.toHaveProperty('webBotAuth')
+    await visit(you, { userAgent: 'YouBot/1.0', malformed: true })
+    expect(events).toHaveLength(5)
+    expect(events.at(-1)).not.toHaveProperty('webBotAuth')
+    expect(entries.size).toBe(0)
+
+    extraSignedField = true
+    await visit(grok)
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    expect(entries.size).toBe(0)
+    extraSignedField = false
+    // Cold, warm, a second origin with the same key, then a corrupted hit.
+    // A cache hit never extends the directory binding or bypasses its digest.
+    const cold = lookups.length
+    await visit(you, { unknownKey: true })
+    expect(events).toHaveLength(5)
+    await visit(you)
+    await visit(you, { push: true })
+    directoryExpires = now + 8
+    await visit(grok, { dictionary: true })
+    expect(lookups.slice(cold)).toEqual([you, grok].map(origin => origin + '/.well-known/http-message-signatures-directory'))
+    expect(events.slice(5).map(event => event.webBotAuth)).toEqual([you, you, grok].map(agent => ({ agent, keyId })))
+    expect([...entries.values()].map(response => [
+      response.headers.get('cache-control'), response.headers.get('set-cookie'),
+    ])).toEqual([['public, max-age=60', null], ['public, max-age=8', null]])
+    const [cachedKey, cached] = [...entries].at(-1)!
+    entries.set(cachedKey, new Response(await cached.text() + ' ', { headers: cached.headers }))
+    await visit(grok)
+    expect(events).toHaveLength(8)
+    expect(lookups).toHaveLength(cold + 2)
   })
 
   it('sends the same edge batch to the Queue binding inside waitUntil', async () => {

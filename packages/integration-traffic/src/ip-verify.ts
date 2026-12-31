@@ -46,10 +46,8 @@
  * so it egresses from the operator's cloud IP and verifies here. A local
  * app can instead fetch straight from the user's device, egressing from
  * the user's own residential or cellular IP, which no operator publishes
- * and never could. That on-device case is structurally unverifiable: a
- * genuine user fetch then stays `claimed_unverified` permanently, and
- * that is correct, not a coverage gap. Treat the `ai_user_fetch` channel
- * count as the signal; an IP-confirmed `verified` is a bonus subset.
+ * and never could. Such requests stay `claimed_unverified` unless the
+ * classifier has independent Web Bot Auth evidence.
  *
  * **Refresh.** Run `scripts/refresh-ip-ranges.ts` to re-fetch all
  * bundled lists from the publishers. The script is git-friendly: it

@@ -1,4 +1,4 @@
-import { credentialTextProblem, formatValidationIssues, trafficSamplesQuerySchema, type TrafficSamplesQuery, trafficUnrecognizedAgentsQuerySchema, type TrafficUnrecognizedAgentsQuery, referralAssessmentQuerySchema, type ReferralAssessmentQuery } from '@canonry/canonry-contracts'
+import { credentialTextProblem, formatValidationIssues, trafficSamplesQuerySchema, type TrafficSamplesQuery, trafficUnrecognizedAgentsQuerySchema, type TrafficUnrecognizedAgentsQuery, referralAssessmentQuerySchema, type ReferralAssessmentQuery, WEB_BOT_AUTH_MANIFEST_PREFIX } from '@canonry/canonry-contracts'
 import type {
   AgentTrust,
   BrowserAgentRequestKind,
@@ -17,7 +17,7 @@ import type {
   TrafficStatusResponse,
   TrafficSyncResponse,
 } from '@canonry/canonry-contracts'
-import { AgentTrustLevels, aiReferralEngineSchema, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_PAGES_PATH_CLASS_HINT, TrafficPagesQueryClassBases, TrafficPagesScopeModes, parseTrafficPagesPathClasses, trafficPagesSortSchema, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
+import { AgentTrustLevels, aiReferralEngineSchema, BrowserAgentRequestKinds, WebBotAuthCoverages, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_PAGES_PATH_CLASS_HINT, TrafficPagesQueryClassBases, TrafficPagesScopeModes, parseTrafficPagesPathClasses, trafficPagesSortSchema, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import { getCloudflareTrafficConnectionBySourceId } from '../cloudflare-traffic-config.js'
 import {
@@ -1073,7 +1073,9 @@ function formatVerificationProvenance(
   event: Extract<TrafficEventEntry, { kind: 'crawler' | 'ai-user-fetch' }>,
 ): string {
   const parts = (event.verificationManifests ?? []).map(({ manifestId, manifest, hits }) =>
-    `${manifest?.version ?? manifestId}×${hits}`,
+    manifest && manifestId.startsWith(WEB_BOT_AUTH_MANIFEST_PREFIX)
+      ? `Web Bot Auth ${manifest.source} ${manifest.version}×${hits}`
+      : `${manifest?.version ?? manifestId}×${hits}`,
   )
   const unattributedHits = event.verificationUnattributedHits ?? event.hits
   if (unattributedHits > 0) {
@@ -1453,20 +1455,23 @@ function printTrafficPages(project: string, result: TrafficPagesResponse): void 
     const answers = engine.sweepProviders.length > 0 ? `; cited answers from ${engine.sweepProviders.join(', ')}` : ''
     const unmeasured = [traffic.aiCrawlerHits, traffic.searchEngineCrawlerHits, traffic.aiUserFetchHits, traffic.aiReferralArrivals]
       .some((value) => value === null)
-    const legend = unmeasured ? ` A — marks a figure ${engine.operator} has no bot or referrer for: not measured.` : ''
+    const legend = unmeasured ? ' A dash (—) marks an unmeasured figure.' : ''
     console.log(`  Engine ${engine.label}: traffic from ${engine.operator}'s bots and referrals${answers}.${legend}`)
   }
   if (scope.mode === TrafficPagesScopeModes.advanced) {
     console.log(`  Advanced portfolio, plan revision ${scope.planRevision ?? '?'}: project-wide, because traffic rows keep no host (no Property, Target or market split)`)
   }
 
-  // A figure the engine's operator has no bot or referrer for is null, and so
-  // is a cited figure nothing measured: not measured, never 0.
+  // The API marks unmeasured figures null, including signature-only agents
+  // outside the selected sources' coverage.
   const figure = (value: number | null) => (value === null ? '—' : String(value))
   const line = (label: string, value: string) => console.log(`  ${label.padEnd(30)}${value}`)
   line('AI crawler hits:', traffic.aiCrawlerHits === null ? '—' : `${traffic.aiCrawlerHits}  (${figure(traffic.aiCrawlerVerifiedHits)} verified)`)
   line('Search-engine crawler hits:', traffic.searchEngineCrawlerHits === null ? '—' : `${traffic.searchEngineCrawlerHits}  (Googlebot, Bingbot, ...; not AI crawling)`)
   line('AI user fetches:', figure(traffic.aiUserFetchHits))
+  if (traffic.webBotAuthCoverage !== undefined) {
+    console.log(`  Web Bot Auth coverage is ${traffic.webBotAuthCoverage} for this window. Only browser fetches with verified signatures count. Unsigned visits can look like Chrome traffic.`)
+  }
   const unknownArrivals = (traffic.aiReferralUnknownArrivals ?? 0) > 0
     ? ` · unclassified ${traffic.aiReferralUnknownArrivals}, stored before the paid/organic split`
     : ''
@@ -1485,9 +1490,17 @@ function printTrafficPages(project: string, result: TrafficPagesResponse): void 
     const advice = neverSynced > 0
       ? `${neverSynced === 1 ? 'A selected source has' : `${neverSynced} selected sources have`} never synced: sync ${neverSynced === 1 ? 'it' : 'each'} with ${syncAdvice}`
       : `Connect a source with \`canonry traffic connect <provider> ${shellQuote(project)}\`, or check the connected ones with \`canonry traffic sources ${shellQuote(project)}\`.`
-    console.log(`  No traffic was ever stored for this selection: every traffic figure is unmeasured, not zero. ${advice}`)
+    if (traffic.webBotAuthCoverage === WebBotAuthCoverages.full) {
+      console.log('  The Worker reported across this window. No AI traffic was recorded.')
+    } else {
+      console.log(`  No traffic was ever stored for this selection: every traffic figure is unmeasured, not zero. ${advice}`)
+    }
   } else {
-    if (traffic.coverageStart > result.window.since) console.log(`  Traffic recording began ${traffic.coverageStart}; earlier hours read 0 because nothing was recording.`)
+    if (traffic.coverageStart > result.window.since) {
+      console.log(traffic.webBotAuthCoverage === undefined
+        ? `  Traffic recording began ${traffic.coverageStart}; earlier hours read 0 because nothing was recording.`
+        : `  The first stored traffic hour was ${traffic.coverageStart}. Web Bot Auth coverage is tracked separately.`)
+    }
     // The newest sync, then the first hour some selected source has not
     // delivered. Several causes can set that hour (a source that stopped, one
     // that never synced, a queue whose next pull can bring earlier requests),

@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react
 import {
   TrafficEventKinds,
   TrafficSourceTypes,
+  WEB_BOT_AUTH_MANIFEST_PREFIX,
   type TrafficEventEntry,
   type TrafficSeriesPoint,
 } from '@canonry/canonry-contracts'
@@ -972,8 +973,10 @@ function renderIdentity(event: TrafficEventEntry): string {
 function renderEvidence(event: TrafficEventEntry): string {
   switch (event.kind) {
     case TrafficEventKinds.crawler:
-    case TrafficEventKinds['ai-user-fetch']:
-      return `${event.verificationStatus} · HTTP ${event.status}`
+    case TrafficEventKinds['ai-user-fetch']: {
+      const signed = event.verificationManifests?.some(({ manifestId }) => manifestId.startsWith(WEB_BOT_AUTH_MANIFEST_PREFIX))
+      return `${event.verificationStatus}${signed ? ' · Web Bot Auth' : ''} · HTTP ${event.status}`
+    }
     case TrafficEventKinds['ai-referral']:
     case TrafficEventKinds['social-referral']:
       return `${event.evidenceType} · ${event.sourceDomain}`
@@ -1001,8 +1004,8 @@ export function EventsTable({
     )
   }
   return (
-    <div className="material-base overflow-hidden">
-      <table className="w-full text-label-14">
+    <div className="material-base overflow-x-auto" role="region" aria-label="Traffic events" tabIndex={0}>
+      <table className="w-full min-w-[44rem] text-label-14">
         <thead className="bg-bg-elevated/50 text-label-12-strong normal-case text-muted">
           <tr>
             <th className="px-4 py-2 text-left">Hour</th>
@@ -1027,7 +1030,7 @@ export function EventsTable({
                 {renderIdentity(event)}
                 <span className="ml-2 text-label-12 text-muted">{event.operator}</span>
               </td>
-              <td className="px-4 py-2 text-neutral">{renderEvidence(event)}</td>
+              <td className="min-w-48 px-4 py-2 text-neutral">{renderEvidence(event)}</td>
               <td className="px-4 py-2 truncate text-label-12-mono text-neutral">{pathOf(event)}</td>
               <td className="px-4 py-2 text-right tabular-nums text-heading">{event.hits}</td>
             </tr>
