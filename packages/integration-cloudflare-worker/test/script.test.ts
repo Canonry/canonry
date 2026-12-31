@@ -1,4 +1,7 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
 import { cloudflareEdgeEventBatchSchema, type CloudflareEdgeEvent, type CloudflareEdgeEventBatch } from '@canonry/canonry-contracts'
 import { DEFAULT_AI_REFERRER_RULES } from '@canonry/canonry-integration-traffic'
 import { describe, expect, it, vi } from 'vitest'
@@ -156,8 +159,10 @@ async function runGeneratedWorker(
 }
 
 describe('generateWorkerScript', () => {
-  it('contains no bearer or HMAC secret values', () => {
+  it('ships the complete signature library notices without any bearer or HMAC secrets', () => {
     const script = generateWorkerScript(BASE_OPTS)
+    const library = createRequire(import.meta.url).resolve('http-message-sig')
+    expect(script).toContain(readFileSync(resolve(library, '../../LICENSE'), 'utf8').replaceAll('\r\n', '\n'))
     expect(script).not.toContain(WORKER_ENV.CANONRY_BEARER_TOKEN)
     expect(script).not.toContain(WORKER_ENV.CANONRY_HMAC_SECRET)
     expect(script).toContain(`env.${CLOUDFLARE_WORKER_BINDINGS.bearerToken}`)

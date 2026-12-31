@@ -17,6 +17,7 @@ export function buildWebBotAuth(directory: string): string {
   const load = createRequire(entry)
   const { buildSync } = load('esbuild') as typeof import('esbuild')
   const apache = readFileSync(resolve(directory, '../Apache-2.0.txt'), 'utf8')
+  const signatures = readFileSync(resolve(load.resolve('http-message-sig'), '../../LICENSE'), 'utf8').replaceAll('\r\n', '\n')
   const mit = readFileSync(resolve(load.resolve('structured-headers'), '../../LICENSE'), 'utf8')
   const bundle = buildSync({
     entryPoints: [entry], write: false, bundle: true, minify: true, target: 'es2022',
@@ -24,7 +25,7 @@ export function buildWebBotAuth(directory: string): string {
     // Keep the Node-only portions of the contracts barrel out of the Worker.
     alias: { '@canonry/canonry-contracts': resolve(directory, '../../contracts/src/retry.ts') },
     banner: { js: '/*! web-bot-auth, http-message-sig and jsonwebkey-thumbprint (Cloudflare), bundled and minified.\n' +
-      apache + '\nstructured-headers\n' + mit + '\n*/' },
+      apache + '\nhttp-message-sig\n' + signatures + '\nstructured-headers\n' + mit + '\n*/' },
   })
   return bundle.outputFiles[0]!.text
 }
