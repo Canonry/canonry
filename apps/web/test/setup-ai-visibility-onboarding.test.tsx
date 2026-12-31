@@ -1665,7 +1665,7 @@ test('starts on Gemini with every engine in sight, in order', async () => {
   ] })
   const choices = within(await screen.findByRole('group', { name: 'AI engine choices' }))
   const tiles = () => choices.getAllByRole('button').filter(button => button.hasAttribute('aria-expanded')).map(button => button.textContent)
-  expect(tiles()).toEqual(['Gemini', 'cloro', 'DataForSEO', 'OpenRouter', 'OpenAI', 'Claude', 'Exa', 'Your own model', 'ChatGPT in Chrome'])
+  expect(tiles()).toEqual(['Gemini', 'OpenRouter', 'OpenAI', 'Claude', 'cloro', 'DataForSEO', 'Exa', 'Your own model', 'ChatGPT in Chrome'])
   await waitFor(() => expect(choices.getByRole('button', { name: 'Gemini' }).getAttribute('aria-expanded')).toBe('true'))
   // Exa's answer modes each cost their own answers, so none is picked for the person.
   fireEvent.click(choices.getByRole('button', { name: 'Exa' }))
