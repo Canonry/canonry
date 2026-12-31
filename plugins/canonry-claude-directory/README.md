@@ -14,6 +14,7 @@ measurement runs, change data, administer the instance, or switch between
 workspaces. Use your authorized Canonry installation for those actions.
 
 For installation and setup, see the [Canonry documentation](https://docs.canonry.ai/).
+For help, visit [Canonry support](https://canonry.ai/support).
 Read our [privacy policy](https://canonry.ai/privacy) and
 [terms of service](https://canonry.ai/terms). Canonry's code is MIT-licensed.
 

@@ -12,6 +12,7 @@
   "repository": "https://github.com/Canonry/canonry",
   "license": "MIT",
   "privacyPolicyUrl": "https://canonry.ai/privacy",
+  "supportUrl": "https://canonry.ai/support",
   "keywords": ["aeo", "ai-seo", "mentions", "citations", "analytics", "mcp"],
   "mcpServers": "./.mcp.json"
 }
