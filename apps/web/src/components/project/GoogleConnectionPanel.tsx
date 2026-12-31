@@ -93,6 +93,7 @@ export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SO
   const oneClick = sources.some(source => googleSignInApp(google.settings, source) === GoogleApps.canonry)
   const unavailable = sources.every(source => googleSignInApp(google.settings, source) === null)
   const toConnect = google.sources.filter(state => state.property === null).map(state => state.source)
+  const analytics = google.sources.find(state => state.source === 'ga4')
   return (
     <div>
       <ul className="divide-y divide-(--line-row)">
@@ -125,7 +126,7 @@ export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SO
       <SetUpYourself
         projectName={projectName}
         ownApp={ownAppForm ? { saved: google.settings?.configured === true } : null}
-        serviceAccount={google.sources.some(state => state.source === 'ga4' && state.property === null)}
+        serviceAccount={analytics?.property === null ? { revision: analytics.revision } : null}
         prompt={!agentPrompt || toConnect.length === 0 ? null : googleAgentPrompt({
           projectName,
           domain,
@@ -151,7 +152,7 @@ function GoogleSourceRow({ state, projectName, domain, named, app, refresh, onCo
   refresh: () => Promise<GoogleSourceState[]>
   onConnected?: () => void
 }) {
-  const { source, signedIn, property } = state
+  const { source, signedIn, property, revision } = state
   const copy = SOURCE_COPY[source]
   const queryClient = useQueryClient()
   const selectId = useId()
@@ -221,8 +222,10 @@ function GoogleSourceRow({ state, projectName, domain, named, app, refresh, onCo
 
   const connectAndSync = (choice: string | null) => attempt('syncing', 'Could not connect or sync.', async () => {
     if (choice !== null) {
-      await (source === 'gsc' ? saveGoogleProperty(projectName, 'gsc', choice) : connectGa(projectName, { propertyId: choice }))
-      await refresh()
+      // After a refusal, someone else may have connected a property, so the saved state is read again too.
+      try {
+        await (source === 'gsc' ? saveGoogleProperty(projectName, 'gsc', choice) : connectGa(projectName, { propertyId: choice, expectedRevision: revision }))
+      } finally { await refresh() }
     }
     const { queryKey } = latestGoogleSyncOptions(projectName, source)
     if (source === 'gsc') {
@@ -358,7 +361,8 @@ function websitesLabel(websites: readonly string[]): string {
 function SetUpYourself({ projectName, ownApp, serviceAccount, prompt, startOpen, onSaved, onConnected }: {
   projectName: string
   ownApp: { saved: boolean } | null
-  serviceAccount: boolean
+  /** The Analytics connection that a key file would replace. Null where Analytics is connected or not offered. */
+  serviceAccount: { revision: string | undefined } | null
   /** What to paste into an AI agent. Null once every source is connected. */
   prompt: string | null
   startOpen: boolean
@@ -367,7 +371,7 @@ function SetUpYourself({ projectName, ownApp, serviceAccount, prompt, startOpen,
 }) {
   const [form, setForm] = useState<'own-app' | 'service-account' | null>(null)
   const toggle = (next: NonNullable<typeof form>) => setForm(current => current === next ? null : next)
-  const ownProject = ownApp !== null || serviceAccount
+  const ownProject = ownApp !== null || serviceAccount !== null
   if (!ownProject && prompt === null) return null
   return (
     <SetUpYourselfList
@@ -399,7 +403,7 @@ function SetUpYourself({ projectName, ownApp, serviceAccount, prompt, startOpen,
           open={form === 'service-account'}
           onToggle={() => toggle('service-account')}
         >
-          <Ga4ServiceAccountForm projectName={projectName} onConnected={() => { setForm(null); void onConnected() }} />
+          <Ga4ServiceAccountForm projectName={projectName} expectedRevision={serviceAccount.revision} onConnected={() => { setForm(null); void onConnected() }} />
         </ManualOption>
       )}
     </SetUpYourselfList>

@@ -1996,7 +1996,7 @@ export function ProjectConnectionsTab({
               ) : editable ? (
                 <>
                   <p>An administrator can sign in with Google. You can connect it with a service account.</p>
-                  <Ga4ServiceAccountForm projectName={projectName} onConnected={() => void finishSignIn('c-ga', 'Google Analytics')} />
+                  <Ga4ServiceAccountForm projectName={projectName} expectedRevision={gaStatus?.revision} onConnected={() => void finishSignIn('c-ga', 'Google Analytics')} />
                 </>
               ) : <p>{FEEDS.ga}</p>}
             </SettingRow>

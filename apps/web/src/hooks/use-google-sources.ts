@@ -13,6 +13,8 @@ export interface GoogleSourceState {
   signedIn: boolean
   /** The Search Console site or Analytics property that syncs read. Null until one is connected. */
   property: string | null
+  /** The Analytics connection shown here. Sent with a new property, so the server refuses it if someone changed the connection meanwhile. */
+  revision?: string
 }
 
 export interface GoogleSources {
@@ -27,12 +29,12 @@ export interface GoogleSources {
 
 type Connections = ReadonlyArray<{ connectionType: string; propertyId?: string | null }>
 
-function sourceStates(sources: readonly GoogleSource[], connections: Connections | undefined, analytics: { connected: boolean; propertyId?: string | null } | undefined): GoogleSourceState[] {
+function sourceStates(sources: readonly GoogleSource[], connections: Connections | undefined, analytics: { connected: boolean; propertyId?: string | null; revision?: string } | undefined): GoogleSourceState[] {
   return sources.map(source => {
     const connection = connections?.find(item => item.connectionType === source)
     // Analytics may also be connected with a service account, which has no Google sign-in.
     const property = source === 'ga4' ? (analytics?.connected ? analytics.propertyId : null) : connection?.propertyId
-    return { source, signedIn: connection !== undefined, property: property ?? null }
+    return { source, signedIn: connection !== undefined, property: property ?? null, revision: source === 'ga4' ? analytics?.revision : undefined }
   })
 }
 

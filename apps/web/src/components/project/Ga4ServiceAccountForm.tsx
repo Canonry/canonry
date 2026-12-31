@@ -1,14 +1,24 @@
 import { useCallback, useId, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Upload } from 'lucide-react'
 
 import { connectGa, triggerGaSync } from '../../api.js'
 import { asyncHandler } from '../../lib/async-handler.js'
+import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
+import { addToast } from '../../lib/toast-store.js'
+import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { Field, Fields } from '../shared/SettingRows.js'
 import { Button } from '../ui/button.js'
 
 /** Connects Analytics with a key file from Google Cloud instead of a Google sign-in. */
-export function Ga4ServiceAccountForm({ projectName, onConnected }: { projectName: string; onConnected: () => void }) {
+export function Ga4ServiceAccountForm({ projectName, expectedRevision, onConnected }: {
+  projectName: string
+  /** The connection the person sees. The server refuses the key if it changed meanwhile. */
+  expectedRevision: string | undefined
+  onConnected: () => void
+}) {
   const id = useId()
+  const queryClient = useQueryClient()
   const [propertyId, setPropertyId] = useState('')
   const [fileName, setFileName] = useState<string | null>(null)
   const [keyJson, setKeyJson] = useState<string | null>(null)
@@ -56,7 +66,7 @@ export function Ga4ServiceAccountForm({ projectName, onConnected }: { projectNam
     }
     setConnecting(true)
     try {
-      await connectGa(projectName, { propertyId: propertyId.trim(), keyJson })
+      await connectGa(projectName, { propertyId: propertyId.trim(), keyJson, expectedRevision })
       // Trigger an initial sync so the user sees data immediately
       try {
         await triggerGaSync(projectName)
@@ -65,7 +75,13 @@ export function Ga4ServiceAccountForm({ projectName, onConnected }: { projectNam
       }
       onConnected()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to connect Google Analytics')
+      const { message, details } = extractApiErrorInfo(err, 'Failed to connect Google Analytics')
+      setError(message)
+      if (details?.reason === 'ga4-connection-changed') {
+        // The page now shows what someone else connected, and this form can go with it, so the reason stands apart.
+        addToast({ title: 'Google Analytics was not connected', detail: message, tone: 'caution' })
+        await Promise.all([invalidateProjectQueryDomain(queryClient, 'ga'), invalidateProjectQueryDomain(queryClient, 'google')])
+      }
     } finally {
       setConnecting(false)
     }
