@@ -1071,10 +1071,12 @@ traffic counts the rows of the engine's operator (OpenAI for `chatgpt`, Google
 for `gemini`, Microsoft for `copilot`), each kind in its usual figure
 (Googlebot stays a search-engine crawler under `gemini`), and cited answers
 count the answers of its sweep providers (`chatgpt`: `openai`, `cdp:chatgpt`
-and `cloro:chatgpt`; `gemini`: `gemini` and `cloro:gemini`; `meta-ai`: `muse`). A figure the operator has no bot or
-referrer for is null, and so is every `citedAnswers` for an engine no sweep
-provider answers as (`copilot`, `grok`, `deepseek`, `phind`, `you-com`): not
-measured, never 0. `scope.engine` names the operator and providers, and the
+and `cloro:chatgpt`; `gemini`: `gemini` and `cloro:gemini`; `meta-ai`: `muse`). A traffic
+figure is null if the operator has no matching bot or referrer or the
+selected sources cannot verify a signature-only agent. For `grok`, check
+when the Worker was upgraded before interpreting a zero in `aiUserFetchHits`.
+Every `citedAnswers` is null for an engine with no sweep provider
+(`copilot`, `grok`, `deepseek`, `phind`, `you-com`). `scope.engine` names the operator and providers, and the
 cursor binds the engine. Before reading a zero,
 check `traffic.coverageStart`, `traffic.recordedThrough`, `traffic.partialFrom`
 (from that hour at least one selected source has not reported: one whose

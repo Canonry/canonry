@@ -519,7 +519,10 @@ describe('GET /projects/:name/traffic/pages', () => {
     db.insert(trafficSources).values({
       id: 'signed', projectId, sourceType: 'cloudflare', displayName: 'Worker', status: 'paused', createdAt: WRITTEN, updatedAt: WRITTEN,
     }).run()
-    const grok = () => readBody(`${WINDOW}&engine=grok`).then(body => body.traffic.aiUserFetchHits)
+    async function grok(sourceId?: string) {
+      const scope = sourceId ? `&sourceId=${sourceId}` : ''
+      return (await readBody(`${WINDOW}&engine=grok${scope}`)).traffic.aiUserFetchHits
+    }
     expect(await grok()).toBeNull()
     db.update(trafficSources).set({
       status: 'connected', createdAt: SINCE, lastSyncedAt: hour(5), lastWorkerVersion: '1.1.0+page-views',
@@ -531,7 +534,20 @@ describe('GET /projects/:name/traffic/pages', () => {
     expect(await grok()).toBeNull()
     userFetch('/shop', 2, 200, hour(3), 'signed', { botId: 'xai-grok-browser', operator: 'xAI' })
     expect(await grok()).toBe(2)
-    expect((await readBody(`${WINDOW}&engine=grok&sourceId=edge`)).traffic.aiUserFetchHits).toBeNull()
+    expect(await grok('edge')).toBeNull()
+
+    // A reset advanced lastSyncedAt into the window but the last actual pull
+    // was before it. Only a new pull can establish a measured zero.
+    db.insert(trafficSources).values({
+      id: 'queue', projectId, sourceType: 'cloudflare', displayName: 'Worker queue', status: 'connected',
+      configJson: { deliveryMode: 'queue-pull', queueId: 'queue-1' }, lastWorkerVersion: '1.2.0',
+      createdAt: '2026-09-01T00:00:00.000Z', updatedAt: hour(5), lastSyncedAt: hour(5),
+      queueBacklogCount: 0, queueBacklogObservedAt: '2026-09-30T23:00:00.000Z',
+    }).run()
+    expect(await grok('queue')).toBeNull()
+    db.update(trafficSources).set({ lastSyncedAt: hour(6), queueBacklogObservedAt: hour(6) }).where(eq(trafficSources.id, 'queue')).run()
+    expect(await grok('queue')).toBe(0)
+
     // A Microsoft row of a kind no rule gives Microsoft now (an AI crawler an older rule knew):
     // AI crawling is not measured for Copilot, so it adds no row and no figure.
     crawler('/legacy', 'microsoft-retired-bot', 4, { operator: 'Microsoft' })

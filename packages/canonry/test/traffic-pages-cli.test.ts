@@ -327,10 +327,10 @@ describe('canonry traffic pages', () => {
     pages: response.pages.map((entry) => ({ ...entry, searchEngineCrawlerHits: null, redirectHops: { ...entry.redirectHops, searchEngineCrawler: null } })),
   } satisfies TrafficPagesResponse
 
-  it('format=text names what stands for the engine in each half, and shows — for a figure its operator has no bot or referrer for', async () => {
+  it('format=text names what stands for the engine in each half and explains unmeasured figures without assuming a cause', async () => {
     mockTrafficPages.mockResolvedValueOnce(chatgpt)
     const { out } = await captureConsole(() => trafficPages('demo', { engine: 'chatgpt' }))
-    expect(out).toContain("  Engine ChatGPT: traffic from OpenAI's bots and referrals; cited answers from openai, cdp:chatgpt, cloro:chatgpt. A — marks a figure OpenAI has no bot or referrer for: not measured.")
+    expect(out).toContain("  Engine ChatGPT: traffic from OpenAI's bots and referrals; cited answers from openai, cdp:chatgpt, cloro:chatgpt. A dash (—) marks an unmeasured figure.")
     expect(out).toContain('  AI crawler hits:              20  (17 verified)')
     expect(out).toContain('  Search-engine crawler hits:   —')
     expect(out).toContain('  Redirect hops, counted apart: AI crawler 2 · search engines — · user fetches 1 · referrals 2')
@@ -345,6 +345,7 @@ describe('canonry traffic pages', () => {
     } satisfies TrafficPagesResponse)
     const gemini = (await captureConsole(() => trafficPages('demo', { engine: 'gemini' }))).out
     expect(gemini).toContain("  Engine Gemini: traffic from Google's bots and referrals; cited answers from gemini.")
+    expect(gemini).not.toContain('A dash (—) marks an unmeasured figure.')
     expect(gemini).toContain('  Cited answers: 2 sweeps with a Gemini answer in window, latest 2026-10-06T12:00:00.000Z; answers with captured pages: non-brand 3 · branded 2 · unclassified 1')
   })
 
@@ -369,7 +370,7 @@ describe('canonry traffic pages', () => {
       })],
     } satisfies TrafficPagesResponse)
     const copilot = (await captureConsole(() => trafficPages('demo', { engine: 'copilot' }))).out
-    expect(copilot).toContain("  Engine Copilot: traffic from Microsoft's bots and referrals. A — marks a figure Microsoft has no bot or referrer for: not measured.")
+    expect(copilot).toContain("  Engine Copilot: traffic from Microsoft's bots and referrals. A dash (—) marks an unmeasured figure.")
     expect(copilot).toContain('  AI crawler hits:              —')
     expect(copilot).toContain('  AI user fetches:              —')
     expect(copilot).toContain('  AI referral arrivals:         2  (organic 2 · paid 0)')

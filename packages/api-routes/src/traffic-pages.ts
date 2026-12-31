@@ -125,8 +125,8 @@ const EVERY_KIND: OperatorTrafficKinds = { aiCrawler: true, searchEngineCrawler:
 
 /**
  * The published figures: a count where `kinds` says rows of its kind can be
- * read, and null where the engine's operator runs nothing of that kind, so
- * an unmeasured figure never reads as 0.
+ * read, and null where the operator or selected sources cannot supply a
+ * figure, so an unmeasured figure never reads as 0.
  */
 function publishedFigures(counts: TrafficCounts, kinds: OperatorTrafficKinds): TrafficFigures {
   const measured = (kind: boolean, value: number) => (kind ? value : null)
@@ -348,7 +348,7 @@ function reportsSignatures(source: SelectedSource, since: number, until: number)
   return signedWorkerInWindow(
     source.status === TrafficSourceStatuses.connected,
     isStrictSemver(version) && compareSemver(version, '1.2.0') >= 0,
-    Date.parse(source.createdAt), Date.parse(source.lastSyncedAt ?? ''), since, until,
+    Date.parse(source.createdAt), syncedMsOf(source), since, until,
   )
 }
 

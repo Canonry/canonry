@@ -1455,15 +1455,15 @@ function printTrafficPages(project: string, result: TrafficPagesResponse): void 
     const answers = engine.sweepProviders.length > 0 ? `; cited answers from ${engine.sweepProviders.join(', ')}` : ''
     const unmeasured = [traffic.aiCrawlerHits, traffic.searchEngineCrawlerHits, traffic.aiUserFetchHits, traffic.aiReferralArrivals]
       .some((value) => value === null)
-    const legend = unmeasured ? ` A — marks a figure ${engine.operator} has no bot or referrer for: not measured.` : ''
+    const legend = unmeasured ? ' A dash (—) marks an unmeasured figure.' : ''
     console.log(`  Engine ${engine.label}: traffic from ${engine.operator}'s bots and referrals${answers}.${legend}`)
   }
   if (scope.mode === TrafficPagesScopeModes.advanced) {
     console.log(`  Advanced portfolio, plan revision ${scope.planRevision ?? '?'}: project-wide, because traffic rows keep no host (no Property, Target or market split)`)
   }
 
-  // A figure the engine's operator has no bot or referrer for is null, and so
-  // is a cited figure nothing measured: not measured, never 0.
+  // The API marks unmeasured figures null, including signature-only agents
+  // outside the selected sources' coverage.
   const figure = (value: number | null) => (value === null ? '—' : String(value))
   const line = (label: string, value: string) => console.log(`  ${label.padEnd(30)}${value}`)
   line('AI crawler hits:', traffic.aiCrawlerHits === null ? '—' : `${traffic.aiCrawlerHits}  (${figure(traffic.aiCrawlerVerifiedHits)} verified)`)

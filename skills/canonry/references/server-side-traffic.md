@@ -1406,6 +1406,11 @@ schema change, the stored rollups are untouched.
 | `cnry doctor --project <name>` | Source health checks, including last-observed Worker drift for direct and Queue sources plus Queue local credential/sync state |
 | MCP toolkit `traffic` | Read per-page evidence with `canonry_traffic_pages`, import log text with `canonry_traffic_import`, or set up and sync pull sources. Connect Cloudflare through the local CLI to keep Worker secrets out of MCP transcripts. |
 
+For `traffic pages --engine grok`, a dash (`null` in JSON) means unmeasured.
+A Queue reset cannot extend coverage without a pull. Check when verification
+was deployed before interpreting a zero. Canonry stores only the latest
+reported Worker version.
+
 Traffic analytics aggregates every matching stored row before limiting ranked
 paths. A zero count means no matching events were stored for that metric and
 window; it does not prove source sync or measurement coverage. Preserve
