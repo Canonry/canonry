@@ -6349,6 +6349,40 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `ALTER TABLE traffic_sources ADD COLUMN web_bot_auth_coverage_started_at TEXT`,
     ],
   },
+  {
+    version: 248,
+    name: 'social-stats-tables',
+    // New tables only: there is nothing to backfill, because platforms keep no
+    // history of a post's totals.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS social_posts (
+        id           TEXT PRIMARY KEY,
+        project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        platform     TEXT NOT NULL,
+        account_id   TEXT NOT NULL,
+        post_id      TEXT NOT NULL,
+        published_at TEXT NOT NULL,
+        url          TEXT,
+        text         TEXT,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_social_posts_unique ON social_posts(project_id, platform, account_id, post_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_social_posts_published ON social_posts(project_id, published_at)`,
+      `CREATE TABLE IF NOT EXISTS social_post_readings (
+        social_post_id TEXT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,
+        date           TEXT NOT NULL,
+        read_at        TEXT NOT NULL,
+        views          INTEGER,
+        viewers        INTEGER,
+        clicks         INTEGER,
+        reactions      INTEGER,
+        comments       INTEGER,
+        shares         INTEGER,
+        PRIMARY KEY (social_post_id, date)
+      )`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

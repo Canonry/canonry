@@ -11,6 +11,7 @@ import type { BingConnectionStore } from '../src/bing.js'
 import type { GoogleMarketingDoctorInputResolver } from '../src/doctor/checks/google-marketing.js'
 import { apiRoutes, type GoogleConnectionStore } from '../src/index.js'
 import type { CloudflareTrafficCredentialStore } from '../src/traffic.js'
+import type { SocialStatsCredentialStore } from '../src/social-stats.js'
 import type { WebAnalyticsCredentialStore } from '../src/web-analytics.js'
 
 const STORED_AT = '2026-03-01T00:00:00.000Z'
@@ -24,7 +25,7 @@ const calendarStep = 'It takes only a whole number of days from 1 to 3650, a sta
 let db: DatabaseClient
 let app: FastifyInstance
 /** The integrations connected for `example`. */
-let connected: Set<'gsc' | 'ga4' | 'bing' | 'gbp' | 'ads' | 'google-ads' | 'gtm' | 'web-analytics'>
+let connected: Set<'gsc' | 'ga4' | 'bing' | 'gbp' | 'ads' | 'google-ads' | 'gtm' | 'web-analytics' | 'social-stats'>
 /** The two things a sync needs of a source. OpenAI ads: the account row and its key. Tag Manager: an account and a container. The others need one. */
 let has: { first: boolean; second: boolean }
 /** When Google Ads and Tag Manager last stored a snapshot. */
@@ -77,6 +78,12 @@ const getGoogleMarketingDoctorInput: GoogleMarketingDoctorInputResolver = ({ pro
     gtm: project?.name === 'example' && connected.has('gtm') ? { ...grant, latestSnapshotAt: snapshotAt.gtm, selectedAccountId: pick(has.first), selectedContainerId: pick(has.second), selectedWorkspaceId: null } : null,
   }
 }
+const socialStatsCredentialStore: SocialStatsCredentialStore = {
+  list: () => [],
+  hasConnection: projectId => projectId === 'example' && connected.has('social-stats') && has.first && has.second,
+  upsert: () => undefined,
+  delete: () => false,
+}
 const webAnalyticsCredentialStore: WebAnalyticsCredentialStore = {
   // As the server's store answers once config.yaml is edited under it: only what it already knew is left.
   get: () => { throw new Error('The web analytics connection changed.') },
@@ -103,7 +110,7 @@ beforeEach(async () => {
   bingAccess = bingKey
   app = Fastify()
   app.register(apiRoutes, {
-    db, skipAuth: true, googleConnectionStore, bingConnectionStore, cloudflareTrafficCredentialStore, adsCredentialStore, getGoogleMarketingDoctorInput, webAnalyticsCredentialStore,
+    db, skipAuth: true, googleConnectionStore, bingConnectionStore, cloudflareTrafficCredentialStore, adsCredentialStore, getGoogleMarketingDoctorInput, webAnalyticsCredentialStore, socialStatsCredentialStore,
   })
   await app.ready()
 })
@@ -566,6 +573,7 @@ it('asks for a schedule for every other source a data refresh covers, unless som
     ['google-ads', 'google-ads-sync', 'Google Ads'],
     ['gtm', 'gtm-sync', 'Tag Manager'],
     ['web-analytics', 'web-analytics-sync', 'web analytics'],
+    ['social-stats', 'social-stats-sync', 'social stats'],
   ] as const
   const give = (first: boolean, second: boolean) => {
     has = { first, second }

@@ -21,8 +21,8 @@ import type { CdpScreenshotResultDto, CdpStatusDto, CitationState, ComputedTrans
 import { getApiV1McpProfile } from '@canonry/canonry-api-client'
 import type { IndexNowKeyRemoveResponseDto, IndexNowKeySetRequest, IndexNowStatusDto, IndexNowSubmissionsResponseDto, IndexNowSubmitRequest, IndexNowSubmitResponseDto } from '@canonry/canonry-contracts'
 import { deleteApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnowSubmissions, postApiV1ProjectsByNameIndexnowSubmit, putApiV1ProjectsByNameIndexnow } from '@canonry/canonry-api-client'
-import type { WebAnalyticsAiReferralsResponse, WebAnalyticsConnectRequest, WebAnalyticsConnectResponse, WebAnalyticsDisconnectResponse, WebAnalyticsProvidersResponse, WebAnalyticsStatusResponse, WebAnalyticsSyncRequest, WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
-import { deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider, getApiV1ProjectsByNameWebAnalyticsAiReferrals, getApiV1ProjectsByNameWebAnalyticsStatus, getApiV1WebAnalyticsProviders, postApiV1ProjectsByNameWebAnalyticsConnect, postApiV1ProjectsByNameWebAnalyticsSync } from '@canonry/canonry-api-client'
+import type { WebAnalyticsAiReferralsResponse, WebAnalyticsConnectRequest, WebAnalyticsConnectResponse, WebAnalyticsDisconnectResponse, WebAnalyticsProvidersResponse, WebAnalyticsStatusResponse, WebAnalyticsSyncRequest, SocialStatsSyncRequest, SocialStatsSyncResponse, WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
+import { deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider, getApiV1ProjectsByNameWebAnalyticsAiReferrals, getApiV1ProjectsByNameWebAnalyticsStatus, getApiV1WebAnalyticsProviders, postApiV1ProjectsByNameSocialStatsSync, postApiV1ProjectsByNameWebAnalyticsConnect, postApiV1ProjectsByNameWebAnalyticsSync } from '@canonry/canonry-api-client'
 import type { MetricsWindow, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameTrends } from '@canonry/canonry-api-client'
 import type { AgentJourneyDetailResponse, AgentJourneysQuery, AgentJourneysResponse, JourneyDetailQuery, JourneyDetailResponse, JourneySummaryQuery, JourneySummaryResponse, JourneysQuery, JourneysResponse } from '@canonry/canonry-contracts'
@@ -4697,6 +4697,12 @@ export class ApiClient {
   async webAnalyticsSync(project: string, body: WebAnalyticsSyncRequest = {}): Promise<WebAnalyticsSyncResponse> {
     return this.invoke<WebAnalyticsSyncResponse>(() =>
       postApiV1ProjectsByNameWebAnalyticsSync({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async socialStatsSync(project: string, body: SocialStatsSyncRequest = {}): Promise<SocialStatsSyncResponse> {
+    return this.invoke<SocialStatsSyncResponse>(() =>
+      postApiV1ProjectsByNameSocialStatsSync({ client: this.heyClient, path: { name: project }, body }),
     )
   }
 

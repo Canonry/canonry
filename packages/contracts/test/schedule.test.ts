@@ -3,7 +3,7 @@ import { calendarRecurrenceSchema, isLegacyRefreshSchedule, nextScheduleUpdatedA
 
 describe('schedulableRunKindSchema', () => {
   it('lists schedulable run kinds in CLI help order', () => {
-    const kinds = ['answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync', 'gsc-sync', 'bing-inspect-sitemap', 'bing-sync', 'ga-sync', 'google-ads-sync', 'gtm-sync', 'web-analytics-sync']
+    const kinds = ['answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync', 'gsc-sync', 'bing-inspect-sitemap', 'bing-sync', 'ga-sync', 'google-ads-sync', 'gtm-sync', 'web-analytics-sync', 'social-stats-sync']
     expect(schedulableRunKindSchema.options).toEqual(kinds)
   })
 })

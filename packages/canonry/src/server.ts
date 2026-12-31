@@ -164,6 +164,7 @@ import {
   upsertGa4Connection,
   removeGa4Connection,
 } from "./ga4-config.js";
+import { createSocialStatsCredentialStore } from "./social-stats-config.js";
 import { createWebAnalyticsCredentialStore } from "./web-analytics-config.js";
 import {
   getCloudRunConnection,
@@ -1493,6 +1494,11 @@ export async function createServer(opts: {
     (patch, expectedWebAnalytics) => persistConfigPatch(patch, { expectedWebAnalytics }),
     persistedConfigPath,
   );
+  const socialStatsCredentialStore = createSocialStatsCredentialStore(
+    opts.config,
+    patch => persistConfigPatch(patch, { editsSocialStats: true }),
+    persistedConfigPath,
+  );
   const prepareProjectCredentialDelete = (projectId: string): (() => void) | undefined => {
     // Persist removal before deleting the SQLite project. If the transaction
     // fails, restore the credentials; if restoration cannot be saved, keep
@@ -1504,7 +1510,23 @@ export async function createServer(opts: {
       refreshIndexNowKeys(opts.config, persistedConfigPath);
     }
     const previousIndexNow = opts.config.indexnow;
-    const restoreWebAnalytics = webAnalyticsCredentialStore.prepareProjectDelete(projectId);
+    const undoWebAnalytics = webAnalyticsCredentialStore.prepareProjectDelete(projectId);
+    let undoSocialStats: (() => void) | undefined;
+    try {
+      undoSocialStats = socialStatsCredentialStore.prepareProjectDelete(projectId);
+    } catch (error) {
+      undoWebAnalytics?.();
+      throw error;
+    }
+    const restoreSources = undoWebAnalytics || undoSocialStats
+      ? () => {
+          try {
+            undoWebAnalytics?.();
+          } finally {
+            undoSocialStats?.();
+          }
+        }
+      : undefined;
     const restore = () => {
       if (opts.config.googleAds) opts.config.googleAds.connections = previousGoogleAdsConnections;
       if (opts.config.gtm) opts.config.gtm.connections = previousGtmConnections;
@@ -1515,7 +1537,7 @@ export async function createServer(opts: {
     const removedGtm = removeGtmConnection(opts.config, projectId);
     const removedWebflow = removeWebflowProjectConnections(opts.config, id => id === projectId);
     const removedIndexNow = removeIndexNowKey(opts.config, projectId);
-    if (!removedGoogleAds && !removedGtm && !removedWebflow && !removedIndexNow) return restoreWebAnalytics;
+    if (!removedGoogleAds && !removedGtm && !removedWebflow && !removedIndexNow) return restoreSources;
 
     const afterRemoval = opts.config.indexnow;
     const persistCredentials = (expected: CanonryConfig["indexnow"]) => persistConfigPatch({
@@ -1528,7 +1550,7 @@ export async function createServer(opts: {
       persistCredentials(previousIndexNow);
     } catch (error) {
       restore();
-      restoreWebAnalytics?.();
+      restoreSources?.();
       throw error;
     }
 
@@ -1543,7 +1565,7 @@ export async function createServer(opts: {
         removeIndexNowKey(opts.config, projectId);
         throw error;
       } finally {
-        restoreWebAnalytics?.();
+        restoreSources?.();
       }
     };
   };
@@ -3522,7 +3544,7 @@ export async function createServer(opts: {
     onOutcome: handleRouteOutcome,
     db: opts.db,
     claimScheduledSync,
-    canContinueScheduledWebAnalyticsSync: () => refreshQueue.canStart(),
+    canContinueScheduledSync: () => refreshQueue.canStart(),
     sentiment: {
       install: sentimentInstall,
       previewSecret: opts.config.apiKey,
@@ -4003,6 +4025,7 @@ export async function createServer(opts: {
     webflowConnectionStore,
     ga4CredentialStore,
     webAnalyticsCredentialStore,
+    socialStatsCredentialStore,
     cloudRunCredentialStore,
     wordpressTrafficCredentialStore,
     vercelTrafficCredentialStore,

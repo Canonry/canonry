@@ -10,7 +10,7 @@ import { AGENT_REASONING_LEVELS, agentAllowViewersSchema, agentModelSchema, agen
 import type { AgentReasoningLevel, SentimentInstallConfigInput } from '@canonry/canonry-config'
 import { isChatGptTokenKey, AGENT_PROVIDER_IDS, ProviderNames, isRetiredAgentProviderId } from '@canonry/canonry-contracts'
 import { seoInstallConfigSchema, type SeoInstallConfig } from '@canonry/canonry-config'
-import type { AgentProviderId, EmbedConfigEntry, GoogleApp, ProviderBatchConfig, ProviderPricing, ProviderQuotaPolicy, SchedulableRunKind, WebflowConnectionRecord } from '@canonry/canonry-contracts'
+import type { AgentProviderId, EmbedConfigEntry, GoogleApp, ProviderBatchConfig, ProviderPricing, ProviderQuotaPolicy, SchedulableRunKind, SocialPlatform, WebflowConnectionRecord } from '@canonry/canonry-contracts'
 import type { BingGrant } from '@canonry/canonry-integration-bing'
 import { isAgentModelAccepted } from './agent/providers.js'
 import { CliError } from './cli-error.js'
@@ -159,6 +159,28 @@ export interface WebAnalyticsConnectionConfigEntry {
 
 export interface WebAnalyticsConfigEntry {
   connections?: WebAnalyticsConnectionConfigEntry[]
+}
+
+/**
+ * One social account whose own posts a project reads. Bound to the immutable
+ * `projects.id`; `projectName` is descriptive only. `credentials` holds the
+ * platform's secrets and never leaves config.yaml.
+ */
+export interface SocialStatsConnectionConfigEntry {
+  projectId: string
+  projectName: string
+  platform: SocialPlatform
+  accountId: string
+  accountName: string
+  /** The Property of an Advanced portfolio the account belongs to. */
+  targetKey?: string
+  credentials: Record<string, string>
+  connectedAt: string
+  updatedAt: string
+}
+
+export interface SocialStatsConfigEntry {
+  connections?: SocialStatsConnectionConfigEntry[]
 }
 
 export type CloudRunAuthMode = 'oauth' | 'service-account'
@@ -612,6 +634,7 @@ export interface CanonryConfig {
   ga4?: Ga4ConfigEntry
   /** Web analytics providers (Amplitude first), per project. Secrets stay here, never in the database. */
   webAnalytics?: WebAnalyticsConfigEntry
+  socialStats?: SocialStatsConfigEntry
   cloudRun?: CloudRunConfigEntry
   wordpress?: WordpressConfigEntry
   webflow?: WebflowConfigEntry
@@ -1188,6 +1211,8 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
   if (onDisk) {
     if (onDisk.webAnalytics) merged.webAnalytics = onDisk.webAnalytics
     else delete merged.webAnalytics
+    if (onDisk.socialStats) merged.socialStats = onDisk.socialStats
+    else delete merged.socialStats
     if (process.env.CANONRY_PORT?.trim() || onDisk.basePath) {
       merged.apiUrl = onDisk.apiUrl
     }
@@ -1222,6 +1247,8 @@ export function saveConfigPatch(
     expectedIndexNow?: Pick<CanonryConfig, 'indexnow'>
     /** Only the scoped web analytics editor supplies its just-read disk section. */
     expectedWebAnalytics?: Pick<CanonryConfig, 'webAnalytics'>
+    /** Only the social account editor, which has just read the section from disk, may change it. */
+    editsSocialStats?: boolean
     /** Exact replacement for one connection; null removes it, including legacy Gemini credentials. */
     providerReplacement?: { name: string; entry: ProviderConfigEntry | null }
   } = {},
@@ -1286,6 +1313,11 @@ export function saveConfigPatch(
     // An unrelated server patch can carry a stale startup snapshot.
     if (base.webAnalytics) merged.webAnalytics = base.webAnalytics
     else delete merged.webAnalytics
+  }
+  if (baseRead && !options.editsSocialStats) {
+    // An unrelated server patch can carry a stale startup snapshot.
+    if (base.socialStats) merged.socialStats = base.socialStats
+    else delete merged.socialStats
   }
 
   // A full startup snapshot can restore a damaged file. Only first-time

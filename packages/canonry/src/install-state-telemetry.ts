@@ -141,6 +141,7 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
   }
   if ((config.wordpress?.connections?.length ?? 0) > 0) connected.add(IntegrationNames.wordpress)
   if ((config.webAnalytics?.connections?.length ?? 0) > 0) connected.add(IntegrationNames.web_analytics)
+  if ((config.socialStats?.connections?.length ?? 0) > 0) connected.add(IntegrationNames.social_stats)
   if (backlinkSources > 0 || sources.isBacklinksInstalled()) connected.add(IntegrationNames.backlinks)
   if (webhooks > 0) connected.add(IntegrationNames.webhook)
   if (agentWebhooks > 0) connected.add(IntegrationNames.agent_webhook)

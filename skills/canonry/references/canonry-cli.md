@@ -949,6 +949,7 @@ Set one schedule per job in **Settings → Scheduled runs** for a Simple or Adva
 | Google Ads sync | `google-ads-sync` |
 | Google Tag Manager sync | `gtm-sync` |
 | Web analytics sync | `web-analytics-sync` |
+| Social post stats sync | `social-stats-sync` |
 
 A new dedicated schedule takes over its job from the combined `data-refresh` while enabled. Pause or remove it to return the job to the next combined refresh.
 

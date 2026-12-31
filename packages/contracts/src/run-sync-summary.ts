@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { socialPlatformSchema } from './social-platform.js'
 
 /**
  * Why a Cloudflare Queue sync stopped pulling.
@@ -122,9 +123,24 @@ export const webAnalyticsSyncSummarySchema = z.object({
 })
 export type WebAnalyticsSyncSummary = z.infer<typeof webAnalyticsSyncSummarySchema>
 
+/** What one account's social stats sync stored, recorded when it completes. */
+export const socialStatsSyncSummarySchema = z.object({
+  type: z.literal('social-stats'),
+  platform: socialPlatformSchema,
+  /** The platform's id for the account. */
+  accountId: z.string(),
+  /** Posts published from this time on were read (UTC ISO). */
+  since: z.string(),
+  /** Posts read, each with a reading stored. */
+  posts: count,
+  /** Of those, posts not stored before. */
+  newPosts: count,
+})
+export type SocialStatsSyncSummary = z.infer<typeof socialStatsSyncSummarySchema>
+
 /**
  * What a sync run did, by source kind. Recorded only by syncs that report
  * one; other runs omit it.
  */
-export const runSyncSummarySchema = z.discriminatedUnion('type', [cloudflareQueueDrainSummarySchema, gscSyncSummarySchema, webAnalyticsSyncSummarySchema])
+export const runSyncSummarySchema = z.discriminatedUnion('type', [cloudflareQueueDrainSummarySchema, gscSyncSummarySchema, webAnalyticsSyncSummarySchema, socialStatsSyncSummarySchema])
 export type RunSyncSummary = z.infer<typeof runSyncSummarySchema>

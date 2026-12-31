@@ -32,6 +32,7 @@ import { hasOneScheduleTiming, oneScheduleTimingMessage } from './schedule-timin
 export const schedulableRunKindSchema = z.enum([
   'answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync',
   'gsc-sync', 'bing-inspect-sitemap', 'bing-sync', 'ga-sync', 'google-ads-sync', 'gtm-sync', 'web-analytics-sync',
+  'social-stats-sync',
 ])
 export type SchedulableRunKind = z.infer<typeof schedulableRunKindSchema>
 export const SchedulableRunKinds = schedulableRunKindSchema.enum
@@ -49,6 +50,7 @@ export const refreshKinds = [
   SchedulableRunKinds['gsc-sync'], SchedulableRunKinds['bing-sync'], SchedulableRunKinds['bing-inspect-sitemap'],
   SchedulableRunKinds['ga-sync'], SchedulableRunKinds['gbp-sync'], SchedulableRunKinds['ads-sync'],
   SchedulableRunKinds['google-ads-sync'], SchedulableRunKinds['gtm-sync'], SchedulableRunKinds['web-analytics-sync'],
+  SchedulableRunKinds['social-stats-sync'],
 ] as const
 export type RefreshKind = typeof refreshKinds[number]
 
@@ -59,7 +61,7 @@ export function isRefreshKind(kind: string): kind is RefreshKind {
 /** A refresh kind that legacy schedulers never knew, so its timer lives in integration_schedules. */
 export type IndependentRefreshKind = Exclude<RefreshKind, typeof SchedulableRunKinds['gbp-sync'] | typeof SchedulableRunKinds['ads-sync']>
 
-/** These seven kinds were unknown to legacy schedulers. GBP and OpenAI Ads already had dedicated timers.
+/** These kinds were unknown to legacy schedulers. GBP and OpenAI Ads already had dedicated timers.
  * It takes any string, like isRefreshKind, because it classifies stored rows and config values. */
 export function isIndependentRefreshKind(kind: string): kind is IndependentRefreshKind {
   return isRefreshKind(kind) && !isLegacyRefreshSchedule(kind)

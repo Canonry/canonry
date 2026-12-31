@@ -82,3 +82,19 @@ test('web analytics receipts bind all Property connections independent of config
   east.targetKey = 'harborline-southeast'
   expect(revision()).not.toBe(initial)
 })
+
+test('a social stats receipt follows the connected accounts, not their keys or order', () => {
+  const { db, config } = setup()
+  const page = {
+    projectId: PROJECT, projectName: 'harborline', platform: 'facebook' as const, accountId: '111', accountName: 'Harborline',
+    credentials: { accessToken: 'test-key' }, connectedAt: NOW, updatedAt: NOW,
+  }
+  const second = { ...page, accountId: '222' }
+  config.socialStats = { connections: [page, second] }
+  const revision = () => refreshRevision(db, PROJECT, RunKinds['social-stats-sync'], DOMAIN, config)
+  const initial = revision()
+  config.socialStats.connections = [second, { ...page, credentials: { accessToken: 'renewed' }, updatedAt: LATER }]
+  expect(revision()).toBe(initial)
+  config.socialStats.connections = [second]
+  expect(revision()).not.toBe(initial)
+})

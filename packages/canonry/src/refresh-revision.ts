@@ -83,5 +83,8 @@ function refreshScope(db: DatabaseClient, projectId: string, kind: RefreshKind, 
         conn.provider, conn.targetKey ?? null, conn.revision ?? null, conn.connectedAt,
       ])).sort()]
     }
+    case RunKinds['social-stats-sync']:
+      return (config.socialStats?.connections ?? []).filter(conn => conn.projectId === projectId)
+        .map(conn => JSON.stringify([conn.platform, conn.accountId, conn.connectedAt])).sort()
   }
 }

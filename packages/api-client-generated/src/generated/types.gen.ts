@@ -6081,7 +6081,7 @@ export type ProjectOverviews = Array<{
             sourceId?: string | null;
             id: string;
             projectId: string;
-            kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+            kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
             status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
             trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
             measurementPlanVersionId?: string | null;
@@ -6171,6 +6171,13 @@ export type ProjectOverviews = Array<{
                 aiReferralCount: number;
                 requests: number;
                 breakdownCapped: boolean;
+            } | {
+                type: 'social-stats';
+                platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+                accountId: string;
+                since: string;
+                posts: number;
+                newPosts: number;
             };
             createdAt: string;
             snapshots?: Array<{
@@ -9250,7 +9257,7 @@ export type InstanceStatusDto = {
         integrations: Array<{
             integration: 'gsc' | 'ga' | 'gbp' | 'bing' | 'bing-search' | 'ads' | 'google-ads' | 'gtm' | 'traffic';
             label: string;
-            runKind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+            runKind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
             sourceId: string | null;
             state: 'ok' | 'failing' | 'stale' | 'never-synced';
             lastSuccessAt: string | null;
@@ -12498,7 +12505,7 @@ export type LatestProjectRunDto = {
         sourceId?: string | null;
         id: string;
         projectId: string;
-        kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+        kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
         status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
         trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
         measurementPlanVersionId?: string | null;
@@ -12588,6 +12595,13 @@ export type LatestProjectRunDto = {
             aiReferralCount: number;
             requests: number;
             breakdownCapped: boolean;
+        } | {
+            type: 'social-stats';
+            platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+            accountId: string;
+            since: string;
+            posts: number;
+            newPosts: number;
         };
         createdAt: string;
         snapshots?: Array<{
@@ -12866,7 +12880,7 @@ export type TriggerAllRunsResponse = Array<{
     sourceId?: string | null;
     id: string;
     projectId: string;
-    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
     status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
     trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
     measurementPlanVersionId?: string | null;
@@ -12956,6 +12970,13 @@ export type TriggerAllRunsResponse = Array<{
         aiReferralCount: number;
         requests: number;
         breakdownCapped: boolean;
+    } | {
+        type: 'social-stats';
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        accountId: string;
+        since: string;
+        posts: number;
+        newPosts: number;
     };
     createdAt: string;
     projectName: string;
@@ -17971,7 +17992,7 @@ export type ProjectOverviewDto = {
             sourceId?: string | null;
             id: string;
             projectId: string;
-            kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+            kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
             status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
             trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
             measurementPlanVersionId?: string | null;
@@ -18061,6 +18082,13 @@ export type ProjectOverviewDto = {
                 aiReferralCount: number;
                 requests: number;
                 breakdownCapped: boolean;
+            } | {
+                type: 'social-stats';
+                platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+                accountId: string;
+                since: string;
+                posts: number;
+                newPosts: number;
             };
             createdAt: string;
             snapshots?: Array<{
@@ -20077,7 +20105,7 @@ export type RunDetailDto = {
     sourceId?: string | null;
     id: string;
     projectId: string;
-    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
     status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
     trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
     measurementPlanVersionId?: string | null;
@@ -20167,6 +20195,13 @@ export type RunDetailDto = {
         aiReferralCount: number;
         requests: number;
         breakdownCapped: boolean;
+    } | {
+        type: 'social-stats';
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        accountId: string;
+        since: string;
+        posts: number;
+        newPosts: number;
     };
     createdAt: string;
     snapshots?: Array<{
@@ -20456,7 +20491,7 @@ export type RunDto = {
     sourceId?: string | null;
     id: string;
     projectId: string;
-    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
     status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
     trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
     measurementPlanVersionId?: string | null;
@@ -20546,6 +20581,13 @@ export type RunDto = {
         aiReferralCount: number;
         requests: number;
         breakdownCapped: boolean;
+    } | {
+        type: 'social-stats';
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        accountId: string;
+        since: string;
+        posts: number;
+        newPosts: number;
     };
     createdAt: string;
 };
@@ -20562,7 +20604,7 @@ export type RunsAttentionDto = {
             sourceId?: string | null;
             id: string;
             projectId: string;
-            kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+            kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
             status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
             trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
             measurementPlanVersionId?: string | null;
@@ -20652,13 +20694,20 @@ export type RunsAttentionDto = {
                 aiReferralCount: number;
                 requests: number;
                 breakdownCapped: boolean;
+            } | {
+                type: 'social-stats';
+                platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+                accountId: string;
+                since: string;
+                posts: number;
+                newPosts: number;
             };
             createdAt: string;
         };
     }>;
 };
 
-export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync' | 'gsc-sync' | 'bing-inspect-sitemap' | 'bing-sync' | 'ga-sync' | 'google-ads-sync' | 'gtm-sync' | 'web-analytics-sync';
+export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync' | 'gsc-sync' | 'bing-inspect-sitemap' | 'bing-sync' | 'ga-sync' | 'google-ads-sync' | 'gtm-sync' | 'web-analytics-sync' | 'social-stats-sync';
 
 export type CalendarRecurrence = {
     everyDays: number;
@@ -23616,6 +23665,13 @@ export type TrafficSourceDetailDto = {
             aiReferralCount: number;
             requests: number;
             breakdownCapped: boolean;
+        } | {
+            type: 'social-stats';
+            platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+            accountId: string;
+            since: string;
+            posts: number;
+            newPosts: number;
         };
     } | null;
 };
@@ -23802,6 +23858,13 @@ export type TrafficStatusResponse = {
                 aiReferralCount: number;
                 requests: number;
                 breakdownCapped: boolean;
+            } | {
+                type: 'social-stats';
+                platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+                accountId: string;
+                since: string;
+                posts: number;
+                newPosts: number;
             };
         } | null;
     }>;
@@ -24254,6 +24317,101 @@ export type VisibilityStatsDto = {
             };
         }>;
     };
+};
+
+export type SocialStatsConnectResponse = {
+    connection: {
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        accountId: string;
+        accountName: string;
+        targetKey: string | null;
+        connectedAt: string;
+        updatedAt: string;
+        lastSync: {
+            runId: string;
+            status: string;
+            startedAt: string | null;
+            finishedAt: string | null;
+            error: string | null;
+        } | null;
+        lastReadAt: string | null;
+        posts: number;
+    };
+};
+
+export type SocialStatsDisconnectResponse = {
+    platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+    accountId: string;
+    disconnected: boolean;
+};
+
+export type SocialStatsPostsResponse = {
+    posts: Array<{
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        accountId: string;
+        postId: string;
+        publishedAt: string;
+        url: string | null;
+        text: string | null;
+        latest: {
+            date: string;
+            readAt: string;
+            metrics: {
+                views: number | null;
+                viewers: number | null;
+                clicks: number | null;
+                reactions: number | null;
+                comments: number | null;
+                shares: number | null;
+            };
+        };
+        readings?: Array<{
+            date: string;
+            readAt: string;
+            metrics: {
+                views: number | null;
+                viewers: number | null;
+                clicks: number | null;
+                reactions: number | null;
+                comments: number | null;
+                shares: number | null;
+            };
+        }>;
+    }>;
+    total: number;
+};
+
+export type SocialStatsStatusResponse = {
+    connections: Array<{
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        accountId: string;
+        accountName: string;
+        targetKey: string | null;
+        connectedAt: string;
+        updatedAt: string;
+        lastSync: {
+            runId: string;
+            status: string;
+            startedAt: string | null;
+            finishedAt: string | null;
+            error: string | null;
+        } | null;
+        lastReadAt: string | null;
+        posts: number;
+    }>;
+};
+
+export type SocialStatsSyncResponse = {
+    syncs: Array<{
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        accountId: string;
+        targetKey: string | null;
+        runId: string;
+        since: string;
+        posts: number;
+        newPosts: number;
+        readAt: string;
+    }>;
 };
 
 export type WebAnalyticsAiReferralsResponse = {
@@ -33984,15 +34142,15 @@ export type GetApiV1ProjectsByNameRunsData = {
         /**
          * Restrict results to a single run kind. Without this filter, integration syncs (bing-inspect, gsc-sync, ga-sync) can fill the default 500-row cap within minutes on busy projects and push answer-visibility runs out of the response. Unknown values are rejected with 400.
          */
-        kind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+        kind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
         /**
          * Exclude one run kind before applying the row limit. Combines with kind and status filters. Unknown values are rejected with 400.
          */
-        excludeKind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+        excludeKind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
         /**
          * Exclude multiple run kinds before applying the row limit. Accepts repeated or comma-separated values. Combines with excludeKind, kind, and status; unknown values are rejected with 400.
          */
-        excludeKinds?: Array<'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync'>;
+        excludeKinds?: Array<'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync'>;
         /**
          * Restrict results to a single run status, e.g. "running" to find in-flight work or "failed" to triage. Unknown values are rejected with 400 rather than returning an empty list.
          */
@@ -34226,15 +34384,15 @@ export type GetApiV1RunsData = {
         /**
          * Restrict results to a single run kind. Without this filter, integration syncs (bing-inspect, gsc-sync, ga-sync) can fill the default 500-row cap within minutes on busy projects and push answer-visibility runs out of the response. Unknown values are rejected with 400.
          */
-        kind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+        kind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
         /**
          * Exclude one run kind before applying the row limit. Combines with kind and status filters. Unknown values are rejected with 400.
          */
-        excludeKind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync';
+        excludeKind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync';
         /**
          * Exclude multiple run kinds before applying the row limit. Accepts repeated or comma-separated values. Combines with excludeKind, kind, and status; unknown values are rejected with 400.
          */
-        excludeKinds?: Array<'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync'>;
+        excludeKinds?: Array<'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor' | 'web-analytics-sync' | 'social-stats-sync'>;
         /**
          * Restrict results to a single run status, e.g. "running" to find in-flight work or "failed" to triage. Unknown values are rejected with 400 rather than returning an empty list.
          */
@@ -46497,6 +46655,277 @@ export type GetApiV1ProjectsByNameWebAnalyticsAiReferralsResponses = {
 };
 
 export type GetApiV1ProjectsByNameWebAnalyticsAiReferralsResponse = GetApiV1ProjectsByNameWebAnalyticsAiReferralsResponses[keyof GetApiV1ProjectsByNameWebAnalyticsAiReferralsResponses];
+
+export type PostApiV1ProjectsByNameSocialStatsConnectData = {
+    body: {
+        /**
+         * The platform the account is on. Only facebook for now.
+         */
+        platform: string;
+        /**
+         * The platform's id for the account: a Facebook Page id.
+         */
+        accountId: string;
+        /**
+         * Stable key of the Property the account belongs to. Omit for the whole project.
+         */
+        targetKey?: string;
+        /**
+         * Secrets by name. Facebook: accessToken, and optionally appSecret.
+         */
+        credentials: {
+            [key: string]: string;
+        };
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/social-stats/connect';
+};
+
+export type PostApiV1ProjectsByNameSocialStatsConnectErrors = {
+    /**
+     * Invalid request, a platform Canonry cannot read, unknown Property, wrong or missing credential names, a refused key or one of another account, or credential storage unavailable.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).
+     */
+    409: ErrorEnvelope;
+    /**
+     * The platform's rate limit is used up.
+     */
+    429: ErrorEnvelope;
+    /**
+     * The platform could not be reached or answered with an error.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameSocialStatsConnectError = PostApiV1ProjectsByNameSocialStatsConnectErrors[keyof PostApiV1ProjectsByNameSocialStatsConnectErrors];
+
+export type PostApiV1ProjectsByNameSocialStatsConnectResponses = {
+    /**
+     * Connected; the key was checked with the platform.
+     */
+    200: SocialStatsConnectResponse;
+};
+
+export type PostApiV1ProjectsByNameSocialStatsConnectResponse = PostApiV1ProjectsByNameSocialStatsConnectResponses[keyof PostApiV1ProjectsByNameSocialStatsConnectResponses];
+
+export type DeleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountIdData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * The platform the account is on.
+         */
+        platform: string;
+        /**
+         * The platform's id for the account.
+         */
+        accountId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/social-stats/connections/{platform}/{accountId}';
+};
+
+export type DeleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountIdErrors = {
+    /**
+     * Unknown platform.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).
+     */
+    409: ErrorEnvelope;
+};
+
+export type DeleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountIdError = DeleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountIdErrors[keyof DeleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountIdErrors];
+
+export type DeleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountIdResponses = {
+    /**
+     * Disconnected.
+     */
+    200: SocialStatsDisconnectResponse;
+};
+
+export type DeleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountIdResponse = DeleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountIdResponses[keyof DeleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountIdResponses];
+
+export type GetApiV1ProjectsByNameSocialStatsStatusData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/social-stats/status';
+};
+
+export type GetApiV1ProjectsByNameSocialStatsStatusErrors = {
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).
+     */
+    409: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameSocialStatsStatusError = GetApiV1ProjectsByNameSocialStatsStatusErrors[keyof GetApiV1ProjectsByNameSocialStatsStatusErrors];
+
+export type GetApiV1ProjectsByNameSocialStatsStatusResponses = {
+    /**
+     * Accounts returned.
+     */
+    200: SocialStatsStatusResponse;
+};
+
+export type GetApiV1ProjectsByNameSocialStatsStatusResponse = GetApiV1ProjectsByNameSocialStatsStatusResponses[keyof GetApiV1ProjectsByNameSocialStatsStatusResponses];
+
+export type PostApiV1ProjectsByNameSocialStatsSyncData = {
+    body?: {
+        /**
+         * Sync only this platform's accounts.
+         */
+        platform?: string;
+        /**
+         * Sync only this account.
+         */
+        accountId?: string;
+        /**
+         * Read posts published in the last N days.
+         */
+        days?: number;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/social-stats/sync';
+};
+
+export type PostApiV1ProjectsByNameSocialStatsSyncErrors = {
+    /**
+     * Invalid request, no connected account matches, or a refused key (details.reason social-stats-reconnect or social-stats-permission).
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * RUN_CANCELLED: the run was cancelled, or its account disconnected, during the sync (details.reason); it stored nothing. CONFLICT: the accounts in config.yaml cannot be read, or a scheduled refresh is no longer current.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The platform's rate limit is used up.
+     */
+    429: ErrorEnvelope;
+    /**
+     * The platform could not be reached or answered with an error.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameSocialStatsSyncError = PostApiV1ProjectsByNameSocialStatsSyncErrors[keyof PostApiV1ProjectsByNameSocialStatsSyncErrors];
+
+export type PostApiV1ProjectsByNameSocialStatsSyncResponses = {
+    /**
+     * Every account asked for synced.
+     */
+    200: SocialStatsSyncResponse;
+};
+
+export type PostApiV1ProjectsByNameSocialStatsSyncResponse = PostApiV1ProjectsByNameSocialStatsSyncResponses[keyof PostApiV1ProjectsByNameSocialStatsSyncResponses];
+
+export type GetApiV1ProjectsByNameSocialStatsPostsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Only this platform.
+         */
+        platform?: string;
+        /**
+         * Only this account.
+         */
+        accountId?: string;
+        /**
+         * Only the accounts connected for this Property.
+         */
+        targetKey?: string;
+        /**
+         * Inclusive UTC publish date (YYYY-MM-DD).
+         */
+        startDate?: string;
+        /**
+         * Inclusive UTC publish date (YYYY-MM-DD).
+         */
+        endDate?: string;
+        /**
+         * Posts returned, default 100. total counts them all.
+         */
+        limit?: number;
+        /**
+         * true adds every stored reading of each post.
+         */
+        history?: 'true' | 'false';
+    };
+    url: '/api/v1/projects/{name}/social-stats/posts';
+};
+
+export type GetApiV1ProjectsByNameSocialStatsPostsErrors = {
+    /**
+     * Invalid query, unknown Property, or no account connected and no post stored.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).
+     */
+    409: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameSocialStatsPostsError = GetApiV1ProjectsByNameSocialStatsPostsErrors[keyof GetApiV1ProjectsByNameSocialStatsPostsErrors];
+
+export type GetApiV1ProjectsByNameSocialStatsPostsResponses = {
+    /**
+     * Stored posts returned.
+     */
+    200: SocialStatsPostsResponse;
+};
+
+export type GetApiV1ProjectsByNameSocialStatsPostsResponse = GetApiV1ProjectsByNameSocialStatsPostsResponses[keyof GetApiV1ProjectsByNameSocialStatsPostsResponses];
 
 export type GetApiV1ProjectsByNameInsightsData = {
     body?: never;

@@ -10,6 +10,7 @@
 - [Complete documentation](https://docs.canonry.ai/llms-full.txt): The full Markdown content of every published page in one file.
 - [JSON directory](https://docs.canonry.ai/directory.json): Page titles, sections, browser URLs, Markdown URLs, and source links.
 - [Web analytics providers](https://docs.canonry.ai/web-analytics.md): Aggregate AI-referral counts and provider-specific coverage.
+- [Social post stats](https://docs.canonry.ai/social-stats.md): Connect a Facebook Page and read its posts' numbers over time.
 - [Amplitude](https://docs.canonry.ai/web-analytics/amplitude.md): Connect and read AI-referral evidence.
 - [Getting started](https://docs.canonry.ai/quickstart.md): Install Canonry and run a first check.
 - [For AI agents](https://docs.canonry.ai/agents.md): CLI, MCP, and documentation access.

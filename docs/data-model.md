@@ -213,6 +213,15 @@ WHERE name IN ('ga-traffic-paths', 'ga-ai-referral-paths', 'ga-acquisition-paths
 | **web_analytics_ai_referrals** | AI-referral counts per `(project, provider, target_key, date, signal, source, host, landing page)`, in the provider's count unit (Amplitude: page views). `signal` is `referrer`, `utm` (a `utm_source` on a page view with no referrer) or `source` (a provider's merged source dimension). `source` is the reported host or tag, never a full URL; `engine` comes from the shared AI-referrer classification. `landing_page` is a path without query string or fragment, or `(other)` (counts the provider could not break down by page) or `(not set)`. Unique on that grain. |
 | **web_analytics_daily_totals** | Each synced day's site total in the same unit. A day with no AI rows counts as zero only when `ai_complete` is true. Unique `(project, provider, target_key, date)`. |
 
+### Integrations — Social post stats
+
+[Social post stats](social-stats.md) stores a project's own posts and their numbers. Credentials stay in `~/.canonry/config.yaml` (`socialStats.connections`). Migration 248 adds both tables. A disconnect keeps the rows, because platforms give no past numbers back. `social_mentions` is about other people's posts.
+
+| Table | Purpose |
+|-------|---------|
+| **social_posts** | One post per `(project, platform, account_id, post_id)`, with its text, link and publish time as last read. FK `projectId` → projects. |
+| **social_post_readings** | The post's totals since it went out, one row per UTC day: the day's last read. A null count is one the platform did not give, never zero. Primary key `(social_post_id, date)`, FK → social_posts (cascade). |
+
 ### Integrations — Google Business Profile
 
 Local-AEO signals. The OAuth connection reuses `google_connections` with `connectionType = 'gbp'`. All surface tables are scoped to the project's selected locations.
