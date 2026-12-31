@@ -1,10 +1,7 @@
-import { isOpenRouterRoute, ProviderKinds, ProviderNames, profileRouteFamily, routeFamiliesOf, type ProviderRouteFamily } from '@canonry/canonry-contracts'
+import { isOpenRouterRoute, ProviderKinds, ProviderNames, profileRouteFamily, routeFamiliesOf, type ProviderCatalogEntryDto, type ProviderRouteFamily } from '@canonry/canonry-contracts'
 
 import type { ProviderStatusVm } from '../view-models.js'
-import { CDP_PROVIDER_NAME, normalizeProviderName } from './ai-visibility-provider-readiness.js'
-
-/** Where setup lists a connection: accounts that reach several engines, engines direct from their maker, everything else. */
-export type SetupEngineGroup = 'accounts' | 'makers' | 'other'
+import { normalizeProviderName } from './ai-visibility-provider-readiness.js'
 
 export const isOpenRouterConnection = (provider: Pick<ProviderStatusVm, 'name'>): boolean => normalizeProviderName(provider.name) === ProviderNames.openrouter
 
@@ -12,17 +9,23 @@ export const isAnswerService = (provider: Pick<ProviderStatusVm, 'kind'>): boole
 
 export const isConnected = (provider: Pick<ProviderStatusVm, 'state'>): boolean => provider.state === 'ready' || provider.state === 'configured'
 
-/**
- * Read from the server's catalog, so a new service lands in the right group by
- * itself: one whose profiles each ask a different AI app, such as ChatGPT and
- * Gemini, covers many engines with one key; one whose profiles are its own
- * speeds or efforts is a single engine.
- */
-export function setupEngineGroup(provider: ProviderStatusVm): SetupEngineGroup {
-  if (isOpenRouterConnection(provider) || provider.kind === ProviderKinds['model-gateway']) return 'accounts'
-  if (isAnswerService(provider)) return asksAiApps(provider) ? 'accounts' : 'other'
-  const name = normalizeProviderName(provider.name)
-  return name === ProviderNames.local || name === CDP_PROVIDER_NAME ? 'other' : 'makers'
+/** What setup shows before "More engines", in order: the easiest start, then the accounts whose one key reaches several AI apps or models. */
+const FIRST_ENGINES: readonly string[] = [ProviderNames.gemini, 'cloro', 'dataforseo', ProviderNames.openrouter]
+
+/** The connections the server offers, split into the short first row and the rest. An install that offers none of the first row shows every engine there. */
+export function setupEngineOrder(connections: readonly ProviderStatusVm[]): { first: ProviderStatusVm[]; more: ProviderStatusVm[] } {
+  const first = FIRST_ENGINES.flatMap(name => connections.find(provider => normalizeProviderName(provider.name) === name) ?? [])
+  if (first.length === 0) return { first: [...connections], more: [] }
+  // A model someone runs themselves is the least common start, so it goes last.
+  const isLocal = (provider: ProviderStatusVm) => normalizeProviderName(provider.name) === ProviderNames.local
+  const rest = connections.filter(provider => !first.includes(provider))
+  return { first, more: [...rest.filter(provider => !isLocal(provider)), ...rest.filter(isLocal)] }
+}
+
+/** What a service calls its one secret, such as an API login and password; undefined for a plain API key. */
+export function keyLabelOf(entry: Pick<ProviderCatalogEntryDto, 'settingsFields'> | undefined): string | undefined {
+  const label = entry?.settingsFields?.find(field => field.key === 'apiKey')?.label
+  return label?.toLowerCase() === 'api key' ? undefined : label
 }
 
 const AI_APPS: ReadonlySet<string> = new Set(['ChatGPT', 'Gemini', 'Google AI Mode', 'Bing AI Mode', 'Claude', 'Perplexity', 'Copilot', 'Grok'])

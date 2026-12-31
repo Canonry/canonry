@@ -27,6 +27,7 @@ import type {
   SettingsVm,
 } from './view-models.js'
 import { mapInsightDtosToVms } from './mappers/insight-mapper.js'
+import { keyLabelOf } from './lib/setup-engines.js'
 import { addEvidenceAnswer, consensusModel, type EvidenceSlot } from './lib/evidence-slot.js'
 import { mentionDisplayStatus, mentionDisplayTransition } from './lib/mention-display-status.js'
 import { formatSweepInstant } from './lib/format-helpers.js'
@@ -944,8 +945,9 @@ export function buildSettingsVm(apiSettings?: ApiSettings | null): SettingsVm {
     providerStatuses: (apiSettings?.providers ?? []).map(p => {
       // Present only for an install administrator: the connection's revision and stored last test.
       const connection = apiSettings?.providerConnections?.find(entry => entry.name === p.name)
-      const profiles = p.kind === ProviderKinds['answer-service']
-        ? apiSettings?.providerCatalog?.find(entry => entry.name === p.name)?.profiles?.filter(profile => profile.workflows.includes(SWEEP_WORKFLOW))
+      const service = p.kind === ProviderKinds['answer-service'] ? apiSettings?.providerCatalog?.find(entry => entry.name === p.name) : undefined
+      const profiles = service
+        ? service.profiles?.filter(profile => profile.workflows.includes(SWEEP_WORKFLOW))
         : undefined
       return {
         name: p.name,
@@ -953,6 +955,7 @@ export function buildSettingsVm(apiSettings?: ApiSettings | null): SettingsVm {
         ...(p.kind ? { kind: p.kind } : {}),
         ...(profiles ? { profiles: profiles.map(({ id, route, displayName, description }) => ({ id, route, displayName, description })) } : {}),
         keyUrl: p.keyUrl,
+        keyLabel: keyLabelOf(service),
         modelHint: p.modelHint,
         model: p.model,
         defaultModel: p.defaultModel,

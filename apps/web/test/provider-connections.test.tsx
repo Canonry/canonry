@@ -364,8 +364,7 @@ test('a new local connection leads with its required Base URL and saves each quo
 })
 
 test('a provider with no known default model says the provider default applies', () => {
-  renderNewConnection(<ProviderConfigForm compact providerName="perplexity" onSaved={vi.fn()} />)
-  fireEvent.click(screen.getByText('Model and limits'))
+  renderNewConnection(<ProviderConfigForm providerName="perplexity" onSaved={vi.fn()} />)
   expect(screen.getByRole('textbox', { name: 'Model (optional)', description: 'Leave blank to use the provider’s default model.' })).toBeTruthy()
 })
 
