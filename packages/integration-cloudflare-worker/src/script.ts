@@ -395,8 +395,8 @@ async function deliverEdgeEventBatch(env, batch) {
 
 async function deliverSelectedRequest(env, request, status, observedAt, selection) {
   try {
-    const evidence = selection.agent
-      ? await webBotAuth.evidence(request, selection.agent, observedAt)
+    const evidence = selection.checkSignature
+      ? await webBotAuth.evidence(request, SIGNATURE_AGENTS, observedAt)
       : undefined
     if (!evidence && !selection.forward) return
     const batch = buildEdgeEventBatch(env, request, status, observedAt)
@@ -416,9 +416,9 @@ async function deliverSelectedRequest(env, request, status, observedAt, selectio
 
 function selectRequest(env, request) {
   try {
-    const agent = webBotAuth.candidate(request.headers, SIGNATURE_AGENTS)
+    const checkSignature = webBotAuth.candidate(request.headers, SIGNATURE_AGENTS)
     const forward = shouldForward(request)
-    return forward || agent ? { forward, agent } : null
+    return forward || checkSignature ? { forward, checkSignature } : null
   } catch (err) {
     console.warn('Canonry traffic filter failed', {
       sourceId: typeof env.${CLOUDFLARE_WORKER_BINDINGS.sourceId} === 'string'

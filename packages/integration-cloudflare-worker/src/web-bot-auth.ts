@@ -2,7 +2,7 @@
 import { isRetryableHttpError, withRetry } from '@canonry/canonry-contracts'
 import { component, verifySignature } from 'http-message-sig'
 import { isInnerList, parseDictionary } from 'structured-headers'
-import { HTTP_MESSAGE_SIGNATURES_DIRECTORY, HTTP_MESSAGE_SIGNATURE_TAG, verify, type WebBotVerifier } from 'web-bot-auth'
+import { HTTP_MESSAGE_SIGNATURES_DIRECTORY, HTTP_MESSAGE_SIGNATURE_TAG, parseSignatureAgentHeader, verify, type WebBotVerifier } from 'web-bot-auth'
 import { verifierFromJWK } from 'web-bot-auth/crypto'
 
 const DIRECTORY_TAG = 'http-message-signatures-directory'
@@ -22,11 +22,15 @@ function activeKey(start: number | undefined, end: number | undefined, observed:
   return (start === undefined || start <= observed) && (end === undefined || observed < end)
 }
 
-export function candidate(headers: Headers, agents: readonly string[]): string | undefined {
+export function candidate(headers: Headers, agents: readonly string[]): boolean {
   const header = headers.get('signature-agent')
-  if (!header || !headers.get('signature') || !headers.get('signature-input')) return undefined
-  // Only the registry supplies fetch destinations. No arbitrary URLs or redirects.
-  return agents.find(origin => header === JSON.stringify(origin))
+  if (!header || !headers.get('signature') || !headers.get('signature-input')) return false
+  try {
+    return parseSignatureAgentHeader(header).entries.some(entry => agents.includes(entry.uri))
+  } catch {
+    // A malformed visitor header must not suppress ordinary bot telemetry.
+    return false
+  }
 }
 
 // The library applies clockSkew to both expiry and maxAge. Reject stale
@@ -151,7 +155,7 @@ async function directoryVerifier(agent: string, keyId: string, observed: number)
   return undefined
 }
 
-export async function evidence(request: Request, agent: string, observedAt: string) {
+export async function evidence(request: Request, agents: readonly string[], observedAt: string) {
   const now = new Date(observedAt)
   const observed = Math.floor(now.getTime() / 1000)
   try {
@@ -163,12 +167,15 @@ export async function evidence(request: Request, agent: string, observedAt: stri
       algorithms: ['ed25519'],
       now,
       clockSkew: CLOCK_SKEW_SECONDS,
-      resolver: candidate => candidate.signatureAgent?.uri === agent
-        ? directoryVerifier(agent, candidate.keyid, observed)
-        : undefined,
+      resolver: candidate => {
+        // Only the signed dictionary member may select the registered origin.
+        const origin = agents.find(agent => agent === candidate.signatureAgent?.uri)
+        return origin ? directoryVerifier(origin, candidate.keyid, observed) : undefined
+      },
       validate: result => currentSignature(result.created.getTime() / 1000, result.expires.getTime() / 1000, observed),
     })
-    return { agent, keyId: verified.keyid }
+    const agent = verified.signatureAgent?.uri
+    return agent ? { agent, keyId: verified.keyid } : undefined
   } catch {
     // A malformed signature or an unavailable directory proves nothing.
     // Keep ordinary telemetry eligible and never log request headers.

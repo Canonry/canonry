@@ -423,12 +423,14 @@ describe('generateWorkerScript', () => {
     const queue = worker('queue-pull')
     const push = worker('direct-push')
     const queueEnv = { ...QUEUE_WORKER_ENV, CANONRY_TRAFFIC_QUEUE: { send } }
-    async function visit(agent: string, options: { host?: string, expires?: number, created?: number, userAgent?: string, unsignedAgent?: boolean, push?: boolean } = {}) {
+    async function visit(agent: string, options: { host?: string, expires?: number, created?: number, userAgent?: string, unsignedAgent?: boolean, dictionary?: boolean, malformed?: boolean, push?: boolean } = {}) {
       const signer = JSON.stringify(agent)
-      const base = '"@authority": example.com' + (options.unsignedAgent ? '' : '\n"signature-agent": ' + signer)
+      const agentField = options.dictionary ? '"signature-agent";key="sig1"' : '"signature-agent"'
+      const base = '"@authority": example.com' + (options.unsignedAgent ? '' : '\n' + agentField + ': ' + signer)
+      const header = options.dictionary ? 'first="' + you + '", sig1=' + signer : signer
       const req = new Request('https://' + (options.host ?? 'example.com') + '/shop', { headers: {
         'user-agent': options.userAgent ?? 'Mozilla/5.0 Chrome/151.0.0.0',
-        'signature-agent': signer, cookie: 'private=never-forward', ...signed(base, 'web-bot-auth', options.expires, options.created),
+        'signature-agent': options.malformed ? 'sig1=' : header, cookie: 'private=never-forward', ...signed(base, 'web-bot-auth', options.expires, options.created),
       } })
       const tasks: Promise<unknown>[] = []
       const response = await (options.push ? push : queue).fetch(
@@ -441,6 +443,7 @@ describe('generateWorkerScript', () => {
 
     await visit('https://cursorusercontent.com.example.org')
     await visit(grok, { unsignedAgent: true })
+    await visit('https://other.test', { dictionary: true })
     expect(lookups).toEqual([])
     failure = 503
     await visit(grok)
@@ -449,6 +452,9 @@ describe('generateWorkerScript', () => {
     await visit(exa, { expires: now + 3600 })
     expect(events.map(event => event.webBotAuth)).toEqual([grok, you, exa].map(agent => ({ agent, keyId })))
     expect(JSON.stringify(events)).not.toMatch(/never-forward|signature-input|sig1=/)
+    await visit(grok, { dictionary: true })
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    expect(lookups.at(-1)).toBe(grok + '/.well-known/http-message-signatures-directory')
     directoryCreated = now + 10
     await visit(grok, { created: now + 10 })
     expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
@@ -484,6 +490,9 @@ describe('generateWorkerScript', () => {
     await visit(you, { userAgent: 'YouBot/1.0' })
     expect(events).toHaveLength(4)
     expect(events.at(-1)).toMatchObject({ userAgent: 'YouBot/1.0', status: 403 })
+    expect(events.at(-1)).not.toHaveProperty('webBotAuth')
+    await visit(you, { userAgent: 'YouBot/1.0', malformed: true })
+    expect(events).toHaveLength(5)
     expect(events.at(-1)).not.toHaveProperty('webBotAuth')
   })
 
