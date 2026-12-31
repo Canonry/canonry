@@ -9,17 +9,16 @@ export const isAnswerService = (provider: Pick<ProviderStatusVm, 'kind'>): boole
 
 export const isConnected = (provider: Pick<ProviderStatusVm, 'state'>): boolean => provider.state === 'ready' || provider.state === 'configured'
 
-/** What setup shows before "More engines", in order: the easiest start, then the accounts whose one key reaches several AI apps or models. */
+/** The engines listed first: the easiest start, then the accounts whose one key reaches several AI apps or models. */
 const FIRST_ENGINES: readonly string[] = [ProviderNames.gemini, 'cloro', 'dataforseo', ProviderNames.openrouter]
 
-/** The connections the server offers, split into the short first row and the rest. An install that offers none of the first row shows every engine there. */
-export function setupEngineOrder<T extends Pick<ProviderStatusVm, 'name'>>(connections: readonly T[]): { first: T[]; more: T[] } {
+/** The connections the server offers, in the order setup and Settings list them. */
+export function setupEngineOrder<T extends Pick<ProviderStatusVm, 'name'>>(connections: readonly T[]): T[] {
   const first = FIRST_ENGINES.flatMap(name => connections.find(provider => normalizeProviderName(provider.name) === name) ?? [])
-  if (first.length === 0) return { first: [...connections], more: [] }
   // A model someone runs themselves is the least common start, so it goes last.
   const isLocal = (provider: T) => normalizeProviderName(provider.name) === ProviderNames.local
   const rest = connections.filter(provider => !first.includes(provider))
-  return { first, more: [...rest.filter(provider => !isLocal(provider)), ...rest.filter(isLocal)] }
+  return [...first, ...rest.filter(provider => !isLocal(provider)), ...rest.filter(isLocal)]
 }
 
 /** What a service calls its one secret, such as an API login and password; undefined for a plain API key. */

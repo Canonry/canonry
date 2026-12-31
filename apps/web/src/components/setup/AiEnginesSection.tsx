@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { ProviderNames, describeError, isOpenRouterRoute, openRouterRouteModel } from '@canonry/canonry-contracts'
 
@@ -111,27 +111,20 @@ export function AiEnginesSection({ engines, headingLevel, separated = false }: {
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
 
 /**
- * One row to pick an engine and one form for the picked one. Gemini is open
- * first; engines few people start with wait behind "More engines".
+ * Every engine to pick from, and one form for the picked one. Gemini is open
+ * first.
  */
 function EngineChoices({ engines, Heading, headingClassName, rule }: { engines: AiEngineSetup; Heading: 'h2' | 'h3'; headingClassName: string; rule: string }) {
   const { openProvider, choosingChrome, connections, providerReadiness } = engines
-  const [showMore, setShowMore] = useState(false)
   const chromeInUse = engines.cdpConfigured === true
   // Chrome runs on the computer that runs Canonry, so a hosted dashboard offers it only once it is there.
   const offerChrome = chromeInUse || shouldShowDashboardLocalAgentSetup()
-  const { first, more } = setupEngineOrder(connections)
-  // An engine in use, or open while the rest is folded, is never hidden behind "More engines".
-  const chromeShown = chromeInUse || (choosingChrome && !showMore)
-  const shown = [...first, ...more.filter(provider => engines.usesConnection(provider) || (openProvider === provider && !showMore))]
-  const hidden = more.filter(provider => !shown.includes(provider))
   const tile = (provider: ProviderStatusVm) => (
     <EngineTile key={provider.name} label={connectionLabel(provider)} inUse={engines.usesConnection(provider)} open={openProvider === provider} focusRef={openProvider === provider ? engines.providerFocusRef : undefined} onToggle={() => engines.toggleProvider(provider.name)} />
   )
   const chromeTile = offerChrome
     ? <EngineTile label={CHROME_LABEL} inUse={chromeInUse} open={choosingChrome} focusRef={choosingChrome ? engines.providerFocusRef : undefined} onToggle={() => engines.toggleProvider(CDP_PROVIDER_NAME)} />
     : null
-  const hasMore = hidden.length > 0 || (chromeTile !== null && !chromeShown)
   return (
     <section aria-labelledby="setup-provider-heading" className={`space-y-5${rule}`}>
       <div>
@@ -148,23 +141,9 @@ function EngineChoices({ engines, Heading, headingClassName, rule }: { engines: 
         </div>
       ) : (
         <div role="group" aria-label="AI engine choices" className="space-y-5">
-          <div className="space-y-2">
-            <div className="flex flex-wrap gap-2">
-              {shown.map(tile)}
-              {chromeShown ? chromeTile : null}
-              {hasMore ? (
-                <button
-                  type="button"
-                  aria-expanded={showMore}
-                  onClick={() => setShowMore(!showMore)}
-                  className={`inline-flex h-10 items-center gap-1.5 rounded-md px-3 text-label-14 text-secondary transition-colors hover:text-heading ${SETUP_TOUCH_TARGET} ${FOCUS_RING}`}
-                >
-                  {showMore ? 'Fewer engines' : 'More engines'}
-                  <ChevronDown className={`size-4 shrink-0 ${showMore ? 'rotate-180' : ''}`} aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-            {showMore ? <div className="flex flex-wrap gap-2">{hidden.map(tile)}{chromeShown ? null : chromeTile}</div> : null}
+          <div className="flex flex-wrap gap-2">
+            {setupEngineOrder(connections).map(tile)}
+            {chromeTile}
           </div>
           {openProvider ? <ConnectionPanel key={openProvider.name} engines={engines} provider={openProvider} /> : null}
           {choosingChrome ? engines.chromeUnused ? <UseHere engines={engines} label={CHROME_LABEL} name={CDP_PROVIDER_NAME} /> : (

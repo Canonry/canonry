@@ -424,7 +424,6 @@ test('asks before switching engines drops a typed key, and each engine opens on 
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Gemini' }))
   fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'synthetic-gemini-key' } })
-  fireEvent.click(screen.getByRole('button', { name: 'More engines' }))
 
   fireEvent.click(screen.getByRole('button', { name: 'Claude' }))
   fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
@@ -1657,7 +1656,7 @@ test('a running check says which engine is failing before it ends, with its mess
 const cloroProfiles = [['chatgpt', 'ChatGPT'], ['gemini', 'Gemini'], ['aimode', 'Google AI Mode']].map(([id, displayName]) => ({ id: id!, route: `cloro:${id}`, displayName: displayName!, description: `${displayName} answer.` }))
 const exaProfiles = [['fast', 'Fast'], ['pro', 'Pro']].map(([id, displayName]) => ({ id: id!, route: `exa:${id}`, displayName: displayName!, description: `Exa ${displayName}.` }))
 
-test('starts on Gemini with a short row of engines and keeps the rest behind More engines', async () => {
+test('starts on Gemini with every engine in sight, in order', async () => {
   renderProjectSetup({ panel: true, providerReady: false, includeLocalProvider: true, extraProviders: [
     { name: 'openrouter', displayName: 'OpenRouter' },
     { name: 'exa', displayName: 'Exa', kind: 'answer-service', profiles: exaProfiles },
@@ -1666,16 +1665,12 @@ test('starts on Gemini with a short row of engines and keeps the rest behind Mor
   ] })
   const choices = within(await screen.findByRole('group', { name: 'AI engine choices' }))
   const tiles = () => choices.getAllByRole('button').filter(button => button.hasAttribute('aria-expanded')).map(button => button.textContent)
-  expect(tiles()).toEqual(['Gemini', 'cloro', 'DataForSEO', 'OpenRouter', 'More engines'])
+  expect(tiles()).toEqual(['Gemini', 'cloro', 'DataForSEO', 'OpenRouter', 'OpenAI', 'Claude', 'Exa', 'Your own model', 'ChatGPT in Chrome'])
   await waitFor(() => expect(choices.getByRole('button', { name: 'Gemini' }).getAttribute('aria-expanded')).toBe('true'))
-  fireEvent.click(choices.getByRole('button', { name: 'More engines' }))
-  expect(tiles()).toEqual(['Gemini', 'cloro', 'DataForSEO', 'OpenRouter', 'Fewer engines', 'OpenAI', 'Claude', 'Exa', 'Your own model', 'ChatGPT in Chrome'])
   // Exa's answer modes each cost their own answers, so none is picked for the person.
   fireEvent.click(choices.getByRole('button', { name: 'Exa' }))
   expect(screen.getAllByRole('checkbox').map(box => (box as HTMLInputElement).checked)).toEqual([false, false])
-  // Folding the list again keeps the open engine in sight.
-  fireEvent.click(choices.getByRole('button', { name: 'Fewer engines' }))
-  expect(tiles()).toEqual(['Gemini', 'cloro', 'DataForSEO', 'OpenRouter', 'Exa', 'More engines'])  // DataForSEO signs in with a login and password, apart from the one people may have saved for SEO data.
+  // DataForSEO signs in with a login and password, apart from the one people may have saved for SEO data.
   fireEvent.click(choices.getByRole('button', { name: 'DataForSEO' }))
   expect(screen.getByLabelText('API login:password').getAttribute('type')).toBe('password')
   expect(screen.getByText(/This login is for AI answers/)).toBeTruthy()
@@ -1713,8 +1708,7 @@ test('adds an engine to the list the server has now, not the one this page read 
   const { requests, projectName } = renderProjectSetup({
     panel: true, projectProviders: ['gemini'], readyProviderNames: ['gemini', 'claude'], projectUpdates: true, providersChangedElsewhere: ['openai'],
   })
-  fireEvent.click(await screen.findByRole('button', { name: 'More engines' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Claude' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Claude' }))
   fireEvent.click(screen.getByRole('button', { name: 'Use Claude here' }))
   const projectPath = `/api/v1/projects/${encodeURIComponent(projectName)}`
   await waitFor(() => expect(requests.some(request => request.path === projectPath && request.method === 'PUT')).toBe(true))
