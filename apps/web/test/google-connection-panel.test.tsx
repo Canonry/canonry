@@ -17,7 +17,7 @@ let restore = () => {}
 afterEach(() => { cleanup(); restore(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 /** A saved install whose Google sign-in finishes when the test says so. */
-function install(google: { configured: boolean; builtInSources?: string[] }) {
+function install(google: { configured: boolean; builtInSources?: string[] }, signIns: Array<{ project: string; websites: string[] }> = []) {
   const state = { signedIn: false, property: null as string | null }
   const requests: string[] = []
   restore = mockFetch((url, init) => {
@@ -26,6 +26,11 @@ function install(google: { configured: boolean; builtInSources?: string[] }) {
     requests.push(request)
     switch (request) {
       case 'GET settings': return jsonResponse({ google })
+      case 'GET projects/test/google/connections/ga4/sign-ins': return jsonResponse({ signIns: state.signedIn ? [] : signIns })
+      case 'POST projects/test/google/connections/ga4/reuse':
+        expect(JSON.parse(String(init?.body))).toEqual({ fromProject: 'other-client' })
+        state.signedIn = true
+        return jsonResponse({ id: 'ga', domain: 'test.example', connectionType: 'ga4', propertyId: null, scopes: [], createdAt: '2026-12-31', updatedAt: '2026-12-31' })
       case 'GET projects/test/google/connections': return jsonResponse(state.signedIn ? [{ id: 'ga', domain: 'test.example', connectionType: 'ga4', propertyId: state.property, scopes: [], googleApp: 'canonry', createdAt: '2026-12-30', updatedAt: '2026-12-30' }] : [])
       case 'GET projects/test/ga/status': return jsonResponse({ connected: state.property !== null, propertyId: state.property, clientEmail: null, lastSyncedAt: null })
       case 'POST projects/test/google/connect': return jsonResponse({ authUrl: 'https://connect.canonry.ai/google/start?source=ga4', redirectUri: `${window.location.origin}/api/v1/google/callback` })
@@ -74,6 +79,25 @@ test('one sign-in leads to the suggested property and its first sync', async () 
   await waitFor(() => expect(requests.filter(request => request.startsWith('POST '))).toEqual([
     'POST projects/test/google/connect', 'POST projects/test/ga/connect', 'POST projects/test/ga/sync',
   ]))
+})
+
+test('the Google account of another website leads straight to the property, with no Google window', async () => {
+  const { requests } = install({ configured: false, builtInSources: ['ga4'] }, [
+    { project: 'first-client', websites: ['first.example'] },
+    { project: 'other-client', websites: ['a.example', 'b.example', 'c.example'] },
+  ])
+  vi.spyOn(window, 'open')
+  renderPanel()
+  const accounts = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Already connected' })
+  expect([...accounts.options].map(option => option.text)).toEqual(['first.example', 'a.example and 2 other websites'])
+  fireEvent.change(accounts, { target: { value: 'other-client' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Use the same Google account for Google Analytics' }))
+
+  const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Google Analytics property' })
+  await waitFor(() => expect(picker.value).toBe('1234'))
+  expect(screen.queryByRole('combobox', { name: 'Already connected' })).toBeNull()
+  expect(window.open).not.toHaveBeenCalled()
+  expect(requests.filter(request => request.startsWith('POST '))).toEqual(['POST projects/test/google/connections/ga4/reuse'])
 })
 
 test('without the one-click sign-in, the ways to set it up yourself are open', async () => {

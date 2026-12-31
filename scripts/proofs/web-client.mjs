@@ -66,6 +66,7 @@ const project = {
   'google/connections': { GET: 'fetchGoogleConnections' },
   'google/connect': { POST: 'googleConnect' },
   'google/connections/{type}': { DELETE: 'googleDisconnect' },
+  'google/connections/{type}/reuse': { POST: 'reuseGoogleSignIn' },
   'google/properties': { GET: 'fetchGoogleProperties' },
   'google/connections/{type}/property': { PUT: 'saveGoogleProperty' },
   'google/connections/{type}/sitemap': { PUT: 'saveSitemapUrl' },

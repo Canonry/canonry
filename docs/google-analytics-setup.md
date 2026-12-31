@@ -17,7 +17,7 @@ Use a write-capable MCP connection and an instance administrator key. At localho
 ## Connect in the dashboard
 
 1. In project setup or Settings, find **Google Search Console and Analytics**. With several projects, Settings asks which one.
-2. Beside Google Analytics, choose **Sign in with Google** and consent to read-only access.
+2. Beside Google Analytics, choose **Sign in with Google** and consent to read-only access. If another website here is already connected, you can choose **Use the same Google account** instead.
 3. Your properties load after you sign in. Check the suggested property, then choose **Connect and sync**. For an existing connection, choose **Sync now**.
 
 The broker at `connect.canonry.ai` exchanges and refreshes the tokens without storing them. The tokens and Google reports are stored on your Canonry install; reports go directly from Google. See [privacy](https://canonry.ai/privacy). You can still configure your own app, or connect a service account as below. Plain HTTP on a remote host requires an own OAuth app.

@@ -1,9 +1,10 @@
 import { useId, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
-import { GoogleApps, RunStatuses, formatRunErrorOneLine, isSitemapOwnedByProperty, type GoogleApp } from '@canonry/canonry-contracts'
+import { getApiV1ProjectsByNameGoogleConnectionsByTypeSignInsOptions } from '@canonry/canonry-api-client/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { GoogleApps, RunStatuses, formatRunErrorOneLine, isSitemapOwnedByProperty, type GoogleApp, type GoogleReusableSignIn } from '@canonry/canonry-contracts'
 
-import { connectGa, fetchGaProperties, fetchGoogleProperties, getPublicBase, isEmbed, isPublicDemo, saveGoogleProperty, shouldShowDashboardLocalAgentSetup, triggerGaSync, triggerGscSync } from '../../api.js'
+import { connectGa, fetchGaProperties, fetchGoogleProperties, getPublicBase, heyClient, isEmbed, isPublicDemo, reuseGoogleSignIn, saveGoogleProperty, shouldShowDashboardLocalAgentSetup, triggerGaSync, triggerGscSync } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { GOOGLE_SYNC_KINDS, latestGoogleSyncOptions, useGoogleSources, type GoogleSource, type GoogleSourceState } from '../../hooks/use-google-sources.js'
 import { useLatestSync } from '../../hooks/use-latest-sync.js'
@@ -144,11 +145,18 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
   const copy = SOURCE_COPY[source]
   const queryClient = useQueryClient()
   const selectId = useId()
-  const [busy, setBusy] = useState<'signing-in' | 'listing' | 'syncing' | null>(null)
+  const [busy, setBusy] = useState<'signing-in' | 'reusing' | 'listing' | 'syncing' | null>(null)
   const [choices, setChoices] = useState<PropertyChoice[] | null>(null)
   const [selected, setSelected] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const reusable = useQuery({
+    ...getApiV1ProjectsByNameGoogleConnectionsByTypeSignInsOptions({ client: heyClient, path: { name: projectName, type: source } }),
+    enabled: property === null,
+  })
+  const signIns = reusable.data?.signIns ?? []
+  // Once this website signs in, its own account leaves the list.
+  const refreshSource = async () => (await Promise.all([refresh(), reusable.refetch()]))[0]
   const { latest, running } = useLatestSync(projectName, GOOGLE_SYNC_KINDS[source], property !== null, setNotice)
   const syncing = busy === 'syncing' || running
 
@@ -157,6 +165,17 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
     setError('')
     setNotice('')
     try { await work() } catch (cause) { setError(cause instanceof Error ? cause.message : fallback) } finally { setBusy(null) }
+  }
+
+  async function reuseAccount(fromProject: string) {
+    setChoices(null)
+    let connected = false
+    await attempt('reusing', 'Could not use that Google account.', async () => {
+      await reuseGoogleSignIn(projectName, source, fromProject)
+      await refreshSource()
+      connected = true
+    })
+    if (connected) await listProperties()
   }
 
   const listProperties = () => attempt('listing', 'Could not read your properties.', async () => {
@@ -168,7 +187,7 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
   async function finishSignIn(completed: boolean) {
     setBusy(null)
     setNotice('')
-    const latest = (await refresh()).find(item => item.source === source)
+    const latest = (await refreshSource()).find(item => item.source === source)
     // Closing the window can hide a sign-in that did finish, so the saved state decides.
     if (latest?.property) { onConnected?.(); return }
     if (latest?.signedIn && (completed || !signedIn)) { await listProperties(); return }
@@ -267,6 +286,15 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
       {property === null && signedIn && app && (
         <Button type="button" variant="ghost" size="sm" className="-ml-3 mt-2" disabled={busy !== null} onClick={asyncHandler(signIn)}>{busy === 'signing-in' ? 'Waiting for Google…' : 'Use another Google account'}</Button>
       )}
+      {property === null && signIns.length > 0 && (
+        <ReuseGoogleAccount
+          signIns={signIns}
+          source={copy.name}
+          busy={busy === 'reusing'}
+          disabled={busy !== null}
+          onUse={asyncHandler(reuseAccount)}
+        />
+      )}
       {property !== null && syncing
         ? <p role="status" className="mt-2 text-copy-13 text-secondary">The report fills in when the sync finishes.</p>
         : notice && <p role="status" className="mt-2 text-copy-13 text-secondary">{notice}</p>}
@@ -276,6 +304,41 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
       {error && <p role="alert" className="mt-2 text-copy-14 text-negative">{error}</p>}
     </li>
   )
+}
+
+/** Uses the Google account of another website, so this one needs no new sign-in. Canonry stores no email address, so the websites name it. */
+function ReuseGoogleAccount({ signIns, source, busy, disabled, onUse }: {
+  signIns: readonly GoogleReusableSignIn[]
+  source: string
+  busy: boolean
+  disabled: boolean
+  onUse: (fromProject: string) => void
+}) {
+  const selectId = useId()
+  const [chosen, setChosen] = useState('')
+  const selected = signIns.find(signIn => signIn.project === chosen) ?? signIns[0]
+  if (!selected) return null
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+      {signIns.length === 1
+        ? <p className="min-w-0 break-words text-copy-14 text-secondary">Already connected: {websitesLabel(selected.websites)}</p>
+        : (
+          <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
+            <label htmlFor={selectId} className="text-copy-14 text-secondary">Already connected</label>
+            <select id={selectId} className="setup-input h-8 min-w-0 py-0 max-sm:w-full" value={selected.project} disabled={disabled} onChange={event => setChosen(event.target.value)}>
+              {signIns.map(signIn => <option key={signIn.project} value={signIn.project}>{websitesLabel(signIn.websites)}</option>)}
+            </select>
+          </div>
+        )}
+      <Button type="button" variant="outline" size="sm" className="max-sm:w-full" aria-label={`Use the same Google account for ${source}`} disabled={disabled} onClick={() => onUse(selected.project)}>
+        {busy ? 'Connecting…' : 'Use the same Google account'}
+      </Button>
+    </div>
+  )
+}
+
+function websitesLabel(websites: readonly string[]): string {
+  return websites.length > 2 ? `${websites[0]} and ${websites.length - 1} other websites` : websites.join(' and ')
 }
 
 /** The ways in for people who keep Google access in their own Google Cloud project, or have an AI agent connect it. */

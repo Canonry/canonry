@@ -41,7 +41,7 @@ test('the Google prompt names only commands and tools this version ships, and no
     }
   }
   expect(hosted).not.toMatch(/canonry (google|ga) |command line/)
-  expect(googleAgentSteps('ga4', 'my shop; rm').commands[0]).toBe('canonry google connect \'my shop; rm\' --type ga4')
+  expect(googleAgentSteps('ga4', 'my shop; rm').commands[1]).toBe('canonry google connect \'my shop; rm\' --type ga4')
 })
 
 test('the Bing prompt names only commands and tools this version ships, and no commands on a hosted install', () => {

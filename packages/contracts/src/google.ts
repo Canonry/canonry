@@ -111,6 +111,15 @@ export const googleConnectionDtoSchema = z.object({
 })
 export type GoogleConnectionDto = z.infer<typeof googleConnectionDtoSchema>
 
+/** A Google sign-in of another website that this project can use too. Canonry stores no email address, so its websites name it. */
+export const googleReusableSignInSchema = z.object({
+  project: z.string().describe('The project to name in fromProject.'),
+  websites: z.array(z.string()).min(1).describe('Every website that already uses this sign-in.'),
+}).strict()
+export type GoogleReusableSignIn = z.infer<typeof googleReusableSignInSchema>
+export const googleReusableSignInListSchema = z.object({ signIns: z.array(googleReusableSignInSchema) }).strict()
+export type GoogleReusableSignInList = z.infer<typeof googleReusableSignInListSchema>
+
 /** Browser hand-off for Search Console, Analytics, or Business Profile OAuth. No token is returned. */
 export const googleOAuthStartResponseSchema = z.object({
   authUrl: z.string().url(),

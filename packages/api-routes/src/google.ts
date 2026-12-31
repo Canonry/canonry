@@ -37,6 +37,7 @@ import {
   shiftIsoCalendarDate,
   CANONRY_GOOGLE_APP_SOURCES,
   GoogleApps,
+  GOOGLE_SOURCE_NAMES,
   builtInGoogleSignInOff,
   googleAppForSignIn,
   googleAppOfConnection,
@@ -71,6 +72,7 @@ import { moveGaHistory, projectsSharingGoogleConnection, readGa4Properties } fro
 import { changeSearchSite, claimSearchSite, isSameSearchSite } from './search-site-change.js'
 import { madeByAnotherProject, ownsConnectionAlone, reconnectProject, resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
+import { isSameGrant, listReusableSignIns, reusableSource, signInReuse } from './google-sign-in-reuse.js'
 import { startRouteOutcome } from './feature-outcome.js'
 import { verifySignedGoogleOAuthState } from './google-oauth-state.js'
 import { createPkcePair, escapeHtml, PendingOAuthFlows } from './oauth-flow.js'
@@ -737,6 +739,43 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     return type === 'gsc' ? changeSearchSite(app.db, 'google', domain, previous, next, write, actor) : app.db.transaction(write)
   }
 
+  /** Save a Google sign-in as this website's own connection. It keeps the chosen property unless a new one comes with it. */
+  function saveGrant(
+    store: GoogleConnectionStore,
+    project: { id: string; canonicalDomain: string },
+    type: GoogleConnectionType,
+    grant: Pick<GoogleConnectionRecord, 'accessToken' | 'refreshToken' | 'googleApp' | 'tokenExpiresAt' | 'scopes'>,
+    { existing, propertyId, actor, reusedFrom }: { existing: GoogleConnectionRecord | undefined; propertyId?: string; actor: 'oauth' | 'api'; reusedFrom?: string },
+  ): GoogleConnectionRecord {
+    const domain = project.canonicalDomain
+    const now = new Date().toISOString()
+    const ga4Before = ga4PropertiesBefore(type, domain)
+    const nextPropertyId = propertyId ?? existing?.propertyId ?? null
+    return changeConnection(type, domain, existing?.propertyId, nextPropertyId, (tx) => {
+      const saved = store.upsertConnection({
+        domain,
+        connectionType: type,
+        propertyId: nextPropertyId,
+        ...(type === 'gsc' ? { sitemapUrl: retainedGscSitemap(existing, nextPropertyId) } : {}),
+        grantId: crypto.randomUUID(),
+        ...grant,
+        createdByProjectId: project.id,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      })
+      moveGaHistory(tx, opts, ga4Before, actor)
+      writeAuditLog(tx, {
+        projectId: null,
+        actor,
+        action: 'google.connected',
+        entityType: 'google_connection',
+        entityId: type,
+        diff: { domain, type, propertyId, ...(reusedFrom ? { reusedFrom } : {}) },
+      })
+      return saved
+    }, actor)
+  }
+
   // GET /projects/:name/google/connections
   app.get<{ Params: { name: string } }>('/projects/:name/google/connections', async (request) => {
     const project = resolveProject(app.db, request.params.name)
@@ -973,7 +1012,6 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         return reply.status(400).send('This OAuth flow was replaced or disconnected. Restart the connect flow.')
       }
 
-      const now = new Date().toISOString()
       const expiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString()
       const existing = store.getConnection(domain, type)
 
@@ -997,40 +1035,19 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         return reply.status(403).send('Selecting a property, or authorizing a connection that another project made or uses, requires an instance administrator. Restart Google authorization.')
       }
 
-      const ga4Before = ga4PropertiesBefore(type, domain)
       assertWebsiteSelection(type, propertyId)
-      const nextPropertyId = propertyId ?? existing?.propertyId ?? null
       // A project that takes a connection over never goes on with the token of
       // the Google account that signed in for the project before it.
       const takesOver = !!existing?.createdByProjectId && existing.createdByProjectId !== projectId
       // Google refreshes a token only for the app that asked for it.
       const changesApp = existing !== undefined && (existing.googleApp ?? GoogleApps.own) !== googleApp
-      changeConnection(type, domain, existing?.propertyId, nextPropertyId, (tx) => {
-        store.upsertConnection({
-          domain,
-          connectionType: type,
-          propertyId: nextPropertyId,
-          ...(type === 'gsc' ? { sitemapUrl: retainedGscSitemap(existing, nextPropertyId) } : {}),
-          grantId: crypto.randomUUID(),
-          accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token ?? (takesOver || changesApp ? null : existing?.refreshToken) ?? null,
-          googleApp,
-          tokenExpiresAt: expiresAt,
-          scopes: tokens.scope?.split(' ') ?? [],
-          createdByProjectId: projectId,
-          createdAt: existing?.createdAt ?? now,
-          updatedAt: now,
-        })
-        moveGaHistory(tx, opts, ga4Before, 'oauth')
-        writeAuditLog(tx, {
-          projectId: null,
-          actor: 'oauth',
-          action: 'google.connected',
-          entityType: 'google_connection',
-          entityId: type,
-          diff: { domain, type, propertyId },
-        })
-      }, 'oauth')
+      saveGrant(store, { id: projectId, canonicalDomain: domain }, type, {
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token ?? (takesOver || changesApp ? null : existing?.refreshToken) ?? null,
+        googleApp,
+        tokenExpiresAt: expiresAt,
+        scopes: tokens.scope?.split(' ') ?? [],
+      }, { existing, propertyId, actor: 'oauth' })
 
       attempt.succeeded()
       return reply.type('text/html').send(googleOAuthSuccessHtml(type))
@@ -1053,6 +1070,81 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }>('/projects/:name/google/callback', { config: { skipInstanceAuth: true } }, async (request, reply) => {
     return handleOAuthCallback(request, reply)
   })
+
+  // GET /projects/:name/google/connections/:type/sign-ins
+  // Google accounts already connected for other websites. It names other
+  // projects, so it is for administrators.
+  app.get<{ Params: { name: string; type: string } }>('/projects/:name/google/connections/:type/sign-ins', async (request) => {
+    requireInstanceAdministrator(request)
+    const project = resolveProject(app.db, request.params.name)
+    const type = reusableSource(request.params.type)
+    return { signIns: listReusableSignIns(app.db, requireConnectionStore(), project, type, googleApp => googleClient(googleApp, type) !== null) }
+  })
+
+  // POST /projects/:name/google/connections/:type/reuse
+  // Gives this website its own copy of a sign-in, so disconnecting either
+  // website leaves the other connected. The person then chooses a property.
+  app.post<{
+    Params: { name: string; type: string }
+    Body: { fromProject?: string }
+  }>('/projects/:name/google/connections/:type/reuse', connectionRoute(app, (request) => {
+    const integration = googleIntegration(request.params.type)
+    return integration ? { integration, action: 'connect' } : undefined
+  }, async (request, _reply, attempt) => {
+    requireInstanceAdministrator(request)
+    const type = reusableSource(request.params.type)
+    const { fromProject } = request.body ?? {}
+    if (typeof fromProject !== 'string' || !fromProject) throw validationError('fromProject is required')
+    const store = requireConnectionStore()
+    const name = GOOGLE_SOURCE_NAMES[type]
+
+    const read = () => {
+      const project = resolveProject(app.db, request.params.name)
+      const source = resolveProject(app.db, fromProject)
+      const from = store.getConnection(source.canonicalDomain, type)
+      const existing = store.getConnection(project.canonicalDomain, type)
+      const verdict = signInReuse(source.canonicalDomain === project.canonicalDomain, !!from?.refreshToken, madeByAnotherProject(app.db, project, existing))
+      if (verdict === 'connected-elsewhere') attempt.failed(undefined, 'ALREADY_CONNECTED')
+      if (verdict === 'no-sign-in') attempt.failed(undefined, 'NOT_CONNECTED')
+      if (verdict !== 'allowed' || !from) {
+        throw validationError(verdict === 'same-website'
+          ? `"${source.name}" and "${project.name}" are the same website, so they already share one ${name} connection.`
+          : verdict === 'connected-elsewhere' ? googleConnectedElsewhere(type)
+            : `"${source.name}" has no Google sign-in for ${name}.`)
+      }
+      return { project, source, from: { ...from }, existing: existing && { ...existing } }
+    }
+
+    const before = read()
+    attempt.update({ method: googleConnectionMethod(before.from.googleApp), ...(before.existing ? { action: 'reauth' as const } : {}) })
+    const client = requireGoogleClient(before.source.canonicalDomain, type)
+    try {
+      // A sign-in that Google ended is refused here, before it replaces anything.
+      await getValidToken(store, before.source.canonicalDomain, type, client)
+    } catch (err) {
+      if (err instanceof AppError) throw err
+      const context = `Could not use the Google account from "${before.source.name}"`
+      const refused = googleRefreshRefusal(err, type, context, reconnectProject(app.db, before.source, before.from))
+      if (refused) throw refused
+      if (err instanceof GoogleAuthError && googleAuthErrorStatus(err) === 429) {
+        throw providerRateLimited(`${context}: Google is rate-limiting this connection. Try again later.`, { upstreamStatus: 429 })
+      }
+      throw providerError(`${context}: ${describeError(err)}`)
+    }
+
+    // Either website may have signed in again or disconnected while Google answered.
+    const now = read()
+    if (now.project.id !== before.project.id || now.project.canonicalDomain !== before.project.canonicalDomain
+      || !isSameGrant(before.from, now.from) || !isSameGrant(before.existing, now.existing)) {
+      throw operationInProgress('A Google connection changed while this one was being set up. Try again.')
+    }
+    const { accessToken, refreshToken, googleApp, tokenExpiresAt, scopes } = now.from
+    const saved = saveGrant(store, now.project, type, { accessToken, refreshToken, googleApp, tokenExpiresAt, scopes: [...(scopes ?? [])] },
+      { existing: now.existing, actor: 'api', reusedFrom: now.source.canonicalDomain })
+    // A Google window left open must not replace the account chosen here.
+    pendingOAuthFlows.revoke(now.project.canonicalDomain, type)
+    return googleConnectionDto(saved)
+  }))
 
   // DELETE /projects/:name/google/connections/:type
   app.delete<{ Params: { name: string; type: string }; Querystring: { confirmShared?: string } }>('/projects/:name/google/connections/:type', connectionRoute(app, (request) => {

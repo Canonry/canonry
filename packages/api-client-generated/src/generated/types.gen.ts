@@ -10881,6 +10881,19 @@ export type GoogleConnectionDto = {
     updatedAt: string;
 };
 
+export type GoogleReusableSignInList = {
+    signIns: Array<{
+        /**
+         * The project to name in fromProject.
+         */
+        project: string;
+        /**
+         * Every website that already uses this sign-in.
+         */
+        websites: Array<string>;
+    }>;
+};
+
 export type GoogleMarketingDisconnectResponse = {
     provider: 'google-ads' | 'gtm';
     disconnected: boolean;
@@ -38068,6 +38081,100 @@ export type PostApiV1ProjectsByNameGoogleConnectResponses = {
 };
 
 export type PostApiV1ProjectsByNameGoogleConnectResponse = PostApiV1ProjectsByNameGoogleConnectResponses[keyof PostApiV1ProjectsByNameGoogleConnectResponses];
+
+export type GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Google connection type.
+         */
+        type: 'gsc' | 'ga4' | 'gbp';
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/google/connections/{type}/sign-ins';
+};
+
+export type GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsErrors = {
+    /**
+     * The source is not gsc or ga4.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsError = GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsErrors[keyof GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsErrors];
+
+export type GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsResponses = {
+    /**
+     * Google sign-ins returned.
+     */
+    200: GoogleReusableSignInList;
+};
+
+export type GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsResponse = GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsResponses[keyof GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsResponses];
+
+export type PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseData = {
+    body: {
+        fromProject: string;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Google connection type.
+         */
+        type: 'gsc' | 'ga4' | 'gbp';
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/google/connections/{type}/reuse';
+};
+
+export type PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseErrors = {
+    /**
+     * The other project has no Google sign-in for this source or is the same website, or another project made this connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Requires an instance administrator, or Google ended the other sign-in.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * A Google connection changed meanwhile, or a Search Console sync or inspection is in progress.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Google could not renew the sign-in.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseError = PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseErrors[keyof PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseErrors];
+
+export type PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseResponses = {
+    /**
+     * Google connection saved.
+     */
+    200: GoogleConnectionDto;
+};
+
+export type PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseResponse = PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseResponses[keyof PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseResponses];
 
 export type DeleteApiV1ProjectsByNameGoogleConnectionsByTypeData = {
     body?: never;
