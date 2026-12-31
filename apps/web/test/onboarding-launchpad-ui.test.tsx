@@ -10,7 +10,6 @@ import { onboardingTelemetryEventSchema, projectSetupDtoSchema, type ProjectSetu
 
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { heyClient } from '../src/api.js'
-import { readOnboardingDraft } from '../src/lib/onboarding-draft.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { preloadSetupShell } from './preload-setup-shell.js'
@@ -103,14 +102,12 @@ function mockSetupApi(options: {
     }
     const pathname = path.split('?')[0]!
     if (pathname === '/api/v1/projects') return options.listProjects?.() ?? jsonResponse(projects)
-    if (pathname === '/api/v1/settings') return jsonResponse({ providers: [], google: { configured: false }, bing: { configured: false } })
+    if (pathname === '/api/v1/settings') return jsonResponse({ providers: [], google: { configured: false, builtInSources: ['gsc', 'ga4'] }, bing: { configured: false } })
     const projectPath = /^\/api\/v1\/projects\/([^/?]+)(\/[^?]*)?/.exec(pathname)
     const project = projects.find(entry => entry.name === decodeURIComponent(projectPath?.[1] ?? ''))
     if (project && projectPath?.[2] === '/setup') return jsonResponse(setupRead(project))
     if (project && projectPath?.[2] === undefined) return jsonResponse(project)
-    if (pathname.endsWith('/google-connections')) return jsonResponse([])
-    if (pathname.endsWith('/schedules') && method === 'PUT') return jsonResponse({ id: 'sched-1' })
-    if (pathname.endsWith('/queries') || pathname.includes('/runs')) return jsonResponse([])
+    if (['/queries', '/google/connections'].some(end => pathname.endsWith(end)) || pathname.includes('/runs')) return jsonResponse([])
     return jsonResponse({})
   }))
   return { projects, requests, events }
@@ -208,7 +205,7 @@ test('a bare /setup on an install with one project opens that project’s setup'
   // Replaced, so Back does not return to a page that only redirects.
   expect(router.history.length).toBe(1)
   expect(await screen.findByText('Example · example.com')).toBeTruthy()
-  expect(screen.getByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(screen.getByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   expect(screen.queryByRole('textbox', { name: 'Website URL' })).toBeNull()
   expect(nonTelemetryWrites(api.requests)).toEqual([])
 })
@@ -242,7 +239,7 @@ test('a failed project read pauses setup with a retry instead of guessing', asyn
 
   failed = false
   fireEvent.click(screen.getByRole('button', { name: 'Retry project check' }))
-  expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   expect(screen.getByRole('textbox', { name: 'Website URL' })).toBeTruthy()
 })
 
@@ -273,17 +270,18 @@ test('keeps typed website input mounted through a background project refetch', a
 
 // ── Saving the website ──
 
-test('saving the website creates the project and advances in place to Google without leaving setup', async () => {
+test('saving the website creates the project and opens its setup, starting no scan and no check', async () => {
   let release: (() => void) | undefined
   const api = mockSetupApi({ createGate: new Promise<void>(resolve => { release = resolve }) })
   const { router } = await renderSetup('/setup')
 
-  expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Set up with an agent' }).getAttribute('href')).toBe('/agent-setup')
   expect(screen.queryByRole('link', { name: 'Cancel' })).toBeNull()
-  const steps = screen.getByRole('list', { name: 'Setup steps' })
-  expect(within(steps).getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)).toEqual(['Website', 'Google', 'AI Visibility'])
+  const tracker = screen.getByRole('region', { name: 'Setup progress' })
+  expect(within(tracker).getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)).toEqual(['Website', 'Agent Readiness', 'AI Visibility'])
   const website = rowOf('Website')
+  expect(within(website).getByText('Required')).toBeTruthy()
   expect(within(website).getByRole('textbox', { name: 'Website URL' })).toHaveProperty('required', true)
   expect(within(website).getByRole('textbox', { name: 'Brand name', description: 'Answers that name this brand count as mentions.' })).toBeTruthy()
   const details = within(website).getByText('Project details').closest('details')!
@@ -291,12 +289,11 @@ test('saving the website creates the project and advances in place to Google wit
   expect(within(details).getByText('United States · English')).toBeTruthy()
   expect(within(website).getByRole('button', { name: 'Continue' })).toHaveProperty('disabled', true)
   expect(within(website).queryByRole('button', { name: 'Reset unsaved fields' })).toBeNull()
-  const scanCheckbox = within(website).getByRole('checkbox', { name: /Scan the site for Agent Readiness/ }) as HTMLInputElement
-  expect(scanCheckbox.checked).toBe(true)
-
-  // Uncheck optional audit scan so creating the project issues only POST /api/v1/projects.
-  fireEvent.click(scanCheckbox)
-  expect(scanCheckbox.checked).toBe(false)
+  expect(within(rowOf('Agent Readiness')).getByText('Not started')).toBeTruthy()
+  expect(within(rowOf('AI Visibility')).getByText('Not started')).toBeTruthy()
+  const page = screen.getByRole('main')
+  expect(within(page).queryAllByRole('checkbox')).toEqual([])
+  expect(within(page).queryByText(/optional|skipped|skip/i)).toBeNull()
 
   fireEvent.change(screen.getByRole('textbox', { name: 'Website URL' }), { target: { value: 'https://www.example.com/pricing' } })
   fireEvent.change(screen.getByRole('textbox', { name: 'Brand name' }), { target: { value: 'Example Brand' } })
@@ -309,11 +306,12 @@ test('saving the website creates the project and advances in place to Google wit
   expect(screen.getByRole('button', { name: 'Reset unsaved fields' })).toHaveProperty('disabled', true)
   release?.()
 
-  // Step 1 stays on /setup and advances in place to Step 2 (Google).
-  const googleStep = rowOf('Google')
-  expect(await within(googleStep).findByRole('button', { name: 'Skip' })).toBeTruthy()
-  expect(within(website).getByText('example.com, United Kingdom · French')).toBeTruthy()
+  await waitFor(() => expect(router.state.location.search).toEqual({ project: 'example-com', onboarding: 'first-run' }))
   expect(router.history.length).toBe(1)
+  // The project's own tracker: each track starts from its own button.
+  expect(await within(await findRow('Agent Readiness')).findByRole('button', { name: 'Run audit scan' })).toBeTruthy()
+  expect(screen.getByText('Example Brand · example.com')).toBeTruthy()
+  expect(await within(await findRow('Google Search Console and Analytics')).findByRole('button', { name: 'Sign in with Google for Search Console' })).toBeTruthy()
 
   expect(nonTelemetryWrites(api.requests)).toEqual(['POST /api/v1/projects'])
   const create = api.requests.find(request => request.method === 'POST' && request.path === '/api/v1/projects')!
@@ -328,96 +326,13 @@ test('saving the website creates the project and advances in place to Google wit
   expect(api.events[1]).toMatchObject({ method: 'manual' })
   expect(JSON.stringify(api.events)).not.toMatch(/example/i)
 
-  // Completing the onboarding flow clears the draft, so the next project starts blank.
-  fireEvent.click(within(googleStep).getByRole('button', { name: 'Skip' }))
-  fireEvent.click(await within(rowOf('AI Visibility')).findByRole('button', { name: 'Later' }))
-  await waitFor(() => expect(router.state.location.pathname).toBe('/projects/example-com'))
+  // Saving cleared the draft, so the next project starts blank.
   cleanup()
   await renderSetup('/setup?experience=platform')
   expect((await screen.findByRole('textbox', { name: 'Website URL' }) as HTMLInputElement).value).toBe('')
 })
 
-/** Creates example.com, skips Google, and types both lists in the AI Visibility step. */
-async function typeListsInNewProject() {
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Website URL' }), { target: { value: 'example.com' } })
-  fireEvent.click(screen.getByRole('checkbox', { name: /Scan the site for Agent Readiness/ }))
-  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-  fireEvent.click(await within(rowOf('Google')).findByRole('button', { name: 'Skip' }))
-  const row = rowOf('AI Visibility')
-  fireEvent.change(await within(row).findByRole('textbox', { name: /Competitors/ }), { target: { value: 'rival.example' } })
-  fireEvent.change(within(row).getByRole('textbox', { name: 'Queries' }), { target: { value: 'best example tool\nexample pricing' } })
-  return row
-}
-
-test('following the Settings link saves the typed lists and starts no check', async () => {
-  const api = mockSetupApi()
-  const { router } = await renderSetup('/setup')
-  const row = await typeListsInNewProject()
-
-  fireEvent.click(within(row).getByRole('link', { name: 'Connect an AI engine in Settings' }))
-  await waitFor(() => expect(router.state.location.pathname).toBe('/settings'))
-
-  expect(nonTelemetryWrites(api.requests)).toEqual([
-    'POST /api/v1/projects',
-    'PUT /api/v1/projects/example-com/competitors',
-    'PUT /api/v1/projects/example-com/queries',
-  ])
-  const queries = api.requests.find(request => request.method === 'PUT' && request.path.endsWith('/queries'))!
-  expect(JSON.parse(queries.body!)).toEqual({ queries: ['best example tool', 'example pricing'] })
-  // The project holds the lists now, so no draft shadows them.
-  expect(readOnboardingDraft('wizard:example-com')).toEqual({})
-})
-
-test('a failed save keeps the typed lists on screen, and a reload keeps them for the project’s setup', async () => {
-  mockSetupApi({
-    route: (path, init) => init?.method === 'PUT' && path.endsWith('/queries')
-      ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'temporary outage' } }, 503)
-      : undefined,
-  })
-  const { router } = await renderSetup('/setup')
-  const row = await typeListsInNewProject()
-
-  fireEvent.click(within(row).getByRole('link', { name: 'Connect an AI engine in Settings' }))
-  expect((await within(row).findByRole('alert')).textContent).toContain('temporary outage')
-  expect(router.state.location.pathname).toBe('/setup')
-  expect((within(row).getByRole('textbox', { name: 'Queries' }) as HTMLTextAreaElement).value).toBe('best example tool\nexample pricing')
-  cleanup()
-
-  // The project exists, so /setup opens its tracker. Its AI Visibility step starts from the typed queries.
-  await renderSetup('/setup', { dashboardProjects: ['example-com'] })
-  fireEvent.click(await within(await findRow('AI Visibility')).findByRole('button', { name: 'Add queries' }))
-  const restored = await within(rowOf('AI Visibility')).findByRole('button', { name: 'Save 2 queries' })
-  expect(restored).toHaveProperty('disabled', false)
-  expect(readOnboardingDraft('wizard:example-com').competitorsText).toBe('rival.example')
-})
-
-test('queries edited after they were saved return on a reload without a false conflict', async () => {
-  let saved: string[] = []
-  mockSetupApi({
-    route: (path, init) => {
-      if (path === '/api/v1/settings') return jsonResponse({ providers: [{ name: 'gemini', displayName: 'Gemini', configured: true }], google: { configured: false }, bing: { configured: false } })
-      if (path === '/api/v1/projects/example-com' && init?.method === 'PUT') return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'temporary outage' } }, 503)
-      if (path !== '/api/v1/projects/example-com/queries') return undefined
-      if (init?.method === 'PUT') saved = (JSON.parse(String(init.body)) as { queries: string[] }).queries
-      return jsonResponse(saved.map(query => ({ id: query, query, createdAt: '2026-12-01T00:00:00.000Z' })))
-    },
-  })
-  await renderSetup('/setup')
-  const row = await typeListsInNewProject()
-
-  // The lists save, then the engine choice does not.
-  fireEvent.click(within(row).getByRole('button', { name: 'Later' }))
-  expect((await within(row).findByRole('alert')).textContent).toContain('temporary outage')
-  expect(saved).toEqual(['best example tool', 'example pricing'])
-  fireEvent.change(within(row).getByRole('textbox', { name: 'Queries' }), { target: { value: 'best example tool\nexample pricing\nexample reviews' } })
-  cleanup()
-
-  await renderSetup('/setup', { dashboardProjects: ['example-com'] })
-  fireEvent.click(await within(await findRow('AI Visibility')).findByRole('button', { name: 'Add queries' }))
-  expect(await within(rowOf('AI Visibility')).findByRole('button', { name: 'Save 3 queries' })).toHaveProperty('disabled', false)
-})
-
-test('adding a project creates it and advances to Google without the first-run frame', async () => {
+test('adding a project opens that project’s setup without the first-run frame', async () => {
   const api = mockSetupApi({ projects: [EXAMPLE] })
   const { router } = await renderSetup('/setup?experience=platform', { dashboardProjects: [EXAMPLE.name] })
 
@@ -426,12 +341,12 @@ test('adding a project creates it and advances to Google without the first-run f
   expect(screen.queryByRole('link', { name: 'Set up with an agent' })).toBeNull()
   expect(router.state.location.href).toBe('/setup?experience=platform')
 
-  fireEvent.click(screen.getByRole('checkbox', { name: /Scan the site for Agent Readiness/ }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Website URL' }), { target: { value: 'harbor.law' } })
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
-  expect(await within(rowOf('Google')).findByRole('button', { name: 'Skip' })).toBeTruthy()
-  expect(within(rowOf('Website')).getByText('harbor.law, United States · English')).toBeTruthy()
+  await waitFor(() => expect(router.state.location.search).toEqual({ project: 'harbor-law' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Project setup' })).toBeTruthy()
+  expect(await screen.findByText('Harbor · harbor.law')).toBeTruthy()
   expect(nonTelemetryWrites(api.requests)).toEqual(['POST /api/v1/projects'])
 })
 
@@ -456,11 +371,8 @@ test('suggests the brand and project names from the website without typing them 
   expect(projectName.placeholder).toBe('example-com')
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
-  // Fields left blank use the names derived from the website, and Agent Readiness scan runs by default.
-  await waitFor(() => expect(nonTelemetryWrites(api.requests)).toEqual([
-    'POST /api/v1/projects',
-    'POST /api/v1/projects/example-com/agent-readiness/runs',
-  ]))
+  // Fields left blank use the names derived from the website.
+  await waitFor(() => expect(nonTelemetryWrites(api.requests)).toEqual(['POST /api/v1/projects']))
   const create = api.requests.find(request => request.method === 'POST' && request.path === '/api/v1/projects')!
   expect(JSON.parse(create.body!)).toMatchObject({ name: 'example-com', displayName: 'Example', canonicalDomain: 'example.com' })
 })
@@ -518,7 +430,7 @@ test('on a first run, a create that lost a race keeps its conflict on screen ins
   // The list reread after the conflict now holds exactly one project; the page
   // keeps the form and its recovery link instead of redirecting to that project.
   expect((await screen.findByRole('link', { name: 'Open example-com' })).getAttribute('href')).toBe('/projects/example-com')
-  expect(screen.getByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(screen.getByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   expect(router.state.location.href).toBe('/setup')
 })
 
@@ -570,10 +482,10 @@ test('offers accessible supported locale selects with exact API codes', async ()
 
 test.each([
   { pathname: '/setup?project=example-com', title: 'Project setup' },
-  { pathname: '/setup?project=example-com&onboarding=first-run', title: 'Set up Canonry' },
+  { pathname: '/setup?project=example-com&onboarding=first-run', title: 'Set up your first project' },
   // Links from before the tracker named their project in first-run setup.
-  { pathname: '/setup?onboarding=site-health&setupProject=example-com&siteHealthRunId=scan-1', title: 'Set up Canonry' },
-  { pathname: '/setup?onboarding=complete&setupProject=example-com&skipped=visibility', title: 'Set up Canonry' },
+  { pathname: '/setup?onboarding=site-health&setupProject=example-com&siteHealthRunId=scan-1', title: 'Set up your first project' },
+  { pathname: '/setup?onboarding=complete&setupProject=example-com&skipped=visibility', title: 'Set up your first project' },
 ])('$pathname opens the project’s setup tracker', async ({ pathname, title }) => {
   // Two projects, so only the link itself can name the one to open.
   const api = mockSetupApi({ projects: [EXAMPLE, HARBOR] })
@@ -656,7 +568,7 @@ function signWithBrowserKey() {
 }
 
 test.each([
-  { scenario: 'a cookie session in first setup', key: false, pathname: '/setup', projects: [] as ProjectFixture[], title: 'Set up Canonry' },
+  { scenario: 'a cookie session in first setup', key: false, pathname: '/setup', projects: [] as ProjectFixture[], title: 'Set up your first project' },
   { scenario: 'an operator key adding a project', key: true, pathname: '/setup?experience=platform', projects: [EXAMPLE], title: 'Add a project' },
 ])('$scenario never asks for operator-only telemetry', async ({ key, pathname, projects, title }) => {
   if (key) signWithBrowserKey()

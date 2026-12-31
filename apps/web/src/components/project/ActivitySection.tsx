@@ -1,7 +1,6 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, RefreshCw, Unplug, Upload } from 'lucide-react'
-import { Link } from '@tanstack/react-router'
+import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 import { Button } from '../ui/button.js'
 import { Card } from '../ui/card.js'
 import {
@@ -15,6 +14,7 @@ import {
 import { ConnectionsLink } from '../shared/ConnectionsLink.js'
 import { EmptyState } from '../shared/EmptyState.js'
 import { AnalyticsSources, type SourceSelection } from './AnalyticsSources.js'
+import { ANALYTICS_ONLY, GoogleConnectionPanel, useCanConnectGoogle } from './GoogleConnectionPanel.js'
 import {
   activityDailyCountChange,
   ActivityErrorState,
@@ -25,7 +25,6 @@ import {
   formatDateSpan,
   platformColors,
   PlatformColumnsChart,
-  SectionHeading,
   SortHeader,
 } from './ActivityParts.js'
 import { AiVisitsTwoWays, LandingPagesBySource } from './ActivityDepth.js'
@@ -56,9 +55,9 @@ import {
   gaSearchLandingHasSearchData,
   gaSearchLandingPageLabel,
   isGaOverviewWindow,
+  normalizeProjectDomain,
   RatioUnits,
   StatusIntegrations,
-  type GA4PropertySummaryDto,
   type GaOverviewResponse,
   type GaOverviewWindow,
   type GaSearchLandingPageRow,
@@ -66,11 +65,6 @@ import {
   type GaSearchLandingWindow,
 } from '@canonry/canonry-contracts'
 import {
-  connectGa,
-  disconnectGa,
-  fetchGaProperties,
-  fetchGaStatus,
-  fetchGoogleConnections,
   heyClient,
   isEmbed,
   isPublicDemo,
@@ -100,8 +94,7 @@ import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { TRAFFIC_STALE_MS } from '../../queries/query-client.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
-import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
-import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 import { decodeSocialSourceLabel } from '../../lib/social-source-label.js'
@@ -326,8 +319,8 @@ export function ActivitySection({
   )
 }
 
-/** GA4 reads and actions for Activity and Project settings. */
-function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'all', settingsOnly = false) {
+/** GA4 reads and the sync for Activity. */
+function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'all') {
   const queryClient = useQueryClient()
   const { account, canWrite, isAdmin } = useAccount()
   const actor = account?.name
@@ -339,7 +332,6 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
     return () => { active.current = null }
   }, [context])
   const currentAction = () => active.current === context && canWrite && !isEmbed() && !isPublicDemo()
-  const [actionError, setActionError] = useState<string | null>(null)
   const [syncError, setSyncError] = useState<string | null>(null)
   const days = isGaOverviewWindow(trafficWindow) ? GA_OVERVIEW_WINDOW_DAYS[trafficWindow] : 30
   const [status, setStatus] = useState<ApiGaStatus | null>(null)
@@ -347,7 +339,6 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
   const [loading, setLoading] = useState(true)
   const [reload, setReload] = useState(0)
   const [syncing, setSyncing] = useState(false)
-  const [disconnecting, setDisconnecting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [aiDaily, setAiDaily] = useState<GA4AiReferralDailyDto>(EMPTY_AI_DAILY)
@@ -376,7 +367,7 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       }
       setStatus(s)
 
-      if (!s.connected || settingsOnly) {
+      if (!s.connected) {
         setTraffic(null)
         setAiDaily(EMPTY_AI_DAILY)
         setOverview(null)
@@ -436,37 +427,15 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
     let cancelled = false
     void loadData(() => cancelled)
     return () => { cancelled = true }
-  }, [projectName, trafficWindow, queryClient, reload, settingsOnly])
+  }, [projectName, trafficWindow, queryClient, reload])
 
   function reloadReports() {
     setReload(current => current + 1)
   }
 
-  const refreshConnections = useCallback(async () => {
-    await Promise.all([invalidateProjectQueryDomain(queryClient, 'ga'), invalidateProjectQueryDomain(queryClient, 'google')])
-  }, [queryClient])
-
-  const reloadConnection = useCallback(async () => {
-    setStatus(null)
-    setTraffic(null)
-    setAiDaily(EMPTY_AI_DAILY)
-    setOverview(null)
-    setLoading(true)
-    await refreshConnections()
-    setReload(current => current + 1)
-  }, [refreshConnections])
-
-  const handleGaConflict = useCallback(async () => {
-    if (active.current !== context) return
-    setActionError('The GA4 connection changed. Review the current property before trying again.')
-    setNotice(null)
-    await reloadConnection()
-  }, [context, reloadConnection])
-
   async function handleSync() {
     if (!currentAction()) return
     setSyncing(true)
-    setActionError(null)
     setSyncError(null)
     setNotice(null)
     try {
@@ -493,61 +462,11 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
     }
   }
 
-  async function handleDisconnect(reviewed: ApiGaStatus) {
-    setDisconnecting(true)
-    setActionError(null)
-    setSyncError(null)
-    setNotice(null)
-    try {
-      const current = await fetchGaStatus(projectName)
-      if (!currentAction()) return
-      if (!reviewed.revision || current.revision !== reviewed.revision || !current.connected
-        || current.propertyId !== reviewed.propertyId || current.authMethod !== reviewed.authMethod
-        || current.clientEmail !== reviewed.clientEmail || current.updatedAt !== reviewed.updatedAt) {
-        await handleGaConflict()
-        return
-      }
-      await disconnectGa(projectName, reviewed.revision)
-      if (!currentAction()) return
-      setNotice('GA4 disconnected')
-      await reloadConnection()
-    } catch (err) {
-      if (extractApiErrorInfo(err).details?.reason === 'ga4-connection-changed') await handleGaConflict()
-      else setActionError(extractErrorMessage(err))
-    } finally {
-      setDisconnecting(false)
-    }
-  }
-
-  async function handleConnected(propertyId: string, method: ApiGaStatus['authMethod']) {
-    setNotice(null)
-    setActionError(null)
-    setSyncError(null)
-    try {
-      await refreshConnections()
-      if (!currentAction()) { reloadReports(); return }
-      const current = await fetchGaStatus(projectName)
-      if (!currentAction()) { reloadReports(); return }
-      if (!current.connected || current.propertyId !== propertyId || current.authMethod !== method) {
-        setActionError('The active GA4 connection changed. Review the property before syncing.')
-        reloadReports()
-        return
-      }
-      setStatus(current)
-      await handleSync()
-    } catch (err) {
-      setActionError(`GA4 saved. Could not check the active property. ${extractErrorMessage(err)}`)
-      reloadReports()
-    }
-  }
-
   return {
-    status, traffic, loading, syncing, disconnecting, error, notice, actionError, syncError, days,
-    aiDaily, overview, dailyError, handleSync, handleDisconnect, handleConnected, handleGaConflict, reloadReports,
+    status, traffic, loading, syncing, error, notice, syncError,
+    aiDaily, overview, dailyError, handleSync, reloadReports,
   }
 }
-
-type GaActivity = ReturnType<typeof useGaActivity>
 
 export function ClickThroughActivity({
   projectName,
@@ -587,6 +506,7 @@ export function ClickThroughActivity({
 
   const ga = useGaActivity(projectName, activeWindow)
   const canManage = useAccount().canWrite && !isPublicDemo() && !isEmbed()
+  const canSignIn = useCanConnectGoogle()
   const connected = ga.status?.connected === true
 
   const statusQuery = useQuery({
@@ -770,7 +690,10 @@ export function ClickThroughActivity({
     body = (
       <EmptyState
         title="Google Analytics is not connected"
-        action={canManage && (
+        setup={canSignIn && (
+          <GoogleConnectionPanel projectName={projectName} domain={domain && normalizeProjectDomain(domain)} sources={ANALYTICS_ONLY} onConnected={ga.reloadReports} />
+        )}
+        action={canManage && !canSignIn && (
           <Button asChild size="lg">
             <ConnectionsLink projectName={projectName} source="analytics">Connect Google Analytics</ConnectionsLink>
           </Button>
@@ -877,7 +800,6 @@ export function ClickThroughActivity({
       {ga.error && (ga.traffic || ga.overview) ? (
         <FailedReads reads={[{ refetch: ga.reloadReports }]}>Could not refresh Google Analytics. These are the last numbers read.</FailedReads>
       ) : null}
-      {ga.actionError ? <p role="alert" className="mb-4 text-copy-14 text-negative">{ga.actionError}</p> : null}
       {ga.notice ? <p role="status" className="mb-4 text-copy-14 text-secondary">{ga.notice}</p> : null}
       {body}
     </div>
@@ -2317,430 +2239,5 @@ export function GoogleOrganicSearchPagesPanel({
       <div className="page-section-divider" />
       {content}
     </>
-  )
-}
-
-/* ── Project settings GA4 management (used by ProjectPage #analytics) ── */
-
-function GaOverviewSettings({ ga, projectName }: { ga: GaActivity; projectName: string }) {
-  const { status, syncing, disconnecting, handleSync, handleDisconnect } = ga
-  const [reviewed, setReviewed] = useState<ApiGaStatus | null>(null)
-  const disconnectButton = useRef<HTMLButtonElement>(null)
-  const connected = status?.connected === true
-  const canManage = useAccount().canWrite && !isEmbed() && !isPublicDemo()
-  const syncedAt = status?.lastSyncedAt ?? null
-
-  let body: ReactNode
-  if (!status && ga.error) {
-    body = <Button size="sm" variant="outline" onClick={ga.reloadReports}>Retry connection check</Button>
-  } else if (ga.loading && !status) {
-    body = <p className="text-copy-14 text-secondary">Loading traffic data…</p>
-  } else if (connected) {
-    body = <p className="text-copy-14 text-secondary">This property supplies site traffic, referral and conversion reports for this project.</p>
-  } else {
-    body = !canManage
-      ? <p className="report-empty">No Google Analytics 4 property connected.</p>
-      : status?.revision
-        ? <Ga4ConnectForm key={JSON.stringify([projectName, status.revision])} projectName={projectName} days={ga.days}
-            expectedRevision={status.revision} onConnected={ga.handleConnected} onConflict={ga.handleGaConflict} />
-        : <p className="report-empty">Update the Canonry server to connect a GA4 property safely.</p>
-  }
-
-  return (
-    <section aria-labelledby="site-traffic-heading" className="scroll-mt-32 sm:scroll-mt-24">
-      <SectionHeading
-        id="site-traffic-heading"
-        title="Google Analytics 4"
-        meta={connected ? (
-          <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <span aria-hidden="true" className="inline-block size-2 rounded-full bg-positive-500" />
-            GA4 property <span className="text-strong">{status.propertyId}</span>
-            {status.authMethod && <span>· {status.authMethod === 'oauth' ? 'Google OAuth' : 'Service account'}</span>}
-            {status.clientEmail && <span className="text-secondary">· {status.clientEmail}</span>}
-            <span className="text-muted">· {syncedAt ? `Last synced ${trafficTimeAgo(syncedAt)}` : 'Never synced'}</span>
-          </span>
-        ) : undefined}
-        actions={connected && canManage ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" disabled={syncing || disconnecting || ga.loading} onClick={asyncHandler(handleSync)}>
-              <RefreshCw className={`mr-1.5 size-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? 'Syncing…' : ga.syncError ? 'Retry sync' : 'Sync'}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-secondary hover:text-negative"
-              disabled={disconnecting || syncing || ga.loading || !status.revision}
-              title={status.revision ? undefined : 'Update the Canonry server to disconnect this property safely.'}
-              ref={disconnectButton}
-              onClick={() => setReviewed(status)}
-            >
-              <Unplug className="mr-1.5 size-3.5" />
-              Disconnect
-            </Button>
-          </div>
-        ) : undefined}
-      />
-      {canManage && reviewed && (
-        <Sheet open onOpenChange={open => { if (!open && !disconnecting) setReviewed(null) }}>
-          <SheetContent onCloseAutoFocus={event => { event.preventDefault(); disconnectButton.current?.focus() }}>
-            <SheetHeader>
-              <SheetTitle>Disconnect GA4 property {reviewed.propertyId}?</SheetTitle>
-              <SheetDescription>
-                The saved GA4 reports for {projectName} are kept, and return when you connect the same property again.
-                A Google sign-in that this project made for its domain goes too, so other projects that use it are disconnected.
-                One that another project made stays. Your data in Google Analytics stays intact.
-              </SheetDescription>
-            </SheetHeader>
-            <div className="mt-5 flex flex-wrap gap-2">
-              <Button variant="outline" disabled={disconnecting} onClick={() => setReviewed(null)}>Keep connection</Button>
-              <Button variant="destructive" disabled={disconnecting || syncing} onClick={asyncHandler(async () => {
-                await handleDisconnect(reviewed)
-                setReviewed(null)
-              })}>{disconnecting ? 'Disconnecting…' : 'Disconnect GA4'}</Button>
-            </div>
-          </SheetContent>
-        </Sheet>
-      )}
-      {ga.syncError && <p role="alert" className="mb-3 text-copy-14 text-negative">{ga.syncError}</p>}
-      {ga.actionError && <p role="alert" className="mb-3 text-copy-14 text-negative">{ga.actionError}</p>}
-      {ga.error && (
-        <div role="alert" className="mb-4 rounded-md border border-negative-800/60 bg-negative-900/20 px-4 py-2 text-label-14 text-negative">
-          {ga.error}
-        </div>
-      )}
-      {ga.notice && (
-        <div role="status" className="mb-4 rounded-md border border-positive-800/60 bg-positive-900/20 px-4 py-2 text-label-14 text-positive">
-          {ga.notice}
-        </div>
-      )}
-      {body}
-    </section>
-  )
-}
-
-type Ga4ConnectProps = {
-  projectName: string
-  days: number
-  expectedRevision: string
-  onConnected: GaActivity['handleConnected']
-  onConflict: GaActivity['handleGaConflict']
-}
-
-function Ga4ConnectForm(props: Ga4ConnectProps) {
-  const { isAdmin } = useAccount()
-  const [google, setGoogle] = useState(false)
-  return (
-    <Card className="surface-card space-y-4 p-5">
-      <h3 className="text-heading-16 text-primary">Connect Google Analytics 4</h3>
-      {isAdmin && google ? (
-        <GoogleAnalyticsSetup {...props} onCancel={() => setGoogle(false)} />
-      ) : (
-        <Ga4ServiceAccountForm {...props} onGoogle={isAdmin ? () => setGoogle(true) : undefined} />
-      )}
-    </Card>
-  )
-}
-
-function GoogleAnalyticsSetup({ projectName, days, onConnected, onConflict, onCancel }: Ga4ConnectProps & { onCancel: () => void }) {
-  const [stage, setStage] = useState<'checking' | 'missing' | 'ready' | 'authorizing' | 'granted' | 'failed'>('checking')
-  const [properties, setProperties] = useState<GA4PropertySummaryDto[] | null>(null)
-  const [grantRevision, setGrantRevision] = useState<string>()
-  const [propertyId, setPropertyId] = useState('')
-  const [listing, setListing] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const queryClient = useQueryClient()
-  const revision = useRef(0)
-
-  const checkGrant = useCallback(async () => {
-    const request = ++revision.current
-    setStage('checking')
-    setError(null)
-    setProperties(null)
-    setPropertyId('')
-    setGrantRevision(undefined)
-    try {
-      const [connections, reviewed] = await Promise.all([fetchGoogleConnections(projectName), fetchGaStatus(projectName)])
-      if (revision.current !== request) return
-      const grant = connections.find(item => item.connectionType === 'ga4')
-      if (reviewed.connected || grant?.propertyId || !reviewed.revision) {
-        await onConflict()
-        return
-      }
-      setGrantRevision(reviewed.revision)
-      setStage(grant ? 'granted' : 'ready')
-    } catch (cause) {
-      if (revision.current !== request) return
-      setError(extractErrorMessage(cause))
-      setStage('failed')
-    }
-  }, [projectName, onConflict])
-
-  useEffect(() => {
-    void checkGrant()
-    return () => { revision.current += 1 }
-  }, [checkGrant])
-
-  async function authorize() {
-    setStage('authorizing')
-    setError(null)
-    const request = revision.current
-    try {
-      await startGoogleOAuthPopup(projectName, 'ga4', () => {
-        void invalidateProjectQueryDomain(queryClient, 'google')
-        if (request === revision.current) void checkGrant()
-      })
-    } catch (cause) {
-      if (extractApiErrorInfo(cause).details?.reason === 'google-oauth-not-configured') {
-        setStage('missing')
-        return
-      }
-      setError(extractErrorMessage(cause))
-      setStage('failed')
-    }
-  }
-
-  async function listProperties() {
-    setListing(true)
-    setError(null)
-    setProperties(null)
-    setPropertyId('')
-    try {
-      setProperties((await fetchGaProperties(projectName)).properties)
-    } catch (cause) {
-      if (extractApiErrorInfo(cause).details?.reason === 'google-oauth-not-configured') {
-        setStage('missing')
-        return
-      }
-      setError(extractErrorMessage(cause))
-    } finally {
-      setListing(false)
-    }
-  }
-
-  async function connect() {
-    const id = propertyId.trim()
-    if (!/^\d+$/.test(id) || stage !== 'granted' || !grantRevision || saving || listing) return
-    setSaving(true)
-    setError(null)
-    try {
-      await connectGa(projectName, { propertyId: id, expectedRevision: grantRevision })
-      await onConnected(id, 'oauth')
-    } catch (cause) {
-      if (extractApiErrorInfo(cause).details?.reason === 'ga4-connection-changed') {
-        await onConflict()
-        return
-      }
-      if (extractApiErrorInfo(cause).details?.reason === 'google-oauth-not-configured') {
-        setStage('missing')
-        return
-      }
-      setError(extractErrorMessage(cause))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const busy = saving || listing || stage === 'authorizing'
-  return (
-    <div className="space-y-3">
-      {stage === 'checking' && <p role="status" className="text-copy-14 text-secondary">Checking Google access…</p>}
-      {stage === 'missing' && <p className="text-copy-14 text-secondary">
-        Configure the shared Google OAuth app in <Link to="/settings" hash="google" className="text-link hover:underline">Settings</Link> or ask your host to enable it.
-      </p>}
-      {stage === 'authorizing' && <p role="status" className="text-copy-14 text-secondary">Finish Google sign-in in the popup.</p>}
-      {stage === 'failed' && <Button size="sm" variant="outline" onClick={asyncHandler(checkGrant)}>Retry connection check</Button>}
-      {(stage === 'ready' || stage === 'granted') && <>
-        <p className="max-w-prose text-copy-14 text-secondary">Projects on this domain share Google access and the selected GA4 property. Changing the property puts their saved GA4 reports away until you select it again, unless they use a service account.</p>
-        <div className="flex flex-wrap gap-2">
-          {stage === 'granted' && <Button size="sm" variant="outline" disabled={busy} onClick={asyncHandler(listProperties)}>
-            {listing ? 'Loading properties…' : 'List properties'}
-          </Button>}
-          <Button size="sm" variant="outline" disabled={busy} onClick={asyncHandler(authorize)}>
-            {stage === 'granted' ? 'Reconnect Google account' : 'Sign in with Google'}
-          </Button>
-        </div>
-        {stage === 'granted' && <>
-          {properties?.length === 0 && <p className="text-copy-14 text-secondary">No properties found. Check the Google account or enter a property ID.</p>}
-          {properties && properties.length > 0 && (
-            <label className="block text-label-14 text-heading">Google Analytics property
-              <select className="setup-input mt-1 w-full" disabled={busy}
-                value={properties.some(item => item.propertyId === propertyId) ? propertyId : ''}
-                onChange={event => setPropertyId(event.target.value)}>
-                <option value="">Choose a property</option>
-                {properties.map(item => <option key={item.propertyId} value={item.propertyId}>{item.accountName} · {item.displayName} ({item.propertyId})</option>)}
-              </select>
-            </label>
-          )}
-          <label className="block text-label-14 text-heading">GA4 Property ID
-            <input className="setup-input mt-1 w-full" inputMode="numeric" placeholder="e.g. 123456789"
-              disabled={busy} value={propertyId} onChange={event => setPropertyId(event.target.value)} />
-          </label>
-          <p className="text-copy-13 text-secondary">Use the numeric ID in GA4 property settings. Connecting verifies access and syncs {days} days.</p>
-          <Button size="sm" disabled={busy || !/^\d+$/.test(propertyId.trim())} onClick={asyncHandler(connect)}>
-            {saving ? 'Connecting & syncing…' : 'Connect GA4'}
-          </Button>
-        </>}
-      </>}
-      {error && <p className="text-copy-14 text-negative" role="alert">{error}</p>}
-      <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Use a service account</Button>
-    </div>
-  )
-}
-
-function Ga4ServiceAccountForm({ projectName, days, expectedRevision, onConnected, onConflict, onGoogle }: Ga4ConnectProps & { onGoogle?: () => void }) {
-  const [propertyId, setPropertyId] = useState('')
-  const [fileName, setFileName] = useState<string | null>(null)
-  const [keyJson, setKeyJson] = useState<string | null>(null)
-  const [connecting, setConnecting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-
-  const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setError(null)
-    setKeyJson(null)
-    setFileName(file.name)
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (fileInputRef.current?.files?.[0] !== file) return
-      const text = reader.result as string
-      try {
-        const parsed = JSON.parse(text) as { client_email?: string; private_key?: string }
-        if (!parsed.client_email || !parsed.private_key) {
-          setError('JSON file is missing required fields: client_email and private_key. Make sure you downloaded a service account key (not an OAuth client).')
-          setKeyJson(null)
-          return
-        }
-        setKeyJson(text)
-      } catch {
-        setError('File is not valid JSON. Please upload a service account key file (.json) downloaded from Google Cloud Console.')
-        setKeyJson(null)
-      }
-    }
-    reader.onerror = () => {
-      if (fileInputRef.current?.files?.[0] !== file) return
-      setError('Failed to read file.')
-      setKeyJson(null)
-    }
-    reader.readAsText(file)
-  }, [])
-
-  async function handleConnect() {
-    setError(null)
-    if (!propertyId.trim()) {
-      setError('Property ID is required.')
-      return
-    }
-    if (!keyJson) {
-      setError('Please upload a service account key file.')
-      return
-    }
-    setConnecting(true)
-    try {
-      await connectGa(projectName, { propertyId: propertyId.trim(), keyJson, expectedRevision })
-      await onConnected(propertyId.trim(), 'service-account')
-    } catch (err) {
-      if (extractApiErrorInfo(err).details?.reason === 'ga4-connection-changed') await onConflict()
-      else setError(extractErrorMessage(err))
-    } finally {
-      setConnecting(false)
-    }
-  }
-
-  const validPropertyId = /^\d+$/.test(propertyId.trim())
-
-  return (
-    <div>
-      {onGoogle && <Button type="button" size="sm" className="mb-4" disabled={connecting} onClick={onGoogle}>Connect with Google</Button>}
-      <p className="mb-4 text-copy-14 text-secondary">Use a service account key to verify this property and sync {days} days.</p>
-
-      {error && (
-        <div role="alert" className="mb-4 px-4 py-2 rounded-md bg-negative-900/20 border border-negative-800/60 text-label-14 text-negative">
-          {error}
-        </div>
-      )}
-
-      <div className="mb-4">
-        <label htmlFor="ga4-property-id" className="block text-label-12-strong text-secondary mb-1.5">
-          GA4 Property ID
-        </label>
-        <input
-          id="ga4-property-id"
-          type="text"
-          disabled={connecting}
-          inputMode="numeric"
-          placeholder="e.g. 123456789"
-          value={propertyId}
-          onChange={(e) => setPropertyId(e.target.value)}
-          className="setup-input w-full"
-        />
-        <p className="mt-1 text-copy-13 text-secondary">
-          Find this in GA4 → Admin → Property Settings. It's a numeric ID, not the Measurement ID (G-XXXXXX).
-        </p>
-      </div>
-
-      <div className="mb-5">
-        <label className="block text-label-12-strong text-secondary mb-1.5">
-          Service Account Key File
-        </label>
-        <input
-          ref={fileInputRef}
-          type="file"
-          disabled={connecting}
-          accept=".json,application/json"
-          onChange={handleFileSelect}
-          className="hidden"
-        />
-        <button
-          type="button"
-          disabled={connecting}
-          onClick={() => fileInputRef.current?.click()}
-          className="flex items-center gap-2 w-full rounded-md bg-bg-elevated/60 border border-default border-dashed px-4 py-3 text-button-14 text-secondary hover:border-mono-600 hover:text-neutral transition-colors cursor-pointer"
-        >
-          <Upload className="w-4 h-4 shrink-0" />
-          {fileName ? (
-            <span className="text-strong truncate">{fileName}</span>
-          ) : (
-            <span>Upload .json key file</span>
-          )}
-        </button>
-        <p className="mt-1 text-copy-13 text-secondary">
-          Download from Google Cloud Console → IAM & Admin → Service Accounts → Keys → Add Key → JSON.
-          The service account must have <span className="text-secondary">Viewer</span> access on the GA4 property.
-        </p>
-      </div>
-
-      <Button
-        variant="default"
-        size="sm"
-        disabled={connecting || !validPropertyId || !keyJson}
-        onClick={asyncHandler(handleConnect)}
-      >
-        {connecting ? 'Connecting & syncing…' : 'Connect GA4'}
-      </Button>
-    </div>
-  )
-}
-
-export function Ga4Management({ projectName, window }: { projectName: string; window?: unknown }) {
-  return <ProjectAnalyticsSettings key={projectName} projectName={projectName} initialWindow={isGaOverviewWindow(window) ? window : '30d'} />
-}
-
-function ProjectAnalyticsSettings({ projectName, initialWindow }: { projectName: string; initialWindow: GaOverviewWindow }) {
-  const [range, setRange] = useState<GaOverviewWindow>(initialWindow)
-  const ga = useGaActivity(projectName, range, true)
-  const canManage = useAccount().canWrite && !isEmbed() && !isPublicDemo()
-  return (
-    <div className="space-y-3">
-      {canManage && <div className="flex flex-wrap items-center gap-3">
-        <span className="text-label-14 text-secondary">GA4 sync period</span>
-        <MetricsWindowPicker windows={TRAFFIC_WINDOWS} value={range} onChange={setRange}
-          disabled={ga.syncing || ga.disconnecting} label="GA4 sync period" />
-      </div>}
-      <GaOverviewSettings ga={ga} projectName={projectName} />
-    </div>
   )
 }

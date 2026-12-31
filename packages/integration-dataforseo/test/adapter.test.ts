@@ -55,7 +55,7 @@ describe('organic competitor research', () => {
     vi.stubGlobal('fetch', fetchMock)
     const input = { ...request, capability: SeoCapabilities['competitor-discovery'], target: domain, keywords: [], limit: 10 }
     const adapter = createDataForSeoAdapter(credentials)
-    expect(adapter.estimate(input).maxCostMicros).toBe(13_200)
+    adapter.validate(input)
     expect(fetchMock).not.toHaveBeenCalled()
     const result = await adapter.execute(input)
     expect(result.outcome).toBe(SeoAdapterOutcomes.completed)
@@ -76,7 +76,6 @@ describe('organic competitor research', () => {
       .mockResolvedValueOnce(response([gapTask([{ ...sharedGap, keyword_data: info, second_domain_serp_element: null }])]))
     vi.stubGlobal('fetch', fetchMock)
     const adapter = createDataForSeoAdapter(credentials)
-    expect(adapter.estimate(gapRequest).maxCostMicros).toBe(13_200)
     const shared = await adapter.execute(gapRequest)
     expect(shared.results.keywordGaps).toEqual([expect.objectContaining({
       target: domain, competitor, keyword: 'coffee', targetRankOrganic: 12, competitorRankOrganic: 3,
@@ -120,22 +119,22 @@ describe('organic competitor research', () => {
     vi.stubGlobal('fetch', fetchMock)
     const adapter = createDataForSeoAdapter(credentials)
     const host = { kind: SeoTargetKinds.host, value: 'shop.example.com', includeSubdomains: false }
-    expect(() => adapter.estimate({ ...gapRequest, capability: SeoCapabilities['competitor-discovery'], target: host })).toThrow('whole-domain')
-    expect(() => adapter.estimate({ ...gapRequest, target: host })).toThrow('whole-domain')
-    expect(() => adapter.estimate({ ...gapRequest, comparison: { competitor: host, mode: SeoKeywordGapModes.missing } })).toThrow('whole-domain')
-    expect(() => adapter.estimate({ ...gapRequest, comparison: { competitor: domain, mode: SeoKeywordGapModes.shared } })).toThrow('different')
+    expect(() => adapter.validate({ ...gapRequest, capability: SeoCapabilities['competitor-discovery'], target: host })).toThrow('whole-domain')
+    expect(() => adapter.validate({ ...gapRequest, target: host })).toThrow('whole-domain')
+    expect(() => adapter.validate({ ...gapRequest, comparison: { competitor: host, mode: SeoKeywordGapModes.missing } })).toThrow('whole-domain')
+    expect(() => adapter.validate({ ...gapRequest, comparison: { competitor: domain, mode: SeoKeywordGapModes.shared } })).toThrow('different')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 
 describe('DataForSEO paid adapter boundary', () => {
-  it('quotes the bounded request without network access and decodes zero separately from absent metrics', async () => {
+  it('checks the bounded request without network access and decodes zero separately from absent metrics', async () => {
     const fetchMock = vi.fn().mockResolvedValue(response([task([info, { keyword: 'tea', keyword_info: null }])]))
     vi.stubGlobal('fetch', fetchMock)
     const adapter = createDataForSeoAdapter(credentials)
-    expect(adapter.estimate(request).maxCostMicros).toBe(12_240)
-    expect(adapter.estimate({ ...request, capability: SeoCapabilities['domain-intelligence'], target: domain }).maxCostMicros).toBe(12_120)
-    expect(adapter.estimate({ ...request, capability: SeoCapabilities['ranked-keywords'], target: domain }).maxCostMicros).toBe(24_000)
+    adapter.validate(request)
+    adapter.validate({ ...request, capability: SeoCapabilities['domain-intelligence'], target: domain })
+    adapter.validate({ ...request, capability: SeoCapabilities['ranked-keywords'], target: domain })
     expect(fetchMock).not.toHaveBeenCalled()
     const result = await adapter.execute(request)
     expect(result.outcome).toBe(SeoAdapterOutcomes.completed)
@@ -181,7 +180,7 @@ describe('DataForSEO paid adapter boundary', () => {
     expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body as string)[0]).toMatchObject({
       target: 'example.com', item_types: ['organic'], filters: ['ranked_serp_element.serp_item.domain', '=', 'shop.example.com'], limit: 100,
     })
-    expect(() => createDataForSeoAdapter(credentials).estimate({ ...request, capability: SeoCapabilities['domain-intelligence'], target: host })).toThrow('whole-domain')
+    expect(() => createDataForSeoAdapter(credentials).validate({ ...request, capability: SeoCapabilities['domain-intelligence'], target: host })).toThrow('whole-domain')
   })
 
   it('does not retry successful siblings or substitute envelope cost for unknown task cost', async () => {
@@ -229,8 +228,8 @@ describe('DataForSEO paid adapter boundary', () => {
     const adapter = createDataForSeoAdapter(credentials)
     expect((await adapter.execute(request)).tasks[0]?.costMicros).toBe(0)
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(() => adapter.estimate({ ...request, keywords: Array.from({ length: 701 }, (_, i) => `keyword ${i}`) })).toThrow()
-    expect(() => adapter.estimate({ ...request, keywords: ['one two three four five six seven eight nine ten eleven'] })).toThrow()
+    expect(() => adapter.validate({ ...request, keywords: Array.from({ length: 701 }, (_, i) => `keyword ${i}`) })).toThrow()
+    expect(() => adapter.validate({ ...request, keywords: ['one two three four five six seven eight nine ten eleven'] })).toThrow()
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
@@ -301,7 +300,7 @@ describe('DataForSEO market rankings', () => {
     ] },
   }
   const organic = (rank: number, absolute: number, host: string) => ({ type: 'organic', rank_group: rank, rank_absolute: absolute, domain: host, url: `https://${host}/listing`, title: host })
-  function serp(items: unknown[], extra: Record<string, unknown> = {}, receipt: { status_code: number; cost: number } = { status_code: 20000, cost: 0.01 }): Response {
+  function serp(items: unknown[], extra: Record<string, unknown> = {}, receipt: { status_code: number; cost: number } = { status_code: 20000, cost: 0.012 }): Response {
     return response([{ id: 'serp-task', ...receipt, result: [{
       keyword: 'best apartments in harbor', type: 'organic', se_domain: 'google.com', location_code: 200623, language_code: 'en',
       check_url: 'https://www.google.com/search?q=best+apartments+in+harbor', datetime: '2026-10-25 17:10:11 +00:00', item_types: ['local_pack', 'organic'],
@@ -310,7 +309,6 @@ describe('DataForSEO market rankings', () => {
   }
   // DataForSEO decodes `%##` and reads `+` as a space before it searches, and returns the keyword as searched.
   const searchedAs = (keyword: string) => keyword.replaceAll('+', ' ').replace(/%([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
-  const serpCatalog = 'dataforseo-google-serp-live-2026-10-25-operators'
 
   it('searches one tracked query from its market location and reports the site\'s best organic position for every market it answers', async () => {
     const fetchMock = vi.fn().mockResolvedValue(serp([
@@ -321,12 +319,10 @@ describe('DataForSEO market rankings', () => {
     ]))
     vi.stubGlobal('fetch', fetchMock)
     const adapter = createDataForSeoAdapter(credentials)
-    expect(adapter.estimate(ranking)).toEqual({ maxCostMicros: 10_000, catalogRevision: serpCatalog })
-    expect(adapter.estimate({ ...ranking, search: { ...ranking.search!, depth: 10 } }).maxCostMicros).toBe(2_000)
     const result = await adapter.execute(ranking)
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.dataforseo.com/v3/serp/google/organic/live/advanced')
     expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body as string)).toEqual([{ keyword: 'best apartments in Harbor', location_code: 200623, language_code: 'en', device: 'mobile', depth: 50, tag: 'local-task-2' }])
-    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ remoteTaskId: 'serp-task', statusCode: 20000, costMicros: 10_000 }] })
+    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ remoteTaskId: 'serp-task', statusCode: 20000, costMicros: 12_000 }] })
     // The map result and a lookalike domain are not the site's organic position; the subdomain is.
     const expected = {
       searchText: 'best apartments in Harbor', locationLabel: 'Harbor, TX', target: domain, searchStatus: 'completed', rankOrganic: 4, rankAbsolute: 6, url: 'https://apartments.example.com/listing', depth: 50,
@@ -345,7 +341,7 @@ describe('DataForSEO market rankings', () => {
     expect(unranked.results.marketRankings[0]).toMatchObject({ rankOrganic: null, rankAbsolute: null, url: null, competitors: [{ domain: 'rival.com', rankOrganic: 1 }] })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(serp([organic(3, 3, 'www.example.com')], { keyword: 'apartments in another city' })))
     const other = await createDataForSeoAdapter(credentials).execute(ranking)
-    expect(other).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ costMicros: 10_000 }], results: { marketRankings: [] } })
+    expect(other).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ costMicros: 12_000 }], results: { marketRankings: [] } })
   })
 
   it('fails a complete results page with no organic result instead of reading the site and every rival as not in the top 50', async () => {
@@ -355,7 +351,7 @@ describe('DataForSEO market rankings', () => {
     for (const page of [serp([]), serp([], { items: null, items_count: 0 }), serp([mapOnly, questions])]) {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(page))
       const result = await createDataForSeoAdapter(credentials).execute(ranking)
-      expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ remoteTaskId: 'serp-task', statusCode: 20000, costMicros: 10_000 }], results: { marketRankings: [] } })
+      expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ remoteTaskId: 'serp-task', statusCode: 20000, costMicros: 12_000 }], results: { marketRankings: [] } })
       // Not a search-engine error, so the paid search is not sent again.
       expect(result.retryable).toBeUndefined()
     }
@@ -390,7 +386,7 @@ describe('DataForSEO market rankings', () => {
   it('fails a results page whose every organic result hides its site instead of reading everyone as not in the top 50', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(serp([wrapped(1, 2, '1 week ago', 'Facebook · Rival'), wrapped(2, 3, '10+ likes', 'Instagram · example'), { ...wrapped(3, 4, '', 'Rival'), breadcrumb: null }])))
     const result = await createDataForSeoAdapter(credentials).execute(ranking)
-    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ remoteTaskId: 'serp-task', statusCode: 20000, costMicros: 10_000 }], results: { marketRankings: [] } })
+    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ remoteTaskId: 'serp-task', statusCode: 20000, costMicros: 12_000 }], results: { marketRankings: [] } })
     expect(result.retryable).toBeUndefined()
   })
 
@@ -449,20 +445,12 @@ describe('DataForSEO market rankings', () => {
     expect(result.results.marketRankings.map(row => [row.marketKey, row.searchText, row.rankOrganic])).toEqual([['harbor', searchText, 3], ['downtown', searchText, 3]])
   })
 
-  it.each([
-    ['apartments site:example.com', 50_000],
-    ['INTITLE:apartments Harbor', 50_000],
-    ['apartments near campus: Harbor', 10_000],
-  ])('prices %j at depth 50 as %i micros', (searchText, maxCostMicros) => {
-    expect(createDataForSeoAdapter(credentials).estimate({ ...ranking, keywords: [searchText] })).toEqual({ maxCostMicros, catalogRevision: serpCatalog })
-  })
-
   it('counts the 700-character limit on the text as searched, not as escaped', () => {
     const adapter = createDataForSeoAdapter(credentials)
     // 700 characters as searched; 720 once its `+` signs are escaped.
     const longest = `${'a'.repeat(690)}${'+'.repeat(10)}`
-    expect(adapter.estimate({ ...ranking, keywords: [longest] }).maxCostMicros).toBe(10_000)
-    expect(() => adapter.estimate({ ...ranking, keywords: [`${longest}+`] })).toThrow('up to 700 characters')
+    expect(() => adapter.validate({ ...ranking, keywords: [longest] })).not.toThrow()
+    expect(() => adapter.validate({ ...ranking, keywords: [`${longest}+`] })).toThrow('up to 700 characters')
   })
 
   it.each([
@@ -473,7 +461,7 @@ describe('DataForSEO market rankings', () => {
   ])('refuses %s before any request', (_label, change) => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    expect(() => createDataForSeoAdapter(credentials).estimate({ ...ranking, ...change })).toThrow()
+    expect(() => createDataForSeoAdapter(credentials).validate({ ...ranking, ...change })).toThrow()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

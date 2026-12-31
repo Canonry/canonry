@@ -70,6 +70,9 @@ function scraperAnswer(result: Record<string, unknown>): SurfaceAnswer {
   }
 }
 
+/** DataForSEO marks the phrases Google highlights with literal labels, which are not part of the answer. */
+const HIGHLIGHT_LABEL = /[ \t]*\[Highlight (?:start|end)\]/g
+
 /**
  * Google AI Mode: the answer is the `ai_overview` item's `markdown`, and its
  * `references` are the pages used to write it. A nested element can repeat a
@@ -79,7 +82,7 @@ function aiModeAnswer(result: Record<string, unknown>): SurfaceAnswer {
   const answers = records(result.items).filter(item => item.type === 'ai_overview')
   const references = answers.flatMap(item => [...records(item.references), ...records(item.items).flatMap(element => records(element.references))])
   return {
-    text: answers.map(item => nonEmptyString(item.markdown)).filter((part): part is string => part !== null).join('\n\n') || null,
+    text: answers.map(item => nonEmptyString(item.markdown)).filter((part): part is string => part !== null).join('\n\n').replace(HIGHLIGHT_LABEL, '') || null,
     sources: sourcesOf(references, SourceRelationships['answer-support']),
     searchQueries: [],
     model: null,
@@ -117,6 +120,12 @@ export function dataForSeoErrorMessage(body: unknown): string | null {
   if (!envelope) return null
   const task = records(envelope.tasks)[0]
   return statusMessage(task && task.status_code !== TASK_OK ? task : envelope)
+}
+
+/** The account check passes only when its task says so: a refusal can arrive with HTTP 200 too. */
+export function dataForSeoKeyCheckProblem(body: unknown): string | null {
+  const task = records(asRecord(body)?.tasks)[0]
+  return task?.status_code === TASK_OK ? null : dataForSeoErrorMessage(body) ?? 'DataForSEO did not confirm the account.'
 }
 
 /**

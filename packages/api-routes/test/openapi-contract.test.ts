@@ -148,7 +148,7 @@ describe('openapi contract', () => {
 
   it.each([
     ['/api/v1/settings/providers/{name}', 'put', 'ProviderSummaryEntryDto'],
-    ['/api/v1/settings/google', 'put', 'IntegrationSettingsSummaryDto'],
+    ['/api/v1/settings/google', 'put', 'GoogleSettingsSummaryDto'],
     ['/api/v1/settings/bing', 'put', 'BingSettingsSummaryDto'],
     ['/api/v1/telemetry', 'get', 'TelemetryStatusDto'],
     ['/api/v1/telemetry', 'put', 'TelemetryStatusDto'],

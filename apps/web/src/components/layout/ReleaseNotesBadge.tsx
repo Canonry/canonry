@@ -5,7 +5,7 @@ import { markReleaseRead, observeReleaseNotes } from '../../lib/installed-update
 import { availableReleaseNotes, filterReleaseNotes, type ReleaseAudience, type ReleaseNotes } from '../../lib/release-notes.js'
 import type { UpdateAvailable } from '../../view-models.js'
 import { Button } from '../ui/button.js'
-import { BrandIcon } from './FooterLinks.js'
+import { BrandIcon } from './BrandIcon.js'
 
 const GITHUB_RELEASES_URL = 'https://github.com/Canonry/canonry/releases'
 

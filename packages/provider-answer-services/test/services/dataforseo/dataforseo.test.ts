@@ -42,6 +42,12 @@ describe('DataForSEO live answers', () => {
     expect(raw.evidence?.usage.cost).toEqual({ micros: 4000, currency: 'USD', basis: 'reported', estimatedBy: null })
   })
 
+  it('leaves the highlight markers Google AI Mode puts in its text out of the answer', async () => {
+    const result = aiModeResult()
+    const { run } = setup({ json: envelope({ ...result, items: result.items.map(item => ({ ...item, markdown: 'Start with  [Highlight start] [Acme](https://acme-roofing.example) [Highlight end] for most roofs.' })) }) })
+    expect((await run('aimode')).answerText).toBe('Start with [Acme](https://acme-roofing.example) for most roofs.')
+  })
+
   it('sends the United States for a country DataForSEO has no code for, and says the location was ignored', async () => {
     const { stub, run } = setup({ json: envelope(chatgptResult()) })
     const raw = await run('chatgpt', { ...INPUT, location: { label: 'Kosovo', city: 'Pristina', region: 'Pristina', country: 'XK' } })
@@ -68,5 +74,7 @@ describe('DataForSEO live answers', () => {
     expect(await adapter.healthcheck({ provider: 'dataforseo', apiKey: API_KEY, quotaPolicy })).toEqual({ ok: true, provider: 'dataforseo', message: 'DataForSEO connected' })
     expect(stub.calls[0]!.url).toBe('https://api.dataforseo.com/v3/appendix/user_data')
     expect(stub.calls[0]!.init.method).toBe('GET')
+    const refused = setup({ json: envelope(null, { status_code: 40100, status_message: 'You are not Authorized.' }) })
+    expect(await refused.adapter.healthcheck({ provider: 'dataforseo', apiKey: API_KEY, quotaPolicy })).toEqual({ ok: false, provider: 'dataforseo', message: 'The DataForSEO login or password is wrong. DataForSEO said: You are not Authorized. (40100)' })
   })
 })

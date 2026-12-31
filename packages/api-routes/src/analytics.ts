@@ -10,7 +10,7 @@ import {
   effectiveDomains, emptyGapAnalysis, evaluateModelPointerExposure, normalizeProjectDomain, parseWindow, RunKinds, RunStatuses,
   RunTriggers, windowCutoff, validationError, notFound, compileBrandAliases, hostMatchesAnyDomain, hostMatchesDomain,
   hostOf, matcherMatchesText, normalizeQueryText, queryClassFilterSchema, sourceBreakdownQuerySchema, answerProseForMentions,
-  prepareBrandMatchText, LATEST_RUN_ID, parseRunIdFilter, SOURCE_BREAKDOWN_COUNT_UNITS, SOURCE_CATEGORY_TOP_DOMAIN_LIMIT, RatioUnits, roundRatio,
+  prepareBrandMatchText, LATEST_RUN_ID, parseRunIdFilter, SOURCE_BREAKDOWN_COUNT_UNITS, SOURCE_CATEGORY_TOP_DOMAIN_LIMIT, RatioUnits, roundRatio, isOpenRouterRoute,
 } from '@canonry/canonry-contracts'
 import type {
   BrandMetricsDto, CitationState, GapAnalysisDto, SourceBreakdownDto,
@@ -475,6 +475,8 @@ export async function analyticsRoutes(app: FastifyInstance) {
       const configured = ownValue(modelAttribution, provider)?.latestObservation
       if (!configured || configured.observedAt !== served.latestObservation.observedAt) continue
       if (!modelEvidenceMismatched(configured.state, served.latestObservation.state)) continue
+      // An answer service's route records its profile here (`dataforseo:chatgpt`), an app rather than a model.
+      if (configured.state.status === 'known' && !isOpenRouterRoute(provider) && provider.endsWith(`:${configured.state.model}`)) continue
       modelServiceMismatch[provider] = {
         observedAt: served.latestObservation.observedAt,
         configured: configured.state,

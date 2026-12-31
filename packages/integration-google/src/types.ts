@@ -82,7 +82,7 @@ export interface GscUrlInspectionResult {
     }
     richResultsResult?: {
       verdict?: string
-      detectedItems?: Array<{ richResultType: string; items: unknown[] }>
+      detectedItems?: Array<{ richResultType: string; items?: unknown[] }>
     }
   }
 }

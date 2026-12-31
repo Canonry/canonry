@@ -928,10 +928,6 @@ export interface SeoAdapterRequest {
   /** Keyword gaps only: one frozen target/competitor comparison and one disjoint database population. */
   comparison?: { competitor: SeoTarget; mode: SeoKeywordGapMode }
 }
-export interface SeoAdapterEstimate {
-  maxCostMicros: number
-  catalogRevision: string
-}
 export const seoAdapterOutcomeSchema = z.enum(['completed', 'partial', 'failed', 'unknown'])
 export const SeoAdapterOutcomes = seoAdapterOutcomeSchema.enum
 export interface SeoAdapterReceipt {
@@ -966,6 +962,7 @@ export interface SeoAdapter {
   readonly requestTimeoutMs?: number
   /** The deepest Google position a market-rankings search can check, when that is less than the profile limit. */
   readonly maxRankingDepth?: number
-  estimate(request: SeoAdapterRequest): SeoAdapterEstimate
+  /** Throw when the provider would not take this request. Local: no provider call, no price. */
+  validate(request: SeoAdapterRequest): void
   execute(request: SeoAdapterRequest, options?: { signal?: AbortSignal }): Promise<SeoAdapterResult>
 }

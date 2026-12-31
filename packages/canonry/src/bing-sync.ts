@@ -250,7 +250,7 @@ export async function executeBingSync(
     const credential = opts.getCredential?.(project) ?? conn?.apiKey
     if (!conn || !credential) {
       throw withOutcomeReason(
-        new Error('No Bing connection found for this project. Run "canonry bing connect <project> --api-key <key>" first.'),
+        new Error('No Bing connection found for this project. Run "canonry bing connect <project> --sign-in" first.'),
         OutcomeReasonCodes.NOT_CONNECTED,
       )
     }

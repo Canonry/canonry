@@ -8,6 +8,7 @@ import { formatSweepInstant } from '../../lib/format-helpers.js'
 import { catalogRouteFamilies } from '../../lib/provider-routes.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { RUNS_STALE_MS } from '../../queries/query-client.js'
+import { Fold } from '../shared/Fold.js'
 import { Button } from '../ui/button.js'
 
 function nextProviderRetry(admission?: RunAdmissionDto): number | false {
@@ -218,12 +219,11 @@ export function RunPreviewSummary({ preview, pending, failed, onRetry, details =
       return <tr key={engine.provider}><td>{providerDisplayName(engine.provider)}{(models.length > 0 || !openRouterRouteModel(engine.provider)) && <span className="block break-words text-copy-13 text-secondary">{models.join(', ') || 'Default model'}</span>}{hold ? <span className="block text-copy-13 text-caution">Skipped: {accountFailure(hold.code).label}. On hold until <When iso={hold.retryAfter} />.</span> : !missingEngine && !engine.available && <span className="block text-copy-13 text-caution">Not available</span>}</td><td className="text-right tabular-nums">{missingEngine ? 'Not available' : engine.requestCount}</td></tr>
     })}</tbody></table></div>}
     <RunPreviewDetails rows={rows} />
-    {queryReview && planned && planned.length > 0 ? <details>
-      <summary className="cursor-pointer py-2 text-label-14 text-link">Review saved queries</summary>
-      <ul className="detail-list mt-2 [overflow-wrap:anywhere]" aria-label="Queries in this check">
+    {queryReview && planned && planned.length > 0 ? <Fold summary="Review saved queries">
+      <ul className="detail-list [overflow-wrap:anywhere]" aria-label="Queries in this check">
         {planned.map(query => <li key={query.id}>{query.query}</li>)}
       </ul>
-    </details> : null}
+    </Fold> : null}
     {queryReview && unassigned && unassigned.length > 0 ? <div className="flex flex-wrap items-start gap-x-3 text-copy-14 text-secondary">
       <details className="min-w-0">
         <summary className="cursor-pointer py-2 text-label-14">{unassigned.length} saved but unassigned</summary>

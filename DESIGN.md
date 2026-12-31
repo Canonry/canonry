@@ -33,7 +33,7 @@ the strongest weight and reserve color for signals, state and selection.
 | Monitor or investigate | Title, one scope bar, the figures, their trend and a related comparison | Searchable evidence, then supporting analysis |
 | Triage a problem | Severity or impact and one way to narrow the list | Ordered findings, affected objects and evidence |
 | Manage records | Search and filters above a bounded list | Inspect or edit one item and return to the same row |
-| Set up | The steps with their state, beside or above the current one | Review the effects before starting paid work |
+| Set up | One box per step, with its state and its next action | Review the effects before starting paid work |
 | Configure | A few named views of rows, each with its current value | Open one row in place, save, verify, then show affected projects |
 
 On desktop, identify the project in the breadcrumb and use the selected
@@ -176,7 +176,7 @@ where available. Hide pagination when no smaller page would need it.
   | Tick many of a long list | `TickPicker` |
   | See a row's details | the row opens in place, or a `RowSheet` when they need more room |
   | Open an optional part of a form | `Fold` or `FoldRow` |
-  | Say that a page has no data yet | `EmptyState`: one sentence and one button |
+  | Say that a page has no data yet | `EmptyState`: one sentence, and one button or the block that connects its source |
   | Say something about the whole page | `Notice` |
   | Say that a read failed | `FailedReads`, with **Try again** |
 

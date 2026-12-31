@@ -192,7 +192,7 @@ it.each([
   const db = setup({ kind })
   const saveConfigPatch = vi.fn()
   let refusal: unknown
-  refreshAccessTokenMock.mockImplementationOnce(async (_clientId: string, _secret: string, _refreshToken: string, options?: { beforeRequest?: () => void }) => {
+  refreshAccessTokenMock.mockImplementationOnce(async (_client: unknown, _refreshToken: string, options?: { beforeRequest?: () => void }) => {
     // The client runs this check before each attempt, a retry included
     // (oauth.test.ts). Here the mock calls it as the client would: once while
     // the run is running, which passes, and again after the cancel, which
@@ -448,12 +448,17 @@ describe('search_console inspect outcome', () => {
     ])
   })
 
-  it('stores on its own rows whether the site blocks each page, and an unread page as unknown', async () => {
+  it('stores on its own rows whether the site blocks each page and what Google names on it, and an unread page as unknown', async () => {
     const db = setup({ kind: 'inspect-sitemap' })
     const page = (name: string) => `https://harborline.example.com/${name}`
     db.insert(gscUrlInspections).values({ id: 'earlier', projectId: 'proj_gsc', url: page('hidden'), inspectedAt: '2026-01-01', createdAt: '2026-01-01' }).run()
     fetchAndParseSitemapMock.mockResolvedValue(['hidden', 'open', 'gone'].map(page))
-    inspectUrlMock.mockResolvedValue(indexed)
+    const issues = [{ issueMessage: 'Bad date', severity: 'WARNING' }]
+    const crawled = { indexStatusResult: { ...indexed.inspectionResult.indexStatusResult, lastCrawlTime: '2026-01-01T00:00:00Z', pageFetchState: 'SUCCESSFUL' } }
+    // Google named a problem on one page, none on another, and an unreadable answer for the third.
+    inspectUrlMock.mockImplementation(async (_token: string, url: string) => url.endsWith('/hidden')
+      ? { inspectionResult: { ...crawled, richResultsResult: { detectedItems: [{ richResultType: 'FAQ', items: [{ issues }] }] } } }
+      : url.endsWith('/open') ? { inspectionResult: crawled } : { inspectionResult: { ...indexed.inspectionResult, richResultsResult: { detectedItems: [null] } } })
     fetchSiteUrlMock.mockImplementation(async (url) => {
       if (url.endsWith('/robots.txt')) return new Response('User-agent: googlebot\nDisallow: /hidden\nUser-agent: *\nDisallow: /')
       return new Response('', { status: url.endsWith('/open') ? 200 : 404 })
@@ -462,13 +467,13 @@ describe('search_console inspect outcome', () => {
 
     await executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })
 
-    const rows = db.select({ run: gscUrlInspections.syncRunId, url: gscUrlInspections.url, blocked: gscUrlInspections.localBlocked, reason: gscUrlInspections.localBlockReason })
+    const rows = db.select({ run: gscUrlInspections.syncRunId, url: gscUrlInspections.url, blocked: gscUrlInspections.localBlocked, reason: gscUrlInspections.localBlockReason, issues: gscUrlInspections.richResultIssues })
       .from(gscUrlInspections).orderBy(gscUrlInspections.url, gscUrlInspections.inspectedAt).all()
     expect(rows).toEqual([
-      { run: 'run_1', url: page('gone'), blocked: null, reason: null },
-      { run: null, url: page('hidden'), blocked: null, reason: null },
-      { run: 'run_1', url: page('hidden'), blocked: true, reason: 'robots-disallow' },
-      { run: 'run_1', url: page('open'), blocked: false, reason: null },
+      { run: 'run_1', url: page('gone'), blocked: null, reason: null, issues: null },
+      { run: null, url: page('hidden'), blocked: null, reason: null, issues: null },
+      { run: 'run_1', url: page('hidden'), blocked: true, reason: 'robots-disallow', issues: [{ richResultType: 'FAQ', message: 'Bad date', severity: 'WARNING', itemCount: 1, itemNames: [] }] },
+      { run: 'run_1', url: page('open'), blocked: false, reason: null, issues: [] },
     ])
   })
 

@@ -132,6 +132,7 @@ test('connecting a Vercel source closes the drawer without implicitly backfillin
   fireEvent.change(screen.getByPlaceholderText(/prj_/i), { target: { value: '  prj_abc  ' } })
   fireEvent.change(screen.getByLabelText(/team \/ account id/i), { target: { value: 'org_xyz' } })
   fireEvent.change(screen.getByLabelText(/personal access token/i), { target: { value: 'vcp_secret' } })
+  fireEvent.change(screen.getByLabelText(/private paths/i), { target: { value: ' /checkout\n\n/account, /api ' } })
 
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
 
@@ -155,6 +156,7 @@ test('connecting a Vercel source closes the drawer without implicitly backfillin
     token: 'vcp_secret',
     environment: 'production',
     displayName: undefined,
+    privatePaths: ['/checkout', '/account', '/api'],
   })
 })
 

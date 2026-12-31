@@ -53,6 +53,8 @@ type SearchParams = Partial<Record<PageChoiceName, string>> & {
   runId?: string
   /** Exact Agent Readiness onboarding handoff; separate from the global run drawer. */
   siteHealthRunId?: string
+  /** Which report the Search engines page opens on. */
+  searchEngine?: 'google' | 'bing'
   seoProfileId?: string
   trafficSource?: string
   activitySocialSource?: string
@@ -154,6 +156,7 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     runId: typeof search.runId === 'string' ? search.runId : undefined,
     siteHealthRunId: typeof search.siteHealthRunId === 'string' ? search.siteHealthRunId : undefined,
     connectCloudRun: cloudRunTrafficSetupSchema.safeParse(search.connectCloudRun).data,
+    searchEngine: search.searchEngine === 'bing' || search.searchEngine === 'google' ? search.searchEngine : undefined,
     seoProfileId: typeof search.seoProfileId === 'string' ? search.seoProfileId : undefined,
     seoRunId: typeof search.seoRunId === 'string' ? search.seoRunId : undefined,
     seoView: typeof search.seoView === 'string' ? search.seoView : undefined,

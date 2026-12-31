@@ -76,6 +76,8 @@ import {
   trafficConnectCloudRunRequestSchema,
   trafficConnectWordpressRequestSchema,
   trafficConnectVercelRequestSchema,
+  normalizePrivatePaths,
+  trafficPrivatePathsSchema,
   trafficResetRequestSchema,
   trafficDeclareGapRequestSchema,
   trafficLogImportRequestSchema,
@@ -136,7 +138,7 @@ import type {
   CloudRunTrafficEventsPage,
   ListCloudRunTrafficEventsOptions,
 } from '@canonry/canonry-integration-cloud-run'
-import { accessLogTextWithinLimits, buildTrafficProbeReport, classifySocialReferral, hasAiTrafficEvidence, isSelfTraffic, readAccessLogText } from '@canonry/canonry-integration-traffic'
+import { accessLogTextWithinLimits, buildTrafficProbeReport, classifySocialReferral, hasAiTrafficEvidence, isSelfTraffic, maskPrivateTrafficPaths, readAccessLogText } from '@canonry/canonry-integration-traffic'
 import {
   listWordpressTrafficEvents,
   WordpressTrafficApiError,
@@ -1351,6 +1353,18 @@ function trafficConnectStatus(
     || hasConnectedTrafficSourceSibling(tx, projectId, existingSource?.id ?? '')
     ? TrafficSourceStatuses.paused
     : TrafficSourceStatuses.connected
+}
+
+/**
+ * The source's private path prefixes. A stored list that does not read stops
+ * the caller, before a run starts, rather than storing the detail.
+ */
+function sourcePrivatePaths(source: typeof trafficSources.$inferSelect): string[] {
+  const parsed = trafficPrivatePathsSchema.safeParse(source.configJson.privatePaths ?? [])
+  if (!parsed.success) {
+    throw validationError('The stored private paths of this Vercel source cannot be read. Reconnect it and name them again.')
+  }
+  return normalizePrivatePaths(parsed.data)
 }
 
 /**
@@ -2571,6 +2585,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       token?: string
       environment?: string
       displayName?: string
+      privatePaths?: string[]
     }
   }>('/projects/:name/traffic/connect/vercel', connectionRoute(app, () => ({ integration: 'traffic_vercel', action: 'connect' }), async (request, _reply, attempt) => {
     const project = resolveProject(app.db, request.params.name)
@@ -2585,6 +2600,13 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     }
     const { projectId, teamId, token, displayName } = parsed.data
     const environment = parsed.data.environment ?? 'production'
+    // A reconnect that keeps the stored private paths needs a list that reads:
+    // find out before the new token is saved.
+    if (!parsed.data.privatePaths) {
+      const stored = app.db.select().from(trafficSources).where(eq(trafficSources.projectId, project.id)).all()
+        .find(row => row.sourceType === TrafficSourceTypes.vercel && row.status !== TrafficSourceStatuses.archived)
+      if (stored) sourcePrivatePaths(stored)
+    }
 
     // Probe the request-logs endpoint up-front so the caller learns about a
     // bad token / wrong project or team id before we touch persistent state.
@@ -2630,7 +2652,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
 
     // Only non-secret config goes on the row — the API token lives in
     // ~/.canonry/config.yaml via the credential store.
-    const config: Record<string, unknown> = { projectId, teamId, environment }
     const fallbackName = displayName ?? `Vercel · ${projectId}`
 
     // Source upsert + the auto-created traffic-sync schedule are one atomic
@@ -2642,6 +2663,14 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         .find(row => row.sourceType === TrafficSourceTypes.vercel
           && row.status !== TrafficSourceStatuses.archived)
       const sourceStatus = trafficConnectStatus(tx, project.id, activeSource)
+      // A reconnect that does not name the private paths (a new token, say)
+      // keeps the stored ones: dropping them would start storing what they hide.
+      const privatePaths = parsed.data.privatePaths
+        ? normalizePrivatePaths(parsed.data.privatePaths)
+        : activeSource ? sourcePrivatePaths(activeSource) : []
+      const config: Record<string, unknown> = {
+        projectId, teamId, environment, ...(privatePaths.length > 0 ? { privatePaths } : {}),
+      }
       let row: typeof trafficSources.$inferSelect
       if (activeSource) {
         tx
@@ -3952,6 +3981,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     // lease, instead of committing into the window the backfill replaces.
     const cloudRunCredential = sourceRow.sourceType === TrafficSourceTypes['cloud-run']
       ? requireCloudRunSourceCredential(sourceRow, project.name) : undefined
+    const privatePaths = sourceRow.sourceType === TrafficSourceTypes.vercel ? sourcePrivatePaths(sourceRow) : []
     const isWordpressSource = sourceRow.sourceType === TrafficSourceTypes.wordpress
     const syncLeaseOwner = crypto.randomUUID()
     if (!tryClaimTrafficSyncLease({
@@ -4426,7 +4456,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
             'Vercel drain could not narrow a dense/slow head slice within its budget; skipped past it to guarantee progress',
           )
         }
-        allEvents = drained.events
+        allEvents = maskPrivateTrafficPaths(drained.events, privatePaths)
       } catch (e) {
         // Stored as the run's and the source's error, which health alerts quote.
         const msg = redactKnownSecrets(describeError(e), credentialRedactionValues(credential.token))
@@ -5064,6 +5094,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       const vercelEnvironment = (config.environment as 'production' | 'preview' | undefined)
         ?? credential.environment
 
+      const privatePaths = sourcePrivatePaths(sourceRow)
+
       pullErrorPrefix = 'Vercel pull failed'
       pullSecrets = credentialRedactionValues(credential.token)
       pullForBackfill = async (signal) => {
@@ -5098,7 +5130,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           if (drained.retentionClamped) {
             throw vercelRetentionClampError(chunkStartMs, drained.effectiveStartMs)
           }
-          for (const event of drained.events) {
+          for (const event of maskPrivateTrafficPaths(drained.events, privatePaths)) {
             if (seenEventIds.has(event.eventId)) continue
             seenEventIds.add(event.eventId)
             collected.push(event)

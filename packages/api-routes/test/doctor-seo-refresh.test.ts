@@ -97,7 +97,7 @@ describe('seo.data.recent-refresh', () => {
 
     await saveProfile('main')
     const scheduleId = await setSchedule()
-    h.state.policy.projectMonthlyLimitMicros = 50
+    h.state.policy.projectMonthlyLimitMicros = 0
     expect(fire('2026-11-02T07:00:00.000Z', scheduleId)).toMatchObject([{ status: 'skipped' }])
     at('2026-11-02T08:00:00.000Z')
     await setSchedule({ enabled: false })
@@ -139,11 +139,11 @@ describe('seo.data.recent-refresh', () => {
   it('warns with the stored reason when the latest firing failed, until a refresh completes', async () => {
     await saveProfile('main')
     const scheduleId = await setSchedule()
-    h.state.policy.projectMonthlyLimitMicros = 50
+    h.state.policy.projectMonthlyLimitMicros = 0
     const [skipped] = fire('2026-11-02T07:00:00.000Z', scheduleId)
 
     // The stored reason names the budget that refused; the alert line is its first sentence.
-    expect(skipped!.reason).toMatch(/^This refresh's estimated cost is more than is left of this project's monthly SEO budget\. .*reset at 2026-12-01T00:00:00\.000Z, /)
+    expect(skipped!.reason).toMatch(/^SEO refreshes have used up this project's monthly SEO budget\. .*reset at 2026-12-01T00:00:00\.000Z\.$/)
     const reason = `Scheduled SEO refresh for profile "main" did not start: ${skipped!.reason}`
     const failed = await grade('2026-11-02T12:00:00.000Z')
     expect(failed).toEqual({
@@ -157,7 +157,7 @@ describe('seo.data.recent-refresh', () => {
       }),
       alert: {
         label: 'SEO refresh failed',
-        line: 'Scheduled SEO refresh for profile "main" did not start: This refresh\'s estimated cost is more than is left of this project\'s monthly SEO budget.',
+        line: 'Scheduled SEO refresh for profile "main" did not start: SEO refreshes have used up this project\'s monthly SEO budget.',
         next: 'Fix the cause, then refresh by hand or wait for the next scheduled refresh on 2026-12-02.',
       },
     })
@@ -203,9 +203,22 @@ describe('seo.data.recent-refresh', () => {
     })
   })
 
+  it('names the spending limit that stopped a refresh before it ran', async () => {
+    await saveProfile('main')
+    const [stopped] = fire('2026-11-02T07:00:00.000Z', await setSchedule())
+    at('2026-11-02T07:10:00.000Z')
+    // Another refresh used up the day after this one was accepted.
+    expect(new SeoRepository(h.db).claim(stopped!.runId, { ...h.state.policy, accountDailyLimitMicros: 0, accountKey: h.state.accountKey })).toBeNull()
+    expect(await grade('2026-11-02T12:00:00.000Z')).toMatchObject({
+      status: 'warn',
+      code: 'seo.data.refresh-failed',
+      summary: 'The scheduled SEO refresh on 2026-11-02 failed. Reason: Not run: SEO spending reached a limit. No SEO refresh has completed yet.',
+    })
+  })
+
   it('counts how a market-rankings refresh\'s searches ended, since each search is one request', async () => {
-    // A source that can rank tracked queries, priced like the live results-page catalog.
-    const rankings: SeoAdapter = { provider: SeoProviders.dataforseo, accountKey: h.state.accountKey, capabilities: [...h.adapter.capabilities, SeoCapabilities['market-rankings']], estimate: () => ({ maxCostMicros: 100, catalogRevision: 'prices-1' }), execute: h.adapter.execute }
+    // A source that can rank tracked queries.
+    const rankings: SeoAdapter = { provider: SeoProviders.dataforseo, accountKey: h.state.accountKey, capabilities: [...h.adapter.capabilities, SeoCapabilities['market-rankings']], validate: () => {}, execute: h.adapter.execute }
     await h.close()
     h = createSeoHarness({ getSeoRuntime: () => ({ connections: [{ id: 'primary', label: 'SEO provider', adapter: rankings }], policy: h.state.policy }) })
     h.db.insert(queries).values(['best solar installer', 'solar panel cost', 'home battery backup'].map((query, index) => ({ id: `q${index}`, projectId: 'alpha', query, createdAt: new Date().toISOString() }))).run()
@@ -245,16 +258,17 @@ describe('seo.data.recent-refresh', () => {
   })
 
   it('names whole reasons in the summary and counts those past its limit', async () => {
-    // The project's budget refuses all three profiles, and each refusal ends with the commands to run.
+    // The provider's checks refuse all three profiles, each with a long reason.
+    const refusal = `${'The SEO provider does not support this market. '.repeat(8)}Choose another.`
+    const adapter: SeoAdapter = { ...h.adapter, validate: () => { throw validationError(refusal) } }
     await saveProfile('main')
     await saveProfile('second')
     await saveProfile('third')
     const scheduleId = await setSchedule()
-    h.state.policy.projectMonthlyLimitMicros = 50
-    expect(fire('2026-11-02T07:00:00.000Z', scheduleId).map(outcome => outcome.status)).toEqual(['skipped', 'skipped', 'skipped'])
+    expect(fire('2026-11-02T07:00:00.000Z', scheduleId, 'alpha', adapter).map(outcome => outcome.status)).toEqual(['skipped', 'skipped', 'skipped'])
     const result = await grade('2026-11-02T12:00:00.000Z')
     const reasons = (result.details as { latestScheduledRuns: Array<{ reason: string }> }).latestScheduledRuns.map(run => run.reason)
-    expect(reasons.every(reason => reason.endsWith('then `canonry seo run cancel <project> <run-id>`.'))).toBe(true)
+    expect(reasons.every(reason => reason.endsWith('Choose another.'))).toBe(true)
     // Two whole reasons fit the 1,000-character limit, with the space between them; a third does not.
     expect(reasons[0]!.length + 1 + reasons[1]!.length).toBeLessThanOrEqual(1_000)
     expect(reasons[0]!.length + 1 + reasons[1]!.length + 1 + reasons[2]!.length).toBeGreaterThan(1_000)
@@ -266,7 +280,7 @@ describe('seo.data.recent-refresh', () => {
     const scheduleId = await setSchedule()
     // A provider's own refusal is stored as it came, at any length.
     const refusal = `The SEO provider refused the request: ${'it cannot price this keyword in this market, '.repeat(25)}`.trim()
-    const adapter: SeoAdapter = { ...h.adapter, estimate: () => { throw validationError(refusal) } }
+    const adapter: SeoAdapter = { ...h.adapter, validate: () => { throw validationError(refusal) } }
     expect(fire('2026-11-02T07:00:00.000Z', scheduleId, 'alpha', adapter)).toMatchObject([{ status: 'skipped', reason: refusal }])
     const reason = `Scheduled SEO refresh for profile "main" did not start: ${refusal}`
     expect(reason.length).toBeGreaterThan(1_000)
@@ -324,16 +338,16 @@ describe('seo.data.recent-refresh', () => {
   })
 
   it('clears a profile\'s failure only with a newer completed refresh of that same profile', async () => {
-    // "wide" adds ranked keywords: two requests, over a 150 run ceiling, so the firing cannot start it.
+    // "wide" adds ranked keywords: the provider refuses those here, so the firing cannot start it.
     await saveProfile('main')
     await saveProfile('wide', { capabilities: [SeoCapabilities['keyword-metrics'], SeoCapabilities['ranked-keywords']], targets: [{ kind: 'domain', value: 'alpha.com', includeSubdomains: true }] })
     const scheduleId = await setSchedule()
-    h.state.policy.maxRunCostMicros = 150
-    const [main, wide] = fire('2026-11-02T07:00:00.000Z', scheduleId)
+    const adapter: SeoAdapter = { ...h.adapter, validate: request => { if (request.capability === SeoCapabilities['ranked-keywords']) throw validationError('Ranked keywords are not available here.') } }
+    const [main, wide] = fire('2026-11-02T07:00:00.000Z', scheduleId, 'alpha', adapter)
     expect([main?.status, wide?.status]).toEqual(['started', 'skipped'])
     at('2026-11-02T07:10:00.000Z')
     settle(main!.runId, 'completed')
-    const failing = { status: 'warn', code: 'seo.data.refresh-failed', summary: expect.stringMatching(/^1 of 2 profile refreshes in the scheduled SEO refresh on 2026-11-02 did not fully complete\. Reason: Scheduled SEO refresh for profile "wide" did not start: This SEO profile's estimated cost \(2 provider requests\) is over the host's per-run cost cap\. /) }
+    const failing = { status: 'warn', code: 'seo.data.refresh-failed', summary: expect.stringMatching(/^1 of 2 profile refreshes in the scheduled SEO refresh on 2026-11-02 did not fully complete\. Reason: Scheduled SEO refresh for profile "wide" did not start: Ranked keywords are not available here\. /) }
     expect(await grade('2026-11-02T12:00:00.000Z')).toMatchObject(failing)
 
     // A manual refresh of the other profile does not make good the one that failed.
@@ -373,7 +387,7 @@ describe('seo.data.recent-refresh', () => {
   it('starts a re-enabled schedule fresh, without the failures from before its pause', async () => {
     await saveProfile('main')
     const scheduleId = await setSchedule()
-    h.state.policy.projectMonthlyLimitMicros = 50
+    h.state.policy.projectMonthlyLimitMicros = 0
     fire('2026-11-02T07:00:00.000Z', scheduleId)
     at('2026-11-03T09:00:00.000Z')
     await setSchedule({ enabled: false })
@@ -387,7 +401,7 @@ describe('seo.data.recent-refresh', () => {
   it('starts a recreated schedule fresh, without the removed schedule\'s failures', async () => {
     await saveProfile('main')
     const removed = await setSchedule()
-    h.state.policy.projectMonthlyLimitMicros = 50
+    h.state.policy.projectMonthlyLimitMicros = 0
     fire('2026-11-02T07:00:00.000Z', removed)
     at('2026-11-03T09:00:00.000Z')
     const deleted = await h.app.inject({ method: 'DELETE', url: '/api/v1/projects/alpha/schedule?kind=seo-sync' })

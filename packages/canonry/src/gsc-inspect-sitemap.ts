@@ -6,13 +6,13 @@ import { runs, projects, gscUrlInspections } from '@canonry/canonry-db'
 import { describeGoogleFailure, disabledSearchConsoleApi, inspectUrl } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
-import { getGoogleAuthConfig, getGoogleConnection } from './google-config.js'
+import { connectionGoogleClient, getGoogleConnection } from './google-config.js'
 import { fetchAndParseSitemap } from './sitemap-parser.js'
 import { checkSiteBlocks } from './discoverability.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
 import { createLogger } from './logger.js'
 import { inspectUrlsPaced, isRetryableGscInspectError, INSPECT_FAILFAST_THRESHOLD, INSPECT_SWEEP_MAX_URLS, INSPECT_DAILY_QUOTA } from './gsc-inspect-paced.js'
-import { defaultSearchSitemapUrl, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, SearchCrawlers } from '@canonry/canonry-contracts'
+import { defaultSearchSitemapUrl, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, parseRichResultIssues, parseRichResultTypes, RunStatuses, SearchCrawlers } from '@canonry/canonry-contracts'
 import { claimSyncRun, isRunningSync, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
 import { googleRunFailure, startRunOutcome, syncFinalStatus, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
@@ -47,17 +47,16 @@ export async function executeInspectSitemap(
   let reconnectFrom: string | null | undefined
 
   try {
-    const { clientId: googleClientId, clientSecret: googleClientSecret } = getGoogleAuthConfig(opts.config)
-    if (!googleClientId || !googleClientSecret) {
-      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
-    }
-
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
     if (!project) {
       throw withOutcomeReason(new Error(`Project not found: ${projectId}`), OutcomeReasonCodes.NOT_FOUND)
     }
 
     const conn = getGoogleConnection(opts.config, project.canonicalDomain, 'gsc')
+    const googleClient = connectionGoogleClient(opts.config, conn)
+    if (!googleClient) {
+      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
+    }
     reconnectFrom = reconnectProject(db, project, conn)
     if (!conn || !conn.refreshToken) {
       throw withOutcomeReason(new Error('No GSC connection found or connection is incomplete'), OutcomeReasonCodes.NOT_CONNECTED)
@@ -73,7 +72,7 @@ export async function executeInspectSitemap(
     claimSearchSite(db, 'google', project, propertyId)
 
     const assertRunning = () => requireRunningSync(db, running)
-    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, assertRunning)
+    const accessToken = await gscJobAccessToken(opts, conn, googleClient, assertRunning)
 
     // Determine sitemap URL: explicit > stored on connection > default
     const sitemapUrl = opts.sitemapUrl || conn.sitemapUrl || defaultSearchSitemapUrl(conn.propertyId, project.canonicalDomain)
@@ -144,7 +143,8 @@ export async function executeInspectSitemap(
               crawlTime: idx?.lastCrawlTime ?? null,
               lastCrawlResult: idx?.crawlResult ?? null,
               isMobileFriendly: mob?.verdict === 'PASS' ? true : mob?.verdict === 'FAIL' ? false : null,
-              richResults: rich?.detectedItems?.map((d) => d.richResultType) ?? [],
+              richResults: parseRichResultTypes(rich),
+              richResultIssues: parseRichResultIssues(rich, idx),
               referringUrls: idx?.referringUrls ?? [],
               inspectedAt,
               createdAt: inspectedAt,

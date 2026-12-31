@@ -143,10 +143,7 @@ export function useSetupQueries({
   const [generateCount, setGenerateCount] = useState(5)
   const [generating, setGenerating] = useState(false)
   const [generateError, setGenerateError] = useState<string | null>(null)
-  const [researchPromptCopied, setResearchPromptCopied] = useState(false)
-  const [researchCopyError, setResearchCopyError] = useState(false)
   const parsed = uniqueQueryLines(text)
-  const researchPrompt = queryResearchPrompt(research.projectName, research.domain)
 
   useEffect(() => {
     if (generateProviders.length === 0) {
@@ -225,16 +222,6 @@ export function useSetupQueries({
     }
   }
 
-  const copyResearchPrompt = async () => {
-    setResearchCopyError(false)
-    try {
-      await navigator.clipboard.writeText(researchPrompt)
-      setResearchPromptCopied(true)
-    } catch {
-      setResearchCopyError(true)
-    }
-  }
-
   return {
     /** The list as typed. */
     text,
@@ -277,9 +264,7 @@ export function useSetupQueries({
     generateError,
     generatedDuplicates,
     generate,
-    researchPrompt,
-    researchPromptCopied,
-    researchCopyError,
-    copyResearchPrompt,
+    /** The request the operator's own agent gets, to research queries for this project. */
+    researchPrompt: queryResearchPrompt(research.projectName, research.domain),
   }
 }

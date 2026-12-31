@@ -4,6 +4,7 @@ import path from 'node:path'
 import { internalError, notFound, providerError, validationError } from '@canonry/canonry-contracts'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CliError, exitCodeFor, printCliError, systemError, usageError } from '../src/cli-error.js'
+import { ApiClient } from '../src/client.js'
 import { ADVANCED_MEASUREMENT_OPERATIONS } from '../src/commands/measurement-plan.js'
 import { invokeCli } from './cli-test-utils.js'
 
@@ -126,6 +127,23 @@ describe('invalid option values are user errors', () => {
     expect(result.code).toBe('CLI_USAGE_ERROR')
     expect(result.message).toBe('--delivery-mode must be direct-push or queue-pull')
     expect(result.details).toEqual({ command: 'traffic.connect.cloudflare', option: 'delivery-mode', value: 'push' })
+  })
+
+  it('sends the private paths of a Vercel source, and refuses to set and clear them at once', async () => {
+    const connect = vi.spyOn(ApiClient.prototype, 'trafficConnectVercel').mockRejectedValue(validationError('stop here'))
+    try {
+      const args = ['traffic', 'connect', 'vercel', 'demo', '--project-id', 'prj_1', '--team-id', 'team_1', '--token', 'vcp_test']
+      await refusal(args)
+      await refusal([...args, '--private-path', '/checkout', '--private-path', '/api'])
+      await refusal([...args, '--clear-private-paths'])
+      expect(connect.mock.calls.map(([, body]) => body.privatePaths)).toEqual([undefined, ['/checkout', '/api'], []])
+
+      const both = await refusal([...args, '--private-path', '/checkout', '--clear-private-paths'])
+      expect([both.exitCode, both.message]).toEqual([1, 'pass either --private-path or --clear-private-paths, not both'])
+      expect(connect).toHaveBeenCalledTimes(3)
+    } finally {
+      connect.mockRestore()
+    }
   })
 
   it('refuses an unknown --query-class', async () => {

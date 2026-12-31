@@ -19,11 +19,13 @@ cnry research run my-site --provider <service>:<profile> --query "best roofer in
 
 The endpoint is fixed by the descriptor: a base URL or a connection model is refused, so a key can never be sent elsewhere. A key is checked with a metadata request when the vendor documents a free one; otherwise it is saved and marked "not verified" until the first real request.
 
+In the dashboard, open the **AI Visibility** step of project setup. Connecting a service there also adds the profiles you leave ticked to that project.
+
 ## Never selected implicitly
 
 Connecting a service never changes what existing projects measure:
 
-- An empty project provider list ("All configured engines"), schedules without providers, snapshots and research without a provider, setup readiness and discovery defaults never include an answer service.
+- An empty project provider list ("All configured engines"), schedules without providers, snapshots and research without a provider and discovery defaults never include an answer service. A connected service alone does not finish setup either; a profile saved on the project does.
 - Query generation, snapshot profiling and assessment, classification, Aero and sentiment need plain text generation, which no answer service offers. A snapshot with only answer services runs its manual queries and uses the fallback assessment.
 - Choosing a profile that is not yet saved on the project needs `settings.write`, like choosing an OpenRouter model.
 

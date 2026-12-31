@@ -343,6 +343,43 @@ export function googleOAuthNotConfigured(target?: GoogleOAuthTarget): AppError {
   })
 }
 
+/**
+ * Canonry's own Google app can sign in for this source, but the tokens would
+ * return over plain http to another computer, where others could read them.
+ */
+export function googleSignInNeedsSafeAddress(target: GoogleOAuthTarget): AppError {
+  const remediation = `Open Canonry at an https address, or at http://localhost on the computer that runs it, or use your own Google app. ${googleOAuthSetupSteps(target)}`
+  return validationError(`The built-in Google sign-in needs a safe address to return to. ${remediation}`, {
+    reason: 'google-oauth-not-configured',
+    remediation,
+  })
+}
+
+/** The connection was made with Canonry's own Google app, whose sign-in service is turned off here. */
+export function builtInGoogleSignInOff(target: GoogleOAuthTarget): AppError {
+  const remediation = `Remove CANONRY_GOOGLE_SIGN_IN_SERVICE=off from the server's environment, or use your own Google app. ${googleOAuthSetupSteps(target)}`
+  return validationError(`This connection uses the built-in Google sign-in, which is turned off on this server. ${remediation}`, {
+    reason: 'google-oauth-not-configured',
+    remediation,
+  })
+}
+
+/** How a project moves to an own Google app. Once one is saved, connecting again is all that is left. */
+function ownGoogleAppSteps(projectName: string, ownAppSaved: boolean): string {
+  return ownAppSaved
+    ? connectSteps('gsc', projectName, { reconnect: true })
+    : `Use your own Google app. ${googleOAuthSetupSteps('gsc')}`
+}
+
+/** The built-in Google sign-in only reads Search Console. `action` says what was refused. */
+export function googleOwnAppNeeded(action: string, projectName: string, ownAppSaved: boolean): AppError {
+  const remediation = ownGoogleAppSteps(projectName, ownAppSaved)
+  return validationError(`The built-in Google sign-in can only read Search Console, so it cannot ${action}. ${remediation}`, {
+    reason: 'google-own-app-needed',
+    remediation,
+  })
+}
+
 /** A source a refusal can send the caller to connect. */
 export type ConnectableIntegration =
   | 'gsc'
@@ -371,7 +408,7 @@ const CONNECT_STEPS: Record<ConnectableIntegration, { dashboard: string | null; 
     cli: project => `\`canonry ga connect ${project} --property-id <id> --key-file <path>\` with a service account key, or \`canonry google connect ${project} --type ga4\`, then \`canonry ga connect ${project} --property-id <id>\``,
   },
   gbp: { dashboard: 'Connect Google Business Profile from the project', cli: project => `\`canonry gbp connect ${project}\`` },
-  bing: { dashboard: 'Connect Bing Webmaster Tools from the project', cli: project => `\`canonry bing connect ${project} --api-key <key>\`` },
+  bing: { dashboard: 'Connect Bing Webmaster Tools from the project', cli: project => `\`canonry bing connect ${project} --sign-in\`, or with \`--api-key <key>\`` },
   'openai-ads': { dashboard: null, cli: project => `\`canonry ads connect ${project} --api-key <sdk-key>\`` },
   wordpress: { dashboard: null, cli: project => `\`canonry wordpress connect ${project} --url <url> --user <user> --app-password <password>\`` },
   'traffic-cloud-run': { dashboard: `Connect Cloud Run from ${SERVER_TRAFFIC_TAB}`, cli: project => `\`canonry traffic connect cloud-run ${project} --gcp-project <id>\`` },

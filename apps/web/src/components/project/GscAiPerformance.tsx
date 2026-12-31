@@ -224,7 +224,7 @@ export function GscAiPerformance({ connected, report }: {
       {accounts.isError && <FailedReads reads={[accounts]}>Could not load platform properties.</FailedReads>}
       {needsProperty ? accounts.isSuccess && (
         <EmptyState as="h3" title={properties.length ? 'Choose a property' : 'No property to show'}>
-          {properties.length ? 'Pick a social or video account above to see its performance.' : 'Select a website in Setup below, or verify a social or video account in Search Console.'}
+          {properties.length ? 'Pick a social or video account above to see its performance.' : 'Choose the website of this project first, or verify a social or video account in Search Console.'}
         </EmptyState>
       ) : figures.isPending ? <p role="status" className="grid min-h-[280px] place-items-center text-copy-15 text-secondary">Loading Google performance…</p> : null}
       {figures.isError && <FailedReads reads={[figures]}>{asksGoogle ? extractErrorMessage(figures.error) : 'Could not load AI performance.'}</FailedReads>}

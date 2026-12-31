@@ -5,10 +5,13 @@ import { afterEach, expect, onTestFinished, test } from 'vitest'
 import type { ApiProject } from '../src/api.js'
 import { ProjectConnectionsTab } from '../src/components/project/ProjectConnectionsTab.js'
 import { ProjectSettingsTabs } from '../src/components/project/ProjectSettingsTabs.js'
-import { AccountProvider, type SignedInAccount } from '../src/contexts/account-context.js'
+import { AccountProvider, type ApiKeyAccess, type SignedInAccount } from '../src/contexts/account-context.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  delete window.__CANONRY_CONFIG__
+})
 
 const viewer: SignedInAccount = { name: 'Viewer', role: 'viewer' }
 const google = (connectionType: 'gsc' | 'gbp', propertyId: string | null) => ({ id: connectionType, domain: 'harborline.example', connectionType, propertyId, scopes: [] })
@@ -17,8 +20,10 @@ const refusal = (message: string, details?: unknown, status = 400) => jsonRespon
 
 /** Every source answers "not connected" unless a test says otherwise. Writes must be named by the test. */
 const EMPTY: Record<string, unknown> = {
-  '/settings': { google: { configured: true } },
+  '/settings': { google: { configured: true }, bing: { configured: false } },
   '/google/connections': [],
+  '/google/connections/gsc/sign-ins': { signIns: [] },
+  '/google/connections/ga4/sign-ins': { signIns: [] },
   '/google/properties': { sites: [] },
   '/ga/status': { connected: false },
   '/ga/properties': { properties: [] },
@@ -34,10 +39,10 @@ const EMPTY: Record<string, unknown> = {
   '/runs': [],
 }
 
-const project = { id: 'p1', name: 'harborline', country: 'US', language: 'en', configRevision: 1 }
+const project = { id: 'p1', name: 'harborline', canonicalDomain: 'harborline.example', country: 'US', language: 'en', configRevision: 1 }
 
 /** With a `link`, Project settings opens from an address such as `#analytics`. */
-function open(answers: Record<string, unknown>, account: SignedInAccount | null = null, link?: string) {
+function open(answers: Record<string, unknown>, account: SignedInAccount | null = null, link?: string, apiKey?: ApiKeyAccess) {
   const sent: string[] = []
   const restore = mockFetch((url, init) => {
     const { pathname, search } = new URL(url, 'http://localhost')
@@ -59,9 +64,9 @@ function open(answers: Record<string, unknown>, account: SignedInAccount | null 
   }
   render(
     <QueryClientProvider client={queryClient}>
-      <AccountProvider account={account}>
+      <AccountProvider account={account} apiKey={apiKey}>
         {link
-          ? <ProjectSettingsTabs project={{ ...project, canonicalDomain: 'harborline.example', locations: [] } as unknown as ApiProject} onUpdateProject={async () => {}} />
+          ? <ProjectSettingsTabs project={{ ...project, locations: [] } as unknown as ApiProject} onUpdateProject={async () => {}} />
           : <ProjectConnectionsTab project={project} />}
       </AccountProvider>
     </QueryClientProvider>,
@@ -96,7 +101,7 @@ test('a source whose status cannot be read is named and retried, never offered a
 
 test('a viewer sees what is connected without controls or administrator reads', async () => {
   const answers = {
-    '/google/connections': [google('gsc', null)],
+    '/google/connections': [google('gsc', 'sc-domain:harborline.example')],
     '/web-analytics/providers': { providers: [{ id: 'amplitude', displayName: 'Amplitude', credentials: [], settings: [] }] },
     '/web-analytics/status': { connections: [{ provider: 'amplitude', displayName: 'Amplitude', settings: {}, conflicts: [], revision: 'a1', lastSync: { runId: 'sync-1', status: 'cancelled', startedAt: null, finishedAt: null, error: '{"message":"Cancelled by user"}' } }] },
   }
@@ -111,29 +116,82 @@ test('a viewer sees what is connected without controls or administrator reads', 
 
   const asAdmin = open(answers)
   fireEvent.click(await screen.findByRole('button', { name: /Google Search Console/ }))
+  expect(button('Update now')).toBeTruthy()
   expect(button('Disconnect')).toBeTruthy()
-  await waitFor(() => expect(asAdmin.sent).toEqual(expect.arrayContaining(['/settings', '/google/properties'])))
+  // Google is asked for its properties only when someone wants to change the one in use.
+  expect(asAdmin.sent).toContain('/settings')
+  expect(asAdmin.sent).not.toContain('/google/properties')
+  fireEvent.click(button('Change property'))
+  await waitFor(() => expect(asAdmin.sent).toContain('/google/properties'))
 })
 
-// Overview links here. Both sources connect through one block, so a way to sign in is added to both at once.
+test('the public demo shows what is connected, without a way to change it', async () => {
+  window.__CANONRY_CONFIG__ = { demo: { enabled: true, readOnly: true, sampleData: true } }
+  const { writes } = open({
+    '/google/connections': [google('gsc', 'sc-domain:harborline.example')],
+    '/ga/status': { connected: true, propertyId: '999888', revision: 'rev-1' },
+  })
+  for (const [name, property] of [['Google Search Console', 'sc-domain:harborline.example'], ['Google Analytics', '999888']] as const) {
+    const row = await screen.findByRole('button', { name: new RegExp(name) })
+    expect(row.textContent).toContain(property)
+    fireEvent.click(row)
+    expect(within(screen.getByRole('region', { name: new RegExp(name) })).queryByRole('button')).toBeNull()
+  }
+  expect(writes()).toEqual([])
+})
+
+// Overview links here. Both sources connect through one panel, so a way to sign in is added to both at once.
 test.each([
-  { source: 'Google Search Console', type: 'gsc', link: '#search-console', other: [] },
-  { source: 'Google Analytics', type: 'ga4', link: '#analytics', other: ['Use a service account'] },
-])('$source signs in with your own Google app, and says where to set one up when it is missing', async ({ source, type, link, other }) => {
+  { source: 'Google Search Console', name: 'Search Console', type: 'gsc', link: '#search-console', other: [] },
+  { source: 'Google Analytics', name: 'Google Analytics', type: 'ga4', link: '#analytics', other: ['Add key file'] },
+])('$source signs in with one click or your own Google app, and without either shows how to set one up', async ({ source, name, type, link, other }) => {
   const row = async () => within(await screen.findByRole('region', { name: new RegExp(source) }))
-  const offered = async () => (await row()).getAllByRole('button').map(each => each.textContent).filter(name => name !== 'Copy prompt')
-  const ready = open({ 'POST /google/connect': refusal('Stop here.') }, null, link)
-  const connect = await (await row()).findByRole('button', { name: 'Connect' })
-  expect(await offered()).toEqual(['Connect', ...other])
-  fireEvent.click(connect)
-  await waitFor(() => expect(ready.writes()).toEqual([expect.stringContaining(`"type":"${type}"`)]))
-  cleanup()
+  const offered = async () => (await row()).getAllByRole('button').map(each => each.textContent).filter(label => label !== 'Copy prompt')
+  for (const google of [{ configured: false, builtInSources: ['gsc', 'ga4'] }, { configured: true }]) {
+    const ready = open({ '/settings': { google }, 'POST /google/connect': refusal('Stop here.') }, null, link)
+    fireEvent.click(await (await row()).findByRole('button', { name: `Sign in with Google for ${name}` }))
+    await waitFor(() => expect(ready.writes()).toEqual([expect.stringContaining(`"type":"${type}"`)]))
+    expect((await (await row()).findByRole('alert')).textContent).toBe('Stop here.')
+    // The other ways wait behind one line.
+    const others = (await row()).getByRole('button', { name: /^(Add your|Update) app$/ }).closest('details')!
+    expect(others.open).toBe(false)
+    expect(others.querySelector('summary')!.textContent).toBe('Use your own Google Cloud project')
+    cleanup()
+  }
 
   open({ '/settings': { google: { configured: false } } }, null, link)
-  const missing = await row()
-  expect((await missing.findByText(/^Configure the shared Google sign-in app in/)).textContent).toBe('Configure the shared Google sign-in app in Settings first.')
-  expect(missing.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings#google')
-  expect(await offered()).toEqual(other)
+  expect(await (await row()).findByText('One-click sign-in is turned off on this server. Use your own Google Cloud project.')).toBeTruthy()
+  expect((await row()).getByRole('button', { name: 'Add your app' }).closest('details')!.open).toBe(true)
+  expect(await offered()).toEqual(['Add your app', ...other])
+})
+
+test('someone who may only change this project is told who can sign in, and can still use a key', async () => {
+  open({}, null, undefined, { id: 'key', scopes: ['*'], projectId: 'p1', readOnly: false })
+  fireEvent.click(await screen.findByRole('button', { name: /Google Search Console/ }))
+  expect(screen.getByText('An administrator can connect it.')).toBeTruthy()
+  fireEvent.click(button(/Google Analytics/))
+  expect(screen.getByLabelText('Analytics property ID')).toBeTruthy()
+  fireEvent.click(button(/Bing Webmaster Tools/))
+  expect(screen.getByLabelText('API key')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Sign in/ })).toBeNull()
+})
+
+test('a property that changed meanwhile is not overwritten', async () => {
+  const { writes } = open({
+    '/ga/status': { connected: true, propertyId: '123456789', revision: 'rev-7' },
+    '/ga/properties': { properties: [
+      { propertyId: '123456789', displayName: 'Harborline', accountName: 'Harborline' },
+      { propertyId: '987654321', displayName: 'Harborline shop', accountName: 'Harborline' },
+    ] },
+    'POST /ga/connect': () => refusal('The GA4 connection changed.', { reason: 'ga4-connection-changed' }, 409),
+  }, null, '#analytics')
+  fireEvent.click(await screen.findByRole('button', { name: 'Change property' }))
+  const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Google Analytics property' })
+  await waitFor(() => expect(picker.value).toBe('123456789'))
+  fireEvent.change(picker, { target: { value: '987654321' } })
+  fireEvent.click(button('Save'))
+  expect((await screen.findByRole('alert')).textContent).toBe('The GA4 connection changed.')
+  expect(writes()).toEqual(['POST /ga/connect {"propertyId":"987654321","expectedRevision":"rev-7"}'])
 })
 
 test('disconnecting Google Analytics asks first and names the connection it showed', async () => {
@@ -203,10 +261,11 @@ test('leaving out a place sends only that place, after Save, and a refusal reads
 
 test('an account list that cannot be read says why instead of opening empty', async () => {
   open({
-    '/google/connections': [google('gsc', null)],
+    '/google/connections': [google('gsc', 'sc-domain:harborline.example')],
     '/google/properties': () => refusal('Google sign-in has expired. Connect again.'),
   })
   fireEvent.click(await screen.findByRole('button', { name: /Google Search Console/ }))
+  fireEvent.click(button('Change property'))
   expect((await screen.findByRole('alert')).textContent).toBe('Google sign-in has expired. Connect again.')
 })
 

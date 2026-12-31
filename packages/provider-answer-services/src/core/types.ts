@@ -95,6 +95,8 @@ export interface AnswerServiceDefinition {
   isTerminalEvent?: (event: SseEvent) => boolean
   /** The vendor's error message from an error body, for the failure text. */
   errorMessage?: (body: unknown) => string | null
+  /** Why a key check answered with HTTP 200 still refused the account, for a vendor that reports refusals that way. */
+  keyCheckProblem?: (body: unknown) => string | null
   /**
    * Job-based profiles (submit, then poll). Typed now so a job service fits
    * without redesign; the shared factory refuses `execution: 'job'` until the

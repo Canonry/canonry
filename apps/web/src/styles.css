@@ -834,14 +834,13 @@
     padding: 0;
   }
 
-  /* Setup without the sidebar has one narrow column. It stands in the middle of the window. */
-  .app-shell-sidebar-hidden .page-shell .setup-room {
-    max-width: 760px;
-    margin-inline: auto;
+  /* Setup is one narrow column, so a step and its button stay close together. Without the sidebar it stands in the middle of the window. */
+  .page-shell .setup-room {
+    max-width: 800px;
   }
 
-  .app-shell-sidebar-hidden .page-shell .setup-room-wide {
-    max-width: 920px;
+  .app-shell-sidebar-hidden .page-shell .setup-room {
+    margin-inline: auto;
   }
 
   /* The open Aero dock is a sibling in the shell flex row. Keep a full
@@ -2737,43 +2736,6 @@
 
   /* ── Setup wizard ── */
 
-  /* Outside the setup form, each step keeps the same place before and
-     after the project exists. The saved jobs can be active simultaneously. */
-  .setup-stage-heading {
-    @apply flex min-w-0 items-center gap-2 rounded-md px-3 py-3;
-  }
-  .setup-stage-heading h2 { @apply mr-auto text-label-14-strong; }
-  .setup-stage-body { @apply min-w-0 px-3 py-4; }
-  .setup-saved, .setup-create { @apply m-0 min-w-0 list-none p-3; }
-  .setup-saved > .setup-stage { @apply min-w-0 scroll-mt-24 border-t border-default first:border-t-0; }
-  .setup-saved .setup-stage-body { @apply pt-0; }
-  .setup-create { @apply grid grid-cols-1 gap-1; }
-  .setup-create > li:first-child { display: contents; }
-  .setup-create .setup-stage-heading { @apply border border-transparent; }
-  .setup-create > li:first-child > .setup-stage-heading { @apply border-subtle bg-surface-inset; }
-  .setup-create > li:not(:first-child) .setup-stage-body { @apply sr-only; }
-  .setup-create > li:first-child > .setup-stage-body {
-    @apply row-start-4 mt-3 border-t border-default px-1 py-5;
-  }
-  @media (min-width: 48rem) {
-    .setup-create, .setup-saved > .setup-stage {
-      @apply grid grid-cols-[minmax(240px,31%)_minmax(0,1fr)] gap-0 p-0;
-    }
-    .setup-saved { @apply p-0; }
-    .setup-saved .setup-stage-heading { @apply rounded-none border-r border-default bg-surface-inset px-7 py-7; }
-    .setup-saved .setup-stage-body { @apply px-8 py-7; }
-    .setup-create { @apply grid-rows-[auto_auto_auto_1fr]; }
-    .setup-create .setup-stage-heading { @apply items-center gap-y-1.5 px-4 py-4; }
-    .setup-create .setup-stage-heading > :first-child { @apply row-span-2 mt-0; }
-    .setup-create > li:not(:first-child) { @apply col-start-1 mx-3 mt-1; }
-    .setup-stage-heading { @apply grid grid-cols-[20px_1fr] content-start items-start gap-x-3 gap-y-2; }
-    .setup-stage-heading > :nth-child(3) { @apply col-start-2 justify-self-start; }
-    .setup-create > li:first-child > .setup-stage-heading { @apply col-start-1 mx-3 mt-5; }
-    .setup-create > li:first-child > .setup-stage-body {
-      @apply col-start-2 row-start-1 row-end-5 mt-0 min-h-[460px] border-l border-t-0 px-8 py-10 xl:p-12;
-    }
-  }
-
   .setup-wizard {
     /* Was max-w-xl (576px). On a 1400px+ viewport the card looked stranded
        in empty space — the step indicator above is full page-container
@@ -4020,24 +3982,6 @@
 
   .detail-list {
     @apply grid gap-2 pl-4 text-secondary text-copy-14;
-  }
-
-  /* ── Footer ── */
-
-  .footer {
-    @apply flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-subtle px-4 py-3 text-label-14;
-  }
-
-  .footer-version {
-    @apply text-faint text-label-12-mono;
-  }
-
-  .footer-links {
-    @apply flex flex-wrap items-center gap-1;
-  }
-
-  .footer-icon {
-    @apply inline-flex size-7 items-center justify-center rounded-md text-secondary transition hover:bg-surface-inset-hover hover:text-strong focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-current pointer-coarse:size-11;
   }
 
   /* ── Drawer ── */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { featureCompletedPropertiesSchema, seoBudgetExhausted, seoEstimateUnusable } from '@canonry/canonry-contracts'
+import { featureCompletedPropertiesSchema, seoBudgetExhausted, seoNothingToFetch } from '@canonry/canonry-contracts'
 import { buildSeoOutcome, claimSeoOutcome, resetSeoOutcomeClaimsForTest, seoFailureReason, type SeoOutcomeInput, type SeoOutcomeTask } from '../src/seo-outcome.js'
 
 const now = '2026-10-22T12:00:00.000Z'
@@ -208,7 +208,7 @@ describe('internal cancellation and claim behavior', () => {
 describe('seoFailureReason', () => {
   it('maps known SEO refusals and leaves other errors to the default classifier', () => {
     expect(seoFailureReason(seoBudgetExhausted({ scope: 'account-day:acct', period: '2026-10-22' }))).toBe('QUOTA_EXCEEDED')
-    expect(seoFailureReason(seoEstimateUnusable())).toBe('VALIDATION')
+    expect(seoFailureReason(seoNothingToFetch())).toBe('VALIDATION')
     expect(seoFailureReason(new Error('unexpected'))).toBeUndefined()
   })
 })

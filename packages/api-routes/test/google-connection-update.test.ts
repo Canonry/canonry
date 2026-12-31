@@ -88,7 +88,7 @@ describe('Google property and sitemap updates', () => {
     })
     expect(propertyBody.updatedAt).not.toBe(NOW)
     expect(Object.keys(property.json()).sort()).toEqual([
-      'connectionType', 'createdAt', 'domain', 'id', 'propertyId', 'scopes', 'sitemapUrl', 'updatedAt',
+      'connectionType', 'createdAt', 'domain', 'googleApp', 'id', 'propertyId', 'scopes', 'sitemapUrl', 'updatedAt',
     ])
 
     const sitemap = await app.inject({

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -35,6 +36,9 @@ const shown: string[] = []
 const bing = {
   client: undefined as BingOAuthClient | undefined,
   redirectUri: undefined as string | undefined,
+  /** Canonry's sign-in service, and where it sends people back to. */
+  signInService: undefined as string | undefined,
+  oneClickRedirectUri: undefined as string | undefined,
   /** Each token request, as the form that was sent. */
   tokenRequests: [] as Array<Record<string, string>>,
   /** The methods of every other request, except the lists of sites. */
@@ -57,7 +61,12 @@ function sitesOf(sites: Site[], account = 'one'): Response {
 }
 
 const host = {
-  bingSignIn: { client: () => bing.client, get redirectUri() { return bing.redirectUri } },
+  bingSignIn: {
+    client: () => bing.client,
+    get redirectUri() { return bing.redirectUri },
+    get signInService() { return bing.signInService },
+    get oneClickRedirectUri() { return bing.oneClickRedirectUri },
+  },
   bingConnectionStore: {
     getConnection: domain => connections.get(domain),
     getCredential: ({ canonicalDomain }) => {
@@ -156,13 +165,15 @@ beforeEach(() => {
   Object.assign(bing, {
     client: { clientId: 'bing-client-id', clientSecret: 'bing-client-secret' },
     redirectUri: REDIRECT,
+    signInService: undefined,
+    oneClickRedirectUri: undefined,
     tokenRequests: [],
     reads: [],
     token: tokens,
     sites: () => sitesOf([{ Url: OWN_SITE, IsVerified: true }]),
   })
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === 'https://www.bing.com/webmasters/oauth/token') {
+    if (['https://www.bing.com/webmasters/oauth/token', 'https://connect.canonry.ai/bing/token'].includes(String(input))) {
       const form = Object.fromEntries(new URLSearchParams(String(init?.body)))
       bing.tokenRequests.push(form)
       return bing.token(form)
@@ -223,7 +234,7 @@ describe('signing in to Bing', () => {
       domain: DOMAIN, siteUrl: OWN_SITE, createdByProjectId: 'acme', createdAt: NOW, updatedAt: NOW,
       oauth: {
         grantId: expect.any(String), accountKey: expect.any(String), accessToken: 'bing-access', refreshToken: 'bing-refresh',
-        tokenExpiresAt: '2026-12-01T12:59:59.000Z',
+        tokenExpiresAt: '2026-12-01T12:59:59.000Z', app: 'own',
       },
     })
     // The code that names the account also verifies its sites, so only a digest of it is kept.
@@ -457,6 +468,42 @@ describe('signing in to Bing', () => {
       expect(await comeBack({ code: 'bing-code-2', state: await begin(admin) }))
         .toMatchObject({ status: 200, text: expect.stringContaining(`just now. Canonry reads ${SHOP_SITE}.`) })
     }
+  })
+
+  it("signs in with Canonry's own read-only app when the instance has none, and refuses to submit", async () => {
+    const localhost = 'http://localhost:4100/api/v1/bing/callback'
+    Object.assign(bing, { client: undefined, signInService: 'https://connect.canonry.ai', oneClickRedirectUri: 'http://seo.example:4100/api/v1/bing/callback' })
+    const unsafe = await startSignIn(admin)
+    expect(unsafe.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: expect.stringContaining('needs a safe address') } })
+
+    bing.oneClickRedirectUri = localhost
+    const started = bingOAuthStartResponseSchema.parse((await startSignIn(admin)).json())
+    expect(started.redirectUri).toBe(localhost)
+    const address = new URL(started.authUrl)
+    expect(address.origin + address.pathname).toBe('https://connect.canonry.ai/bing/start')
+    const { state, code_challenge: challenge, ...rest } = Object.fromEntries(address.searchParams)
+    expect(rest).toEqual({ return_to: localhost, code_challenge_method: 'S256' })
+
+    // Saving an own client meanwhile does not change the sign-in under way.
+    bing.client = { clientId: 'bing-client-id', clientSecret: 'bing-client-secret' }
+    const saved = await comeBack({ code: 'bing-code-1', state: state! })
+    expect(saved).toMatchObject({ status: 200, html: expect.stringContaining('canonry:bing-oauth-complete') })
+    const [{ code_verifier: verifier, ...request }] = bing.tokenRequests as [Record<string, string>]
+    expect(request).toEqual({ grant_type: 'authorization_code', code: 'bing-code-1', redirect_uri: localhost })
+    expect(createHash('sha256').update(verifier!).digest('base64url')).toBe(challenge)
+    expect(connections.get(DOMAIN)?.oauth?.app).toBe('canonry')
+    expect(connectionOutcomes(outcomes).at(-1)).toMatchObject({ method: 'one_click' })
+
+    const status = await send({ method: 'GET', url: '/api/v1/projects/acme/bing/status', headers: admin })
+    expect(bingStatusDtoSchema.parse(status.json())).toMatchObject({ connected: true, siteUrl: OWN_SITE, authMethod: 'oauth', bingApp: 'canonry' })
+    for (const [path, payload] of [['request-indexing', { urls: [OWN_SITE] }], ['sitemaps', { sitemapUrl: `${OWN_SITE}sitemap.xml` }]] as const) {
+      const refused = await send({ method: 'POST', url: `/api/v1/projects/acme/bing/${path}`, headers: admin, payload })
+      expect(refused.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'bing-own-access-needed' } } })
+    }
+    expect(bing.reads).toEqual([])
+
+    // The instance's own client is used from the next sign-in on.
+    expect(new URL((await startSignIn(admin)).json<{ authUrl: string }>().authUrl).origin).toBe('https://www.bing.com')
   })
 
   it('refuses a start that cannot end in a connection, before anybody signs in', async () => {

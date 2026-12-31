@@ -190,13 +190,15 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
       return { ok: true, verified: false, provider: config.provider, message: `${descriptor.displayName} key saved, not verified: the service documents no free key check.` }
     }
     try {
-      await requestKeyCheck(descriptor, { method: keyCheck.method, path: keyCheck.path }, {
+      const { body } = await requestKeyCheck(descriptor, { method: keyCheck.method, path: keyCheck.path }, {
         apiKey: config.apiKey ?? '',
         timeoutMs: 15_000,
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
         ...(options.sleep ? { sleep: options.sleep } : {}),
         ...(signal ? { signal } : {}),
-      })
+      }, definition.errorMessage)
+      const refused = definition.keyCheckProblem?.(body)
+      if (refused) return { ok: false, provider: config.provider, message: refused }
       return { ok: true, provider: config.provider, message: `${descriptor.displayName} connected` }
     } catch (error) {
       return { ok: false, provider: config.provider, message: error instanceof AnswerServiceHttpError ? error.message : describeError(error) }

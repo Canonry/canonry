@@ -15,7 +15,14 @@ const config = {
 describe('gateway host configuration', () => {
   it('requires production HTTPS, durable storage and provisioned same-origin read-only routing', () => {
     expect(gatewayConfigSchema.parse(config).tenants[0]?.allowPrivateNetwork).toBe(false)
+    expect(gatewayConfigSchema.parse(config).offerSharedActions).toBe(false)
+    const actions = { catalogVersion: 'canonry-actions-v1', mcpUrl: tenant.resource + '/actions' }
+    expect(gatewayConfigSchema.parse({ ...config, tenants: [{ ...tenant, actions }] }).tenants[0]?.actions).toEqual(actions)
     for (const patch of [
+      { offerSharedActions: 'true' },
+      { tenants: [{ ...tenant, actions: { ...actions, mcpUrl: 'https://other.example/api/v1/mcp/actions' } }] },
+      { tenants: [{ ...tenant, actions: { ...actions, mcpUrl: tenant.mcpUrl } }] },
+      { tenants: [{ ...tenant, actions: { ...actions, catalogVersion: 'unknown' } }] },
       { issuer: 'http://mcp.canonry.ai' },
       { databasePath: ':memory:' },
       { tenants: [{ ...tenant, mcpUrl: 'https://example.canonry.ai/api/v1/mcp' }] },

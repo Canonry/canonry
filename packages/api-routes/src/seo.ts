@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { SeoRepository, competitors, currentSeoTaskCondition, currentSeoTasks, projects, queries, runs, seoJobs, seoProfiles, seoTasks, type DatabaseClient, type SeoJobRow, type SeoTaskRow } from '@canonry/canonry-db'
 import {
   AppError, FeatureNames, OutcomeReasonCodes, RunKinds, RunStatuses, RunTriggers, QueryClasses, SeoAiStandings, seoAiStanding, SEO_MARKET_RANKING_MAX_SEARCHES, SEO_PROJECT_MARKET_KEY, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, SeoAdapterOutcomes, SeoAvailability, SeoCapabilities, SeoKeywordGapKinds, SeoKeywordGapModes, SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoSearchTexts, SeoTargetKinds, UserRoles, classifyOutcomeError,
-  compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, compareMarketRankingsBy, compareText, conflict, countMarketRankings, countSeoDifficulty, countSeoKeywordGaps, countSeoRankedKeywordBands, countSeoResultsFeatures, domainBeyond20, effectiveDomains, groupMarketRankings, integerInput, marketRankingRow, matchesMarketRankingFilter, matchesMarketRankingText, matchesMeasurementTargetUrl, matchesSeoKeywordGapText, matchesSeoRankedKeywordBand, matchesSeoRankedKeywordText, normalizeHostname, normalizeQueryText, missingDependency, notFound, queryClassSchema, registrableDomain, seoEstimateUnusable, seoNothingToFetch, seoPlanRevisionStale, seoRankMove, seoRunCostCapExceeded, seoSearchTextForQuery, summarizeSeoMonthlyDemand, summarizeSeoRankedKeywordPages, validationError,
+  compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, compareMarketRankingsBy, compareText, conflict, countMarketRankings, countSeoDifficulty, countSeoKeywordGaps, countSeoRankedKeywordBands, countSeoResultsFeatures, domainBeyond20, effectiveDomains, groupMarketRankings, integerInput, marketRankingRow, matchesMarketRankingFilter, matchesMarketRankingText, matchesMeasurementTargetUrl, matchesSeoKeywordGapText, matchesSeoRankedKeywordBand, matchesSeoRankedKeywordText, normalizeHostname, normalizeQueryText, missingDependency, notFound, queryClassSchema, registrableDomain, seoNothingToFetch, seoPlanRevisionStale, seoRankMove, seoSearchTextForQuery, summarizeSeoMonthlyDemand, summarizeSeoRankedKeywordPages, validationError,
   seoProfileWriteSchema, seoSyncInputSchema, seoRefreshIntentInputSchema, seoEvidenceQuerySchema, seoCompetitorQuerySchema, seoKeywordGapQuerySchema, seoRankedKeywordQuerySchema, seoMarketRankingQuerySchema, seoMarketRankingFilterWithLowerSchema, seoMarketRankingSummaryQuerySchema, seoReconcileInputSchema, seoTrendsQuerySchema,
   type MeasurementPlanV2, type OutcomeReasonCode, type SeoAdapter, type SeoAiAnswerRow, type SeoAiAnswers, type SeoAiStanding, type SeoAdapterRequest, type SeoCapability, type SeoCompetitorList, type SeoCompetitorQuery, type SeoContext, type SeoEvidenceQuery, type SeoKeywordGapList, type SeoKeywordGapQuery, type SeoMarketRanking, type SeoMarketRankingContext, type SeoMarketRankingFilterWithLower, type SeoMarketRankingList, type SeoMarketRankingQuery, type SeoMarketRankingSearchMarket, type SeoMarketRankingSummary, type SeoMarketRankingSummaryQuery, type SeoOverview, type SeoOverviewCompetitor, type SeoOverviewDemand, type SeoProfile, type SeoProfileInput, type SeoQuote, type SeoRankedKeyword, type SeoRankedKeywordList, type SeoRankedKeywordMoveCounts, type SeoRankedKeywordPreview, type SeoRankedKeywordQuery, type SeoResults, type SeoRun, type SeoRunDetail, type SeoRunStatus, type SeoScopeSelection, type SeoStatus, type SeoOperatorTask, type SeoReconcileResult,
 } from '@canonry/canonry-contracts'
@@ -551,27 +551,25 @@ function taskRequests(profile: SeoProfileInput, rankings: MarketRankingPlan): Se
   })
 }
 
-/** Price a profile's bounded task set under the host policy. Local configuration only; no provider I/O. */
+/** Plan and check a profile's bounded task set. Local configuration only; no provider I/O and no price. */
 function planSeoTasks(opts: SeoRoutesOptions, input: SeoProfileInput, rankings: MarketRankingPlan = NO_MARKET_RANKINGS) {
   const runtime = opts.getSeoRuntime?.() ?? null
   const connection = runtime?.connections.find(connection => connection.id === input.connectionId)
   if (!runtime || !opts.onSeoRunRequested) throw missingDependency('SEO execution is not configured on this host.')
   if (!connection) throw validationError('This SEO connection is unavailable. Select a connection listed in SEO context.')
   if (input.capabilities.some(capability => !connection.adapter.capabilities.includes(capability))) throw validationError('The selected SEO connection does not support every requested capability. Select capabilities listed for this connection in SEO context.')
-  let planned: Array<{ request: SeoAdapterRequest; reservedMicros: number; catalogRevision: string }>
-  try { planned = taskRequests(input, rankings).map(request => { const estimate = connection.adapter.estimate(request); return { request, reservedMicros: estimate.maxCostMicros, catalogRevision: estimate.catalogRevision } }) } catch (error) {
+  const requests = taskRequests(input, rankings)
+  try { requests.forEach(request => connection.adapter.validate(request)) } catch (error) {
     if (error instanceof AppError && error.code === 'VALIDATION_ERROR') throw error
     throw validationError('The SEO provider could not prepare this request. Check its input requirements or contact the host operator.')
   }
-  const total = planned.reduce((sum, task) => sum + task.reservedMicros, 0)
-  if (!planned.length) throw seoNothingToFetch()
-  if (planned.some(task => !Number.isSafeInteger(task.reservedMicros) || task.reservedMicros <= 0) || !Number.isSafeInteger(total)) throw seoEstimateUnusable()
-  if (total > runtime.policy.maxRunCostMicros) throw seoRunCostCapExceeded(planned.length)
-  const intentHash = hash(JSON.stringify({ provider: connection.adapter.provider, account: connection.adapter.accountKey, policy: runtime.policy, tasks: planned.map(task => ({ request: task.request, estimate: { maxCostMicros: task.reservedMicros, catalogRevision: task.catalogRevision } })) }))
+  if (!requests.length) throw seoNothingToFetch()
+  const intentHash = hash(JSON.stringify({ provider: connection.adapter.provider, account: connection.adapter.accountKey, policy: runtime.policy, requests }))
+  const planned = requests.map(request => ({ request }))
   return { ...runtime, connection, planned, intentHash }
 }
 
-/** The account, month and project budgets one admission reserves against. */
+/** The account's day and month budgets and the project's month budget that a refresh spends from. */
 function budgetBuckets(account: string, projectId: string, policy: SeoPolicy, now: string) {
   return [
     { scope: `account-day:${account}`, period: now.slice(0, 10), limit: policy.accountDailyLimitMicros },
@@ -612,7 +610,7 @@ export interface ScheduledSeoRefreshOutcome {
  * Start one refresh per saved SEO profile for a schedule occurrence.
  *
  * The schedule is the standing approval, so there is no intent token; the
- * host's SEO policy still bounds every reservation exactly as for a manual
+ * host's SEO policy still bounds its spending exactly as for a manual
  * refresh. The idempotency key names the schedule, the occurrence and the
  * profile, so a repeated fire of the same occurrence returns the earlier
  * receipt instead of paying again. A refresh that cannot be admitted (no

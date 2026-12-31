@@ -62,7 +62,7 @@ function listBody(groupBy: string, key: 'query' | 'page', saved: Array<{ query?:
 
 const snapshot = (kind: string, payload: unknown, status = 'ok', error: string | null = null) => ({ kind, status, payload, error, syncedAt: SYNCED_AT })
 
-function mountBing({ address, viewer = false, queries = 1, scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [], siteLists, offered = [{ url: SITE, verified: true }, { url: 'https://example.com/other/', verified: true }] }: { address?: string; viewer?: boolean; queries?: number; scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>>; siteLists?: Array<'fails' | Array<{ url: string; verified: boolean }>>; offered?: Array<{ url: string; verified: boolean }> } = {}) {
+function mountBing({ address, viewer = false, queries = 1, scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [], readOnlySignIn = false, siteLists, offered = [{ url: SITE, verified: true }, { url: 'https://example.com/other/', verified: true }] }: { address?: string; viewer?: boolean; queries?: number; scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>>; readOnlySignIn?: boolean; siteLists?: Array<'fails' | Array<{ url: string; verified: boolean }>>; offered?: Array<{ url: string; verified: boolean }> } = {}) {
   // The project's bing-sync runs, newest first. Starting a sync adds a queued one.
   let syncRuns = runs
   let connected = scopedSetup !== 'new' && !viewer
@@ -81,7 +81,8 @@ function mountBing({ address, viewer = false, queries = 1, scopedSetup, synced =
     if (demo && !/\/bing\/(?:status|coverage|inspections)$/.test(path)) {
       return jsonResponse({ error: { code: 'DEMO_READ_ONLY', message: 'This action is unavailable in the view-only demo.' } }, 403)
     }
-    if (path.endsWith('/bing/status')) return jsonResponse({ connected, domain: 'example.com', siteUrl, createdAt: SYNCED_AT, updatedAt: SYNCED_AT })
+    if (path.endsWith('/bing/status')) return jsonResponse({ connected, domain: 'example.com', siteUrl, bingApp: readOnlySignIn ? 'canonry' : null, createdAt: SYNCED_AT, updatedAt: SYNCED_AT })
+    if (path === '/api/v1/settings') return jsonResponse({ bing: { configured: false, oauth: { configured: false, oneClick: 'ready', redirectUri: null } } })
     if (path.endsWith('/bing/connect')) {
       expect(JSON.parse(String(init?.body))).toEqual({ apiKey: 'own-key' })
       connected = true
@@ -195,17 +196,25 @@ test.each(['new', 'previous'] as const)('a scoped writer selects a verified site
   expect(requests.some(request => request.path.endsWith('/bing/sites'))).toBe(false)
 })
 
-test('a site list that did not load is never read as a key without sites', async () => {
-  mountBing({ siteLists: ['fails', [], [{ url: SITE, verified: true }]] })
-  const none = /Bing lists no verified site/
-  expect((await screen.findByRole('alert')).textContent).toContain('Could not load your Bing sites: Bing did not answer in time')
-  expect(screen.getByText('The API key is saved, and no site is chosen yet. Load the list again to choose one.')).not.toBeNull()
+test('an administrator chooses the site after signing in, and a list that did not load is never read as an account without sites', async () => {
+  const { requests } = mountBing({ address: '/', siteLists: ['fails', [], [{ url: SITE, verified: true }]] })
+  const none = /This Bing account has no verified site/
+  expect(await screen.findByRole('heading', { name: 'Choose your Bing site' })).not.toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose site' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('Bing did not answer in time')
   expect(screen.queryByText(none)).toBeNull()
 
   // Only Bing's own empty list says that.
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Choose site' }))
   expect(await screen.findByText(none)).not.toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
+
+  // The one verified site is already picked. Choosing it starts the first sync and opens the report.
+  fireEvent.click(screen.getByRole('button', { name: 'check again' }))
+  expect((await screen.findByRole('combobox', { name: 'Bing site' }) as HTMLSelectElement).value).toBe(SITE)
+  fireEvent.click(screen.getByRole('button', { name: 'Connect and sync' }))
+  await screen.findByRole('button', { name: /Clicks 24/ })
+  expect(requests.filter(request => request.method === 'POST').map(request => request.path)).toEqual(['/api/v1/projects/sample/bing/set-site', '/api/v1/projects/sample/bing/sync'])
 })
 
 test('a scoped writer whose key has no site for this project is told about this project only', async () => {
@@ -412,6 +421,17 @@ test('a sitemap Bing refuses stays missing, so it can be added again', async () 
   expect(within(row).getByText('Missing')).not.toBeNull()
   expect(within(row).queryByText('Sent')).toBeNull()
   expect(screen.getByText('1 missing')).not.toBeNull()
+})
+
+test('the built-in sign-in, which only reads, offers nothing to submit', async () => {
+  mountBing({ readOnlySignIn: true })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Index and crawl' }))
+  await screen.findByTitle(`${SITE}old/`)
+  expect(screen.queryByRole('button', { name: /^Submit/ })).toBeNull()
+  expect(screen.getByRole('button', { name: /built-in sign-in is read-only\. Connect with an API key to submit pages/ })).not.toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'Sitemaps' }))
+  expect((await screen.findByRole('button', { name: 'Add to Bing' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByRole('button', { name: /built-in sign-in is read-only\. Connect with an API key to submit sitemaps/ })).not.toBeNull()
 })
 
 test('crawl figures live in Crawl by day, and the errors lead there', async () => {

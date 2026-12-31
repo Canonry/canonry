@@ -154,7 +154,7 @@ describe('executeGscSync', () => {
           database: '/tmp/test.db',
           apiKey: 'cnry_test',
           google: {
-            connections: [],
+            connections: [{ domain: 'example.com', connectionType: 'gsc', propertyId: 'sc-domain:example.com', refreshToken: 'refresh', createdAt: '2026-12-27T00:00:00.000Z', updatedAt: '2026-12-27T00:00:00.000Z' }],
           },
         },
       })).rejects.toThrow(/Google OAuth is not configured/)

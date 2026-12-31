@@ -808,7 +808,7 @@ export function domClaims() {
       '(and (not submitting) (> password__trim_length__count 7) password__equals__confirmPassword (or (not setupNeedsRootKey) setupRootKey__trim_length__positive))',
       { paths: ['trimmedPassword'], expand: ['setupFormIsValid'] })
     check('components/auth/AuthGate', 'AuthGate', 'submit:handleLogin', '(and password__trim (not submitting))')
-    check('pages/OnboardingSetupPage', 'NewProjectSetupBody', 'submit:submitStep1', '(and identity localeValid (not creating))')
+    check('pages/OnboardingSetupPage', 'NewProjectSetupBody', 'submit:submit', '(and identity localeValid (not creating))')
     check(project + 'EmbedQueriesSection', 'EmbedQueriesSection', 'submit:onAdd',
       '(and busy__null draft__trim (not atLimit))')
     check(project + 'EmbedQueriesSection', 'EmbedQueriesSection', 'onUndo', '(and busy__null (not atLimit))')
@@ -837,7 +837,7 @@ export function domClaims() {
       '(and (or (not resumeProjectName) resumeQueriesQuery_isSuccess) (not (or projectSaving queries_saving competitorsSaving runSaving)))')
     check(setup + 'SetupQueriesForm', 'SetupQueriesForm', 'queries_generate', '(and queries_selectedProvider (not (or queries_generating queries_saving)))')
     check(setup + 'SetupQueriesForm', 'SetupQueriesForm', 'queries_save', '(not (or queries_saving queries_generating count__zero queries_conflictingQueries))')
-    check(setup + 'AiEnginesSection', 'AiEnginesSection', 'connectionTests_test',
+    check(setup + 'AiEnginesSection', 'EngineStatus', 'connectionTests_test',
       '(and providerReadiness__true connectionNames_length__positive (not (or engines_providerFormVisible connectionTests_testing)))', { branches: true })
     check('pages/ProjectPage', 'ProjectSweepConfirmation', 'onConfirm',
       '(and canWrite preview__opt__canStart__true (not (or disabled previewPending previewFailed)))')
@@ -939,11 +939,11 @@ export function domClaims() {
       '(and canWrite googleAdsCustomerId (not (or googleAdsSelectionMutation_isPending googleAdsCustomersQuery_isLoading googleAdsCustomersQuery_isError googleAdsSavedCustomerUnavailable)))')
     check(project + 'ConversionIntegrityWorkspace', 'ConversionIntegrityWorkspace', 'saveGtmSelection',
       '(and canWrite gtmAccountId gtmContainerId (or (not gtmWorkspaceId) (not gtmWorkspacesQuery_isLoading)) (not (or gtmSelectionFetchBlocked gtmSavedSelectionUnavailable gtmSelectionMutation_isPending gtmAccountsQuery_isLoading gtmContainersQuery_isLoading)))')
-    check(project + 'BingSection', 'BingSection', 'handleConnect', '(and canWrite (or isAdmin apiKeyInput__trim))')
+    check(project + 'BingSection', 'BingSection', 'handleConnect', '(and canWrite apiKeyInput__trim)')
     check(project + 'BingSection', 'BingFirstSyncCard', 'handleSync', '(and canWrite (not (or running starting)))')
     check(project + 'BingSection', 'BingIndexCard', 'submit', '(and canWrite (not submitting))', { count: 2 })
     check(project + 'BingSection', 'BingIndexCard', 'inspect', '(and canWrite inspectionUrl__trim (not inspecting))')
-    check(project + 'BingSection', 'BingSection', 'handleDisconnect', 'canWrite')
+    check(project + 'BingSection', 'BingSection', 'handleDisconnect', 'canWrite', { count: 2 })
     check(project + 'BingSection', 'BingWorkspace', 'onDisconnect', 'canWrite')
     check(project + 'ProjectConnectionsTab', 'ProjectConnectionsTab', 'gbpDiscoverMutation_mutate',
       '(and canWrite isAdmin gbpConn hasAnyConnected (not (or isEmbed__called isPublicDemo__called gbpDiscoverMutation_isPending)) (or awaitingGbpDiscovery (and (not confirmDisconnect__string_c_gbp) gbpLocations_length__positive)))',
@@ -959,8 +959,8 @@ export function domClaims() {
     check(project + 'GscSection', 'GscWorkspace', 'handleSaveProperty',
       '(and canQueryGoogle selectedProperty properties__some_siteUrl_equals__selectedProperty (not (or propertiesLoading savingProperty)))', { expand: ['canSaveProperty'] })
     check(project + 'GscSection', 'GscWorkspace', 'handleSync', '(and gscConn_propertyId (not triggerGscSyncMutation_isPending))')
-    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexing', '(not requestingIndexing)', { count: 3 })
-    check(project + 'ActivitySection', 'Ga4ServiceAccountForm', 'handleConnect', '(and validPropertyId keyJson (not connecting))')
+    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexing', '(and (not requestingIndexing) (not builtInSignIn))', { count: 3 })
+    check(project + 'Ga4ServiceAccountForm', 'Ga4ServiceAccountForm', 'handleConnect', '(and propertyId__trim keyJson (not connecting))')
     check(project + 'SeoDataSection', 'UpdateRankingsSheet', 'handleStartUpdate',
       '(and (or (not sent__null) (and current__opt__availability__equals__SeoAvailability_ready (not latestRunError))) (not (or busy activeRun sourceIssue checkAgain)))',
       { branches: true, expand: ['ready'] })

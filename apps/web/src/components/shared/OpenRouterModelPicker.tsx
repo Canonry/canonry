@@ -304,21 +304,6 @@ function openRouterProjectDraft(project: EngineProjectChoice, providers: Setting
   return { project, canClear: keep.length > 0, notice, selection }
 }
 
-export function OpenRouterSetupModels({ project, settings, catalog, retry, save }: {
-  project: EngineProjectChoice
-  settings: SettingsDto
-  catalog: OpenRouterPickerCatalog
-  retry: () => void
-  save: (next: Pick<ProjectDto, 'providers' | 'providerModels'> & { expectedConfigRevision: number }) => Promise<void>
-}) {
-  const [base] = useState(() => openRouterProjectDraft(project, settings.providers, settings.providerCatalog))
-  return <>
-    {base.notice}
-    <OpenRouterModelPicker inline catalog={catalog} selected={base.project.providers} onRetry={retry}
-      onAdd={async routes => save({ ...base.selection(routes), providerModels: base.project.providerModels })} />
-  </>
-}
-
 export function OpenRouterProjectModels({ project, projectLabel, catalog, providers, entries, disabled, retry }: {
   projectLabel: string
   project: EngineProjectChoice

@@ -16,14 +16,6 @@ const capability = ["SeoAdapterRequest['capability']"]
 const fingerprintKnown = '(live !== undefined && live !== null && live !== "" && draft !== undefined && draft !== null && draft !== "")'
 
 export const marketingRules = [
-  provider(seo, 'serpReservationMicros(pages, surcharged)', [
-    'surcharged ? outcome === 10000 * pages : outcome === 2000 * pages',
-  ], ),
-  provider(seo, 'labsReservationMicros(capability, keywords, limit)', [
-    'capability === "keyword-metrics" ? outcome - 12000 === keywords * 120 : true',
-    'capability === "domain-intelligence" ? outcome === 12120 : true',
-    'capability in ["keyword-metrics", "domain-intelligence"] || outcome - 12000 === limit * 120',
-  ], { strings: capability }),
   provider(seo, 'collectedTask(status, capability)', [
     '(outcome === "complete") === (status === 20000)',
     '(outcome === "partial") === (status === 40106 && capability === "market-rankings")',

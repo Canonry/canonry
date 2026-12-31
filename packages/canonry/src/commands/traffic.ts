@@ -603,6 +603,8 @@ export async function trafficConnectVercel(project: string, opts: {
   tokenFile?: string
   environment?: string
   displayName?: string
+  /** Path prefixes stored without the detail below them. Undefined keeps the stored list on a reconnect. */
+  privatePaths?: string[]
   format?: string
 }): Promise<void> {
   if (!opts.projectId) {
@@ -671,6 +673,7 @@ export async function trafficConnectVercel(project: string, opts: {
     token,
     environment: opts.environment as 'production' | 'preview' | undefined,
     displayName: opts.displayName,
+    privatePaths: opts.privatePaths,
   })
 
   if (isMachineFormat(opts.format)) {
@@ -685,6 +688,7 @@ export async function trafficConnectVercel(project: string, opts: {
   console.log(`  Project ID:   ${configString(result.config.projectId)}`)
   console.log(`  Team ID:      ${configString(result.config.teamId)}`)
   console.log(`  Environment:  ${configString(result.config.environment)}`)
+  if (Array.isArray(result.config.privatePaths)) console.log(`  Private:      ${result.config.privatePaths.join(', ')}`)
   console.log('')
   console.log(`Next: canonry traffic sync ${project} --source ${result.id}`)
 }

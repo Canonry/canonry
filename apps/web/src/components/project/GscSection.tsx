@@ -1,10 +1,11 @@
 import { useDebouncedValue } from '../../hooks/use-debounced-value.js'
+import { useNewestSync } from '../../hooks/use-latest-sync.js'
 import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { describeError, formatPercent, formatRunErrorOneLine, isGscPlatformProperty, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
+import { describeError, formatPercent, formatRunErrorOneLine, GoogleApps, isGscPlatformProperty, normalizeProjectDomain, RunKinds, RunStatuses, type GoogleApp } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { ActionMenu } from '../shared/ActionMenu.js'
@@ -22,11 +23,13 @@ import { PageHead } from './page-head.js'
 import { ReportRows, ReportUrl, useReportTable, type ReportColumn } from './GscReportTable.js'
 import { GscPerformance, GscPeriodMenu, gscPerformanceLine, useGscPerformance } from './GscPerformance.js'
 import { GscReports } from './GscReports.js'
+import { GoogleConnectionPanel, SEARCH_CONSOLE_ONLY } from './GoogleConnectionPanel.js'
 import { SitemapsCard } from './SitemapsCard.js'
 import { formatTimestamp, formatBooleanState } from '../../lib/format-helpers.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
+import { googleSignInApp } from '../../lib/google-sign-in.js'
 import { gscActionNeededFromError, type GscActionNeeded } from '../../lib/gsc-remediation.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import {
@@ -131,7 +134,12 @@ export function sitemapPathLabel(url: string, propertyId: string | null | undefi
 
 
 type GscCoverageTab = 'all' | 'indexed' | 'notIndexed' | 'deindexed'
-type GscSectionProps = { projectName: string; refreshNonce: number }
+type GscSectionProps = {
+  projectName: string
+  /** The project's website, to suggest the property that covers it. */
+  projectDomain?: string
+  refreshNonce: number
+}
 
 export function GscSection(props: GscSectionProps) {
   const [revision, setRevision] = useState(0)
@@ -141,7 +149,7 @@ export function GscSection(props: GscSectionProps) {
     onSiteChange={() => setRevision(value => value + 1)} />
 }
 
-function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionProps & { onSiteChange: () => void }) {
+function GscWorkspace({ projectName, projectDomain, refreshNonce, onSiteChange }: GscSectionProps & { onSiteChange: () => void }) {
   const queryClient = useQueryClient()
   const { isAdmin, canWrite } = useAccount()
   const publicDemo = isPublicDemo()
@@ -149,7 +157,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   // Property discovery and live reports span the entire Google account.
   const canQueryGoogle = canManage && isAdmin
   const sectionLoadRevision = useRef(0)
-  const [googleConfigured, setGoogleConfigured] = useState(false)
+  const [googleApp, setGoogleApp] = useState<GoogleApp | null>(null)
   const [connections, setConnections] = useState<ApiGoogleConnection[]>([])
   const [properties, setProperties] = useState<ApiGoogleProperty[]>([])
   const [inspectionResult, setInspectionResult] = useState<ApiGscInspection | null>(null)
@@ -257,6 +265,9 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }
 
   const gscConn = connections.find((c) => c.connectionType === 'gsc')
+  // Canonry's own Google app only reads, so nothing here offers to submit with it.
+  const builtInSignIn = gscConn?.googleApp === GoogleApps.canonry
+  const choosesProperty = canQueryGoogle && !gscConn?.propertyId
   const canUseLiveReport = Boolean(gscConn && (canQueryGoogle || (publicDemo && !isEmbed())))
   const canSaveProperty = canQueryGoogle && !propertiesLoading && !savingProperty && Boolean(selectedProperty)
     && properties.some(site => site.siteUrl === selectedProperty)
@@ -279,6 +290,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
       ? 'Resubmit sitemap indexes'
       : 'Resubmit all sitemaps'
   // Disconnected projects can still have saved results.
+  const firstSync = useNewestSync(projectName, RunKinds['gsc-sync'], canManage && Boolean(gscConn?.propertyId))
   const showStoredReports = performance.hasData || inspections.length > 0 || Boolean(coverage?.summary.total || losses.data?.length)
   const triggerGscSyncMutation = useTriggerGscSync()
   const triggerInspectSitemapMutation = useTriggerInspectSitemap()
@@ -465,17 +477,14 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
       ])
       // Settings can settle after a newer read has already replaced the grant.
       if (revision !== sectionLoadRevision.current) return
-      setGoogleConfigured(Boolean(settings?.google?.configured))
+      setGoogleApp(googleSignInApp(settings?.google, 'gsc'))
       const currentConn = (conns ?? connections).find((c) => c.connectionType === 'gsc')
       if (conns) {
         setConnections(conns)
         setSelectedProperty(currentConn?.propertyId ?? '')
         if (!currentConn) setSavedSyncError(null)
       }
-      await Promise.all([
-        canQueryGoogle && currentConn && !currentConn.propertyId ? loadProperties(currentConn) : Promise.resolve(),
-        !publicDemo && currentConn ? loadSavedSyncStatus(revision) : Promise.resolve(),
-      ])
+      if (!publicDemo && currentConn) await loadSavedSyncStatus(revision)
     } finally {
       if (revision === sectionLoadRevision.current) setLoading(false)
     }
@@ -505,8 +514,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }, [projectName, refreshNonce, canQueryGoogle])
 
   async function handleConnect() {
-    if (!googleConfigured) {
-      setError('Google OAuth app credentials are not configured yet. Set them on the Settings page first.')
+    if (googleApp === null) {
+      setError('One-click sign-in does not work at this address. Add your own Google app in Settings first.')
       return
     }
 
@@ -626,10 +635,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const engine = 'Google Search Console'
   const connectionLine = [gscConn?.domain, engine, !gscConn && 'Not connected']
   const reportsKey = JSON.stringify([projectName, canUseLiveReport, gscConn?.id, gscConn?.propertyId, gscConn?.grantId, gscConn?.createdAt])
-  const connect = (
-    <Button type="button" size="lg" disabled={connecting} onClick={asyncHandler(handleConnect)}>
-      {connecting ? 'Opening…' : 'Connect Google Search Console'}
-    </Button>
+  const ownGoogleApp = builtInSignIn && googleApp !== GoogleApps.own && canQueryGoogle && (
+    <Button asChild variant="outline" size="lg"><Link to="/settings" hash="google-app">Use your own Google app</Link></Button>
   )
   // Freshness must describe the DATA, not the credential. `gscConn.updatedAt` moves when the access token
   // is refreshed: an idle hour moved it, and a sync that inspected every URL did not. `lastInspectedAt` is
@@ -679,15 +686,22 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
         <p role="status" className="grid min-h-[280px] place-items-center text-copy-15 text-secondary">Loading search data…</p>
       ) : (
         <>
-          {!gscConn && (
+          {choosesProperty ? (
             <EmptyState
-              title={`${engine} is not connected`}
-              action={!canQueryGoogle ? undefined : googleConfigured ? connect : <Button asChild size="lg"><Link to="/settings">Add the Google app details</Link></Button>}
+              title={gscConn ? `Choose your ${engine} property` : `${engine} is not connected`}
+              setup={(
+                <>
+                  <GoogleConnectionPanel projectName={projectName} domain={projectDomain && normalizeProjectDomain(projectDomain)} sources={SEARCH_CONSOLE_ONLY} onConnected={resetSite} />
+                  {gscConn && <Button type="button" variant="ghost" size="lg" className="-ml-4 mt-2" onClick={asyncHandler(handleDisconnect)}>Disconnect</Button>}
+                </>
+              )}
             >
-              {!canQueryGoogle ? GSC_MANAGED_EMPTY_COPY
-                : googleConfigured ? 'It brings the queries people search before they reach your site, your position in Google, and which pages Google has indexed. Sign in with a Google account that can open the site there.'
-                  : 'Canonry needs the ID and secret of your Google app first. One app serves every project.'}
+              It brings the queries people search before they reach your site, your position in Google, and which pages Google has indexed.
             </EmptyState>
+          ) : !gscConn && <EmptyState title={`${engine} is not connected`}>{GSC_MANAGED_EMPTY_COPY}</EmptyState>}
+
+          {firstSync.running && !showStoredReports && (
+            <p role="status" className="text-copy-15 text-secondary">The first sync is running. The report fills in when it finishes.</p>
           )}
 
           {(gscConn || showStoredReports) && (
@@ -769,16 +783,19 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                           {canManage && (canRequestAll || canRequestReason) && (
                             <div className="flex flex-wrap items-center gap-3">
                               {canRequestAll && (
-                                <Button type="button" variant="outline" size="lg" disabled={requestingIndexing} onClick={() => void handleRequestIndexing(indexingUrls)}>
+                                <Button type="button" variant="outline" size="lg" disabled={requestingIndexing || builtInSignIn} onClick={() => void handleRequestIndexing(indexingUrls)}>
                                   {requestingIndexing ? 'Requesting…' : `Request indexing for all unindexed project URLs (${indexingUrls.length})`}
                                 </Button>
                               )}
                               {canRequestReason && (
-                                <Button type="button" variant="outline" size="lg" disabled={requestingIndexing} onClick={() => void handleRequestIndexing(group.urls.map(row => row.url))}>
+                                <Button type="button" variant="outline" size="lg" disabled={requestingIndexing || builtInSignIn} onClick={() => void handleRequestIndexing(group.urls.map(row => row.url))}>
                                   Request indexing for reason ({group.count})
                                 </Button>
                               )}
-                              <InfoTooltip text="Google's Indexing API is intended for eligible JobPosting and BroadcastEvent pages. Sitemap resubmission is the general-site bulk path." />
+                              {builtInSignIn
+                                ? <InfoTooltip tone="caution" label="Read-only access" text="The built-in sign-in is read-only. Configure your own Google app to request indexing." />
+                                : <InfoTooltip text="Google's Indexing API is intended for eligible JobPosting and BroadcastEvent pages. Sitemap resubmission is the general-site bulk path." />}
+                              {ownGoogleApp}
                             </div>
                           )}
                           {coverageTab === 'deindexed' && <p className="text-copy-14 text-secondary">Previously indexed pages that lost coverage in the latest inspection.</p>}
@@ -786,7 +803,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                             : coverageTab === 'deindexed' ? <ReportRows table={lossTable} label="Recent indexing losses" itemLabel="pages" rowKey={row => row.url} />
                             : <ReportRows table={coverageTable} label="Index coverage" itemLabel="pages" rowKey={row => row.id}
                                 actions={canManage && coverageTab === 'notIndexed' ? row => (
-                                  <Button size="sm" variant="ghost" disabled={requestingIndexing} onClick={() => void handleRequestIndexing([row.url])}>Index</Button>
+                                  <Button size="sm" variant="ghost" disabled={requestingIndexing || builtInSignIn} onClick={() => void handleRequestIndexing([row.url])}>Index</Button>
                                 ) : undefined} />}
                         </div>
                       </div>
@@ -819,8 +836,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                     canSubmit={canSubmitSitemaps}
                     submitBlocked={gscConn ? (
                       <>
-                        <InfoTooltip tone="caution" label="Read-only access" text="Canonry's Google access can read Search Console but not submit sitemaps. Reconnect to allow submitting." />
-                        {canQueryGoogle && <Button type="button" variant="outline" size="lg" onClick={asyncHandler(handleConnect)}>Reconnect</Button>}
+                        <InfoTooltip tone="caution" label="Read-only access" text={builtInSignIn ? 'The built-in sign-in is read-only. Configure your own Google app to submit sitemaps.' : "Canonry's Google access can read Search Console but not submit sitemaps. Reconnect to allow submitting."} />
+                        {ownGoogleApp || (canQueryGoogle && <Button type="button" variant="outline" size="lg" disabled={connecting} onClick={asyncHandler(handleConnect)}>Reconnect</Button>)}
                       </>
                     ) : undefined}
                     onSubmit={handleSubmitSitemaps}
@@ -921,7 +938,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
             </GscReports>
           )}
 
-          {gscConn && canManage && (
+          {gscConn && canManage && !choosesProperty && (
             <div className="pt-8">
               <SettingSection title="Setup">
                 {canQueryGoogle && (

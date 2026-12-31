@@ -66,6 +66,7 @@ function mountSection({ propertyId = 'sc-domain:example.com', sitemapList = 'lis
       propertyId = JSON.parse(String(init.body)).propertyId
       return jsonResponse({ id: 'gsc-1', connectionType: 'gsc', domain: 'example.com', propertyId })
     }
+    if (path.endsWith('/google/connections/gsc/sign-ins')) return reply({ signIns: [] })
     if (path.endsWith('/google/connections')) return reply([{
       id: 'gsc-1', domain: 'example.com', connectionType: 'gsc', propertyId, sitemapUrl: 'https://example.com/sitemap.xml',
       scopes: ['https://www.googleapis.com/auth/webmasters'], createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
@@ -411,15 +412,18 @@ test('late connection and performance reads cannot restore a shared site after a
   expect(refreshed.value).toBe('sc-domain:example.com')
 })
 
-test('a connection awaiting property selection still loads its picker on mount', async () => {
+test('a connection awaiting its property asks for it first, and never offers a social account as the website', async () => {
   const { requests } = mountSection({ propertyId: null })
-  await screen.findByRole('heading', { name: 'Search performance' })
+  await screen.findByRole('heading', { name: 'Choose your Google Search Console property' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose property' }))
+  const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Search Console property' })
+  expect(picker.value).toBe('sc-domain:example.com')
+  expect(Array.from(picker.options, option => option.value)).toEqual(['', 'sc-domain:example.com'])
   expect(requests.filter(path => path.endsWith('/google/properties'))).toHaveLength(1)
   expect(requests.filter(path => path.endsWith('/google/gsc/sitemaps'))).toHaveLength(0)
-  fireEvent.click(PROPERTY.row())
-  const picker = PROPERTY.picker()
-  await waitFor(() => expect(picker.value).toBe('sc-domain:example.com'))
-  expect(Array.from(picker.options, option => option.value)).toEqual(['sc-domain:example.com'])
+  // The same choice does not stand under Setup a second time.
+  expect(screen.queryByRole('button', { name: /^Property/ })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy()
 })
 
 test('a platform dashboard works without a website and never becomes the synced site', async () => {

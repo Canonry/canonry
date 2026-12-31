@@ -464,9 +464,9 @@ describe('Bing, OpenAI Ads, WordPress and GA4 connections', () => {
     await h.app.inject({ method: 'DELETE', url: '/api/v1/projects/acme/ga/disconnect' })
 
     expect(h.connections()).toEqual([
-      { integration: 'ga4', action: 'connect', status: 'failed', reasonCode: 'PERMISSION_MISSING', errorName: 'GA4ApiError', ...DONE },
-      { integration: 'ga4', action: 'connect', status: 'succeeded', ...DONE },
-      { integration: 'ga4', action: 'reauth', status: 'succeeded', ...DONE },
+      { integration: 'ga4', action: 'connect', status: 'failed', method: 'service_account', reasonCode: 'PERMISSION_MISSING', errorName: 'GA4ApiError', ...DONE },
+      { integration: 'ga4', action: 'connect', status: 'succeeded', method: 'service_account', ...DONE },
+      { integration: 'ga4', action: 'reauth', status: 'succeeded', method: 'service_account', ...DONE },
       { integration: 'ga4', action: 'select', status: 'failed', reasonCode: 'VALIDATION', errorName: 'AppError', ...DONE },
       { integration: 'ga4', action: 'disconnect', status: 'succeeded', ...DONE },
       { integration: 'ga4', action: 'disconnect', status: 'failed', reasonCode: 'NOT_CONNECTED', ...DONE },

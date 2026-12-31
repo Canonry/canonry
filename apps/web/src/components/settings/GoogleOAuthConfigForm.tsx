@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { describeError } from '@canonry/canonry-contracts'
 
-import { Button } from '../ui/button.js'
+import { Field, Fields, Saves } from '../shared/SettingRows.js'
 import {
   buildGoogleMarketingRedirectUri,
   buildGoogleRedirectUri,
@@ -62,64 +62,43 @@ export function GoogleOAuthConfigForm({ onSaved, onCancel, onDirtyChange, onBusy
   }
 
   return (
-    <div className="mt-3 space-y-3">
-      <div>
-        <div className="flex items-center justify-between">
-          <label className="text-label-14 text-secondary" htmlFor="google-client-id">Client ID</label>
-          <a
-            href="https://console.cloud.google.com/apis/credentials"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-label-14 text-secondary hover:text-neutral underline underline-offset-2"
-          >
-            Google Cloud {'\u2197'}
-          </a>
-        </div>
-        <input
-          id="google-client-id"
-          type="text"
-          className="setup-input mt-1 w-full"
-          disabled={saving}
-          placeholder="Google OAuth client ID"
-          value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-        />
-      </div>
-      <div>
-        <label className="text-label-14 text-secondary" htmlFor="google-client-secret">Client secret</label>
-        <input
-          id="google-client-secret"
-          type="password" autoComplete="new-password"
-          className="setup-input mt-1 w-full"
-          disabled={saving}
-          placeholder="Google OAuth client secret"
-          value={clientSecret}
-          onChange={(e) => setClientSecret(e.target.value)}
-        />
-      </div>
+    <div className="grid gap-5">
+      <Fields>
+        <Field
+          label="Client ID"
+          htmlFor="google-client-id"
+          help={<a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer" className="text-link hover:underline">Google Cloud {'\u2197'}</a>}
+        >
+          <input id="google-client-id" type="text" autoComplete="off" disabled={saving} placeholder="Google OAuth client ID" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+        </Field>
+        <Field label="Client secret" htmlFor="google-client-secret">
+          <input id="google-client-secret" type="password" autoComplete="new-password" disabled={saving} placeholder="Google OAuth client secret" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} />
+        </Field>
+      </Fields>
       {redirectUri && marketingRedirectUri && (
-        <div className="space-y-2">
-          <p className="text-copy-14 text-secondary">Authorized redirect URIs</p>
-          <dl className="mt-1 space-y-2 text-label-12">
+        <div className="text-copy-14">
+          <p className="text-copy-15-strong text-primary">Authorized redirect URIs</p>
+          <dl className="mt-1 grid gap-2">
             <div>
-              <dt className="text-muted">Search Console, Google Analytics 4 and Business Profile</dt>
-              <dd><code className="block break-all text-strong">{redirectUri}</code></dd>
+              <dt className="text-secondary">Search Console, Analytics and Business Profile</dt>
+              <dd><code className="block break-all font-mono text-primary">{redirectUri}</code></dd>
             </div>
             <div>
-              <dt className="text-muted">Google Ads and Tag Manager</dt>
-              <dd><code className="block break-all text-strong">{marketingRedirectUri}</code></dd>
+              <dt className="text-secondary">Google Ads and Tag Manager</dt>
+              <dd><code className="block break-all font-mono text-primary">{marketingRedirectUri}</code></dd>
             </div>
           </dl>
         </div>
       )}
-      {error && <p className="text-copy-14 text-negative-400">{error}</p>}
-      {success && <p className="text-copy-14 text-positive-400">Google OAuth credentials updated.</p>}
-      <div className="flex flex-wrap gap-2">
-      <Button type="button" disabled={!canSave || saving} onClick={asyncHandler(handleSave)}>
-        {saving ? 'Saving…' : 'Save Google OAuth app'}
-      </Button>
-      {onCancel && <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>Cancel</Button>}
-      </div>
+      <Saves
+        primaryLabel={saving ? 'Saving…' : 'Save Google OAuth app'}
+        saving={saving}
+        disabled={!canSave}
+        onSave={asyncHandler(handleSave)}
+        onCancel={onCancel}
+        status={error ?? (success ? 'Google OAuth credentials updated.' : undefined)}
+        statusTone={error ? 'negative' : 'positive'}
+      />
     </div>
   )
 }

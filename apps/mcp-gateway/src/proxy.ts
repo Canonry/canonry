@@ -38,6 +38,7 @@ export interface GatewayBinding {
 export type GatewayValidator = (options?: { fresh?: boolean }) => Promise<void>
 
 interface RequestContext {
+  toolTimeoutMs?: number
   binding: GatewayBinding
   validate: GatewayValidator
   report: (error: unknown) => void
@@ -48,6 +49,7 @@ interface Upstream {
   transport: StreamableHTTPClientTransport
   accessToken: string
   catalogEpoch: number
+  lost?: boolean
   catalog?: { expiresAt: number; tools: Map<string, Tool> }
   catalogLoading?: { epoch: number; promise: Promise<Map<string, Tool>> }
 }
@@ -111,8 +113,19 @@ function gatewayCapacity(grant: number, user: number, total: number): GatewayCap
   return { grantFull: grant >= MAX_GRANT_SESSIONS, userFull: user >= MAX_USER_SESSIONS, globalFull: total >= MAX_SESSIONS }
 }
 
-function catalogReadOnly(readOnly: boolean | undefined, destructive: boolean | undefined): boolean {
-  return readOnly === true && destructive === false
+function acceptsTool(actions: boolean, readOnly: boolean | undefined, destructive: boolean | undefined): boolean {
+  return (readOnly === true && destructive === false) || (actions && readOnly === false && destructive === true)
+}
+
+// Six-minute upstream jobs need time to return a receipt. Only an approved
+// write-capable tool gets the longer deadline, even on a mixed connection.
+function toolTimeoutMs(actions: boolean, destructive: boolean | undefined, normal: number): number {
+  return actions && destructive === true ? 420_000 : normal
+}
+
+function canReplay(method: string, actions: boolean): boolean {
+  // The action endpoint can mix reads and writes. Tool hints never authorize replay.
+  return !actions || method !== 'tools/call'
 }
 
 // An eviction must free a slot in every saturated pool simultaneously.
@@ -165,7 +178,7 @@ export class GatewayProxy {
   private async handleAuthorized(req: IncomingMessage, res: ServerResponse, body: unknown, binding: GatewayBinding, validate: GatewayValidator): Promise<void> {
     await validate()
     if (this.closed) { this.reject(res, 503, 'MCP gateway is closing.'); return }
-    if (binding.catalogVersion !== 'canonry-readonly-v1') throw new Error('Unsupported read-only catalog policy.')
+    if (binding.catalogVersion !== 'canonry-readonly-v1' && binding.catalogVersion !== 'canonry-actions-v1') throw new Error('Unsupported catalog policy.')
     if (!await isLegacyRequest(await toWebRequest(req, body))) {
       await this.modern(req, res, body, binding, validate)
       return
@@ -373,13 +386,20 @@ export class GatewayProxy {
 
   private async connect(binding: GatewayBinding): Promise<Upstream> {
     const destination = new URL(binding.mcpUrl).href
-    const client = new Client({ name: 'canonry-mcp-gateway', version: '1.0.0' }, { capabilities: {}, supportedProtocolVersions: binding.protocolVersions, versionNegotiation: { mode: 'auto', probe: { timeoutMs: this.timeoutMs } } })
-    const fetchTenant = tenantFetch(binding, this.timeoutMs, this.network)
+    const client = new Client({ name: 'canonry-mcp-gateway', version: '1.0.0' }, {
+      capabilities: {},
+      supportedProtocolVersions: binding.protocolVersions,
+      versionNegotiation: { mode: 'auto', probe: { timeoutMs: this.timeoutMs } },
+      // The SDK otherwise resubmits a call on input_required without a new authorization check.
+      inputRequired: { autoFulfill: binding.catalogVersion === 'canonry-readonly-v1' },
+    })
     const transport = new StreamableHTTPClientTransport(new URL(destination), {
       requestInit: { headers: { authorization: `Bearer ${binding.accessToken}` }, redirect: 'error' },
       fetch: async (input, init) => {
         if (new URL(input).href !== destination) throw new Error('Unregistered MCP destination.')
-        return fetchTenant(input, { ...init, redirect: 'error' })
+        // Keep the HTTP response-header deadline local to this SDK call.
+        const timeout = this.requests.getStore()?.toolTimeoutMs ?? this.timeoutMs
+        return tenantFetch(binding, timeout, this.network)(input, { ...init, redirect: 'error' })
       },
     })
     try {
@@ -402,7 +422,7 @@ export class GatewayProxy {
     }
     lease.upstream = upstream
     const upstreamCapabilities = upstream.client.getServerCapabilities() ?? {}
-    // Only capabilities that this read-only bridge implements cross the hop.
+    // Only capabilities that this bridge implements cross the hop.
     const capabilities: ServerCapabilities = {
       ...(upstreamCapabilities.tools ? { tools: upstreamCapabilities.tools } : {}),
       ...(upstreamCapabilities.resources ? { resources: upstreamCapabilities.resources } : {}),
@@ -511,7 +531,7 @@ export class GatewayProxy {
     upstream.catalogEpoch++
   }
 
-  private async verifyTool(upstream: Upstream, name: string, signal: AbortSignal): Promise<Tool> {
+  private async verifyTool(upstream: Upstream, name: string, signal: AbortSignal, actions: boolean): Promise<Tool> {
     if (!upstream.catalog || upstream.catalog.expiresAt <= Date.now()) {
       upstream.catalog = undefined
       const loading = upstream.catalogLoading ??= { epoch: upstream.catalogEpoch, promise: (async () => {
@@ -521,8 +541,8 @@ export class GatewayProxy {
         for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
           const result = await upstream.client.request({ method: 'tools/list', params: cursor !== undefined ? { cursor } : {} }, ListToolsResultSchema, { signal, timeout: this.timeoutMs })
           for (const tool of result.tools) {
-            if (!catalogReadOnly(tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint) || tools.has(tool.name)) {
-              throw ProtocolError.fromError(-32603, 'Upstream catalog violates the read-only contract.')
+            if (!acceptsTool(actions, tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint) || tools.has(tool.name)) {
+              throw ProtocolError.fromError(-32603, 'Upstream catalog violates the selected policy.')
             }
             tools.set(tool.name, tool)
           }
@@ -540,21 +560,30 @@ export class GatewayProxy {
       } finally { if (upstream.catalogLoading === loading) upstream.catalogLoading = undefined }
     }
     const tool = upstream.catalog.tools.get(name)
-    if (!tool || !catalogReadOnly(tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint)) {
-      throw ProtocolError.fromError(-32602, 'Tool is not available in the approved read-only catalog.')
+    if (!tool || !acceptsTool(actions, tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint)) {
+      throw ProtocolError.fromError(-32602, 'Tool is not available in the approved catalog.')
     }
     return tool
   }
 
   private async forward(session: Session, request: JSONRPCRequest, extra: ServerContext): Promise<Result> {
     try { return await this.forwardAuthorized(session, request, extra) }
-    catch (error) { this.requests.getStore()?.report(error); throw error }
+    catch (error) {
+      const context = this.requests.getStore()
+      context?.report(error)
+      // Preserve protocol errors. Transport and parsing errors can include raw upstream bodies.
+      if (error instanceof ProtocolError) throw error
+      const action = context?.binding.catalogVersion === 'canonry-actions-v1' && request.method === 'tools/call'
+      throw ProtocolError.fromError(-32603, action
+        ? 'Action outcome unconfirmed. Check the saved state before trying again.'
+        : 'The upstream request failed.')
+    }
   }
 
   private async forwardAuthorized(session: Session, request: JSONRPCRequest, extra: ServerContext): Promise<Result> {
-    if (!READ_METHODS.has(request.method)) throw ProtocolError.fromError(-32601, 'Method is not available on the read-only gateway.')
-    // Async tasks can start work that outlives the authorized read request.
-    if (request.params?.task !== undefined) throw ProtocolError.fromError(-32602, 'Task execution is not available on the read-only gateway.')
+    if (!READ_METHODS.has(request.method)) throw ProtocolError.fromError(-32601, 'Method is not available on the gateway.')
+    // Async tasks can start work that outlives the authorized request.
+    if (request.params?.task !== undefined) throw ProtocolError.fromError(-32602, 'Task execution is not available on the gateway.')
     const context = this.requests.getStore()
     if (!context || !this.sameAuthority(session.binding, context.binding)) throw ProtocolError.fromError(-32600, 'Missing request authorization.')
     await context.validate()
@@ -564,7 +593,7 @@ export class GatewayProxy {
       const profile = { ...context.binding.profile }
       return { structuredContent: profile, content: [{ type: 'text', text: JSON.stringify(profile) }] }
     }
-    await this.reconnect(session, context.binding)
+    await this.reconnect(session, context.binding, session.upstream.lost ? session.upstream : undefined)
     const requireCapability = () => {
       const capabilities = session.upstream.client.getServerCapabilities()
       const capability = READ_METHODS.get(request.method)
@@ -602,6 +631,7 @@ export class GatewayProxy {
         return {}
       }
     }
+    const actions = context.binding.catalogVersion === 'canonry-actions-v1'
     const execute = async (): Promise<Result> => {
       if (request.method === 'tools/list') this.invalidateCatalog(session.upstream)
       const envelope = extra.mcpReq.envelope
@@ -616,13 +646,21 @@ export class GatewayProxy {
       if (request.method === 'tools/call') {
         const call = CallToolRequestSchema.safeParse(request)
         if (!call.success) throw ProtocolError.fromError(-32602, 'Invalid tools/call parameters.')
-        tool = await this.verifyTool(session.upstream, call.data.params.name, extra.mcpReq.signal)
+        const checked = session.upstream
+        tool = await this.verifyTool(checked, call.data.params.name, extra.mcpReq.signal, actions)
+        if (actions) {
+          await context.validate({ fresh: true })
+          if (session.closed || checked.lost || checked !== session.upstream || checked.accessToken !== context.binding.accessToken) throw ProtocolError.fromError(-32000, 'MCP session changed.')
+          if (checked.catalog?.tools.get(tool.name) !== tool || checked.catalog.expiresAt <= Date.now()) {
+            throw ProtocolError.fromError(-32603, 'Upstream catalog changed during validation.')
+          }
+        }
       }
       const progressToken = request.params?._meta?.progressToken
       const progressDelivery: Promise<void>[] = []
       const options = {
         signal: extra.mcpReq.signal,
-        timeout: this.timeoutMs,
+        timeout: toolTimeoutMs(actions, tool?.annotations?.destructiveHint, this.timeoutMs),
         ...(progressToken !== undefined ? {
           onprogress: (progress: { progress: number; total?: number; message?: string }) => {
             progressDelivery.push(context.validate().then(() => extra.mcpReq.notify({ method: 'notifications/progress', params: { ...progress, progressToken } })).catch(error => {
@@ -636,7 +674,8 @@ export class GatewayProxy {
         ? { ...request.params, _meta: { ...request.params?._meta, [LOG_LEVEL_META_KEY]: logLevel } }
         : request.params
       const result = tool
-        ? await session.upstream.client.callTool(CallToolRequestSchema.parse({ ...request, params }).params, { ...options, toolDefinition: tool })
+        ? await this.requests.run({ ...context, toolTimeoutMs: options.timeout }, () =>
+          session.upstream.client.callTool(CallToolRequestSchema.parse({ ...request, params }).params, { ...options, toolDefinition: tool }))
         : await session.upstream.client.request({ method: request.method, params }, ResultSchema, options)
       await Promise.all(progressDelivery)
       await Promise.all(requestNotifications.deliveries)
@@ -649,13 +688,14 @@ export class GatewayProxy {
       }
       if (request.method === 'tools/list') {
         const catalog = ListToolsResultSchema.parse(result)
-        if (catalog.tools.some(tool => !catalogReadOnly(tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint))) {
-          throw ProtocolError.fromError(-32603, 'Upstream catalog violates the read-only contract.')
+        if (catalog.tools.some(tool => !acceptsTool(actions, tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint))) {
+          throw ProtocolError.fromError(-32603, 'Upstream catalog violates the selected policy.')
         }
         // Validate with the SDK, but retain extension fields on the original
         // descriptors before adding this gateway's OAuth metadata.
-        const tools = (result.tools as Tool[]).map(withGatewaySecurity)
-        return { ...result, tools: request.params?.cursor !== undefined ? tools : [gatewayProfileTool, ...tools] }
+        const descriptors = result.tools as Tool[]
+        const tools = request.params?.cursor !== undefined ? descriptors : [gatewayProfileTool, ...descriptors]
+        return { ...result, tools: tools.map(tool => withGatewaySecurity(tool, actions)) }
       }
       return result
     }
@@ -663,9 +703,13 @@ export class GatewayProxy {
     try {
       return await execute()
     } catch (error) {
-      // A 404 means the process-local upstream session no longer exists. All
-      // admitted calls are catalog-verified reads, so one reinitialize is safe.
-      if (!(error instanceof SdkHttpError) || error.status !== 404 || extra.mcpReq.signal.aborted) throw error
+      if (!(error instanceof SdkHttpError) || error.status !== 404) throw error
+      if (!canReplay(request.method, actions)) {
+        initial.lost = true
+        this.invalidateCatalog(initial)
+        throw error
+      }
+      if (extra.mcpReq.signal.aborted) throw error
       await context.validate()
       await this.reconnect(session, context.binding, initial)
       requireCapability()

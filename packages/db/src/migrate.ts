@@ -6326,6 +6326,17 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
   },
   {
     version: 245,
+    name: 'gsc-rich-result-issues',
+    // No backfill: inspections saved before this never kept the problems, so they read as unknown.
+    statements: [],
+    run: (db) => {
+      if (tableExists(db, 'gsc_url_inspections') && !columnExists(db, 'gsc_url_inspections', 'rich_result_issues')) {
+        db.run(sql.raw('ALTER TABLE gsc_url_inspections ADD COLUMN rich_result_issues TEXT'))
+      }
+    },
+  },
+  {
+    version: 246,
     name: 'create-project-notes',
     statements: [
       `CREATE TABLE IF NOT EXISTS project_notes (
@@ -6344,7 +6355,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 246,
+    version: 247,
     name: 'ga-page-metrics',
     statements: [
       `CREATE TABLE IF NOT EXISTS ga_page_windows (
@@ -6391,7 +6402,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 247,
+    version: 248,
     name: 'add-backlink-domain-ranks',
     statements: [
       `CREATE TABLE IF NOT EXISTS backlink_domain_ranks (
@@ -6408,39 +6419,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 248,
-    name: 'v8-preview-repair',
-    // v242 to v247 again. v8's own three migrations were numbered from 242,
-    // then from 243 and from 244, until each of those shipped on main. Only
-    // versions above the highest applied one run, so a database that opened a
-    // v8 preview skipped some of main's three, and one that ran main first
-    // skipped some of v8's. Everywhere else their tables, columns and indexes
-    // exist: a no-op.
-    statements: [],
-    run: (db) => {
-      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 248)) {
-        for (const statement of skipped.statements) db.run(sql.raw(statement))
-        skipped.run?.(db)
-      }
-    },
-  },
-  {
     version: 249,
-    name: 'gsc-ai-daily-totals',
-    statements: [
-      `CREATE TABLE IF NOT EXISTS gsc_ai_daily_totals (
-        id TEXT PRIMARY KEY,
-        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-        date TEXT NOT NULL,
-        clicks INTEGER NOT NULL,
-        impressions INTEGER NOT NULL,
-        created_at TEXT NOT NULL
-      )`,
-      `CREATE UNIQUE INDEX IF NOT EXISTS idx_gsc_ai_daily_totals_project_date ON gsc_ai_daily_totals (project_id, date)`,
-    ],
-  },
-  {
-    version: 250,
     name: 'gsc-report-days',
     statements: [
       `CREATE TABLE IF NOT EXISTS gsc_report_days (
@@ -6467,10 +6446,28 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
         position REAL,
         PRIMARY KEY (project_id, scope, search_type, dimension, date, value)
       ) WITHOUT ROWID`,
-      // v249's table, which only v8 previews had. Its days are not copied: a saved day
-      // stands for its pages, countries and devices too, so the next sync reads them all.
+      // An earlier table for the same report, which only v8 previews had. Its days are not
+      // copied: a saved day stands for its pages, countries and devices too, so the next
+      // sync reads them all.
       `DROP TABLE IF EXISTS gsc_ai_daily_totals`,
     ],
+  },
+  {
+    version: 251,
+    name: 'v8-preview-repair',
+    // v242 to v249 again. v8's own migrations took their numbers from 242 up,
+    // and each release on main that used one of those numbers moved them on, so
+    // v8 previews reached 250 under several numberings. Only versions above the
+    // highest applied one run, so a database that opened a v8 preview skipped
+    // some of main's, and one that ran main first skipped some of v8's.
+    // Everywhere else their tables, columns and indexes exist: a no-op.
+    statements: [],
+    run: (db) => {
+      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 251)) {
+        for (const statement of skipped.statements) db.run(sql.raw(statement))
+        skipped.run?.(db)
+      }
+    },
   },
 ]
 

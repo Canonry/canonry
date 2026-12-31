@@ -1,5 +1,5 @@
 import type { ProjectDto, InsightDto, MentionShareBreakdownDto, ProjectOverviewDto, ProjectOverviewSummaryDto, QueryClassifier, RunErrorDto, RunKind } from '@canonry/canonry-contracts'
-import { changedModels, RunKinds, RunStatuses, RunTriggers, CitationStates, MentionStates, VisibilityStates, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
+import { changedModels, ProviderKinds, RunKinds, RunStatuses, RunTriggers, CitationStates, MentionStates, VisibilityStates, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
 import type {
   ApiCompetitor,
   ApiBingCoverageSummary,
@@ -29,9 +29,11 @@ import type {
   SettingsVm,
 } from './view-models.js'
 import { mapInsightDtosToVms } from './mappers/insight-mapper.js'
+import { keyLabelOf } from './lib/setup-engines.js'
 import { addEvidenceAnswer, consensusModel, type EvidenceSlot } from './lib/evidence-slot.js'
 import { mentionDisplayStatus, mentionDisplayTransition } from './lib/mention-display-status.js'
 import { formatSweepInstant } from './lib/format-helpers.js'
+import { SWEEP_WORKFLOW } from './lib/provider-routes.js'
 import { visibilityChecks } from './lib/visibility-checks.js'
 
 function toProjectDto(p: ApiProject): ProjectDto {
@@ -1018,11 +1020,17 @@ export function buildSettingsVm(apiSettings?: ApiSettings | null): SettingsVm {
     providerStatuses: (apiSettings?.providers ?? []).map(p => {
       // Present only for an install administrator: the connection's revision and stored last test.
       const connection = apiSettings?.providerConnections?.find(entry => entry.name === p.name)
+      const service = p.kind === ProviderKinds['answer-service'] ? apiSettings?.providerCatalog?.find(entry => entry.name === p.name) : undefined
+      const profiles = service
+        ? service.profiles?.filter(profile => profile.workflows.includes(SWEEP_WORKFLOW))
+        : undefined
       return {
         name: p.name,
         displayName: p.displayName,
         ...(p.kind ? { kind: p.kind } : {}),
+        ...(profiles ? { profiles: profiles.map(({ id, route, displayName, description }) => ({ id, route, displayName, description })) } : {}),
         keyUrl: p.keyUrl,
+        keyLabel: keyLabelOf(service),
         modelHint: p.modelHint,
         model: p.model,
         defaultModel: p.defaultModel,
@@ -1036,8 +1044,12 @@ export function buildSettingsVm(apiSettings?: ApiSettings | null): SettingsVm {
         ...(connection ? { revision: connection.revision, lastTest: connection.lastTest ?? null } : {}),
       }
     }),
-    google: { state: apiSettings?.google?.configured ? 'ready' : 'needs-config' },
-    bing: { state: apiSettings?.bing?.configured ? 'ready' : 'needs-config' },
+    google: {
+      state: apiSettings?.google?.configured ? 'ready' : 'needs-config',
+      builtInSources: apiSettings?.google?.builtInSources,
+    },
+    // The shared key only: a project that signed in to Bing saved no key here. An older server does not tell them apart.
+    bing: { state: (apiSettings?.bing?.sharedKey ?? apiSettings?.bing?.configured) ? 'ready' : 'needs-config' },
     selfHostNotes: [
       // Paths name the folder by how it is chosen: a server started with
       // CANONRY_CONFIG_DIR keeps everything in that folder instead.

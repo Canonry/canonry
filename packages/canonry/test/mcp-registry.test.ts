@@ -116,6 +116,8 @@ const expectedToolNames = new Set([
   'canonry_webflow_upload_asset',
   'canonry_webflow_disconnect',
   'canonry_gsc_connect',
+  'canonry_google_sign_ins',
+  'canonry_google_reuse_sign_in',
   'canonry_gsc_properties',
   'canonry_gsc_set_property',
   'canonry_gsc_ai_performance',

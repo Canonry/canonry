@@ -22,6 +22,7 @@ import {
   runs,
   auditLog,
   schedules,
+  agentJourneyEvents,
   journeyEvents,
   journeyVisitors,
   journeyVisits,
@@ -2339,6 +2340,81 @@ describe('POST /traffic/sources/:id/backfill — Vercel', () => {
       expect(h.db.select().from(rawEventSamples).all().length).toBe(1)
     } finally {
       await h.close()
+    }
+  })
+
+  it('never stores what is below a private path, on sync, after a reconnect or on backfill', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-05T12:00:00.000Z'))
+    const code = 'QX7RT2'
+    const browser = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
+    const visit = (minute: number) => [
+      buildVercelEvent({ eventId: `private-land-${minute}`, userAgent: browser, path: '/', queryString: 'utm_source=chatgpt.com', referer: 'https://chatgpt.com/', observedAt: `2026-10-05T11:${minute}:00.000Z` }),
+      buildVercelEvent({ eventId: `private-hold-${minute}`, userAgent: browser, method: 'PATCH', path: `/api/checkout/reservations/${code}`, observedAt: `2026-10-05T11:${minute + 1}:00.000Z` }),
+      buildVercelEvent({ eventId: `private-book-${minute}`, userAgent: browser, method: 'POST', path: '/api/checkout/finalize', observedAt: `2026-10-05T11:${minute + 2}:00.000Z` }),
+      buildVercelEvent({ eventId: `private-bot-${minute}`, userAgent: 'GPTBot/1.0', path: `/checkout/${code}`, observedAt: `2026-10-05T11:${minute + 3}:00.000Z` }),
+    ]
+    const events = [...visit(10), ...visit(40)]
+    const h = await buildHarness([], {
+      journeyKeySecret: 'private-path-secret',
+      vercelPullPages: ({ startDate, endDate, maxPages }) => ({
+        events: maxPages === 1 ? [] : events.filter(e => Date.parse(e.observedAt) >= startDate && Date.parse(e.observedAt) < endDate),
+        rawEntryCount: 0, skippedEntryCount: 0, hasMore: false, endpoint: '',
+      }),
+    })
+    const connect = (privatePaths?: string[]) => h.app.inject({
+      method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/vercel', payload: { ...vercelConnectBody, ...(privatePaths ? { privatePaths } : {}) },
+    })
+    const stored = () => JSON.stringify([
+      evidenceSnapshot(h.db), h.db.select().from(journeyEvents).all(), h.db.select().from(journeyVisits).all(), h.db.select().from(agentJourneyEvents).all(),
+    ])
+    const journeyPaths = () => h.db.select().from(journeyEvents).all().map(row => row.path)
+    try {
+      for (const path of ['/', '/checkout//x', '/x/..', '/.', '/%2F', '/\\', '/a b']) {
+        expect((await connect([path])).statusCode, path).toBe(400)
+      }
+      const refused = await connect(['checkout'])
+      expect(refused.statusCode).toBe(400)
+      expect(refused.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringContaining('must start with "/"') })
+
+      const connected = await connect(['/checkout/', '/api', '/api/checkout/finalize'])
+      expect(connected.statusCode, connected.payload).toBe(200)
+      const sourceId = connected.json().id as string
+      expect(connected.json().config.privatePaths).toEqual(['/checkout', '/api', '/api/checkout/finalize'])
+      const sync = async (since: string) => {
+        h.db.update(trafficSources).set({ lastSyncedAt: since }).where(eq(trafficSources.id, sourceId)).run()
+        const res = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
+        expect(res.statusCode, res.payload).toBe(200)
+      }
+      await sync('2026-10-05T11:30:00.000Z')
+      expect(journeyPaths()).toEqual(expect.arrayContaining(['/api/*', '/api/checkout/finalize']))
+      expect(stored()).toContain('/checkout/*')
+      expect(stored()).not.toContain(code)
+
+      // A new token without the list must not start storing what it hides.
+      expect((await connect()).json().config.privatePaths).toEqual(['/checkout', '/api', '/api/checkout/finalize'])
+      const submitted = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/backfill`, payload: { days: 1 } })
+      expect(submitted.statusCode, submitted.payload).toBe(200)
+      expect((await waitForRunComplete(h.db, submitted.json().runId)).status).toBe(RunStatuses.completed)
+      expect(stored()).toContain('/checkout/*')
+      expect(stored()).not.toContain(code)
+
+      // Cleared, the same requests are stored in full: the checks above can fail.
+      expect((await connect([])).json().config.privatePaths).toBeUndefined()
+      h.db.update(trafficSources).set({ lastEventIds: null }).where(eq(trafficSources.id, sourceId)).run()
+      await sync('2026-10-05T11:30:00.000Z')
+      expect(stored()).toContain(code)
+
+      // A stored list that does not read stops a sync before its run starts.
+      const config = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.configJson
+      h.db.update(trafficSources).set({ configJson: { ...config, privatePaths: ['checkout'] } }).where(eq(trafficSources.id, sourceId)).run()
+      const unread = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
+      expect([unread.statusCode, (await connect()).statusCode]).toEqual([400, 400])
+      expect(h.db.select().from(runs).all().filter(run => run.status === RunStatuses.running)).toEqual([])
+      expect((await connect(['/checkout'])).statusCode).toBe(200)
+    } finally {
+      await h.close()
+      vi.useRealTimers()
     }
   })
 

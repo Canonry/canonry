@@ -130,7 +130,7 @@ test.each(['ok', 'error'] as const)('opens %s service health, Data sources, and 
   const tabs = screen.getByRole('radiogroup', { name: 'Settings' })
   expect(within(tabs).getByRole('radio', { name: 'AI engines' })).toBeTruthy()
   fireEvent.click(within(tabs).getByRole('radio', { name: 'Data sources' }))
-  expect(await screen.findByText('Google')).toBeTruthy()
+  expect(await screen.findByText('Google Search Console and Analytics')).toBeTruthy()
   expect(screen.getByText('Bing Webmaster Tools')).toBeTruthy()
 
   fireEvent.click(within(tabs).getByRole('radio', { name: 'System' }))

@@ -34,7 +34,7 @@ export function FirstCheckReview({ preview, details, projectName, queries, usesA
   actions: ReactNode
 }) {
   return (
-    <div className="compact-stack">
+    <div className="grid gap-4">
       <RunPreviewSummary
         preview={preview.data}
         pending={preview.isFetching}
@@ -43,11 +43,9 @@ export function FirstCheckReview({ preview, details, projectName, queries, usesA
         details={details}
         queryReview={{ projectName, saved: queries }}
       />
-      {preview.data?.canStart && !preview.isError ? <p className="text-copy-13 text-secondary">Runs once. No schedule is created.{usesAccount ? ' Provider charges may apply.' : null}</p> : null}
+      {preview.data?.canStart && !preview.isError ? <p className="text-copy-14 text-secondary">Runs once. No schedule is created.{usesAccount ? ' Provider charges may apply.' : null}</p> : null}
       {alert ? (
-        <div role="alert" className="rounded-md border border-negative bg-negative-soft p-3 text-label-14 text-negative">
-          <p>{alert}</p>
-        </div>
+        <p role="alert" className="text-copy-14 text-negative">{alert}</p>
       ) : null}
       <div className="setup-nav">{actions}</div>
     </div>
@@ -62,7 +60,7 @@ export function ManagedFirstCheck({ projectName, error, actions }: {
   actions: ReactNode
 }) {
   return (
-    <div className="compact-stack">
+    <div className="grid gap-4">
       {projectName ? <ManagedSweepStatus projectName={projectName} /> : <p className="text-copy-14 text-secondary">{MANAGED_SWEEPS_COPY}</p>}
       {error && <p role="alert" className="text-copy-14 text-negative">{error}</p>}
       <div className="setup-nav">{actions}</div>

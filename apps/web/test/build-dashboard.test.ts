@@ -428,6 +428,16 @@ test('buildDashboard carries each connection\'s stored last test to the provider
   expect(claude).not.toHaveProperty('revision')
 })
 
+test('buildDashboard shows a shared Bing key as saved only when one is', () => {
+  const state = (bing: ApiSettings['bing']) => buildDashboard([], { providers: [], google: { configured: false }, bing }).settings.bing.state
+
+  // A project that signed in to Bing saved no shared key.
+  expect(state({ configured: true, sharedKey: false })).toBe('needs-config')
+  expect(state({ configured: true, sharedKey: true })).toBe('ready')
+  // An older server does not tell them apart.
+  expect(state({ configured: true })).toBe('ready')
+})
+
 test('buildDashboard names the missing local-provider requirement truthfully', () => {
   const apiSettings: ApiSettings = {
     providers: [

@@ -82,7 +82,7 @@ vi.mock('recharts', () => {
   }
 })
 
-import { ACTIVITY_COPY, ActivitySection, ClickThroughActivity, Ga4Management, SEARCH_LANDING_COPY } from '../src/components/project/ActivitySection.js'
+import { ACTIVITY_COPY, ActivitySection, ClickThroughActivity, SEARCH_LANDING_COPY } from '../src/components/project/ActivitySection.js'
 import { PlatformColumnsChart } from '../src/components/project/ActivityParts.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { AI_TRAFFIC_HISTORY_COPY, AiTrafficHistoryPanel } from '../src/components/project/AiTrafficHistoryPanel.js'
@@ -1033,13 +1033,16 @@ test('AI traffic history reports a measured-empty window as measured, not unconn
   expect(screen.queryByText(/Could not load/i)).toBeNull()
 })
 
-test.each([true, false])('viewer access removes GA4 management from the same report (connected: %s)', async connected => {
+test.each([true, false])('only the people who can connect or sync Google Analytics are offered it (connected: %s)', async connected => {
   onTestFinished(mockConnectedGa({
     '/ga/status': () => jsonResponse(connected
       ? { ...GA_STATUS, lastSyncedAt: null }
       : { connected: false, propertyId: null, clientEmail: null, lastSyncedAt: null, revision: 'disconnected' }),
     '/ga/overview': () => jsonResponse(gaOverviewResponse({ totals: overviewValues(), previousTotals: overviewValues(), changePct: overviewValues(), syncedAt: null })),
     '/ga/traffic': () => jsonResponse(gaTrafficResponse({ totalSessions: 0, lastSyncedAt: null })),
+    '/api/v1/settings': () => jsonResponse({ google: { configured: false, builtInSources: ['gsc', 'ga4'] } }),
+    '/google/connections': () => jsonResponse([]),
+    '/google/connections/ga4/sign-ins': () => jsonResponse({ signIns: [] }),
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const rootRoute = createRootRoute({ component: () => <ClickThroughActivity projectName="test-project" /> })
@@ -1048,9 +1051,11 @@ test.each([true, false])('viewer access removes GA4 management from the same rep
     routeTree: rootRoute.addChildren([settingsRoute]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
-  const view = (role: 'admin' | 'viewer') => (
+  const view = (role: 'admin' | 'project-key' | 'viewer') => (
     <QueryClientProvider client={client}>
-      <AccountProvider account={{ name: 'Analyst', role }}>
+      <AccountProvider {...role === 'project-key'
+        ? { account: null, apiKey: { id: 'key', scopes: ['*'], projectId: 'test', readOnly: false } }
+        : { account: { name: 'Analyst', role } }}>
         <RouterProvider router={router} />
       </AccountProvider>
     </QueryClientProvider>
@@ -1062,69 +1067,18 @@ test.each([true, false])('viewer access removes GA4 management from the same rep
     expect(screen.getByText('No Google Analytics data yet')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Sync from GA4' })).toBeNull()
   } else {
-    expect(await screen.findByRole('link', { name: 'Connect Google Analytics' })).toBeTruthy()
+    // An administrator signs in right here. Someone who may only change this project gets the way to its settings.
+    const signIn = { name: 'Sign in with Google for Google Analytics' }
+    expect(await screen.findByRole('button', signIn)).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Connect Google Analytics' })).toBeNull()
+    rerender(view('project-key'))
+    expect(screen.getByRole('link', { name: 'Connect Google Analytics' })).toBeTruthy()
+    expect(screen.queryByRole('button', signIn)).toBeNull()
     rerender(view('viewer'))
     expect(screen.getByText('Google Analytics is not connected')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Connect Google Analytics' })).toBeNull()
+    expect(screen.queryByRole('button', signIn)).toBeNull()
   }
-})
-
-test('the Google picker sends its original review and refreshes the property after a conflict without syncing', async () => {
-  let changed = false
-  const writes: unknown[] = []
-  onTestFinished(mockFetch((url, init) => {
-    const path = new URL(url).pathname
-    if (path.endsWith('/ga/status')) return jsonResponse(changed ? GA_STATUS : {
-      connected: false, propertyId: null, authMethod: null, clientEmail: null, lastSyncedAt: null, revision: 'empty-selection',
-    })
-    if (path.endsWith('/google/connections')) return jsonResponse([{ connectionType: 'ga4', propertyId: null }])
-    if (init?.method === 'POST') {
-      writes.push(JSON.parse(String(init.body)))
-      return jsonResponse({ error: { code: 'CONFLICT', message: 'The GA4 connection changed.', details: { reason: 'ga4-connection-changed' } } }, 409)
-    }
-    throw new Error(`Unexpected analytics request: ${url}`)
-  }))
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <Ga4Management projectName="test-project" />
-  </QueryClientProvider>)
-  fireEvent.click(await screen.findByRole('button', { name: 'Connect with Google' }))
-  fireEvent.change(await screen.findByLabelText('GA4 Property ID'), { target: { value: '123456' } })
-  changed = true
-  fireEvent.click(screen.getByRole('button', { name: 'Connect GA4' }))
-  await waitFor(() => expect(writes).toEqual([{ propertyId: '123456', expectedRevision: 'empty-selection' }]))
-  expect(await screen.findByText(GA_STATUS.propertyId)).toBeTruthy()
-  expect(screen.getByRole('alert').textContent).toContain('The GA4 connection changed')
-  expect(writes).toHaveLength(1)
-})
-
-test('GA4 disconnect reviews the active property again before removing it', async () => {
-  let current = GA_STATUS
-  const deletes: string[] = []
-  onTestFinished(mockFetch((url, init) => {
-    if (url.endsWith('/ga/status')) return jsonResponse(current)
-    if (new URL(url).pathname.endsWith('/ga/disconnect') && init?.method === 'DELETE') {
-      deletes.push(new URL(url).searchParams.get('expectedRevision') ?? 'missing')
-      return new Response(null, { status: 204 })
-    }
-    throw new Error(`Unexpected analytics setup request: ${url}`)
-  }))
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <AccountProvider account={{ name: 'Operator', role: 'admin' }}>
-      <Ga4Management projectName="test-project" />
-    </AccountProvider>
-  </QueryClientProvider>)
-  const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
-  const confirm = async () => fireEvent.click(await screen.findByRole('button', { name: 'Disconnect GA4' }))
-  await open()
-  expect(screen.getByRole('dialog').textContent).toContain(GA_STATUS.propertyId)
-  current = { ...GA_STATUS, propertyId: '733121', revision: 'new-version' }
-  await confirm()
-  await screen.findByText(/The GA4 connection changed/)
-  expect(deletes).toEqual([])
-  await open()
-  expect(screen.getByRole('dialog').textContent).toContain('733121')
-  await confirm()
-  await waitFor(() => expect(deletes).toEqual(['new-version']))
 })
 
 test('the traffic range picker survives a disconnected GA4', async () => {

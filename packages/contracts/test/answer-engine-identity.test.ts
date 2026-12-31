@@ -37,7 +37,7 @@ describe('ANSWER_ENGINE_IDENTITIES', () => {
     expect(new Set(operators).size).toBe(operators.length)
   })
 
-  it('maps sweep providers and two answer-service routes, and leaves exactly local and openrouter to no engine', () => {
+  it('maps sweep providers and four answer-service routes, and leaves exactly local and openrouter to no engine', () => {
     const mapped = new Set<string>(Object.values(ANSWER_ENGINE_IDENTITIES).flatMap((identity) => identity.sweepProviders))
     // The answer-services package checks these routes against the registered ones.
     expect([...mapped].filter((provider) => !(SWEEP_PROVIDER_IDS as readonly string[]).includes(provider))).toEqual(['cloro:chatgpt', 'dataforseo:chatgpt', 'cloro:gemini', 'dataforseo:gemini'])

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useRouter } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -12,7 +12,9 @@ import {
 } from 'lucide-react'
 import {
   formatRunErrorOneLine,
+  isGscPlatformProperty,
   measurementConfigSchema,
+  normalizeProjectDomain,
   parseRunError,
   RunKinds,
   type RunKind,
@@ -91,7 +93,9 @@ import { useServerTrafficSources } from '../../queries/server-traffic.js'
 import { ConnectSourceDrawer } from '../server-traffic/ConnectSourceDrawer.js'
 import { ConnectionMark } from '../settings/ConnectionMark.js'
 import { Field, Fields, Saves, SettingRow, SettingSection, Tick, Ticks } from '../shared/SettingRows.js'
-import { GoogleSignIn } from './GoogleSignIn.js'
+import { BingConnectionPanel } from './BingConnectionPanel.js'
+import { Ga4ServiceAccountForm } from './Ga4ServiceAccountForm.js'
+import { ANALYTICS_ONLY, GoogleConnectionPanel, SEARCH_CONSOLE_ONLY, useCanConnectGoogle } from './GoogleConnectionPanel.js'
 import { SeoReportSources } from './SeoReportSources.js'
 
 const OUTLINE_BTN_CLASS =
@@ -152,8 +156,13 @@ function useLatestCompletedRunDate(projectName: string, kind: RunKind, enabled: 
   return query.data ? query.data[0]?.finishedAt ?? null : undefined
 }
 
+/** The sign-in panel of a source at a width where its button stays near its text. */
+function SignIn({ children }: { children: ReactNode }) {
+  return <div className="max-w-[640px]">{children}</div>
+}
+
 export interface ProjectConnectionsTabProps {
-  project: Pick<ApiProject, 'id' | 'name' | 'country' | 'language' | 'configRevision' | 'measurement'>
+  project: Pick<ApiProject, 'id' | 'name' | 'canonicalDomain' | 'country' | 'language' | 'configRevision' | 'measurement'>
   onUpdateProject?: (projectName: string, updates: ProjectSettingsPatch) => Promise<void>
   openRowId?: string | null
   onOpenRowChange?: (rowId: string | null) => void
@@ -171,6 +180,8 @@ export function ProjectConnectionsTab({
   const embed = isEmbed()
   const demo = isPublicDemo()
   const editable = canWrite && !embed && !demo
+  const canSignIn = useCanConnectGoogle()
+  const domain = normalizeProjectDomain(project.canonicalDomain)
   const hasRouter = Boolean(useRouter({ warn: false }) as unknown)
   const fieldId = useId()
 
@@ -200,6 +211,7 @@ export function ProjectConnectionsTab({
   const hasActiveRun = (kind: RunKind) => Object.values(trackerState.runs).some(
     run => run.projectId === project.id && run.kind === kind,
   )
+  const syncLabel = (kind: RunKind, iso: string | null | undefined) => hasActiveRun(kind) ? 'Updating…' : updatedLabel(iso)
 
   // --- Shared connection status reads ---
   const settingsQuery = useQuery({
@@ -237,6 +249,23 @@ export function ProjectConnectionsTab({
     retry: false,
   })
   const bingConnected = bingStatusQuery.data?.connected === true
+
+  // A sign-in reads nothing until its property is chosen, so the source counts as connected only then.
+  // The row that is open for it also stays in place until the first sync is on its way.
+  const signedOutRows = [
+    ...(googleConnectionsQuery.data && !gscConn?.propertyId ? ['c-gsc'] : []),
+    ...(gaStatus && !gaConnected ? ['c-ga'] : []),
+    ...(bingStatusQuery.data && !(bingConnected && bingStatusQuery.data.siteUrl) ? ['c-bing'] : []),
+  ]
+  const openSignIn = currentOpen !== null && signedOutRows.includes(currentOpen) ? currentOpen : null
+  const [settingUp, setSettingUp] = useState<string | null>(null)
+  useEffect(() => {
+    setSettingUp(current => openSignIn ?? (current === currentOpen ? current : null))
+  }, [openSignIn, currentOpen])
+  const isSettingUp = (rowId: string) => settingUp === rowId && currentOpen === rowId
+  const gscReady = Boolean(gscConn?.propertyId) && !isSettingUp('c-gsc')
+  const gaReady = gaConnected && !isSettingUp('c-ga')
+  const bingReady = bingConnected && Boolean(bingStatusQuery.data?.siteUrl) && !isSettingUp('c-bing')
 
   const googleAdsStatusQuery = useQuery({
     ...getApiV1ProjectsByNameGoogleAdsStatusOptions({ client: heyClient, path: { name: projectName } }),
@@ -313,9 +342,9 @@ export function ProjectConnectionsTab({
   const failedStatusReads = statusReads.filter(({ query }) => query.isError && query.data === undefined)
 
   // --- Latest completed run timestamps per connected source ---
-  const gscFinishedAt = useLatestCompletedRunDate(projectName, RunKinds['gsc-sync'], Boolean(gscConn))
-  const gaFinishedAt = useLatestCompletedRunDate(projectName, RunKinds['ga-sync'], gaConnected)
-  const bingFinishedAt = useLatestCompletedRunDate(projectName, RunKinds['bing-sync'], bingConnected)
+  const gscFinishedAt = useLatestCompletedRunDate(projectName, RunKinds['gsc-sync'], gscReady)
+  const gaFinishedAt = useLatestCompletedRunDate(projectName, RunKinds['ga-sync'], gaReady)
+  const bingFinishedAt = useLatestCompletedRunDate(projectName, RunKinds['bing-sync'], bingReady)
   const gbpFinishedAt = useLatestCompletedRunDate(projectName, RunKinds['gbp-sync'], Boolean(gbpConn))
   const adsFinishedAt = useLatestCompletedRunDate(projectName, RunKinds['google-ads-sync'], googleAdsConnected)
   const gtmFinishedAt = useLatestCompletedRunDate(projectName, RunKinds['gtm-sync'], gtmConnected)
@@ -332,7 +361,7 @@ export function ProjectConnectionsTab({
   }, [gscConn?.propertyId])
   const gscPropertiesQuery = useQuery({
     ...getApiV1ProjectsByNameGooglePropertiesOptions({ client: heyClient, path: { name: projectName } }),
-    enabled: Boolean(gscConn) && isAdmin && (changingProperty === 'c-gsc' || !gscConn?.propertyId) && !embed,
+    enabled: gscReady && isAdmin && changingProperty === 'c-gsc' && !embed,
     retry: false,
   })
   const triggerGscSync = useTriggerGscSync()
@@ -340,13 +369,9 @@ export function ProjectConnectionsTab({
 
   // --- GA4 state ---
   const [gaPropertyInput, setGaPropertyInput] = useState(gaStatus?.propertyId ?? '')
-  const [gaServiceMode, setGaServiceMode] = useState(false)
-  const [gaKeyJson, setGaKeyJson] = useState<string | null>(null)
-  const [gaKeyFileName, setGaKeyFileName] = useState<string | null>(null)
   const [leadEventsDraft, setLeadEventsDraft] = useState((project.measurement?.leadEventNames ?? ['generate_lead']).join(', '))
   const [leadEventsError, setLeadEventsError] = useState<string | undefined>(undefined)
   const [gaBusy, setGaBusy] = useState(false)
-  const gaFileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setLeadEventsDraft((project.measurement?.leadEventNames ?? ['generate_lead']).join(', '))
@@ -354,7 +379,7 @@ export function ProjectConnectionsTab({
 
   const gaPropertiesQuery = useQuery({
     ...getApiV1ProjectsByNameGaPropertiesOptions({ client: heyClient, path: { name: projectName } }),
-    enabled: isAdmin && !embed && (gaConnected || gaGrantExists),
+    enabled: isAdmin && !embed && gaReady,
     retry: false,
   })
   const gaMatchedProperty = (gaPropertiesQuery.data?.properties ?? []).find(
@@ -373,7 +398,7 @@ export function ProjectConnectionsTab({
   }, [bingStatusQuery.data?.siteUrl])
   const bingSitesQuery = useQuery({
     ...getApiV1ProjectsByNameBingSitesOptions({ client: heyClient, path: { name: projectName } }),
-    enabled: bingConnected && isAdmin && (changingProperty === 'c-bing' || !bingStatusQuery.data?.siteUrl) && !embed,
+    enabled: bingReady && isAdmin && changingProperty === 'c-bing' && !embed,
     retry: false,
   })
 
@@ -551,12 +576,19 @@ export function ProjectConnectionsTab({
   }
 
   // --- Handlers ---
-  async function handleStartGooglePopup(type: 'gsc' | 'ga4' | 'gbp') {
+  /** The property is chosen and its first sync is on its way, so the row joins the connected ones. */
+  async function finishSignIn(rowId: string, name: string) {
+    await refreshAllConnections()
+    setRowOpen(rowId, false, true)
+    addToast({ title: `${name} connected`, tone: 'positive' })
+  }
+
+  async function handleConnectGbp() {
     if (!editable) return
     setActionError(null)
     setActionNotice(null)
     try {
-      const opened = await startGoogleOAuthPopup(projectName, type, () => {
+      const opened = await startGoogleOAuthPopup(projectName, 'gbp', () => {
         setActionNotice('Refreshing Google access…')
         void refreshAllConnections().finally(() => setActionNotice(null))
       })
@@ -582,6 +614,65 @@ export function ProjectConnectionsTab({
       setActionError(extractErrorMessage(err))
     } finally {
       setGscBusy(false)
+    }
+  }
+
+  async function handleDisconnectGsc() {
+    if (!editable || !isAdmin) return
+    setGscBusy(true)
+    try {
+      await googleDisconnect(projectName, 'gsc')
+      setConfirmDisconnect(null)
+      await invalidateProjectQueryDomain(queryClient, 'google')
+      await invalidateProjectQueryDomain(queryClient, 'gsc')
+    } catch (err) {
+      setActionError(extractErrorMessage(err))
+    } finally {
+      setGscBusy(false)
+    }
+  }
+
+  async function handleConnectBingKey() {
+    if (!editable || !bingApiKey.trim()) return
+    setBingBusy(true)
+    setActionError(null)
+    try {
+      await bingConnect(projectName, bingApiKey.trim())
+      setBingApiKey('')
+      await invalidateProjectQueryDomain(queryClient, 'bing')
+    } catch (err) {
+      setActionError(extractErrorMessage(err))
+    } finally {
+      setBingBusy(false)
+    }
+  }
+
+  async function handleSaveBingSite() {
+    if (!editable || !bingSelectedSite.trim()) return
+    setBingBusy(true)
+    try {
+      await bingSetSite(projectName, bingSelectedSite.trim())
+      setChangingProperty(null)
+      await invalidateProjectQueryDomain(queryClient, 'bing')
+      addToast({ title: 'Saved', detail: 'Bing site updated.', tone: 'positive' })
+    } catch (err) {
+      setActionError(extractErrorMessage(err))
+    } finally {
+      setBingBusy(false)
+    }
+  }
+
+  async function handleDisconnectBing() {
+    if (!editable) return
+    setBingBusy(true)
+    try {
+      await bingDisconnect(projectName)
+      setConfirmDisconnect(null)
+      await invalidateProjectQueryDomain(queryClient, 'bing')
+    } catch (err) {
+      setActionError(extractErrorMessage(err))
+    } finally {
+      setBingBusy(false)
     }
   }
 
@@ -631,7 +722,7 @@ export function ProjectConnectionsTab({
     }
   }
 
-  async function handleConnectGa() {
+  async function handleChangeGaProperty() {
     const id = gaPropertyInput.trim()
     if (!editable || !/^\d+$/.test(id) || gaBusy) return
     setGaBusy(true)
@@ -639,11 +730,8 @@ export function ProjectConnectionsTab({
     try {
       await connectGa(projectName, {
         propertyId: id,
-        ...(gaServiceMode && gaKeyJson ? { keyJson: gaKeyJson } : {}),
         ...(gaStatus?.revision ? { expectedRevision: gaStatus.revision } : {}),
       })
-      setGaKeyJson(null)
-      setGaKeyFileName(null)
       setChangingProperty(null)
       await refreshAllConnections()
       setRowOpen('c-ga', false, true)
@@ -787,19 +875,19 @@ export function ProjectConnectionsTab({
   const notConnectedWebAnalyticsProviders = webAnalyticsStatusQuery.data
     ? webAnalyticsProviders.filter(provider => !webAnalyticsConnections.some(conn => conn.provider === provider.id))
     : []
-  const gscNotConnected = Boolean(googleConnectionsQuery.data) && !gscConn
+  const gscNotConnected = Boolean(googleConnectionsQuery.data) && !gscReady
   const gbpNotConnected = Boolean(googleConnectionsQuery.data) && !gbpConn
-  const gaNotConnected = Boolean(gaStatus) && !gaConnected
-  const bingNotConnected = Boolean(bingStatusQuery.data) && !bingConnected
+  const gaNotConnected = Boolean(gaStatus) && !gaReady
+  const bingNotConnected = Boolean(bingStatusQuery.data) && !bingReady
   const googleAdsNotConnected = Boolean(googleAdsStatus) && !googleAdsConnected
   const gtmNotConnected = Boolean(gtmStatus) && !gtmConnected
   const logsNotConnected = Boolean(trafficSourcesQuery.data) && trafficSources.length === 0
   const seoNotConnected = Boolean(seoProfilesQuery.data) && !seoConnected
 
   const hasAnyConnected = Boolean(
-    gscConn
-    || gaConnected
-    || bingConnected
+    gscReady
+    || gaReady
+    || bingReady
     || gbpConn
     || googleAdsConnected
     || gtmConnected
@@ -844,11 +932,52 @@ export function ProjectConnectionsTab({
   const rankingsLink = (label: string, className: string) => hasRouter
     ? <Link to="/projects/$projectName/seo-data" params={{ projectName }} className={className}>{label}</Link>
     : <a href={`/projects/${encodeURIComponent(projectName)}/seo-data`} className={className}>{label}</a>
-  const serviceAccountButton = (
-    <button type="button" onClick={() => setGaServiceMode(true)} className="text-copy-15-strong text-link hover:underline">
-      Use a service account
+  const disconnectButton = (rowId: string) => (
+    <button type="button" onClick={() => setConfirmDisconnect(rowId)} className={TEXT_DANGER_BTN_CLASS}>
+      Disconnect
     </button>
   )
+  const gscDisconnect = (
+    <>
+      <p>
+        Disconnects Google Search Console for {projectName} and for every other project on its domain. The saved history is kept, and returns when you select the same property again.
+      </p>
+      <Saves
+        destructive
+        primaryLabel={gscBusy ? 'Disconnecting…' : 'Disconnect'}
+        saving={gscBusy}
+        onSave={asyncHandler(handleDisconnectGsc)}
+        cancelLabel="Keep it"
+        onCancel={() => setConfirmDisconnect(null)}
+      />
+    </>
+  )
+  const bingDisconnectConfirm = (
+    <>
+      <p>
+        Disconnects Bing Webmaster Tools for {projectName} and for every other project on its domain. The saved history is kept, and returns when you select the same site again.
+      </p>
+      <Saves
+        destructive
+        primaryLabel={bingBusy ? 'Disconnecting…' : 'Disconnect'}
+        saving={bingBusy}
+        onSave={asyncHandler(handleDisconnectBing)}
+        cancelLabel="Keep it"
+        onCancel={() => setConfirmDisconnect(null)}
+      />
+    </>
+  )
+  // These have no one-click sign-in. Without this server's own Google app, theirs would be refused.
+  const ownGoogleApp = googleAppMissing ? (
+    <p>
+      Needs your own Google app.{' '}
+      {hasRouter
+        ? <Link to="/settings" hash="google-app" className="text-link hover:underline">Add it in Settings</Link>
+        : <a href="/settings#google-app" className="text-link hover:underline">Add it in Settings</a>}{' '}
+      first.
+    </p>
+  ) : null
+  const failure = actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null
 
   return (
     <>
@@ -869,19 +998,19 @@ export function ProjectConnectionsTab({
 
       {hasAnyConnected ? (
         <SettingSection id="connected-sources" title="Connected">
-          {gscConn ? (
+          {gscReady && gscConn ? (
             <SettingRow
               id="c-gsc"
               name="Google Search Console"
               mark={<ConnectionMark id="google" fallback={Globe} />}
-              value={gscConn.propertyId || 'Needs property'}
-              quiet={updatedLabel(gscFinishedAt)}
+              value={gscConn.propertyId}
+              quiet={syncLabel(RunKinds['gsc-sync'], gscFinishedAt)}
               open={currentOpen === 'c-gsc'}
               onToggle={next => setRowOpen('c-gsc', next)}
               buttonRef={el => { buttonRefs.current['c-gsc'] = el }}
             >
               <p>{FEEDS.gsc}</p>
-              {(changingProperty === 'c-gsc' || !gscConn.propertyId) && editable && isAdmin ? (
+              {changingProperty === 'c-gsc' && editable && isAdmin ? (
                 <Fields>
                   <Field label="Property" htmlFor={`${fieldId}-gsc-prop`} error={readError(gscPropertiesQuery)}>
                     <select
@@ -893,7 +1022,7 @@ export function ProjectConnectionsTab({
                       <option value="">
                         {gscPropertiesQuery.isPending ? 'Loading properties…' : 'Choose a website'}
                       </option>
-                      {(gscPropertiesQuery.data?.sites ?? []).map(site => (
+                      {(gscPropertiesQuery.data?.sites ?? []).filter(site => !isGscPlatformProperty(site.siteUrl)).map(site => (
                         <option key={site.siteUrl} value={site.siteUrl}>
                           {site.siteUrl} · {site.permissionLevel}
                         </option>
@@ -905,36 +1034,10 @@ export function ProjectConnectionsTab({
 
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
 
-              {editable && isAdmin && confirmDisconnect === 'c-gsc' ? (
-                <>
-                  <p>
-                    Disconnects Google Search Console for {projectName} and for every other project on its domain. The saved history is kept, and returns when you select the same property again.
-                  </p>
-                  <Saves
-                    destructive
-                    primaryLabel={gscBusy ? 'Disconnecting…' : 'Disconnect'}
-                    saving={gscBusy}
-                    onSave={asyncHandler(async () => {
-                      setGscBusy(true)
-                      try {
-                        await googleDisconnect(projectName, 'gsc')
-                        setConfirmDisconnect(null)
-                        await invalidateProjectQueryDomain(queryClient, 'google')
-                        await invalidateProjectQueryDomain(queryClient, 'gsc')
-                      } catch (err) {
-                        setActionError(extractErrorMessage(err))
-                      } finally {
-                        setGscBusy(false)
-                      }
-                    })}
-                    cancelLabel="Keep it"
-                    onCancel={() => setConfirmDisconnect(null)}
-                  />
-                </>
-              ) : editable ? (
+              {editable && isAdmin && confirmDisconnect === 'c-gsc' ? gscDisconnect : editable ? (
                 <Saves
                   primary={
-                    (changingProperty === 'c-gsc' || !gscConn.propertyId) && isAdmin ? (
+                    changingProperty === 'c-gsc' && isAdmin ? (
                       <button
                         type="button"
                         disabled={gscBusy || !gscSelectedProp}
@@ -946,7 +1049,7 @@ export function ProjectConnectionsTab({
                     ) : (
                       <button
                         type="button"
-                        disabled={triggerGscSync.isPending || hasActiveRun(RunKinds['gsc-sync']) || !gscConn.propertyId}
+                        disabled={triggerGscSync.isPending || hasActiveRun(RunKinds['gsc-sync'])}
                         onClick={asyncHandler(async () => {
                           await triggerGscSync.mutateAsync({ projectName, projectLabel: projectName })
                           await invalidateProjectQueryDomain(queryClient, 'gsc')
@@ -961,7 +1064,7 @@ export function ProjectConnectionsTab({
                   onCancel={() => setChangingProperty(null)}
                   extras={
                     <>
-                      {isAdmin && changingProperty !== 'c-gsc' && gscConn.propertyId ? (
+                      {isAdmin && changingProperty !== 'c-gsc' ? (
                         <button
                           type="button"
                           onClick={() => setChangingProperty('c-gsc')}
@@ -970,15 +1073,7 @@ export function ProjectConnectionsTab({
                           Change property
                         </button>
                       ) : null}
-                      {isAdmin ? (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDisconnect('c-gsc')}
-                          className={TEXT_DANGER_BTN_CLASS}
-                        >
-                          Disconnect
-                        </button>
-                      ) : null}
+                      {isAdmin ? disconnectButton('c-gsc') : null}
                     </>
                   }
                 />
@@ -986,7 +1081,7 @@ export function ProjectConnectionsTab({
             </SettingRow>
           ) : null}
 
-          {gaConnected && gaStatus ? (
+          {gaReady && gaStatus ? (
             <SettingRow
               id="c-ga"
               name="Google Analytics"
@@ -1083,7 +1178,7 @@ export function ProjectConnectionsTab({
                   saving={gaBusy}
                   onSave={
                     changingProperty === 'c-ga'
-                      ? () => void handleConnectGa()
+                      ? () => void handleChangeGaProperty()
                       : () => void handleSaveGaLeadEvents()
                   }
                   onCancel={() => {
@@ -1211,19 +1306,19 @@ export function ProjectConnectionsTab({
             )
           })}
 
-          {bingConnected && bingStatusQuery.data ? (
+          {bingReady && bingStatusQuery.data ? (
             <SettingRow
               id="c-bing"
               name="Bing Webmaster Tools"
               mark={<ConnectionMark id="bing" fallback={Search} />}
-              value={bingStatusQuery.data.siteUrl || 'Needs site'}
-              quiet={updatedLabel(bingFinishedAt)}
+              value={bingStatusQuery.data.siteUrl}
+              quiet={syncLabel(RunKinds['bing-sync'], bingFinishedAt)}
               open={currentOpen === 'c-bing'}
               onToggle={next => setRowOpen('c-bing', next)}
               buttonRef={el => { buttonRefs.current['c-bing'] = el }}
             >
               <p>{FEEDS.bing}</p>
-              {(changingProperty === 'c-bing' || !bingStatusQuery.data.siteUrl) && editable ? (
+              {changingProperty === 'c-bing' && editable ? (
                 <Fields>
                   {isAdmin ? (
                     <Field label="Verified site" htmlFor={`${fieldId}-bing-site`} error={readError(bingSitesQuery)}>
@@ -1257,51 +1352,14 @@ export function ProjectConnectionsTab({
 
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
 
-              {editable && confirmDisconnect === 'c-bing' ? (
-                <>
-                  <p>
-                    Disconnects Bing Webmaster Tools for {projectName} and for every other project on its domain. The saved history is kept, and returns when you select the same site again.
-                  </p>
-                  <Saves
-                    destructive
-                    primaryLabel={bingBusy ? 'Disconnecting…' : 'Disconnect'}
-                    saving={bingBusy}
-                    onSave={asyncHandler(async () => {
-                      setBingBusy(true)
-                      try {
-                        await bingDisconnect(projectName)
-                        setConfirmDisconnect(null)
-                        await invalidateProjectQueryDomain(queryClient, 'bing')
-                      } catch (err) {
-                        setActionError(extractErrorMessage(err))
-                      } finally {
-                        setBingBusy(false)
-                      }
-                    })}
-                    cancelLabel="Keep it"
-                    onCancel={() => setConfirmDisconnect(null)}
-                  />
-                </>
-              ) : editable ? (
+              {editable && confirmDisconnect === 'c-bing' ? bingDisconnectConfirm : editable ? (
                 <Saves
                   primary={
-                    changingProperty === 'c-bing' || !bingStatusQuery.data.siteUrl ? (
+                    changingProperty === 'c-bing' ? (
                       <button
                         type="button"
                         disabled={bingBusy || !bingSelectedSite.trim()}
-                        onClick={asyncHandler(async () => {
-                          setBingBusy(true)
-                          try {
-                            await bingSetSite(projectName, bingSelectedSite.trim())
-                            setChangingProperty(null)
-                            await invalidateProjectQueryDomain(queryClient, 'bing')
-                            addToast({ title: 'Saved', detail: 'Bing site updated.', tone: 'positive' })
-                          } catch (err) {
-                            setActionError(extractErrorMessage(err))
-                          } finally {
-                            setBingBusy(false)
-                          }
-                        })}
+                        onClick={asyncHandler(handleSaveBingSite)}
                         className={PRIMARY_BTN_CLASS}
                       >
                         {bingBusy ? 'Saving…' : 'Save'}
@@ -1338,7 +1396,7 @@ export function ProjectConnectionsTab({
                   onCancel={() => setChangingProperty(null)}
                   extras={
                     <>
-                      {changingProperty !== 'c-bing' && bingStatusQuery.data.siteUrl ? (
+                      {changingProperty !== 'c-bing' ? (
                         <button
                           type="button"
                           onClick={() => setChangingProperty('c-bing')}
@@ -1347,13 +1405,7 @@ export function ProjectConnectionsTab({
                           Change property
                         </button>
                       ) : null}
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDisconnect('c-bing')}
-                        className={TEXT_DANGER_BTN_CLASS}
-                      >
-                        Disconnect
-                      </button>
+                      {disconnectButton('c-bing')}
                     </>
                   }
                 />
@@ -1908,17 +1960,20 @@ export function ProjectConnectionsTab({
               id="c-gsc"
               name="Google Search Console"
               mark={<ConnectionMark id="google" fallback={Globe} />}
-              quiet={FEEDS.gsc}
+              value={gscConn ? gscConn.propertyId || 'Needs property' : undefined}
+              quiet={gscConn ? undefined : FEEDS.gsc}
               open={currentOpen === 'c-gsc'}
               onToggle={next => setRowOpen('c-gsc', next)}
               buttonRef={el => { buttonRefs.current['c-gsc'] = el }}
             >
-              <p>{FEEDS.gsc}</p>
-              {actionNotice ? <p role="status" className="text-copy-14 text-secondary">{actionNotice}</p> : null}
-              {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
-              {editable ? (
-                <GoogleSignIn appMissing={googleAppMissing} disabled={!isAdmin} onConnect={() => void handleStartGooglePopup('gsc')} />
-              ) : null}
+              {canSignIn ? (
+                <SignIn>
+                  <GoogleConnectionPanel projectName={projectName} domain={domain} sources={SEARCH_CONSOLE_ONLY} agentPrompt={false}
+                    onConnected={() => void finishSignIn('c-gsc', 'Google Search Console')} />
+                </SignIn>
+              ) : <p>{editable ? 'An administrator can connect it.' : FEEDS.gsc}</p>}
+              {failure}
+              {canSignIn && gscConn ? confirmDisconnect === 'c-gsc' ? gscDisconnect : <div className="-ml-2">{disconnectButton('c-gsc')}</div> : null}
             </SettingRow>
           ) : null}
 
@@ -1927,132 +1982,23 @@ export function ProjectConnectionsTab({
               id="c-ga"
               name="Google Analytics"
               mark={<ConnectionMark id="google" fallback={Activity} />}
-              quiet={FEEDS.ga}
+              value={gaConnected ? gaStatus?.propertyId ?? undefined : gaGrantExists ? 'Needs property' : undefined}
+              quiet={gaConnected || gaGrantExists ? undefined : FEEDS.ga}
               open={currentOpen === 'c-ga'}
               onToggle={next => setRowOpen('c-ga', next)}
               buttonRef={el => { buttonRefs.current['c-ga'] = el }}
             >
-              <p>{FEEDS.ga}</p>
-              {actionNotice ? <p role="status" className="text-copy-14 text-secondary">{actionNotice}</p> : null}
-              {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
-
-              {editable && !gaServiceMode ? (
-                gaGrantExists ? (
-                  <>
-                    <Fields>
-                      {(gaPropertiesQuery.data?.properties.length ?? 0) > 0 ? (
-                        <Field label="Google Analytics property" htmlFor={`${fieldId}-ga-connect-prop`}>
-                          <select
-                            id={`${fieldId}-ga-connect-prop`}
-                            disabled={gaBusy}
-                            value={gaPropertyInput}
-                            onChange={event => setGaPropertyInput(event.target.value)}
-                          >
-                            <option value="">Choose a property</option>
-                            {(gaPropertiesQuery.data?.properties ?? []).map(prop => (
-                              <option key={prop.propertyId} value={prop.propertyId}>
-                                {prop.accountName} · {prop.displayName} ({prop.propertyId})
-                              </option>
-                            ))}
-                          </select>
-                        </Field>
-                      ) : null}
-                      <Field label="GA4 Property ID" htmlFor={`${fieldId}-ga-connect-id`} hint="e.g. 123456789" error={readError(gaPropertiesQuery)}>
-                        <input
-                          id={`${fieldId}-ga-connect-id`}
-                          type="text"
-                          inputMode="numeric"
-                          placeholder="e.g. 123456789"
-                          value={gaPropertyInput}
-                          onChange={event => setGaPropertyInput(event.target.value)}
-                        />
-                      </Field>
-                    </Fields>
-                    <Saves
-                      cancel={false}
-                      primary={
-                        <button
-                          type="button"
-                          disabled={gaBusy || !/^\d+$/.test(gaPropertyInput.trim())}
-                          onClick={asyncHandler(handleConnectGa)}
-                          className={PRIMARY_BTN_CLASS}
-                        >
-                          {gaBusy ? 'Connecting…' : 'Connect'}
-                        </button>
-                      }
-                      extras={serviceAccountButton}
-                    />
-                  </>
-                ) : (
-                  <GoogleSignIn
-                    appMissing={googleAppMissing}
-                    disabled={!isAdmin}
-                    onConnect={() => void handleStartGooglePopup('ga4')}
-                    other={serviceAccountButton}
-                  />
-                )
+              {canSignIn ? (
+                <SignIn>
+                  <GoogleConnectionPanel projectName={projectName} domain={domain} sources={ANALYTICS_ONLY} agentPrompt={false}
+                    onConnected={() => void finishSignIn('c-ga', 'Google Analytics')} />
+                </SignIn>
               ) : editable ? (
                 <>
-                  <Fields>
-                    <Field label="GA4 Property ID" htmlFor={`${fieldId}-ga-sa-id`} hint="e.g. 123456789">
-                      <input
-                        id={`${fieldId}-ga-sa-id`}
-                        type="text"
-                        inputMode="numeric"
-                        placeholder="e.g. 123456789"
-                        value={gaPropertyInput}
-                        onChange={event => setGaPropertyInput(event.target.value)}
-                      />
-                    </Field>
-                    <Field label="Service account key file" htmlFor={`${fieldId}-ga-sa-file`} help="JSON key from Google Cloud Console">
-                      <input
-                        ref={gaFileInputRef}
-                        id={`${fieldId}-ga-sa-file`}
-                        type="file"
-                        accept=".json,application/json"
-                        className="sr-only"
-                        onChange={event => {
-                          const file = event.target.files?.[0]
-                          if (!file) return
-                          setGaKeyFileName(file.name)
-                          const reader = new FileReader()
-                          reader.onload = () => {
-                            const text = typeof reader.result === 'string' ? reader.result : ''
-                            try {
-                              const parsed = JSON.parse(text) as { client_email?: string; private_key?: string }
-                              if (!parsed.client_email || !parsed.private_key) {
-                                setActionError('JSON file is missing client_email or private_key.')
-                                setGaKeyJson(null)
-                                return
-                              }
-                              setActionError(null)
-                              setGaKeyJson(text)
-                            } catch {
-                              setActionError('File is not valid JSON.')
-                              setGaKeyJson(null)
-                            }
-                          }
-                          reader.readAsText(file)
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => gaFileInputRef.current?.click()}
-                        className={OUTLINE_BTN_CLASS}
-                      >
-                        {gaKeyFileName ?? 'Choose file'}
-                      </button>
-                    </Field>
-                  </Fields>
-                  <Saves
-                    primaryLabel={gaBusy ? 'Connecting…' : 'Connect'}
-                    saving={gaBusy}
-                    disabled={!/^\d+$/.test(gaPropertyInput.trim()) || !gaKeyJson}
-                    onSave={() => void handleConnectGa()}
-                    onCancel={() => setGaServiceMode(false)}
-                  />
+                  <p>An administrator can sign in with Google. You can connect it with a service account.</p>
+                  <Ga4ServiceAccountForm projectName={projectName} onConnected={() => void finishSignIn('c-ga', 'Google Analytics')} />
                 </>
-              ) : null}
+              ) : <p>{FEEDS.ga}</p>}
             </SettingRow>
           ) : null}
 
@@ -2120,51 +2066,53 @@ export function ProjectConnectionsTab({
               id="c-bing"
               name="Bing Webmaster Tools"
               mark={<ConnectionMark id="bing" fallback={Search} />}
-              quiet={FEEDS.bing}
+              value={bingConnected ? bingStatusQuery.data?.siteUrl || 'Needs site' : undefined}
+              quiet={bingConnected ? undefined : FEEDS.bing}
               open={currentOpen === 'c-bing'}
               onToggle={next => setRowOpen('c-bing', next)}
               buttonRef={el => { buttonRefs.current['c-bing'] = el }}
             >
-              <p>{FEEDS.bing}</p>
-              {editable ? (
+              {canSignIn ? (
+                <SignIn>
+                  <BingConnectionPanel projectName={projectName} domain={domain} agentPrompt={false}
+                    onConnected={() => void finishSignIn('c-bing', 'Bing Webmaster Tools')} />
+                </SignIn>
+              ) : editable ? (
                 <>
                   <Fields>
-                    <Field
-                      label="API key"
-                      htmlFor={`${fieldId}-bing-key`}
-                      help={isAdmin ? 'Leave blank to use the key in Settings' : undefined}
-                    >
-                      <input
-                        id={`${fieldId}-bing-key`}
-                        type="password"
-                        value={bingApiKey}
-                        placeholder={isAdmin ? 'Saved in Settings' : 'Bing Webmaster Tools API key'}
-                        onChange={event => setBingApiKey(event.target.value)}
-                      />
-                    </Field>
+                    {bingConnected ? (
+                      <Field label="Verified site URL" htmlFor={`${fieldId}-bing-site-url`}>
+                        <input
+                          id={`${fieldId}-bing-site-url`}
+                          type="url"
+                          value={bingSelectedSite}
+                          placeholder={`https://${domain}/`}
+                          onChange={event => setBingSelectedSite(event.target.value)}
+                        />
+                      </Field>
+                    ) : (
+                      <Field label="API key" htmlFor={`${fieldId}-bing-key`} help="From Bing Webmaster Tools, under Settings, API access">
+                        <input
+                          id={`${fieldId}-bing-key`}
+                          type="password"
+                          autoComplete="off"
+                          value={bingApiKey}
+                          onChange={event => setBingApiKey(event.target.value)}
+                        />
+                      </Field>
+                    )}
                   </Fields>
-                  {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
-                  <Saves
-                    cancel={false}
-                    primaryLabel={bingBusy ? 'Connecting…' : 'Connect'}
-                    saving={bingBusy}
-                    disabled={!isAdmin && !bingApiKey.trim()}
-                    onSave={asyncHandler(async () => {
-                      setBingBusy(true)
-                      setActionError(null)
-                      try {
-                        await bingConnect(projectName, bingApiKey.trim() || undefined)
-                        setBingApiKey('')
-                        await invalidateProjectQueryDomain(queryClient, 'bing')
-                      } catch (err) {
-                        setActionError(extractErrorMessage(err))
-                      } finally {
-                        setBingBusy(false)
-                      }
-                    })}
-                  />
+                  {bingConnected ? (
+                    <Saves cancel={false} primaryLabel={bingBusy ? 'Saving…' : 'Save'} saving={bingBusy}
+                      disabled={!bingSelectedSite.trim()} onSave={asyncHandler(handleSaveBingSite)} />
+                  ) : (
+                    <Saves cancel={false} primaryLabel={bingBusy ? 'Connecting…' : 'Connect'} saving={bingBusy}
+                      disabled={!bingApiKey.trim()} onSave={asyncHandler(handleConnectBingKey)} />
+                  )}
                 </>
-              ) : null}
+              ) : <p>{FEEDS.bing}</p>}
+              {failure}
+              {editable && bingConnected ? confirmDisconnect === 'c-bing' ? bingDisconnectConfirm : <div className="-ml-2">{disconnectButton('c-bing')}</div> : null}
             </SettingRow>
           ) : null}
 
@@ -2181,14 +2129,14 @@ export function ProjectConnectionsTab({
               <p>{FEEDS.gbp}</p>
               {actionNotice ? <p role="status" className="text-copy-14 text-secondary">{actionNotice}</p> : null}
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
-              {editable ? (
+              {!editable ? null : ownGoogleApp ?? (
                 <Saves
                   cancel={false}
                   primaryLabel="Connect"
                   disabled={!isAdmin}
-                  onSave={() => void handleStartGooglePopup('gbp')}
+                  onSave={() => void handleConnectGbp()}
                 />
-              ) : null}
+              )}
             </SettingRow>
           ) : null}
 
@@ -2203,7 +2151,7 @@ export function ProjectConnectionsTab({
               buttonRef={el => { buttonRefs.current['c-ads'] = el }}
             >
               <p>{FEEDS.ads}</p>
-              {editable ? (
+              {!editable ? null : ownGoogleApp ?? (
                 <>
                   <Fields>
                     <Field
@@ -2229,7 +2177,7 @@ export function ProjectConnectionsTab({
                     onSave={() => void handleStartGoogleAdsOauth()}
                   />
                 </>
-              ) : null}
+              )}
             </SettingRow>
           ) : null}
 
@@ -2246,14 +2194,14 @@ export function ProjectConnectionsTab({
               <p>{FEEDS.gtm}</p>
               {actionNotice ? <p role="status" className="text-copy-14 text-secondary">{actionNotice}</p> : null}
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
-              {editable ? (
+              {!editable ? null : ownGoogleApp ?? (
                 <Saves
                   cancel={false}
                   primaryLabel={gtmOauthMutation.isPending ? 'Opening…' : 'Connect'}
                   saving={gtmOauthMutation.isPending}
                   onSave={() => void handleStartGtmOauth()}
                 />
-              ) : null}
+              )}
             </SettingRow>
           ) : null}
 

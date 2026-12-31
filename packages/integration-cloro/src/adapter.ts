@@ -3,7 +3,7 @@ import { z } from 'zod'
 import {
   SeoAdapterOutcomes, SeoCapabilities, SeoMarketRankingSearchStatuses, SeoProviders, SeoTargetKinds,
   compareText, countryOfCriterion, countryOfName, emptySeoResults, normalizeHostname, registrableDomain, seoDeviceSchema, seoRankingSettingsSchema, validationError,
-  type SeoAdapter, type SeoCapability, type SeoAdapterEstimate, type SeoAdapterReceipt, type SeoAdapterRequest, type SeoAdapterResult, type SeoMarketRanking, type SeoTarget,
+  type SeoAdapter, type SeoCapability, type SeoAdapterReceipt, type SeoAdapterRequest, type SeoAdapterResult, type SeoMarketRanking, type SeoTarget,
 } from '@canonry/canonry-contracts'
 import { cloroFetch, CloroTransportError, costMicros, REQUEST_DEADLINE_MS, type CloroCredentials } from './client.js'
 
@@ -15,26 +15,6 @@ const RESULTS_PER_PAGE = 10
  * Google asks for sign-in on results page 4 and later.
  */
 const MAX_DEPTH = 30
-
-/**
- * Credits for one sync Google search, from cloro's pricing guide: 3 for the first results page and
- * 2 for each further page. Since 2026-12-18 a sync request has no surcharge, so it costs the same
- * as an async task. Location and device do not change the price.
- */
-function searchCredits(depth: number): number {
-  return 3 + 2 * (depth / RESULTS_PER_PAGE - 1)
-}
-
-/**
- * A `/v1/monitor/google/goto` call names the site of a result that has only a Google redirect, or
- * resolves the target's page address. Each result needs at most one, so a search makes at most
- * `depth` of them. Since 2026-12-07 cloro charges 0.1 credits for a successful one and nothing for
- * a failed one. Each receipt rounds 0.1 credits up to whole microUSD, so the estimate keeps that
- * rounded amount for each result.
- */
-function lookupMicros(creditMicros: number): number {
-  return Math.ceil(creditMicros / 10)
-}
 
 /**
  * Where cloro searches from. A Google Ads country criterion (2840 is the United States) is sent
@@ -140,8 +120,8 @@ function organicSites(body: unknown): OrganicSite[] {
     return parsed.success ? [parsed.data] : []
   })
   if (organic.length === 0) throw new Error('SEO provider returned no organic results.')
-  // Each position must appear once. Then at most `depth` results fall within the depth, so the
-  // redirect lookups never cost more than the estimate reserved. A repeated position fails the search.
+  // Each position must appear once. Then at most `depth` results fall within the depth, so a search
+  // never pays for more redirect lookups than that. A repeated position fails the search.
   if (new Set(organic.map(item => item.position)).size !== organic.length) throw new Error('SEO provider returned an organic position twice.')
   // A result without a page number is placed on the page its position falls on.
   return organic.map(item => ({ rank: item.position, page: item.page ?? Math.ceil(item.position / RESULTS_PER_PAGE), ...resultSite(item) }))
@@ -276,10 +256,7 @@ export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter
     capabilities: CLORO_SEO_REPORTS,
     requestTimeoutMs: REQUEST_DEADLINE_MS,
     maxRankingDepth: MAX_DEPTH,
-    estimate(request): SeoAdapterEstimate {
-      searchPayload(request)
-      return { maxCostMicros: searchCredits(request.search!.depth) * auth.creditMicros + request.search!.depth * lookupMicros(auth.creditMicros), catalogRevision: 'cloro-google-sync-2026-12-18' }
-    },
+    validate: request => { searchPayload(request) },
     async execute(request, options): Promise<SeoAdapterResult> {
       const payload = searchPayload(request)
       const results = emptySeoResults()
@@ -307,13 +284,13 @@ export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter
         }
         return { outcome: SeoAdapterOutcomes.completed, tasks, results, fetchedAt, error: null }
       } catch (error) {
-        // A refusal is never charged. A lost or unread response may have been, so it needs reconciliation.
+        // A refusal is never charged. A lost or unread response may have been, so its charge stays unknown.
         const refused = error instanceof CloroTransportError
         return {
           outcome: refused ? SeoAdapterOutcomes.failed : SeoAdapterOutcomes.unknown,
           tasks: [{ remoteTaskId: null, statusCode: refused ? error.status : null, costMicros: refused ? 0 : null }],
           results, fetchedAt: new Date().toISOString(),
-          error: refused ? 'SEO provider rejected the request.' : 'SEO provider acceptance is unknown; reconciliation is required.',
+          error: refused ? 'SEO provider rejected the request.' : 'SEO provider acceptance is unknown.',
         }
       }
     },

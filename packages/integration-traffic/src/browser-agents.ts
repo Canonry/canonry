@@ -19,13 +19,13 @@ export type { BrowserAgentRequestKind }
 // Component payloads (a client-side navigation and the prefetch of every link
 // in view, which logs cannot tell apart), Remix v2 route data (`_data`),
 // Shopify section rendering (`section_id`, `sections`) and WooCommerce AJAX.
-const RESOURCE_QUERY_PARAMETERS: readonly string[] = ['_rsc', '_data', 'section_id', 'sections', 'wc-ajax']
+export const RESOURCE_QUERY_PARAMETERS: readonly string[] = ['_rsc', '_data', 'section_id', 'sections', 'wc-ajax']
 // Files a person opens or downloads: documents, spreadsheets, slides,
 // e-books, archives and static HTML pages. A GET for one is a page load
 // wherever the file is kept, such as WordPress uploads (`/wp-content/uploads/`)
 // or an API reference page (`/api/fs.html`), and so is a page's own fetch of
 // one, such as a chart's CSV.
-const DOCUMENT_FILE = /\.(?:pdf|docx?|xlsx?|pptx?|od[pst]|rtf|csv|tsv|txt|epub|mobi|zip|html?)$/
+export const DOCUMENT_FILE = /\.(?:pdf|docx?|xlsx?|pptx?|od[pst]|rtf|csv|tsv|txt|epub|mobi|zip|html?)$/
 // Folders that hold what a page fetches by itself, matched at any depth so an
 // app served under a sub-path (`/docs/_next/image`, `/blog/wp-json/`) reads
 // the same: framework build output, image optimizers and route data (Next.js
@@ -54,7 +54,7 @@ const ROUTE_DATA_FILE = /\.data$/
 const VERCEL_BEACON_FOLDERS: ReadonlySet<string> = new Set(['insights', 'speed-insights'])
 // WooCommerce AJAX calls its scripts post by themselves: the cart fragment
 // refresh, the checkout's order review and the product variation lookup.
-const WOOCOMMERCE_BACKGROUND_CALLS: ReadonlySet<string> = new Set(['get_refreshed_fragments', 'update_order_review', 'get_variation'])
+export const WOOCOMMERCE_BACKGROUND_CALLS: ReadonlySet<string> = new Set(['get_refreshed_fragments', 'update_order_review', 'get_variation'])
 
 /** The path, lowercased, without its query, fragment or trailing slashes. */
 function comparablePath(path: string): string {

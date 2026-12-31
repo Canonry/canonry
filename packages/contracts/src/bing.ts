@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { BATCH_ITEM_SENT_DESCRIPTION, batchItemErrorCodeSchema } from './batch-item-errors.js'
 import { localBlockReasonSchema } from './discoverability.js'
-import { gscPeriodComparisonSchema } from './google.js'
+import { gscPeriodComparisonSchema, isSignInReturnAddress } from './google.js'
 import { fraction, percent } from './ratio-unit.js'
 import { linearTrendSchema } from './statistics.js'
 
@@ -151,6 +151,34 @@ export function bingAuthMethod(hasApiKey: boolean, hasSignIn: boolean): BingAuth
   return hasSignIn ? BingAuthMethods.oauth : null
 }
 
+/**
+ * The Bing app that a connection signed in with: the instance's own OAuth
+ * client (`own`), or Canonry's (`canonry`), which only reads and whose secret
+ * stays with Canonry's sign-in service.
+ */
+export const bingAppSchema = z.enum(['own', 'canonry'])
+export const BingApps = bingAppSchema.enum
+export type BingApp = z.infer<typeof bingAppSchema>
+
+/** Whether people can sign in with Canonry's own Bing app here, or what stops them. */
+export const bingOneClickSchema = z.enum(['ready', 'needs-safe-address', 'off'])
+export const BingOneClickStates = bingOneClickSchema.enum
+export type BingOneClick = z.infer<typeof bingOneClickSchema>
+
+/** One-click sign-in needs the sign-in service, and an address of this instance that the service may return to. */
+export function bingOneClick(hasService: boolean, safeAddress: boolean): BingOneClick {
+  if (!hasService) return BingOneClickStates.off
+  return safeAddress ? BingOneClickStates.ready : BingOneClickStates['needs-safe-address']
+}
+
+/** The message that the page after a Bing sign-in posts to the window that opened it. */
+export const BING_OAUTH_COMPLETE_MESSAGE = 'canonry:bing-oauth-complete'
+
+/** Whether the sign-in service may send a Bing sign-in back here. */
+export function isBingSignInReturnAddress(url: string): boolean {
+  return isSignInReturnAddress(url, '/bing/callback')
+}
+
 export { searchSiteUrlSchema as bingSiteUrlSchema, searchSiteUrl as bingProjectSiteUrl } from './url-normalize.js'
 
 /**
@@ -167,6 +195,8 @@ export const bingStatusDtoSchema = z.object({
   siteUrl: z.string().nullable(),
   authMethod: bingAuthMethodSchema.nullable().optional()
     .describe('How the connection reaches Bing. Null without a connection; older servers omit it.'),
+  bingApp: bingAppSchema.nullable().optional()
+    .describe('The Bing app that a sign-in used: own (saved in Settings) or canonry (built in, read-only). Null without a sign-in.'),
   createdAt: z.string().nullable(),
   updatedAt: z.string().nullable(),
 })

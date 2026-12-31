@@ -281,6 +281,7 @@ import type {
   AuditLogEntry,
   GoogleConnectionDto,
   GoogleOAuthStartResponse,
+  GoogleReusableSignInList,
   GoogleAdsAccessibleCustomersResponse,
   GoogleAdsConnectionStatusDto,
   GoogleAdsCustomerSelectionRequest,
@@ -353,6 +354,7 @@ import type {
   GscTopPagesDto,
   GscQueryTotalsDto,
   GscQueryPagesDto,
+  GscRichResultIssuesDto,
   GscUrlInspectionDto,
   GscCoverageSummaryDto,
   GscCoverageSnapshotDto,
@@ -613,6 +615,8 @@ import {
   postApiV1ProjectsByNameGoogleConnect,
   getApiV1ProjectsByNameGoogleConnections,
   deleteApiV1ProjectsByNameGoogleConnectionsByType,
+  getApiV1ProjectsByNameGoogleConnectionsByTypeSignIns,
+  postApiV1ProjectsByNameGoogleConnectionsByTypeReuse,
   getApiV1ProjectsByNameGoogleProperties,
   putApiV1ProjectsByNameGoogleConnectionsByTypeProperty,
   putApiV1ProjectsByNameGoogleConnectionsByTypeSitemap,
@@ -699,6 +703,7 @@ import {
   getApiV1ProjectsByNameGoogleGscQueryPages,
   postApiV1ProjectsByNameGoogleGscInspect,
   getApiV1ProjectsByNameGoogleGscInspections,
+  getApiV1ProjectsByNameGoogleGscRichResultIssues,
   getApiV1ProjectsByNameGoogleGscDeindexed,
   getApiV1ProjectsByNameGoogleGscCoverage,
   getApiV1ProjectsByNameGoogleGscCoverageHistory,
@@ -3397,6 +3402,25 @@ export class ApiClient {
     )
   }
 
+  async googleSignIns(project: string, type: string): Promise<GoogleReusableSignInList> {
+    return this.invoke<GoogleReusableSignInList>(() =>
+      getApiV1ProjectsByNameGoogleConnectionsByTypeSignIns({
+        client: this.heyClient,
+        path: { name: project, type } as never,
+      }),
+    )
+  }
+
+  async googleReuseSignIn(project: string, type: string, fromProject: string): Promise<GoogleConnectionDto> {
+    return this.invoke<GoogleConnectionDto>(() =>
+      postApiV1ProjectsByNameGoogleConnectionsByTypeReuse({
+        client: this.heyClient,
+        path: { name: project, type } as never,
+        body: { fromProject },
+      }),
+    )
+  }
+
   async googleDisconnect(project: string, type: string, confirmShared?: string): Promise<void> {
     await this.invoke<unknown>(() =>
       deleteApiV1ProjectsByNameGoogleConnectionsByType({
@@ -4302,6 +4326,12 @@ export class ApiClient {
         path: { name: project },
         query: params as never,
       }),
+    )
+  }
+
+  async gscRichResultIssues(project: string): Promise<GscRichResultIssuesDto> {
+    return this.invoke<GscRichResultIssuesDto>(() =>
+      getApiV1ProjectsByNameGoogleGscRichResultIssues({ client: this.heyClient, path: { name: project } }),
     )
   }
 

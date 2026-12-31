@@ -55,9 +55,55 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
         'AI Visibility shows the favorable share of what AI answers say about you, and quotes what they criticize, when sentiment is on.',
         'Where available, open Ask Aero from a project to discuss the report. On wide screens, the report stays beside the conversation.',
         ...(canWrite ? ['Open Queries → Tracked to edit a query and review changes before confirming.', 'Advanced measurement setup takes four steps: tick your sitemap’s folders, group the Properties, assign queries and publish.', 'Connect Google Analytics 4 or Amplitude in Project settings → Connections.', 'Have your own agent change a setting: choose Copy prompt on its row in Settings or Project settings.', 'Your agent can read, add, edit and delete team notes. A new note stays with your team unless you ask to show it to your client.'] : []),
-        ...(canWrite && !whatsNewOnly ? ['Get Google positions for tracked queries from cloro or DataForSEO, and switch between them in Project settings → Connections. Each source keeps its own history.', 'Add SEO data accounts and set what they may spend in Settings → Search data.', 'Read ChatGPT, Gemini and Google AI Mode answers through DataForSEO, and move an engine to another provider with Read through. One DataForSEO or cloro account covers SEO data and AI answers.'] : []),
+        ...(canWrite && !whatsNewOnly ? ['Get Google positions for tracked queries from cloro or DataForSEO, and switch between them in Project settings → Connections. Each source keeps its own history.', 'Add SEO data accounts and set what they may spend in Settings → Data sources.', 'Move an AI engine to another provider with Read through. One DataForSEO or cloro account covers SEO data and AI answers.'] : []),
       ],
     }],
+  },
+  {
+    version: '7.211.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'One click GSC, GA, Bing setup',
+      text: 'Sign in to connect Search Console, Google Analytics and Bing, read-only. Other projects can use the same Google account.',
+    }, {
+      title: 'Easier AI engine setup',
+      text: 'See every AI engine in one list, starting with Gemini. DataForSEO is new: one login for ChatGPT, Gemini and Google AI Mode.',
+    }, {
+      title: 'See what Canonry and your AI agent can do',
+      text: 'After setup, a popup shows every feature and five agent prompts to copy. Reopen it from the setup page.',
+    }, {
+      title: 'No password on your own computer',
+      text: 'The dashboard opens right away on the computer that runs Canonry, unless you set a password in Settings.',
+    }] : [],
+  },
+  {
+    version: '7.209.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Allow changes on your existing MCP connection',
+      text: 'If your workspace supports actions, reconnect to the shared gateway, select “Allow changes” and approve both prompts.',
+    }] : [],
+  },
+  {
+    version: '7.208.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'A separate connection for MCP actions',
+      text: 'If your workspace enables actions on the managed gateway, add its action address and approve read and write access to make changes with your own permissions.',
+    }] : [],
+  },
+  {
+    version: '7.207.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Keep checkout and account details out of Vercel traffic',
+      text: 'Name the private parts of a Vercel site, such as /checkout, and Canonry stores only that a visit reached them, never the booking or account code in the address.',
+      command: 'canonry traffic connect vercel <project> --private-path /checkout',
+    }] : [],
+  },
+  {
+    version: '7.206.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See the structured data problems Google finds',
+      text: 'Google sitemap inspections now keep each rich result problem Google names, such as an invalid date. List them with the pages they affect from the CLI, the API or MCP after the next inspection.',
+      command: 'canonry google rich-result-issues <project>',
+    }] : [],
   },
   {
     version: '7.205.0',

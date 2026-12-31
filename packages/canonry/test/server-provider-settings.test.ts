@@ -232,7 +232,7 @@ describe('provider settings lifecycle through the running host', () => {
     expect((await seo('PUT', { accounts: { search: { provider: 'cloro', values: { creditMicros: 800 } } } })).json()).toMatchObject({ accounts: [{ source: 'ai-answers', prices: { creditMicros: 800 } }] })
     db.update(seoJobs).set({ status: 'queued' }).run()
     expect((await request('PUT', 'cloro', { apiKey: 'private-rotated-key' })).statusCode).toBe(409)
-    // The rest of that update would be cancelled at another price.
+    // One update is never counted at two prices.
     expect((await seo('PUT', { accounts: { search: { values: { creditMicros: 900 } } } })).statusCode).toBe(409)
     expect((await request('PUT', 'cloro', { quota: { maxConcurrency: 1 } })).statusCode).toBe(200)
 
@@ -381,8 +381,8 @@ describe('provider settings lifecycle through the running host', () => {
       expect(body.providerConnectionsUnavailable).toEqual(unreadable)
       expect(body.providers.find(provider => provider.name === 'local')).toMatchObject({ configured: true, model: 'local-custom' })
       expect(body.providerCatalog.some(entry => entry.name === 'local')).toBe(true)
-      expect(body.google).toEqual({ configured: false })
-      expect(body.bing).toEqual({ configured: false, oauth: { configured: false, redirectUri: expect.any(String) } })
+      expect(body.google).toEqual({ configured: false, builtInSources: ['gsc', 'ga4'] })
+      expect(body.bing).toEqual({ configured: false, sharedKey: false, oauth: { configured: false, oneClick: 'ready', redirectUri: expect.any(String) } })
       // The editor's own read refuses with the same typed reason.
       const single = await request('GET', 'local')
       expect(single.statusCode).toBe(400)
@@ -392,6 +392,19 @@ describe('provider settings lifecycle through the running host', () => {
     const repaired = (await settings()).json<SettingsDto>()
     expect(repaired.providerConnectionsUnavailable).toBeUndefined()
     expect(repaired.providerConnections?.find(connection => connection.name === 'local')).toMatchObject({ configured: true, apiKeyConfigured: true, model: 'local-custom' })
+  })
+
+  it('tells the shared Bing key from a project that connected itself', async () => {
+    const at = '2026-12-31T00:00:00.000Z'
+    config.bing = { connections: [{ domain: 'example.test', apiKey: 'private-project-key', createdAt: at, updatedAt: at }] }
+    await start()
+    const headers = { authorization: `Bearer ${config.apiKey}` }
+    const settings = () => app!.inject({ method: 'GET', url: '/api/v1/settings', headers })
+    expect((await settings()).json<SettingsDto>().bing).toMatchObject({ configured: true, sharedKey: false })
+    expect((await app!.inject({ method: 'PUT', url: '/api/v1/settings/bing', headers, payload: { apiKey: 'private-shared-key' } })).statusCode).toBe(200)
+    const saved = await settings()
+    expect(saved.json<SettingsDto>().bing).toMatchObject({ configured: true, sharedKey: true })
+    expect(saved.body).not.toMatch(/private-(project|shared)-key/)
   })
 
   it('protects host-managed credentials and hides private endpoint and credential-file values', async () => {

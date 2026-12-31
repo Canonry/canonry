@@ -102,6 +102,7 @@ export function layout({ page, article, headings, origin, repository, version, e
 <li><a href="https://www.npmjs.com/package/@canonry/canonry">npm package</a></li>
 </ul></div>
 <div><h2>Follow Canonry</h2><ul>
+<li><a href="https://discord.gg/8K9yY7GywJ">Discord</a></li>
 <li><a href="https://www.linkedin.com/company/canonry/">LinkedIn</a></li>
 <li><a href="https://www.youtube.com/@Canonry_AI">YouTube</a></li>
 <li><a href="https://x.com/canonry_ai">X</a></li>

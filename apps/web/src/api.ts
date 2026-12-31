@@ -4,13 +4,13 @@ import type { SchedulePreviewRequest, SchedulePreviewDto } from '@canonry/canonr
 import type { GscReportDto, GscReportParams, GscSiteDto } from '@canonry/canonry-contracts'
 import type { AgentConversation, AgentConversationList, AgentConversationDelete, ProviderCatalogEntryDto, ProviderConnectionSettingsDto, ProviderConnectionTestResultDto, ProviderConnectionsUnavailableDto, ProviderSettingsUpdateRequest, ProviderReloadResponseDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
-import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, INTEGRATION_SCHEDULES_HEADER, RunKinds, isRetryableHttpError } from '@canonry/canonry-contracts'
+import { isLoopbackHostname, mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, INTEGRATION_SCHEDULES_HEADER, RunKinds, isRetryableHttpError } from '@canonry/canonry-contracts'
 import { extractApiErrorInfo } from './lib/extract-error-message.js'
 import type { InstalledBuild } from './lib/installed-update.js'
 import type { ProjectOverviewSummaryDto } from '@canonry/canonry-contracts'
 import { recordUiApiResult, trackUiAction } from './lib/ui-telemetry.js'
 import type { GA4StatusDto, GA4SyncResponseDto, GA4PropertiesDto, GaConnectResponse } from '@canonry/canonry-contracts'
-import type { ApiKeyDto, CalendarRecurrence, SchedulableRunKind, EmbedClientConfig, ErrorCode, GroundingSource, ProjectOverviewDto, ScheduleDto, NotificationDto, GscCoverageSummaryDto, GscCoverageSnapshotDto, GscPerformanceDailyDto, IndexingRequestResultDto, MetricsWindow, BrandMetricsDto, GA4AiReferralDailyDto, GA4AiReferralHistoryEntry, GA4ChannelBreakdownDto, GA4ChannelBucketDto, GA4SessionHistoryEntry, GA4SocialReferralHistoryEntry, GaTrafficResponse, InsightDto, ResultsExportFormat, CitationVisibilityResponse, BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto, TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse, DiscoveryRunRequest, DiscoverySessionDto, DiscoverySessionDetailDto, DiscoveryPromotePreview, DiscoveryPromoteRequest, DiscoveryPromoteResult, ProjectDto, ProjectCreateRequest, ProjectUpsertRequest, QueryDto, CompetitorDto, LocationContext, GoogleConnectionDto, GoogleOAuthStartResponse, GscUrlInspectionDto, GscDeindexedRowDto, BingUrlInspectionDto, BingCoverageSummaryDto, BingKeywordStatsDto, BingStatusDto, BingConnectResponseDto, BingSetSiteResponseDto, BingSitesResponseDto, BingSubmitSitemapResponseDto, GscSearchDataDto, GscPerformanceResponseDto, GscPerformanceOrderBy, SiteAuditRunRequest, SiteAuditRunResponseDto, GscSitemapDto, GscSitemapListResponseDto, GscSubmitSitemapsResponseDto, GscDiscoverSitemapsResponseDto, OnboardingTelemetryEvent, TelemetryEventAcceptedDto, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
+import type { BingSettingsSummaryDto, GoogleSettingsSummaryDto, ApiKeyDto, CalendarRecurrence, SchedulableRunKind, EmbedClientConfig, ErrorCode, GroundingSource, ProjectOverviewDto, ScheduleDto, NotificationDto, GscCoverageSummaryDto, GscCoverageSnapshotDto, GscPerformanceDailyDto, IndexingRequestResultDto, MetricsWindow, BrandMetricsDto, GA4AiReferralDailyDto, GA4AiReferralHistoryEntry, GA4ChannelBreakdownDto, GA4ChannelBucketDto, GA4SessionHistoryEntry, GA4SocialReferralHistoryEntry, GaTrafficResponse, InsightDto, ResultsExportFormat, CitationVisibilityResponse, BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto, TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse, DiscoveryRunRequest, DiscoverySessionDto, DiscoverySessionDetailDto, DiscoveryPromotePreview, DiscoveryPromoteRequest, DiscoveryPromoteResult, ProjectDto, ProjectCreateRequest, ProjectUpsertRequest, QueryDto, CompetitorDto, LocationContext, GoogleConnectionDto, GoogleOAuthStartResponse, BingOAuthStartResponse, BingSettingsUpdateRequest, GscUrlInspectionDto, GscDeindexedRowDto, BingUrlInspectionDto, BingCoverageSummaryDto, BingKeywordStatsDto, BingStatusDto, BingConnectResponseDto, BingSetSiteResponseDto, BingSitesResponseDto, BingSubmitSitemapResponseDto, GscSearchDataDto, GscPerformanceResponseDto, GscPerformanceOrderBy, SiteAuditRunRequest, SiteAuditRunResponseDto, GscSitemapDto, GscSitemapListResponseDto, GscSubmitSitemapsResponseDto, GscDiscoverSitemapsResponseDto, OnboardingTelemetryEvent, TelemetryEventAcceptedDto, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import {
   createClient as createHeyClient,
   // Projects + queries + competitors + locations + runs + apply + settings + telemetry
@@ -67,6 +67,7 @@ import {
   postApiV1ProjectsByNameGoogleConnect,
   getApiV1ProjectsByNameGoogleConnections,
   deleteApiV1ProjectsByNameGoogleConnectionsByType,
+  postApiV1ProjectsByNameGoogleConnectionsByTypeReuse,
   getApiV1ProjectsByNameGoogleProperties,
   putApiV1ProjectsByNameGoogleConnectionsByTypeProperty,
   putApiV1ProjectsByNameGoogleConnectionsByTypeSitemap,
@@ -94,6 +95,7 @@ import {
   postApiV1ProjectsByNameDiscoverSessionsByIdPromote,
   // Bing
   postApiV1ProjectsByNameBingConnect,
+  postApiV1ProjectsByNameBingOauthConnect,
   deleteApiV1ProjectsByNameBingDisconnect,
   getApiV1ProjectsByNameBingStatus,
   getApiV1ProjectsByNameBingSites,
@@ -525,12 +527,7 @@ export function getPublicBase(): string {
   return ''
 }
 
-/** True for localhost, 127.x.x.x and ::1: the dashboard is open on the computer running it. */
-export function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
-  if (normalized === 'localhost' || normalized === '::1') return true
-  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)
-}
+export { isLoopbackHostname }
 
 export function resolveLocalGooglePublicUrl(location: Pick<Location, 'protocol' | 'hostname' | 'port'>, basePath?: string): string | undefined {
   if (location.protocol !== 'http:' && location.protocol !== 'https:') return undefined
@@ -1092,12 +1089,8 @@ export interface ApiSettings {
   providerConnectionsUnavailable?: ProviderConnectionsUnavailableDto
   /** Credential-free adapter metadata, including routed connections and answer-service profiles. */
   providerCatalog: ProviderCatalogEntryDto[]
-  google: {
-    configured: boolean
-  }
-  bing: {
-    configured: boolean
-  }
+  google: GoogleSettingsSummaryDto
+  bing: BingSettingsSummaryDto
 }
 
 export function fetchSettings(): Promise<ApiSettings> {
@@ -1107,6 +1100,8 @@ export function fetchSettings(): Promise<ApiSettings> {
 export interface ApiSessionState {
   authenticated: boolean
   setupRequired?: boolean
+  /** No password is set and this browser runs on the server's own machine, so the dashboard opens without one. */
+  localAccess?: boolean
 }
 
 // /session* routes are not in the OpenAPI spec — keep on raw apiFetch.
@@ -1139,6 +1134,11 @@ export function setupWithToken(token: string): Promise<ApiSessionState> {
     method: 'POST',
     body: JSON.stringify({ token }),
   })
+}
+
+/** Sign in without a password. The server accepts it only while `/session` answers `localAccess`. */
+export function openLocalSession(): Promise<ApiSessionState> {
+  return apiFetch('/session/local', { method: 'POST' })
 }
 
 export function loginWithPassword(password: string): Promise<ApiSessionState> {
@@ -1456,6 +1456,13 @@ export function googleConnect(project: string, type: 'gsc' | 'ga4' | 'gbp'): Pro
       path: { name: project },
       body: { type, ...(publicUrl ? { publicUrl } : {}) } as never,
     }),
+  )
+}
+
+/** Connects this website with the Google account another project already uses. */
+export function reuseGoogleSignIn(project: string, type: 'gsc' | 'ga4', fromProject: string): Promise<ApiGoogleConnection> {
+  return invokeWeb<ApiGoogleConnection>(() =>
+    postApiV1ProjectsByNameGoogleConnectionsByTypeReuse({ client: heyClient, path: { name: project, type }, body: { fromProject } }),
   )
 }
 
@@ -1808,6 +1815,13 @@ export function bingConnect(project: string, apiKey?: string): Promise<BingConne
   )
 }
 
+/** Starts a sign-in to Bing. The answer holds the address to open, never a token. */
+export function bingSignIn(project: string): Promise<BingOAuthStartResponse> {
+  return invokeWeb<BingOAuthStartResponse>(() =>
+    postApiV1ProjectsByNameBingOauthConnect({ client: heyClient, path: { name: project } }),
+  )
+}
+
 export function bingDisconnect(project: string): Promise<void> {
   return invokeWeb<void>(() =>
     deleteApiV1ProjectsByNameBingDisconnect({ client: heyClient, path: { name: project } }),
@@ -1928,9 +1942,10 @@ export function fetchBingPerformance(project: string): Promise<ApiBingKeywordSta
   )
 }
 
-export function updateBingApiKey(apiKey: string): Promise<{ configured: boolean }> {
+/** Saves this server's Bing API key, its own OAuth client, or both. */
+export function updateBingSettings(update: BingSettingsUpdateRequest): Promise<{ configured: boolean }> {
   return invokeWeb<{ configured: boolean }>(() =>
-    putApiV1SettingsBing({ client: heyClient, body: { apiKey } }),
+    putApiV1SettingsBing({ client: heyClient, body: update }),
   )
 }
 

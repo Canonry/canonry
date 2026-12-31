@@ -208,16 +208,10 @@ export function resetSeoOutcomeClaimsForTest(): void {
 const SEO_FAILURE_REASONS: Readonly<Record<string, OutcomeReasonCode>> = {
   'seo-budget-exhausted': OutcomeReasonCodes.QUOTA_EXCEEDED,
   SEO_BUDGET_EXHAUSTED: OutcomeReasonCodes.QUOTA_EXCEEDED,
-  'seo-run-cost-cap': OutcomeReasonCodes.VALIDATION,
-  SEO_RUN_COST_CAP_EXCEEDED: OutcomeReasonCodes.VALIDATION,
-  'seo-estimate-unusable': OutcomeReasonCodes.VALIDATION,
-  SEO_ESTIMATE_UNUSABLE: OutcomeReasonCodes.VALIDATION,
   'seo-nothing-to-fetch': OutcomeReasonCodes.VALIDATION,
   SEO_NOTHING_TO_FETCH: OutcomeReasonCodes.VALIDATION,
   'seo-plan-revision-stale': OutcomeReasonCodes.VALIDATION,
   SEO_PLAN_REVISION_STALE: OutcomeReasonCodes.VALIDATION,
-  'seo-reconciliation-required': OutcomeReasonCodes.OPERATION_IN_PROGRESS,
-  SEO_RECONCILIATION_REQUIRED: OutcomeReasonCodes.OPERATION_IN_PROGRESS,
   MISSING_DEPENDENCY: OutcomeReasonCodes.NOT_CONNECTED,
 }
 

@@ -80,9 +80,10 @@ describe('inspection local block (v244)', () => {
       { name: 'local_blocked', notnull: 0, dflt_value: null },
       { name: 'local_block_reason', notnull: 0, dflt_value: null },
     ])
-    expect(db.select({ localBlocked: gscUrlInspections.localBlocked, localBlockReason: gscUrlInspections.localBlockReason })
+    // v245 adds `rich_result_issues`: an old inspection reads as unknown, never as free of problems.
+    expect(db.select({ localBlocked: gscUrlInspections.localBlocked, localBlockReason: gscUrlInspections.localBlockReason, richResultIssues: gscUrlInspections.richResultIssues })
       .from(gscUrlInspections).where(eq(gscUrlInspections.id, 'legacy-gsc')).get())
-      .toEqual({ localBlocked: null, localBlockReason: null })
+      .toEqual({ localBlocked: null, localBlockReason: null, richResultIssues: null })
     expect(db.select({ localBlocked: bingUrlInspections.localBlocked, localBlockReason: bingUrlInspections.localBlockReason })
       .from(bingUrlInspections).where(eq(bingUrlInspections.id, 'legacy-bing')).get())
       .toEqual({ localBlocked: null, localBlockReason: null })
@@ -103,21 +104,35 @@ describe('inspection local block (v244)', () => {
       .toEqual({ localBlocked: null, localBlockReason: null })
   })
 
-  // v8's own three migrations were numbered from 242, 243 and 244 while main
-  // shipped those versions, so a database that opened both a v8 preview and main
-  // skipped some of one or the other, depending on which ran first.
-  it('catches up a database that applied the v8 migrations under their earlier numbers (v248)', () => {
-    const previewNames = ['create-project-notes', 'ga-page-metrics', 'add-backlink-domain-ranks']
+  // v8's own migrations took their numbers from 242 up and moved on each time main
+  // shipped one of them, so a database that opened both a v8 preview and main skipped
+  // some of one or the other, depending on which ran first and on that preview's numbers.
+  it('catches up a database that applied the v8 migrations under their earlier numbers (v251)', () => {
+    const named = (name: string) => MIGRATION_VERSIONS.find((mv) => mv.name === name)!
+    const firstThree = ['create-project-notes', 'ga-page-metrics', 'add-backlink-domain-ranks'].map(named)
+    /** What only the previews numbered from v245 had after those three: a repair, a table since replaced, and its replacement. */
+    const latest = [
+      { version: 248, name: 'v8-preview-repair', statements: [], run: (db: DatabaseClient) => {
+        for (const mv of [...MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 245), ...firstThree]) {
+          for (const statement of mv.statements) db.run(sql.raw(statement))
+          mv.run?.(db)
+        }
+      } },
+      { version: 249, name: 'gsc-ai-daily-totals', statements: ['CREATE TABLE IF NOT EXISTS gsc_ai_daily_totals (id TEXT PRIMARY KEY)'] },
+      { ...named('gsc-report-days'), version: 250 },
+    ]
     const current = schema(tempDb())
     const beforeBoth = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version < 242)).$client.serialize()
-    for (const first of [242, 243, 244]) {
-      for (let main = first - 1; main <= 244; main += 1) {
-        const order = `main to v${main}, then the preview numbered from v${first}`
+    for (const [first, last] of [[242, 244], [243, 245], [244, 246], [245, 247], [245, 248], [245, 249], [245, 250]] as const) {
+      const preview = [
+        ...MIGRATION_VERSIONS.filter((mv) => mv.version < first),
+        ...firstThree.map((mv, index) => ({ ...mv, version: first + index })),
+        ...latest,
+      ].filter((mv) => mv.version <= last)
+      for (let main = first - 1; main <= 245; main += 1) {
+        const order = `main to v${main}, then the preview numbered from v${first} to v${last}`
         const db = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version <= main), beforeBoth)
-        migrate(db, [
-          ...MIGRATION_VERSIONS.filter((mv) => mv.version < first),
-          ...MIGRATION_VERSIONS.filter((mv) => previewNames.includes(mv.name)).map((mv, index) => ({ ...mv, version: first + index })),
-        ])
+        migrate(db, preview)
         expect(schema(db), order).not.toEqual(current)
         const notes = db.all(sql`SELECT 1 FROM sqlite_master WHERE name = 'project_notes'`).map(() => ({ id: 'note-1', body: 'Kept' }))
         insertLegacyProject(db, { id: 'project-1', createdAt: NOW })

@@ -67,6 +67,7 @@ function renderSection({ connected, googleConfigured = true, viewer = false }: {
         google: { configured: googleConfigured }, bing: { configured: false },
       })
     }
+    if (path.endsWith('/google/connections/gsc/sign-ins')) return jsonResponse({ signIns: [] })
     if (path.endsWith('/google/connections')) {
       return jsonResponse(connected
         ? [{
@@ -159,17 +160,16 @@ test('a setup row says what its choice does once it is open, as every settings r
 
 test('a page without a connection says so, and gives the one next step', async () => {
   // Onboarding states are exempt from the tooltip rule: the reader needs these
-  // lines where they are looking. Without the install's Google app there is
-  // nothing to sign in to yet, so the step is a different one.
+  // lines where they are looking. Without one-click and without the install's own
+  // Google app there is nothing to sign in to yet, so the step is a different one.
   renderSection({ connected: false, googleConfigured: false })
   expect(await screen.findByRole('heading', { name: 'Google Search Console is not connected' })).not.toBeNull()
-  expect(screen.getByText(/One app serves every project\./)).not.toBeNull()
-  expect(screen.getByRole('link', { name: 'Add the Google app details' }).getAttribute('href')).toBe('/settings')
-  expect(screen.queryByRole('button', { name: /^Connect/ })).toBeNull()
+  expect(await screen.findByRole('button', { name: 'Add your app' })).not.toBeNull()
+  expect(screen.queryByRole('button', { name: /^Sign in/ })).toBeNull()
   cleanup()
 
   renderSection({ connected: false })
-  expect(await screen.findByRole('button', { name: 'Connect Google Search Console' })).not.toBeNull()
+  expect(await screen.findByRole('button', { name: 'Sign in with Google for Search Console' })).not.toBeNull()
   expect(screen.getByText(/^It brings the queries people search before they reach your site/)).not.toBeNull()
   expect(screen.queryByText(/OAuth|scope|authoriz/i)).toBeNull()
 })

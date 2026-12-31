@@ -12,6 +12,7 @@ rewriting the dashboard block. The list uses `schedulableRunKindSchema`.
 | File | Role |
 |------|------|
 | `src/index.ts` | `dashboardManagedRunKindsSchema`, `dashboardManagedSweepsSchema`, `getPlatformEnv()`, `getBootstrapEnv()` |
+| `src/connect.ts` | `CANONRY_CONNECT_*` settings of the sign-in service (`apps/connect`). |
 | `src/mcp-gateway.ts` | Isolated gateway registry and `CANONRY_GATEWAY_*` secret parsing; never reads the instance config. |
 | `src/classification.ts` | Independent generative domain-classification provider/model role |
 | `src/sentiment.ts` | Private enablement, direct/routed Jev evaluator and readiness |

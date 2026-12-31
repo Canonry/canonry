@@ -4,7 +4,7 @@ Canonry can read a Google Analytics 4 property through Google OAuth or a service
 
 ## Connect with MCP and Google OAuth
 
-Use a write-capable MCP connection to an instance with Google OAuth configured.
+Use a write-capable MCP connection and an instance administrator key. At localhost or an HTTPS installation, Canonry's built-in Google app can authorize read-only Analytics access without a Google Cloud project of your own. A configured own app still takes precedence.
 
 1. Call `canonry_ga_oauth_start` with the project name. Open the returned
    `authUrl` in your browser and grant access.
@@ -18,16 +18,19 @@ Before changing or disconnecting a shared property, read `revision` from `canonr
 
 ## Connect in the dashboard
 
-1. Open **Project settings → Connections** and expand **Google Analytics**.
-2. An instance administrator chooses **Connect** and grants access in the Google window. If Canonry asks for the shared Google sign-in app first, set it up in **Settings**. An existing grant is reused.
-3. Pick the property, or enter its numeric **GA4 Property ID**, and choose **Connect**. Canonry verifies access. Projects on the same domain share this Google connection. A project service account takes precedence.
-4. Open **Activity** and choose **Sync from GA4** for the first reports. Later updates follow the **Data updates** schedule in **Project settings → Schedule and alerts**.
+1. Open **Project settings → Connections** and expand **Google Analytics**. Project setup, **Activity** and **Settings → Data sources** have the same sign-in. With several projects, Settings asks which one.
+2. Choose **Sign in with Google** and consent to read-only access. If another website here is already connected, you can choose **Use the same Google account** instead. Only an instance administrator can sign in.
+3. Your properties load after you sign in. Check the suggested property, then choose **Connect and sync**. Projects on the same domain share this Google connection. A project service account takes precedence.
+
+Later updates follow the **Data updates** schedule in **Project settings → Schedule and alerts**. To update at once, choose **Sync now** in Settings.
 
 The connected row has **Events that count as leads**, **Change property** and **Disconnect**.
 
 Saved reports belong to their property. They are kept when you change the property or disconnect, and return when you connect that property again. Disconnecting removes this project’s service account and, when this project made it, the domain’s shared GA4 sign-in. That disconnects every other project on the domain, so check them before confirming.
 
-The next steps cover the service account option.
+The broker at `connect.canonry.ai` exchanges and refreshes the tokens without storing them. The tokens and Google reports are stored on your Canonry install; reports go directly from Google. See [privacy](https://canonry.ai/privacy). You can still configure your own app, or connect a service account as below. Plain HTTP on a remote host requires an own OAuth app.
+
+The steps below cover the service account option in the dashboard and the CLI.
 
 ---
 
@@ -95,12 +98,12 @@ The service account needs **Viewer** (or higher) access to your GA4 property.
 
 ### Web UI
 
-1. Open **Project settings → Connections**, expand **Google Analytics** and choose **Use a service account**.
-2. Enter your **GA4 Property ID** (the numeric ID from Step 4)
-3. Under **Service account key file**, choose the key file you downloaded in Step 2
-4. Click **Connect**
+1. In **Project settings → Connections**, expand **Google Analytics**, open **Use your own Google Cloud project** and choose **Add key file**. Project setup, **Activity** and **Settings → Data sources** have the same form.
+2. Enter your **Analytics property ID** (the numeric ID from Step 4)
+3. Click **Upload .json key file** and select the service account key file you downloaded in Step 2
+4. Click **Connect Analytics**
 
-Canonry verifies access. Open **Activity** and choose **Sync from GA4** for the first reports. If you have several analytics sources, pick Google Analytics 4 there.
+Canonry verifies access and starts the first sync. The reports are in **Activity**. If you have several analytics sources, pick Google Analytics 4 there.
 
 ### CLI
 

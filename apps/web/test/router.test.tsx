@@ -254,7 +254,7 @@ test('Search lists every page of the project in the sidebar’s order, and the k
 test.each([
   { showResourceLinks: undefined, found: true },
   { showResourceLinks: false, found: false },
-])('Search and the account menu lead to the documentation unless the operator hides outside links ($showResourceLinks)', async ({ showResourceLinks, found }) => {
+])('Search and the sidebar lead to the documentation unless the operator hides outside links ($showResourceLinks)', async ({ showResourceLinks, found }) => {
   window.__CANONRY_CONFIG__ = { dashboard: { showResourceLinks } } as typeof window.__CANONRY_CONFIG__
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
   onTestFinished(() => { delete window.__CANONRY_CONFIG__; vi.unstubAllGlobals() })
@@ -262,10 +262,8 @@ test.each([
   const address = (link: HTMLElement | null) => link?.getAttribute('href') ?? null
   const docs = found ? 'https://docs.canonry.ai/' : null
 
-  fireEvent.click(await screen.findByRole('button', { name: /Workspace admin/ }))
-  const menu = within(await screen.findByRole('menu', { name: 'Account menu' }))
-  expect(address(menu.queryByRole('menuitem', { name: 'Documentation' }))).toBe(docs)
-  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  await screen.findByRole('button', { name: /Workspace admin/ })
+  expect(address(screen.queryByRole('link', { name: 'Docs' }))).toBe(docs)
 
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   const panel = within(await screen.findByRole('dialog', { name: 'Search' }))

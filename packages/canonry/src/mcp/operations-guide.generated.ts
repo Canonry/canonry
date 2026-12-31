@@ -110,6 +110,11 @@ export const OPERATIONS_GUIDE = {
           "deindexed",
           "de indexed"
         ],
+        "canonry_gsc_rich_result_issues": [
+          "rich result",
+          "rich results",
+          "structured data"
+        ],
         "canonry_gsc_inspections": [
           "inspection",
           "inspections"

@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Sparkles } from 'lucide-react'
 import {
   AiVisibilitySetupBlockers,
   ONBOARDING_FLOW_VERSION,
   RunKinds,
+  RunStatuses,
   SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
   SetupTrackStates,
   bucketOnboardingCount,
@@ -33,10 +34,18 @@ import {
 
 import { heyClient, isDashboardManagedSweeps } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
+import { canShowFeatureTour, openFeatureTour, showFeatureTourOnce } from '../lib/feature-tour.js'
+import { GOOGLE_SOURCES, GoogleConnectionPanel, useCanConnectGoogle } from '../components/project/GoogleConnectionPanel.js'
+import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
+import { useBingConnection } from '../hooks/use-bing-connection.js'
+import { GOOGLE_SYNC_KINDS, useGoogleSources } from '../hooks/use-google-sources.js'
+import { useNewestSync } from '../hooks/use-latest-sync.js'
 import { Button } from '../components/ui/button.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { JobProgress } from '../components/shared/JobProgress.js'
 import { NextSteps } from '../components/shared/NextSteps.js'
+import { Notice } from '../components/shared/Notice.js'
+import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { SetupTrackBadge, SetupTrackerList, SetupTrackerRow, setupRowMark } from '../components/setup/SetupTracker.js'
 import { AiVisibilitySetupPanel, type SetupPanelStep } from '../components/setup/AiVisibilitySetupPanel.js'
 import { CheckResult } from '../components/setup/CheckResult.js'
@@ -50,7 +59,8 @@ import { useTriggerSiteAudit } from '../queries/mutations.js'
 /** The tracker row a link opens: the URL holds which row is open, never progress. */
 export type SetupTrackName = 'agent-readiness' | 'ai-visibility'
 
-export const CRAWL_CONSENT_HELP = 'This Canonry server reads public pages and stores them with this project. The quick scan skips extra sites. No AI engine needed.'
+/** What the quick scan does, beside the line that asks for it: pressing its button approves this crawl. */
+export const crawlConsentHelp = (domain: string): string => `This Canonry server reads public pages on ${domain} only and stores them with this project. It also checks for dead links.`
 
 const ScanPhases = siteAuditRunPhaseSchema.enum
 
@@ -104,6 +114,14 @@ export function ProjectSetupTracker({
     ...getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: projectName } }),
     retry: false,
   })
+  const canConnectGoogle = useCanConnectGoogle()
+  const google = useGoogleSources(projectName, GOOGLE_SOURCES, canConnectGoogle)
+  const bing = useBingConnection(projectName, canConnectGoogle)
+  const searchSync = useNewestSync(projectName, GOOGLE_SYNC_KINDS.gsc, canConnectGoogle && google.connected).latest
+  const analyticsSync = useNewestSync(projectName, GOOGLE_SYNC_KINDS.ga4, canConnectGoogle && google.connected).latest
+  const bingSync = useNewestSync(projectName, RunKinds['bing-sync'], canConnectGoogle && bing.siteUrl !== null).latest
+  const googleSynced = google.connected && searchSync?.status === RunStatuses.completed && analyticsSync?.status === RunStatuses.completed
+  const bingSynced = bing.siteUrl !== null && bingSync?.status === RunStatuses.completed
   const [aiPanelStep, setAiPanelStep] = useState<SetupPanelStep | null>(null)
   /**
    * A check queued from the panel, with the run the setup read listed when it
@@ -141,8 +159,20 @@ export function ProjectSetupTracker({
   useEffect(() => {
     if (loaded) headingRef.current?.focus({ preventScroll: true })
   }, [loaded])
+  // Setup that ends while this page is open introduces the rest of Canonry once.
+  const setupData = setupQuery.data
+  const unfinishedProject = useRef<string | null>(null)
+  useEffect(() => {
+    if (!setupData || !canWrite) return
+    if (!setupData.complete) {
+      unfinishedProject.current = projectName
+    } else if (unfinishedProject.current === projectName) {
+      unfinishedProject.current = null
+      showFeatureTourOnce({ projectName, domain: normalizeProjectDomain(setupData.project.canonicalDomain) })
+    }
+  }, [setupData, projectName, canWrite])
   const setOpenTrack = (next: SetupTrackName | undefined) => {
-    void navigate({ to: '/setup', search: prev => ({ ...prev, track: next }), replace: true })
+    void navigate({ to: '/setup', search: prev => ({ ...prev, track: next }), replace: true, resetScroll: false })
   }
   const openAiPanel = (step: SetupPanelStep) => {
     // Updating ?track after a click must not replace the user's step with the server's blocker.
@@ -159,15 +189,18 @@ export function ProjectSetupTracker({
   if (setupQuery.isError) {
     const notFound = extractApiErrorInfo(setupQuery.error).code === 'NOT_FOUND'
     return (
-      <div className="page-room setup-room setup-room-wide">
-        <h1 className="text-heading-30 text-primary">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
-        <div role="alert" className="mt-6 rounded-md border border-negative bg-negative-soft p-4">
-          <p className="text-copy-14-strong text-heading">{notFound ? `No project named ${projectName}.` : 'Setup status could not be loaded.'}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {notFound
-              ? <Button asChild variant="secondary" size="sm"><Link to="/projects">View projects</Link></Button>
-              : <Button type="button" variant="secondary" size="sm" onClick={() => { void setupQuery.refetch() }}>Retry</Button>}
-          </div>
+      <div className="page-room setup-room">
+        <h1 className="text-heading-30 text-primary">{firstRun ? 'Set up your first project' : 'Project setup'}</h1>
+        <div className="mt-8">
+          <Notice
+            tone="negative"
+            role="alert"
+            action={notFound
+              ? <Button asChild variant="outline" size="lg"><Link to="/projects">View projects</Link></Button>
+              : <Button type="button" variant="outline" size="lg" onClick={() => { void setupQuery.refetch() }}>Retry</Button>}
+          >
+            <p>{notFound ? `No project named ${projectName}.` : 'Setup status could not be loaded.'}</p>
+          </Notice>
         </div>
       </div>
     )
@@ -180,11 +213,25 @@ export function ProjectSetupTracker({
   const locale = project ? formatLocaleLabel(project.country, project.language) : null
   const scan = setup.tracks.agentReadiness
   const ai = setup.tracks.aiVisibility
+  const projectData: ProjectData[] = [
+    ...google.sources.filter(source => source.property !== null).map(({ source }) => source),
+    ...(bing.siteUrl !== null ? ['bing' as const] : []),
+    ...(scan.result ? ['scan' as const] : []),
+    ...(ai.result?.answers ? ['check' as const] : []),
+  ]
+  const exit = projectExit(projectData)
+  const onOpenProject = (event: MouseEvent) => {
+    // The project may open in another tab, where this page's tour would not follow.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (canWrite) showFeatureTourOnce({ projectName, domain })
+  }
   const checkStarting = pendingCheck !== null && ai.runId === pendingCheck.listedRunId && ai.runId !== pendingCheck.runId
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
-  // One primary per view: the open panel owns it; otherwise the first row, in
-  // order, whose next step starts something.
-  const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite
+  // One primary per view: the open panel owns it; then the way out, once search
+  // or visitor data is in the project; otherwise the first row, in order, whose next step
+  // starts something.
+  const hasSourceData = projectData.some(source => source === 'gsc' || source === 'ga4' || source === 'bing')
+  const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite || hasSourceData
     ? null
     : needsStart(scan.state)
       ? 'agent-readiness'
@@ -193,21 +240,24 @@ export function ProjectSetupTracker({
         : null
 
   return (
-    <div className="page-room setup-room setup-room-wide">
+    <div className="page-room setup-room">
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
-          <h1 ref={headingRef} tabIndex={-1} className="text-heading-30 text-primary outline-none">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="text-heading-30 text-primary outline-none">{firstRun ? 'Set up your first project' : 'Project setup'}</h1>
           <p className="mt-1.5 text-copy-15 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
         </div>
-        <Button asChild size="lg" variant={setup.complete ? 'default' : 'outline'} className="shrink-0">
-          <Link to="/projects/$projectName" params={{ projectName }}>
-            Open project
-            {setup.complete ? null : <ArrowRight className="size-4" aria-hidden="true" />}
-          </Link>
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          {canWrite && canShowFeatureTour() ? (
+            <Button type="button" variant="outline" size="lg" onClick={() => openFeatureTour({ projectName, domain })}>
+              <Sparkles className="size-4" aria-hidden="true" />
+              See what Canonry can do
+            </Button>
+          ) : null}
+          {setup.complete ? <Button asChild size="lg"><Link {...exit} params={{ projectName }} onClick={onOpenProject}>Open project</Link></Button> : null}
+        </div>
       </header>
 
-      <SetupTrackerList label="Setup progress" saved>
+      <SetupTrackerList label="Setup progress">
         <SetupTrackerRow
           id="setup-website"
           title="Website"
@@ -215,7 +265,7 @@ export function ProjectSetupTracker({
           summary={locale ? `${domain} · ${locale}` : domain}
           trailing={canWrite ? (
             <Link
-              className="shrink-0 text-label-14 text-secondary underline underline-offset-4 hover:text-primary"
+              className="shrink-0 text-copy-15 text-link hover:underline"
               to="/projects/$projectName/settings"
               params={{ projectName }}
             >
@@ -237,6 +287,30 @@ export function ProjectSetupTracker({
           }}
           onCancelled={refreshSetup}
         />
+        {canConnectGoogle ? (
+          <DataSourceRow
+            id="setup-google"
+            title="Google Search Console and Analytics"
+            name="Google"
+            connected={google.connected}
+            synced={googleSynced}
+            summary={googleSynced ? 'Your search and visitor data is in.' : google.connected ? null : 'Adds your search and visitor data.'}
+          >
+            <GoogleConnectionPanel projectName={projectName} domain={domain} />
+          </DataSourceRow>
+        ) : null}
+        {canConnectGoogle ? (
+          <DataSourceRow
+            id="setup-bing"
+            title="Bing Webmaster Tools"
+            name="Bing"
+            connected={bing.siteUrl !== null}
+            synced={bingSynced}
+            summary={bingSynced ? 'Your Bing search data is in.' : null}
+          >
+            <BingConnectionPanel projectName={projectName} domain={domain} />
+          </DataSourceRow>
+        ) : null}
         <AiVisibilityRow
           projectName={projectName}
           brand={brand}
@@ -258,12 +332,100 @@ export function ProjectSetupTracker({
           isAdmin={isAdmin}
         />
       </SetupTrackerList>
+      {setup.complete ? null : (
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <div className="min-w-0 grow basis-64">
+            <p className="text-copy-15-strong text-primary">{!canWrite ? 'Setup is not finished.' : projectData.length > 0 ? 'Your project is ready.' : 'You can finish these steps later.'}</p>
+            {isAdmin && canWrite ? (
+              <p className="mt-0.5 text-copy-14 text-secondary">
+                {projectData.length > 0 ? 'Finish the rest later, and set up other projects' : 'Set up other projects'} any time in{' '}
+                <Link to="/projects" className="text-link hover:underline">Projects</Link>.
+              </p>
+            ) : null}
+          </div>
+          <Button asChild size="lg" variant={hasSourceData && !aiPanelOpen ? 'default' : 'outline'} className="max-sm:w-full">
+            <Link {...exit} params={{ projectName }} onClick={onOpenProject}>
+              Open project
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          </Button>
+        </div>
+      )}
       {/* Screen readers hear each track's state when it changes, never each progress tick. */}
+      {canConnectGoogle && google.connected ? <p role="status" className="sr-only">{googleSynced ? 'Google data synced.' : null}</p> : null}
+      {canConnectGoogle && bing.siteUrl !== null ? <p role="status" className="sr-only">{bingSynced ? 'Bing data synced.' : null}</p> : null}
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
 
-      {setup.complete ? <NextSteps projectName={projectName} /> : null}
+      {setup.complete ? (
+        <NextSteps
+          projectName={projectName}
+          omit={canConnectGoogle ? ['search-console', 'analytics'] : []}
+        />
+      ) : null}
     </div>
+  )
+}
+
+/** What this project already has data from. */
+type ProjectData = 'gsc' | 'ga4' | 'bing' | 'scan' | 'check'
+
+/** Where leaving setup lands: the first project page that already has data, so nobody meets an empty report. */
+function projectExit(sources: readonly ProjectData[]) {
+  if (sources.includes('check')) return { to: '/projects/$projectName' } as const
+  if (sources.includes('gsc')) return { to: '/projects/$projectName/search-console' } as const
+  if (sources.includes('ga4')) return { to: '/projects/$projectName/activity' } as const
+  if (sources.includes('bing')) return { to: '/projects/$projectName/search-console', search: { searchEngine: 'bing' } } as const
+  if (sources.includes('scan')) return { to: '/projects/$projectName/agent-readiness' } as const
+  return { to: '/projects/$projectName' } as const
+}
+
+/** A data source's row. It folds to one line only when nothing is left to read or fix: connected, and the last sync complete. */
+function DataSourceRow({ id, title, name, connected, synced, summary, children }: {
+  id: string
+  title: string
+  /** Names the source to screen readers on the Details button. */
+  name: string
+  connected: boolean
+  synced: boolean
+  summary: string | null
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const folded = synced && !open
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const hadFocus = useRef(false)
+  useEffect(() => {
+    // Folding hides the control that had focus, so focus moves to the one that opens it again.
+    if (folded && hadFocus.current && document.activeElement === document.body) toggleRef.current?.focus()
+    if (folded) hadFocus.current = false
+  }, [folded])
+  return (
+    <SetupTrackerRow
+      id={id}
+      title={title}
+      mark={connected ? 'done' : 'idle'}
+      summary={synced && open ? null : summary}
+      trailing={synced ? (
+        <div className="flex shrink-0 items-center gap-2">
+          {folded ? <span className="max-sm:hidden"><ToneBadge tone="positive">Connected</ToneBadge></span> : null}
+          <Button ref={toggleRef} type="button" variant="ghost" size="sm" aria-expanded={open} aria-controls={`${id}-details`} onClick={() => setOpen(current => !current)}>
+            {open ? 'Hide' : 'Details'}<span className="sr-only"> for {name}</span>
+          </Button>
+        </div>
+      ) : null}
+      folded={folded}
+    >
+      {/* Hidden, never unmounted: a sync that is still running keeps its state. */}
+      <div
+        id={`${id}-details`}
+        hidden={folded}
+        onFocus={() => { hadFocus.current = true }}
+        onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) hadFocus.current = false }}
+      >
+        {children}
+      </div>
+    </SetupTrackerRow>
   )
 }
 
@@ -402,15 +564,15 @@ function CancelRunAction({ runIds, noun, note, onCancelled }: { runIds: readonly
   }
   if (!confirming) {
     // The row never lands focus here on its own: after a start, a stray Enter must not begin stopping the job.
-    return <Button ref={askRef} type="button" variant="ghost" data-focus-skip onClick={() => toggle(true)}>Cancel {noun}</Button>
+    return <Button ref={askRef} type="button" variant="ghost" size="lg" data-focus-skip onClick={() => toggle(true)}>Cancel {noun}</Button>
   }
   return (
     <div role="group" aria-label={`Stop the ${noun}`} className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
       <p className="text-copy-14 text-secondary">Stop the {noun}? {note}</p>
       {/* Stay focusable while stopping (aria-disabled), so focus never drops to the page. */}
       <div className="flex gap-2 max-sm:w-full max-sm:[&>*]:flex-1">
-        <Button ref={keepRef} type="button" variant="ghost" aria-disabled={cancel.isPending || undefined} onClick={() => { if (!cancel.isPending) toggle(false) }}>Keep running</Button>
-        <Button type="button" variant="secondary" aria-disabled={cancel.isPending || undefined} onClick={() => { void stop() }}>
+        <Button ref={keepRef} type="button" variant="ghost" size="lg" aria-disabled={cancel.isPending || undefined} onClick={() => { if (!cancel.isPending) toggle(false) }}>Keep running</Button>
+        <Button type="button" variant="outline" size="lg" aria-disabled={cancel.isPending || undefined} onClick={() => { void stop() }}>
           {cancel.isPending ? 'Stopping…' : `Stop ${noun}`}
         </Button>
       </div>
@@ -421,12 +583,12 @@ function CancelRunAction({ runIds, noun, note, onCancelled }: { runIds: readonly
 
 function SetupTrackerSkeleton() {
   return (
-    <div className="page-room setup-room setup-room-wide" aria-busy="true">
-      <div className="skeleton-text h-6 w-40" />
-      <div className="skeleton-text-sm mt-2 w-56" />
-      <div className="material-base mt-6 space-y-6 p-5">
+    <div className="page-room setup-room" aria-busy="true">
+      <div className="skeleton-text h-8 w-56" />
+      <div className="skeleton-text-sm mt-3 w-56" />
+      <div className="mt-8 grid gap-4">
         {[1, 2, 3].map(row => (
-          <div key={row} className="flex items-center justify-between gap-4">
+          <div key={row} className="flex items-center justify-between gap-4 rounded-xl border border-(--line-control) px-4 py-5 sm:px-6">
             <div className="space-y-2">
               <div className="skeleton-text w-32" />
               <div className="skeleton-text-sm w-64" />
@@ -560,11 +722,11 @@ function AgentReadinessRow({
   const [starting, setStarting] = useState(false)
   const state = track.state
   const pageLimit = track.quickScanPageLimit ?? SITE_AUDIT_ONBOARDING_PAGE_LIMIT
-  const scope = (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 text-copy-13 text-secondary [overflow-wrap:anywhere]">
-      Quick scan · Up to {plural(pageLimit, 'page', 'pages')}{pageLimit < SITE_AUDIT_ONBOARDING_PAGE_LIMIT ? ' (saved limit)' : ''} · {normalizeProjectDomain(canonicalDomain)} only · Dead links on
-      <InfoTooltip text={CRAWL_CONSENT_HELP} />
-    </span>
+  const purpose = (
+    <p className="text-copy-15 text-secondary">
+      Reads up to {plural(pageLimit, 'public page', 'public pages')}{pageLimit < SITE_AUDIT_ONBOARDING_PAGE_LIMIT ? ', your saved limit' : ''}. No AI engine needed.{' '}
+      <InfoTooltip text={crawlConsentHelp(normalizeProjectDomain(canonicalDomain))} className="align-middle" />
+    </p>
   )
 
   const start = async () => {
@@ -618,7 +780,8 @@ function AgentReadinessRow({
   const startButton = (label: string) => canWrite ? (
     <Button
       type="button"
-      variant={primary ? 'default' : 'secondary'}
+      size="lg"
+      variant={primary ? 'default' : 'outline'}
       disabled={!projectId}
       aria-disabled={starting || undefined}
       className={starting ? 'opacity-50' : undefined}
@@ -634,7 +797,7 @@ function AgentReadinessRow({
   switch (state) {
     case SetupTrackStates.not_started:
     case SetupTrackStates.cancelled:
-      summary = state === SetupTrackStates.cancelled ? <><p>The last scan was cancelled.</p>{scope}</> : scope
+      summary = state === SetupTrackStates.cancelled ? <><p>The last scan was cancelled.</p>{purpose}</> : purpose
       action = startButton(state === SetupTrackStates.cancelled ? 'Run audit scan again' : 'Run audit scan')
       break
     case SetupTrackStates.queued:
@@ -690,7 +853,7 @@ function AgentReadinessRow({
         </p>
       ) : <p className="text-copy-14 text-secondary">The scan finished.</p>
       action = (
-        <Button asChild variant="ghost">
+        <Button asChild variant="ghost" size="lg">
           <Link to="/projects/$projectName/agent-readiness" params={{ projectName }} search={{ siteHealthRunId: track.runId ?? undefined }}>
             Open Agent Readiness
             <ArrowRight className="size-4" aria-hidden="true" />
@@ -702,7 +865,7 @@ function AgentReadinessRow({
     case SetupTrackStates.failed:
       // A setup error puts its next step on its own line.
       summary = <span className="whitespace-pre-line">{`The scan did not finish.${track.error ? ` ${track.error}` : ''}`}</span>
-      body = scope
+      body = purpose
       action = startButton('Run audit scan again')
       break
     default: {
@@ -817,7 +980,7 @@ function AiVisibilityRow({
   isAdmin: boolean
 }) {
   const state = starting ? SetupTrackStates.queued : track.state
-  const variant = primary ? 'default' : 'secondary'
+  const variant = primary ? 'default' : 'outline'
   if (panelStep !== null) {
     return (
       <SetupTrackerRow id="setup-ai-visibility" title="AI Visibility" mark={setupRowMark(state)} trailing={<SetupTrackBadge state={state} />} childrenManageFocus>
@@ -844,14 +1007,14 @@ function AiVisibilityRow({
       if (canWrite) {
         const step = next.step
         action = step === 'plan'
-          ? <Button asChild variant={variant}><Link to="/projects/$projectName/portfolio" params={{ projectName }}>{next.action}</Link></Button>
+          ? <Button asChild variant={variant} size="lg"><Link to="/projects/$projectName/portfolio" params={{ projectName }}>{next.action}</Link></Button>
           : <>
             {track.blockedBy === AiVisibilitySetupBlockers.no_engine ? (
               track.mode === 'advanced'
-                ? <Button asChild variant="ghost"><Link to="/projects/$projectName/portfolio" params={{ projectName }}>Open measurement plan</Link></Button>
-                : <Button type="button" variant="ghost" onClick={() => onOpenPanel('queries')}>{track.queries.total ? 'Edit queries' : 'Add queries first'}</Button>
+                ? <Button asChild variant="ghost" size="lg"><Link to="/projects/$projectName/portfolio" params={{ projectName }}>Open measurement plan</Link></Button>
+                : <Button type="button" variant="ghost" size="lg" onClick={() => onOpenPanel('queries')}>{track.queries.total ? 'Edit queries' : 'Add queries first'}</Button>
             ) : null}
-            <Button type="button" variant={variant} onClick={() => onOpenPanel(step)}>{next.action}</Button>
+            <Button type="button" variant={variant} size="lg" onClick={() => onOpenPanel(step)}>{next.action}</Button>
           </>
       }
       break
@@ -921,7 +1084,7 @@ function AiVisibilityRow({
         : 'The check finished.'
       body = result ? <CheckResult key={track.runId} projectName={projectName} track={track} result={result} isBaseline={isBaseline} /> : null
       action = (
-        <Button asChild variant="ghost">
+        <Button asChild variant="ghost" size="lg">
           <Link to="/projects/$projectName" params={{ projectName }}>
             Open AI Visibility
             <ArrowRight className="size-4" aria-hidden="true" />
@@ -966,8 +1129,8 @@ function AiVisibilityRow({
       if (canWrite) {
         action = (
           <>
-            {isAdmin ? <Button type="button" variant="ghost" onClick={() => onOpenPanel('engine')}>Change AI engines</Button> : null}
-            <Button type="button" variant={variant} onClick={() => onOpenPanel('first-check')}>Run check again</Button>
+            {isAdmin ? <Button type="button" variant="ghost" size="lg" onClick={() => onOpenPanel('engine')}>Change AI engines</Button> : null}
+            <Button type="button" variant={variant} size="lg" onClick={() => onOpenPanel('first-check')}>Run check again</Button>
           </>
         )
       }

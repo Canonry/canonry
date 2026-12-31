@@ -1,4 +1,4 @@
-import type { InsightActionGroup, McpHealth, MentionIdentity, ProjectDto, ProjectOverviewDto, QueryClass, RunDto, RunStatus, GroundingSource, MentionShareDto, MovementComparisonDto, ProjectOverviewProviderScoreDto, SuggestedQueriesSummaryDto, SentimentOverview, ProviderConnectionLastTestDto } from '@canonry/canonry-contracts'
+import type { GoogleSettingsSummaryDto, InsightActionGroup, McpHealth, MentionIdentity, ProjectDto, ProjectOverviewDto, QueryClass, RunDto, RunStatus, GroundingSource, MentionShareDto, MovementComparisonDto, ProjectOverviewProviderScoreDto, SuggestedQueriesSummaryDto, SentimentOverview, ProviderConnectionLastTestDto } from '@canonry/canonry-contracts'
 
 import type { NamedCompetitor } from './lib/companies-named.js'
 
@@ -339,9 +339,11 @@ export interface SetupWizardVm {
 export interface ProviderStatusVm {
   name: string
   displayName?: string
-  /** Absent means an answer engine. An answer service never counts toward sweep readiness. */
+  /** Absent means an answer engine. An answer service counts toward sweep readiness only through a profile a project saved. */
   kind?: 'answer-engine' | 'model-gateway' | 'answer-service'
   keyUrl?: string
+  /** What the connection's one secret is called when it is not an API key, such as a login and password. */
+  keyLabel?: string
   modelHint?: string
   model?: string
   defaultModel?: string
@@ -352,6 +354,8 @@ export interface ProviderStatusVm {
     maxRequestsPerMinute: number
     maxRequestsPerDay: number
   }
+  /** An answer service's profiles that can run AI Visibility checks, in the service's order. */
+  profiles?: ReadonlyArray<{ id: string; route: string; displayName: string; description: string }>
   /** The saved connection revision, when the settings read lists connection details. */
   revision?: string
   /** The server's latest test of the connection's active settings, when the settings read lists connection details. */
@@ -360,6 +364,8 @@ export interface ProviderStatusVm {
 
 export interface GoogleSettingsVm {
   state: 'ready' | 'needs-config'
+  /** Sources that can sign in without your own Google app, read-only. */
+  builtInSources?: GoogleSettingsSummaryDto['builtInSources']
 }
 
 export interface BingSettingsVm {

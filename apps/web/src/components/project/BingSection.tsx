@@ -2,6 +2,8 @@ import { useEffect, useId, useState, type ReactNode } from 'react'
 import { ChevronRight, RefreshCw, Zap } from 'lucide-react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  BingApps,
+  BingAuthMethods,
   bingProjectSiteUrl,
   calendarDateRange,
   formatPercent,
@@ -30,7 +32,6 @@ import {
   getApiV1ProjectsByNameBingSiteOptions,
   getApiV1ProjectsByNameBingSitemapsOptions,
   getApiV1ProjectsByNameSitemapsOptions,
-  getApiV1ProjectsByNameBingSitesOptions,
   getApiV1ProjectsByNameBingStatusOptions,
   getApiV1ProjectsByNameBingTrafficOptions,
   getApiV1ProjectsByNameRunsOptions,
@@ -51,6 +52,8 @@ import { ToneBadge } from '../shared/ToneBadge.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { MultiAxisTrendChart, formatChartDateLabel, formatChartDateTick, type TrendChartSeries } from '../shared/ChartPrimitives.js'
 import { TrendCard, levelTrendChange, sharedLevelBasis, trendSpanLabel, type TrendCardChange, type TrendCardFigure, type TrendCardGroup } from '../shared/TrendCard.js'
+import { BingConnectionPanel } from './BingConnectionPanel.js'
+import { useCanConnectGoogle } from './GoogleConnectionPanel.js'
 import { PageHead } from './page-head.js'
 import { SitemapsCard } from './SitemapsCard.js'
 import { ReportRows, ReportUrl, RowFacts, RowSheet, TrendToggle, useReportTable, type ReportColumn, type ReportOrder } from './GscReportTable.js'
@@ -260,10 +263,11 @@ function PlainTable({ label, head, rows }: { label: string; head: readonly strin
 
 export function BingSection({ projectName, refreshNonce }: { projectName: string; refreshNonce: number }) {
   const queryClient = useQueryClient()
-  const { canWrite, isAdmin } = useAccount()
+  const { canWrite } = useAccount()
   const canConnect = canWrite && !isEmbed() && !isPublicDemo()
+  const canSignIn = useCanConnectGoogle()
   const [connectedSites, setConnectedSites] = useState<{ project: string; sites: BingConnectResponseDto['availableSites'] }>()
-  const offeredSites = !isAdmin && canConnect && connectedSites?.project === projectName ? connectedSites.sites : undefined
+  const offeredSites = canConnect && connectedSites?.project === projectName ? connectedSites.sites : undefined
   const status = useQuery({
     ...getApiV1ProjectsByNameBingStatusOptions({
       client: heyClient,
@@ -272,14 +276,6 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
     staleTime: GSC_STALE_MS,
   })
   const connection = status.data ?? null
-  const sites = useQuery({
-    ...getApiV1ProjectsByNameBingSitesOptions({
-      client: heyClient,
-      path: { name: projectName },
-    }),
-    staleTime: GSC_STALE_MS,
-    enabled: Boolean(isAdmin && canConnect && connection?.connected && !connection.siteUrl),
-  })
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [selectedSite, setSelectedSite] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -294,16 +290,14 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
   }, [refreshNonce])
 
   async function handleConnect() {
-    if (!canConnect || (!isAdmin && !apiKeyInput.trim())) return
+    if (!canConnect || !apiKeyInput.trim()) return
     setError(null)
     try {
-      const result = await apiBingConnect(projectName, apiKeyInput.trim() || undefined)
-      if (!isAdmin) {
-        const projectSite = bingProjectSiteUrl(result.domain)
-        const eligible = result.availableSites.filter(site =>
-          site.verified && projectSite !== null && bingProjectSiteUrl(site.url) === projectSite)
-        setConnectedSites({ project: projectName, sites: eligible })
-      }
+      const result = await apiBingConnect(projectName, apiKeyInput.trim())
+      const projectSite = bingProjectSiteUrl(result.domain)
+      const eligible = result.availableSites.filter(site =>
+        site.verified && projectSite !== null && bingProjectSiteUrl(site.url) === projectSite)
+      setConnectedSites({ project: projectName, sites: eligible })
       setApiKeyInput('')
       await invalidateProjectQueryDomain(queryClient, 'bing')
     } catch (e) {
@@ -343,6 +337,27 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
   }
 
   const failure = error && <Notice tone="negative" role="alert">{error}</Notice>
+  // An administrator signs in and picks the site in one place. The panel stays up
+  // through both, and hands over to the report once a site is selected.
+  if (canSignIn && !connection?.siteUrl) {
+    return (
+      <div className="space-y-6">
+        {failure}
+        <EmptyState
+          title={connection?.connected ? 'Choose your Bing site' : 'Bing Webmaster Tools is not connected'}
+          setup={(
+            <>
+              <BingConnectionPanel projectName={projectName} domain={connection?.domain} />
+              {connection?.connected && <WriteButton size="lg" variant="ghost" className="-ml-4 mt-2" onClick={asyncHandler(handleDisconnect)}>Disconnect</WriteButton>}
+            </>
+          )}
+        >
+          It brings your clicks and queries on Bing and which pages Bing has indexed. Copilot answers draw on the same index.
+        </EmptyState>
+      </div>
+    )
+  }
+
   if (!connection?.connected) {
     return (
       <div className="space-y-6">
@@ -359,7 +374,6 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
                 <input
                   id="bing-api-key"
                   type="password"
-                  placeholder={isAdmin ? 'Leave empty to use the saved key' : undefined}
                   value={apiKeyInput}
                   onChange={(e) => setApiKeyInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -367,8 +381,8 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
                   }}
                 />
               </Field>
-              <WriteButton size="lg" disabled={!isAdmin && !apiKeyInput.trim()} onClick={asyncHandler(handleConnect)}>
-                {apiKeyInput.trim() || !isAdmin ? 'Connect Bing' : 'Connect with the saved key'}
+              <WriteButton size="lg" disabled={!apiKeyInput.trim()} onClick={asyncHandler(handleConnect)}>
+                Connect Bing
               </WriteButton>
             </div>
           )}
@@ -382,13 +396,11 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
   }
 
   if (!connection.siteUrl) {
-    const siteList = offeredSites ?? (isAdmin && canConnect ? sites.data?.sites : undefined) ?? []
-    const manualEntry = canConnect && !isAdmin && !offeredSites
-    const readsSites = canConnect && !manualEntry && !offeredSites
+    const siteList = offeredSites ?? []
+    const manualEntry = canConnect && !offeredSites
     return (
       <div className="space-y-6">
         {failure}
-        {readsSites && sites.isError && <FailedReads reads={[sites]}>Could not load your Bing sites: {extractErrorMessage(sites.error)}</FailedReads>}
         <EmptyState
           title="Choose a Bing site"
           action={canConnect && (
@@ -418,11 +430,9 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
             </div>
           )}
         >
-          {!canConnect ? 'The API key is saved, and no site is chosen yet. Ask a project administrator to choose the verified site.'
-            : manualEntry || siteList.length > 0 ? `The API key works. Choose the verified site that ${connection.domain} uses.`
-              : readsSites && sites.isPending ? 'The API key works. Loading your sites…'
-                : readsSites && sites.isError ? 'The API key is saved, and no site is chosen yet. Load the list again to choose one.'
-                  : `The API key works, but Bing lists no verified site for ${offeredSites ? connection.domain : 'it'}. Verify the site in Bing Webmaster Tools, then refresh the search data.`}
+          {!canConnect ? 'Bing is connected, but no site is chosen yet. Ask a project administrator to choose the verified site.'
+            : manualEntry || siteList.length > 0 ? `Bing is connected. Choose the verified site that ${connection.domain} uses.`
+              : `The API key works, but Bing lists no verified site for ${connection.domain}. Verify the site in Bing Webmaster Tools, then refresh the search data.`}
         </EmptyState>
       </div>
     )
@@ -450,6 +460,8 @@ function BingWorkspace({
   const reportId = useId()
   const [report, setReport] = usePageChoice<string>('bingReport', 'performance', ['performance', 'index', 'sitemaps', 'demand', 'settings'])
   const demo = isPublicDemo()
+  // Canonry's own Bing app only reads, so nothing here offers to submit.
+  const readOnlySignIn = connection.bingApp === BingApps.canonry
   const path = { name: projectName }
   const traffic = useQuery({
     ...getApiV1ProjectsByNameBingTrafficOptions({
@@ -516,10 +528,10 @@ function BingWorkspace({
         ))}
         {/* Keep the URL draft and in-flight inspection mounted across report switches. */}
         <div hidden={synced && report !== 'index'}>
-          <BingIndexCard projectName={projectName} siteUrl={siteUrl} snapshots={site.data?.snapshots}
+          <BingIndexCard projectName={projectName} siteUrl={siteUrl} readOnlySignIn={readOnlySignIn} snapshots={site.data?.snapshots}
             heading={!synced || report === 'index' ? heading : null} titled={!synced} />
         </div>
-        {synced && <div hidden={report !== 'sitemaps'}><BingSitemapsCard projectName={projectName} siteUrl={siteUrl} /></div>}
+        {synced && <div hidden={report !== 'sitemaps'}><BingSitemapsCard projectName={projectName} siteUrl={siteUrl} readOnlySignIn={readOnlySignIn} /></div>}
         {synced && report === 'demand' && <BingDemandCard projectName={projectName} />}
         {synced && report === 'settings' && <BingSiteSettingsCard siteUrl={siteUrl} snapshots={site.data?.snapshots ?? []} />}
       </div>
@@ -528,7 +540,7 @@ function BingWorkspace({
           <SettingSection title="Setup">
             <SettingRow name="Connection" value={connection.domain} quiet="Authorized">
               <p>
-                This project reads {siteUrl}.{connection.updatedAt ? ` The API key was last saved ${formatTimestamp(connection.updatedAt)}.` : ''} Disconnecting keeps the saved history, which returns when you choose the same site again.
+                This project reads {siteUrl}.{connection.updatedAt && connection.authMethod !== BingAuthMethods.oauth ? ` The API key was last saved ${formatTimestamp(connection.updatedAt)}.` : ''} Disconnecting keeps the saved history, which returns when you choose the same site again.
               </p>
               <div>
                 <WriteButton variant="outline" size="lg" className="text-negative" onClick={asyncHandler(onDisconnect)}>Disconnect</WriteButton>
@@ -1050,9 +1062,10 @@ type IndexTab = 'not-indexed' | 'unknown' | 'indexed' | 'inspections' | 'crawl'
 const LIST_COLUMN = { width: 'w-[190px]' } as const
 const indexState = (row: Pick<BingUrlInspectionDto, 'inIndex'>) => row.inIndex == null ? 'Unknown' : row.inIndex ? 'Yes' : 'No'
 
-function BingIndexCard({ projectName, siteUrl, snapshots, heading, titled }: {
+function BingIndexCard({ projectName, siteUrl, readOnlySignIn, snapshots, heading, titled }: {
   projectName: string
   siteUrl: string
+  readOnlySignIn: boolean
   snapshots: readonly BingSiteSnapshotDto[] | undefined
   /** Site and source, for the line under the page title. Null while another report is on screen. */
   heading: readonly string[] | null
@@ -1179,7 +1192,8 @@ function BingIndexCard({ projectName, siteUrl, snapshots, heading, titled }: {
     { key: 'inspections', label: 'Inspections', count: inspections.isSuccess ? inspectionRows.length : null },
   ]
   if (!demo) tabs.push({ key: 'crawl', label: 'Crawl by day' })
-  const canSubmit = canAct && (tab === 'not-indexed' || tab === 'unknown') && coverage.isSuccess
+  const submits = canAct && (tab === 'not-indexed' || tab === 'unknown') && coverage.isSuccess
+  const canSubmit = submits && !readOnlySignIn
   const read = tab === 'crawl' ? crawl : tab === 'inspections' ? inspections : coverage
 
   return (
@@ -1230,6 +1244,9 @@ function BingIndexCard({ projectName, siteUrl, snapshots, heading, titled }: {
                     {submitting ? 'Submitting…' : 'Submit all to Bing'}
                   </WriteButton>
                 </>
+              )}
+              {submits && readOnlySignIn && listRows.length > 0 && (
+                <InfoTooltip tone="caution" label="Read-only access" text="The built-in sign-in is read-only. Connect with an API key to submit pages." />
               )}
               <DataTableSearch value={find} onChange={next => { setFind(next); table.setPage(1) }}
                 label="Find a page on Bing" placeholder="Find a page" />
@@ -1304,7 +1321,7 @@ const crawlColumns: ReportColumn<BingCrawlStatsDayDto>[] = [
 
 // ── Sitemaps ─────────────────────────────────────────────────────────────────
 
-function BingSitemapsCard({ projectName, siteUrl }: { projectName: string; siteUrl: string }) {
+function BingSitemapsCard({ projectName, siteUrl, readOnlySignIn }: { projectName: string; siteUrl: string; readOnlySignIn: boolean }) {
   const { canWrite } = useAccount()
   const coverage = useQuery({
     ...getApiV1ProjectsByNameSitemapsOptions({ client: heyClient, path: { name: projectName } }),
@@ -1374,7 +1391,8 @@ function BingSitemapsCard({ projectName, siteUrl }: { projectName: string; siteU
       data={coverage.isError ? null : coverage.isPending ? undefined : coverage.data.bing}
       loadError={coverage.isError ? extractErrorMessage(coverage.error) : null}
       label={(url) => sitePath(url, siteUrl)}
-      canSubmit={canWrite}
+      canSubmit={canWrite && !readOnlySignIn}
+      submitBlocked={readOnlySignIn ? <InfoTooltip tone="caution" label="Read-only access" text="The built-in sign-in is read-only. Connect with an API key to submit sitemaps." /> : undefined}
       onSubmit={submit}
       submitting={submitting}
       onInspect={(url) => void inspect(url)}

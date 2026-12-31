@@ -296,9 +296,10 @@ export function requestKeyCheck(
   descriptor: AnswerServiceDescriptor,
   request: AnswerServiceHttpRequest,
   options: AnswerServiceTransportOptions,
+  errorMessage?: (body: unknown) => string | null,
 ): Promise<JsonResponse> {
   return withRetry(
-    () => fetchJsonOnce(descriptor, request, options, undefined),
+    () => fetchJsonOnce(descriptor, request, options, errorMessage),
     retryOptions(options, isRetryableHttpError),
   )
 }

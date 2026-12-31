@@ -1,10 +1,11 @@
 import { test, expect, onTestFinished, describe, vi, afterEach } from 'vitest'
 
 import React from 'react'
-import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, act, cleanup, fireEvent, waitFor } from '@testing-library/react'
 
 import { handleAuthExpired } from '../src/api.js'
 import { AuthGate, EMBED_RELOAD_COPY, SETUP_DESCRIPTION, SETUP_ROOT_KEY_COPY } from '../src/components/auth/AuthGate.js'
+import { resetFeatureTour } from '../src/lib/feature-tour.js'
 import { mockFetch as installMockFetch, jsonResponse } from './mock-fetch.js'
 
 function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
@@ -58,6 +59,7 @@ const dashboardProject = {
 }
 
 function dashboardFallback(urlStr: string) {
+  if (urlStr.endsWith('/google/connections')) return jsonResponse([])
   if (urlStr.includes('/api/v1/keys/self')) {
     return jsonResponse({
       id: 'key-root',
@@ -98,6 +100,7 @@ function dashboardFallback(urlStr: string) {
   if (urlStr.includes('/api/v1/status')) return jsonResponse({ projects: [] })
   if (urlStr.includes('/ga/overview')) return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404)
   if (urlStr.includes('/projects/') && urlStr.endsWith('/overview')) return jsonResponse({}, 404)
+  if (urlStr.includes('/run-admission')) return jsonResponse({ refused: false, retryAfter: null, providers: {} })
   if (urlStr.includes('/runs/attention')) return jsonResponse({ since: '2026-01-01T00:00:00.000Z', items: [] })
   if (urlStr.includes('/runs')) return jsonResponse([])
   return jsonResponse({})
@@ -192,7 +195,7 @@ describe('AuthGate', () => {
       // The link lands on the project's first-run setup tracker (#1503
       // consolidated onboarding onto it): the token flow is what this test
       // owns, the tracker page is just where it lands.
-      await screen.findByRole('heading', { name: 'Set up Canonry' })
+      await screen.findByRole('heading', { name: 'Set up your first project' })
       expect(tokenRequests).toBe(1)
       // The token is spent: only it is stripped, the other params stay.
       expect(window.location.search).toBe('?project=acme&onboarding=first-run')
@@ -242,6 +245,103 @@ describe('AuthGate', () => {
       expect(screen.getByText('This setup link has already been used or is no longer valid. Create a dashboard password to continue.')).toBeTruthy()
       expect(tokenRequests).toBe(1)
       expect(window.location.search).toBe('')
+    })
+
+    describe('on this computer, with no password set', () => {
+      function serveLocal() {
+        const server = { authenticated: false, passwordSet: false, opened: 0 }
+        mockFetch((url, init) => {
+          if (url.includes('/auth/session')) return jsonResponse({ authRequired: false, user: null })
+          if (url.endsWith('/session/setup-token')) return jsonResponse({ error: { code: 'AUTH_INVALID', message: 'Invalid or expired setup token' } }, 401)
+          if (url.endsWith('/session/local') && init?.method === 'POST') {
+            server.opened += 1
+            server.authenticated = true
+            return jsonResponse({ authenticated: true })
+          }
+          if (url.endsWith('/session')) return jsonResponse({ authenticated: server.authenticated, setupRequired: !server.passwordSet, ...(server.passwordSet ? {} : { localAccess: true }) })
+          return dashboardFallback(url)
+        })
+        return server
+      }
+      const dashboard = () => screen.findByRole('heading', { name: 'Overview' })
+      const later = (ms: number) => {
+        const now = Date.now()
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now + ms)
+        onTestFinished(() => { clock.mockRestore() })
+      }
+
+      test('opens straight away, and again when the session runs out', async () => {
+        const server = serveLocal()
+        render(<AuthGate />)
+        expect(await dashboard()).toBeTruthy()
+        expect(server.opened).toBe(1)
+
+        server.authenticated = false
+        later(12 * 60 * 60_000)
+        act(() => { handleAuthExpired() })
+        await waitFor(() => expect(server.opened).toBe(2))
+        expect(await dashboard()).toBeTruthy()
+      })
+
+      test('waits for the person when another dashboard took its session', async () => {
+        const server = serveLocal()
+        render(<AuthGate />)
+        await dashboard()
+        server.authenticated = false
+        act(() => { handleAuthExpired() })
+        expect(await screen.findByRole('heading', { name: 'You were signed out' })).toBeTruthy()
+        expect(server.opened).toBe(1)
+        fireEvent.click(screen.getByRole('button', { name: 'Open dashboard' }))
+        expect(await dashboard()).toBeTruthy()
+        expect(server.opened).toBe(2)
+      })
+
+      test('asks for the password once another browser has set one', async () => {
+        const server = serveLocal()
+        render(<AuthGate />)
+        await dashboard()
+        Object.assign(server, { authenticated: false, passwordSet: true })
+        act(() => { handleAuthExpired() })
+        expect(await screen.findByText('Enter your dashboard password to continue.')).toBeTruthy()
+        expect(server.opened).toBe(1)
+      })
+
+      test('a used setup link still opens it', async () => {
+        window.history.pushState({}, '', '/?token=' + 'a'.repeat(64))
+        onTestFinished(() => { window.history.pushState({}, '', '/') })
+        const server = serveLocal()
+        render(<AuthGate />)
+        expect(await dashboard()).toBeTruthy()
+        expect(server.opened).toBe(1)
+      })
+
+      test('leaving setup shows the feature tour over the project', async () => {
+        window.history.pushState({}, '', '/setup?project=auth-gate-project')
+        onTestFinished(() => {
+          window.history.pushState({}, '', '/')
+          window.localStorage.removeItem('canonry:featureTourSeen')
+          act(() => { resetFeatureTour() })
+        })
+        serveLocal()
+        render(<AuthGate />)
+        fireEvent.click(await screen.findByRole('link', { name: 'Open project' }))
+        expect(await screen.findByRole('dialog', { name: 'What you can do with Canonry' })).toBeTruthy()
+      })
+    })
+
+    test('shows the password form when the server refuses to open without one', async () => {
+      mockFetch((url, init) => {
+        if (url.includes('/auth/session')) return jsonResponse({ authRequired: false, user: null })
+        if (url.endsWith('/session/local') && init?.method === 'POST') {
+          return jsonResponse({ error: { code: 'AUTH_INVALID', message: 'Server API key not found — run canonry bootstrap' } }, 401)
+        }
+        if (url.endsWith('/session')) return jsonResponse({ authenticated: false, setupRequired: true, localAccess: true })
+        return dashboardFallback(url)
+      })
+
+      render(<AuthGate />)
+      expect(await screen.findByText('Create a dashboard password')).toBeTruthy()
+      expect(screen.getByText('Server API key not found — run canonry bootstrap')).toBeTruthy()
     })
 
     test('recovers failed access verification without creating the dashboard password twice', async () => {

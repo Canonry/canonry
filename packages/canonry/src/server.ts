@@ -92,6 +92,8 @@ import {
   OperationAccesses,
   type AdsCampaignBiddingType,
   type AdsAdGroupBillingEventType,
+  bingOneClick,
+  isBingSignInReturnAddress,
   type BingSettingsUpdateRequest,
   type ProviderAdapter,
   type ProviderSummaryEntryDto,
@@ -110,6 +112,7 @@ import {
   conflict,
   quotaExceeded,
   googleOAuthNotConfigured,
+  type GoogleApp,
   integrationNotConnected,
   notConnectedRefusal,
   PROVIDER_SETUP_STEPS,
@@ -127,8 +130,9 @@ import { resolveEmbedConfig, SERVER_ENFORCED_EMBED_PROJECT_TABS, unsupportedEmbe
 import { resolveAgentAllowViewers, resolveAgentEnabled, resolveAgentProactiveEnabled } from "./agent-config.js";
 import { editWordpressConnection, saveConfig, saveConfigPatch, loadConfig, loadConfigRaw, loadedConfigPath, getConfigPath } from "./config.js";
 import { getPlacesConfig } from "./places-config.js";
-import { BING_LOCAL_HOST, bingCredentialFor, bingRedirectUri, getBingConnection, getBingOAuthClient } from "./bing-config.js";
+import { BING_LOCAL_HOST, bingCredentialFor, bingOneClickRedirectUri, bingRedirectUri, getBingConnection, getBingOAuthClient } from "./bing-config.js";
 import {
+  connectionGoogleClient,
   getGoogleAuthConfig,
   getGoogleConnection,
   listGoogleConnections,
@@ -137,6 +141,7 @@ import {
   setGoogleAuthConfig,
   upsertGoogleConnection,
 } from "./google-config.js";
+import { googleSignInService, googleSignInSources } from "./google-sign-in-service.js";
 import { createIndexNowKeyStore, refreshIndexNowKeys, removeIndexNowKey } from "./indexnow-config.js";
 import {
   getGoogleAdsAuthConfig,
@@ -1571,8 +1576,7 @@ export async function createServer(opts: {
         throw googleOAuthNotConfigured(null);
       }
       const tokens = await exchangeGoogleOAuthCode(
-        auth.clientId,
-        auth.clientSecret,
+        { clientId: auth.clientId, clientSecret: auth.clientSecret },
         input.code,
         input.redirectUri,
       );
@@ -2270,11 +2274,14 @@ export async function createServer(opts: {
 
   // Build provider summary for API routes (dynamic from adapter list)
   const providerSummary = providerSummaries(registry, opts.config);
+  // Read from the config each time, because a save changes it.
   const googleSettingsSummary = {
-    configured: Boolean(
-      opts.config.google?.clientId && opts.config.google?.clientSecret,
-    ),
+    get configured() {
+      return Boolean(opts.config.google?.clientId && opts.config.google?.clientSecret);
+    },
+    ...(googleSignInService() ? { builtInSources: googleSignInSources() } : {}),
   };
+  const signInService = googleSignInService();
   // Read from the config each time, because a save or a sign-in changes it.
   const bingSettingsSummary = {
     // Treat Bing as configured if there is at least one usable connection,
@@ -2286,8 +2293,15 @@ export async function createServer(opts: {
         opts.config.bing?.connections?.some((c) => c.apiKey || c.oauth),
       );
     },
+    get sharedKey() {
+      return Boolean(opts.config.bing?.apiKey);
+    },
     get oauth() {
-      return { configured: getBingOAuthClient(opts.config) !== undefined, redirectUri: bingReturnAddress ?? null };
+      return {
+        configured: getBingOAuthClient(opts.config) !== undefined,
+        redirectUri: bingReturnAddress ?? null,
+        oneClick: bingOneClick(signInService !== undefined, bingOneClickAddress !== undefined && isBingSignInReturnAddress(bingOneClickAddress)),
+      };
     },
   };
 
@@ -2447,6 +2461,11 @@ export async function createServer(opts: {
   const googleStateSecret =
     process.env.GOOGLE_STATE_SECRET ?? crypto.randomBytes(32).toString("hex");
 
+  const projectGoogleConnection = (projectId: string, type: "gsc" | "ga4" | "gbp") => {
+    const project = opts.db.select({ domain: projects.canonicalDomain }).from(projects).where(eq(projects.id, projectId)).get();
+    return project && getGoogleConnection(opts.config, project.domain, type);
+  };
+
   const googleConnectionStore = {
     listConnections: (domain: string) =>
       listGoogleConnections(opts.config, domain),
@@ -2460,6 +2479,7 @@ export async function createServer(opts: {
       accessToken?: string;
       refreshToken?: string | null;
       tokenExpiresAt?: string | null;
+      googleApp?: GoogleApp;
       scopes?: string[];
       createdByProjectId?: string | null;
       createdAt: string;
@@ -2598,6 +2618,7 @@ export async function createServer(opts: {
 
   const googlePublicUrl = resolveGooglePublicUrl(opts.config, basePath);
   const bingReturnAddress = bingRedirectUri(googlePublicUrl);
+  const bingOneClickAddress = bingOneClickRedirectUri(googlePublicUrl);
   // The OAuth issuer is an ORIGIN, never a base path: RFC 9728 inserts the
   // well-known segment between host and path, so the document lives at the
   // root of the host regardless of where the resource itself is mounted.
@@ -2825,6 +2846,8 @@ export async function createServer(opts: {
       ? 'POST /api/v1/session/setup'
       : route.endsWith('/session/setup-token')
         ? 'POST /api/v1/session/setup-token'
+      : route.endsWith('/session/local')
+        ? 'POST /api/v1/session/local'
       : `${request.method.toUpperCase()} /api/v1/session`;
     const error = storedOnlyRefused('Stored-only mode refuses this operation', { operation, access: OperationAccesses.write });
     return reply.status(error.statusCode).send(error.toJSON());
@@ -2837,6 +2860,15 @@ export async function createServer(opts: {
     preHandler: rejectLegacySessionStoredOnly,
   } as const;
 
+  // While no password is set, a dashboard opened directly on this machine needs
+  // none: the same request could already create the password without a key.
+  const opensWithoutPassword = (request: FastifyRequest): boolean =>
+    dashboardRequirePassword
+    && !embed.enabled
+    && !opts.config.dashboardPasswordHash
+    && keylessLocalSetup
+    && isDirectLocalRequest(request);
+
   app.get(apiPrefix + "/session", legacySessionRouteOptions, async (request, reply) => {
     if (namedAccountsInUse()) {
       return reply.send({ authenticated: false, setupRequired: false });
@@ -2848,7 +2880,42 @@ export async function createServer(opts: {
     return reply.send({
       authenticated: Boolean(sessionId && resolveSessionApiKeyId(sessionId)),
       setupRequired: !opts.config.dashboardPasswordHash,
+      ...(opensWithoutPassword(request) ? { localAccess: true } : {}),
     });
+  });
+
+  // Sign in without a password, for `opensWithoutPassword` requests only. Every
+  // other caller gets one answer, whatever the reason, and writes nothing. The
+  // origin check then stops another website from signing this browser in.
+  app.post(apiPrefix + "/session/local", { ...legacySessionRouteOptions, config: { skipInstanceAuth: true } }, async (request, reply) => {
+    if (namedAccountsInUse() || !opensWithoutPassword(request)) {
+      const err = authRequired("Sign in to open this dashboard.");
+      return reply.status(err.statusCode).send(err.toJSON());
+    }
+    try {
+      assertCookieWriteOrigin(request);
+    } catch (err) {
+      if (err instanceof AppError) return reply.status(err.statusCode).send(err.toJSON());
+      throw err;
+    }
+    const defaultKey = getDefaultApiKey();
+    if (!defaultKey || defaultKey.revokedAt) {
+      const err = serverApiKeyMissing();
+      return reply.status(err.statusCode).send(err.toJSON());
+    }
+    const sessionId = opts.db.transaction((tx) => {
+      writeAuditLog(tx, auditFromRequest(request, {
+        actor: `api-key:${defaultKey.id}`,
+        credentialId: null,
+        requestId: request.id,
+        action: "dashboard-session.created",
+        entityType: "dashboard-session",
+        diff: { authorizedBy: "local-request" },
+      }));
+      return createSession(defaultKey, true, tx);
+    });
+    setSessionCookie(reply, sessionId);
+    return reply.send({ authenticated: true });
   });
 
   // One-time password setup — only works when no password is configured yet.
@@ -3568,6 +3635,8 @@ export async function createServer(opts: {
       registerAgentRoutes(scope, { db: opts.db, sessionRegistry, viewerSessions: viewerAeroSessions });
     },
     getGoogleAuthConfig: () => getGoogleAuthConfig(opts.config),
+    googleSignInService: googleSignInService(),
+    googleSignInSources: googleSignInSources(),
     getPlacesConfig: () => getPlacesConfig(opts.config),
     // Resolved fresh each call so a key added at runtime (settings API) shows
     // up immediately in the `config.agent-providers` doctor check.
@@ -3650,9 +3719,8 @@ export async function createServer(opts: {
       projectId: string,
       syncOpts?: { days?: number; full?: boolean },
     ) => {
-      const { clientId: googleClientId, clientSecret: googleClientSecret } =
-        getGoogleAuthConfig(opts.config);
-      if (!googleClientId || !googleClientSecret) {
+      const connection = projectGoogleConnection(projectId, "gsc");
+      if (!connectionGoogleClient(opts.config, connection)) {
         const message = "GSC sync requested but Google OAuth credentials are not configured in the local config";
         app.log.error(message);
         reportUnstartedRun(opts.db, runId, projectId, RunKinds["gsc-sync"], FeatureNames.search_console, "sync", OutcomeReasonCodes.NOT_CONNECTED, message);
@@ -3685,9 +3753,8 @@ export async function createServer(opts: {
       projectId: string,
       inspectOpts?: { sitemapUrl?: string },
     ) => {
-      const { clientId: googleClientId, clientSecret: googleClientSecret } =
-        getGoogleAuthConfig(opts.config);
-      if (!googleClientId || !googleClientSecret) {
+      const connection = projectGoogleConnection(projectId, "gsc");
+      if (!connectionGoogleClient(opts.config, connection)) {
         const message = "Inspect sitemap requested but Google OAuth credentials are not configured";
         app.log.error(message);
         reportUnstartedRun(opts.db, runId, projectId, RunKinds["inspect-sitemap"], FeatureNames.search_console, "inspect", OutcomeReasonCodes.NOT_CONNECTED, message);
@@ -3884,7 +3951,12 @@ export async function createServer(opts: {
     googleSettingsSummary,
     bingSettingsSummary,
     bingConnectionStore,
-    bingSignIn: { client: () => getBingOAuthClient(opts.config), redirectUri: bingReturnAddress },
+    bingSignIn: {
+      client: () => getBingOAuthClient(opts.config),
+      redirectUri: bingReturnAddress,
+      signInService,
+      oneClickRedirectUri: bingOneClickAddress,
+    },
     indexNowKeyStore,
     onBingInspectSitemapRequested: (
       runId: string,
@@ -4053,7 +4125,6 @@ export async function createServer(opts: {
       try {
         setGoogleAuthConfig(opts.config, { clientId, clientSecret });
         persistConfigPatch(opts.config);
-        googleSettingsSummary.configured = true;
         return { ...googleSettingsSummary };
       } catch (err) {
         app.log.error({ err }, "Failed to save Google OAuth config");

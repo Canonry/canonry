@@ -12,6 +12,7 @@ import { useInitialDashboard } from '../../contexts/dashboard-context.js'
 import { useOnboardingTelemetry } from '../../hooks/use-onboarding-telemetry.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { CHECKING_HEALTH_SNAPSHOT } from '../../lib/health-helpers.js'
+import { cn } from '../../lib/utils.js'
 import { readOnboardingDraft, writeOnboardingDraft } from '../../lib/onboarding-draft.js'
 import { markOnboardingRunLaunched, onboardingErrorReason } from '../../lib/onboarding-telemetry.js'
 import { useTriggerRun } from '../../queries/mutations.js'
@@ -19,6 +20,7 @@ import { useHealth } from '../../queries/use-health.js'
 import type { SettingsVm } from '../../view-models.js'
 import { useRunPreview } from '../project/RunAdmissionNotice.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { Notice } from '../shared/Notice.js'
 import { Button } from '../ui/button.js'
 import { AiEnginesSection, ChangeEngines } from './AiEnginesSection.js'
 import { FirstCheckReview, ManagedFirstCheck, firstCheckHelp, previewUsesProviderAccount } from './FirstCheckReview.js'
@@ -38,13 +40,13 @@ const PANEL_STEPS: ReadonlyArray<{ id: SetupPanelStep; label: string }> = [
 /** Where the panel stands: the current step named, steps already done checked. */
 function PanelStepLine({ current, done, hasBaseline }: { current: SetupPanelStep; done: Readonly<Record<SetupPanelStep, boolean>>; hasBaseline: boolean }) {
   return (
-    <ol aria-label="AI Visibility steps" className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-label-14 text-secondary">
+    <ol aria-label="AI Visibility steps" className="mb-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-copy-14 text-secondary">
       {PANEL_STEPS.map((step, index) => {
         const isCurrent = step.id === current
         const isDone = !isCurrent && done[step.id]
         return (
-          <li key={step.id} aria-current={isCurrent ? 'step' : undefined} className={isCurrent ? 'inline-flex items-center gap-1.5 text-heading' : 'inline-flex items-center gap-1.5'}>
-            {index > 0 ? <span aria-hidden="true">·</span> : null}
+          <li key={step.id} aria-current={isCurrent ? 'step' : undefined} className={cn('inline-flex items-center gap-1.5', isCurrent && 'text-primary')}>
+            {index > 0 ? <span aria-hidden="true" className="mr-1">·</span> : null}
             {isDone
               ? <Check className="size-3.5 text-positive" aria-hidden="true" />
               : <span className="tabular-nums" aria-hidden="true">{index + 1}</span>}
@@ -109,12 +111,9 @@ export function AiVisibilitySetupPanel({ projectName, initialStep, needsPublicat
   if (reads.loading) return <p role="status" className="text-copy-14 text-secondary">Loading AI engines and queries…</p>
   if (!reads.project) {
     return (
-      <div role="alert" className="rounded-md border border-caution px-3 py-2">
-        <p className="text-copy-14 text-primary">
-          {reads.failed ? 'Canonry could not load the project list.' : <>Canonry could not find {projectName} in the project list.</>}
-        </p>
-        <Button type="button" variant="secondary" size="sm" className="mt-2" onClick={() => { void reads.refresh() }}>Retry</Button>
-      </div>
+      <Notice tone="caution" role="alert" action={<Button type="button" variant="outline" size="lg" onClick={() => { void reads.refresh() }}>Retry</Button>}>
+        <p>{reads.failed ? 'Canonry could not load the project list.' : <>Canonry could not find {projectName} in the project list.</>}</p>
+      </Notice>
     )
   }
   return (
@@ -161,7 +160,7 @@ function PanelSteps({ project, settings, refresh, initialStep, needsPublication,
     projectName,
     savedQueries,
     draft,
-    generateProviders: engines.runnableApiProviders,
+    generateProviders: engines.textProviders,
     research: { projectName, domain: project.canonicalDomain },
     telemetry,
     refreshAfterSave: name => refreshSavedQueries(queryClient, name),
@@ -216,7 +215,18 @@ function PanelSteps({ project, settings, refresh, initialStep, needsPublication,
     if (!heading) return
     panelFocusPending.current = false
     heading.tabIndex = -1
-    heading.focus()
+    heading.focus({ preventScroll: true })
+    rowScrollPending.current = true
+  })
+
+  // The panel is much taller than the button it replaced, so its row moves to
+  // the top once the step has its full height (the engine form needs readiness).
+  const rowScrollPending = useRef(false)
+  const stepReady = step !== 'engine' || engines.providerReadiness !== undefined || engines.providerReadinessFailed
+  useEffect(() => {
+    if (!rowScrollPending.current || !stepReady) return
+    rowScrollPending.current = false
+    panelRef.current?.closest('li')?.scrollIntoView?.({ block: 'start' })
   })
 
   const managedSweeps = isDashboardManagedSweeps()
@@ -303,23 +313,25 @@ function PanelSteps({ project, settings, refresh, initialStep, needsPublication,
     }
   }
 
-  // A provider form or OpenRouter's model picker carries the engine step's own primary action.
-  const engineStepHasOwnAction = engines.isAdmin && (engines.providerFormVisible || engines.inlineModelPicker)
+  // Until an engine is connected, connecting one is the step's main action; an open connection carries its own.
+  const engineStepHasOwnAction = engines.isAdmin && (engines.providerFormVisible || engines.providerReadiness === false)
   // Queries were saved without an engine: the next step is to connect one.
   const needsEngine = (plan ? plan.blockedReason === 'no-provider' : engines.providerReadiness === false) && !runError
   return (
-    <div ref={panelRef}>
+    // Headings take focus so a screen reader follows the step; they are not controls, so they show no ring.
+    <div ref={panelRef} className="[&_:is(h2,h3)[tabindex='-1']]:outline-none">
       <PanelStepLine current={step} done={{ engine: engines.providerReadiness === true, queries: savedQueryCount > 0, 'first-check': false }} hasBaseline={hasBaseline} />
       <div ref={stepContentRef}>
         {step === 'engine' ? (
           <div className="space-y-5">
             <AiEnginesSection engines={engines} headingLevel="h3" />
             <div className="setup-nav">
-              <Button type="button" variant="outline" onClick={() => engines.providerGuard.request(onClose)}>Back</Button>
+              <Button type="button" variant="outline" size="lg" onClick={() => engines.providerGuard.request(onClose)}>Back</Button>
               {/* Queries can be saved before an engine is connected. */}
               <Button
                 type="button"
-                variant={engineStepHasOwnAction ? 'secondary' : 'default'}
+                size="lg"
+                variant={engineStepHasOwnAction ? 'outline' : 'default'}
                 onClick={() => engines.providerGuard.request(() => {
                   engines.closeProviderForm()
                   if (needsPublication) void navigate({ to: '/projects/$projectName/portfolio', params: { projectName } })
@@ -331,32 +343,30 @@ function PanelSteps({ project, settings, refresh, initialStep, needsPublication,
             </div>
           </div>
         ) : step === 'queries' ? (
-          <div className="space-y-3" aria-labelledby="setup-queries-heading">
-            <SetupQueriesForm
-              queries={queries}
-              headingLevel="h3"
-              loading={savedQueriesQuery.isPending}
-              loadFailed={savedQueriesQuery.isError}
-              onRetryLoad={() => { void savedQueriesQuery.refetch() }}
-              onBack={() => setStep('engine')}
-              note={<p className="text-copy-13 text-secondary">Queries naming {brandLabel} are branded. Results keep branded and non-brand queries apart.</p>}
-              saveVariant="default"
-            />
-          </div>
+          <SetupQueriesForm
+            queries={queries}
+            headingLevel="h3"
+            loading={savedQueriesQuery.isPending}
+            loadFailed={savedQueriesQuery.isError}
+            onRetryLoad={() => { void savedQueriesQuery.refetch() }}
+            onBack={() => setStep('engine')}
+            note={<p className="text-copy-14 text-secondary">Queries naming {brandLabel} are branded. Results keep branded and non-brand queries apart.</p>}
+            saveVariant="default"
+          />
         ) : (
           <>
             <ChangeEngines engines={engines} />
             <div className="space-y-3">
               <div className="section-head">
                 <div>
-                  <div className="flex items-center gap-2"><h3 className="text-heading-16 text-heading">{managedSweeps ? 'AI Visibility' : hasBaseline ? 'Run an AI Visibility check' : 'Run your first AI Visibility check'}</h3>{managedSweeps ? null : <InfoTooltip text={firstCheckHelp(brandLabel, firstCheckUsesAccount)} />}</div>
+                  <div className="flex items-center gap-2"><h3 className="text-heading-16 text-primary">{managedSweeps ? 'AI Visibility' : hasBaseline ? 'Run an AI Visibility check' : 'Run your first AI Visibility check'}</h3>{managedSweeps ? null : <InfoTooltip text={firstCheckHelp(brandLabel, firstCheckUsesAccount)} />}</div>
                 </div>
               </div>
               {managedSweeps ? (
                 <ManagedFirstCheck
                   projectName={projectName}
                   error={runError}
-                  actions={<><span /><Button type="button" onClick={() => { void navigate({ to: '/projects/$projectName', params: { projectName }, replace: true }) }}>Open project dashboard →</Button></>}
+                  actions={<><span /><Button type="button" size="lg" onClick={() => { void navigate({ to: '/projects/$projectName', params: { projectName }, replace: true }) }}>Open project</Button></>}
                 />
               ) : (
                 <FirstCheckReview
@@ -372,12 +382,13 @@ function PanelSteps({ project, settings, refresh, initialStep, needsPublication,
                   alert={needsEngine ? null : runError ?? launchBlockedReason ?? null}
                   actions={(
                     <>
-                      <Button type="button" variant="outline" onClick={() => setStep('queries')}>Back</Button>
+                      <Button type="button" variant="outline" size="lg" onClick={() => setStep('queries')}>Back</Button>
                       {needsEngine ? (
-                        <Button type="button" onClick={() => setStep('engine')}>Connect an AI engine</Button>
+                        <Button type="button" size="lg" onClick={() => setStep('engine')}>Connect an AI engine</Button>
                       ) : (
                         <Button
                           type="button"
+                          size="lg"
                           disabled={runSaving || !!launchBlockedReason || runPreview.isError || runPreview.isFetching || runPreview.data?.canStart !== true}
                           title={launchBlockedReason}
                           onClick={asyncHandler(handleLaunchRun)}

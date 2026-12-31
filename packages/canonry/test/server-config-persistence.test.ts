@@ -711,12 +711,12 @@ describe('createServer config persistence', () => {
     fs.renameSync(configPath, configPath + '.saved')
     fs.mkdirSync(configPath)
     expect((await save(client)).statusCode).toBe(500)
-    expect(await settings()).toEqual({ configured: false, oauth: { configured: false, redirectUri } })
+    expect(await settings()).toEqual({ configured: false, sharedKey: false, oauth: { configured: false, redirectUri, oneClick: 'ready' } })
     fs.rmdirSync(configPath)
     fs.renameSync(configPath + '.saved', configPath)
-    expect((await save(client)).json()).toEqual({ configured: false, oauth: { configured: true, redirectUri } })
-    expect((await save({ apiKey: 'fixture' })).json()).toEqual({ configured: true, oauth: { configured: true, redirectUri } })
-    expect(await settings()).toEqual({ configured: true, oauth: { configured: true, redirectUri } })
+    expect((await save(client)).json()).toEqual({ configured: false, sharedKey: false, oauth: { configured: true, redirectUri, oneClick: 'ready' } })
+    expect((await save({ apiKey: 'fixture' })).json()).toEqual({ configured: true, sharedKey: true, oauth: { configured: true, redirectUri, oneClick: 'ready' } })
+    expect(await settings()).toEqual({ configured: true, sharedKey: true, oauth: { configured: true, redirectUri, oneClick: 'ready' } })
     expect(loadConfig(configPath).bing).toEqual({ ...client, apiKey: 'fixture' })
 
     // Every token is due for renewal at once. The person takes the access back when a job reads the first data.
@@ -758,7 +758,7 @@ describe('createServer config persistence', () => {
       expect(JSON.stringify((await run()).json())).toContain(`${cause} ${repair}`)
       // A renewal is not a new connection, so nothing else in the record moves.
       expect(saved()).toEqual({ ...before, oauth: {
-        ...before.oauth, accessToken: `access-${issued}`, refreshToken: `refresh-${issued}`, tokenExpiresAt: expect.any(String),
+        ...before.oauth, accessToken: `access-${issued}`, tokenExpiresAt: expect.any(String),
       } })
       expect(saved().oauth!.accessToken).not.toBe(before.oauth!.accessToken)
     }
@@ -767,7 +767,8 @@ describe('createServer config persistence', () => {
       expect(saved()).toMatchObject({ domain: 'example.test', siteUrl: 'https://example.test/', oauth: { accessToken: 'access-1', refreshToken: 'refresh-1' } })
       expect((await app!.inject({ method: 'GET', url: url + '/bing/status', headers })).json()).toMatchObject({ connected: true, authMethod: 'oauth' })
       expect((await app!.inject({ method: 'GET', url: url + '/bing/sites', headers })).json()).toEqual({ sites: [{ url: 'https://example.test/', verified: true }] })
-      expect(saved().oauth).toMatchObject({ accessToken: 'access-2', refreshToken: 'refresh-2' })
+      // Bing refuses the refresh token that it sends with a renewal, so the first one stays.
+      expect(saved().oauth).toMatchObject({ accessToken: 'access-2', refreshToken: 'refresh-1' })
       await job(url + '/bing/sync', again)
       // A route and doctor say the same as the job, each project with its own way back.
       for (const [project, repair] of [[url, again], [siblingUrl, elsewhere]] as const) {

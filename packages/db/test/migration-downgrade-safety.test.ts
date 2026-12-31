@@ -99,8 +99,8 @@ const REVIEWED_DATA_STATEMENTS: ReadonlyMap<number, readonly RegExp[]> = new Map
   [241, [
     /^CREATE TRIGGER IF NOT EXISTS site_crawl_requests_require_run_(insert|update) BEFORE \1 ON site_crawl_run_requests WHEN NEW\.run_id IS NULL BEGIN SELECT RAISE\(ABORT, 'Site crawl request requires a run'\); END$/i,
   ]],
-  // Only v8 previews ever had v249's table. No release reads it, so none misses it.
-  [250, [
+  // Only v8 previews ever had this table. No release reads it, so none misses it.
+  [249, [
     /^DROP TABLE IF EXISTS gsc_ai_daily_totals$/i,
   ]],
 ])
@@ -288,9 +288,11 @@ const RUN_HOOK_ALLOWLIST: ReadonlySet<number> = new Set([
   // v244 adds only nullable inspection columns, which older writers omit. The
   // hook skips an inspection table a partial legacy database does not have.
   244,
-  // v248 runs v242-v244 again and nothing else, for a database that skipped
-  // them. Each is reviewed above under its own version and safe to repeat.
-  248,
+  // v245 adds one more nullable inspection column in the same guarded way.
+  245,
+  // v251 runs v242-v249 again and nothing else, for a database that skipped
+  // some of them. Each is reviewed above under its own version and safe to repeat.
+  251,
 ])
 
 test(`migrations after v${DOWNGRADE_BASELINE} define no run() hook unless explicitly allowlisted`, () => {

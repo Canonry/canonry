@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { AiVisibilitySetupTrack, VisibilityReportRate, VisibilityReportResponse } from '@canonry/canonry-contracts'
 import {
@@ -10,6 +9,7 @@ import {
 import { heyClient } from '../../api.js'
 import { excludedAnswersFlag, withheldRateLabel, withheldRateReason, type CoverageSignal } from '../../lib/format-helpers.js'
 import { DEFAULT_QUERY_STALE_MS } from '../../queries/query-client.js'
+import { Fold } from '../shared/Fold.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { Button } from '../ui/button.js'
 import { ClassResultTable, CountOf, FeaturedAnswer, FirstResultTable, featuredSetupAnswer } from './FirstResult.js'
@@ -67,7 +67,7 @@ export function CheckResult({ projectName, track, result, isBaseline }: {
     return (
       <div role="alert" className="flex flex-wrap items-center gap-3 text-copy-14 text-primary">
         The result could not be loaded.
-        <Button type="button" variant="secondary" size="sm" onClick={() => { void report.refetch() }}>Try again</Button>
+        <Button type="button" variant="outline" size="lg" onClick={() => { void report.refetch() }}>Try again</Button>
       </div>
     )
   }
@@ -95,39 +95,19 @@ export function CheckResult({ projectName, track, result, isBaseline }: {
           }))}
         />
       )}
-      {isBaseline ? <p className="mt-3 text-copy-13 text-secondary">Later checks are compared with this baseline.</p> : null}
+      {isBaseline ? <p className="mt-3 text-copy-14 text-secondary">Later checks are compared with this baseline.</p> : null}
       {/* The run marks an answer by the brand. In an Advanced project that can contradict the row above. */}
-      {track.runId && !isAdvanced ? <ExampleAnswer runId={track.runId} projectName={projectName} /> : null}
+      {track.runId && !isAdvanced ? <Fold summary="Example answer" lazy className="mt-3"><ExampleAnswer runId={track.runId} projectName={projectName} /></Fold> : null}
     </>
   )
 }
 
-/** One saved answer from the check, read only when someone opens it. */
+/** One saved answer from the check. */
 function ExampleAnswer({ runId, projectName }: { runId: string; projectName: string }) {
-  const [open, setOpen] = useState(false)
-  const run = useQuery({
-    ...getApiV1RunsByIdOptions({ client: heyClient, path: { id: runId } }),
-    enabled: open,
-  })
-  const queries = useQuery({
-    ...getApiV1ProjectsByNameQueriesOptions({ client: heyClient, path: { name: projectName } }),
-    enabled: open,
-  })
-  const featured = run.data
-    ? featuredSetupAnswer(run.data.snapshots ?? [], queryId => queries.data?.find(query => query.id === queryId)?.queryClass)
-    : undefined
-  return (
-    <details className="mt-3" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer py-1 text-label-14 text-link">Example answer</summary>
-      <div className="mt-3 border-t border-default pt-4">
-        {run.isPending
-          ? <p role="status" className="text-copy-14 text-secondary">Loading the answer…</p>
-          : run.isError
-            ? <p role="alert" className="text-copy-14 text-negative">The answer could not be loaded.</p>
-            : featured
-              ? <FeaturedAnswer answer={featured} />
-              : <p className="text-copy-14 text-secondary">This check saved no answer text.</p>}
-      </div>
-    </details>
-  )
+  const run = useQuery({ ...getApiV1RunsByIdOptions({ client: heyClient, path: { id: runId } }) })
+  const queries = useQuery({ ...getApiV1ProjectsByNameQueriesOptions({ client: heyClient, path: { name: projectName } }) })
+  if (run.isPending) return <p role="status">Loading the answer…</p>
+  if (run.isError) return <p role="alert" className="text-negative">The answer could not be loaded.</p>
+  const featured = featuredSetupAnswer(run.data.snapshots ?? [], queryId => queries.data?.find(query => query.id === queryId)?.queryClass)
+  return featured ? <FeaturedAnswer answer={featured} /> : <p>This check saved no answer text.</p>
 }

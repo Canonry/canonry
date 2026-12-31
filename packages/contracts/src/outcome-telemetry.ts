@@ -332,12 +332,18 @@ export function isPublicCatalogModel(value: string, catalog: PublicModelCatalog 
   return false
 }
 
+/** How a connection signs in: Canonry's own app (one click), an app the operator saved, or a service account key. */
+export const CONNECTION_METHODS = ['one_click', 'own_app', 'service_account'] as const
+export const connectionMethodSchema = z.enum(CONNECTION_METHODS)
+export type ConnectionMethod = z.infer<typeof connectionMethodSchema>
+
 export const integrationConnectionPropertiesSchema = z
   .object({
     integration: integrationNameSchema,
     provider: providerNameSchema.optional(),
     action: connectionActionSchema,
     status: connectionStatusSchema,
+    method: connectionMethodSchema.optional(),
     reasonCode: outcomeReasonCodeSchema.optional(),
     errorName: errorNameSchema.optional(),
     target: webhookTargetSchema.optional(),

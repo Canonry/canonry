@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
 
 import {
+  ArrowUpRight,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   House,
@@ -24,6 +26,7 @@ import {
   isPublicDemo,
   heyClient,
   shouldShowDashboardAgentBar,
+  shouldShowDashboardResourceLinks,
   type ApiProject,
   type ApiRun,
 } from './api.js'
@@ -65,6 +68,8 @@ import { useDrawer } from './hooks/use-drawer.js'
 import { ProjectNavigationSlot, useInitialDashboard, WorkspaceProjectName } from './contexts/dashboard-context.js'
 import { Toaster } from './components/layout/Toaster.js'
 import { DemoNotice } from './components/layout/DemoNotice.js'
+import { DOCS_LINKS } from './lib/docs-links.js'
+import { readFeatureTour, subscribeFeatureTour } from './lib/feature-tour.js'
 import { RUNS_STALE_MS } from './queries/query-client.js'
 import { invalidateQueriesForRunKind } from './queries/run-invalidations.js'
 import { formatTrackedRunKind } from './lib/run-labels.js'
@@ -74,6 +79,7 @@ import { Outlet, Link, lazyRouteComponent, useLocation, useNavigate } from '@tan
 const AeroBarHost = lazyRouteComponent(() => import('./components/shared/AeroBar.js'), 'AeroBarHost')
 const EvidenceDrawer = lazyRouteComponent(() => import('./components/layout/EvidenceDetailModal.js'), 'EvidenceDrawer')
 const AnswerMarkdown = lazyRouteComponent(() => import('./components/shared/AnswerMarkdown.js'), 'AnswerMarkdown')
+const FeatureTour = lazyRouteComponent(() => import('./components/setup/FeatureTour.js'), 'FeatureTour')
 
 /** The shortcut of Search, as this computer writes it. */
 const SEARCH_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'
@@ -360,6 +366,7 @@ export function RootLayout() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [editMenuOpen, setEditMenuOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const tourOpen = useSyncExternalStore(subscribeFeatureTour, readFeatureTour, readFeatureTour) !== null
   const searchTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [projectSlot, setProjectSlot] = useState<HTMLDivElement | null>(null)
   const [closedMobileSlot, setClosedMobileSlot] = useState<HTMLDivElement | null>(null)
@@ -566,6 +573,9 @@ export function RootLayout() {
           {isAdmin && <Link to="/settings" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
             <Settings className="sidebar-icon" />Settings
           </Link>}
+          {shouldShowDashboardResourceLinks() && <a href={DOCS_LINKS.home} target="_blank" rel="noopener noreferrer" className="sidebar-link">
+            <BookOpen className="sidebar-icon" aria-hidden="true" />Docs<ArrowUpRight className="ml-auto size-3.5 shrink-0" aria-hidden="true" />
+          </a>}
           <AccountMenu mobile={mobile} onEditMenu={() => setEditMenuOpen(true)} />
         </div>
       </div>
@@ -783,6 +793,7 @@ export function RootLayout() {
       ) : null}
 
       <RunNotificationObserver />
+      {tourOpen && <Suspense fallback={null}><FeatureTour /></Suspense>}
       <Toaster />
     </div>
     </Dialog.Root>

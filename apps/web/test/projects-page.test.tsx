@@ -84,14 +84,14 @@ test('routes /projects to Overview Table view and opens Add a project without st
   expect(requests.filter(request => request.method !== 'GET' && request.path !== '/api/v1/telemetry/onboarding')).toEqual([])
 })
 
-test('redirects an empty portfolio to Set up Canonry without starting work', async () => {
+test('redirects an empty portfolio to the first setup without starting work', async () => {
   const requests: Array<{ path: string; method: string }> = []
   const restore = mockPortfolioRoutes([], requests)
   onTestFinished(restore)
   const { router } = await renderProjects(undefined, true)
 
   await waitFor(() => expect(router.state.location.pathname).toBe('/setup'))
-  expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Set up your first project' })).toBeTruthy()
   expect(screen.getByLabelText('Website URL')).toBeTruthy()
   expect(requests.filter(request => request.method !== 'GET' && request.path !== '/api/v1/telemetry/onboarding')).toEqual([])
 })
@@ -139,7 +139,7 @@ test('does not offer project creation in a read-only empty state', async () => {
     readOnly: true,
   }
   await renderProjects(readOnlyKey, true)
-  expect(await screen.findByRole('heading', { name: 'Set up Canonry is for administrators' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: 'Setup is for administrators' })).toBeTruthy()
   expect(screen.queryByLabelText('Website URL')).toBeNull()
   expect(screen.queryByRole('link', { name: 'Add a project' })).toBeNull()
 

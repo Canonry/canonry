@@ -1,3 +1,5 @@
+import { googleClientOfConnection, type GoogleClient } from '@canonry/canonry-integration-google'
+import { googleSignInService } from './google-sign-in-service.js'
 import type {
   CanonryConfig,
   GoogleConnectionConfigEntry,
@@ -10,14 +12,22 @@ function ensureConnections(config: CanonryConfig): GoogleConnectionConfigEntry[]
   return config.google.connections
 }
 
-export function getGoogleAuthConfig(config: CanonryConfig): {
+export interface GoogleAuthConfig {
   clientId?: string
   clientSecret?: string
-} {
+}
+
+/** The app saved in Settings. */
+export function getGoogleAuthConfig(config: CanonryConfig): GoogleAuthConfig {
   return {
     clientId: config.google?.clientId,
     clientSecret: config.google?.clientSecret,
   }
+}
+
+/** The client of the app that a connection signed in with, or that a new sign-in could use. Null when this server has none. */
+export function connectionGoogleClient(config: CanonryConfig, connection: GoogleConnectionConfigEntry | undefined): GoogleClient | null {
+  return googleClientOfConnection(connection, getGoogleAuthConfig(config), googleSignInService())
 }
 
 export function setGoogleAuthConfig(

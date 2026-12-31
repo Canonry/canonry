@@ -16,7 +16,7 @@ const REFUSED_DASHBOARD_READS: Readonly<Record<string, readonly string[]>> = {
     '/api/v1/projects/:name/gtm/accounts/:accountId/containers', '/api/v1/projects/:name/gtm/accounts/:accountId/containers/:containerId/workspaces',
   ],
   'Prepares an action, and the demo refuses every action': [
-    '/api/v1/projects/:name/discover/sessions/:id/promote', '/api/v1/projects/:name/run-admission',
+    '/api/v1/projects/:name/discover/sessions/:id/promote', '/api/v1/projects/:name/google/connections/:type/sign-ins', '/api/v1/projects/:name/run-admission',
     '/api/v1/projects/:name/run-preview', '/api/v1/projects/:name/sentiment/backfill-preview', '/api/v1/projects/:name/gbp/reviews/attempt',
   ],
   'Belongs to the live Aero agent; the demo plays a scripted preview': [

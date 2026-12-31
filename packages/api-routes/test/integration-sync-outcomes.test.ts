@@ -166,9 +166,17 @@ describe('search_console sitemap_submit outcome', () => {
 describe('search_console inspect outcome', () => {
   it('reports a single inspection, an expired token and an unselected property', async () => {
     ctx.googleConnections.push(gscConnection([FULL_SCOPE]))
-    globalThis.fetch = async () => new Response(JSON.stringify({ inspectionResult: { indexStatusResult: { verdict: 'PASS' } } }), { status: 200 })
+    globalThis.fetch = async () => new Response(JSON.stringify({ inspectionResult: {
+      indexStatusResult: { verdict: 'PASS', lastCrawlTime: NOW },
+      richResultsResult: { detectedItems: [{ richResultType: '', items: [{ name: 'Ana', issues: [{ issueMessage: 'Bad date', severity: 'WARNING' }] }] }] },
+    } }), { status: 200 })
     const inspected = await ctx.app.inject({
       method: 'POST', url: '/api/v1/projects/harborline/google/gsc/inspect', headers: CLI, payload: { url: 'https://example.com/a' },
+    })
+    // A malformed answer is saved as unknown. It does not fail the inspection.
+    globalThis.fetch = async () => Response.json({ inspectionResult: { richResultsResult: { detectedItems: {} } } })
+    const malformed = await ctx.app.inject({
+      method: 'POST', url: '/api/v1/projects/harborline/google/gsc/inspect', headers: CLI, payload: { url: 'https://example.com/b' },
     })
     globalThis.fetch = async () => new Response('', { status: 401 })
     const expired = await ctx.app.inject({
@@ -179,9 +187,17 @@ describe('search_console inspect outcome', () => {
       method: 'POST', url: '/api/v1/projects/harborline/google/gsc/inspect', headers: CLI, payload: { url: 'https://example.com/a' },
     })
 
-    expect([inspected.statusCode, expired.statusCode, unselected.statusCode]).toEqual([200, 403, 400])
+    expect([inspected.statusCode, malformed.statusCode, expired.statusCode, unselected.statusCode]).toEqual([200, 200, 403, 400])
+    expect(malformed.json()).toMatchObject({ richResults: [], richResultIssues: null })
+    // The answer and the saved row both keep the problem Google named.
+    const problem = { richResultType: '', message: 'Bad date', severity: 'WARNING' }
+    expect(inspected.json()).toMatchObject({ richResultIssues: [{ ...problem, itemCount: 1, itemNames: ['Ana'] }] })
+    const grouped = await ctx.app.inject({ url: '/api/v1/projects/harborline/google/gsc/rich-result-issues', headers: CLI })
+    expect(grouped.json()).toMatchObject({ pagesChecked: 1, issues: [{ ...problem, affectedPages: 1, pages: [{ url: 'https://example.com/a', crawlTime: NOW }] }] })
+    const succeeded = { feature: 'search_console', operation: 'inspect', status: 'succeeded', durationBucket: 'under_1s', counts: { urls: 1 } }
     expect(ctx.outcomes.map((event) => event.properties)).toEqual([
-      { feature: 'search_console', operation: 'inspect', status: 'succeeded', durationBucket: 'under_1s', counts: { urls: 1 } },
+      succeeded,
+      succeeded,
       { feature: 'search_console', operation: 'inspect', status: 'failed', reasonCode: 'INVALID_CREDENTIALS', errorName: 'GoogleApiError', durationBucket: 'under_1s' },
       { feature: 'search_console', operation: 'inspect', status: 'failed', reasonCode: 'PROPERTY_NOT_FOUND', durationBucket: 'under_1s' },
     ])
@@ -351,7 +367,7 @@ describe('ga4 sync outcome', () => {
   const ENDED_ELSEWHERE = 'he Google sign-in ended. Reconnect Google Analytics 4 from the project that made the connection, which is another project with this domain. '
     + 'From the CLI: `canonry google connect <project> --type ga4`. The saved data and property stay.'
   const APP_REFUSED = 'he stored Google credentials are no longer valid (token refresh failed: invalid_client). '
-    + `Make sure that the client ID and secret of the Google app are correct. ${RECONNECT}`
+    + `If you use your own Google app, make sure that its client ID and secret are correct. ${RECONNECT}`
   const UNAUTHENTICATED = { error: { code: 401, message: 'Request had invalid authentication credentials.', status: 'UNAUTHENTICATED' } }
   const refusedReport = (body: object) => `GA4 API authentication failed — check service account permissions. ${JSON.stringify(body)}`
 

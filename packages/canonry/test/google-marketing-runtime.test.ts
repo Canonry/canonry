@@ -268,7 +268,7 @@ describe('Google marketing live reads', () => {
       expires_in: number
       token_type: string
     }>()
-    const refresh = vi.fn(async (_clientId: string, _clientSecret: string, refreshToken: string) => {
+    const refresh = vi.fn(async (_client: unknown, refreshToken: string) => {
       if (refreshToken === 'ads-refresh-token') {
         refreshStarted.resolve()
         return releaseOldRefresh.promise
@@ -435,7 +435,7 @@ describe('Google marketing live reads', () => {
       expires_in: number
       token_type: string
     }>()
-    const refresh = vi.fn(async (_clientId: string, _clientSecret: string, refreshToken: string) => {
+    const refresh = vi.fn(async (_client: unknown, refreshToken: string) => {
       if (refreshToken === 'gtm-refresh-token') {
         refreshStarted.resolve()
         return releaseOldRefresh.promise

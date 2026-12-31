@@ -34,7 +34,8 @@ export type SettingAgentHelp =
   | { available: false; reason: string }
 
 const SIGN_IN = 'I sign in myself: give me the link to open in my browser, and go on when I say it is done.'
-const GOOGLE_APP = 'If Canonry says Google sign-in is not configured, stop and send me to Settings, Data sources, Google first.'
+const GOOGLE_APP = 'This needs my own Google app. If Canonry says Google sign-in is not configured, stop and send me to Settings, Data sources, Your own Google app first.'
+const REFUSED = 'If Canonry refuses a step, stop and tell me what it said.'
 const NO_PAID_SEARCH = 'Changing the account or its settings buys nothing. Do not start an update: each one is billed.'
 
 /** A project or id as one shell word. */
@@ -68,15 +69,82 @@ function engineConnection(name: string): SettingAgentTask {
   }
 }
 
+const REUSE_ACCOUNT = 'If it is not connected, check first whether another website here already has a Google account I can use, and ask me which one. Otherwise start the sign-in.'
+const FIRST_SYNC = 'then start its first sync and tell me whether it worked.'
+
+function searchConsole(project: string, ask: string): SettingAgentTask {
+  return {
+    ask,
+    commands: [
+      `cnry google status ${project} --format json`,
+      `cnry google sign-ins ${project} --type gsc --format json`,
+      `cnry google connect ${project} --type gsc --from-project <project>`,
+      `cnry google connect ${project} --type gsc`,
+      `cnry google properties ${project} --format json`,
+      `cnry google set-property ${project} <url>`,
+      `cnry google sync ${project} --wait`,
+    ],
+    tools: ['canonry_google_connections_list', 'canonry_google_sign_ins', 'canonry_google_reuse_sign_in', 'canonry_gsc_connect', 'canonry_gsc_properties', 'canonry_gsc_set_property', 'canonry_gsc_sync'],
+    steps: [REUSE_ACCOUNT, SIGN_IN, `List the properties and let me pick one, ${FIRST_SYNC}`, REFUSED],
+  }
+}
+
+function googleAnalytics(project: string, ask: string): SettingAgentTask {
+  return {
+    ask,
+    commands: [
+      `cnry ga status ${project} --format json`,
+      `cnry google sign-ins ${project} --type ga4 --format json`,
+      `cnry google connect ${project} --type ga4 --from-project <project>`,
+      `cnry google connect ${project} --type ga4`,
+      `cnry ga properties ${project} --format json`,
+      `cnry ga connect ${project} --property-id <id>`,
+      `cnry ga sync ${project}`,
+    ],
+    tools: ['canonry_ga_status', 'canonry_google_sign_ins', 'canonry_google_reuse_sign_in', 'canonry_ga_oauth_start', 'canonry_ga_properties', 'canonry_ga_connect', 'canonry_ga_sync'],
+    steps: [REUSE_ACCOUNT, SIGN_IN, `List the properties and let me pick one, ${FIRST_SYNC}`, REFUSED],
+  }
+}
+
+function bingWebmasterTools(project: string, ask: string): SettingAgentTask {
+  return {
+    ask,
+    commands: [
+      `cnry bing status ${project} --format json`,
+      `cnry bing connect ${project} --use-saved-key`,
+      `cnry bing connect ${project} --sign-in`,
+      `cnry bing sites ${project} --format json`,
+      `cnry bing set-site ${project} <url>`,
+      `cnry bing sync ${project} --wait`,
+    ],
+    tools: ['canonry_bing_status', 'canonry_bing_connect', 'canonry_bing_sign_in', 'canonry_bing_sites', 'canonry_bing_set_site', 'canonry_bing_sync'],
+    steps: ['Use the key saved in Settings if there is one. Otherwise start the sign-in and give me the link to open in my browser.', `If no site is selected, list the sites and let me pick one, ${FIRST_SYNC}`, REFUSED],
+    secret: 'API key',
+  }
+}
+
+function googleForProject(): SettingAgentTask {
+  const search = searchConsole('<project>', '')
+  const analytics = googleAnalytics('<project>', '')
+  return {
+    ask: 'Connect Google Search Console and Google Analytics to a project. Ask me which project first',
+    commands: ['cnry project list --format json', ...search.commands, ...analytics.commands],
+    tools: ['canonry_projects_list', ...new Set([...search.tools, ...analytics.tools])],
+    steps: ['Do one after the other.', ...search.steps!],
+  }
+}
+
 const WORKSPACE_TASKS: Record<string, SettingAgentTask> = {
-  's-google': {
-    ask: 'Set up the Google sign-in app that Search Console, Analytics, Business Profile, Ads and Tag Manager share',
+  's-google': googleForProject(),
+  's-google-app': {
+    ask: 'Set up my own Google app, for sitemaps, indexing, Business Profile, Ads and Tag Manager',
     commands: ['cnry settings --format json', 'cnry settings google --client-id <id> --client-secret <secret> --target server'],
     tools: [],
-    steps: ['Walk me through creating the OAuth client in Google Cloud if I do not have one.'],
+    steps: ['Walk me through creating the OAuth client in Google Cloud if I do not have one.', 'Once it is saved, new Google sign-ins use my app instead of connect.canonry.ai. Tell me that before you save it.'],
     secret: 'client secret',
   },
-  's-bing': {
+  's-bing': bingWebmasterTools('<project>', 'Connect Bing Webmaster Tools to a project. Ask me which project first'),
+  's-bing-key': {
     ask: 'Save the Bing Webmaster Tools API key that every project can use',
     commands: ['cnry settings --format json', 'cnry settings bing --api-key <key>'],
     tools: [],
@@ -234,25 +302,9 @@ function projectTasks(project: string): Record<string, SettingAgentTask> {
       tools: ['canonry_measurement_setup', 'canonry_measurement_discovery', 'canonry_measurement_draft_get', 'canonry_measurement_draft_targets', 'canonry_measurement_draft_groups', 'canonry_measurement_draft_assignments', 'canonry_measurement_draft_action'],
       steps: ['Work in the draft. Show me its Properties, queries and requests per check, and publish only after I approve.'],
     },
-    'c-gsc': {
-      ask: 'Connect Google Search Console, or change its property if it is already connected',
-      commands: [`cnry google status ${project} --format json`, `cnry google connect ${project} --type gsc`, `cnry google properties ${project} --format json`, `cnry google set-property ${project} <url>`],
-      tools: ['canonry_google_connections_list', 'canonry_gsc_connect', 'canonry_gsc_properties', 'canonry_gsc_set_property'],
-      steps: [GOOGLE_APP, SIGN_IN, 'List the properties and let me pick one.'],
-    },
-    'c-ga': {
-      ask: 'Connect Google Analytics, or change its property if it is already connected',
-      commands: [`cnry ga status ${project} --format json`, `cnry google connect ${project} --type ga4`, `cnry ga properties ${project} --format json`, `cnry ga connect ${project} --property-id <id>`],
-      tools: ['canonry_ga_status', 'canonry_ga_oauth_start', 'canonry_ga_properties', 'canonry_ga_connect'],
-      steps: [GOOGLE_APP, SIGN_IN, 'List the properties and let me pick one.'],
-    },
-    'c-bing': {
-      ask: 'Connect Bing Webmaster Tools, or change its site if it is already connected',
-      commands: [`cnry bing status ${project} --format json`, `cnry bing connect ${project} --use-saved-key`, `cnry bing connect ${project} --sign-in`, `cnry bing sites ${project} --format json`, `cnry bing set-site ${project} <url>`],
-      tools: ['canonry_bing_status', 'canonry_bing_connect', 'canonry_bing_sign_in', 'canonry_bing_sites', 'canonry_bing_set_site'],
-      steps: ['Use the key saved in Settings if there is one. Otherwise start the sign-in and give me the link to open in my browser.', 'List the sites and let me pick one.'],
-      secret: 'API key',
-    },
+    'c-gsc': searchConsole(project, 'Connect Google Search Console, or change its property if it is already connected'),
+    'c-ga': googleAnalytics(project, 'Connect Google Analytics, or change its property if it is already connected'),
+    'c-bing': bingWebmasterTools(project, 'Connect Bing Webmaster Tools, or change its site if it is already connected'),
     'c-gbp': {
       ask: 'Connect Google Business Profile, or choose which locations it reads',
       commands: [`cnry gbp connect ${project}`, `cnry gbp locations discover ${project} --no-select-new`, `cnry gbp locations ${project} --format json`, `cnry gbp locations select ${project} --location <location>`],
@@ -357,6 +409,10 @@ const DASHBOARD_ONLY: Record<string, string> = {
   'v-queries': 'Your agent can’t change this yet. It is set in Canonry Embed.',
   'v-look': 'Your agent can’t change this yet. It is set in Canonry Embed.',
 }
+/** The same for Settings of the whole install. */
+const WORKSPACE_ONLY: Record<string, string> = {
+  'y-password': 'Set the password yourself, so it never enters a chat.',
+}
 const HOSTED_ONLY_HERE = 'Your agent can’t change this on a hosted Canonry yet. Change it here.'
 
 /** Rows that need no prompt: each of these is itself a way to connect an agent, or a list of links. */
@@ -384,7 +440,8 @@ function rowUrl(rowId: string, { projectName, instanceUrl }: SettingAgentScope):
 
 /** The prompt for one row, why there is none, or null for a row that needs neither. */
 export function settingAgentHelp(rowId: string, scope: SettingAgentScope): SettingAgentHelp | null {
-  if (scope.projectName !== undefined && Object.hasOwn(DASHBOARD_ONLY, rowId)) return { available: false, reason: DASHBOARD_ONLY[rowId]! }
+  const byHand = scope.projectName === undefined ? WORKSPACE_ONLY : DASHBOARD_ONLY
+  if (Object.hasOwn(byHand, rowId)) return { available: false, reason: byHand[rowId]! }
   const task = settingAgentTask(rowId, scope.projectName)
   if (!task) return null
   if (!scope.commandLine && task.tools.length === 0) return { available: false, reason: HOSTED_ONLY_HERE }
@@ -412,7 +469,7 @@ ${[tools, commands].filter(Boolean).join('\n\n')}
 
 ${steps.map((step, index) => `${index + 1}. ${step}`).join('\n')}
 
-${secret}Do not start checks, scans or syncs, or change anything else, unless I ask.
+${secret}Do not start any other check, scan or sync, or change anything else, unless I ask.
 
 This setting in the dashboard: ${rowUrl(rowId, scope)}`,
   }

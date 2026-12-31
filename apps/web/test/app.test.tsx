@@ -313,8 +313,9 @@ test('settings route loads connection details while retaining integration and se
   expect(html).toMatch(/AI engines/)
   expect(html).toMatch(/Loading connections/)
   expect(await renderApp('/settings#service-health')).toMatch(/Both answered in the last minute/)
-  // Settings links open the Google OAuth editor separately from host configuration.
-  expect(await renderApp('/settings#google')).toMatch(/Save Google OAuth app/)
+  // Settings links open the Google sign-in and your own app separately from host configuration.
+  expect(await renderApp('/settings#google')).toMatch(/Google Search Console and Analytics/)
+  expect(await renderApp('/settings#google-app')).toMatch(/Save Google OAuth app/)
   // The config folder is named by how it is chosen, since a server can start with CANONRY_CONFIG_DIR.
   const host = await renderApp('/settings#self-hosting')
   expect(host).toMatch(/Where things are stored/)
@@ -350,8 +351,7 @@ test('setup resumes at queries when a durable project has no query basket', asyn
     fixture.dashboard.runs = []
   })
 
-  expect(html).toMatch(/setup-queries-heading">Add queries</)
-  expect(html).toMatch(/Add queries/)
+  expect(html).toMatch(/id="setup-queries-heading"[^>]*>Add queries</)
 })
 
 test('setup requires a configured provider before continuing and offers inline key entry', async () => {

@@ -114,20 +114,23 @@ test('with nothing connected all rows are under Not connected, and adding a loca
   await waitFor(() => expect(writes[0]?.body).toEqual({ apiKey: 'local-test-key', baseUrl: 'http://localhost:11434/v1' }))
 })
 
-test('groups connected and unconfigured answer services into Connected and Not connected sections', async () => {
+test('lists connected engines first, then every other engine in setup order with nothing folded away', async () => {
   const kind = ProviderKinds['answer-service']
+  const off = { configured: false, apiKeyConfigured: false }
   const writes = renderConnections([
-    connectionFixture({ configured: false, apiKeyConfigured: false }),
-    connectionFixture({ name: 'exa', displayName: 'Exa', kind, configured: false, apiKeyConfigured: false }),
+    connectionFixture({ name: 'local', displayName: 'Local', ...off }),
+    connectionFixture({ name: 'exa', displayName: 'Exa', kind, ...off }),
+    connectionFixture({ name: 'dataforseo', displayName: 'DataForSEO', kind, ...off }),
+    connectionFixture({ name: 'gemini', displayName: 'Gemini', ...off }),
     connectionFixture({ name: 'parallel', displayName: 'Parallel', kind }),
+    connectionFixture({ name: 'cdp:chatgpt', displayName: 'ChatGPT (Browser)', mode: 'browser' }),
   ], { router: true })
   const connected = (await screen.findByRole('heading', { name: 'Connected' })).closest('section')!
   const notConnected = screen.getByRole('heading', { name: 'Not connected' }).closest('section')!
-  expect(within(connected).getByText('Parallel')).toBeTruthy()
-  expect(within(connected).queryByText('Exa')).toBeNull()
-  expect(within(connected).queryByText('OpenAI')).toBeNull()
-  expect(within(notConnected).getByText('OpenAI')).toBeTruthy()
-  expect(within(notConnected).getByText('Exa')).toBeTruthy()
+  const rows = (section: HTMLElement) => [...section.querySelectorAll('div[id^="e-"]')].map(row => row.id)
+  expect(rows(connected)).toEqual(['e-parallel', 'e-cdp:chatgpt'])
+  expect(rows(notConnected)).toEqual(['e-gemini', 'e-dataforseo', 'e-exa', 'e-local'])
+  expect(notConnected.querySelector('details')).toBeNull()
 
   fireEvent.click((await connectionRow('exa')).querySelector('button')!)
   const editor = await within(await connectionRow('exa')).findByRole('region')
@@ -347,18 +350,15 @@ test('a new local connection leads with its required Base URL and saves each quo
     compact
     providerName="local"
     defaultModel="llama3"
-    leadingField={<div><label htmlFor="setup-provider">Provider to connect</label><select id="setup-provider" defaultValue="local"><option value="local">Local</option></select></div>}
     onSaved={onSaved}
   />)
 
   // Reading and keyboard order reach the field a local server needs before the key it rarely does.
-  const provider = screen.getByRole('combobox', { name: 'Provider to connect' })
   const baseUrl = screen.getByRole('textbox', { name: 'Base URL' })
   const apiKey = screen.getByLabelText('API key (optional)')
-  expect(provider.compareDocumentPosition(baseUrl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(baseUrl.compareDocumentPosition(apiKey) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
-  fireEvent.click(screen.getByText('Advanced provider settings'))
+  fireEvent.click(screen.getByText('Model and limits'))
   expect(screen.getByRole('textbox', { name: 'Model (optional)', description: 'Default model: llama3' })).toBeTruthy()
   const quota = screen.getByRole('group', { name: 'Quota (optional)' })
   fireEvent.change(baseUrl, { target: { value: 'http://localhost:11434/v1' } })
@@ -372,8 +372,7 @@ test('a new local connection leads with its required Base URL and saves each quo
 })
 
 test('a provider with no known default model says the provider default applies', () => {
-  renderNewConnection(<ProviderConfigForm compact providerName="perplexity" onSaved={vi.fn()} />)
-  fireEvent.click(screen.getByText('Advanced provider settings'))
+  renderNewConnection(<ProviderConfigForm providerName="perplexity" onSaved={vi.fn()} />)
   expect(screen.getByRole('textbox', { name: 'Model (optional)', description: 'Leave blank to use the provider’s default model.' })).toBeTruthy()
 })
 

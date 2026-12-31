@@ -1,10 +1,13 @@
 /** What the named-account read said. `unused`: the install has no accounts, or refused the read. `none`: no answer came. */
 export type AccountAnswer = 'signed-in' | 'signed-out' | 'unused' | 'none'
-/** What the older shared-password read said. `first-run`: no password exists yet. `none`: no answer came. */
-export type SessionAnswer = 'signed-in' | 'signed-out' | 'first-run' | 'refused' | 'none'
+/**
+ * What the older shared-password read said. `local`: no password exists yet, and this browser, on the server's own
+ * machine, needs none. `first-run`: no password exists yet and one is needed. `none`: no answer came.
+ */
+export type SessionAnswer = 'signed-in' | 'signed-out' | 'local' | 'first-run' | 'refused' | 'none'
 
 export type GateStep =
-  | 'open-account' | 'open-embed' | 'check-access' | 'use-setup-link' | 'ask-again'
+  | 'open-account' | 'open-embed' | 'check-access' | 'use-setup-link' | 'open-locally' | 'ask-again'
   | 'account-form' | 'setup-form' | 'password-form'
 
 /**
@@ -17,6 +20,7 @@ export function gateStep(account: AccountAnswer, session: SessionAnswer, embed: 
   if (account === 'signed-out') return 'account-form'
   if (session === 'none') return 'ask-again'
   if (session === 'signed-in') return embed ? 'open-embed' : 'check-access'
+  if (session === 'local') return setupLink ? 'use-setup-link' : 'open-locally'
   if (session === 'first-run') return setupLink ? 'use-setup-link' : 'setup-form'
   // An install with accounts answers "signed out" here to everyone, so only
   // the account answer can say which form is the right one.

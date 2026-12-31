@@ -209,6 +209,21 @@ export type VercelTrafficEnvironment = z.infer<typeof vercelTrafficEnvironmentSc
 export const VercelTrafficEnvironments = vercelTrafficEnvironmentSchema.enum
 
 /**
+ * Path prefixes whose detail is never stored (`/checkout`, `/account`). A
+ * request below one is kept as `<prefix>/*`, without what its query string held
+ * apart from `utm_*`. "/" alone is refused: it would hide the whole site.
+ */
+export const trafficPrivatePathsSchema = z.array(
+  z.string().max(200, 'A private path can hold at most 200 characters')
+    .regex(/^(?:\/\.*[^\s?#*%;\\/.][^\s?#*%;\\/]*)+\/?$/, 'A private path must start with "/", name a part of the site, and hold no empty or dot segment, space, escape or "?", "#", "*", ";", "\\"'),
+).max(50, 'At most 50 private paths')
+
+/** One spelling per prefix: no trailing slash, no repeats. */
+export function normalizePrivatePaths(paths: readonly string[]): string[] {
+  return [...new Set(paths.map(path => path.replace(/\/+$/, '')))]
+}
+
+/**
  * Persisted in `traffic_sources.configJson` for `sourceType = 'vercel'`.
  * The Vercel API token lives in `~/.canonry/config.yaml`, never here.
  */
@@ -218,6 +233,8 @@ export const vercelTrafficSourceConfigSchema = z.object({
   /** Vercel team or account id: the org that owns the project. */
   teamId: z.string().min(1),
   environment: vercelTrafficEnvironmentSchema,
+  /** Prefixes stored without the detail below them. Absent on older rows: none. */
+  privatePaths: trafficPrivatePathsSchema.optional(),
 })
 export type VercelTrafficSourceConfig = z.infer<typeof vercelTrafficSourceConfigSchema>
 
@@ -287,6 +304,11 @@ export const trafficConnectVercelRequestSchema = z.object({
   /** Which deployment environment's request logs to pull. Default: `production`. */
   environment: vercelTrafficEnvironmentSchema.optional(),
   displayName: z.string().min(1).optional(),
+  /**
+   * Path prefixes stored without the detail below them. Omitted on a
+   * reconnect: the stored list stays. An empty list clears it.
+   */
+  privatePaths: trafficPrivatePathsSchema.optional(),
 })
 export type TrafficConnectVercelRequest = z.infer<typeof trafficConnectVercelRequestSchema>
 

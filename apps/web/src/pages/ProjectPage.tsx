@@ -215,8 +215,10 @@ export function patchProjectDashboardCache(
 
 function SearchConsoleSection({
   projectName,
+  projectDomain,
 }: {
   projectName: string
+  projectDomain: string
 }) {
   const tabsId = useId()
   const queryClient = useQueryClient()
@@ -501,7 +503,7 @@ function SearchConsoleSection({
 
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${workspace}`} tabIndex={0}>
       {workspace === 'google' && (
-        <GscSection projectName={projectName} refreshNonce={workspaceRefreshNonce} />
+        <GscSection projectName={projectName} projectDomain={projectDomain} refreshNonce={workspaceRefreshNonce} />
       )}
 
       {workspace === 'bing' && (
@@ -2501,7 +2503,7 @@ function ProjectPageContent({
         // self-gates on the connection and renders its own empty state.
         <GbpSection projectName={model.project.name} projectId={model.project.id} projectDomain={model.project.canonicalDomain} hasPageTitle={Boolean(sectionTitle)} />
       ) : tab === 'search-console' ? (
-        <SearchConsoleSection projectName={model.project.name} />
+        <SearchConsoleSection projectName={model.project.name} projectDomain={model.project.canonicalDomain} />
       ) : null}
     </div>
     </PageHeadTarget.Provider>

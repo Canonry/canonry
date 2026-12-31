@@ -1,12 +1,102 @@
 import { z } from 'zod'
 import { BATCH_ITEM_SENT_DESCRIPTION, batchItemErrorCodeSchema } from './batch-item-errors.js'
 import { localBlockReasonSchema } from './discoverability.js'
+import { gscRichResultIssueSchema } from './gsc-rich-results.js'
 import { fraction, percent } from './ratio-unit.js'
 import { linearTrendSchema } from './statistics.js'
 import { WINDOW_SETS } from './time-window.js'
 
 export const googleConnectionTypeSchema = z.enum(['gsc', 'ga4', 'gbp'])
 export type GoogleConnectionType = z.infer<typeof googleConnectionTypeSchema>
+
+/**
+ * The Google app that a connection signed in with: the one saved in Settings
+ * (`own`), or Canonry's (`canonry`), whose secret stays with Canonry's sign-in
+ * service. A token works only with the app that asked for it.
+ */
+export const googleAppSchema = z.enum(['own', 'canonry'])
+export const GoogleApps = googleAppSchema.enum
+export type GoogleApp = z.infer<typeof googleAppSchema>
+
+/** The name of each source as people know it. */
+export const GOOGLE_SOURCE_NAMES: Record<GoogleConnectionType, string> = {
+  gsc: 'Search Console',
+  ga4: 'Google Analytics',
+  gbp: 'Google Business Profile',
+}
+
+/** The sources that Google lets Canonry's own app read, for everyone. */
+export const CANONRY_GOOGLE_APP_SOURCES: readonly GoogleConnectionType[] = ['gsc', 'ga4']
+
+/** Built, but waiting for Google's approval, so off unless a test build asks for them. An approved one moves to the list above. None waits now. */
+export const CANONRY_GOOGLE_APP_PREVIEW_SOURCES: readonly GoogleConnectionType[] = []
+
+/** The sources Canonry's own app offers here. `preview` is a comma-separated list from the environment. Naming an approved source changes nothing. */
+export function canonryGoogleAppSources(preview = ''): GoogleConnectionType[] {
+  const asked = preview.split(',').map(name => name.trim()).filter(name => name !== '')
+  const known = [...CANONRY_GOOGLE_APP_SOURCES, ...CANONRY_GOOGLE_APP_PREVIEW_SOURCES]
+  const wrong = asked.find(name => !known.some(source => source === name))
+  if (wrong !== undefined) throw new Error(`"${wrong}" is not a Google source to preview. Use ${known.join(', ')}.`)
+  return known.filter(source => CANONRY_GOOGLE_APP_SOURCES.includes(source) || asked.includes(source))
+}
+
+/** The public service that holds the secret of Canonry's own Google app (`apps/connect`). */
+export const CANONRY_GOOGLE_SIGN_IN_SERVICE = 'https://connect.canonry.ai'
+
+/**
+ * The app a new sign-in uses, or why there is none. The saved app always
+ * wins, because it can ask for more access. The sign-in service sends tokens
+ * only to a safe address (`isGoogleSignInReturnAddress`).
+ */
+export function googleAppForSignIn(
+  ownApp: boolean,
+  canonryApp: boolean,
+  safeAddress: boolean,
+): 'own' | 'canonry' | 'needs-safe-address' | 'missing' {
+  if (ownApp) return 'own'
+  if (!canonryApp) return 'missing'
+  return safeAddress ? 'canonry' : 'needs-safe-address'
+}
+
+/** The app whose client a source's calls need: the one its connection used, or the one a new sign-in could use. */
+export function googleAppOfConnection(connected: boolean, usedApp: GoogleApp | undefined, ownApp: boolean): GoogleApp {
+  if (connected) return usedApp ?? 'own'
+  return ownApp ? 'own' : 'canonry'
+}
+
+/** True for localhost, 127.x.x.x and ::1: the address names the computer it is opened on. */
+export function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (normalized === 'localhost' || normalized === '::1') return true
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)
+}
+
+/** Plain http on this computer, which no other computer can read. */
+export function isLoopbackHttpUrl(url: string): boolean {
+  const parsed = URL.parse(url)
+  return parsed !== null && parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)
+}
+
+/** Whether a Google sign-in may return to this address: https anywhere, or this computer. */
+export function isSafeSignInAddress(url: string): boolean {
+  return URL.parse(url)?.protocol === 'https:' || isLoopbackHttpUrl(url)
+}
+
+/**
+ * Whether the sign-in service may send a sign-in back here: Canonry's own
+ * Google callback at a safe address, with nothing else in the URL.
+ */
+export function isGoogleSignInReturnAddress(url: string): boolean {
+  return isSignInReturnAddress(url, '/google/callback')
+}
+
+/** The rule above for any provider's callback path. */
+export function isSignInReturnAddress(url: string, callbackPath: string): boolean {
+  const parsed = URL.parse(url)
+  return parsed !== null && isSafeSignInAddress(url)
+    && !parsed.username && !parsed.password && !url.includes('?') && !url.includes('#')
+    && parsed.pathname.endsWith(callbackPath)
+}
 
 export const googleConnectionDtoSchema = z.object({
   id: z.string(),
@@ -15,11 +105,21 @@ export const googleConnectionDtoSchema = z.object({
   propertyId: z.string().nullable().optional(),
   sitemapUrl: z.string().nullable().optional(),
   grantId: z.uuid().optional().describe('Non-secret identifier that changes when Google is reauthorized. Older connections may omit it.'),
+  googleApp: googleAppSchema.optional().describe("The Google app this connection signed in with: own (saved in Settings) or canonry (built in, read-only)."),
   scopes: z.array(z.string()).default([]),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
 export type GoogleConnectionDto = z.infer<typeof googleConnectionDtoSchema>
+
+/** A Google sign-in of another website that this project can use too. Canonry stores no email address, so its websites name it. */
+export const googleReusableSignInSchema = z.object({
+  project: z.string().describe('The project to name in fromProject.'),
+  websites: z.array(z.string()).min(1).describe('Every website that already uses this sign-in.'),
+}).strict()
+export type GoogleReusableSignIn = z.infer<typeof googleReusableSignInSchema>
+export const googleReusableSignInListSchema = z.object({ signIns: z.array(googleReusableSignInSchema) }).strict()
+export type GoogleReusableSignInList = z.infer<typeof googleReusableSignInListSchema>
 
 /** Browser hand-off for Search Console, Analytics, or Business Profile OAuth. No token is returned. */
 export const googleOAuthStartResponseSchema = z.object({
@@ -625,6 +725,13 @@ export const gscUrlInspectionDtoSchema = z.object({
   lastCrawlResult: z.string().nullable().optional(),
   isMobileFriendly: z.boolean().nullable().optional(),
   richResults: z.array(z.string()).default([]),
+  /**
+   * The rich result problems Google names on this page, worst first. Null when
+   * the inspection does not say: it was saved before Canonry kept them, Google
+   * has not crawled the page, or the details could not be read. Never "no
+   * problems", which is an empty list. A server older than the field omits it.
+   */
+  richResultIssues: z.array(gscRichResultIssueSchema).nullable().optional(),
   // Spec gap: server has returned `referringUrls` since the GSC inspect
   // route shipped (see google.ts handler at /gsc/inspect + /gsc/inspections),
   // but the schema dropped the field so the generated TS client (and

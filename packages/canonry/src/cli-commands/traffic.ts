@@ -1,6 +1,6 @@
 import { parseDecimalInteger, TrafficLogFormats, trafficLogFormatSchema, WINDOW_SETS } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
-import { getBoolean, getString, parseIntegerOption, requirePositional, requireProject, requireStringOption, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
+import { getBoolean, getString, getStringArray, multiStringOption, parseIntegerOption, requirePositional, requireProject, requireStringOption, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
 import type { AgentJourneyCommandOptions } from '../commands/agent-journeys.js'
 import { usageError } from '../cli-error.js'
 
@@ -208,13 +208,15 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['traffic', 'connect', 'vercel'],
-    usage: 'canonry traffic connect vercel <project> --project-id <prj> --team-id <team> (--token <token> | --token-file <path>) [--environment production|preview] [--display-name <name>] [--format json]',
+    usage: 'canonry traffic connect vercel <project> --project-id <prj> --team-id <team> (--token <token> | --token-file <path>) [--environment production|preview] [--private-path <prefix>]... [--clear-private-paths] [--display-name <name>] [--format json]',
     options: {
       'project-id': stringOption(),
       'team-id': stringOption(),
       token: stringOption(),
       'token-file': stringOption(),
       environment: stringOption(),
+      'private-path': multiStringOption(),
+      'clear-private-paths': { type: 'boolean' },
       'display-name': stringOption(),
     },
     run: async (input) => {
@@ -224,6 +226,11 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         'traffic.connect.vercel',
         'canonry traffic connect vercel <project> --project-id <prj> --team-id <team> (--token <token> | --token-file <path>)',
       )
+      const privatePaths = getStringArray(input.values, 'private-path')
+      const clearPrivatePaths = getBoolean(input.values, 'clear-private-paths')
+      if (clearPrivatePaths && privatePaths) {
+        throw usageError('Error: pass either --private-path or --clear-private-paths, not both')
+      }
       await trafficConnectVercel(project, {
         projectId: getString(input.values, 'project-id'),
         teamId: getString(input.values, 'team-id'),
@@ -231,6 +238,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         tokenFile: getString(input.values, 'token-file'),
         environment: getString(input.values, 'environment'),
         displayName: getString(input.values, 'display-name'),
+        privatePaths: clearPrivatePaths ? [] : privatePaths,
         format: input.format,
       })
     },

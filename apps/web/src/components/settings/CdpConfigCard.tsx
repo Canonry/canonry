@@ -76,9 +76,9 @@ export function CdpConfigCard({ readOnly = false, onDirtyChange, onBusyChange, r
     <SettingsConnectionRow
       id="browser-connection"
       title="ChatGPT in Chrome"
-      purpose="Runs AI Visibility checks on ChatGPT through a Chrome browser you connect."
+      purpose="Checks ChatGPT in a Chrome window on this server. No API key."
       status={(
-        <ToneBadge tone={cdpStatus?.connected ? 'positive' : 'caution'}>
+        <ToneBadge tone={cdpStatus?.connected ? 'positive' : 'neutral'}>
           {cdpStatus?.connected ? 'Connected' : 'Not connected'}
         </ToneBadge>
       )}

@@ -5203,6 +5203,10 @@ export type BingSetSiteResponseDto = {
 
 export type BingSettingsSummaryDto = {
     configured: boolean;
+    /**
+     * Whether one API key is saved for every project. `configured` is also true when only a project connected itself.
+     */
+    sharedKey?: boolean;
     oauth?: {
         /**
          * Whether an OAuth client ID and secret are saved, so people can sign in to Bing.
@@ -5212,6 +5216,10 @@ export type BingSettingsSummaryDto = {
          * The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.
          */
         redirectUri: string | null;
+        /**
+         * Whether people can sign in without your own OAuth client, through the built-in read-only one: ready, needs-safe-address (use https or http://localhost) or off. Your own client always comes first.
+         */
+        oneClick?: 'ready' | 'needs-safe-address' | 'off';
     };
 };
 
@@ -5236,6 +5244,10 @@ export type BingStatusDto = {
      * How the connection reaches Bing. Null without a connection; older servers omit it.
      */
     authMethod?: 'api-key' | 'oauth' | null;
+    /**
+     * The Bing app that a sign-in used: own (saved in Settings) or canonry (built in, read-only). Null without a sign-in.
+     */
+    bingApp?: 'own' | 'canonry' | null;
     createdAt: string | null;
     updatedAt: string | null;
 };
@@ -11322,9 +11334,26 @@ export type GoogleConnectionDto = {
      * Non-secret identifier that changes when Google is reauthorized. Older connections may omit it.
      */
     grantId?: string;
+    /**
+     * The Google app this connection signed in with: own (saved in Settings) or canonry (built in, read-only).
+     */
+    googleApp?: 'own' | 'canonry';
     scopes: Array<string>;
     createdAt: string;
     updatedAt: string;
+};
+
+export type GoogleReusableSignInList = {
+    signIns: Array<{
+        /**
+         * The project to name in fromProject.
+         */
+        project: string;
+        /**
+         * Every website that already uses this sign-in.
+         */
+        websites: Array<string>;
+    }>;
 };
 
 export type GoogleMarketingDisconnectResponse = {
@@ -11386,6 +11415,13 @@ export type GscCoverageSummaryDto = {
         lastCrawlResult?: string | null;
         isMobileFriendly?: boolean | null;
         richResults: Array<string>;
+        richResultIssues?: Array<{
+            richResultType: string;
+            message: string;
+            severity: 'ERROR' | 'WARNING' | null;
+            itemCount: number;
+            itemNames: Array<string>;
+        }> | null;
         referringUrls: Array<string>;
         localBlocked?: boolean | null;
         localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
@@ -11403,6 +11439,13 @@ export type GscCoverageSummaryDto = {
         lastCrawlResult?: string | null;
         isMobileFriendly?: boolean | null;
         richResults: Array<string>;
+        richResultIssues?: Array<{
+            richResultType: string;
+            message: string;
+            severity: 'ERROR' | 'WARNING' | null;
+            itemCount: number;
+            itemNames: Array<string>;
+        }> | null;
         referringUrls: Array<string>;
         localBlocked?: boolean | null;
         localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
@@ -11430,6 +11473,13 @@ export type GscCoverageSummaryDto = {
             lastCrawlResult?: string | null;
             isMobileFriendly?: boolean | null;
             richResults: Array<string>;
+            richResultIssues?: Array<{
+                richResultType: string;
+                message: string;
+                severity: 'ERROR' | 'WARNING' | null;
+                itemCount: number;
+                itemNames: Array<string>;
+            }> | null;
             referringUrls: Array<string>;
             localBlocked?: boolean | null;
             localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
@@ -11443,6 +11493,26 @@ export type GscDeindexedRowDto = {
     previousState: string | null;
     currentState: string | null;
     transitionDate: string;
+};
+
+export type GscRichResultIssuesDto = {
+    pagesChecked: number;
+    pagesUnknown: number;
+    lastInspectedAt: string | null;
+    issues: Array<{
+        key: string;
+        richResultType: string;
+        message: string;
+        severity: 'ERROR' | 'WARNING' | null;
+        affectedPages: number;
+        pages: Array<{
+            url: string;
+            itemCount: number;
+            itemNames: Array<string>;
+            crawlTime: string | null;
+            inspectedAt: string;
+        }>;
+    }>;
 };
 
 export type GscPerformanceDailyDto = {
@@ -11902,6 +11972,13 @@ export type GscUrlInspectionDto = {
     lastCrawlResult?: string | null;
     isMobileFriendly?: boolean | null;
     richResults: Array<string>;
+    richResultIssues?: Array<{
+        richResultType: string;
+        message: string;
+        severity: 'ERROR' | 'WARNING' | null;
+        itemCount: number;
+        itemNames: Array<string>;
+    }> | null;
     referringUrls: Array<string>;
     localBlocked?: boolean | null;
     localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
@@ -13001,8 +13078,15 @@ export type IndexingRequestResponseDto = {
     }>;
 };
 
-export type IntegrationSettingsSummaryDto = {
+export type GoogleSettingsSummaryDto = {
+    /**
+     * Whether your own Google app is saved. It serves every Google source and always comes first.
+     */
     configured: boolean;
+    /**
+     * The sources that can also sign in without your own app, through the built-in read-only one. Works at an https address, or at http://localhost on the computer that runs Canonry.
+     */
+    builtInSources?: Array<'gsc' | 'ga4' | 'gbp'>;
 };
 
 export type KeywordDto = {
@@ -21664,10 +21748,21 @@ export type SettingsDto = {
         message: string;
     };
     google: {
+        /**
+         * Whether your own Google app is saved. It serves every Google source and always comes first.
+         */
         configured: boolean;
+        /**
+         * The sources that can also sign in without your own app, through the built-in read-only one. Works at an https address, or at http://localhost on the computer that runs Canonry.
+         */
+        builtInSources?: Array<'gsc' | 'ga4' | 'gbp'>;
     };
     bing: {
         configured: boolean;
+        /**
+         * Whether one API key is saved for every project. `configured` is also true when only a project connected itself.
+         */
+        sharedKey?: boolean;
         oauth?: {
             /**
              * Whether an OAuth client ID and secret are saved, so people can sign in to Bing.
@@ -21677,6 +21772,10 @@ export type SettingsDto = {
              * The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.
              */
             redirectUri: string | null;
+            /**
+             * Whether people can sign in without your own OAuth client, through the built-in read-only one: ready, needs-safe-address (use https or http://localhost) or off. Your own client always comes first.
+             */
+            oneClick?: 'ready' | 'needs-safe-address' | 'off';
         };
     };
 };
@@ -36582,7 +36681,7 @@ export type PutApiV1SettingsGoogleResponses = {
     /**
      * Google settings updated.
      */
-    200: IntegrationSettingsSummaryDto;
+    200: GoogleSettingsSummaryDto;
 };
 
 export type PutApiV1SettingsGoogleResponse = PutApiV1SettingsGoogleResponses[keyof PutApiV1SettingsGoogleResponses];
@@ -39351,6 +39450,100 @@ export type PostApiV1ProjectsByNameGoogleConnectResponses = {
 
 export type PostApiV1ProjectsByNameGoogleConnectResponse = PostApiV1ProjectsByNameGoogleConnectResponses[keyof PostApiV1ProjectsByNameGoogleConnectResponses];
 
+export type GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Google connection type.
+         */
+        type: 'gsc' | 'ga4' | 'gbp';
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/google/connections/{type}/sign-ins';
+};
+
+export type GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsErrors = {
+    /**
+     * The source is not gsc or ga4.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsError = GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsErrors[keyof GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsErrors];
+
+export type GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsResponses = {
+    /**
+     * Google sign-ins returned.
+     */
+    200: GoogleReusableSignInList;
+};
+
+export type GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsResponse = GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsResponses[keyof GetApiV1ProjectsByNameGoogleConnectionsByTypeSignInsResponses];
+
+export type PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseData = {
+    body: {
+        fromProject: string;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Google connection type.
+         */
+        type: 'gsc' | 'ga4' | 'gbp';
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/google/connections/{type}/reuse';
+};
+
+export type PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseErrors = {
+    /**
+     * The other project has no Google sign-in for this source or is the same website, or another project made this connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Requires an instance administrator, or Google ended the other sign-in.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * A Google connection changed meanwhile, or a Search Console sync or inspection is in progress.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Google could not renew the sign-in.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseError = PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseErrors[keyof PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseErrors];
+
+export type PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseResponses = {
+    /**
+     * Google connection saved.
+     */
+    200: GoogleConnectionDto;
+};
+
+export type PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseResponse = PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseResponses[keyof PostApiV1ProjectsByNameGoogleConnectionsByTypeReuseResponses];
+
 export type DeleteApiV1ProjectsByNameGoogleConnectionsByTypeData = {
     body?: never;
     path: {
@@ -40076,6 +40269,36 @@ export type GetApiV1ProjectsByNameGoogleGscInspectionsResponses = {
 };
 
 export type GetApiV1ProjectsByNameGoogleGscInspectionsResponse = GetApiV1ProjectsByNameGoogleGscInspectionsResponses[keyof GetApiV1ProjectsByNameGoogleGscInspectionsResponses];
+
+export type GetApiV1ProjectsByNameGoogleGscRichResultIssuesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/google/gsc/rich-result-issues';
+};
+
+export type GetApiV1ProjectsByNameGoogleGscRichResultIssuesErrors = {
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscRichResultIssuesError = GetApiV1ProjectsByNameGoogleGscRichResultIssuesErrors[keyof GetApiV1ProjectsByNameGoogleGscRichResultIssuesErrors];
+
+export type GetApiV1ProjectsByNameGoogleGscRichResultIssuesResponses = {
+    /**
+     * Rich result problems returned.
+     */
+    200: GscRichResultIssuesDto;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscRichResultIssuesResponse = GetApiV1ProjectsByNameGoogleGscRichResultIssuesResponses[keyof GetApiV1ProjectsByNameGoogleGscRichResultIssuesResponses];
 
 export type GetApiV1ProjectsByNameGoogleGscDeindexedData = {
     body?: never;
@@ -49760,6 +49983,10 @@ export type PostApiV1ProjectsByNameTrafficConnectVercelData = {
          */
         environment?: 'production' | 'preview';
         displayName?: string;
+        /**
+         * Path prefixes whose detail is never stored, such as `/checkout`: a request below one is kept as `/checkout*`, with only `utm_*` left of its query. The longest prefix wins. Omitted on a reconnect, the stored list stays; an empty list clears it. Applies to requests pulled from then on.
+         */
+        privatePaths?: Array<string>;
     };
     path: {
         /**

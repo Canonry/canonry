@@ -27,7 +27,7 @@ issue still reproduces.
 ## Scope
 
 In scope: the `@canonry/canonry` package (CLI, server, MCP adapter, built-in
-Aero agent and dashboard), `apps/api`, `apps/mcp-gateway`, and the agent
+Aero agent and dashboard), `apps/api`, `apps/connect`, `apps/mcp-gateway`, and the agent
 plugins and skills in this repository.
 
 Out of scope:

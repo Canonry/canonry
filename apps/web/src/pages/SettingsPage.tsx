@@ -11,6 +11,7 @@ import {
 import {
   CANONRY_COMMUNITY_LINKS,
   ProviderNames,
+  normalizeProjectDomain,
   type ProjectDto,
   type SettingsDto,
 } from '@canonry/canonry-contracts'
@@ -33,14 +34,17 @@ import {
   shouldShowDashboardFeedback,
   shouldShowDashboardResourceLinks,
   triggerReleaseSync,
-  updateBingApiKey,
+  updateBingSettings,
   type BacklinksInstallStatusDto,
   type CcReleaseSyncDto,
 } from '../api.js'
 import { WhatsNewDialog } from '../components/layout/ReleaseNotesBadge.js'
+import { BingConnectionPanel } from '../components/project/BingConnectionPanel.js'
+import { GoogleConnectionPanel } from '../components/project/GoogleConnectionPanel.js'
 import { ServerTrafficSection } from '../components/project/ServerTrafficSection.js'
 import { ApiKeysSection } from '../components/settings/ApiKeysSection.js'
 import { ConnectionMark } from '../components/settings/ConnectionMark.js'
+import { DashboardPasswordRow } from '../components/settings/DashboardPasswordRow.js'
 import { GoogleOAuthConfigForm } from '../components/settings/GoogleOAuthConfigForm.js'
 import { ProviderConnectionsSection } from '../components/settings/ProviderConfigForm.js'
 import { SeoAccountsPanel } from '../components/settings/SeoAccountsPanel.js'
@@ -80,6 +84,7 @@ function resolveInitialLocation(searchStr: string, hash: string, isAdmin: boolea
       return { tab: 'engines', open: `e-${name}` }
     }
     if (hash === 'google') return { tab: 'sources', open: 's-google' }
+    if (hash === 'google-app') return { tab: 'sources', open: 's-google-app' }
     if (hash === 'bing') return { tab: 'sources', open: 's-bing' }
     if (hash === 'seo-sources') return { tab: 'sources', open: 's-seo' }
     if (hash === 'server-logs' || hash === 'traffic') return { tab: 'sources', open: 's-logs' }
@@ -90,6 +95,7 @@ function resolveInitialLocation(searchStr: string, hash: string, isAdmin: boolea
     if (hash === 'service-health') return { tab: 'system', open: 'y-health' }
     if (hash === 'self-hosting') return { tab: 'system', open: 'y-files' }
     if (hash === 'version') return { tab: 'system', open: 'y-version' }
+    if (hash === 'dashboard-password') return { tab: 'system', open: 'y-password' }
     if (hash === 'telemetry' || hash === 'usage') return { tab: 'system', open: 'y-use' }
     if (hash === 'help' || hash === 'community') return { tab: 'system', open: 'y-help' }
     if (hash === 'system') return { tab: 'system', open: null }
@@ -110,6 +116,27 @@ function releaseName(release: string): string {
   const year = match[1]!
   const currentYear = String(new Date().getFullYear())
   return `${up(match[2]!)} to ${up(match[3]!)}${year === currentYear ? '' : ` ${year}`}`
+}
+
+/** Picks the project that a sign-in or a log source belongs to. Nothing to pick with one project. */
+function ProjectField({ id, projects, value, onChange }: {
+  id: string
+  projects: readonly ProjectDto[]
+  value: string
+  onChange: (name: string) => void
+}) {
+  if (projects.length < 2) return null
+  return (
+    <Fields>
+      <Field label="Project" htmlFor={id}>
+        <select id={id} value={value} onChange={event => onChange(event.target.value)}>
+          {projects.map(project => (
+            <option key={project.id} value={project.name}>{project.displayName ?? project.name}</option>
+          ))}
+        </select>
+      </Field>
+    </Fields>
+  )
 }
 
 function DataSourcesTab({
@@ -136,8 +163,12 @@ function DataSourcesTab({
   const [bingError, setBingError] = useState<string | null>(null)
 
   const firstProject = projects.find(p => p.name === workspaceProject) ?? projects.at(0)
-  const [logsProject, setLogsProject] = useState(firstProject?.name ?? '')
-  const activeLogsProject = projects.some(p => p.name === logsProject) ? logsProject : (firstProject?.name ?? '')
+  const [picked, setPicked] = useState<Record<string, string>>({})
+  const projectFor = (rowId: string) => projects.find(p => p.name === picked[rowId]) ?? firstProject
+  const pickProject = (rowId: string) => (name: string) => setPicked(current => ({ ...current, [rowId]: name }))
+  const googleProject = projectFor('s-google')
+  const bingProject = projectFor('s-bing')
+  const logsProject = projectFor('s-logs')
 
   const seoContextQuery = useQuery({
     ...getApiV1ProjectsByNameSeoContextOptions({ client: heyClient, path: { name: firstProject?.name ?? '' } }),
@@ -181,11 +212,11 @@ function DataSourcesTab({
     setBingSaving(true)
     setBingError(null)
     try {
-      await updateBingApiKey(bingKey.trim())
+      await updateBingSettings({ apiKey: bingKey.trim() })
       setBingKey('')
       await queryClient.invalidateQueries({ queryKey: ['settings'] })
       addToast({ title: 'Bing API key updated', tone: 'positive', dedupeKey: 'settings:bing', dedupeMode: 'replace' })
-      onToggleRow('s-bing', false)
+      onToggleRow('s-bing-key', false)
     } catch (cause) {
       setBingError(extractErrorMessage(cause))
     } finally {
@@ -225,21 +256,41 @@ function DataSourcesTab({
     <SettingSection>
       <SettingRow
         id="s-google"
-        name="Google"
+        name="Google Search Console and Analytics"
         mark={<ConnectionMark id="google" fallback={Globe} />}
-        value={settings.google.state === 'ready' ? 'Connected' : undefined}
         open={openRow === 's-google'}
         onToggle={next => onToggleRow('s-google', next)}
         buttonRef={el => registerButtonRef('s-google', el)}
       >
-        <p>One sign-in app for Search Console, Analytics, Business Profile, Ads and Tag Manager. Each project picks its own property</p>
+        {readOnly ? <p>View only</p> : googleProject ? (
+          <>
+            <ProjectField id="settings-google-project" projects={projects} value={googleProject.name} onChange={pickProject('s-google')} />
+            <div className="max-w-[640px]">
+              <GoogleConnectionPanel key={googleProject.name} projectName={googleProject.name} domain={normalizeProjectDomain(googleProject.canonicalDomain)}
+                ownAppForm={false} agentPrompt={false} />
+            </div>
+          </>
+        ) : <p>Create a project, then sign in with Google to connect it.</p>}
+      </SettingRow>
+
+      <SettingRow
+        id="s-google-app"
+        name="Your own Google app"
+        mark={<ConnectionMark id="google" fallback={Globe} />}
+        value={settings.google.state === 'ready' ? 'Configured' : undefined}
+        quiet={settings.google.state === 'ready' ? undefined : 'Optional'}
+        open={openRow === 's-google-app'}
+        onToggle={next => onToggleRow('s-google-app', next)}
+        buttonRef={el => registerButtonRef('s-google-app', el)}
+      >
+        <p>Only for sitemaps, indexing, Business Profile, Ads and Tag Manager. Once saved, new Google sign-ins use your app instead of connect.canonry.ai.</p>
         {!readOnly ? (
           <GoogleOAuthConfigForm
             onSaved={() => {
               void queryClient.invalidateQueries({ queryKey: ['settings'] })
-              onToggleRow('s-google', false)
+              onToggleRow('s-google-app', false)
             }}
-            onCancel={() => onToggleRow('s-google', false)}
+            onCancel={() => onToggleRow('s-google-app', false)}
           />
         ) : <p>View only</p>}
       </SettingRow>
@@ -248,10 +299,29 @@ function DataSourcesTab({
         id="s-bing"
         name="Bing Webmaster Tools"
         mark={<ConnectionMark id="bing" fallback={Search} />}
-        value={settings.bing.state === 'ready' ? 'Connected' : undefined}
         open={openRow === 's-bing'}
         onToggle={next => onToggleRow('s-bing', next)}
         buttonRef={el => registerButtonRef('s-bing', el)}
+      >
+        {readOnly ? <p>View only</p> : bingProject ? (
+          <>
+            <ProjectField id="settings-bing-project" projects={projects} value={bingProject.name} onChange={pickProject('s-bing')} />
+            <div className="max-w-[640px]">
+              <BingConnectionPanel key={bingProject.name} projectName={bingProject.name} domain={normalizeProjectDomain(bingProject.canonicalDomain)} agentPrompt={false} />
+            </div>
+          </>
+        ) : <p>Create a project, then sign in to Bing to connect it.</p>}
+      </SettingRow>
+
+      <SettingRow
+        id="s-bing-key"
+        name="Shared Bing API key"
+        mark={<ConnectionMark id="bing" fallback={Search} />}
+        value={settings.bing.state === 'ready' ? 'Configured' : undefined}
+        quiet={settings.bing.state === 'ready' ? undefined : 'Optional, instead of signing in'}
+        open={openRow === 's-bing-key'}
+        onToggle={next => onToggleRow('s-bing-key', next)}
+        buttonRef={el => registerButtonRef('s-bing-key', el)}
       >
         <p>One API key for every project</p>
         {!readOnly ? (
@@ -277,7 +347,7 @@ function DataSourcesTab({
               primaryType="submit"
               saving={bingSaving}
               disabled={!bingKey.trim()}
-              onCancel={() => { setBingKey(''); setBingError(null); onToggleRow('s-bing', false) }}
+              onCancel={() => { setBingKey(''); setBingError(null); onToggleRow('s-bing-key', false) }}
             />
           </form>
         ) : <p>View only</p>}
@@ -304,26 +374,12 @@ function DataSourcesTab({
         onToggle={next => onToggleRow('s-logs', next)}
         buttonRef={el => registerButtonRef('s-logs', el)}
       >
-        {projects.length === 0 ? (
+        {!logsProject ? (
           <p className="text-copy-14 text-secondary">No projects yet.</p>
         ) : (
           <div className="grid gap-4">
-            {projects.length > 1 && (
-              <Fields>
-                <Field label="Project" htmlFor="settings-logs-project">
-                  <select
-                    id="settings-logs-project"
-                    value={activeLogsProject}
-                    onChange={event => setLogsProject(event.target.value)}
-                  >
-                    {projects.map(project => (
-                      <option key={project.id} value={project.name}>{project.displayName ?? project.name}</option>
-                    ))}
-                  </select>
-                </Field>
-              </Fields>
-            )}
-            <ServerTrafficSection key={activeLogsProject} projectName={activeLogsProject} view="sources" />
+            <ProjectField id="settings-logs-project" projects={projects} value={logsProject.name} onChange={pickProject('s-logs')} />
+            <ServerTrafficSection key={logsProject.name} projectName={logsProject.name} view="sources" />
           </div>
         )}
       </SettingRow>
@@ -568,6 +624,14 @@ function SystemTab({
           )}
           <Saves primaryLabel="What’s new" onSave={() => setWhatsNewOpen(true)} cancel={false} />
         </SettingRow>
+
+        {isAdmin && !readOnly && (
+          <DashboardPasswordRow
+            open={openRow === 'y-password'}
+            onToggle={next => onToggleRow('y-password', next)}
+            buttonRef={el => registerButtonRef('y-password', el)}
+          />
+        )}
 
         {isAdmin && (
           <SettingRow

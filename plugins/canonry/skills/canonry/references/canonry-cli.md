@@ -108,9 +108,10 @@ widen a stored-only request.
 `config.yaml` under `$CANONRY_CONFIG_DIR` on this machine and never calls the
 server, so run it where the server's config lives. A missing file is a
 `CONFIG_REQUIRED` error, not "nothing to reset". Restart the server afterward:
-until then it still accepts the old password. The dashboard then asks for a new
-password under the first-run rules, so stop any port forwarder first and set it
-right away. `--format json` returns
+until then it still accepts the old password. On the machine that runs it, the
+dashboard then opens without a password until one is set in Settings; elsewhere
+it asks for the root API key and a new password. So stop any port forwarder
+first and set the new password right away. `--format json` returns
 `{ reset, configPath, restartRequired, namedAccounts, nextSteps[] }`; `reset` is
 `false` when no password was set. On an install with named accounts
 (`namedAccounts: true`) the shared password is not used, so clearing it changes
@@ -291,6 +292,30 @@ cnry run list <project> --kind traffic-sync --status failed --since 2026-10-01T0
 cnry run show <id>                             # show run details
 cnry activity [--since <iso>] --format json     # jobs needing attention across projects: each job's latest failed, partial, cancelled, queued or running run (the dashboard's Activity)
 ```
+
+Without `--output`, `snapshot --md` and `--pdf` save to the current folder as
+`acme-corp-snapshot-2026-12-28.md` and `.pdf`, with the UTC date. A later report
+of that day gets `-2`, then `-3`, before the extension: an earlier one is never
+replaced. So read the path from the output, such as `PDF saved: <path>`. With
+JSON, the default off a terminal, it is on stderr, such as `Saved PDF: <path>`.
+A name from `--output` is used as it is, and a file of that name is replaced.
+With both `--md` and `--pdf` it names the Markdown file, and the PDF gets its
+automatic name in the current folder.
+
+`snapshot` prints its report before it writes a file, because its answers were
+paid for. A file or a stdout that cannot be written ends the command with exit
+`1` and `SNAPSHOT_SAVE_FAILED`. That includes a pipe whose reader, such as
+`head`, leaves before the whole report is written. The full report then gets a
+JSON file of its own, which the message names, or is printed when that cannot be
+written either (on stderr if stdout failed). Do not run the command again for
+the missing file: that pays for new answers. `details.failed` lists each `file`
+with its `error`, `details.saved` the files that were written.
+
+The PDF prints the Latin, Greek, Cyrillic, Arabic, Hebrew, Armenian and
+Georgian alphabets. Text it has no letters for, such as Chinese, Japanese,
+Korean and most Urdu, shows as a label like `[Japanese text]`, and such a
+company name shows as the domain. JSON and Markdown always keep the original
+text.
 
 `run list <project>` and `runs <project>` read the same stored history. Filters
 include `--kind`, `--status`, `--since`, `--exclude-kind`, and repeatable or
@@ -1183,12 +1208,23 @@ cnry key whoami [--format json]                # introspect the CURRENT key (nam
 
 ## Google Search Console
 
+Without a saved Google app, sign-in uses Canonry's own. It works when Canonry is
+open at `https` or `http://localhost`, and it is read-only: submitting sitemaps
+and requesting indexing need your own app. A person opens the link, picks a
+Google account and allows access. At an `https` address they first confirm the
+server's name. `googleApp: canonry` in `google status --format json` (MCP:
+`canonry_google_connections_list`) means the project uses Canonry's app. With a
+key narrower than administrator, ask an administrator to choose the site in
+**Project settings → Connections**. Analytics (`--type ga4`) works the same way.
+
 ```bash
-cnry google connect <project>                          # initiate OAuth flow
+cnry google connect <project>                          # initiate OAuth flow; without a saved Google app, signs in read-only with Canonry's own (https or localhost)
+cnry google sign-ins <project>                         # Google accounts other websites here already use (administrator key; --type ga4 for Analytics)
+cnry google connect <project> --from-project <other>    # use that account, no browser; then set the property (administrator key)
 cnry google disconnect <project>                       # disconnect GSC
 cnry google status <project>                           # connection status
-cnry google properties <project>                       # list websites and platform profiles
-cnry google set-property <project> <url>               # select a website for sync
+cnry google properties <project>                       # list websites and platform profiles (administrator key)
+cnry google set-property <project> <url>               # select a website for sync (administrator key)
 cnry google ai-performance <project> --window 30d      # clicks and impressions in Google's AI features, by page
 cnry google ai-performance <project> --type discover --dimension country
 # Saved by every sync, day by day since 2026-05-18. Never calls Google.
@@ -1288,6 +1324,15 @@ cnry google inspections <project> --url <url>          # filter by URL
 # (`robots-disallow`, `meta-noindex`, `x-robots-tag-noindex`). Null is never
 # "not blocked". This is the site's own setting, not the engine's verdict.
 # `inspect` (one URL) does not read it.
+cnry google rich-result-issues <project>               # structured data problems Google names
+# One entry per problem, from each page's latest saved inspection, with its
+# severity (`ERROR` stops the rich result, `WARNING` does not) and its pages.
+# Reads stored data only, never calls Google. `crawlTime` is when Google last
+# crawled the page: a fix made after it cannot show yet. `pagesUnknown` counts
+# pages whose inspection does not say (saved before 7.206.0, never crawled, or
+# unreadable); they are not free of problems. A blank `richResultType` is a type
+# Google did not name. In `inspect`, `inspections` and `coverage` JSON the same
+# problems are `richResultIssues`: null when not known, [] when there are none.
 cnry google deindexed <project>                        # pages that lost indexing
 
 cnry google request-indexing <project> <url>           # push URL to Google
@@ -1353,7 +1398,7 @@ After probing, the configured classifier labels recurring cited domains. Gemini 
 ```bash
 cnry bing connect <project> --use-saved-key   # administrator, using the Bing key in Canonry Settings
 cnry bing connect <project> --api-key <key>   # supply a Bing Webmaster Tools key for this project
-cnry bing connect <project> --sign-in         # sign in to Bing in the browser, without a key
+cnry bing connect <project> --sign-in         # sign in to Bing in the browser, read-only, without a key or setup
 cnry bing disconnect <project>                # disconnect
 cnry bing status <project>                    # connection status
 cnry bing sites <project>                     # list verified sites
@@ -1389,7 +1434,9 @@ cnry bing fetched-urls <project> [--url <url>]  # Fetch as Bingbot history, or w
 cnry bing keywords <project> <keyword> [--country us] [--language en-US]  # any keyword's Bing volume, weekly history, related keywords
 ```
 
-**API key or sign-in.** For one person, the API key is quicker. The sign-in suits teams and hosted instances: a person approves the access in the browser, and nobody copies a key. It needs one setup for each instance:
+**Sign-in or API key.** `cnry bing connect <project> --sign-in` needs no setup. Without an OAuth client of its own, the instance signs in with Canonry's Bing app, through `connect.canonry.ai`. This sign-in only reads. It works where Canonry is open at an `https` address, or at `http://localhost` on the computer that runs it. `cnry settings --format json` shows `bing.oauth.oneClick`: `ready`, `needs-safe-address` (set `publicUrl`) or `off` (`CANONRY_GOOGLE_SIGN_IN_SERVICE=off`). `cnry bing status` shows the app as `bingApp`: `canonry` or `own`.
+
+`request-indexing` and `submit-sitemap` need an API key or an OAuth client of your own. With the built-in sign-in they fail with `bing-own-access-needed` (`VALIDATION_ERROR`, exit `1`). An own client always comes first. To set one up:
 
 1. Run `cnry settings`. Its Bing part shows the `Redirect URI`, such as `http://canonry.localhost:4100/api/v1/bing/callback`. Bing refuses `localhost`, and `canonry.localhost` is your own computer too. If it is `unknown`, set `publicUrl` in `config.yaml` and restart Canonry.
 2. In Bing Webmaster Tools, go to Settings → API Access → OAuth Client. Register a client with exactly that Redirect URI. One client has one Redirect URI.
@@ -1573,6 +1620,17 @@ Include `--service` and `--location` to narrow the target. The server can
 reuse a service account saved for that exact target. On first setup, pass
 `--service-account-key <path>` with the private JSON file.
 
+For a Vercel site with a checkout, booking or account area, name each private
+prefix so that nothing below it is stored:
+
+```bash
+cnry traffic connect vercel <project> --project-id <prj> --team-id <team> \
+  --token-file <path> --private-path /checkout --private-path /account
+```
+
+A reconnect without `--private-path` keeps the list; `--clear-private-paths`
+removes it. Details: [server-side-traffic.md](server-side-traffic.md#private-pages).
+
 Cloudflare supports direct push and Queue pull. Run Cloudflare connect only from
 the local host that owns the Canonry configuration and Wrangler profile. This
 operation is not available through MCP because it uses local credentials.
@@ -1733,7 +1791,7 @@ upgrade reads high on that side.
 
 ## Google Analytics 4
 
-GA4 integration supports service-account auth and OAuth (`canonry google connect <project> --type ga4`). With OAuth, `ga properties` lists the readable properties so the numeric id `ga connect --property-id` needs can be discovered without leaving canonry. The service account must have Viewer access on the GA4 property. `ga sync` writes the traffic tables (`gaTrafficSnapshots`, `gaAiReferrals`, `gaSocialReferrals`, `gaTrafficSummaries`) plus the GA4 Search Console landing-page snapshot (`gaSearchLandingWindows`, `gaSearchLandingPages`); every subsequent read command queries the local store rather than re-fetching from GA4, so reads are fast and quotaless. AI-referral rows are sessions GA4 puts in its `AI Assistant` channel (medium `ai-assistant`, since 2026-05-13, not retroactive) plus sessions whose source is an AI engine's host or a subdomain of it (`chatgpt.com`, `www.perplexity.ai`, `gemini.google.com`, `claude.ai`, `copilot.microsoft.com`, `grok.com`, `meta.ai`, `you.com`, …), its bare name (`chatgpt`, `gemini`, `grok`), its official Android app id, bare or as `android-app://` (`com.openai.chatgpt`, `com.microsoft.copilot`), or, for ChatGPT, Perplexity, Claude, DeepSeek and Phind, a tag that starts with the name or host (`perplexity_ai`, `chatgpt.com_ads`). These cover older history and AI visits GA4 files elsewhere. An engine name inside another source is never matched, so unrelated tunnel hosts, `philanthropic.org` and the Gemini exchange stay out. A channel row whose source names no engine is kept under its own source and counted in every AI total; visits that send no referrer still land in Direct. Rows are tracked across three GA4 attribution dimensions (`session` / `first_user` / `manual_utm`; the manual UTM lens matches sources only, since GA4 has no channel for it) and joined to landing pages. Social referrals are split Organic vs Paid via GA4's `sessionDefaultChannelGroup`. Synced rows carry no GA4 property, so anything that changes the property a project resolves to (`ga connect` to another property, `ga disconnect`, or `google disconnect --type ga4` with no service account behind it) puts the project's GA rows away. They return when that property is connected again; until then `ga sync` fills them from the new one. All commands support `--format json`.
+GA4 integration supports service-account auth and OAuth (`canonry google connect <project> --type ga4`; without a saved Google app it signs in read-only with Canonry's own, at `https` or `http://localhost`). With OAuth, `ga properties` lists the readable properties so the numeric id `ga connect --property-id` needs can be discovered without leaving canonry. The service account must have Viewer access on the GA4 property. `ga sync` writes the traffic tables (`gaTrafficSnapshots`, `gaAiReferrals`, `gaSocialReferrals`, `gaTrafficSummaries`) plus the GA4 Search Console landing-page snapshot (`gaSearchLandingWindows`, `gaSearchLandingPages`); every subsequent read command queries the local store rather than re-fetching from GA4, so reads are fast and quotaless. AI-referral rows are sessions GA4 puts in its `AI Assistant` channel (medium `ai-assistant`, since 2026-05-13, not retroactive) plus sessions whose source is an AI engine's host or a subdomain of it (`chatgpt.com`, `www.perplexity.ai`, `gemini.google.com`, `claude.ai`, `copilot.microsoft.com`, `grok.com`, `meta.ai`, `you.com`, …), its bare name (`chatgpt`, `gemini`, `grok`), its official Android app id, bare or as `android-app://` (`com.openai.chatgpt`, `com.microsoft.copilot`), or, for ChatGPT, Perplexity, Claude, DeepSeek and Phind, a tag that starts with the name or host (`perplexity_ai`, `chatgpt.com_ads`). These cover older history and AI visits GA4 files elsewhere. An engine name inside another source is never matched, so unrelated tunnel hosts, `philanthropic.org` and the Gemini exchange stay out. A channel row whose source names no engine is kept under its own source and counted in every AI total; visits that send no referrer still land in Direct. Rows are tracked across three GA4 attribution dimensions (`session` / `first_user` / `manual_utm`; the manual UTM lens matches sources only, since GA4 has no channel for it) and joined to landing pages. Social referrals are split Organic vs Paid via GA4's `sessionDefaultChannelGroup`. Synced rows carry no GA4 property, so anything that changes the property a project resolves to (`ga connect` to another property, `ga disconnect`, or `google disconnect --type ga4` with no service account behind it) puts the project's GA rows away. They return when that property is connected again; until then `ga sync` fills them from the new one. All commands support `--format json`.
 
 ```bash
 cnry ga connect <project> --property-id <id> --key-file ./sa-key.json [--expected-revision <revision>]
@@ -2550,6 +2608,7 @@ Compact reference for the composite / keyed commands agents read most (shapes ca
 | `cnry traffic pages <p> [--since <iso>] [--until <iso>] [--source <id>] [--domain <host>] [--path <page>] [--path-class …] [--sort cited\|arrivals\|user-fetches\|crawls] [--engine chatgpt\|perplexity\|gemini\|claude\|copilot\|grok\|deepseek\|meta-ai\|phind\|you-com] [--limit N] [--cursor …]` | `TrafficPagesResponse` @ `contracts/traffic-pages.ts`: `{ window{since,until}, filters{sourceId,domain,path,pathClasses,sort,engine}, scope{mode(simple\|advanced),planRevision,queryClassBasis(plan-assignments\|brand-names\|unavailable),unavailableDimensions,engine{label,operator,sweepProviders}}, traffic{aiCrawlerHits,aiCrawlerVerifiedHits,searchEngineCrawlerHits,aiUserFetchHits,aiReferralArrivals,aiReferralOrganicArrivals,aiReferralPaidArrivals,aiReferralUnknownArrivals,redirectHops{aiCrawler,searchEngineCrawler,aiUserFetch,aiReferral},coverageStart,recordedThrough,allSourcesRecordedThrough,sourcesNeverSynced,partialFrom,aiReferralCountingChangedAt,aiUserFetchCountingChangedAt}, citations{latestRun,runCount,sweepsWithPages,answers{nonBrand,branded,unclassified},answersPagesNotCaptured,answersPagesIncomplete,answersInBothClasses,citedHosts}, total, returned, truncated, nextCursor, pagingUntil, pages[{path,pathClass,aiCrawlerHits,aiCrawlerVerifiedHits,searchEngineCrawlerHits,aiUserFetchHits,aiReferralArrivals,aiReferralOrganicArrivals,aiReferralPaidArrivals,aiReferralUnknownArrivals,redirectHops,citedAnswers{nonBrand,branded,unclassified},citedHosts}] }`. `window` is whole UTC hours, `until` exclusive: from the first hour at or after `--since` through the hour that holds `--until` (a date: through that day); default: the 30 days through now. Cited answers come from sweeps created in the window (never probes or spot checks); `nonBrand`/`branded` are null when `queryClassBasis` is `unavailable`; a row's `citedAnswers` is null when no answer in the window had its pages captured (not measured). A zero traffic figure is measured only inside `coverageStart`…`recordedThrough`, and before `partialFrom` (the first hour not every selected source has read: a source whose syncs keep failing, one that has never synced (`sourcesNeverSynced`), or a Cloudflare Worker queue whose next pull can still bring earlier requests holds it back; the text output names that hour, and warns of a source that stopped or never synced). Arrivals split into organic, paid (ad clicks) and unknown (stored before the split), which add up to `aiReferralArrivals`; `--sort arrivals` ranks by organic arrivals. `--engine` narrows both halves to one answer engine (`ANSWER_ENGINE_IDENTITIES` @ `contracts/answer-engine-identity.ts`): traffic to its operator's rows, cited answers to its sweep providers' answers; a traffic figure the operator has no bot or referrer for is null, and every `citedAnswers` is null for an engine no sweep provider answers as (`scope.engine.sweepProviders` empty). Mentions are not in this read. | Header line + one `traffic-page` per row |
 | `cnry google coverage <p>` (index coverage) | `{ summary{total,indexed,notIndexed,deindexed,percentage}, lastInspectedAt, lastSyncedAt, indexed[], notIndexed[], deindexed[], reasonGroups[] }` — `GscCoverageSummaryDto` @ `contracts/google.ts`. `indexed[]`/`notIndexed[]`=`GscUrlInspectionDto`, `deindexed[]`=`GscDeindexedRowDto`. | → degrades to the `json` document. The single-array reads `google inspections` / `coverage-history` / `deindexed` **stream** `jsonl`. |
 | `cnry google query-pages <p> [--keyword …] [--page …] [--position top-3\|top-10\|beyond-10] [--start …] [--end …] [--window …] [--limit N] [--offset N]` | `GscQueryPagesDto{ rows[], totalMatching, truncated, window }` @ `contracts/google.ts`. Each row = `{ query, page, clicks, impressions, ctr, position, days }`. | Streams one line per query and page, each tagged with `project` and `window`. |
+| `cnry google rich-result-issues <p>` | `GscRichResultIssuesDto{ pagesChecked, pagesUnknown, lastInspectedAt, issues[] }` @ `contracts/gsc-rich-results.ts`. Each issue = `{ key, richResultType, message, severity(ERROR\|WARNING\|null), affectedPages, pages[] }`; `pages[]` (first 100) = `{ url, itemCount, itemNames[], crawlTime, inspectedAt }`. | A page whose latest inspection does not say counts in `pagesUnknown` and keeps the problems it last had. JSONL opens with a header line (`kind`, `project`, the page counts), then one issue per line. |
 | `cnry google query-totals <p> [--start …] [--end …] [--window …] [--limit N] [--offset N]` | `GscQueryTotalsDto{ rows[], totalMatching, truncated, window }` @ `contracts/google.ts`. Each row = `{ query, clicks, impressions, ctr, position, days, source(google\|page-summed\|mixed) }`; `window` = `GscWindowRange{ startDate, endDate, latestDataDate, daysSinceLatestData }` plus `earliestDataDate` (first stored per-query date, `null` with none; a window starting before it is only partly covered). Named queries only: the rows do not add up to the property total. | Streams one line per query, each tagged with `project` and `window`. |
 | `cnry ga measurement-analysis <p> [--window 30d\|60d\|90d] [--host-scope marketing\|all] [--path-prefix /…]` | `GaMeasurementAnalysisDto` @ `contracts/measurement.ts`: fixed 30-day `acquisition.periods/channels/pages`, configured-event `leads.periods/channels` with explicit attribution/filter scope, `leads.aiEngines{ leadRateAvailable, leadRateUnavailableReason, organic, paid }`, each class `{ periods[], engines[{ engine, label, sources[], periods[] }], unattributed{ sources[], periods[] } }` (lead events per AI engine from GA4 `sessionSource` via the shared `aiEngineForReferralSource` mapping, split by `classifyAiReferralTrafficClass` so tagged ad clicks never pool with organic, with the landing page left out on both sides when leads are channel-scoped; each cohort has `eventCount`, same-source same-class `sessions` under the same host/path filters, and `leadRate` = eventCount / sessions as a fraction, `null` on 0 sessions or when `leadRateAvailable` is false; `leadRateUnavailableReason` is `no-data`, `sync-not-ready` (latest acquisition or lead sync failed), `channel-leads-unfiltered` (channel-scoped leads cannot follow the host/path filters), `paid-split-needs-landing-page` (channel-scoped leads, and some AI sessions were paid only by landing-page utm tags, so they count as organic), `sessions-behind-leads` (leads stored past the last acquisition date) or `sessions-missing-on-lead-days` (a day in the window has leads but no stored acquisition rows); `unattributed` is GA4 `AI Assistant` channel rows matching no engine; a class's `periods[]` is its engines plus `unattributed`), and `searchDemand.periods/queries/pages` with property totals, reported branded/non-brand rows, and unreported residuals. Each GA component carries independent status/error/sync freshness. | → degrades to the `json` document |
 | `cnry ga search-landing-pages <p> [--window 7d\|28d\|90d\|180d] [--limit N] [--offset N]` | `GaSearchLandingPagesResponse` @ `contracts/ga.ts`: `{ source, status(never-synced\|ready\|unavailable\|error), error, syncedAt, attemptedAt, window, windowStart, windowEnd, windowDays, timeZone, subjectToThresholding, dataLossFromOtherRow, total, reportRowCount, rowsCapped, totalRows, limit, offset, rows[], searchConsoleLink }`. `searchConsoleLink` = `{ state: has-data\|not-linked\|no-search-data\|unknown, searchConsoleImpressions (Canonry's own Search Console impressions for the window's days, null when none) }`, null with no snapshot. `total` and each `rows[]` entry = `{ organicGoogleSearchClicks, organicGoogleSearchImpressions, organicGoogleSearchClickThroughRate (0..1, null with no impressions), organicGoogleSearchAveragePosition (null with no impressions), activeUsers }` (+ `landingPage`, GA4's raw `landingPagePlusQueryString`, on rows). `total` is GA4's TOTAL row and null with no snapshot. `rowsCapped` = GA4 reported `reportRowCount` pages and only the top 10,000 by clicks, then impressions, were stored. | ✅ streams `rows` one / line as `{project, window, windowStart, windowEnd, …row}` (the Total is in `json` only) |

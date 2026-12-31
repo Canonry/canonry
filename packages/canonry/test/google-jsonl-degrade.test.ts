@@ -209,6 +209,24 @@ describe('google jsonl degrade (composite/object commands)', () => {
       await jsonlCap.run
       expect(jsonlCap.text()).toBe(jsonCap.text())
     })
+
+    it('asks for a redirect URI only with an own Google app, and survives a computer without a browser opener', async () => {
+      vi.stubEnv('PATH', '/nowhere')
+      const human = async (authUrl: string) => {
+        mockGoogleConnect.mockResolvedValue({ authUrl, redirectUri: 'http://localhost:4100/cb' })
+        const cap = captureLog(() => googleConnect(PROJECT, { type: 'gsc' }))
+        await cap.run
+        return cap.text()
+      }
+      const own = await human('https://accounts.google.com/o/oauth2/v2/auth?client_id=x')
+      const builtIn = await human('https://connect.canonry.ai/google/start?source=gsc')
+      vi.unstubAllEnvs()
+      expect(own).toContain('authorized redirect URIs')
+      expect(builtIn).not.toContain('authorized redirect URIs')
+      expect(builtIn).toContain('nothing to set up in Google Cloud')
+      expect(builtIn).toContain('Could not open browser automatically')
+      expect(builtIn).not.toContain('Browser opened automatically')
+    })
   })
 
   describe('googleDisconnect (mutation)', () => {

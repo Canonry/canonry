@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
-import { ActivitySection, Ga4Management } from '../src/components/project/ActivitySection.js'
+import { ActivitySection } from '../src/components/project/ActivitySection.js'
 import { NotificationsSection } from '../src/components/project/NotificationsSection.js'
 import { ProjectSettingsSection } from '../src/components/project/ProjectSettingsSection.js'
 import { ScheduleSection } from '../src/components/project/ScheduleSection.js'
@@ -116,56 +116,13 @@ describe('project settings tab', () => {
   })
 })
 
-describe('Google Analytics on Activity and GA4 management', () => {
+describe('Google Analytics on Activity', () => {
   function gaStatus(lastSyncedAt: string | null) {
     return jsonResponse({
       connected: true, propertyId: '999888', clientEmail: null, authMethod: 'service-account',
       revision: 'rev-1', lastSyncedAt, createdAt: '2026-03-31T12:00:00.000Z', updatedAt: '2026-03-31T12:00:00.000Z',
     })
   }
-
-  function renderGa4Management() {
-    const methods = trackReads((path) => {
-      if (path.endsWith('/ga/status')) return gaStatus('2026-03-31T12:00:00.000Z')
-      if (path.endsWith('/ga/traffic')) {
-        return jsonResponse({
-          totalSessions: 120, totalOrganicSessions: 70, totalDirectSessions: 30, totalUsers: 95,
-          topPages: [], aiReferrals: [], aiReferralLandingPages: [], socialReferrals: [],
-          aiSessionsDeduped: 0, paidAiSessionsDeduped: 0, organicAiSessionsDeduped: 0,
-          aiSessionsBySession: 0, paidAiSessionsBySession: 0, organicAiSessionsBySession: 0,
-          socialSessions: 0, socialUsers: 0,
-          organicSharePct: 58, aiSharePct: 0, aiSharePctBySession: 0, paidAiSharePct: 0, paidAiSharePctBySession: 0,
-          organicAiSharePct: 0, organicAiSharePctBySession: 0, directSharePct: 25, socialSharePct: 0,
-          organicSharePctDisplay: '58%', aiSharePctDisplay: '0%', aiSharePctBySessionDisplay: '0%', paidAiSharePctDisplay: '0%',
-          paidAiSharePctBySessionDisplay: '0%', organicAiSharePctDisplay: '0%', organicAiSharePctBySessionDisplay: '0%',
-          directSharePctDisplay: '25%', socialSharePctDisplay: '0%', otherSessions: 20, otherSharePct: 17, otherSharePctDisplay: '17%',
-          lastSyncedAt: '2026-03-31T12:00:00.000Z',
-        })
-      }
-      if (path.endsWith('/ga/ai-referral-daily')) return jsonResponse({ days: [], sources: [], totalSessions: 0, totalPaidSessions: 0, totalOrganicSessions: 0 })
-      if (path.endsWith('/ga/session-history') || path.endsWith('/ga/social-referral-history')) return jsonResponse([])
-      if (path.endsWith('/traffic/sources')) return jsonResponse({ sources: [] })
-      throw new Error(`Unexpected fetch: ${path}`)
-    })
-    render(withQueryClient(<Ga4Management projectName="test-project" />))
-    return methods
-  }
-
-  test('public demo shows the connected property without sync or disconnect', async () => {
-    window.__CANONRY_CONFIG__ = { demo: DEMO }
-    const methods = renderGa4Management()
-    await waitFor(() => expect(screen.getByText('999888')).toBeTruthy())
-    expect(screen.queryByRole('button', { name: /sync/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: /disconnect/i })).toBeNull()
-    expect(methods.every((method) => method === 'GET')).toBe(true)
-  })
-
-  test('outside the public demo sync and disconnect stay available', async () => {
-    renderGa4Management()
-    await waitFor(() => expect(screen.getByText('999888')).toBeTruthy())
-    expect(screen.getByRole('button', { name: 'Sync' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy()
-  })
 
   test('Activity empty state hides Sync from GA4 in public demo and keeps it outside demo', async () => {
     const respond = (path: string) => {

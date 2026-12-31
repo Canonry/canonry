@@ -1,0 +1,65 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "canonry",
+  "version": "7.209.0",
+  "description": "Operate a self-hosted open-source AEO and AI SEO platform with Canonry and Aero desktop skills.",
+  "author": {
+    "name": "Canonry",
+    "url": "https://canonry.ai"
+  },
+  "homepage": "https://canonry.ai",
+  "repository": "https://github.com/Canonry/canonry",
+  "license": "MIT",
+  "keywords": [
+    "aeo",
+    "answer-engine-optimization",
+    "geo",
+    "generative-engine-optimization",
+    "ai-visibility",
+    "citation-tracking",
+    "brand-monitoring",
+    "citations",
+    "mentions",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "Canonry",
+        "shortDescription": "Agent-first AI SEO and AEO",
+        "longDescription": "Run your AEO operation with AI agents and the self-hosted, open-source Canonry platform. The Canonry operator and Aero analyst skills help you track brand mentions and source citations, connect real server-side AI traffic, analyze your Search Console and analytics evidence, compare competitors across markets, diagnose Agent Readiness, combine organic and paid performance, and plan approved content or technical improvements. Requires a separately installed local Canonry CLI or an independently authorized connection; these desktop skills do not bundle an MCP server, install software, grant credentials, or execute work automatically. Available capabilities depend on your runtime, integrations, credentials and approval.",
+        "developerName": "Canonry",
+        "category": "Data & Analytics",
+        "capabilities": [
+          "Read",
+          "Write (explicitly approved, where authorized)"
+        ],
+        "defaultPrompt": [
+          "Check my Canonry project and explain what changed.",
+          "Compare brand mentions with AI crawler and referral traffic.",
+          "Review stored Agent Readiness findings and prioritize fixes."
+        ],
+        "websiteURL": "https://canonry.ai/open-source-platform",
+        "supportURL": "https://canonry.ai/support",
+        "privacyPolicyURL": "https://canonry.ai/privacy",
+        "termsOfServiceURL": "https://canonry.ai/terms",
+        "logo": "./assets/logo.png",
+        "composerIcon": "./assets/logo.png",
+        "logoDark": "./assets/logo-dark.png",
+        "composerIconDark": "./assets/logo-dark.png",
+        "brandColor": "#940000"
+      },
+      "review": {
+        "prompts": [
+          "Check my Canonry project and explain what changed.",
+          "Compare brand mentions with AI crawler and referral traffic.",
+          "Review stored Agent Readiness findings and prioritize fixes."
+        ]
+      },
+      "publication": {
+        "release_notes": "Refreshes the Canonry and Aero operator and analyst skills to the current 7.209.0 source. Adds a clear desktop-only runtime requirement and explicit safety boundaries for local execution, credential handling, provider usage, and approval. The listing remains skills-only."
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@ import MarkdownIt from 'markdown-it'
 import GithubSlugger from 'github-slugger'
 import hljs from 'highlight.js/lib/common'
 import { navigation, browserPath } from './guides.mjs'
-import { references, version } from './reference.mjs'
+import { references, version, webhookEvents } from './reference.mjs'
 import { directory } from './directory.mjs'
 import { layout } from './layout.mjs'
 
@@ -61,6 +61,15 @@ for (const [path, title, file] of navigation) {
     .trim().replace(/^<!-- Generated from [^\n]+ -->\s*/, '').replace(/^# [^\n]+\n/, '').replaceAll('{{engines}}', engines).replaceAll('{{catalogs}}', catalogs).trim()
   add(path, path === '/' ? 'Open-source AEO and AI SEO Platform' : title, source, body)
 }
+// The reference pages are generated; these two are written by hand. This build runs on every pull
+// request, also where CI skips the test jobs.
+const undocumented = [
+  ...webhookEvents.filter(event => !new RegExp(`(?<![\\w.-])${event.replaceAll('.', '\\.')}(?![\\w-]|\\.\\w)`).test(pages.get('/handbook').body))
+    .map(event => `webhook event ${event} in ${pages.get('/handbook').source}`),
+  ...[...pages.values()].filter(page => page.parent === '/tools' && !pages.get('/features').body.includes(`(${page.path})`))
+    .map(page => `MCP toolkit page ${page.path} in ${pages.get('/features').source}`),
+]
+if (undocumented.length) throw Error('Not in the docs (see docs/DOC_UPDATE.md):\n' + undocumented.join('\n'))
 const listing = directory(pages, origin, repository, version, revision)
 pages.get('/directory').body = listing.body
 asset('directory.json', listing.json)

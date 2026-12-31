@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useState, type ReactNode, type ComponentProps } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowUpRight, Bot, ChevronDown, Globe, Monitor, Network, Server, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, type LucideIcon } from 'lucide-react'
 import { describeError, isOpenRouterRoute, ProviderConnectionsUnavailableReasons, ProviderKinds, ProviderNames, ProviderQuotaFields, type ProjectDto, type ProviderCatalogEntryDto, type ProviderConnectionSettingsDto, type ProviderConnectionsUnavailableReason, type ProviderQuotaField, type ProviderSettingsUpdateRequest, type SettingsDto } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
@@ -11,15 +11,17 @@ import { OpenRouterProjectModels, type EngineProjectChoice } from '../shared/Ope
 import { WorkspaceProjectName } from '../../contexts/dashboard-context.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { isAnswerServiceRouteFor, SWEEP_WORKFLOW } from '../../lib/provider-routes.js'
+import { EngineMark } from '../shared/EngineMark.js'
+import { Fold } from '../shared/Fold.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { keyLabelOf, setupEngineOrder } from '../../lib/setup-engines.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { Field, Fields, Saves, SettingRow, SettingSection, Tick } from '../shared/SettingRows.js'
 import { forgetProviderConnectionTests, isFailedRecord, useProviderConnectionTestRecords, useProviderConnectionTests, type ProviderConnectionTestRecord, type ProviderConnectionTestTarget } from '../../queries/provider-connection-tests.js'
-import { ConnectionMark } from './ConnectionMark.js'
 import { PROVIDER_CONNECTION_TEST_COPY, ProviderConnectionTestLine, connectionUsesProviderAccount, providerConnectionStatus } from './ProviderConnectionTest.js'
 
 /** Existing connections use the same revision, reset, and limit controls in setup and Settings. */
@@ -37,14 +39,14 @@ export function ProviderConfigForm(props: ComponentProps<typeof NewProviderConfi
   if (connection.isPending) return <p role="status" className="text-copy-14 text-secondary">Loading connection…</p>
   if (connection.isError) return <div className="space-y-3"><p role="alert" className="text-copy-14 text-negative">{describeError(connection.error)}</p><Button type="button" variant="outline" onClick={() => { void connection.refetch() }}>Retry loading connection</Button></div>
   return <div className="space-y-3">
-    {props.leadingField}
     <ProviderConnectionEditor
       key={`${connection.data.name}:${connection.data.revision}`}
       compact={props.compact}
+      keyLabel={props.keyLabel}
       connection={connection.data}
       onDirtyChange={props.onDirtyChange ?? (() => {})}
       onBusyChange={props.onBusyChange ?? (() => {})}
-      onCancel={props.onCancel ?? props.onSaved}
+      onCancel={props.onCancel ?? (() => { void props.onSaved() })}
       onSaved={async () => {
         forgetProviderConnectionTests(queryClient, providerName)
         await Promise.all([
@@ -52,25 +54,21 @@ export function ProviderConfigForm(props: ComponentProps<typeof NewProviderConfi
           invalidateProjectQueryDomain(queryClient, 'runAdmission'),
         ])
         addToast({ title: 'Connection saved', detail: 'Test the connection to verify access.', tone: 'positive' })
-        props.onSaved()
+        await props.onSaved()
       }}
     />
-    {props.secondaryActions}
   </div>
 }
 
-/** What a connection asks for: an API key, unless its service names something else, such as a login and password. */
-function keyLabelOf(entry: Pick<ProviderCatalogEntryDto, 'settingsFields'> | undefined): string {
-  const label = entry?.settingsFields?.[0]?.label
-  return label && label.toLowerCase() !== 'api key' ? label : 'API key'
-}
+/** The words of the link to the page where a service shows its key, or its login. */
+const keyLinkLabel = (keyLabel: string): string => keyLabel === 'API key' ? 'Get API key' : 'Get login'
 
 /** Where a connection's key stands: saved, borrowed from an SEO data connection, or missing. */
 function savedKeyNote(connection: ProviderConnectionSettingsDto, saved: string): string {
   if (connection.apiKeyConfigured) return saved
   return connection.sharedAccount
     ? `Uses the account saved for SEO data (${connection.sharedAccount}). Save one here to use another account for AI answers.`
-    : 'No API key is saved.'
+    : 'Not saved yet.'
 }
 
 function ConnectionSummary({ children }: { children: ReactNode }) {
@@ -80,9 +78,12 @@ function ConnectionSummary({ children }: { children: ReactNode }) {
   </summary>
 }
 
-function NewProviderConfigForm({ providerName, keyUrl, keyLabel = 'API key', modelHint, defaultModel, kind, compact = false, offerFreeTier = true, leadingField, secondaryActions, saveLabel, onSaved, onDirtyChange, onBusyChange }: {
+function NewProviderConfigForm({ providerName, displayName = providerDisplayName(providerName), keyUrl, keyLabel = 'API key', modelHint, defaultModel, kind, compact = false, saveLabel, onSaved, onDirtyChange, onBusyChange }: {
   providerName: string
+  /** The server's name for the connection; the built-in one when left out. */
+  displayName?: string
   keyUrl?: string
+  /** What the service calls its one secret, such as an API login and password. */
   keyLabel?: string
   /** The server's example for the model field, shown only when the default model is unknown. */
   modelHint?: string
@@ -92,15 +93,10 @@ function NewProviderConfigForm({ providerName, keyUrl, keyLabel = 'API key', mod
   kind?: 'answer-engine' | 'model-gateway' | 'answer-service'
   /** Keep optional tuning out of the first-run provider connection path. */
   compact?: boolean
-  /** Lead the compact Gemini form with its free tier. Off once another provider is connected. */
-  offerFreeTier?: boolean
-  /** An adjacent provider selector for the compact connection form. */
-  leadingField?: ReactNode
-  /** Keep connection actions together in the compact form footer. */
-  secondaryActions?: ReactNode
   /** Names what saving leads to when the caller shows a next step, such as choosing models. */
   saveLabel?: string
-  onSaved: () => void
+  /** The form stays busy until this settles. */
+  onSaved: () => void | Promise<void>
   onDirtyChange?: (dirty: boolean) => void
   onBusyChange?: (busy: boolean) => void
 }) {
@@ -108,7 +104,6 @@ function NewProviderConfigForm({ providerName, keyUrl, keyLabel = 'API key', mod
   const isLocal = providerName.toLowerCase() === 'local'
   const isOpenRouter = providerName.toLowerCase() === 'openrouter'
   const routedConnection = isOpenRouter || kind === 'model-gateway' || kind === 'answer-service'
-  const showGeminiFreeTier = compact && offerFreeTier && providerName.toLowerCase() === 'gemini' && !!keyUrl
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
@@ -163,12 +158,12 @@ function NewProviderConfigForm({ providerName, keyUrl, keyLabel = 'API key', mod
       void queryClient.invalidateQueries({ queryKey: ['settings'] })
       addToast({
         title: 'Provider updated',
-        detail: `${providerDisplayName(providerName)} configuration saved.`,
+        detail: `${displayName} configuration saved.`,
         tone: 'positive',
         dedupeKey: `settings:provider:${providerName}`,
         dedupeMode: 'replace',
       })
-      onSaved()
+      await onSaved()
     } catch (err) {
       setError(describeError(err))
     } finally {
@@ -177,9 +172,11 @@ function NewProviderConfigForm({ providerName, keyUrl, keyLabel = 'API key', mod
     }
   }
 
-  const labelClassName = compact ? 'block text-label-14-strong text-secondary' : 'block text-label-14-strong text-heading'
-  // The shared field style, so focus reads stronger than rest here as in every other form.
-  const inputClassName = compact ? 'setup-input min-h-11 w-full' : 'setup-input mt-2 h-10 w-full'
+  const labelClassName = compact ? 'block text-copy-15-strong text-primary' : 'block text-label-14-strong text-heading'
+  // The first connection sits in setup and wears its fields; the full form keeps the shared field style.
+  const inputClassName = compact
+    ? 'h-10 w-full rounded-lg border border-(--line-control) bg-bg px-3 text-copy-15 text-primary placeholder:text-secondary focus:border-(--you) focus:outline-none focus:ring-1 focus:ring-(--you) pointer-coarse:h-11'
+    : 'setup-input mt-2 h-10 w-full'
   const quotaInputs = [
     { id: `quota-concurrency-${providerName}`, label: 'Max concurrent', placeholder: 'Concurrent', value: maxConcurrency, onChange: setMaxConcurrency },
     { id: `quota-per-minute-${providerName}`, label: 'Per minute', placeholder: '/min', value: maxPerMinute, onChange: setMaxPerMinute },
@@ -256,14 +253,14 @@ function NewProviderConfigForm({ providerName, keyUrl, keyLabel = 'API key', mod
           </label>
           {isOpenRouter && <InfoTooltip text="OpenRouter bills your account for each answer, including its web search. An AI Visibility check asks every query once per model." />}
         </span>
-        {keyUrl && !showGeminiFreeTier && (
+        {keyUrl && (
           <a
             href={keyUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-label-14 text-secondary hover:text-neutral underline underline-offset-2"
+            className={compact ? 'text-copy-14 text-link hover:underline' : 'text-label-14 text-secondary hover:text-neutral underline underline-offset-2'}
           >
-            Get API key {'\u2197'}
+            {keyLinkLabel(keyLabel)} {'\u2197'}
           </a>
         )}
       </div>
@@ -274,14 +271,14 @@ function NewProviderConfigForm({ providerName, keyUrl, keyLabel = 'API key', mod
         autoCapitalize="none"
         spellCheck={false}
         className={inputClassName}
-        placeholder={isLocal ? 'Optional. Most local servers do not need one.' : `Enter ${providerDisplayName(providerName)} ${keyLabel}`}
+        placeholder={isLocal ? 'Optional. Most local servers do not need one.' : `Enter ${displayName} ${keyLabel}`}
         value={apiKey}
         onChange={(e) => setApiKey(e.target.value)}
       />
     </div>
   )
   const saveButton = (
-    <Button type="button" size={compact ? 'default' : 'sm'} className={compact ? 'pointer-coarse:min-h-11' : undefined} disabled={!canSave || saving} onClick={asyncHandler(handleSave)}>
+    <Button type="button" size={compact ? 'lg' : 'sm'} disabled={!canSave || saving} onClick={asyncHandler(handleSave)}>
       {saving ? 'Saving\u2026' : saveLabel ?? (compact ? 'Save connection' : 'Save')}
     </Button>
   )
@@ -290,40 +287,18 @@ function NewProviderConfigForm({ providerName, keyUrl, keyLabel = 'API key', mod
   const secondField = isLocal ? apiKeyField : null
 
   return (
-    <div className={compact ? 'space-y-3' : 'mt-6 space-y-5'}>
-      {showGeminiFreeTier && (
-        <div className="space-y-1 pb-2">
-          <h3 className="text-heading-16 text-heading">Connect Gemini</h3>
-          {/* The key link stays in the sentence so pasting a key and saving remain the primary path. */}
-          <p className="max-w-prose text-copy-14 text-secondary">
-            <a href={keyUrl} target="_blank" rel="noopener noreferrer" className="text-link underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
-              Get a key in Google AI Studio {'\u2197'}
-            </a>
-            . Free usage depends on the model and your account.{' '}
-            <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer" className="text-link underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
-              Pricing and limits
-            </a>
-          </p>
-        </div>
-      )}
-      {compact ? (
-        <>
-          <div className={leadingField ? 'grid items-start gap-3 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)]' : undefined}>
-            {leadingField}
-            {firstField}
-          </div>
-          {secondField}
-        </>
-      ) : <>{firstField}{secondField}</>}
-      {compact ? (
-        <details>
-          <summary className="min-h-11 cursor-pointer text-label-14 text-secondary py-3">Advanced provider settings</summary>
-          <div className="space-y-3 pt-2">{optionalFields}</div>
-        </details>
-      ) : optionalFields}
+    <div className={compact ? 'space-y-4' : 'mt-6 space-y-5'}>
+      {/* The one required field and its button share a line; a local server has a second field between them. */}
+      {compact && !secondField ? <div className="flex flex-wrap items-end gap-3"><div className="min-w-0 grow basis-60">{firstField}</div>{saveButton}</div> : <>{firstField}{secondField}</>}
+      {/* Only a local server has no usable default model; every other engine's model and limits wait in Settings. */}
+      {compact ? isLocal ? (
+        <Fold summary="Model and limits">
+          <div className="space-y-4">{optionalFields}</div>
+        </Fold>
+      ) : null : optionalFields}
       {error && <p role="alert" className="text-copy-14 text-negative-400">{error}</p>}
       {success && <p className="text-copy-14 text-positive-400">Provider updated.</p>}
-      {compact ? <div className="flex flex-wrap items-center gap-2">{saveButton}{secondaryActions}</div> : <div className="flex justify-end border-t border-default pt-5">{saveButton}</div>}
+      {!compact ? <div className="flex justify-end border-t border-default pt-5">{saveButton}</div> : secondField ? saveButton : null}
     </div>
   )
 }
@@ -334,10 +309,12 @@ const quotaFields: { key: ProviderQuotaField; label: string }[] = [
   { key: ProviderQuotaFields.maxRequestsPerDay, label: 'Requests per day' },
 ]
 
-function ProviderConnectionEditor({ connection, catalog, heading, compact = false, onDirtyChange, onBusyChange, onSaved, onCancel }: {
+function ProviderConnectionEditor({ connection, catalog, keyLabel = keyLabelOf(catalog) ?? 'API key', heading, compact = false, onDirtyChange, onBusyChange, onSaved, onCancel }: {
   connection: ProviderConnectionSettingsDto
   compact?: boolean
   catalog?: ProviderCatalogEntryDto
+  /** What the service calls its one secret; read from the catalog when left out. */
+  keyLabel?: string
   heading?: ReactNode
   onDirtyChange: (dirty: boolean) => void
   onBusyChange: (busy: boolean) => void
@@ -411,10 +388,10 @@ function ProviderConnectionEditor({ connection, catalog, heading, compact = fals
   }
 
   const keyField = (capabilities.apiKey || connection.apiKeyConfigured) && <div className="space-y-2">
-        <label htmlFor={`${id}-key`} className="block text-label-14 text-heading">{connection.apiKeyConfigured ? `Replace ${keyLabelOf(catalog)}` : keyLabelOf(catalog)}</label>
-        {capabilities.apiKey ? <input id={`${id}-key`} className="setup-input w-full" type="password" autoComplete="new-password" value={apiKey} disabled={clearKey || batchPending} onChange={event => setApiKey(event.target.value)} placeholder={connection.apiKeyConfigured ? 'Leave blank to keep the saved key' : `Enter ${keyLabelOf(catalog)}`} /> : <p className="text-copy-14 text-secondary">Managed on the host.</p>}
-        <p className="text-copy-14 text-secondary">{savedKeyNote(connection, 'Test the connection to verify the saved key.')}{catalog?.keyUrl && <> <a className="text-link" href={catalog.keyUrl} target="_blank" rel="noreferrer">Get an API key</a></>}</p>
-        {capabilities.clearApiKey && connection.apiKeyConfigured && <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={clearKey} disabled={batchPending} onChange={event => { setClearKey(event.target.checked); setApiKey('') }} />Remove the saved API key</label>}
+        <label htmlFor={`${id}-key`} className="block text-label-14 text-heading">{connection.apiKeyConfigured ? `Replace ${keyLabel}` : keyLabel}</label>
+        {capabilities.apiKey ? <input id={`${id}-key`} className="setup-input w-full" type="password" autoComplete="new-password" value={apiKey} disabled={clearKey || batchPending} onChange={event => setApiKey(event.target.value)} placeholder={connection.apiKeyConfigured ? 'Leave blank to keep the saved key' : `Enter ${keyLabel}`} /> : <p className="text-copy-14 text-secondary">Managed on the host.</p>}
+        <p className="text-copy-14 text-secondary">{savedKeyNote(connection, 'Test the connection to verify the saved key.')}{catalog?.keyUrl && <> <a className="text-link" href={catalog.keyUrl} target="_blank" rel="noreferrer">{keyLinkLabel(keyLabel)}</a></>}</p>
+        {capabilities.clearApiKey && connection.apiKeyConfigured && <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={clearKey} disabled={batchPending} onChange={event => { setClearKey(event.target.checked); setApiKey('') }} />Remove the saved {keyLabel}</label>}
       </div>
   const testButton = connection.configured && <Button type="button" size={heading ? 'sm' : 'default'} variant="outline" disabled={saving || dirty || connectionTest.testing} aria-describedby={testSendsRequest ? `${id}-test-notice ${id}-test-status` : `${id}-test-status`} onClick={connectionTest.test}>{connectionTest.testing ? PROVIDER_CONNECTION_TEST_COPY.testing : PROVIDER_CONNECTION_TEST_COPY.testOne}</Button>
   const testStatus = <>
@@ -476,7 +453,7 @@ function ProviderConnectionEditor({ connection, catalog, heading, compact = fals
     <fieldset disabled={saving} className={`@container/editor min-w-0 ${heading ? 'space-y-3' : 'space-y-4'}`}>
       {savedKey && modelField}
       {savedKey ? <details className={section}>
-        <ConnectionSummary>API key · Saved</ConnectionSummary>
+        <ConnectionSummary>{keyLabel} · Saved</ConnectionSummary>
         <div className="mt-3">{keyField}</div>
       </details> : keyField}
       {!savedKey && !endpointFirst && modelField}
@@ -525,7 +502,7 @@ export const PROVIDER_CONNECTIONS_COPY = {
   configUnreadable: 'Saved connection settings could not be read',
   internalError: 'Connection details could not be loaded',
   configuredOnServer: 'Configured on this server',
-  noneConnected: 'No answer engines are connected yet.',
+  noneConnected: 'Connect one to start checking AI answers.',
   usageUnknown: (count: number) => `Usage unknown for ${count} ${count === 1 ? 'project' : 'projects'}`,
   usageUnknownDetail: (count: number) => count === 1
     ? 'Saved measurement settings could not be read for 1 project, so whether it uses this connection is unknown.'
@@ -539,21 +516,6 @@ function unavailableView(reason: ProviderConnectionsUnavailableReason): { title:
     case ProviderConnectionsUnavailableReasons['config-unreadable']: return { title: PROVIDER_CONNECTIONS_COPY.configUnreadable, retry: false }
     case ProviderConnectionsUnavailableReasons['internal-error']: return { title: PROVIDER_CONNECTIONS_COPY.internalError, retry: true }
   }
-}
-
-const ENGINE_GIVES: Record<string, string> = {
-  local: 'A model on your own server',
-  openrouter: 'Many models with one key',
-  exa: 'Answers from Exa',
-  parallel: 'Answers from Parallel',
-  cloro: 'What a logged-out visitor sees in ChatGPT, Gemini and others',
-  dataforseo: 'What a logged-out visitor sees in ChatGPT, Gemini and Google AI Mode',
-  'cdp:chatgpt': 'ChatGPT answers read in a Chrome window',
-  openai: 'Answers from OpenAI',
-  gemini: 'Answers from Gemini',
-  claude: 'Answers from Claude',
-  perplexity: 'Answers from Perplexity',
-  muse: 'Answers from Muse',
 }
 
 const V8_QUOTA_FIELDS: { key: ProviderQuotaField; label: string }[] = [
@@ -596,13 +558,6 @@ export interface SettingsDestination {
     reload: ReactNode
     readOnly: boolean
   }) => ReactNode
-}
-
-function providerIcon(name: string, kind?: ProviderConnectionSettingsDto['kind']): LucideIcon {
-  if (name === ProviderNames.cdpChatgpt) return Monitor
-  if (kind === ProviderKinds['model-gateway'] || name === ProviderNames.openrouter) return Network
-  if (kind === ProviderKinds['answer-service']) return Globe
-  return name === ProviderNames.local ? Server : Bot
 }
 
 type ConnectionProject = EngineProjectChoice & Pick<ProjectDto, 'id' | 'canonicalDomain'>
@@ -723,6 +678,7 @@ function V8ConnectedEngineEditor({
   const capabilities = connection.capabilities
   const batchPending = connection.blockers.some(blocker => blocker.code === 'outstanding-batches')
   const connectionTest = useProviderConnectionTests([{ name: connection.name, revision: connection.revision, lastTest: connection.lastTest }])
+  const keyLabel = keyLabelOf(catalog) ?? 'API key'
   const testSendsRequest = connection.configured && connection.mode !== 'browser' && connection.kind !== ProviderKinds['answer-service']
   const testRecord = connectionTest.records[0]
 
@@ -879,12 +835,12 @@ function V8ConnectedEngineEditor({
           )}
           {(capabilities.apiKey || connection.apiKeyConfigured) && (
             <Field
-              label={keyLabelOf(catalog)}
+              label={keyLabel}
               htmlFor={`${id}-key`}
               help={
                 <>
                   {savedKeyNote(connection, 'Saved. Leave empty to keep it')}
-                  {catalog?.keyUrl ? <> <a className="text-link hover:underline" href={catalog.keyUrl} target="_blank" rel="noreferrer">Get an API key</a></> : null}
+                  {catalog?.keyUrl ? <> <a className="text-link hover:underline" href={catalog.keyUrl} target="_blank" rel="noreferrer">{keyLinkLabel(keyLabel)}</a></> : null}
                 </>
               }
             >
@@ -896,7 +852,7 @@ function V8ConnectedEngineEditor({
                   value={apiKey}
                   disabled={clearKey || batchPending}
                   onChange={event => setApiKey(event.target.value)}
-                  placeholder={connection.apiKeyConfigured ? 'Saved. Leave empty to keep it' : `Enter ${keyLabelOf(catalog)}`}
+                  placeholder={connection.apiKeyConfigured ? 'Saved. Leave empty to keep it' : `Enter ${keyLabel}`}
                 />
               ) : (
                 <p className="text-copy-14 text-secondary">Managed on the host.</p>
@@ -904,7 +860,7 @@ function V8ConnectedEngineEditor({
               {capabilities.clearApiKey && connection.apiKeyConfigured && (
                 <div className="pt-1">
                   <Tick
-                    label="Remove the saved API key"
+                    label={`Remove the saved ${keyLabel}`}
                     checked={clearKey}
                     disabled={batchPending}
                     onChange={checked => { setClearKey(checked); setApiKey('') }}
@@ -1049,6 +1005,7 @@ function V8ConnectedEngineEditor({
 
 function V8ConnectEngineForm({
   providerName,
+  displayName,
   keyUrl,
   keyLabel,
   defaultModel,
@@ -1059,6 +1016,7 @@ function V8ConnectEngineForm({
   onBusyChange,
 }: {
   providerName: string
+  displayName: string
   keyUrl?: string
   keyLabel: string
   defaultModel?: string
@@ -1119,7 +1077,7 @@ function V8ConnectEngineForm({
       void invalidateProjectQueryDomain(queryClient, 'runAdmission')
       await queryClient.invalidateQueries({ queryKey: ['settings'] })
       addToast({
-        title: `${providerDisplayName(providerName)} connected`,
+        title: `${displayName} connected`,
         tone: 'positive',
         dedupeKey: `settings:provider:${providerName}`,
         dedupeMode: 'replace',
@@ -1134,7 +1092,7 @@ function V8ConnectEngineForm({
   }
 
   return (
-    <form aria-label={`Connect ${providerDisplayName(providerName)}`} className="grid gap-6" onSubmit={asyncHandler(async event => { event.preventDefault(); await handleConnect() })}>
+    <form aria-label={`Connect ${displayName}`} className="grid gap-6" onSubmit={asyncHandler(async event => { event.preventDefault(); await handleConnect() })}>
       <Fields>
         {isCdp ? (
           <Field
@@ -1181,13 +1139,13 @@ function V8ConnectEngineForm({
             <Field
               label={keyLabel}
               htmlFor={`${fieldId}-key`}
-              help={keyUrl ? <a href={keyUrl} target="_blank" rel="noopener noreferrer" className="text-link hover:underline">Get API key ↗</a> : undefined}
+              help={keyUrl ? <a href={keyUrl} target="_blank" rel="noopener noreferrer" className="text-link hover:underline">{keyLinkLabel(keyLabel)} ↗</a> : undefined}
             >
               <input
                 id={`${fieldId}-key`}
                 type="password"
                 autoComplete="new-password"
-                placeholder={`Enter ${providerDisplayName(providerName)} ${keyLabel}`}
+                placeholder={`Enter ${displayName} ${keyLabel}`}
                 value={apiKey}
                 disabled={saving}
                 onChange={event => setApiKey(event.target.value)}
@@ -1497,13 +1455,15 @@ export function ProviderConnectionsSection({
   }
 
   function connectionTitle(item: (typeof providers)[number]) {
-    const title = item.displayName?.trim()
-    const raw = title && title !== item.name ? title : providerDisplayName(item.name, catalog)
-    return (raw === item.name ? providerDisplayName(item.name) : raw).replace(' (Browser)', ' in Chrome')
+    const title = item.displayName?.trim() || providerDisplayName(item.name, catalog)
+    return title.replace(' (Browser)', ' in Chrome')
   }
 
-  const connected = providers.filter(item => item.configured)
-  const notConnected = providers.filter(item => !item.configured)
+  const isBrowser = (item: (typeof providers)[number]) => item.name === ProviderNames.cdpChatgpt || ('mode' in item && item.mode === 'browser')
+  // Setup's order, so an engine sits in the same place on both, with the browser after them.
+  const listed = [...setupEngineOrder(providers.filter(item => !isBrowser(item))), ...providers.filter(isBrowser)]
+  const connected = listed.filter(item => item.configured)
+  const notConnected = listed.filter(item => !item.configured)
   const noneConfigured = connections !== undefined && connected.length === 0
 
   function renderRow(item: (typeof providers)[number]) {
@@ -1511,12 +1471,12 @@ export function ProviderConnectionsSection({
     const isOpen = activeRow === rowId
     const entry = catalog.find(row => row.name === item.name)
     const kind = item.kind ?? entry?.kind
-    const Icon = providerIcon(item.name, kind)
-    const mark = <ConnectionMark id={item.name === ProviderNames.cdpChatgpt ? 'browser-connection' : `provider-${item.name}`} fallback={Icon} />
     const title = connectionTitle(item)
+    const mark = <EngineMark name={item.name === ProviderNames.local ? 'Your own model' : title} className="size-5 text-primary" />
+    const keyLabel = keyLabelOf(entry) ?? 'API key'
     const gateway = kind === ProviderKinds['model-gateway'] || item.name === ProviderNames.openrouter
     const service = kind === ProviderKinds['answer-service']
-    const isCdp = item.name === ProviderNames.cdpChatgpt || ('mode' in item && item.mode === 'browser')
+    const isCdp = isBrowser(item)
     const usageCount = 'usage' in item ? item.usage.projectCount : 0
     const unknownCount = 'usage' in item ? item.usage.unknown?.projectCount : undefined
     const failedTest = item.configured && isFailedRecord(testResult(item.name))
@@ -1525,14 +1485,12 @@ export function ProviderConnectionsSection({
       ? isCdp
         ? (('baseUrl' in item && item.baseUrl) ? item.baseUrl : 'Chrome')
         : (item.model || 'The maker’s default')
-      : undefined
+      : readOnly ? undefined : <span className="text-link">Connect</span>
     const quietParts: string[] = []
     if (item.configured) {
       if (usageCount > 0) quietParts.push(`${usageCount} ${usageCount === 1 ? 'project' : 'projects'}`)
       if (unknownCount) quietParts.push(PROVIDER_CONNECTIONS_COPY.usageUnknown(unknownCount))
       if (failedTest) quietParts.push('Test failed')
-    } else if (ENGINE_GIVES[item.name]) {
-      quietParts.push(ENGINE_GIVES[item.name]!)
     }
 
     const activeConnection = isOpen && item.configured && 'revision' in item
@@ -1608,7 +1566,8 @@ export function ProviderConnectionsSection({
                 key={`${item.name}:${epoch}`}
                 providerName={item.name}
                 keyUrl={'keyUrl' in item ? item.keyUrl : entry?.keyUrl}
-                keyLabel={keyLabelOf(entry)}
+                displayName={title}
+                keyLabel={keyLabel}
                 modelHint={'modelHint' in item ? item.modelHint : undefined}
                 defaultModel={item.defaultModel ?? undefined}
                 kind={kind}
@@ -1636,8 +1595,9 @@ export function ProviderConnectionsSection({
           <V8ConnectEngineForm
             key={`${item.name}:${epoch}`}
             providerName={item.name}
+            displayName={title}
             keyUrl={'keyUrl' in item ? item.keyUrl : entry?.keyUrl}
-            keyLabel={keyLabelOf(entry)}
+            keyLabel={keyLabel}
             defaultModel={item.defaultModel ?? undefined}
             kind={kind}
             onDirtyChange={setDirty}

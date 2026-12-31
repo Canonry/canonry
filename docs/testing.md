@@ -248,7 +248,7 @@ optional values. The same extracted bodies with numeric scalar or flat record
 inputs also pass through the [JavaScript checker](../scripts/proofs/ecmascript.mjs).
 It rechecks postconditions over all finite binary64 inputs by default, including
 fractions and both zeros. For explicitly listed integral decisions, inputs are
-integers of magnitude at most 2^49 (2^39 for SERP and 2^46 for Labs cost inputs).
+integers of magnitude at most 2^49.
 It proves each reached arithmetic intermediate fits the JS safe-integer range.
 These limits are assumptions on callers. The checker distinguishes omitted
 values from null, respects short-circuit control flow and rejects an unguarded
@@ -485,7 +485,8 @@ ordered sweeps. It checks which provider observations to compare, the first
 transition from an anchor, the latest state, the exact retained suffix of
 changes and the full count. It takes classification, equality and bucket
 assignment as inputs. [Substitution checks](../scripts/proofs/model-mismatch.mjs)
-require both observations to be known and from the same sweep. They check
+require both observations to be known and from the same sweep, and leave out
+an answer service's route, which names an app rather than a model. They check
 the month and day bounds after a native suffix match. Route checks still
 cover grouping, query scope, stored timestamps and raw served IDs.
 

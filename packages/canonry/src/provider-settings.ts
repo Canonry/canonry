@@ -206,6 +206,7 @@ export function createProviderSettingsController(host: ProviderSettingsHost) {
     if (input.reset?.baseUrl && !capabilities.resetBaseUrl) throw forbidden('This connection does not allow resetting its endpoint here.')
     if ((input.model !== undefined || input.reset?.model) && !capabilities.model) throw forbidden('This connection does not allow a connection model override.')
     if (input.apiKey !== undefined && adapter.kind === ProviderKinds['answer-service']) {
+      // An answer service knows its credential's shape, so a wrong one is refused here instead of on the first paid check.
       const checked = adapter.validateConfig({ provider: name, apiKey: input.apiKey, quotaPolicy: adapter.defaultQuota ?? DEFAULT_PROVIDER_QUOTA })
       if (!checked.ok) throw validationError(checked.message)
     }
