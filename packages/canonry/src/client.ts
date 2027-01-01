@@ -76,7 +76,7 @@ import { connectionFailureMessage, httpErrorDetails, isConnectionFailure, redact
 import type { FailedRunSummary } from './data-refresh.js'
 import { PACKAGE_VERSION } from './package-version.js'
 import { getApiV1ProjectsByNameSchedules, getApiV1NotificationsEvents } from '@canonry/canonry-api-client'
-import { INTEGRATION_SCHEDULES_HEADER, SCHEDULE_LIST_HEADERS } from '@canonry/canonry-contracts'
+import { INTEGRATION_SCHEDULES_HEADER, KNOWN_SCHEDULE_KINDS, SCHEDULE_KINDS_HEADER } from '@canonry/canonry-contracts'
 import type { LogQuery, OperationalLogListDto, NotificationEvent } from '@canonry/canonry-contracts'
 import { normalizeTelemetryStatus, type FeedbackAcceptedDto, type FeedbackSubmission, type TelemetryStatusInput } from '@canonry/canonry-contracts'
 import { OPERATIONAL_LOG_FIELDS_HEADER, OPERATIONAL_LOG_OPT_IN_CONTEXT_FIELDS, OPERATION_ACCESS_HEADER, STORED_ONLY_HEADER, OperationAccesses, matchOperationTemplate, operationAccess, operationalLogListReadSchema } from '@canonry/canonry-contracts'
@@ -3192,7 +3192,7 @@ export class ApiClient {
     return this.invoke<ScheduleDto[]>(() =>
       getApiV1ProjectsByNameSchedules({
         client: this.heyClient, path: { name: project },
-        headers: SCHEDULE_LIST_HEADERS,
+        headers: { [INTEGRATION_SCHEDULES_HEADER]: 'true', [SCHEDULE_KINDS_HEADER]: KNOWN_SCHEDULE_KINDS },
       }),
     )
   }

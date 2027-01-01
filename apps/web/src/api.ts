@@ -5,7 +5,7 @@ import type { SchedulePreviewRequest, SchedulePreviewDto } from '@canonry/canonr
 import type { GscReportDto, GscReportParams, GscSiteDto } from '@canonry/canonry-contracts'
 import type { AgentConversation, AgentConversationList, AgentConversationDelete, ProviderCatalogEntryDto, ProviderConnectionSettingsDto, ProviderConnectionTestResultDto, ProviderConnectionsUnavailableDto, ProviderSettingsUpdateRequest, ProviderReloadResponseDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
-import { isLoopbackHostname, mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, RunKinds, SCHEDULE_LIST_HEADERS } from '@canonry/canonry-contracts'
+import { isLoopbackHostname, mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, INTEGRATION_SCHEDULES_HEADER, KNOWN_SCHEDULE_KINDS, RunKinds, SCHEDULE_KINDS_HEADER } from '@canonry/canonry-contracts'
 import { extractApiErrorInfo } from './lib/extract-error-message.js'
 import type { InstalledBuild } from './lib/installed-update.js'
 import type { ProjectOverviewSummaryDto } from '@canonry/canonry-contracts'
@@ -615,7 +615,8 @@ heyClient.interceptors.response.use((res, req) => {
 heyClient.interceptors.request.use((req, opts) => {
   // Cover direct SDK and React Query reads without changing schedule cache keys.
   if (opts.url === '/api/v1/projects/{name}/schedules') {
-    for (const [header, value] of Object.entries(SCHEDULE_LIST_HEADERS)) req.headers.set(header, value)
+    req.headers.set(INTEGRATION_SCHEDULES_HEADER, 'true')
+    req.headers.set(SCHEDULE_KINDS_HEADER, KNOWN_SCHEDULE_KINDS)
   }
   const url = appendEmbedRenderToken(req.url)
   return url === req.url ? req : requestWithUrl(req, url)
