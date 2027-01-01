@@ -630,8 +630,8 @@ export async function googleTopPages(project: string, opts: {
   }
 }
 
-/** With nothing stored, either no sync has read the site or Google has yet to show it. */
-const syncFirst = (project: string) => `Run "canonry google sync ${shellQuote(project)}" first. If it has run, Google has not shown the site yet.`
+/** With nothing stored, either no sync has asked Google or Google gave it nothing. */
+const syncFirst = (project: string) => `Run "canonry google sync ${shellQuote(project)}" first. If it has run, Google has not given these figures yet.`
 
 export async function googleAiPages(project: string, opts: { params: Record<string, string>; format?: string }): Promise<void> {
   const data: GscAiPagesDto = await getClient().gscAiPages(project, opts.params)

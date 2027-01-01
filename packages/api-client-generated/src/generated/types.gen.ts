@@ -11978,7 +11978,7 @@ export type GscAiPerformanceDto = {
     startDate: string | null;
     endDate: string | null;
     /**
-     * First and last day this report has, whatever dates were asked for, from the first day Google showed the site. Null until a sync has read that day.
+     * First and last day saved so far, whatever dates were asked for. A first sync saves the newest days first. Null until it has saved one.
      */
     saved: {
         startDate: string;

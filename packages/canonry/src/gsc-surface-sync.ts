@@ -39,6 +39,8 @@ function endsReads(err: unknown): boolean {
 interface Days { from: string; through: string }
 interface Coverage { coveredFrom: string; coveredThrough: string }
 interface ReportCoverage extends Coverage { detailedFrom: string | null; detailedThrough: string | null }
+/** The daily totals Google gave from `start` on, and the first day it changed that has its pages, countries and devices. */
+interface GivenDays { start: string; rows: readonly SurfaceDay[]; changed: string | undefined }
 
 /** The days of a report that have their pages, countries and devices. */
 function detailedDays(stored: ReportCoverage | undefined): Days | null {
@@ -116,10 +118,11 @@ export function gscAiPageMonthsDue(
   for (let from = oldest; from <= published;) {
     const month = from.slice(0, 7)
     const lastDay = calendarMonthBounds(month).until.slice(0, 10)
+    const through = earliest(lastDay, published)
     const read = reads.find(row => row.month === month)
-    const settled = read && read.syncedAt.slice(0, 10) >= shiftIsoCalendarDate(lastDay, SETTLED_AFTER_DAYS)
+    const settled = read && read.coveredThrough >= through && read.syncedAt.slice(0, 10) >= shiftIsoCalendarDate(lastDay, SETTLED_AFTER_DAYS)
     // Reading fewer days than are stored would replace a fuller month.
-    if (!read || from < read.coveredFrom || (from === read.coveredFrom && !settled)) due.push({ month, from, through: earliest(lastDay, published) })
+    if (!read || from < read.coveredFrom || (from === read.coveredFrom && !settled)) due.push({ month, from, through })
     from = shiftIsoCalendarDate(lastDay, 1)
   }
   return due
@@ -192,7 +195,7 @@ export async function syncGscSurfaces(
    * until `syncDetails` has their new pages, countries and devices, so that a request that
    * fails never leaves a day with only some of its figures.
    */
-  async function syncDays(report: Report, detailed: boolean): Promise<{ rows: SurfaceDay[]; changed: string | undefined }> {
+  async function syncDays(report: Report, detailed: boolean): Promise<GivenDays> {
     const { scope, type } = report
     assertRunning()
     const oldest = scope === GscReportScopes.generativeAi ? oldestAi : range.oldestKept
@@ -237,18 +240,21 @@ export async function syncGscSurfaces(
       return firstChanged
     }, { behavior: 'immediate' })
     log.info('complete', { runId, projectId, scope, type, startDate: start, rowCount: rows.length })
-    return { rows, changed }
+    return { start, rows, changed }
   }
 
   /** The pages, countries and devices behind the days that lack theirs, each stretch stored with its totals from `rows`. */
-  async function syncDetails(report: Report & { type: GscAiReportType }, rows: readonly SurfaceDay[], changed: string | undefined): Promise<void> {
+  async function syncDetails(report: Report & { type: GscAiReportType }, { start, rows, changed }: GivenDays): Promise<void> {
     const covered = coverageOf(report)
     if (!covered) return
     const wanted = { from: latest(covered.coveredFrom, oldestAi), through: covered.coveredThrough }
     const complete = detailedDays(covered)
     // Google may no longer keep the days between: then there is nothing to go on from.
-    let read = complete && shiftIsoCalendarDate(complete.through, 1) >= wanted.from ? complete : null
+    let read = complete && shiftIsoCalendarDate(complete.through, 1) >= wanted.from
+      ? { from: latest(complete.from, covered.coveredFrom), through: complete.through } : null
     for (const { from, through } of gscDetailsDue(read, wanted, changed, range.full)) {
+      // Another sync of the project can have stored days since that this one did not ask for. The next sync reads their parts.
+      if (from < start) return
       const busy = rows.some(row => row.impressions > 0 && row.date >= from && row.date <= through)
       const dimensions = busy ? gscReportBreakdownSchema.options.filter(dimension => gscReportValidationError({ ...report, dimension }) === null) : []
       const values = (await Promise.all(dimensions.map(async (dimension) => {
@@ -278,9 +284,9 @@ export async function syncGscSurfaces(
   for (const report of SYNCED_REPORTS) {
     try {
       const { data: type } = gscAiReportTypeSchema.safeParse(report.type)
-      const { rows, changed } = await syncDays(report, type !== undefined)
-      stored = (stored ?? 0) + rows.length
-      if (type) await syncDetails({ scope: report.scope, type }, rows, changed)
+      const given = await syncDays(report, type !== undefined)
+      stored = (stored ?? 0) + given.rows.length
+      if (type) await syncDetails({ scope: report.scope, type }, given)
     } catch (err) {
       if (err instanceof SyncRunStopped) throw err
       log.warn('failed', { runId, projectId, ...report, error: describeError(err) })

@@ -8,7 +8,7 @@
     "canonry (isolated)": {"files": 1, "tests": 63, "isolatedFiles": 1, "cpuSeconds": 1.35},
     "canonry (runtime)": {"files": 156, "tests": 1723, "isolatedFiles": 0, "cpuSeconds": 103.15},
     "canonry (sandbox)": {"files": 31, "tests": 314, "isolatedFiles": 31, "cpuSeconds": 33.52},
-    "canonry (shared)": {"files": 337, "tests": 3767, "isolatedFiles": 0, "cpuSeconds": 65.81},
+    "canonry (shared)": {"files": 337, "tests": 3771, "isolatedFiles": 0, "cpuSeconds": 65.81},
     "config": {"files": 7, "tests": 28, "isolatedFiles": 0, "cpuSeconds": 1.99},
     "connect": {"files": 1, "tests": 22, "isolatedFiles": 0, "cpuSeconds": 1.50},
     "contracts": {"files": 161, "tests": 2424, "isolatedFiles": 0, "cpuSeconds": 4.56},

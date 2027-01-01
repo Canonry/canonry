@@ -20,8 +20,8 @@ let db: DatabaseClient
 let asked: Request[]
 /** The requests for pages, countries and devices by day. */
 let split: google.FetchGscReportBreakdownOptions[]
-/** Runs after each answer of Google. */
-let answered: () => void
+/** Runs after each answer of Google, before the sync has it. */
+let answered: () => void | Promise<void>
 
 beforeEach(() => {
   db = createTestDatabase()
@@ -45,7 +45,7 @@ function googleHas(has: (request: Pick<Request, 'scope' | 'type' | 'startDate' |
   vi.spyOn(google, 'fetchGscReport').mockImplementation(async (_token, _site, request) => {
     asked.push(request)
     const days = within(request)
-    answered()
+    await answered()
     const row = (key: string, clicks: number, impressions: number) => ({ keys: [key], clicks, impressions, ctr: clicks / impressions, position: position(request.scope) })
     const sum = (i: 0 | 1) => days.reduce((total, [, counts]) => total + counts[i], 0)
     return {
@@ -56,7 +56,7 @@ function googleHas(has: (request: Pick<Request, 'scope' | 'type' | 'startDate' |
   vi.spyOn(google, 'fetchGscReportBreakdown').mockImplementation(async (_token, _site, request) => {
     request.beforeRequest?.()
     split.push(request)
-    answered()
+    await answered()
     const value = { page: PAGE, country: 'usa', device: 'MOBILE' }[request.dimension]
     return within(request).map(([date, [clicks, impressions]]) => ({ date, value, clicks, impressions, position: position(request.scope) ?? null }))
   })
@@ -184,7 +184,7 @@ describe('syncGscSurfaces', () => {
         atCancel = stored()
       }
       googleAnswers({ impressions: 10, oldest: '2026-07-20', published: '2026-08-07' })
-      answered()
+      void answered()
       const outcome: unknown = await sync('2026-08-10').catch((err: unknown) => err)
       finished = asked.length + split.length < requests
       if (!finished) {
@@ -230,8 +230,9 @@ describe('syncGscSurfaces', () => {
 
     for (const [change, corrected, full] of [
       ['clicks corrected', { ...first, '2026-12-05': [2, 50] }, false],
+      ['impressions corrected', { ...first, '2026-12-05': [1, 60] }, false],
       ['two days taken away', without('2026-12-15', without('2026-12-05', first)), false],
-      ['a day added', { ...first, '2026-12-10': [1, 50] }, false],
+      ['a day added before a corrected one', { ...first, '2026-12-10': [1, 50], '2026-12-15': [1, 60] }, false],
       ['the first days corrected, full sync', { ...first, '2026-04-01': [2, 10], '2026-05-18': [2, 50] }, true],
     ] as [string, Days, boolean][]) {
       const now: Days = { ...corrected, '2026-12-28': [1, 50] }
@@ -248,6 +249,78 @@ describe('syncGscSurfaces', () => {
       expect(coverage('generativeAi', 'web'), change).toMatchObject({ detailedFrom: '2026-05-18', detailedThrough: '2026-12-28' })
       db.$client.exec('ROLLBACK TO first')
     }
+  })
+
+  test('reads the parts of every day Google refused them for, however long ago', async () => {
+    const google = (through: string) => googleGives({ 'overall web': each('2026-07-20', through, 10) })
+    google('2026-08-07')
+    await sync('2026-08-10')
+    for (const [today, through] of [['2026-09-20', '2026-09-17'], ['2026-11-10', '2026-11-07']] as const) {
+      google(through)
+      refuseParts(() => true)
+      await sync(today)
+      expect(coverage('overall', 'web')).toMatchObject({ coveredThrough: through, detailedThrough: '2026-08-07' })
+    }
+    google('2026-11-08')
+    await sync('2026-11-11')
+    expect(pages('overall').map(([date]) => date)).toEqual(calendarDateRange('2026-07-20', '2026-11-08'))
+  })
+
+  test('leaves days it did not ask for to the sync that did', async () => {
+    const google = (from: string, through: string) => googleGives({ 'overall web': each(from, through, 10) })
+    google('2026-07-20', '2026-12-27')
+    await sync('2026-12-29')
+    // While the next sync waits for its first answer, another one finds that Google showed the site
+    // since June. It saves the totals of those days, and Google refuses it their parts.
+    google('2026-07-20', '2026-12-28')
+    answered = async () => {
+      answered = () => undefined
+      db.insert(gscDailyTotals).values({ id: 'june', projectId: 'p1', date: '2026-06-01', clicks: 1, impressions: 10, position: '3', createdAt: '2026-12-30T00:00:00Z' }).run()
+      google('2026-06-01', '2026-12-28')
+      refuseParts(() => true)
+      await sync('2026-12-30')
+      google('2026-06-01', '2026-12-28')
+    }
+    await sync('2026-12-30')
+    const all = calendarDateRange('2026-06-01', '2026-12-28')
+    expect(days('overall', 'web').map(row => row.date)).toEqual(all)
+    await sync('2026-12-30')
+    expect(pages('overall').map(([date]) => date)).toEqual(all)
+  })
+
+  test('starts its reports later when Google takes the first day of the site away', async () => {
+    const starts = () => ['overall', 'generativeAi'].map(scope => coverage(scope, 'web')).map(read => [read?.coveredFrom, read?.detailedFrom])
+    const google = (through: string, first: Days = {}) => googleGives({
+      'overall web': { ...first, ...each('2026-11-22', through, 100) }, 'generativeAi web': each('2026-11-22', through, 10),
+    })
+    google('2026-11-25', { '2026-11-20': [0, 1] })
+    await sync('2026-11-28')
+    expect(starts()).toEqual([['2026-11-20', '2026-11-20'], ['2026-11-20', '2026-11-20']])
+    google('2026-11-26')
+    await sync('2026-11-29')
+    google('2026-11-27')
+    await sync('2026-11-30')
+    // A share needs every day of the AI figures in all traffic too.
+    expect(starts()).toEqual([['2026-11-22', '2026-11-22'], ['2026-11-22', '2026-11-22']])
+  })
+
+  test('neither counts nor changes the days of another project', async () => {
+    const tables = [gscDailyTotals, gscSurfaceDailyTotals, gscSurfaceCoverage, gscReportBreakdowns, gscAiPageMonths, gscAiPageReads]
+    const rowsOf = (projectId: string) => tables.map(table => db.select().from(table).where(eq(table.projectId, projectId)).all())
+    const site = (from: string) => googleGives({ 'overall web': each(from, '2026-11-27', 100), 'generativeAi web': each(from, '2026-11-27', 10) })
+    // The other site is older.
+    db.insert(projects).values({ ...db.select().from(projects).get()!, id: 'p2', name: 'summit', canonicalDomain: 'summit.example.com' }).run()
+    site('2026-04-01')
+    await sync('2026-11-30')
+    for (const table of tables) db.update(table).set({ projectId: 'p2' }).run()
+    db.insert(gscDailyTotals).values({ id: 'march', projectId: 'p2', date: '2026-03-01', clicks: 1, impressions: 10, position: '3', createdAt: '2026-11-30T00:00:00Z' }).run()
+    const before = rowsOf('p2')
+
+    site('2026-07-20')
+    await sync('2026-11-30')
+    expect(rowsOf('p2')).toEqual(before)
+    const starts = db.select().from(gscSurfaceCoverage).where(eq(gscSurfaceCoverage.projectId, 'p1')).all().map(row => row.coveredFrom)
+    expect(starts).toEqual(Array(GSC_STORED_SURFACES.length + 1).fill('2026-07-20'))
   })
 
   test('goes back for the past of a report that starts later than the site', async () => {
@@ -464,5 +537,9 @@ describe('syncGscSurfaces', () => {
     expect(due(read('2026-09-09T10:00:00Z'), '2026-08-15', '2026-09-12')).toEqual([september])
     // More of it is known than was read.
     expect(due(read('2026-09-10T10:00:00Z', '2026-08-10'), '2026-08-01', '2026-09-12')).toEqual([['2026-08', '2026-08-01', '2026-08-31'], september])
+    // Google showed the site until the 12th, and weeks later again.
+    const quiet = [{ ...read('2026-09-10T10:00:00Z')[0]!, coveredThrough: '2026-08-12' }]
+    expect(due(quiet, '2026-08-01', '2026-08-12')).toEqual([])
+    expect(due(quiet, '2026-08-01', '2026-09-12')).toEqual([['2026-08', '2026-08-01', '2026-08-31'], september])
   })
 })
