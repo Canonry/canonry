@@ -51,7 +51,7 @@ After a successful bind, the existing stale-run scan checks queued calendar sync
 
 ### Independent integration schedules
 
-Each of the nine integrations in `data-refresh` can run on its own timer. An enabled dedicated timer takes precedence unless both timers predate migration 237. Pausing or removing it leaves the job on the combined schedule. Migration 239 stores the seven new kinds in `integration_schedules`. On rollback, older servers list and run only supported timers. Upgrading again restores the independent timers with their settings intact. Existing cron expressions, calendar recurrences and direct sync responses stay unchanged.
+Each integration in `data-refresh` can run on its own timer. An enabled dedicated timer takes precedence unless both timers predate migration 237. Pausing or removing it leaves the job on the combined schedule. Migration 239 stores the kinds older schedulers never knew in `integration_schedules`. On rollback, older servers list and run only supported timers. Upgrading again restores the independent timers with their settings intact. Existing cron expressions, calendar recurrences and direct sync responses stay unchanged.
 
 | State and event | Action |
 | --- | --- |

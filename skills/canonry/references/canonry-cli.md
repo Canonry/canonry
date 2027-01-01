@@ -663,7 +663,7 @@ cnry agent-readiness issue-pages <project> --issue-id <id> [--run-id <id>] [--si
 # Site structure and links
 cnry agent-readiness structure <project> [--run-id <id>] [--site <domain>] [--parent-path <path>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # one level of one site's path hierarchy (the main domain unless --site names another)
 cnry agent-readiness links <project> [--run-id <id>] [--source-url <url>] [--target-url <url>] [--followable|--nofollow] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # bounded internal-link edges
-cnry agent-readiness neighbors <project> (--node-key <key>|--url <url>) [--run-id <id>] [--limit <n>] [--format json]   # bounded inbound/outbound neighborhood of one page
+cnry agent-readiness neighbors <project> (--node-key <key>|--url <url>) [--run-id <id>] [--limit <n>] [--format json]   # bounded inbound/outbound neighborhood of one page; `linksRemovedAt` means this old scan no longer keeps its links, not that it has none
 cnry agent-readiness dead-links <project> [--run-id <id>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # disabled unless the run opted in
 cnry agent-readiness graph <project> [--run-id <id>] [--link-kind all|content|template] [--max-nodes <n>] [--max-edges <n>] [--format json]
 cnry agent-readiness subgraph <project> [--run-id <id>] [--node-key <key>|--url <url>] [--hops <n>] [--max-nodes <n>] [--max-edges <n>] [--format json]   # focused semantic graph (MCP defaults to 25 nodes / 50 edges)
@@ -949,6 +949,7 @@ Set one schedule per job in **Settings → Scheduled runs** for a Simple or Adva
 | Google Ads sync | `google-ads-sync` |
 | Google Tag Manager sync | `gtm-sync` |
 | Web analytics sync | `web-analytics-sync` |
+| Social post stats sync | `social-stats-sync` |
 
 A new dedicated schedule takes over its job from the combined `data-refresh` while enabled. Pause or remove it to return the job to the next combined refresh.
 
@@ -1199,14 +1200,15 @@ cnry google sync <project> --days 30 --full --wait     # full sync with wait
 # `canonry_gsc_sync` takes `days` (1-180) or `full: true` and waits like --wait.
 # It returns the finished run; `syncSummary` holds what the sync stored:
 # startDate, endDate, days, searchRows, dailyTotals, queryTotals, sitemaps
-# (null when the list could not be read), dataThroughDate. The same summary is
+# (null when the list could not be read), surfaceDays (days of Google AI
+# impressions, null when they could not be read), dataThroughDate. The same summary is
 # on the run (`cnry run show <id> --format json`).
 # With --wait, a failed or cancelled run ends the wait with its cause, such as
 # `GSC sync failed: <cause>` or `GSC sync cancelled: Cancelled by user`. The JSON
 # of a finished one holds its startedAt, finishedAt, error and syncSummary.
 # `inspect-sitemap` and `discover-sitemaps` do the same, and a partial
 # inspection says why some pages failed.
-# `--full` re-fetches 480 days (GSC's 16-month retention ceiling) and is also the
+# `--full` re-fetches 500 days (GSC's 16-month retention ceiling) and is also the
 # BACKFILL path: it repopulates the accurate per-query totals (`dimensions:
 # ['date','query']`, no `page` fan-out) and the property daily totals for the
 # whole retained window, not just recent days. Run it once per project after
@@ -1225,6 +1227,22 @@ cnry google performance <project> --order-by impressions --limit 2000 --offset 2
 # rows, and the CLI prints how many of them you are looking at. Never sum these
 # rows for a property total, use `cnry google performance-daily`.
 cnry google performance-daily <project>                # per-day series + property-level window totals
+cnry google surfaces <project>                   # stored Google AI, Discover, News, image and video impressions per month
+cnry google surfaces <project> --start 2026-11-01 --daily
+# Saved by every `google sync`. Scope `generativeAi` is Google AI: `web` (AI
+# Overviews and AI Mode together), `webMultimodal` and `discover`. Scope `overall`
+# is everything on `webMultimodal`, `discover`, `googleNews`, `news`, `image` and
+# `video`, AI included. The first sync reads as far back as Google keeps: 16 months,
+# AI from May 18, 2026. Reads stored data only, never calls Google.
+# Compare month totals only where `complete` is true; otherwise use
+# `impressionsPerDay` or `impressionsPerDayChange` (a fraction: -0.5 is half; null
+# with under 7 days in either month). A day inside `coverage` without a row had no
+# impressions. Days outside it, and a null `coverage`, are unknown, not zero.
+# Google names no queries for AI results.
+cnry google ai-pages <project> --sort lost       # pages that lost the most AI impressions per day
+cnry google ai-pages <project> --month 2026-11 [--type discover] [--limit n] [--offset n]
+# Google AI impressions per page, one month beside the month before. `month` and
+# `previousMonth` say which days are added up; null was not read, never zero.
 cnry google top-pages <project>                        # pages ranked by clicks, aggregated in SQL
 cnry google top-pages <project> --start 2026-06-01 --end 2026-06-30 --limit 20
 cnry google query-totals <project> --start 2026-06-01 --end 2026-06-30
@@ -1357,6 +1375,7 @@ cnry bing query-history <project> <query> [--page <url>]  # one query per day, o
 cnry bing url-traffic <project> <url> [--children] [--page n]  # clicks/impressions for a URL and the URLs under it
 cnry bing url-children <project> <url> [--page n]  # index details for the URLs under a directory
 cnry bing links <project> [--url <page-url>]  # pages with inbound links, or the links to one page (often empty for small sites)
+cnry bing link-history <project> [--status live|lost] [--since <date>] [--url <page-url>]  # saved links, new and lost, with totals per month
 cnry bing fetched-urls <project> [--url <url>]  # Fetch as Bingbot history, or what Bingbot received
 cnry bing keywords <project> <keyword> [--country us] [--language en-US]  # any keyword's Bing volume, weekly history, related keywords
 ```
@@ -1872,6 +1891,23 @@ cnry web-analytics disconnect <project> --provider amplitude [--target-key <prop
 
 Amplitude counts page-view events: on a single-page app later route changes keep the AI referrer, so one visit can count several page views. Compare its trend with GA4 or server-side traffic, never its totals.
 
+## Social post stats (Facebook Pages)
+
+How a project's own social posts did (`docs/social-stats.md`). Canonry only reads; it never publishes. Platforms report totals since a post went out and keep no history, so each sync stores one reading per post and UTC day, and a day nobody synced is lost: keep the daily `data-refresh` or a `social-stats-sync` schedule on. Growth between two days is the difference between their readings. `null` (printed as a dash) means the platform gave no number, never zero. Connect and disconnect are CLI/API only.
+
+```bash
+cnry social-stats connect <project> --platform facebook --account-id <page id> [--target-key <property>] --credentials-file page.json
+                                                  # {"accessToken": "...", "appSecret": "..."}; appSecret is optional;
+                                                  # the key needs read_insights and pages_read_engagement;
+                                                  # checked with the platform, stored in config.yaml
+cnry social-stats status <project>            # MCP: canonry_social_stats_status; last sync, last read, posts stored; never secrets
+cnry social-stats sync <project> [--platform facebook] [--account-id <id>] [--days 30]   # MCP: canonry_social_stats_sync
+                                                  # one run per account; first sync reads 365 days of posts, later ones 90
+cnry social-stats posts <project> [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--limit 100] [--history]   # MCP: canonry_social_stats_posts
+                                                  # newest first; --history adds every daily reading
+cnry social-stats disconnect <project> --platform facebook --account-id <id>   # removes the key, keeps the posts
+```
+
 ## Google Business Profile (Local AEO)
 
 GBP integration tracks how AI engines see a business's local presence — search-keyword impressions, daily performance metrics, hotel lodging attributes, and booking CTAs. It reuses the **Google OAuth client** (same `google.clientId`/`clientSecret` as GSC; the connection is stored under the `gbp` connection type). **Hard prerequisite:** the Google Cloud project must be approved through Google's Business Profile API Basic Access form, or every call returns HTTP 403 at 0 QPM. See `references/google-business-profile.md` for the full GCP-setup + access-request playbook, the reviews/Q&A gating, and real-world data-shape quirks.
@@ -2378,7 +2414,7 @@ returns `{entries,nextCursor,truncated,dropped,retention,retentionPolicy,capture
 with an instance-wide `logs.read` grant (or wildcard). Only allowlisted
 diagnostic metadata and sanitized messages are exposed, including application
 and HTTP failures. File-backed hosts retain logs across restarts, capped at
-10,000 events and seven days; in-memory hosts report process retention. Raw
+100,000 events and seven days; in-memory hosts report process retention. Raw
 request/response bodies, headers, cookies, provider payloads, and stacks are
 excluded. Cursors bind the store and filters; expired or mismatched cursors
 return a validation error. Inspect retention/loss counters before assuming
@@ -2536,6 +2572,8 @@ Compact reference for the composite / keyed commands agents read most (shapes ca
 | `cnry traffic pages <p> [--since <iso>] [--until <iso>] [--source <id>] [--domain <host>] [--path <page>] [--path-class …] [--sort cited\|arrivals\|user-fetches\|crawls] [--engine chatgpt\|perplexity\|gemini\|claude\|copilot\|grok\|deepseek\|meta-ai\|phind\|you-com] [--limit N] [--cursor …]` | `TrafficPagesResponse` @ `contracts/traffic-pages.ts`: `{ window{since,until}, filters{sourceId,domain,path,pathClasses,sort,engine}, scope{mode(simple\|advanced),planRevision,queryClassBasis(plan-assignments\|brand-names\|unavailable),unavailableDimensions,engine{label,operator,sweepProviders}}, traffic{aiCrawlerHits,aiCrawlerVerifiedHits,searchEngineCrawlerHits,aiUserFetchHits,aiReferralArrivals,aiReferralOrganicArrivals,aiReferralPaidArrivals,aiReferralUnknownArrivals,redirectHops{aiCrawler,searchEngineCrawler,aiUserFetch,aiReferral},webBotAuthCoverage?,coverageStart,recordedThrough,allSourcesRecordedThrough,sourcesNeverSynced,partialFrom,aiReferralCountingChangedAt,aiUserFetchCountingChangedAt}, citations{latestRun,runCount,sweepsWithPages,answers{nonBrand,branded,unclassified},answersPagesNotCaptured,answersPagesIncomplete,answersInBothClasses,citedHosts}, total, returned, truncated, nextCursor, pagingUntil, pages[{path,pathClass,aiCrawlerHits,aiCrawlerVerifiedHits,searchEngineCrawlerHits,aiUserFetchHits,aiReferralArrivals,aiReferralOrganicArrivals,aiReferralPaidArrivals,aiReferralUnknownArrivals,redirectHops,citedAnswers{nonBrand,branded,unclassified},citedHosts}] }`. `window` is whole UTC hours, `until` exclusive: from the first hour at or after `--since` through the hour that holds `--until` (a date: through that day); default: the 30 days through now. Cited answers come from sweeps created in the window (never probes or spot checks); `nonBrand`/`branded` are null when `queryClassBasis` is `unavailable`; a row's `citedAnswers` is null when no answer in the window had its pages captured (not measured). A zero traffic figure is measured only inside `coverageStart`…`recordedThrough`, and before `partialFrom` (the first hour not every selected source has read: a source whose syncs keep failing, one that has never synced (`sourcesNeverSynced`), or a Cloudflare Worker queue whose next pull can still bring earlier requests holds it back; the text output names that hour, and warns of a source that stopped or never synced). Arrivals split into organic, paid (ad clicks) and unknown (stored before the split), which add up to `aiReferralArrivals`; `--sort arrivals` ranks by organic arrivals. `--engine` narrows both halves to one answer engine (`ANSWER_ENGINE_IDENTITIES` @ `contracts/answer-engine-identity.ts`): traffic to its operator's rows, cited answers to its sweep providers' answers; a traffic figure is null (— in text) if the operator has no matching bot or referrer or the selected sources lack the required signature coverage. Every `citedAnswers` is null for an engine no sweep provider answers as (`scope.engine.sweepProviders` empty). Mentions are not in this read. | Header line + one `traffic-page` per row |
 | `cnry google coverage <p>` (index coverage) | `{ summary{total,indexed,notIndexed,deindexed,percentage}, lastInspectedAt, lastSyncedAt, indexed[], notIndexed[], deindexed[], reasonGroups[] }` — `GscCoverageSummaryDto` @ `contracts/google.ts`. `indexed[]`/`notIndexed[]`=`GscUrlInspectionDto`, `deindexed[]`=`GscDeindexedRowDto`. | → degrades to the `json` document. The single-array reads `google inspections` / `coverage-history` / `deindexed` **stream** `jsonl`. |
 | `cnry google rich-result-issues <p>` | `GscRichResultIssuesDto{ pagesChecked, pagesUnknown, lastInspectedAt, issues[] }` @ `contracts/gsc-rich-results.ts`. Each issue = `{ key, richResultType, message, severity(ERROR\|WARNING\|null), affectedPages, pages[] }`; `pages[]` (first 100) = `{ url, itemCount, itemNames[], crawlTime, inspectedAt }`. | A page whose latest inspection does not say counts in `pagesUnknown` and keeps the problems it last had. JSONL opens with a header line (`kind`, `project`, the page counts), then one issue per line. |
+| `cnry google surfaces <p> [--start …] [--end …] [--daily]` | `GscSurfacesDto{ window, surfaces[]{ scope, type, coverage, totals, months[], daily[] } }` @ `contracts/src/google.ts` |
+| `cnry google ai-pages <p> [--month …] [--sort impressions\|lost] [--type …] [--limit N] [--offset N]` | `GscAiPagesDto{ type, months[], month, previousMonth, total, limit, offset, rows[] }` @ `contracts/google.ts`. Each row = `{ page, clicks, impressions, impressionsPerDay, previousClicks, previousImpressions, previousImpressionsPerDay, impressionsPerDayChange }`. | Streams `rows` one per line with `project`, `type` and `month`. |
 | `cnry google query-totals <p> [--start …] [--end …] [--window …] [--limit N] [--offset N]` | `GscQueryTotalsDto{ rows[], totalMatching, truncated, window }` @ `contracts/google.ts`. Each row = `{ query, clicks, impressions, ctr, position, days, source(google\|page-summed\|mixed) }`; `window` = `GscWindowRange{ startDate, endDate, latestDataDate, daysSinceLatestData }` plus `earliestDataDate` (first stored per-query date, `null` with none; a window starting before it is only partly covered). Named queries only: the rows do not add up to the property total. | Streams one line per query, each tagged with `project` and `window`. |
 | `cnry ga measurement-analysis <p> [--window 30d\|60d\|90d] [--host-scope marketing\|all] [--path-prefix /…]` | `GaMeasurementAnalysisDto` @ `contracts/measurement.ts`: fixed 30-day `acquisition.periods/channels/pages`, configured-event `leads.periods/channels` with explicit attribution/filter scope, `leads.aiEngines{ leadRateAvailable, leadRateUnavailableReason, organic, paid }`, each class `{ periods[], engines[{ engine, label, sources[], periods[] }], unattributed{ sources[], periods[] } }` (lead events per AI engine from GA4 `sessionSource` via the shared `aiEngineForReferralSource` mapping, split by `classifyAiReferralTrafficClass` so tagged ad clicks never pool with organic, with the landing page left out on both sides when leads are channel-scoped; each cohort has `eventCount`, same-source same-class `sessions` under the same host/path filters, and `leadRate` = eventCount / sessions as a fraction, `null` on 0 sessions or when `leadRateAvailable` is false; `leadRateUnavailableReason` is `no-data`, `sync-not-ready` (latest acquisition or lead sync failed), `channel-leads-unfiltered` (channel-scoped leads cannot follow the host/path filters), `paid-split-needs-landing-page` (channel-scoped leads, and some AI sessions were paid only by landing-page utm tags, so they count as organic), `sessions-behind-leads` (leads stored past the last acquisition date) or `sessions-missing-on-lead-days` (a day in the window has leads but no stored acquisition rows); `unattributed` is GA4 `AI Assistant` channel rows matching no engine; a class's `periods[]` is its engines plus `unattributed`), and `searchDemand.periods/queries/pages` with property totals, reported branded/non-brand rows, and unreported residuals. Each GA component carries independent status/error/sync freshness. | → degrades to the `json` document |
 | `cnry ga search-landing-pages <p> [--window 7d\|28d\|90d\|180d] [--limit N] [--offset N]` | `GaSearchLandingPagesResponse` @ `contracts/ga.ts`: `{ source, status(never-synced\|ready\|unavailable\|error), error, syncedAt, attemptedAt, window, windowStart, windowEnd, windowDays, timeZone, subjectToThresholding, dataLossFromOtherRow, total, reportRowCount, rowsCapped, totalRows, limit, offset, rows[], searchConsoleLink }`. `searchConsoleLink` = `{ state: has-data\|not-linked\|no-search-data\|unknown, searchConsoleImpressions (Canonry's own Search Console impressions for the window's days, null when none) }`, null with no snapshot. `total` and each `rows[]` entry = `{ organicGoogleSearchClicks, organicGoogleSearchImpressions, organicGoogleSearchClickThroughRate (0..1, null with no impressions), organicGoogleSearchAveragePosition (null with no impressions), activeUsers }` (+ `landingPage`, GA4's raw `landingPagePlusQueryString`, on rows). `total` is GA4's TOTAL row and null with no snapshot. `rowsCapped` = GA4 reported `reportRowCount` pages and only the top 10,000 by clicks, then impressions, were stored. | ✅ streams `rows` one / line as `{project, window, windowStart, windowEnd, …row}` (the Total is in `json` only) |

@@ -69,9 +69,9 @@ test('the dashboard requests independent timers only for schedule lists', async 
   onTestFinished(withEmbedRenderToken('render-token'))
   await fetchSchedules('demo site')
   await fetchProjects()
-  expect(observed.map(request => [request.path, request.headers.get(capability)])).toEqual([
-    ['/api/v1/projects/demo%20site/schedules?token=render-token', 'true'],
-    ['/api/v1/projects?token=render-token', null],
+  expect(observed.map(request => [request.path, request.headers.get(capability), request.headers.get('x-canonry-schedule-kinds')])).toEqual([
+    ['/api/v1/projects/demo%20site/schedules?token=render-token', 'true', expect.stringContaining('social-stats-sync')],
+    ['/api/v1/projects?token=render-token', null, null],
   ])
 })
 

@@ -91,6 +91,7 @@ describe('Bing coverage MCP transport', () => {
         'canonry_bing_keywords',
         'canonry_bing_url_children',
         'canonry_bing_links',
+        'canonry_bing_link_history',
         'canonry_bing_fetched_urls',
         'canonry_bing_inspect_url',
         'canonry_bing_inspect_sitemap',

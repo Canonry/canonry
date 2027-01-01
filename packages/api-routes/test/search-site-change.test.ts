@@ -196,8 +196,8 @@ describe('stored evidence after selecting a search property', () => {
     const sqlite = db.$client
     const act = operator(app)
     const engines = {
-      google: ['gsc_search_data', 'gsc_daily_totals', 'gsc_query_daily_totals', 'gsc_url_inspections', 'gsc_coverage_snapshots', 'gsc_sitemaps', 'gsc_data_watermarks'],
-      bing: ['bing_url_inspections', 'bing_traffic_daily', 'bing_keyword_stats', 'bing_query_stats', 'bing_page_stats', 'bing_crawl_stats', 'bing_coverage_snapshots', 'bing_site_snapshots', 'bing_sitemaps'],
+      google: ['gsc_search_data', 'gsc_daily_totals', 'gsc_query_daily_totals', 'gsc_url_inspections', 'gsc_coverage_snapshots', 'gsc_sitemaps', 'gsc_data_watermarks', 'gsc_surface_daily_totals', 'gsc_surface_coverage', 'gsc_ai_page_months', 'gsc_ai_page_reads'],
+      bing: ['bing_url_inspections', 'bing_traffic_daily', 'bing_keyword_stats', 'bing_query_stats', 'bing_page_stats', 'bing_crawl_stats', 'bing_coverage_snapshots', 'bing_site_snapshots', 'bing_sitemaps', 'bing_link_syncs', 'bing_linked_pages', 'bing_inbound_links'],
     }
     // Fill every column by type, so a column or table that does not survive the trip shows up here.
     const fill = (table: string, count: number, label: string, project = 'owner') => {
@@ -206,7 +206,7 @@ describe('stored evidence after selecting a search property', () => {
       ).all(table)
       const insert = sqlite.prepare(`INSERT INTO ${table} VALUES (${columns.map(() => '?').join(',')})`)
       for (let i = 0; i < count; i++) insert.run(columns.map(({ name, type, optional }) =>
-        name === 'project_id' ? project : name === 'sync_run_id' ? (i % 2 ? 'kept-run' : 'pruned-run')
+        name === 'row_id' ? null : name === 'project_id' ? project : name === 'sync_run_id' ? (i % 2 ? 'kept-run' : 'pruned-run')
           : optional && i % 3 === 0 ? null : type === 'INTEGER' ? i : type === 'REAL' ? i + 1 / 3 : `${label} "é" ${i}`))
     }
     for (const engine of ['google', 'bing'] as const) {
@@ -215,10 +215,12 @@ describe('stored evidence after selecting a search property', () => {
       const addRuns = () => ['kept-run', 'pruned-run'].forEach(id => db.insert(runs)
         .values({ id, projectId: 'owner', kind: RunKinds['gsc-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).onConflictDoNothing().run())
       addRuns()
-      const stored = (project = 'owner') => Object.fromEntries(tables.map(table => [table, sqlite.prepare(`SELECT * FROM ${table} WHERE project_id = ? ORDER BY 1, 2, 3`).all(project)]))
+      const stored = (project = 'owner') => Object.fromEntries(tables.map(table => [table, sqlite.prepare(`SELECT * FROM ${table} WHERE project_id = ? ORDER BY ${table === 'gsc_search_data' ? 'query' : '1, 2, 3'}`).all(project)
+        // SQLite numbers Search Console rows again when they return.
+        .map(row => ({ ...row as Record<string, unknown>, row_id: undefined }))]))
       const empty = Object.fromEntries(tables.map(table => [table, []]))
       // More than one archive chunk in the first table.
-      for (const table of tables) if (table !== 'gsc_data_watermarks') fill(table, table === tables[0] ? 1_100 : 4, 'old site')
+      for (const table of tables) if (table !== 'gsc_data_watermarks') fill(table, table === tables[0] ? 1_100 : table === 'bing_link_syncs' ? 1 : 4, 'old site')
       fill(tables[0]!, 2, 'sibling site', 'sibling')
       const [oldRows, sibling, unrelated] = [stored(), stored('sibling'), stored('unrelated')]
       const total = Object.values(oldRows).flat().length

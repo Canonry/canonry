@@ -257,6 +257,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Integrations",
     "summary": "Connect Amplitude and other analytics tools; read their AI-referral counts"
   },
+  "social-stats": {
+    "section": "Integrations",
+    "summary": "Connect Facebook Pages and read how their posts did"
+  },
   "gbp": {
     "section": "Integrations",
     "summary": "Manage business profiles and stored evidence"

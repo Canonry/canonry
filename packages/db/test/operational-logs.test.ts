@@ -71,6 +71,13 @@ test('fails log pruning promptly under a writer lock and restores a custom busy 
   expect(db.$client.pragma('busy_timeout', { simple: true })).toBe(1_200)
 })
 
+test('keeps a week of a busy server on disk, and a short tail in memory', () => {
+  const { db } = fixture()
+  expect(new OperationalLogStore(db).list({ limit: 1 }).retentionPolicy).toEqual({ maxEntries: 100_000, maxAgeSeconds: 604_800 })
+  expect(new OperationalLogStore(db, { retention: 'process' }).list({ limit: 1 }).retentionPolicy).toMatchObject({ maxEntries: 10_000 })
+  db.$client.close()
+})
+
 test('persists entries, cursor namespace, and eviction state across a SQLite restart', () => {
   const { db, dbPath } = fixture()
   const first = new OperationalLogStore(db, { maxEntries: 2 })

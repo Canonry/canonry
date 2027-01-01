@@ -65,7 +65,7 @@ test("buildTrackedQueryRequest returns the exact body the sync path sends", asyn
     const sent = stubResponsesApi(RESPONSE)
     const input = { ...QUERY, query: row.query }
     await openaiAdapter.executeTrackedQuery(input, row.config)
-    const expectedBody = { model: row.model, tools: [{ type: 'web_search' }], tool_choice: 'required', input: row.query }
+    const expectedBody = { model: row.model, tools: [{ type: 'web_search' }], tool_choice: 'required', include: ['web_search_call.action.sources'], input: row.query }
     expect(sent, row.name).toEqual([{
       url: 'https://api.openai.com/v1/responses', method: 'POST', authorization: 'Bearer k', body: expectedBody,
     }])

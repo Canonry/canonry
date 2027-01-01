@@ -134,6 +134,7 @@ export const openaiAdapter: ProviderAdapter = {
       citedDomains: normalized.citedDomains,
       groundingSources: normalized.groundingSources,
       searchQueries: normalized.searchQueries,
+      retrievedSources: normalized.retrievedSources,
       retrievalStatus: normalized.retrievalStatus,
     }
   },

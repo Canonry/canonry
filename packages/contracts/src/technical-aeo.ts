@@ -457,6 +457,8 @@ export const siteCrawlSummarySchema = z.object({
   requestedDate: calendarDateSchema.optional(),
   /** On dated no-data reads, discover available dates without guessing a year or changing requestedDate. */
   availableScanDates: siteCrawlAvailableScanDatesSchema.optional(),
+  /** When this old scan's links and map were removed. Its pages, scores and findings remain; scan again for links. */
+  linksRemovedAt: z.string().optional(),
   /** Null when retained detail rows are unavailable. */
   inventorySummary: siteCrawlInventorySummarySchema.nullable().optional(),
   runStatus: nullableRunStatusSchema,
@@ -1551,6 +1553,8 @@ const siteCrawlCompletenessShape = {
   complete: z.boolean(),
   termination: z.string().nullable(),
   runSelection: siteAuditRunSelectionSchema.optional(),
+  /** When this old scan's links and map were removed. Its pages, scores and findings remain; scan again for links. */
+  linksRemovedAt: z.string().optional(),
 }
 
 export const siteCrawlPagesResponseSchema = z.object({

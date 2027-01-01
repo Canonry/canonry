@@ -33,6 +33,7 @@ Extracts analyst-relevant fields from the raw response:
 - `citedDomains` — unique domains extracted from URL citation annotations (www. stripped)
 - `groundingSources` — pass-through of `{ uri, title }` pairs
 - `searchQueries` — pass-through of search queries used
+- `retrievedSources` — every page the searches listed (`search-result`) and every page the model opened or searched within (`page-read`). Canonry asks for it with `include: ["web_search_call.action.sources"]`. The pages never count as cited, and OpenAI gives no titles for them. It is `null` when unknown, as for answers stored before 7.216.0. `query` is `null` when one call ran several searches, because OpenAI lists their pages together
 - `retrievalStatus` — re-derived from the response output when present, otherwise the recorded value
 
 ## Retrieval contract
@@ -108,6 +109,9 @@ The job runner stores the following in `query_snapshots.raw_response` as JSON:
     { "uri": "https://example.com/page", "title": "Page Title" }
   ],
   "searchQueries": ["keyword related search"],
+  "retrievedSources": [
+    { "uri": "https://example.com/other", "title": "", "kind": "search-result", "query": "keyword related search" }
+  ],
   "apiResponse": { "output": [...] }
 }
 ```

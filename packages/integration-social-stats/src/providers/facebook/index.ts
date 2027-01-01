@@ -46,6 +46,7 @@ async function graphGet(connection: SocialStatsConnection, path: string, query: 
 /** A Facebook Page's own posts, read with a Page access token (`accessToken`, and `appSecret` when the app requires it). */
 export const facebookProvider: SocialStatsProvider = {
   platform,
+  credentials: [{ key: 'accessToken', required: true }, { key: 'appSecret', required: false }],
   readAccount: async (connection, context) => {
     const account = asRecord(await graphGet(connection, '/me', { fields: 'id,name' }, context))
     if (typeof account?.id !== 'string' || typeof account.name !== 'string') {

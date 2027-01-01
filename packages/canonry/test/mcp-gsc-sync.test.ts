@@ -17,6 +17,8 @@ const fetchSearchAnalyticsMock = vi.fn<(token: string, property: string, opts: {
 const listSitemapsMock = vi.fn<(token: string, property: string, index?: string) => Promise<GscSitemap[]>>()
 beforeEach(() => {
   vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(fetchSearchAnalyticsMock)
+  vi.spyOn(google, 'fetchGscReport').mockImplementation(async (_token, _property, { scope, type, dimension }) =>
+    scope === 'generativeAi' && type === 'web' && dimension === 'date' ? { rows: ['2026-11-26', '2026-11-27'].map(date => ({ keys: [date], clicks: 1, impressions: 9, ctr: 0.1 })) } : {})
   vi.spyOn(google, 'listSitemaps').mockImplementation(listSitemapsMock)
   return () => { vi.restoreAllMocks() }
 })
@@ -171,7 +173,7 @@ describe('canonry_gsc_sync through the real API route', () => {
 
     expect(isError).toBe(false)
     // 7 days plus Google's 3-day reporting lag, ending today on its calendar.
-    const summary = { type: 'gsc', days: 7, startDate: '2026-11-20', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, sitemaps: 2, dataThroughDate: '2026-11-27' }
+    const summary = { type: 'gsc', days: 7, startDate: '2026-11-20', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, sitemaps: 2, surfaceDays: 2, dataThroughDate: '2026-11-27' }
     expect(body).toEqual({
       id: expect.any(String), projectId: 'proj-harborline', kind: 'gsc-sync', status: 'completed', trigger: 'manual',
       createdAt: NOW, startedAt: NOW, finishedAt: NOW, syncSummary: summary,
@@ -201,10 +203,10 @@ describe('canonry_gsc_sync through the real API route', () => {
     const { isError, body } = await callSync({ full: true })
 
     expect(isError).toBe(false)
-    // A full sync asks for the 480 days Search Console keeps.
+    // A full sync asks for the 500 days Search Console answers for.
     expect(body).toMatchObject({
       status: 'completed',
-      syncSummary: { type: 'gsc', days: 480, startDate: '2025-08-04', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, sitemaps: null, dataThroughDate: '2026-11-27' },
+      syncSummary: { type: 'gsc', days: 500, startDate: '2025-07-15', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, sitemaps: null, surfaceDays: 2, dataThroughDate: '2026-11-27' },
     })
   })
 

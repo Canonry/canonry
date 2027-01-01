@@ -21,8 +21,8 @@ import type { CdpScreenshotResultDto, CdpStatusDto, CitationState, ComputedTrans
 import { getApiV1McpProfile } from '@canonry/canonry-api-client'
 import type { IndexNowKeyRemoveResponseDto, IndexNowKeySetRequest, IndexNowStatusDto, IndexNowSubmissionsResponseDto, IndexNowSubmitRequest, IndexNowSubmitResponseDto } from '@canonry/canonry-contracts'
 import { deleteApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnowSubmissions, postApiV1ProjectsByNameIndexnowSubmit, putApiV1ProjectsByNameIndexnow } from '@canonry/canonry-api-client'
-import type { WebAnalyticsAiReferralsResponse, WebAnalyticsConnectRequest, WebAnalyticsConnectResponse, WebAnalyticsDisconnectResponse, WebAnalyticsProvidersResponse, WebAnalyticsStatusResponse, WebAnalyticsSyncRequest, WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
-import { deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider, getApiV1ProjectsByNameWebAnalyticsAiReferrals, getApiV1ProjectsByNameWebAnalyticsStatus, getApiV1WebAnalyticsProviders, postApiV1ProjectsByNameWebAnalyticsConnect, postApiV1ProjectsByNameWebAnalyticsSync } from '@canonry/canonry-api-client'
+import type { WebAnalyticsAiReferralsResponse, WebAnalyticsConnectRequest, WebAnalyticsConnectResponse, WebAnalyticsDisconnectResponse, WebAnalyticsProvidersResponse, WebAnalyticsStatusResponse, WebAnalyticsSyncRequest, SocialStatsConnectRequest, SocialStatsConnectResponse, SocialStatsDisconnectResponse, SocialStatsPostsResponse, SocialStatsStatusResponse, SocialStatsSyncRequest, SocialStatsSyncResponse, WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
+import { deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider, getApiV1ProjectsByNameWebAnalyticsAiReferrals, getApiV1ProjectsByNameWebAnalyticsStatus, getApiV1WebAnalyticsProviders, deleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountId, getApiV1ProjectsByNameSocialStatsPosts, getApiV1ProjectsByNameSocialStatsStatus, postApiV1ProjectsByNameSocialStatsConnect, postApiV1ProjectsByNameSocialStatsSync, postApiV1ProjectsByNameWebAnalyticsConnect, postApiV1ProjectsByNameWebAnalyticsSync } from '@canonry/canonry-api-client'
 import type { MetricsWindow, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameTrends } from '@canonry/canonry-api-client'
 import type { AgentJourneyDetailResponse, AgentJourneysQuery, AgentJourneysResponse, JourneyDetailQuery, JourneyDetailResponse, JourneySummaryQuery, JourneySummaryResponse, JourneysQuery, JourneysResponse } from '@canonry/canonry-contracts'
@@ -76,7 +76,7 @@ import { connectionFailureMessage, httpErrorDetails, isConnectionFailure, redact
 import type { FailedRunSummary } from './data-refresh.js'
 import { PACKAGE_VERSION } from './package-version.js'
 import { getApiV1ProjectsByNameSchedules, getApiV1NotificationsEvents } from '@canonry/canonry-api-client'
-import { INTEGRATION_SCHEDULES_HEADER } from '@canonry/canonry-contracts'
+import { INTEGRATION_SCHEDULES_HEADER, KNOWN_SCHEDULE_KINDS, SCHEDULE_KINDS_HEADER } from '@canonry/canonry-contracts'
 import type { LogQuery, OperationalLogListDto, NotificationEvent } from '@canonry/canonry-contracts'
 import { normalizeTelemetryStatus, type FeedbackAcceptedDto, type FeedbackSubmission, type TelemetryStatusInput } from '@canonry/canonry-contracts'
 import { OPERATIONAL_LOG_FIELDS_HEADER, OPERATIONAL_LOG_OPT_IN_CONTEXT_FIELDS, OPERATION_ACCESS_HEADER, STORED_ONLY_HEADER, OperationAccesses, matchOperationTemplate, operationAccess, operationalLogListReadSchema } from '@canonry/canonry-contracts'
@@ -350,6 +350,9 @@ import type {
   GscPerformanceResponseDto,
   GscPerformanceDailyDto,
   GscTopPagesDto,
+  BingLinkHistoryDto,
+  GscAiPagesDto,
+  GscSurfacesDto,
   GscQueryTotalsDto,
   GscRichResultIssuesDto,
   GscUrlInspectionDto,
@@ -682,6 +685,9 @@ import {
   getApiV1ProjectsByNameGoogleGscPerformance,
   getApiV1ProjectsByNameGoogleGscPerformanceDaily,
   getApiV1ProjectsByNameGoogleGscTopPages,
+  getApiV1ProjectsByNameBingLinkHistory,
+  getApiV1ProjectsByNameGoogleGscAiPages,
+  getApiV1ProjectsByNameGoogleGscSurfaces,
   getApiV1ProjectsByNameGoogleGscQueryTotals,
   postApiV1ProjectsByNameGoogleGscInspect,
   getApiV1ProjectsByNameGoogleGscInspections,
@@ -3192,7 +3198,7 @@ export class ApiClient {
     return this.invoke<ScheduleDto[]>(() =>
       getApiV1ProjectsByNameSchedules({
         client: this.heyClient, path: { name: project },
-        headers: { [INTEGRATION_SCHEDULES_HEADER]: 'true' },
+        headers: { [INTEGRATION_SCHEDULES_HEADER]: 'true', [SCHEDULE_KINDS_HEADER]: KNOWN_SCHEDULE_KINDS },
       }),
     )
   }
@@ -4193,6 +4199,22 @@ export class ApiClient {
     )
   }
 
+  async gscAiPages(project: string, params?: Record<string, string>): Promise<GscAiPagesDto> {
+    return this.invoke<GscAiPagesDto>(() =>
+      getApiV1ProjectsByNameGoogleGscAiPages({ client: this.heyClient, path: { name: project }, query: params as never }),
+    )
+  }
+
+  async gscSurfaces(project: string, params?: Record<string, string>): Promise<GscSurfacesDto> {
+    return this.invoke<GscSurfacesDto>(() =>
+      getApiV1ProjectsByNameGoogleGscSurfaces({
+        client: this.heyClient,
+        path: { name: project },
+        query: params as never,
+      }),
+    )
+  }
+
   async gscTopPages(project: string, params?: Record<string, string>): Promise<GscTopPagesDto> {
     return this.invoke<GscTopPagesDto>(() =>
       getApiV1ProjectsByNameGoogleGscTopPages({
@@ -4555,6 +4577,12 @@ export class ApiClient {
     )
   }
 
+  async bingLinkHistory(project: string, query?: Record<string, string>): Promise<BingLinkHistoryDto> {
+    return this.invoke<BingLinkHistoryDto>(() =>
+      getApiV1ProjectsByNameBingLinkHistory({ client: this.heyClient, path: { name: project }, query: query as never }),
+    )
+  }
+
   async bingFetchedUrls(project: string, query?: { url?: string }): Promise<BingFetchedUrlsResponseDto> {
     return this.invoke<BingFetchedUrlsResponseDto>(() =>
       getApiV1ProjectsByNameBingFetchedUrls({ client: this.heyClient, path: { name: project }, query }),
@@ -4697,6 +4725,41 @@ export class ApiClient {
   async webAnalyticsSync(project: string, body: WebAnalyticsSyncRequest = {}): Promise<WebAnalyticsSyncResponse> {
     return this.invoke<WebAnalyticsSyncResponse>(() =>
       postApiV1ProjectsByNameWebAnalyticsSync({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async socialStatsConnect(project: string, body: SocialStatsConnectRequest): Promise<SocialStatsConnectResponse> {
+    return this.invoke<SocialStatsConnectResponse>(() =>
+      postApiV1ProjectsByNameSocialStatsConnect({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async socialStatsDisconnect(project: string, platform: string, accountId: string): Promise<SocialStatsDisconnectResponse> {
+    return this.invoke<SocialStatsDisconnectResponse>(() =>
+      deleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountId({ client: this.heyClient, path: { name: project, platform, accountId } }),
+    )
+  }
+
+  async socialStatsStatus(project: string): Promise<SocialStatsStatusResponse> {
+    return this.invoke<SocialStatsStatusResponse>(() =>
+      getApiV1ProjectsByNameSocialStatsStatus({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async socialStatsPosts(project: string, params?: Record<string, string>): Promise<SocialStatsPostsResponse> {
+    return this.invoke<SocialStatsPostsResponse>(() =>
+      getApiV1ProjectsByNameSocialStatsPosts({
+        client: this.heyClient,
+        path: { name: project },
+        // Forwarded verbatim: the server validates the platform, dates, limit and Property.
+        query: params as never,
+      }),
+    )
+  }
+
+  async socialStatsSync(project: string, body: SocialStatsSyncRequest = {}): Promise<SocialStatsSyncResponse> {
+    return this.invoke<SocialStatsSyncResponse>(() =>
+      postApiV1ProjectsByNameSocialStatsSync({ client: this.heyClient, path: { name: project }, body }),
     )
   }
 

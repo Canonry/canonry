@@ -93,13 +93,14 @@ function headerHelper(fn) {
 const optIns = new Map([
   ['x-canonry-log-fields', 'OPERATIONAL_LOG_FIELDS_HEADER'],
   ['x-canonry-integration-schedules', 'INTEGRATION_SCHEDULES_HEADER'],
+  ['x-canonry-schedule-kinds', 'SCHEDULE_KINDS_HEADER'],
   ['x-canonry-reviewer-match', 'GBP_REVIEWER_MATCH_HEADER'],
 ])
 
 export function inputContracts(tree, client) {
   const symbols = declarations(tree)
   const trusted = new Set([...optIns.values(), 'OPERATIONAL_LOG_OPT_IN_CONTEXT_FIELDS',
-    'metricsWindowSchema', 'cdpScreenshotRequestSchema', 'parseCliInput'])
+    'KNOWN_SCHEDULE_KINDS', 'metricsWindowSchema', 'cdpScreenshotRequestSchema', 'parseCliInput'])
   for (const stmt of tree.statements.filter(ts.isImportDeclaration)) {
     if (stmt.importClause?.isTypeOnly) continue
     for (const spec of stmt.importClause?.namedBindings?.elements ?? []) {
@@ -146,13 +147,19 @@ function headers(node, expected) {
     }
     return args
   }
-  assert.equal(expected.size, 1)
-  const [header] = expected
-  const [wire, opt] = single(value)
-  assert.ok(ts.isComputedPropertyName(wire))
-  assert.equal(name(wire.expression), optIns.get(header))
-  if (header === 'x-canonry-log-fields') literal(method(opt, 'OPERATIONAL_LOG_OPT_IN_CONTEXT_FIELDS', 'join', 1)[0], ',')
-  else literal(opt, 'true')
+  assert.ok(ts.isObjectLiteralExpression(value))
+  const sent = new Map(value.properties.map((property) => {
+    assert.ok(ts.isPropertyAssignment(property) && ts.isComputedPropertyName(property.name))
+    return [name(property.name.expression), property.initializer]
+  }))
+  assert.equal(sent.size, value.properties.length)
+  assert.deepEqual([...sent.keys()].sort(), [...expected].map(header => optIns.get(header)).sort())
+  for (const header of expected) {
+    const opt = sent.get(optIns.get(header))
+    if (header === 'x-canonry-log-fields') literal(method(opt, 'OPERATIONAL_LOG_OPT_IN_CONTEXT_FIELDS', 'join', 1)[0], ',')
+    else if (header === 'x-canonry-schedule-kinds') assert.equal(name(opt), 'KNOWN_SCHEDULE_KINDS')
+    else literal(opt, 'true')
+  }
   return []
 }
 

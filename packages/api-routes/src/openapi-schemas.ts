@@ -31,7 +31,7 @@ import { seoContextSchema, seoStatusSchema, seoProfileSchema, seoProfileListSche
 import { sentimentSummarySchema, sentimentSettingsSchema, sentimentSettingsUpdateSchema, sentimentEvidencePageSchema, sentimentComparisonSchema, sentimentBackfillPreviewSchema, sentimentBackfillRequestSchema, sentimentJobsSchema, sentimentJobSchema } from '@canonry/canonry-contracts'
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import { indexNowKeyRemoveResponseDtoSchema, indexNowKeySetRequestSchema, indexNowStatusDtoSchema, indexNowSubmissionsResponseDtoSchema, indexNowSubmitRequestSchema, indexNowSubmitResponseDtoSchema } from '@canonry/canonry-contracts'
-import { webAnalyticsAiReferralsResponseSchema, webAnalyticsConnectResponseSchema, webAnalyticsDisconnectResponseSchema, webAnalyticsProvidersResponseSchema, webAnalyticsStatusResponseSchema, webAnalyticsSyncResponseSchema } from '@canonry/canonry-contracts'
+import { socialStatsConnectResponseSchema, socialStatsDisconnectResponseSchema, socialStatsPostsResponseSchema, socialStatsStatusResponseSchema, socialStatsSyncResponseSchema, webAnalyticsAiReferralsResponseSchema, webAnalyticsConnectResponseSchema, webAnalyticsDisconnectResponseSchema, webAnalyticsProvidersResponseSchema, webAnalyticsStatusResponseSchema, webAnalyticsSyncResponseSchema } from '@canonry/canonry-contracts'
 import { queryTopicAssignmentsRequestSchema, queryTopicAssignmentsResultDtoSchema, queryTopicCreateRequestSchema, queryTopicDeleteResultDtoSchema, queryTopicDtoSchema, queryTopicListDtoSchema, queryTopicUpdateRequestSchema } from '@canonry/canonry-contracts'
 import { queryTrackingWorkspaceResponseSchema, queryTrackingPreviewRequestSchema, queryTrackingPreviewResponseSchema, queryTrackingCommitRequestSchema, queryTrackingCommitResponseSchema } from '@canonry/canonry-contracts'
 import {
@@ -69,6 +69,7 @@ import {
   bingKeywordDemandResponseDtoSchema,
   bingKeywordResearchResponseDtoSchema,
   bingLinksResponseDtoSchema,
+  bingLinkHistoryDtoSchema,
   bingOAuthStartResponseSchema,
   bingPageQueriesResponseDtoSchema,
   bingPageTotalsResponseDtoSchema,
@@ -183,6 +184,8 @@ import {
   gscCoverageSummaryDtoSchema,
   gscDeindexedRowSchema,
   gscRichResultIssuesDtoSchema,
+  gscSurfacesDtoSchema,
+  gscAiPagesDtoSchema,
   gscPerformanceDailyDtoSchema,
   gscPerformanceResponseDtoSchema,
   gscTopPagesDtoSchema,
@@ -523,6 +526,7 @@ const SCHEMA_TABLE = {
   BingKeywordDemandResponseDto: bingKeywordDemandResponseDtoSchema,
   BingKeywordResearchResponseDto: bingKeywordResearchResponseDtoSchema,
   BingLinksResponseDto: bingLinksResponseDtoSchema,
+  BingLinkHistoryDto: bingLinkHistoryDtoSchema,
   BingOAuthStartResponse: bingOAuthStartResponseSchema,
   BingPageQueriesResponseDto: bingPageQueriesResponseDtoSchema,
   BingPageTotalsResponseDto: bingPageTotalsResponseDtoSchema,
@@ -652,6 +656,8 @@ const SCHEMA_TABLE = {
   GscCoverageSummaryDto: gscCoverageSummaryDtoSchema,
   GscDeindexedRowDto: gscDeindexedRowSchema,
   GscRichResultIssuesDto: gscRichResultIssuesDtoSchema,
+  GscSurfacesDto: gscSurfacesDtoSchema,
+  GscAiPagesDto: gscAiPagesDtoSchema,
   GscPerformanceDailyDto: gscPerformanceDailyDtoSchema,
   GscPerformanceResponseDto: gscPerformanceResponseDtoSchema,
   GscTopPagesDto: gscTopPagesDtoSchema,
@@ -867,6 +873,11 @@ const SCHEMA_TABLE = {
   LoginRequest: loginRequestSchema,
   VisibilityCompareDto: visibilityCompareDtoSchema,
   VisibilityStatsDto: visibilityStatsDtoSchema,
+  SocialStatsConnectResponse: socialStatsConnectResponseSchema,
+  SocialStatsDisconnectResponse: socialStatsDisconnectResponseSchema,
+  SocialStatsPostsResponse: socialStatsPostsResponseSchema,
+  SocialStatsStatusResponse: socialStatsStatusResponseSchema,
+  SocialStatsSyncResponse: socialStatsSyncResponseSchema,
   WebAnalyticsAiReferralsResponse: webAnalyticsAiReferralsResponseSchema,
   WebAnalyticsConnectResponse: webAnalyticsConnectResponseSchema,
   WebAnalyticsDisconnectResponse: webAnalyticsDisconnectResponseSchema,

@@ -17,6 +17,12 @@ const GOOGLE_REPORT_USAGE =
 const GOOGLE_PERFORMANCE_USAGE =
   'canonry google performance <project> [--window 7d|30d|90d|all] [--days <n> | --start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--keyword <kw>] [--page <url>] [--limit <n>] [--offset <n>] [--order-by clicks|impressions|date] [--format json]'
 
+const GOOGLE_AI_PAGES_USAGE =
+  'canonry google ai-pages <project> [--month <YYYY-MM>] [--sort impressions|lost] [--type web|webMultimodal|discover] [--limit <n>] [--offset <n>] [--format json]'
+
+const GOOGLE_SURFACES_USAGE =
+  'canonry google surfaces <project> [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--daily] [--format json]'
+
 const GOOGLE_QUERY_TOTALS_USAGE =
   'canonry google query-totals <project> [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--window 7d|30d|90d|all] [--limit <n>] [--offset <n>] [--format json]'
 
@@ -295,6 +301,39 @@ Then pick what to read, with an administrator key:
     },
   },
   {
+    path: ['google', 'ai-pages'],
+    usage: GOOGLE_AI_PAGES_USAGE,
+    options: { month: stringOption(), sort: stringOption(), type: stringOption(), limit: stringOption(), offset: stringOption() },
+    run: async (input) => {
+      const { googleAiPages } = await import('../commands/google.js')
+      const project = requireProject(input, 'google.ai-pages', GOOGLE_AI_PAGES_USAGE)
+      const params = Object.fromEntries(['month', 'sort', 'type', 'limit', 'offset'].flatMap((name) => {
+        const value = getString(input.values, name)
+        return value === undefined ? [] : [[name, value]]
+      }))
+      await googleAiPages(project, { params, format: input.format })
+    },
+  },
+  {
+    path: ['google', 'surfaces'],
+    usage: GOOGLE_SURFACES_USAGE,
+    options: {
+      start: stringOption(),
+      end: stringOption(),
+      daily: { type: 'boolean' },
+    },
+    run: async (input) => {
+      const { googleSurfaces } = await import('../commands/google.js')
+      const project = requireProject(input, 'google.surfaces', GOOGLE_SURFACES_USAGE)
+      await googleSurfaces(project, {
+        startDate: getString(input.values, 'start'),
+        endDate: getString(input.values, 'end'),
+        daily: getBoolean(input.values, 'daily'),
+        format: input.format,
+      })
+    },
+  },
+  {
     path: ['google', 'top-pages'],
     windows: WINDOW_SETS.metrics,
     usage: 'canonry google top-pages <project> [--window 7d|30d|90d|all] [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--limit <n>] [--format json]',
@@ -500,12 +539,12 @@ Then pick what to read, with an administrator key:
   },
   {
     path: ['google'],
-    usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|rich-result-issues|deindexed|request-indexing|refresh> <project> [args]',
+    usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|surfaces|ai-pages|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|rich-result-issues|deindexed|request-indexing|refresh> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'google',
-        usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|rich-result-issues|deindexed|request-indexing|refresh> <project> [args]',
-        available: ['connect', 'sign-ins', 'disconnect', 'status', 'properties', 'set-property', 'set-sitemap', 'list-sitemaps', 'submit-sitemap', 'discover-sitemaps', 'sync', 'report', 'performance', 'performance-daily', 'top-pages', 'query-totals', 'inspect', 'inspect-sitemap', 'coverage', 'coverage-history', 'inspections', 'rich-result-issues', 'deindexed', 'request-indexing', 'refresh'],
+        usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|surfaces|ai-pages|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|rich-result-issues|deindexed|request-indexing|refresh> <project> [args]',
+        available: ['connect', 'sign-ins', 'disconnect', 'status', 'properties', 'set-property', 'set-sitemap', 'list-sitemaps', 'submit-sitemap', 'discover-sitemaps', 'sync', 'report', 'performance', 'performance-daily', 'surfaces', 'ai-pages', 'top-pages', 'query-totals', 'inspect', 'inspect-sitemap', 'coverage', 'coverage-history', 'inspections', 'rich-result-issues', 'deindexed', 'request-indexing', 'refresh'],
       })
     },
   },

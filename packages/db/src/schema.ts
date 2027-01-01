@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { blob, check, customType, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { asRecord, competitorAutoAliasSchema, isIndependentRefreshKind } from '@canonry/canonry-contracts'
 import { parseJsonColumn } from './json.js'
-import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource, LocalBlockReason, GscRichResultIssue } from '@canonry/canonry-contracts'
+import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource, LocalBlockReason, GscAiReportType, GscReportScope, GscReportType, GscRichResultIssue } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { RefreshKind, SchedulableRunKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
@@ -1405,7 +1405,10 @@ export const googleConnections = sqliteTable('google_connections', {
 ])
 
 export const gscSearchData = sqliteTable('gsc_search_data', {
-  id: text('id').primaryKey(),
+  /** SQLite's own row number, so it takes no space. */
+  rowId: integer('row_id').primaryKey(),
+  /** Empty since migration 251: only an older version fills it. */
+  id: text('id'),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   syncRunId: text('sync_run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
   date: text('date').notNull(),
@@ -1420,7 +1423,6 @@ export const gscSearchData = sqliteTable('gsc_search_data', {
   createdAt: text('created_at').notNull(),
 }, (table) => [
   index('idx_gsc_search_project_date').on(table.projectId, table.date),
-  index('idx_gsc_search_query').on(table.query),
   index('idx_gsc_search_run').on(table.syncRunId),
 ])
 
@@ -1468,6 +1470,60 @@ export const gscDailyTotals = sqliteTable('gsc_daily_totals', {
 ])
 
 /**
+ * Daily clicks and impressions of the selected site on the Search Console reports
+ * that `gsc_daily_totals` (web results) does not hold: Google AI (`generative_ai`
+ * scope) and Discover, News, images and video (`overall`). Google leaves out days
+ * without impressions: `gsc_surface_coverage` says whether an absent day was read.
+ * Never pruned, so it outlives the 16 months Google keeps.
+ */
+export const gscSurfaceDailyTotals = sqliteTable('gsc_surface_daily_totals', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  scope: text('scope').$type<GscReportScope>().notNull(),
+  type: text('type').$type<GscReportType>().notNull(),
+  date: text('date').notNull(),
+  clicks: integer('clicks').notNull(),
+  impressions: integer('impressions').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.scope, table.type, table.date] }),
+])
+
+/** The unbroken range of days read from Google into `gsc_surface_daily_totals`, one row per report. */
+export const gscSurfaceCoverage = sqliteTable('gsc_surface_coverage', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  scope: text('scope').$type<GscReportScope>().notNull(),
+  type: text('type').$type<GscReportType>().notNull(),
+  coveredFrom: text('covered_from').notNull(),
+  coveredThrough: text('covered_through').notNull(),
+  syncedAt: text('synced_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.scope, table.type] }),
+])
+
+/** Google AI clicks and impressions of each page per calendar month. A page without a row had none on the days `gsc_ai_page_reads` covers. */
+export const gscAiPageMonths = sqliteTable('gsc_ai_page_months', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  type: text('type').$type<GscAiReportType>().notNull(),
+  month: text('month').notNull(),
+  page: text('page').notNull(),
+  clicks: integer('clicks').notNull(),
+  impressions: integer('impressions').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.type, table.month, table.page] }),
+])
+
+/** Which days of a month `gsc_ai_page_months` adds up. A month is read again until its last day is published. */
+export const gscAiPageReads = sqliteTable('gsc_ai_page_reads', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  type: text('type').$type<GscAiReportType>().notNull(),
+  month: text('month').notNull(),
+  coveredFrom: text('covered_from').notNull(),
+  coveredThrough: text('covered_through').notNull(),
+  syncedAt: text('synced_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.type, table.month] }),
+])
+
+/**
  * Per-QUERY daily totals, fetched with `dimensions: ['date', 'query']` — the
  * per-query counterpart to `gsc_daily_totals`.
  *
@@ -1506,7 +1562,6 @@ export const gscQueryDailyTotals = sqliteTable('gsc_query_daily_totals', {
   createdAt: text('created_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_gsc_query_daily_totals_project_date_query').on(table.projectId, table.date, table.query),
-  index('idx_gsc_query_daily_totals_project_date').on(table.projectId, table.date),
   index('idx_gsc_query_daily_totals_query').on(table.query),
   index('idx_gsc_query_daily_totals_run').on(table.syncRunId),
 ])
@@ -1734,6 +1789,8 @@ export const siteCrawlSnapshots = sqliteTable('site_crawl_snapshots', {
    * their sites: it covered the main domain only.
    */
   sites: text('sites', { mode: 'json' }).$type<SiteCrawlSiteDto[]>(),
+  /** When `removeOldCrawlLinks` deleted this scan's links and map. Its pages, scores and findings stay. */
+  linksRemovedAt: text('links_removed_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 }, (table) => [
@@ -1977,7 +2034,6 @@ export const siteCrawlGraphNodes = sqliteTable('site_crawl_graph_nodes', {
 }, (table) => [
   uniqueIndex('idx_site_crawl_graph_nodes_attempt_node').on(table.projectId, table.runId, table.attemptId, table.nodeKey),
   uniqueIndex('idx_site_crawl_graph_nodes_attempt_rank').on(table.projectId, table.runId, table.attemptId, table.sampleRank),
-  index('idx_site_crawl_graph_nodes_read').on(table.projectId, table.runId, table.attemptId, table.sampleRank),
   check('site_crawl_graph_nodes_rank_check', sql`${table.sampleRank} >= 0`),
   foreignKey({
     name: 'site_crawl_graph_nodes_layout_fk',
@@ -2014,7 +2070,6 @@ export const siteCrawlGraphEdges = sqliteTable('site_crawl_graph_edges', {
 }, (table) => [
   uniqueIndex('idx_site_crawl_graph_edges_attempt_edge').on(table.projectId, table.runId, table.attemptId, table.edgeKey),
   uniqueIndex('idx_site_crawl_graph_edges_attempt_rank').on(table.projectId, table.runId, table.attemptId, table.sampleRank),
-  index('idx_site_crawl_graph_edges_read').on(table.projectId, table.runId, table.attemptId, table.sampleRank),
   // These FKs otherwise make a layout cascade scan graph edges once per node.
   index('idx_site_crawl_graph_edges_source_node').on(table.projectId, table.runId, table.attemptId, table.sourceNodeKey),
   index('idx_site_crawl_graph_edges_target_node').on(table.projectId, table.runId, table.attemptId, table.targetNodeKey),
@@ -2412,6 +2467,42 @@ export const bingKeywordDemand = sqliteTable('bing_keyword_demand', {
   index('idx_bing_keyword_demand_run').on(table.syncRunId),
 ])
 
+/** When Bing's list of linked pages was read, per project. A page or link that turns up after the first read is new. */
+export const bingLinkSyncs = sqliteTable('bing_link_syncs', {
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
+  firstSyncedAt: text('first_synced_at').notNull(),
+  syncedAt: text('synced_at').notNull(),
+})
+
+/** The site's pages other sites link to (`GetLinkCounts`). `links_read_at` is null until the links to the page were read. */
+export const bingLinkedPages = sqliteTable('bing_linked_pages', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  linkCount: integer('link_count').notNull(),
+  firstListedAt: text('first_listed_at').notNull(),
+  linksReadAt: text('links_read_at'),
+  linksReadCount: integer('links_read_count'),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.url] }),
+])
+
+/**
+ * Every link to the site Bing has listed (`GetUrlLinks`). Bing shows only today's
+ * list, so a link that leaves it is kept with `lost_at`. `first_seen_at` is null for
+ * a link that was already there when Canonry first read the page.
+ */
+export const bingInboundLinks = sqliteTable('bing_inbound_links', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  sourceUrl: text('source_url').notNull(),
+  anchorText: text('anchor_text'),
+  firstSeenAt: text('first_seen_at'),
+  lastSeenAt: text('last_seen_at').notNull(),
+  lostAt: text('lost_at'),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.url, table.sourceUrl] }),
+])
+
 export const gaConnections = sqliteTable('ga_connections', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -2449,8 +2540,6 @@ export const gaTrafficSnapshots = sqliteTable('ga_traffic_snapshots', {
   syncedAt: text('synced_at').notNull(),
   syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
 }, (table) => [
-  index('idx_ga_traffic_project_date').on(table.projectId, table.date),
-  index('idx_ga_traffic_page').on(table.landingPage),
   index('idx_ga_traffic_page_normalized').on(table.projectId, table.date, table.landingPageNormalized),
   index('idx_ga_traffic_run').on(table.syncRunId),
 ])
@@ -2556,8 +2645,6 @@ export const gaAcquisitionDaily = sqliteTable('ga_acquisition_daily', {
     table.hostName,
     table.landingPage,
   ),
-  index('idx_ga_acquisition_daily_project_date').on(table.projectId, table.date),
-  index('idx_ga_acquisition_daily_project_channel').on(table.projectId, table.date, table.channelGroup),
   index('idx_ga_acquisition_daily_project_page').on(table.projectId, table.date, table.landingPageNormalized),
   check('chk_ga_acquisition_daily_sessions', sql`${table.sessions} >= 0`),
   index('idx_ga_acquisition_daily_run').on(table.syncRunId),
@@ -2591,9 +2678,7 @@ export const gaLeadEventsDaily = sqliteTable('ga_lead_events_daily', {
     table.landingPage,
     table.attributionScope,
   ),
-  index('idx_ga_lead_events_daily_project_date').on(table.projectId, table.date),
   index('idx_ga_lead_events_daily_project_channel').on(table.projectId, table.date, table.channelGroup),
-  index('idx_ga_lead_events_daily_project_event').on(table.projectId, table.date, table.eventName),
   index('idx_ga_lead_events_daily_project_page').on(table.projectId, table.date, table.landingPageNormalized),
   check('chk_ga_lead_events_daily_count', sql`${table.eventCount} >= 0`),
   check(
@@ -3265,6 +3350,12 @@ export const crawlerEventsHourly = sqliteTable('crawler_events_hourly', {
   index('idx_crawler_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
+/** Each IP-range list or signing key that verified traffic, stored once. The hourly rows name it by id. */
+export const trafficVerificationManifests = sqliteTable('traffic_verification_manifests', {
+  id: text('id').primaryKey(),
+  manifestJson: text('manifest_json', { mode: 'json' }).$type<TrafficVerificationManifest>().notNull(),
+})
+
 // Provenance for the classifier manifests represented within one crawler
 // rollup. Kept in an additive sidecar so older writers can continue to upsert
 // the parent table using its original composite conflict target.
@@ -3277,6 +3368,7 @@ export const crawlerVerificationManifestsHourly = sqliteTable('crawler_verificat
   pathNormalized: text('path_normalized').notNull(),
   status: integer('status').notNull(),
   manifestId: text('manifest_id').notNull(),
+  /** Null since migration 250: read `trafficVerificationManifests`. Older rows and versions fill it. */
   manifestJson: text('manifest_json', { mode: 'json' }).$type<TrafficVerificationManifest | null>(),
   hits: integer('hits').notNull().default(0),
   createdAt: text('created_at').notNull(),
@@ -3385,6 +3477,7 @@ export const aiUserFetchVerificationManifestsHourly = sqliteTable('ai_user_fetch
   pathNormalized: text('path_normalized').notNull(),
   status: integer('status').notNull(),
   manifestId: text('manifest_id').notNull(),
+  /** Null since migration 250: read `trafficVerificationManifests`. Older rows and versions fill it. */
   manifestJson: text('manifest_json', { mode: 'json' }).$type<TrafficVerificationManifest | null>(),
   hits: integer('hits').notNull().default(0),
   createdAt: text('created_at').notNull(),
@@ -4905,6 +4998,48 @@ export const socialConnections = sqliteTable('social_connections', {
 }, (table) => [
   uniqueIndex('idx_social_connections_platform_project').on(table.platform, table.projectId),
   index('idx_social_connections_project').on(table.projectId),
+])
+
+/**
+ * The project's own social posts (`packages/integration-social-stats`), one row
+ * per account and post. Credentials live in config.yaml (`socialStats`), never
+ * here. Rows name their account, so another account never takes them over, and
+ * a disconnect keeps them: the platform gives no past numbers back.
+ */
+export const socialPosts = sqliteTable('social_posts', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  platform: text('platform').$type<SocialPlatform>().notNull(),
+  /** The platform's id for the account that published the post. */
+  accountId: text('account_id').notNull(),
+  /** The platform's id for the post. */
+  postId: text('post_id').notNull(),
+  publishedAt: text('published_at').notNull(),
+  url: text('url'),
+  text: text('text'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_social_posts_unique').on(table.projectId, table.platform, table.accountId, table.postId),
+  index('idx_social_posts_published').on(table.projectId, table.publishedAt),
+])
+
+/**
+ * A post's totals since it went out, as last read on one UTC day. A null count
+ * is one the platform did not give, never zero.
+ */
+export const socialPostReadings = sqliteTable('social_post_readings', {
+  socialPostId: text('social_post_id').notNull().references(() => socialPosts.id, { onDelete: 'cascade' }),
+  date: text('date').notNull(),
+  readAt: text('read_at').notNull(),
+  views: integer('views'),
+  viewers: integer('viewers'),
+  clicks: integer('clicks'),
+  reactions: integer('reactions'),
+  comments: integer('comments'),
+  shares: integer('shares'),
+}, (table) => [
+  primaryKey({ columns: [table.socialPostId, table.date] }),
 ])
 
 // Runs keep their public provider/Property source ID across reconnects.

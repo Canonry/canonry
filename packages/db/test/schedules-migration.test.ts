@@ -77,7 +77,8 @@ test('a rollback lists only supported schedules and records a deleted bundle fir
     for (const kind of ['data-refresh', 'ads-sync', 'gbp-sync']) {
       insertLegacyRow(db, 'schedules', { ...timer, id: kind, kind, integration_enabled: kind === SchedulableRunKinds['ads-sync'] ? false : null })
     }
-    const independent = refreshKinds.filter(isIndependentRefreshKind)
+    // Kinds added after the move to their own table were never in the old one.
+    const independent = refreshKinds.filter(kind => isIndependentRefreshKind(kind) && kind !== SchedulableRunKinds['social-stats-sync'])
     for (const kind of independent) {
       const active = kind !== SchedulableRunKinds['gsc-sync']
       insertLegacyRow(db, 'schedules', {

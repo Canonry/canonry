@@ -144,9 +144,10 @@ canonry bootstrap
 2. With an instance administrator credential, call `canonry_gsc_properties`.
    Pass the exact `siteUrl` you want to `canonry_gsc_set_property`.
 3. Check the saved selection with `canonry_google_connections_list`.
-4. Fill the stored data with `canonry_gsc_sync`: `full: true` reads the 16
-   months Search Console keeps, `days` (1 to 180) a shorter window. It waits
-   for the sync and returns what it stored (`syncSummary`).
+4. Fill the stored data with `canonry_gsc_sync`. The first sync reads the 16
+   months Search Console keeps, and `full: true` reads them again later. `days`
+   (1 to 180) reads a shorter window. It waits for the sync and returns what it
+   stored (`syncSummary`).
 
 Projects with the same connection domain share their selected property. Selecting a different property or disconnecting puts the previous property's stored Search Console data away for all of them, and selecting that property again brings it back. The next sync fills the data for the selected property, including days missed while it was away (Google keeps 16 months). Moving a very large property's data (over a million rows) can pause the server for a minute or more. Wait for active syncs and sitemap inspections to finish before switching.
 
@@ -317,6 +318,18 @@ canonry google performance <project> --limit 2000 --offset 2000
 # Top pages ranked by clicks (aggregated in SQL, one row per page)
 canonry google top-pages <project>
 canonry google top-pages <project> --start 2026-06-01 --end 2026-06-30 --limit 20
+
+# Google AI, Discover, News, image and video impressions per month, or per day.
+# Each sync stores them. The first one reads back 16 months (AI: to May 18, 2026,
+# when Google's AI data starts), and Canonry keeps the days after Google drops them.
+# IMPR/DAY and CHANGE compare months of different length and partly read months.
+canonry google surfaces <project>
+canonry google surfaces <project> --start 2026-11-01 --daily
+
+# The same AI impressions per page, one month beside the month before.
+# --sort lost puts the pages that lost the most per day first.
+canonry google ai-pages <project> --sort lost
+canonry google ai-pages <project> --month 2026-11
 
 # Totals per search query for a window (one row per query, clicks desc).
 # `position` is weighted by impressions and `days` counts the dates the query
