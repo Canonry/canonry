@@ -125,7 +125,7 @@ function historyProgram() {
     'BatchRetry', 'IndexMembership', 'IndexCardinality', 'IndexFirstAppearance',
     'OrderedReduction<T>', 'ProjectionAppend', 'ExactReduction', 'FilteredLength', 'StreamByteLimits', 'PlanPresence',
     'CitationHistories', 'IndependentSignals', 'QueryHistories', 'ConsecutiveRuns', 'RunReduction', 'AppendGapRow', 'GapRows', 'GapPublication', 'DuplicateAnswers', 'QueryTotals', 'MapReduction', 'GaugeInputs',
-    'HealthPairCounts', 'HealthPartition', 'HealthProviderTotals', 'HealthRates', 'HealthTrends',
+    'HealthPairCounts', 'HealthPartition', 'HealthReduceStep', 'HealthProviderTotals', 'HealthProviderRates', 'HealthRates', 'HealthTrends',
     'SlotIdentity', 'SlotEvidence', 'SlotPartition',
     ...attributionLemmas, ...modelEvidenceLemmas,
     ...wordpressWindowLemmas, ...visibilityLemmas, ...lexical.lemmas, ...mentionLemmas, ...movementLemmas, ...providerTotalsLemmas, ...rivalLemmas,

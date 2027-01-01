@@ -15,7 +15,7 @@ export function richResultIssueKey(richResultType: string, message: string): str
 }
 
 /** One inspection per page. An http:// and an https:// address are one page, read from its https inspection, as in the coverage summary. */
-function latestByPage(inspections: readonly RichResultInspection[]): Map<string, RichResultInspection> {
+export function latestInspectionByPage(inspections: readonly RichResultInspection[]): Map<string, RichResultInspection> {
   const latest = new Map<string, RichResultInspection>()
   for (const row of inspections) {
     const page = row.url.replace(/^http:\/\//, 'https://')
@@ -37,13 +37,13 @@ export function buildRichResultIssues(
   latest: readonly RichResultInspection[],
   readable: readonly RichResultInspection[],
 ): GscRichResultIssuesDto {
-  const lastRead = latestByPage(readable)
+  const lastRead = latestInspectionByPage(readable)
 
   const groups = new Map<string, GscRichResultIssuesDto['issues'][number]>()
   let pagesChecked = 0
   let pagesUnknown = 0
   let lastInspectedAt: string | null = null
-  for (const [page, newest] of [...latestByPage(latest)].sort(([a], [b]) => compareText(a, b))) {
+  for (const [page, newest] of [...latestInspectionByPage(latest)].sort(([a], [b]) => compareText(a, b))) {
     if (lastInspectedAt === null || newest.inspectedAt > lastInspectedAt) lastInspectedAt = newest.inspectedAt
     if (newest.richResultIssues === null) pagesUnknown += 1
     else pagesChecked += 1

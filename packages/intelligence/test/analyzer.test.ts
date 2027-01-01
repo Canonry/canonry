@@ -205,6 +205,64 @@ describe('analyzeRuns', () => {
     expect(types).toContain('competitor-lost')
   })
 
+  it('looks past skipped searches to each pair\'s last searched answer and leaves them out of health', () => {
+    const trackedCompetitors = ['rival.com']
+    const market = { query: 'k1', location: 'Mesa' }
+    const gemini = (cited: boolean, searchSkipped = false) => ({
+      ...market, provider: 'gemini', cited, answerMentioned: cited, searchSkipped,
+      citedCompetitorDomains: cited ? trackedCompetitors : [],
+    })
+    // OpenAI searches every sweep and never cites anyone.
+    const openai = { ...market, provider: 'openai', cited: false }
+    const changes = (history: RunData[]) => history.slice(1).map((run, i) => {
+      const result = analyzeRuns(run, history[i]!, { trackedCompetitors, history: history.slice(0, i + 2) })
+      return [result.regressions, result.gains, result.competitorLosses, result.competitorGains].map(list => list.length)
+    })
+    const sweeps = (first: boolean, last: boolean) => [gemini(first), gemini(false, true), gemini(false, true), gemini(last)]
+      .map((answer, i) => makeRun({ runId: `r${i + 1}`, snapshots: [answer, openai] }))
+
+    // [regressions, gains, competitor losses, competitor gains] per sweep.
+    const none = [0, 0, 0, 0]
+    const lost = sweeps(true, false)
+    expect(changes(lost)).toEqual([none, none, [1, 0, 1, 0]])
+    expect(analyzeRuns(lost[3]!, lost[2]!, { history: lost }).regressions[0]!.previousRunId).toBe('r1')
+    expect(changes(sweeps(false, true))).toEqual([none, none, [0, 1, 0, 1]])
+    expect(changes(sweeps(true, true))).toEqual([none, none, none])
+
+    // OpenAI drops the rival while Gemini skips: Gemini may still cite it, so
+    // the rival is lost once, when Gemini is measured without it.
+    const both = sweeps(true, false)
+    both[0]!.snapshots[1] = { ...openai, citedCompetitorDomains: trackedCompetitors }
+    expect(changes(both).map(counts => counts[2])).toEqual([0, 0, 1])
+
+    // One market lost while another skipped its search is not yet a lost pair.
+    const mesa = gemini(true)
+    const tempe = { ...gemini(true), location: 'Tempe' }
+    const markets = [[mesa, tempe], [gemini(false), { ...tempe, cited: false, searchSkipped: true }], [gemini(false), { ...tempe, cited: false }]]
+      .map((snapshots, i) => makeRun({ runId: `m${i + 1}`, snapshots }))
+    expect(changes(markets).map(counts => counts[0])).toEqual([0, 1])
+
+    // A missing row ends the look-back: after an outage the loss a sibling
+    // market or provider already reported is not reported again.
+    const outage = [[mesa, tempe], [gemini(false)], [gemini(false), { ...tempe, cited: false }]]
+      .map((snapshots, i) => makeRun({ runId: `o${i + 1}`, snapshots }))
+    expect(changes(outage).map(counts => counts[0])).toEqual([1, 0])
+    const rivalOutage = [[gemini(true), both[0]!.snapshots[1]!], [gemini(true)], [gemini(false)], [gemini(false), openai]]
+      .map((snapshots, i) => makeRun({ runId: `p${i + 1}`, snapshots }))
+    expect(changes(rivalOutage).map(counts => counts[2])).toEqual([0, 1, 0])
+    // So does an outage before a skipped search: only the outage itself drops
+    // the rival, and the later miss has no baseline.
+    const gap = [[gemini(true)], [openai], [gemini(false, true)], [gemini(false)]]
+      .map((snapshots, i) => makeRun({ runId: `g${i + 1}`, snapshots }))
+    expect(changes(gap)).toEqual([[0, 0, 1, 0], none, none])
+
+    const health = analyzeRuns(makeRun({ runId: 'h2', snapshots: [gemini(true), { ...openai, searchSkipped: true }] }), lost[0]!).health
+    expect(health).toMatchObject({
+      overallCitedRate: 1, overallMentionRate: 1, totalPairs: 2, excludedNoRetrievalPairs: 1, citationNotMeasuredPairs: 0,
+      providerBreakdown: { openai: { citedRate: null, mentionRate: null, total: 1, excludedNoRetrieval: 1 } },
+    })
+  })
+
   it('skips persistent-gap detection when history shorter than threshold', () => {
     const r1 = makeRun({ runId: 'r1', snapshots: [{ query: 'k1', provider: 'chatgpt', cited: false }] })
     const r2 = makeRun({ runId: 'r2', snapshots: [{ query: 'k1', provider: 'chatgpt', cited: false }] })

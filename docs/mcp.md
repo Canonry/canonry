@@ -1073,7 +1073,7 @@ for `gemini`, Microsoft for `copilot`), each kind in its usual figure
 (Googlebot stays a search-engine crawler under `gemini`), and cited answers
 count the answers of its sweep providers (`chatgpt`: `openai`, `cdp:chatgpt`,
 `cloro:chatgpt` and `dataforseo:chatgpt`; `gemini`: `gemini`, `cloro:gemini` and
-`dataforseo:gemini`; `meta-ai`: `muse`). A traffic
+`dataforseo:gemini`; `meta-ai`: `muse` and `cloro:meta-ai`). A traffic
 figure is null if the operator has no matching bot or referrer or the
 selected sources cannot verify a signature-only agent. For `grok`, check `traffic.webBotAuthCoverage`.
 With `partial` or `unmeasured` coverage, empty fetch and redirect counts are

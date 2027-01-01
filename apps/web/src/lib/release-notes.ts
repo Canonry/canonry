@@ -36,6 +36,21 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.219.0',
+    // Alerts and engines need write authority and a self-hosted install.
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Hear about new Search Console problems',
+      text: 'A webhook can now tell you when Google names a new structured data problem on your pages. Problems already there at the first inspection are not sent.',
+      command: 'canonry notify add <project> --webhook <url> --events search-console.issue.new',
+    }, {
+      title: 'Meta AI answers and market rankings through cloro',
+      text: 'Add the cloro:meta-ai engine to record what Meta AI tells a logged-out visitor, or add a cloro connection to check market rankings by country or city.',
+    }, {
+      title: 'Fairer citation and mention rates',
+      text: 'Answers written without a web search no longer count as misses, and brands written with ™ or a footnote number now count as mentions.',
+    }] : [],
+  },
+  {
     version: '7.217.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Start with all the history Google still has',

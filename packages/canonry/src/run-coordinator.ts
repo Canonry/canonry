@@ -344,6 +344,7 @@ function analysisResultFromInsights(insights: Insight[]): AnalysisResult {
       totalPairs: 0,
       citedPairs: 0,
       citationNotMeasuredPairs: 0,
+      excludedNoRetrievalPairs: 0,
       mentionedPairs: 0,
       providerBreakdown: {},
     },

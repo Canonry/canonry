@@ -59,6 +59,108 @@ describe('property mentions read the answer prose, not its citations', () => {
     expect(overview.brandPresence).toEqual({ numerator: 1, denominator: 2, rate: 0.5 })
   })
 
+  it('reads a raised mark after a name as a word of its own, and never starts a name on it', () => {
+    const input = fixture()
+    // A Property, and a brand name, whose first word a footnote can write.
+    input.targets[1]!.aliases = ['1 Harbor']
+    input.projectBrandNames = ['Northstar', '1 Harbor']
+    // The trademark signs name the Property and the brand, as they name a competitor.
+    input.observations[0]!.answerText = 'Harbor Point™ charges $350 per pet, and Northstar™ manages it.'
+    // The footnote's `1` and "harbor" are not 1 Harbor.
+    input.observations[1]!.answerText = 'Bayside¹ harbor views come with every lease.'
+
+    expect(buildMeasurementEvidence(input).answers.map(row => [row.usageEdgeId, row.mentioned])).toEqual([
+      ['edge-harbor', true],
+      ['edge-loft', false],
+    ])
+    expect(buildMeasurementOverview(input).brandPresence).toEqual({ numerator: 1, denominator: 2, rate: 0.5 })
+    // Control: the same name written as words of their own is a mention.
+    input.observations[1]!.answerText = 'Bayside and 1 Harbor views come with every lease.'
+    expect(buildMeasurementEvidence(input).answers[1]).toMatchObject({ usageEdgeId: 'edge-loft', mentioned: true })
+    expect(buildMeasurementOverview(input).brandPresence).toEqual({ numerator: 2, denominator: 2, rate: 1 })
+    // A question about a name written with its mark still asks which one is meant.
+    input.targets[0]!.aliases = ['Harbor Point²']
+    input.observations[0]!.answerText = 'Which Harbor Point² do you mean?'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: null })
+    // A question reads the name where the matcher reads it: `Loft²` is `Loft 2`, and `TM` written out is `™`.
+    input.targets[0]!.aliases = ['Loft 2']
+    input.observations[0]!.answerText = 'Which Loft² do you mean? There are two on Bay Street.'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: null })
+    input.targets[0]!.aliases = ['Harbor Point™']
+    input.observations[0]!.answerText = 'Harbor Point TM can refer to several different places.'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: null })
+    // A name's own mark is part of it: asking which studio is meant does not ask about `Studio³`.
+    input.targets[0]!.aliases = ['Studio³']
+    input.observations[0]!.answerText = 'Studio 3 in Larkfield has lofts. Which studio do you mean?'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: true })
+    // A raised mark also reads glued to its word, as NFKC writes it: `Studio³` names `Studio3`, and `Studio3` names `Studio³`.
+    input.targets[1]!.aliases = ['Sail Loft']
+    input.targets[0]!.aliases = ['Studio3']
+    input.observations[0]!.answerText = 'Studio³ has lofts by the marina.'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: true })
+    input.targets[0]!.aliases = ['Studio³']
+    input.observations[0]!.answerText = 'Studio3 has lofts by the marina.'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: true })
+    // Two Properties one answer could name: the name written as the answer writes it wins.
+    input.targets[0]!.aliases = ['Studio 3']
+    input.targets[1]!.aliases = ['Studio³']
+    const mentioned = (answer: string) => {
+      for (const observation of input.observations) observation.answerText = answer
+      return buildMeasurementEvidence(input).answers.map(row => row.mentioned)
+    }
+    expect(mentioned('Studio 3 has lofts by the marina.')).toEqual([true, false])
+    expect(mentioned('Studio³ has lofts by the marina.')).toEqual([false, true])
+    // Neither written as the answer writes it: NFKC glues the mark, so `Studio3` wins, as it always did.
+    input.targets[1]!.aliases = ['Studio3']
+    expect(mentioned('Studio³ has lofts by the marina.')).toEqual([false, true])
+    // Asking which Harbor Point is meant leaves `Harbor Point²`, which the answer names, named.
+    input.targets[0]!.aliases = ['Harbor Point']
+    input.targets[1]!.aliases = ['Harbor Point²']
+    expect(mentioned('Harbor Point² is the newer tower by the marina. Which Harbor Point do you mean?')).toEqual([null, true])
+    // And a question the matcher reads as the other name, through its mark, leaves the first named.
+    expect(mentioned('Harbor Point is the older tower. Which Harbor Point² do you mean?')).toEqual([true, null])
+    expect(mentioned('Harbor Point is the older tower. Harbor Point² can refer to several different places.')).toEqual([true, null])
+    // A mark earlier in the answer does not move where the question's name is read.
+    expect(mentioned('Harbor Point² is the newer tower. Which Harbor Point² do you mean?')).toEqual([false, null])
+    // A question about one name still counts after one about the other.
+    expect(mentioned('Which Harbor Point² do you mean, and which Harbor Point do you mean?')).toEqual([null, null])
+    // A mark in brackets is read through too: with `Harbor Point 1`, "Which Harbor Point⁽¹⁾" asks only about it.
+    input.targets[1]!.aliases = ['Harbor Point 1']
+    expect(mentioned('Harbor Point is the older tower. Which Harbor Point⁽¹⁾ do you mean?')).toEqual([true, null])
+    // A plain name in plain words keeps its old reading, a mark elsewhere in the
+    // answer or not: its question counts wherever it is found, even inside a longer name.
+    input.targets[1]!.aliases = ['Harbor Point East']
+    expect(mentioned('Harbor Point™ is the older tower. There are several places called Harbor Point East.')).toEqual([null, null])
+    // So does a marked name in plain words that write its mark as NFKC does: `Harbor PointTM`, and "Loft 2" for `Loft⁽²⁾`.
+    input.targets[0]!.aliases = ['Harbor Point™']
+    input.targets[1]!.aliases = ['East Harbor Point™']
+    expect(mentioned('Harbor PointTM has a pool. East Harbor PointTM is a name shared by two towers.')).toEqual([null, null])
+    input.targets[0]!.aliases = ['Loft⁽²⁾']
+    input.targets[1]!.aliases = ['The Loft 2']
+    expect(mentioned('Loft 2 has a pool. The Loft 2 is a name shared by two towers.')).toEqual([null, null])
+    input.targets[0]!.aliases = ['Studio 3']
+    input.targets[1]!.aliases = ['Studio³']
+    expect(mentioned('Studio 3 has lofts by the marina. Which Studio³ do you mean?')).toEqual([true, null])
+    expect(mentioned('Studio³ has lofts by the marina. Which Studio 3 do you mean?')).toEqual([null, true])
+    // A mark the answer writes after a marked name is read through as well: "Which Studio³⁽¹⁾" asks only about `Studio³ 1`.
+    input.targets[0]!.aliases = ['Studio³']
+    input.targets[1]!.aliases = ['Studio³ 1']
+    expect(mentioned('Studio³ has lofts. Which Studio³⁽¹⁾ do you mean?')).toEqual([true, null])
+    // A question about words two Properties' names tie on asks about both, also one the answer names elsewhere.
+    input.targets[0]!.aliases = ['Loft 2 Studio³']
+    input.targets[1]!.aliases = ['Loft² Studio 3', 'Bayside']
+    expect(mentioned('Bayside is on Bay Street. Which Loft² Studio³ do you mean?')).toEqual([null, null])
+    input.targets[0]!.aliases = ['Loft 2']
+    input.targets[1]!.aliases = ['Loft²']
+    expect(mentioned('Loft 2 is on Bay Street. Which Loft² do you mean?')).toEqual([true, null])
+    // A qualified name reads its mark glued too: `Studio³ Larkfield` confirms "Studio3 Larkfield", and nothing else does.
+    input.targets[0]!.aliases = ['Studio³']
+    input.targets[0]!.identityAliases = ['Studio³ Larkfield']
+    input.targets[1]!.aliases = ['Sail Loft']
+    expect(mentioned('Studio3 Larkfield has lofts by the marina.')).toEqual([true, false])
+    expect(mentioned('Studio3 has lofts by the marina.')).toEqual([null, false])
+  })
+
   it('counts group share of voice from the prose, never from a competitor or project chip', () => {
     const input = fixture()
     input.groups[0]!.competitors = [{ domain: 'rivalhomes.example', aliases: ['Rival Homes'] }]
@@ -129,6 +231,8 @@ describe('assignment-aware identity attribution', () => {
     'Tell me which Harbor Point you mean.',
     'Let me know which Harbor Point you’re asking about.',
     'Tell me which Harbor Point you are referring to.',
+    'Which Harbor Point™ do you mean? There are two.',
+    'Harbor Point¹ refers to several different communities.',
   ])('preserves explicit identity uncertainty: %s', answer => {
     const input = fixture()
     input.observations[0]!.answerText = answer

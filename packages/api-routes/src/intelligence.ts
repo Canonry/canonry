@@ -45,6 +45,7 @@ function emptyHealthSnapshot(projectId: string): HealthSnapshotDto {
     totalPairs: 0,
     citedPairs: 0,
     citationNotMeasuredPairs: 0,
+    excludedNoRetrievalPairs: 0,
     mentionedPairs: 0,
     providerBreakdown: {},
     createdAt: '',
@@ -79,17 +80,19 @@ export function mapInsightRow(r: typeof insights.$inferSelect): InsightDto {
  * read as stored, never recomputed.
  */
 function coalesceProviderBreakdown(
-  breakdown: Record<string, { citedRate: number | null; mentionRate?: number; cited: number; mentioned?: number; total: number; citationNotMeasured?: number }>,
+  breakdown: Record<string, { citedRate: number | null; mentionRate?: number | null; cited: number; mentioned?: number; total: number; citationNotMeasured?: number; excludedNoRetrieval?: number }>,
 ): HealthSnapshotDto['providerBreakdown'] {
   const out = Object.create(null) as HealthSnapshotDto['providerBreakdown']
   for (const [provider, entry] of Object.entries(breakdown)) {
     out[provider] = {
       citedRate: entry.citedRate,
-      mentionRate: entry.mentionRate ?? 0,
+      // An absent key is a row from before mentions; null is no eligible answer.
+      mentionRate: entry.mentionRate === undefined ? 0 : entry.mentionRate,
       cited: entry.cited,
       mentioned: entry.mentioned ?? 0,
       total: entry.total,
       citationNotMeasured: entry.citationNotMeasured ?? 0,
+      excludedNoRetrieval: entry.excludedNoRetrieval ?? 0,
     }
   }
   return out
@@ -100,24 +103,31 @@ function citationNotMeasuredPairsOf(breakdown: HealthSnapshotDto['providerBreakd
   return Object.values(breakdown).reduce((sum, entry) => sum + entry.citationNotMeasured, 0)
 }
 
+/** Pairs answered without a web search, summed from the stored breakdown. */
+function excludedNoRetrievalPairsOf(breakdown: HealthSnapshotDto['providerBreakdown']): number {
+  return Object.values(breakdown).reduce((sum, entry) => sum + entry.excludedNoRetrieval, 0)
+}
+
 /**
- * One stored health snapshot as its DTO. `overall_cited_rate` is NOT NULL, so
- * a snapshot none of whose pairs carried sources stored 0; it reads as null
- * (not measured), because its breakdown counts every pair as not measured.
+ * One stored health snapshot as its DTO. A rate with no eligible pair stored
+ * 0 (`overall_cited_rate` is NOT NULL, and a NULL mention rate marks a legacy
+ * row); it reads as null, because its breakdown leaves out every pair.
  */
 function mapHealthSnapshotRow(r: typeof healthSnapshots.$inferSelect): HealthSnapshotDto {
   const providerBreakdown = coalesceProviderBreakdown(r.providerBreakdown)
   const citationNotMeasuredPairs = citationNotMeasuredPairsOf(providerBreakdown)
+  const excludedNoRetrievalPairs = excludedNoRetrievalPairsOf(providerBreakdown)
   return {
     id: r.id,
     projectId: r.projectId,
     runId: r.runId ?? null,
-    overallCitedRate: r.totalPairs > 0 && citationNotMeasuredPairs >= r.totalPairs ? null : Number(r.overallCitedRate),
+    overallCitedRate: r.totalPairs > 0 && citationNotMeasuredPairs + excludedNoRetrievalPairs >= r.totalPairs ? null : Number(r.overallCitedRate),
     // Legacy rows (persisted before v80) have NULL mention columns → 0.
-    overallMentionRate: r.overallMentionRate == null ? 0 : Number(r.overallMentionRate),
+    overallMentionRate: r.totalPairs > 0 && excludedNoRetrievalPairs >= r.totalPairs ? null : Number(r.overallMentionRate ?? 0),
     totalPairs: r.totalPairs,
     citedPairs: r.citedPairs,
     citationNotMeasuredPairs,
+    excludedNoRetrievalPairs,
     mentionedPairs: r.mentionedPairs ?? 0,
     providerBreakdown,
     createdAt: r.createdAt,
@@ -158,26 +168,31 @@ function aggregateHealthSnapshots(
     if (row.createdAt > newestCreatedAt) newestCreatedAt = row.createdAt
     if (row.runId) runIds.push(row.runId)
     for (const [provider, entry] of Object.entries(coalesceProviderBreakdown(row.providerBreakdown))) {
-      const existing = mergedProviders[provider] ?? { total: 0, cited: 0, mentioned: 0, citedRate: 0, mentionRate: 0, citationNotMeasured: 0 }
+      const existing = mergedProviders[provider] ?? { total: 0, cited: 0, mentioned: 0, citedRate: 0, mentionRate: 0, citationNotMeasured: 0, excludedNoRetrieval: 0 }
       existing.total += entry.total
       existing.cited += entry.cited
       existing.mentioned += entry.mentioned
       existing.citationNotMeasured += entry.citationNotMeasured
+      existing.excludedNoRetrieval += entry.excludedNoRetrieval
       mergedProviders[provider] = existing
     }
   }
   // Compute per-provider rates after summing. Cited and mention are computed
-  // separately — neither is derived from the other — and the cited rate is
-  // over the pairs whose sources were checked only.
+  // separately — neither is derived from the other. Both leave out answers
+  // written without a web search, and the cited rate is over the pairs whose
+  // sources were checked only.
   for (const entry of Object.values(mergedProviders)) {
-    const measured = entry.total - entry.citationNotMeasured
+    const searched = entry.total - entry.excludedNoRetrieval
+    const measured = searched - entry.citationNotMeasured
     entry.citedRate = measured > 0 ? entry.cited / measured : null
-    entry.mentionRate = entry.total > 0 ? entry.mentioned / entry.total : 0
+    entry.mentionRate = searched > 0 ? entry.mentioned / searched : null
   }
   const citationNotMeasuredPairs = citationNotMeasuredPairsOf(mergedProviders)
-  const measuredPairs = totalPairs - citationNotMeasuredPairs
+  const excludedNoRetrievalPairs = excludedNoRetrievalPairsOf(mergedProviders)
+  const searchedPairs = totalPairs - excludedNoRetrievalPairs
+  const measuredPairs = searchedPairs - citationNotMeasuredPairs
   const overallCitedRate = totalPairs === 0 ? 0 : measuredPairs > 0 ? citedPairs / measuredPairs : null
-  const overallMentionRate = totalPairs > 0 ? mentionedPairs / totalPairs : 0
+  const overallMentionRate = totalPairs === 0 ? 0 : searchedPairs > 0 ? mentionedPairs / searchedPairs : null
 
   return {
     // Synthetic id so consumers can tell this is an aggregate; concatenate
@@ -190,6 +205,7 @@ function aggregateHealthSnapshots(
     totalPairs,
     citedPairs,
     citationNotMeasuredPairs,
+    excludedNoRetrievalPairs,
     mentionedPairs,
     providerBreakdown: mergedProviders,
     createdAt: newestCreatedAt,

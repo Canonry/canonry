@@ -20,6 +20,14 @@ it('omits feedback when disabled or read-only while allowing hosted operators to
   expect(versions('7.122.0', { ...operator, whatsNewOnly: true })).toEqual(['7.122.0', '7.117.0'])
 })
 
+it('shows the cloro note only to people who can add a connection', () => {
+  const release = { version: '7.219.0', highlights: expect.arrayContaining([expect.objectContaining({ title: 'Meta AI answers and market rankings through cloro' })]) }
+  expect(availableReleaseNotes('7.219.0', operator)[0]).toEqual(release)
+  for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
+    expect(availableReleaseNotes('7.219.0', reader)).not.toContainEqual(release)
+  }
+})
+
 it('keeps commands off hosted dashboards and restricts write-only notes to authorized readers', () => {
   const hosted = availableReleaseNotes('7.200.0', { ...operator, whatsNewOnly: true })
   const viewer = versions('7.200.0', { ...operator, canWrite: false })

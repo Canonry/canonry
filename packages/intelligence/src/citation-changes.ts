@@ -35,6 +35,7 @@ export function detectCitationChanges(currentRun: RunData, previousRun: RunData)
   const queries = new Map<string, boolean>()
   const pairs = new Map<string, boolean>()
   const urls = new Map<string, string | undefined>()
+  const sweeps = new Map<string, string | undefined>()
   const citedQueries = new Set<string>()
   const citedPairs = new Set<string>()
   for (const snap of previousRun.snapshots) {
@@ -43,6 +44,7 @@ export function detectCitationChanges(currentRun: RunData, previousRun: RunData)
     recordCoverage(pairs, key, snap.cited)
     if (snap.cited === true) {
       urls.set(key, snap.citationUrl)
+      sweeps.set(key, snap.runId)
       citedQueries.add(snap.query)
       citedPairs.add(queryProviderKey(snap))
     }
@@ -65,7 +67,7 @@ export function detectCitationChanges(currentRun: RunData, previousRun: RunData)
       changed.add(pair)
       result.regressions.push({
         query: snap.query, provider: snap.provider, previousCitationUrl: urls.get(key),
-        previousRunId: previousRun.runId, currentRunId: currentRun.runId,
+        previousRunId: sweeps.get(key) ?? previousRun.runId, currentRunId: currentRun.runId,
       })
     }
     if (change.gain && !changed.has(pair)) {

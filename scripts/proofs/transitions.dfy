@@ -2,10 +2,11 @@
 // JSON string/null tuples preserve arity, delimiters and field order.
 type AnswerKey = seq<Option<string>>
 datatype AnswerRow = AnswerRow(query: string, provider: string, location: Nullish<string>,
-  cited: Option<bool>, citationUrl: Option<string>, snippet: Option<string>)
+  cited: Option<bool>, citationUrl: Option<string>, snippet: Option<string>, runId: Option<string>)
 datatype SweepId = SweepId(runId: string, location: Nullish<string>)
 datatype Baseline = Baseline(queries: map<AnswerKey, bool>, pairs: map<AnswerKey, bool>,
-                            urls: map<AnswerKey, Option<string>>, citedQueries: set<string>, citedPairs: set<AnswerKey>)
+                            urls: map<AnswerKey, Option<string>>, sweeps: map<AnswerKey, Option<string>>,
+                            citedQueries: set<string>, citedPairs: set<AnswerKey>)
 datatype GainRow = GainRow(query: string, provider: string, url: Option<string>, snippet: Option<string>, run: string)
 datatype LossRow = LossRow(query: string, provider: string, url: Option<string>, oldRun: string, run: string)
 datatype StartedRow = StartedRow(query: string, provider: string, url: Option<string>, run: string)
@@ -20,8 +21,13 @@ function EvidenceAt(m: map<AnswerKey, bool>, key: AnswerKey): Option<bool> {
   if key in m then Some(m[key]) else None
 }
 
-function PreviousUrl(m: map<AnswerKey, Option<string>>, key: AnswerKey): Option<string> {
+function PreviousValue(m: map<AnswerKey, Option<string>>, key: AnswerKey): Option<string> {
   if key in m then m[key] else None
+}
+
+// A combined baseline names the sweep of each answer. Otherwise it is one sweep.
+function SourceSweep(own: Option<string>, baseline: string): string {
+  if own.Some? then own.value else baseline
 }
 
 predicate SameBasket(a: AnswerRow, b: AnswerRow) {
@@ -38,7 +44,7 @@ lemma AnswerKeys(a: AnswerRow, b: AnswerRow)
 function PriorAnswers(xs: seq<AnswerRow>): Baseline
   decreases |xs|
 {
-  if |xs| == 0 then Baseline(map[], map[], map[], {}, {}) else
+  if |xs| == 0 then Baseline(map[], map[], map[], map[], {}, {}) else
   AddBaseline(PriorAnswers(xs[..|xs|-1]), xs[|xs|-1])
 }
 
@@ -61,6 +67,15 @@ ghost function LastMarketCitation(xs: seq<AnswerRow>, r: AnswerRow): Option<stri
     then row.citationUrl else LastMarketCitation(xs[..|xs|-1], r)
 }
 
+ghost function LastMarketSweep(xs: seq<AnswerRow>, r: AnswerRow): Option<string>
+  decreases |xs|
+{
+  if |xs| == 0 then None else
+  var row := xs[|xs|-1];
+  if row.cited == Some(true) && SameBasket(row, r) && row.provider == r.provider
+    then row.runId else LastMarketSweep(xs[..|xs|-1], r)
+}
+
 ghost predicate CitedAnywhere(xs: seq<AnswerRow>, r: AnswerRow, pair: bool) {
   exists prior :: prior in xs && prior.query == r.query && (!pair || prior.provider == r.provider)
     && prior.cited == Some(true)
@@ -71,7 +86,8 @@ lemma TransitionBaseline(xs: seq<AnswerRow>, r: AnswerRow)
   ensures EvidenceAt(PriorAnswers(xs).pairs, snapshotKey(r)) == ExpectedEvidence(xs, r, true)
   ensures (r.query in PriorAnswers(xs).citedQueries) == CitedAnywhere(xs, r, false)
   ensures (queryProviderKey(r) in PriorAnswers(xs).citedPairs) == CitedAnywhere(xs, r, true)
-  ensures PreviousUrl(PriorAnswers(xs).urls, snapshotKey(r)) == LastMarketCitation(xs, r)
+  ensures PreviousValue(PriorAnswers(xs).urls, snapshotKey(r)) == LastMarketCitation(xs, r)
+  ensures PreviousValue(PriorAnswers(xs).sweeps, snapshotKey(r)) == LastMarketSweep(xs, r)
   decreases |xs|
 {
   if |xs| > 0 {
@@ -113,7 +129,8 @@ lemma CitationEvents(xs: seq<AnswerRow>, r: AnswerRow, now: SweepId, earlier: Sw
     var sibling := CitedAnywhere(xs, r, false);
     e.gain == (if cited && miss && id !in changed then Some(GainRow(r.query, r.provider, r.citationUrl, r.snippet, now.runId)) else None) &&
     e.loss == (if same && r.cited == Some(false) && Reported(xs, r, true, true) && !CitedAnywhere(rows, r, true) && id !in changed
-      then Some(LossRow(r.query, r.provider, LastMarketCitation(xs, r), earlier.runId, now.runId)) else None) &&
+      then Some(LossRow(r.query, r.provider, LastMarketCitation(xs, r),
+        SourceSweep(LastMarketSweep(xs, r), earlier.runId), now.runId)) else None) &&
     e.first == (if newCitation && Reported(xs, r, false, false) && !sibling then Some(started) else None) &&
     e.pickup == (if newCitation && miss && sibling then Some(started) else None) &&
     e.changed == (if e.gain.Some? || e.loss.Some? then changed + {id} else changed) &&

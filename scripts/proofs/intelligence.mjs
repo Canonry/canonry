@@ -51,11 +51,12 @@ export const intelligenceRules = [
     '(outcome === "competitor-only") === (!project && previous !== "project" && (previous === "competitor-only" || rivalCount > 0))',
     '(outcome === "neither") === (!project && previous !== "project" && previous !== "competitor-only" && rivalCount <= 0)',
   ], { strings: ['GapEvidence'] }),
-  decision('health', 'pairContribution(cited, mentioned)', [
-    'outcome.cited === (cited === true ? 1 : 0)',
-    'outcome.citationNotMeasured === (cited === null ? 1 : 0)',
-    'outcome.mentioned === (mentioned === true ? 1 : 0)',
-    'outcome.cited + outcome.citationNotMeasured <= 1',
+  decision('health', 'pairContribution(cited, mentioned, searchSkipped)', [
+    'outcome.excludedNoRetrieval === (searchSkipped === true ? 1 : 0)',
+    'outcome.cited === (cited === true && searchSkipped !== true ? 1 : 0)',
+    'outcome.citationNotMeasured === (cited === null && searchSkipped !== true ? 1 : 0)',
+    'outcome.mentioned === (mentioned === true && searchSkipped !== true ? 1 : 0)',
+    'outcome.cited + outcome.citationNotMeasured + outcome.excludedNoRetrieval <= 1',
   ], { output: 'PairContribution' }),
   decision('movement-summary', 'compareBaskets(currentCount, added, removed)', [
     'outcome.comparable === (currentCount > 0 && added <= 0 && removed <= 0)',

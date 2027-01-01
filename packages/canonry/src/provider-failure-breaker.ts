@@ -1,4 +1,4 @@
-import { describeError, type RunProviderFailure } from '@canonry/canonry-contracts'
+import { describeError, PromptRefusedError, type RunProviderFailure } from '@canonry/canonry-contracts'
 
 /**
  * Stops calling a provider for the rest of one sweep once its calls keep
@@ -6,6 +6,9 @@ import { describeError, type RunProviderFailure } from '@canonry/canonry-contrac
  * provider that failed `threshold` calls in a row is down or refusing this
  * account (no credits, a revoked key). Each further call would only make the
  * run wait through the same retries before failing the same way.
+ *
+ * A `PromptRefusedError` is not a provider failure: the engine refused one
+ * query. It changes no streak and is not in the summary.
  */
 export class ProviderFailureBreaker {
   private readonly streaks = new Map<string, number>()
@@ -55,7 +58,7 @@ export class ProviderFailureBreaker {
       this.succeeded(provider)
       return result
     } catch (error) {
-      this.failed(provider, describeError(error))
+      if (!(error instanceof PromptRefusedError)) this.failed(provider, describeError(error))
       throw error
     }
   }
