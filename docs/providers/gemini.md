@@ -18,7 +18,7 @@ Sends a short generation request to the configured backend without Google Search
 
 Sends the query to Gemini with the `googleSearch` tool enabled. The query is sent as-is aside from optional location context. Returns:
 
-- `rawResponse` — selected Gemini response fields, including candidate content, grounding metadata, usage, and the reported model version
+- `rawResponse` — the full Gemini response: candidate content, grounding metadata, usage, and the reported model version
 - `groundingSources` — `{ uri, title }` pairs from supported chunks, or all grounding chunks when the response has no usable support mapping
 - `searchQueries` — the web search queries Gemini used internally
 - `model` — the model used (default: `gemini-flash-latest`)
@@ -107,7 +107,7 @@ This gives analysts access to:
 
 - Which sources Gemini cited (grounding evidence)
 - What search queries Gemini used (search intent)
-- The retained API response fields for debugging
+- The whole API response. Answers stored before 7.216.0 keep only the content, finish reason, searches, sources, usage, model version and response ID
 - The model version for reproducibility
 
 The stored Gemini payload now preserves `groundingSupports` so historical snapshots can be reparsed with the same citation-selection logic used for live runs.
