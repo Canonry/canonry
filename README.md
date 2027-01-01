@@ -14,7 +14,7 @@
 <p align="center">
   <strong>Open-source AI visibility for you and your agents.</strong><br/>
   An alternative to Profound and Peec AI. Track brand mentions, connect real traffic and run your entire AEO operation with AI agents.<br/>
-  <strong>553 CLI commands · 467 MCP tools · 566 REST API operations</strong><br/>
+  <strong>564 CLI commands · 494 MCP tools · 579 REST API operations · <a href="https://docs.canonry.ai/skills/">14 agent skills</a></strong><br/>
   <sub>MIT licensed · Self-hosted · Bring your own keys</sub>
 </p>
 
@@ -38,6 +38,7 @@ Canonry started with a CLI. Today the dashboard, CLI, and MCP use the same REST 
 | [CLI](skills/canonry/references/canonry-cli.md) | Run jobs from a shell or CI and pipe JSON into your workflow. |
 | [MCP](docs/mcp.md) · [Plugins](docs/plugins.md) | Give your agent typed tools for stored evidence, research, and approved actions. |
 | [REST API](docs/architecture.md) | Connect your own dashboards, pipelines, and operator tools. |
+| [Agent skills](https://docs.canonry.ai/skills/) | Install Canonry and Aero or choose task-specific skills for AI visibility, traffic, SEO, ads, content, and reporting. |
 
 ### AI Visibility
 
@@ -244,10 +245,11 @@ You can also [connect an MCP client](docs/mcp.md) to your Canonry instance. Conf
 
 [![Canonry MCP server on Glama](https://glama.ai/mcp/servers/Canonry/canonry/badges/score.svg)](https://glama.ai/mcp/servers/Canonry/canonry)
 
-If your agent already has access to `cnry` or Canonry's MCP server, you can install just the [Canonry skill](skills/canonry/SKILL.md) with the [skills CLI](https://skills.sh/). It adds instructions for tasks like comparing citations across locations. It doesn't install the server.
+If your agent already has access to `cnry` or Canonry's MCP server, choose from [14 agent skills](https://docs.canonry.ai/skills/) with the [skills CLI](https://skills.sh/). Install a specific workflow for AI visibility, server-side AI traffic, SEO, ads, content or reporting. Skills don't install the server.
 
 ```bash
-npx skills add Canonry/canonry --skill canonry
+npx skills add Canonry/canonry --list
+npx skills add Canonry/canonry --skill canonry-ai-traffic
 ```
 
 <a id="get-a-page-health-baseline"></a>
@@ -373,7 +375,7 @@ For a configured portfolio destination, select one `--market <key>` or `--proper
 - **Operate Canonry:** [CLI reference](skills/canonry/references/canonry-cli.md) · [Agent Plugin](docs/plugins.md) · [MCP](docs/mcp.md)
 - **Use built-in Aero:** [Setup and analysis workflows](skills/aero/SKILL.md)
 - **Understand the system:** [Architecture](docs/architecture.md) · [Data model](docs/data-model.md)
-- **Install standalone agent skills:** `cnry skills install` ([guide](skills/canonry/SKILL.md))
+- **Agent skills:** [Browse all 14 skills](https://docs.canonry.ai/skills/) · `npx skills add Canonry/canonry --list`
 - **Browse all guides:** [Documentation index](docs/README.md)
 
 ---

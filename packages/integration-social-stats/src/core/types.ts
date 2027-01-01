@@ -66,6 +66,8 @@ export interface SocialStatsRequestContext {
  */
 export interface SocialStatsProvider {
   platform: SocialPlatform
+  /** The secrets a connection takes, by field name. */
+  credentials: readonly { key: string; required: boolean }[]
   /** Reads which account the credentials belong to. */
   readAccount: (connection: SocialStatsConnection, context: SocialStatsRequestContext) => Promise<SocialStatsAccount>
   /**

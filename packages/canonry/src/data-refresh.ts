@@ -24,6 +24,7 @@ export interface DataRefreshClient {
   /** Queues bounded, read-only Google Tag Manager evidence collection. */
   triggerGtmSync(project: string): Promise<unknown>
   /** Web analytics providers (Amplitude first): every connected provider, synchronously. */
+  socialStatsSync(project: string): Promise<unknown>
   webAnalyticsSync(project: string, body?: { provider?: string; days?: number }): Promise<unknown>
   /** Read the exact saved failure from a sync response, scoped to its project and kind. */
   failedRun(project: string, kind: RunKind, runId: string): Promise<FailedRunSummary | null>
@@ -148,6 +149,8 @@ export async function refreshIntegration(
     [RunKinds['gtm-sync']]: { name: 'gtm', completion: 'queued', run: () => client.triggerGtmSync(projectName) },
     // Every connected web analytics provider, the last 30 days (the sync's default).
     [RunKinds['web-analytics-sync']]: { name: 'web-analytics', completion: 'synchronous', run: () => client.webAnalyticsSync(projectName, {}) },
+    // Every connected account, the sync's own window.
+    [RunKinds['social-stats-sync']]: { name: 'social-stats', completion: 'synchronous', run: () => client.socialStatsSync(projectName) },
   }
 
   const { name: integration, completion, run } = adapters[kind]

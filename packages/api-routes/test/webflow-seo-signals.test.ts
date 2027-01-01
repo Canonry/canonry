@@ -75,7 +75,7 @@ describe('pinned Webflow SEO signals', () => {
     const pinned = captureWebflowSeoSignals(db, { projectId: 'project-one', urls: [page, locale, home], capturedAt: cutoff })
     expect(pinned[home]!.search.observedTotals).toEqual({ clicks: 5, impressions: 25, ctr: 0.2, position: 5 })
     const english = filterWebflowSeoSignals(pinned[page]!, { from: date, to: date })
-    expect(english.search.rows.map(row => row.id)).toEqual(['query-one', 'query-two'])
+    expect(english.search.rows.map(row => row.impressions)).toEqual([10, 30])
     expect(english.search.coverage.state).toBe('partial')
     expect(english.search.observedTotals).toEqual({ clicks: 6, impressions: 40, ctr: 0.15, position: 7 })
     expect(pinned[locale]!.search.observedTotals).toEqual({ clicks: 0, impressions: 0, ctr: null, position: null })
@@ -271,7 +271,7 @@ describe('pinned Webflow SEO signals', () => {
     expect(pinned.analytics.sessions).toBe(87)
     expect(pinned.search.observedTotals).toMatchObject({ impressions: 130, clicks: 42 })
     const recent = filterWebflowSeoSignals(pinned, { from: latestDay, to: latestDay })
-    expect(recent.search.rows.map(({ id }) => id)).toEqual(['recent-search'])
+    expect(recent.search.rows).toMatchObject([{ date: latestDay, impressions: 10 }])
     expect(recent.search.observedTotals).toEqual({ clicks: 2, impressions: 10, ctr: 0.2, position: 4 })
     expect(recent.analytics.rows).toMatchObject([{ id: 'recent-ga', sessions: 7, propertyId: '1234', timeZone: 'America/New_York' }])
     expect(recent.analytics.sessions).toBe(7)
@@ -298,7 +298,7 @@ describe('pinned Webflow SEO signals', () => {
     }).run()
     const result = captureWebflowSeoSignals(db, { projectId, urls: [page], capturedAt: cutoff })[page]!
     expect(result.search).toMatchObject({ coverage: { matched: null, returned: 1, truncated: true },
-      observedTotals: null, daily: [], rows: [{ id: 'recent-search', clicks: 2 }] })
+      observedTotals: null, daily: [], rows: [{ date: recent, clicks: 2 }] })
     expect(result.analytics).toMatchObject({ coverage: { matched: null, returned: 1, truncated: true },
       sessions: null, daily: [], rows: [{ id: 'recent-ga', sessions: 7 }] })
   })
@@ -413,5 +413,12 @@ describe('pinned Webflow SEO signals', () => {
     }))
     expect(result[locale]!.crawl.orphan).toBe(complete ? 'candidate' : 'unverified')
     expect(result[locale]!.findings.some(finding => finding.code === 'internal-orphan-candidate')).toBe(complete)
+
+    // Removed links never make a page an orphan, and the other findings stay.
+    db.delete(siteCrawlEdges).run()
+    db.update(siteCrawlSnapshots).set({ linksRemovedAt: recordedAt }).run()
+    const older = captureWebflowSeoSignals(db, { projectId: 'project-one', urls: [page, locale], capturedAt: cutoff })
+    expect(older[locale]!.crawl).toMatchObject({ orphan: 'unverified', coverage: { truncated: true } })
+    expect(older[page]!.findings.map(finding => finding.code)).toContain('site.duplicate-title')
   })
 })

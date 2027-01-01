@@ -8,6 +8,7 @@ import {
   trafficSources,
   crawlerEventsHourly,
   crawlerVerificationManifestsHourly,
+  trafficVerificationManifests,
   aiUserFetchEventsHourly,
   aiReferralEventsHourly,
   rawEventSamples,
@@ -511,7 +512,7 @@ describe('POST /traffic/cloudflare/ingest', () => {
     })
     const manifests = h.db.select().from(crawlerVerificationManifestsHourly).all()
     expect(manifests).toHaveLength(1)
-    expect(manifests[0]!.manifestJson).toEqual(expect.objectContaining({
+    expect(h.db.select().from(trafficVerificationManifests).get()!.manifestJson).toEqual(expect.objectContaining({
       id: manifests[0]!.manifestId,
       source: expect.any(String),
       version: expect.any(String),

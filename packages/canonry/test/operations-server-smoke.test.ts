@@ -136,7 +136,7 @@ it('keeps redacted Fastify runtime failures available after a server restart', a
     expect(first.statusCode, first.body).toBe(200)
     expect(first.headers['x-request-id']).toMatch(/^[\da-f-]{36}$/)
     expect(first.json()).toMatchObject({
-      retention: 'durable', retentionPolicy: { maxEntries: 10_000, maxAgeSeconds: 604_800 },
+      retention: 'durable', retentionPolicy: { maxEntries: 100_000, maxAgeSeconds: 604_800 },
       entries: [expect.objectContaining({ level: 'error', runId: 'runtime-fixture', message: expect.stringContaining('Research run failed') })],
     })
     expect(first.body).not.toMatch(/runtime-secret|fake:password/)

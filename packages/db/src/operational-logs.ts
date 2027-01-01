@@ -17,7 +17,10 @@ import type { DatabaseClient } from './client.js'
 import { parseJsonColumn } from './json.js'
 
 const METADATA_ID = 'runtime-log-store'
-const DEFAULT_MAX_ENTRIES = 10_000
+/** Seven days on a busy server: about 9,200 events a day were measured with ten projects. */
+const DEFAULT_MAX_ENTRIES = 100_000
+/** An in-memory store pays for each event in RAM. */
+const DEFAULT_MAX_PROCESS_ENTRIES = 10_000
 const MAX_MAX_ENTRIES = 100_000
 const DEFAULT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000
 const MIN_MAX_AGE_MS = 1_000
@@ -66,7 +69,7 @@ export class OperationalLogStore {
   private localCaptureErrors = 0
 
   constructor(private readonly db: DatabaseClient, options: OperationalLogStoreOptions = {}) {
-    this.maxEntries = boundedInteger(options.maxEntries ?? DEFAULT_MAX_ENTRIES, 1, MAX_MAX_ENTRIES, 'maxEntries')
+    this.maxEntries = boundedInteger(options.maxEntries ?? (options.retention === 'process' ? DEFAULT_MAX_PROCESS_ENTRIES : DEFAULT_MAX_ENTRIES), 1, MAX_MAX_ENTRIES, 'maxEntries')
     this.maxAgeMs = boundedInteger(options.maxAgeMs ?? DEFAULT_MAX_AGE_MS, MIN_MAX_AGE_MS, MAX_MAX_AGE_MS, 'maxAgeMs')
     this.retention = options.retention ?? 'durable'
     this.now = options.now ?? (() => new Date())

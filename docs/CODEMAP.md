@@ -122,6 +122,7 @@ bundled into this one.
 | `src/google.ts` / `src/bing.ts` / `src/bing-sign-in.ts` / `src/bing-data.ts` / `src/ga.ts` / `src/traffic.ts` / `src/backlinks.ts` / `src/ads.ts` | Integration routes (`bing-sign-in.ts`: signing in to Bing and its callback; `bing-data.ts`: Bing sync trigger, stored Bing reads, live Bing drill-downs) |
 | `src/oauth-flow.ts` | Pending browser sign-ins, shared by the Google and Bing routes |
 | `src/indexnow.ts` | IndexNow key routes and `POST /indexnow/submit` (named URLs or a sitemap, `since`, `dryRun`): checks each host's key file, sends up to 10,000 URLs per request, records each request in `indexnow_submissions`. The key comes from an injected `indexNowKeyStore` (config.yaml) and is masked in every answer, record and log |
+| `src/social-stats.ts` | The project's own social posts: connect, disconnect, status, sync (`social-stats-sync` runs) and the stored posts with their readings |
 | `src/web-analytics.ts` | Provider-neutral web analytics routes: providers, connect, disconnect, status, sync (`web-analytics-sync` runs) and the stored AI-referral read |
 | `src/doctor/*` | Health checks — `registry.ts`, `runner.ts`, `checks/*`. Cloudflare direct push skips pull lag. Both direct and Queue sources use `traffic.source.worker-version` to compare the generated version with the most recently ingested batch's Worker version. |
 | `src/discovery/*` | Discovery orchestrator + routes |

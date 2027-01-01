@@ -3,7 +3,8 @@
  * domains and explicit fixture copy: they are never credentials or live provider
  * responses, and this module never starts a job or makes a network request.
  */
-import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { demoGscReport } from './gsc-report.js'
+import { gscAiReportTypeSchema, GSC_AI_START_DATE, GSC_STORED_SURFACES, GscReportScopes, RunKinds, RunStatuses, RunTriggers, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import {
   adsAdGroups,
   adsAds,
@@ -33,6 +34,10 @@ import {
   gbpPlaceActions,
   googleConnections,
   gscCoverageSnapshots,
+  gscAiPageMonths,
+  gscAiPageReads,
+  gscSurfaceCoverage,
+  gscSurfaceDailyTotals,
   gscDailyTotals,
   gscDataWatermarks,
   gscQueryDailyTotals,
@@ -157,6 +162,27 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
     ? ['roof replacement costs', 'emergency roof repair options']
     : ['family resorts near the coast', 'coastal resort amenities']
   const dates = Array.from({ length: 14 }, (_, i) => day(now, i - 14))
+  // The same figures the demo's live AI report shows, so both views agree.
+  const aiRange = { startDate: day(now, -95), endDate: day(now, -4) }
+  for (const { scope, type } of GSC_STORED_SURFACES) {
+    const startDate = scope === GscReportScopes.generativeAi && aiRange.startDate < GSC_AI_START_DATE ? GSC_AI_START_DATE : aiRange.startDate
+    if (startDate > aiRange.endDate) continue
+    const { rows } = demoGscReport(project, { ...aiRange, startDate, scope, type, limit: '1000' }, now)
+    db.insert(gscSurfaceDailyTotals).values(rows.map(row => ({ projectId: project.id, scope, type, date: row.key!, clicks: row.clicks, impressions: row.impressions }))).run()
+    db.insert(gscSurfaceCoverage).values({ projectId: project.id, scope, type, coveredFrom: startDate, coveredThrough: aiRange.endDate, syncedAt: nowIso }).run()
+  }
+  const thisMonth = aiRange.endDate.slice(0, 7)
+  const monthStart = thisMonth + '-01'
+  const previousMonth = shiftIsoCalendarDate(monthStart, -1)
+  for (const [startDate, endDate] of [[previousMonth.slice(0, 7) + '-01', previousMonth], [monthStart, aiRange.endDate]] as const) {
+    if (startDate < GSC_AI_START_DATE) continue
+    for (const type of gscAiReportTypeSchema.options) {
+      const { rows } = demoGscReport(project, { startDate, endDate, type, dimension: 'page', limit: '1000' }, now)
+      const month = startDate.slice(0, 7)
+      if (rows.length > 0) db.insert(gscAiPageMonths).values(rows.map(row => ({ projectId: project.id, type, month, page: row.key!, clicks: row.clicks, impressions: row.impressions }))).run()
+      db.insert(gscAiPageReads).values({ projectId: project.id, type, month, coveredFrom: startDate, coveredThrough: endDate, syncedAt: nowIso }).run()
+    }
+  }
   for (const [i, date] of dates.entries()) {
     const clicks = 34 + i * 3 + variant * 5
     const impressions = 620 + i * 31 + variant * 55

@@ -15,6 +15,7 @@ import { metricsWindowSchema, trendSurfaceSchema } from '@canonry/canonry-contra
 import { PROVIDER_ACCOUNT_FAILURE_STREAK, PROVIDER_ACCOUNT_RETRY_HOURS, WINDOW_SETS } from '@canonry/canonry-contracts'
 import { insightSeveritySchema } from '@canonry/canonry-contracts'
 import { gaSyncOnlySchema } from '@canonry/canonry-contracts'
+import { SOCIAL_STATS_MAX_POST_LIMIT, SOCIAL_STATS_MAX_SYNC_DAYS, socialPlatformSchema, socialStatsPostsResponseSchema, socialStatsStatusResponseSchema, socialStatsSyncResponseSchema } from '@canonry/canonry-contracts'
 import { WEB_ANALYTICS_WINDOWS, webAnalyticsAiReferralsResponseSchema, webAnalyticsProvidersResponseSchema, webAnalyticsStatusResponseSchema, webAnalyticsSyncResponseSchema } from '@canonry/canonry-contracts'
 import { aiReferralEngineSchema, parseTrafficPagesPathClasses, TRAFFIC_PAGES_MAX_LIMIT, TRAFFIC_PAGES_PATH_CLASS_HINT, trafficPagesSortSchema } from '@canonry/canonry-contracts'
 import { RunStatuses, type RunDetailDto, type RunDto, type RunStatus } from '@canonry/canonry-contracts'
@@ -161,6 +162,10 @@ import {
   googleConnectionDtoSchema,
   googleReusableSignInListSchema,
   googleOAuthStartResponseSchema,
+  gscAiPagesDtoSchema,
+  gscAiPagesSortSchema,
+  gscAiReportTypeSchema,
+  gscSurfacesDtoSchema,
   gscReportDtoSchema,
   gscReportParamsSchema,
   gscSiteListResponseDtoSchema,
@@ -588,6 +593,21 @@ const gscPerformanceDailyInputSchema = z.object({
   window: analyticsWindowSchema.optional(),
 })
 
+const gscAiPagesInputSchema = z.object({
+  project: projectNameSchema,
+  type: gscAiReportTypeSchema.optional().describe('Defaults to web: AI Overviews and AI Mode together.'),
+  month: z.string().optional().describe('YYYY-MM. Omit for the latest stored month.'),
+  sort: gscAiPagesSortSchema.optional().describe('impressions (default), or lost for the largest drop per day first.'),
+  limit: z.number().int().min(1).max(1000).optional().describe('Rows, default 100.'),
+  offset: z.number().int().min(0).optional(),
+})
+
+const gscSurfacesInputSchema = z.object({
+  project: projectNameSchema,
+  startDate: z.string().optional().describe('First day, YYYY-MM-DD. Omit for every stored day.'),
+  endDate: z.string().optional().describe('Last day, YYYY-MM-DD.'),
+})
+
 const gscTopPagesInputSchema = z.object({
   project: projectNameSchema,
   startDate: z.string().optional(),
@@ -651,9 +671,9 @@ const gscSyncInputSchema = z.object({
   wait: z.boolean().optional().describe('False returns the queued run immediately. Default true waits for its summary.'),
   project: projectNameSchema,
   days: z.number().int().positive().max(180).optional()
-    .describe('Days of history to refresh, 1 to 180. Defaults to 30, and reaches back to the last stored day when that is older. For more, use full.'),
+    .describe('Days of history to refresh, 1 to 180. Defaults to 30, or all Google keeps on the first sync, and reaches back to the last stored day when that is older. For more, use full.'),
   full: z.boolean().optional()
-    .describe('Re-read the 16 months Search Console keeps (480 days), the backfill after connecting a site. Do not combine with days.'),
+    .describe('Re-read the 16 months Search Console keeps, the backfill after connecting a site. Do not combine with days.'),
 })
 
 type GscSyncInput = z.infer<typeof gscSyncInputSchema>
@@ -839,6 +859,25 @@ const webAnalyticsAiReferralsInputSchema = z.object({
   startDate: z.string().optional().describe('Inclusive YYYY-MM-DD.'),
   endDate: z.string().optional().describe('Inclusive YYYY-MM-DD. Defaults to today (UTC).'),
   limit: z.number().int().min(1).max(1000).optional().describe('Landing pages returned, default 50.'),
+})
+
+const socialStatsSyncInputSchema = z.object({
+  project: projectNameSchema,
+  platform: socialPlatformSchema.optional().describe('Sync only this platform\'s accounts. Facebook is the only one Canonry reads today.'),
+  accountId: z.string().min(1).optional().describe('Sync one account (from canonry_social_stats_status). Omit for every connected account.'),
+  days: z.number().int().positive().max(SOCIAL_STATS_MAX_SYNC_DAYS).optional()
+    .describe('Read posts published in the last N days. Defaults to 365 on an account\'s first sync and 90 after it.'),
+})
+
+const socialStatsPostsInputSchema = z.object({
+  project: projectNameSchema,
+  platform: socialPlatformSchema.optional(),
+  accountId: z.string().min(1).optional().describe('One account (from canonry_social_stats_status).'),
+  targetKey: z.string().min(1).optional().describe('Only the accounts connected for this Property (stable key).'),
+  startDate: z.string().optional().describe('Published on or after this UTC date, YYYY-MM-DD.'),
+  endDate: z.string().optional().describe('Published on or before this UTC date, YYYY-MM-DD.'),
+  limit: z.number().int().min(1).max(SOCIAL_STATS_MAX_POST_LIMIT).optional().describe('Posts returned, newest first. Default 100.'),
+  history: z.boolean().optional().describe('Return every stored daily reading of each post, to see growth between days. Default false: the latest only.'),
 })
 
 const gbpSyncInputSchema = z.object({
@@ -3471,7 +3510,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_sync',
     title: 'Sync Search Console data',
-    description: 'Pass wait=false to return the run ID immediately and check it later with canonry_run_get. By default wait for Search Console sync to finish (up to 10 minutes): search rows by query, page, country and device, property daily totals, per-query daily totals and the sitemap list, stored for every GSC read. Calls Google for three reports and the sitemap list; usually seconds, longer with full. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_answerability search-console, or canonry_doctor gsc.data.recent-data). days refreshes 1 to 180 days (default 30); full re-reads the 16 months Google keeps, the backfill after connecting. A completed sync also queues the index-coverage refresh (URL Inspection over the sitemap, its own run) unless one is running or just ran. Returns the finished run with syncSummary, what it stored: days, startDate, endDate, searchRows, dailyTotals, queryTotals, sitemaps (null when the list could not be read) and dataThroughDate. syncSummary is null from a server too old to record it, which is not a sync that stored nothing. GOOGLE_SYNC_FAILED carries the run\'s reason; GOOGLE_SYNC_TIMEOUT means the run is still going, so read it with canonry_run_get instead of starting another. Without a Search Console connection it returns INTEGRATION_NOT_CONNECTED: connect with canonry_gsc_connect.',
+    description: 'Pass wait=false to return the run ID immediately and check it later with canonry_run_get. By default wait for Search Console sync to finish (up to 10 minutes): search rows by query, page, country and device, property daily totals, per-query daily totals, daily Google AI, Discover, News, image and video impressions, Google AI impressions per page and month, and the sitemap list, stored for every GSC read. Calls Google for these reports and the sitemap list; usually seconds, longer with full. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_answerability search-console, or canonry_doctor gsc.data.recent-data). days refreshes 1 to 180 days (default 30, or all Google keeps when nothing is stored yet); full re-reads the 16 months Google keeps. A completed sync also queues the index-coverage refresh (URL Inspection over the sitemap, its own run) unless one is running or just ran. Returns the finished run with syncSummary, what it stored: days, startDate, endDate, searchRows, dailyTotals, queryTotals, sitemaps (null when the list could not be read), surfaceDays (days of Google AI, Discover, News, image and video impressions, null when they could not be read) and dataThroughDate. syncSummary is null from a server too old to record it, which is not a sync that stored nothing. GOOGLE_SYNC_FAILED carries the run\'s reason; GOOGLE_SYNC_TIMEOUT means the run is still going, so read it with canonry_run_get instead of starting another. Without a Search Console connection it returns INTEGRATION_NOT_CONNECTED: connect with canonry_gsc_connect.',
     access: 'write',
     tier: 'gsc',
     inputSchema: gscSyncInputSchema,
@@ -3513,6 +3552,30 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/google/gsc/performance/daily'],
     handler: (client, input) => client.gscPerformanceDaily(input.project, compactStringParams(input, ['startDate', 'endDate', 'window'])),
+  }),
+  defineTool({
+    name: 'canonry_gsc_ai_pages',
+    title: 'Get stored Google AI impressions per page',
+    description: 'Get each page\'s Google AI (AI Overviews and AI Mode) impressions and clicks in one month beside the month before, as the Search Console sync stored them (no call to Google). Use sort=lost to find the pages losing the most AI impressions per day. month and previousMonth say which days are added up: when either is incomplete compare impressionsPerDay or its change, not the totals. A null range was not read, never zero. Google names no queries for AI results.',
+    access: 'read',
+    tier: 'gsc',
+    inputSchema: gscAiPagesInputSchema,
+    outputSchema: gscAiPagesDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/google/gsc/ai-pages'],
+    handler: (client, input) => client.gscAiPages(input.project, compactStringParams(input, ['type', 'month', 'sort', 'limit', 'offset'])),
+  }),
+  defineTool({
+    name: 'canonry_gsc_surfaces',
+    title: 'Get stored Google AI, Discover, News, image and video impressions by month',
+    description: 'Get the impressions and clicks the Search Console sync stored for reports beside web results (no call to Google). Scope generativeAi is Google AI: web (AI Overviews and AI Mode together), webMultimodal and discover. Scope overall is all of webMultimodal, discover, googleNews, news, image and video, AI included. Use months to compare month against month: compare totals only where complete is true, otherwise impressionsPerDay or its change from the month before. A day inside coverage without a row had no impressions; days outside coverage, and a null coverage, are unknown, never zero. For AI impressions per page use canonry_gsc_ai_pages. For overall web results use canonry_gsc_performance_daily.',
+    access: 'read',
+    tier: 'gsc',
+    inputSchema: gscSurfacesInputSchema,
+    outputSchema: gscSurfacesDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/google/gsc/surfaces'],
+    handler: (client, input) => client.gscSurfaces(input.project, compactStringParams(input, ['startDate', 'endDate'])),
   }),
   defineTool({
     name: 'canonry_gsc_top_pages',
@@ -3964,6 +4027,46 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/web-analytics/ai-referrals'],
     handler: (client, input) => client.webAnalyticsAiReferrals(input.project, compactStringParams(input, ['provider', 'targetKey', 'window', 'startDate', 'endDate', 'limit'])),
+  }),
+  defineTool({
+    name: 'canonry_social_stats_status',
+    title: 'Get connected social accounts',
+    description: 'Read a project\'s connected social accounts (Facebook Pages first): name, Property (targetKey), last sync run with its error, when posts were last read and how many are stored. Secrets are never returned. Stored data only. To connect an account, run `canonry social-stats connect --help`.',
+    access: 'read',
+    tier: 'social-stats',
+    inputSchema: projectInputSchema,
+    outputSchema: socialStatsStatusResponseSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/social-stats/status'],
+    handler: (client, input) => client.socialStatsStatus(input.project),
+  }),
+  defineTool({
+    name: 'canonry_social_stats_sync',
+    title: 'Sync social post stats',
+    description: 'Read the posts of a project\'s connected social accounts from the platform, store today\'s numbers for each, and wait for it. It also runs in the daily data refresh, so trigger it when stored numbers are missing or stale (canonry_social_stats_status lastReadAt). It never publishes, edits or deletes a post. Returns one result per account with the run id and the posts read. Not connected returns INTEGRATION_NOT_CONNECTED.',
+    access: 'write',
+    tier: 'social-stats',
+    inputSchema: socialStatsSyncInputSchema,
+    outputSchema: socialStatsSyncResponseSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/social-stats/sync'],
+    handler: (client, input) => client.socialStatsSync(input.project, {
+      ...(input.platform ? { platform: input.platform } : {}),
+      ...(input.accountId ? { accountId: input.accountId } : {}),
+      ...(input.days !== undefined ? { days: input.days } : {}),
+    }),
+  }),
+  defineTool({
+    name: 'canonry_social_stats_posts',
+    title: 'Read social post stats',
+    description: 'Read a project\'s own social posts, newest first, each with its text, link and latest numbers: views, viewers, clicks, reactions, comments and shares. Numbers are totals since the post went out, so growth between two days is the difference between their readings (history=true). Null means the platform gave no number, never zero. An old latest.readAt means later syncs no longer read that post. Stored data only.',
+    access: 'read',
+    tier: 'social-stats',
+    inputSchema: socialStatsPostsInputSchema,
+    outputSchema: socialStatsPostsResponseSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/social-stats/posts'],
+    handler: (client, input) => client.socialStatsPosts(input.project, compactStringParams(input, ['platform', 'accountId', 'targetKey', 'startDate', 'endDate', 'limit', 'history'])),
   }),
   defineTool({
     name: 'canonry_ga_status',

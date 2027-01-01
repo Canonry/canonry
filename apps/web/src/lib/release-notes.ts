@@ -36,6 +36,41 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.217.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Start with all the history Google still has',
+      text: 'The first Search Console sync now saves about 16 months, and the first Google Business Profile sync about 18. If you connected earlier, run a full sync once to fill in older Search Console days before Google drops them.',
+      command: 'canonry google sync <project> --full',
+    }, {
+      title: 'Less space for the same history',
+      text: 'Canonry now stores Search Console and crawler records more compactly and reuses the space. After your next Agent Readiness audit scan it keeps the links and map of recent scans only. Pages, scores and findings of every scan stay.',
+    }] : [],
+  },
+  {
+    version: '7.216.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See which pages ChatGPT read but did not cite',
+      text: 'From your next run, Canonry also saves every page OpenAI lists for an answer. Find them under retrievedSources in the run details. Pages for older answers cannot be recovered.',
+      command: 'canonry run show <run-id> --format json',
+    }] : [],
+  },
+  {
+    version: '7.215.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Compare Google AI impressions month by month',
+      text: 'Canonry now saves your Google AI impressions, per day and per page, and your Discover, News, image and video numbers. It starts with the past months Google still has. It also remembers new and lost Bing links.',
+      command: 'canonry google surfaces <project>',
+    }] : [],
+  },
+  {
+    version: '7.214.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See how your Facebook posts did',
+      text: 'Connect a Facebook Page and Canonry keeps the views, clicks, reactions, comments and shares of each post, day by day. Your AI agent can read them too.',
+      command: 'cnry social-stats connect --help',
+    }] : [],
+  },
+  {
     version: '7.212.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Verify signed bot traffic on Cloudflare',

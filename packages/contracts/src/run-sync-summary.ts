@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { socialPlatformSchema } from './social-platform.js'
 
 /**
  * Why a Cloudflare Queue sync stopped pulling.
@@ -70,7 +71,7 @@ export type CloudflareQueueDrainSummary = z.infer<typeof cloudflareQueueDrainSum
  */
 export const gscSyncSummarySchema = z.object({
   type: z.literal('gsc'),
-  /** Days of history the sync asked for: the request's `days` (30 by default), more when the last stored day is older, or 480 for a full sync. */
+  /** Days of history the sync asked for: the request's `days` (30 by default), more when the last stored day is older, or 500 for a full or first sync. */
   days: count,
   /** First day asked of Google: `days` plus Google's 3-day reporting lag before `endDate`. */
   startDate: z.string(),
@@ -84,6 +85,8 @@ export const gscSyncSummarySchema = z.object({
   queryTotals: count,
   /** Sitemaps stored, top level and the files inside indexes. Null when the list could not be read; the previous list stays. */
   sitemaps: count.nullable(),
+  /** Days of Google AI, Discover, News, image and video impressions stored, over every report read. Null when none could be read; the stored days stay. Absent from a server too old to save them. */
+  surfaceDays: count.nullable().optional(),
   /** Last day the project's stored Search Console data covers after the sync. Null when none is stored. */
   dataThroughDate: z.string().nullable(),
 })
@@ -122,9 +125,24 @@ export const webAnalyticsSyncSummarySchema = z.object({
 })
 export type WebAnalyticsSyncSummary = z.infer<typeof webAnalyticsSyncSummarySchema>
 
+/** What one account's social stats sync stored, recorded when it completes. */
+export const socialStatsSyncSummarySchema = z.object({
+  type: z.literal('social-stats'),
+  platform: socialPlatformSchema,
+  /** The platform's id for the account. */
+  accountId: z.string(),
+  /** Posts published from this time on were read (UTC ISO). */
+  since: z.string(),
+  /** Posts read, each with a reading stored. */
+  posts: count,
+  /** Of those, posts not stored before. */
+  newPosts: count,
+})
+export type SocialStatsSyncSummary = z.infer<typeof socialStatsSyncSummarySchema>
+
 /**
  * What a sync run did, by source kind. Recorded only by syncs that report
  * one; other runs omit it.
  */
-export const runSyncSummarySchema = z.discriminatedUnion('type', [cloudflareQueueDrainSummarySchema, gscSyncSummarySchema, webAnalyticsSyncSummarySchema])
+export const runSyncSummarySchema = z.discriminatedUnion('type', [cloudflareQueueDrainSummarySchema, gscSyncSummarySchema, webAnalyticsSyncSummarySchema, socialStatsSyncSummarySchema])
 export type RunSyncSummary = z.infer<typeof runSyncSummarySchema>

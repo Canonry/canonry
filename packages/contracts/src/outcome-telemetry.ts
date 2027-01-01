@@ -51,6 +51,8 @@ export const INTEGRATION_NAMES = [
   'traffic_wordpress',
   /** A web analytics provider (Amplitude and later ones), through the shared web analytics layer. */
   'web_analytics',
+  /** An account whose own social posts are read, through the shared social stats layer. */
+  'social_stats',
 ] as const
 export const integrationNameSchema = z.enum(INTEGRATION_NAMES)
 export type IntegrationName = z.infer<typeof integrationNameSchema>
@@ -149,6 +151,7 @@ export const FEATURE_OPERATIONS = {
   reports: ['download'],
   data_refresh: ['refresh'],
   web_analytics: ['sync'],
+  social_stats: ['sync'],
   seo: ['sync'],
   server: ['start', 'crash'],
 } as const satisfies Record<string, readonly string[]>

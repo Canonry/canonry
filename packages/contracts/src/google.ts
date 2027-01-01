@@ -224,6 +224,104 @@ export const gscReportDtoSchema = z.object({
 })
 export type GscReportDto = z.infer<typeof gscReportDtoSchema>
 
+/** The search types Google reports generative AI performance for. */
+export const gscAiReportTypeSchema = gscReportTypeSchema.extract(['web', 'webMultimodal', 'discover'])
+export type GscAiReportType = z.infer<typeof gscAiReportTypeSchema>
+
+/**
+ * The Search Console reports a sync saves per day beside the web results. AI figures
+ * are also part of the overall figures of the same type.
+ */
+export const GSC_STORED_SURFACES: readonly { scope: GscReportScope; type: GscReportType }[] = [
+  ...gscAiReportTypeSchema.options.map(type => ({ scope: GscReportScopes.generativeAi, type })),
+  ...gscReportTypeSchema.exclude(['web']).options.map(type => ({ scope: GscReportScopes.overall, type })),
+]
+
+const gscSurfaceCounts = {
+  clicks: z.number().int().nonnegative(),
+  impressions: z.number().int().nonnegative(),
+  ctr: fraction(z.number().min(0)),
+}
+
+export const gscSurfaceMonthSchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/).describe('Calendar month in Pacific time, YYYY-MM.'),
+  ...gscSurfaceCounts,
+  daysCovered: z.number().int().positive().describe('Days of the month Canonry has read from Google, days without impressions included.'),
+  daysInMonth: z.number().int().positive(),
+  complete: z.boolean().describe('Every day of the month was read. Compare the totals of complete months only.'),
+  impressionsPerDay: z.number().nonnegative().describe('Impressions divided by daysCovered, so months of different length and partly read months compare.'),
+  impressionsPerDayChange: fraction(z.number().min(-1)).nullable().describe('Relative change in impressionsPerDay from the calendar month before: -0.5 is half. Null when that month was not read, had none, or either month has under 7 days read.'),
+})
+export type GscSurfaceMonth = z.infer<typeof gscSurfaceMonthSchema>
+
+/**
+ * Stored daily impressions and clicks of Google AI, Discover, News, images and
+ * video, and the same days added up per month. Google leaves out days without impressions, so `coverage` says which
+ * days were read: a day inside it without a row had none, a day outside it is unknown.
+ */
+export const gscSurfacesDtoSchema = z.object({
+  window: z.object({ startDate: z.iso.date().nullable(), endDate: z.iso.date().nullable() })
+    .describe('Dates asked for. Null is unbounded.'),
+  surfaces: z.array(z.object({
+    scope: gscReportScopeSchema.describe('generativeAi is Google AI. overall is everything on that search type, AI included.'),
+    type: gscReportTypeSchema.describe('generativeAi web is AI Overviews and AI Mode together. Overall web is not here: read it from the stored web performance.'),
+    coverage: z.object({
+      from: z.iso.date(),
+      through: z.iso.date(),
+      syncedAt: z.string(),
+    }).nullable().describe('Every day read from Google so far, whatever the window. Null when none was: unknown, never zero.'),
+    totals: z.object({ ...gscSurfaceCounts, daysCovered: z.number().int().positive() }).nullable()
+      .describe('Null when no day of the window was read.'),
+    months: z.array(gscSurfaceMonthSchema).describe('Oldest first. Months without a covered day in the window are left out.'),
+    daily: z.array(z.object({ date: z.iso.date(), ...gscSurfaceCounts })).describe('Days with impressions, oldest first.'),
+  })),
+})
+export type GscSurfacesDto = z.infer<typeof gscSurfacesDtoSchema>
+
+export const gscAiPagesSortSchema = z.enum(['impressions', 'lost'])
+export const GscAiPagesSorts = gscAiPagesSortSchema.enum
+export type GscAiPagesSort = z.infer<typeof gscAiPagesSortSchema>
+export const GSC_AI_PAGES_DEFAULT_LIMIT = 100
+
+export const gscAiPagesQuerySchema = z.object({
+  type: gscAiReportTypeSchema.optional(),
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM.').optional(),
+  sort: gscAiPagesSortSchema.optional(),
+  limit: reportInteger.pipe(z.number().int().min(1).max(1000)).optional(),
+  offset: reportInteger.pipe(z.number().int().min(0)).optional(),
+})
+
+const gscAiPageMonthRangeSchema = z.object({
+  month: z.string(),
+  from: z.iso.date(),
+  through: z.iso.date(),
+  daysCovered: z.number().int().positive(),
+  complete: z.boolean(),
+  syncedAt: z.string(),
+})
+
+/** Stored Google AI impressions of each page in one month, beside the calendar month before. */
+export const gscAiPagesDtoSchema = z.object({
+  type: gscAiReportTypeSchema,
+  months: z.array(z.string()).describe('Every month stored, oldest first.'),
+  month: gscAiPageMonthRangeSchema.nullable().describe('Days the figures add up. Null when that month was not read: unknown, never zero.'),
+  previousMonth: gscAiPageMonthRangeSchema.nullable().describe('The calendar month before, or null when it was not read.'),
+  total: z.number().int().nonnegative().describe('Pages with impressions in either month.'),
+  limit: z.number().int(),
+  offset: z.number().int(),
+  rows: z.array(z.object({
+    page: z.string(),
+    clicks: z.number().int().nonnegative(),
+    impressions: z.number().int().nonnegative(),
+    impressionsPerDay: z.number().nonnegative(),
+    previousClicks: z.number().int().nonnegative().nullable(),
+    previousImpressions: z.number().int().nonnegative().nullable(),
+    previousImpressionsPerDay: z.number().nonnegative().nullable().describe('Null when the month before was not read.'),
+    impressionsPerDayChange: fraction(z.number().min(-1)).nullable().describe('Relative change in impressionsPerDay from the month before. Null when that month was not read, had none, or either month has under 7 days read.'),
+  })),
+})
+export type GscAiPagesDto = z.infer<typeof gscAiPagesDtoSchema>
+
 export const gscSearchDataDtoSchema = z.object({
   date: z.string(),
   query: z.string(),

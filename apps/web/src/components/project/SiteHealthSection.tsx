@@ -816,6 +816,7 @@ function PageInspector({
   outbound,
   inboundTruncated,
   outboundTruncated,
+  linksRemoved = false,
   audit,
   auditLoading,
   auditError,
@@ -834,6 +835,8 @@ function PageInspector({
   outbound: SiteCrawlEdgeDto[]
   inboundTruncated: boolean
   outboundTruncated: boolean
+  /** An old scan: its links are no longer stored. */
+  linksRemoved?: boolean
   audit: SiteCrawlPageAuditDto | undefined
   auditLoading: boolean
   auditError: unknown
@@ -866,7 +869,7 @@ function PageInspector({
   const visibleOutbound = showTemplateLinks ? outbound : outbound.filter((edge) => !edge.isTemplate)
   // Until the neighbour read lands there is no per-kind answer, so the tiles
   // stay on the crawl's own totals rather than briefly showing a zero.
-  const linkCountsKnown = !isLoading && !error
+  const linkCountsKnown = !isLoading && !error && !linksRemoved
   const hiddenInboundCount = inbound.length - visibleInbound.length
   const hiddenOutboundCount = outbound.length - visibleOutbound.length
   // The tiles read from exactly the lists the tables render, so the panel
@@ -947,6 +950,10 @@ function PageInspector({
         ) : error ? (
           <p className="rounded-md border border-negative bg-negative-soft px-4 py-3 text-copy-14 text-negative" role="alert">
             Page links could not be loaded.
+          </p>
+        ) : linksRemoved ? (
+          <p className="material-base px-3 py-4 text-copy-14 text-secondary">
+            Links are kept for recent scans only. Open a newer scan to see them.
           </p>
         ) : (
           <div className="grid gap-5 lg:grid-cols-2">
@@ -2558,6 +2565,7 @@ export function SiteHealthSection({
             outbound={neighborsQuery.data?.outbound ?? []}
             inboundTruncated={neighborsQuery.data?.inboundTruncated ?? false}
             outboundTruncated={neighborsQuery.data?.outboundTruncated ?? false}
+            linksRemoved={Boolean(neighborsQuery.data?.linksRemovedAt)}
             audit={pageAuditQuery.data}
             auditLoading={pageAuditQuery.isLoading && Boolean(selectedPage)}
             auditError={pageAuditQuery.error}
@@ -2710,6 +2718,7 @@ export function SiteHealthSection({
             outbound={neighborsQuery.data?.outbound ?? []}
             inboundTruncated={neighborsQuery.data?.inboundTruncated ?? false}
             outboundTruncated={neighborsQuery.data?.outboundTruncated ?? false}
+            linksRemoved={Boolean(neighborsQuery.data?.linksRemovedAt)}
             audit={pageAuditQuery.data}
             auditLoading={pageAuditQuery.isLoading && Boolean(selectedPage)}
             auditError={pageAuditQuery.error}

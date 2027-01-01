@@ -43,9 +43,10 @@ const RESPONSE = {
 
 const EXPECTED_STORED_RESPONSE = {
   candidates: [{
-    content: { parts: [{ text: 'Example CRM is popular with agencies.' }], role: 'model' }, finishReason: 'STOP',
+    content: { parts: [{ text: 'Example CRM is popular with agencies.' }], role: 'model' }, finishReason: 'STOP', index: 0,
     groundingMetadata: {
       webSearchQueries: ['best crm for agencies 2026', 'agency crm comparison'],
+      searchEntryPoint: { renderedContent: '<div></div>' },
       groundingChunks: [
         { web: { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AbC123', title: 'example.com' } },
         { web: { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/XyZ789', title: 'other.example' } },

@@ -268,6 +268,8 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'POST /api/v1/projects/{name}/google/gsc/sync': 'included',
   'GET /api/v1/projects/{name}/google/gsc/report': 'included',
   'GET /api/v1/projects/{name}/google/gsc/performance': 'included',
+  'GET /api/v1/projects/{name}/google/gsc/surfaces': 'included',
+  'GET /api/v1/projects/{name}/google/gsc/ai-pages': 'included',
   'GET /api/v1/projects/{name}/google/gsc/performance/daily': 'included',
   'GET /api/v1/projects/{name}/google/gsc/top-pages': 'included',
   'GET /api/v1/projects/{name}/google/gsc/query-totals': 'included',
@@ -413,6 +415,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/bing/url-traffic': 'included',
   'GET /api/v1/projects/{name}/bing/url-children': 'included',
   'GET /api/v1/projects/{name}/bing/links': 'included',
+  'GET /api/v1/projects/{name}/bing/link-history': 'included',
   'GET /api/v1/projects/{name}/bing/fetched-urls': 'included',
   'GET /api/v1/projects/{name}/bing/keywords': 'included',
   // Site tokens must never enter tool arguments or a transcript.
@@ -507,6 +510,13 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/web-analytics/status': 'included',
   'POST /api/v1/projects/{name}/web-analytics/sync': 'included',
   'GET /api/v1/projects/{name}/web-analytics/ai-referrals': 'included',
+  // Social stats connect carries a platform key, so it stays off the MCP/agent
+  // surface with disconnect. The reads and sync are tools.
+  'POST /api/v1/projects/{name}/social-stats/connect': 'deferred',
+  'DELETE /api/v1/projects/{name}/social-stats/connections/{platform}/{accountId}': 'deferred',
+  'GET /api/v1/projects/{name}/social-stats/status': 'included',
+  'POST /api/v1/projects/{name}/social-stats/sync': 'included',
+  'GET /api/v1/projects/{name}/social-stats/posts': 'included',
   'DELETE /api/v1/projects/{name}/ga/disconnect': 'included',
   'GET /api/v1/projects/{name}/ga/properties': 'included',
   'GET /api/v1/projects/{name}/ga/status': 'included',

@@ -1,3 +1,4 @@
+import * as google from '@canonry/canonry-integration-google'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import { gscCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
@@ -65,10 +66,12 @@ describe('gsc-sync does not inspect URLs', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     requested = []
+    vi.spyOn(google, 'fetchGscReport').mockResolvedValue({})
   })
 
   afterEach(() => {
     globalThis.fetch = originalFetch
+    vi.restoreAllMocks()
   })
 
   it('never calls the URL Inspection endpoint, even with pages that would rank', async () => {
@@ -89,7 +92,7 @@ describe('gsc-sync does not inspect URLs', () => {
     }) as unknown as typeof globalThis.fetch
 
     const db = makeDb()
-    await executeGscSync(db, 'run-1', 'proj-1', { config: CONFIG as never })
+    await executeGscSync(db, 'run-1', 'proj-1', { config: CONFIG as never, days: 30 })
 
     const inspectCalls = requested.filter((u) => u.includes(GSC_INSPECT_ENDPOINT))
     expect(
@@ -113,7 +116,7 @@ describe('gsc-sync does not inspect URLs', () => {
     }) as unknown as typeof globalThis.fetch
 
     const db = makeDb()
-    await executeGscSync(db, 'run-1', 'proj-1', { config: CONFIG as never })
+    await executeGscSync(db, 'run-1', 'proj-1', { config: CONFIG as never, days: 30 })
 
     // Removing inspection must not have removed the work the run exists for:
     // the dimensioned fetch, the property-level daily totals, and the
@@ -133,7 +136,7 @@ describe('gsc-sync does not inspect URLs', () => {
     }) as unknown as typeof globalThis.fetch
 
     const db = makeDb()
-    await executeGscSync(db, 'run-1', 'proj-1', { config: CONFIG as never })
+    await executeGscSync(db, 'run-1', 'proj-1', { config: CONFIG as never, days: 30 })
 
     // The derived NUMBERS are asserted in gsc-coverage-single-writer.test.ts,
     // where the two writers also run against each other, which is where the

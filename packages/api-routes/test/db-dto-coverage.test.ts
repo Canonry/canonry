@@ -292,6 +292,14 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Each synced day\'s web analytics site total; it marks the day measured and is the AI share denominator in the /web-analytics/ai-referrals response, never a raw row DTO.',
   },
+  socialPosts: {
+    kind: 'internal-only',
+    reason: 'The project\'s own social posts; read through the /social-stats/posts response, joined with their readings, never as raw rows.',
+  },
+  socialPostReadings: {
+    kind: 'internal-only',
+    reason: 'One reading of a post\'s totals per UTC day; returned as the post\'s latest reading and history by /social-stats/posts, never as raw rows.',
+  },
   runtimeLogMetadata: {
     kind: 'internal-only',
     reason: 'Private cursor namespace and sequence accounting; only explicit retention/loss metadata is returned by the log store.',
@@ -774,7 +782,8 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: gscSearchDataDtoSchema,
     internal: {
-      id: 'Surrogate key.',
+      rowId: 'Surrogate key.',
+      id: 'Former surrogate key, written only by older versions.',
       projectId: 'Implied by the route scope.',
       syncRunId: 'Internal join key.',
       createdAt: 'Row creation timestamp.',
@@ -787,6 +796,34 @@ const COVERAGE: Record<string, CoverageEntry> = {
   gscDailyTotals: {
     kind: 'internal-only',
     reason: 'Property-level daily GSC totals (no query/page dims). Backing store for the report `gsc` headline/trend + the gsc performance/daily response; not exposed as a direct row DTO.',
+  },
+  gscSurfaceDailyTotals: {
+    kind: 'internal-only',
+    reason: 'Daily impressions per Search Console report. Read through /google/gsc/surfaces as daily rows and months (GscSurfacesDto), never as raw rows.',
+  },
+  gscSurfaceCoverage: {
+    kind: 'internal-only',
+    reason: 'The range of days read into gscSurfaceDailyTotals, surfaced as `coverage` on /google/gsc/surfaces.',
+  },
+  gscAiPageMonths: {
+    kind: 'internal-only',
+    reason: 'Google AI impressions per page and month. Read through /google/gsc/ai-pages beside the month before (GscAiPagesDto), never as raw rows.',
+  },
+  gscAiPageReads: {
+    kind: 'internal-only',
+    reason: 'The days each month in gscAiPageMonths adds up, surfaced as `month` and `previousMonth` on /google/gsc/ai-pages.',
+  },
+  bingLinkSyncs: {
+    kind: 'internal-only',
+    reason: 'When Bing\'s link list was read, surfaced as firstSyncedAt and syncedAt on /bing/link-history.',
+  },
+  bingLinkedPages: {
+    kind: 'internal-only',
+    reason: 'Which pages\' links are read and when, surfaced as counts on /bing/link-history.',
+  },
+  bingInboundLinks: {
+    kind: 'internal-only',
+    reason: 'Read through /bing/link-history as BingLinkHistoryDto links.',
   },
   gscQueryDailyTotals: {
     kind: 'internal-only',
@@ -1297,6 +1334,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
   crawlerEventsHourly: {
     kind: 'internal-only',
     reason: 'Hourly rollup consumed via /traffic/events composite, not directly mapped to a DTO.',
+  },
+  trafficVerificationManifests: {
+    kind: 'internal-only',
+    reason: 'Each verification manifest once, joined into the provenance served by /traffic/events, not directly mapped to a DTO.',
   },
   crawlerVerificationManifestsHourly: {
     kind: 'internal-only',

@@ -6,7 +6,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { crawlerVerificationManifestsHourly, projects, runs, schedules, trafficEventReceipts, trafficSources } from '@canonry/canonry-db'
+import { crawlerVerificationManifestsHourly, projects, runs, schedules, trafficEventReceipts, trafficSources, trafficVerificationManifests } from '@canonry/canonry-db'
 import { RunStatuses, SchedulableRunKinds, TrafficSourceStatuses, TrafficSourceTypes } from '@canonry/canonry-contracts'
 import { CloudflareQueueApiError } from '@canonry/canonry-integration-cloudflare-queue'
 import { apiRoutes } from '../src/index.js'
@@ -555,8 +555,9 @@ describe('Cloudflare Queue pull lifecycle', () => {
     expect(storedDrain(h, sourceId)).toEqual(redelivery)
     expect(h.db.select().from(crawlerVerificationManifestsHourly).all()).toMatchObject([{
       botId: 'exa-searchbot', verificationStatus: 'verified', hits: 1,
-      manifestId: `web-bot-auth:${signer.agent}:${signer.keyId}`, manifestJson: { source: signer.agent, version: signer.keyId },
+      manifestId: `web-bot-auth:${signer.agent}:${signer.keyId}`, manifestJson: null,
     }])
+    expect(h.db.select().from(trafficVerificationManifests).all()).toMatchObject([{ manifestJson: { source: signer.agent, version: signer.keyId } }])
     expect(h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()?.lastWorkerVersion)
       .toBe(CURRENT_CLOUDFLARE_WORKER_VERSION)
     const [receipt] = h.db.select().from(trafficEventReceipts).all()
