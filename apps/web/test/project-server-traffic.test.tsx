@@ -24,11 +24,14 @@ const sources = [
   { id: 'edge', displayName: 'Edge logs', status: 'connected', config: {} },
 ].map(source => ({ ...source, sourceType: 'cloudflare', lastSyncedAt: '2026-10-30T23:00:00.000Z', lastError: null }))
 
-async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewer = false, pages: { path: string; aiCrawlerHits: number; aiUserFetchHits: number; aiReferralArrivals: number }[] = []) {
+async function openTab(state: 'configured' | 'new' | 'quiet' | 'empty' | 'error' | 'global', viewer = false, pages: { path: string; aiCrawlerHits: number; aiUserFetchHits: number; aiReferralArrivals: number }[] = []) {
   const fixture = createDashboardFixture()
   const project = fixture.dashboard.projects[0]!.project
   const traffic = `/api/v1/projects/${encodeURIComponent(project.name)}/traffic`
   const dailyReads: URLSearchParams[] = []
+  // A new source has sent nothing yet. A quiet one has, but not in this period.
+  const silent = state === 'new' || state === 'quiet'
+  const listed = state === 'new' ? sources.map(source => ({ ...source, lastSyncedAt: null })) : sources
   onTestFinished(mockFetch(url => {
     const { pathname, searchParams } = new URL(url, 'http://localhost')
     if (pathname === '/api/v1/projects') return jsonResponse([project])
@@ -38,7 +41,7 @@ async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewe
     if (pathname === traffic + '/status') {
       if (state === 'error') return jsonResponse({ error: { message: 'Traffic sources temporarily unavailable' } }, 503)
       if (state === 'empty') return jsonResponse({ sources: [] })
-      return jsonResponse({ sources: sources.map(source => ({
+      return jsonResponse({ sources: listed.map(source => ({
         ...source, latestRun: null, totals24h: {
           crawlerHits: 147, crawlerContentHits: 137, crawlerInfraHits: 10,
           crawlerSegments: { content: 137, sitemap: 7, robots: 3, asset: 0, other: 0 },
@@ -49,13 +52,14 @@ async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewe
     }
     if (pathname === traffic + '/sources') return state === 'error'
       ? jsonResponse({ error: { message: 'Traffic sources temporarily unavailable' } }, 503)
-      : jsonResponse({ sources: state === 'empty' ? [] : sources })
+      : jsonResponse({ sources: state === 'empty' ? [] : listed })
     if (pathname === traffic + '/pages') {
       return jsonResponse({ pages, total: pages.length && pages.length + 40, nextCursor: pages.length ? 'more' : null, traffic: { aiCrawlerHits: 137, aiCrawlerVerifiedHits: 100 } })
     }
+    const hits = silent ? 0 : 137
     const defaultTotals = {
-      crawlerHits: 137, crawlerContentHits: 137, crawlerInfraHits: 0,
-      crawlerSegments: { content: 137, sitemap: 0, robots: 0, asset: 0, other: 0 },
+      crawlerHits: hits, crawlerContentHits: hits, crawlerInfraHits: 0,
+      crawlerSegments: { content: hits, sitemap: 0, robots: 0, asset: 0, other: 0 },
       aiUserFetchHits: 0, aiUserFetchLikelyFakeHits: 0, aiReferralHits: 0,
       aiReferralLandedHits: 0, aiReferralRedirectedHits: 0, sampleCount: 0,
     }
@@ -64,7 +68,7 @@ async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewe
         dailyReads.push(searchParams)
         const points = Array.from({ length: 31 }, (_, i) => ({
           bucket: new Date(Date.UTC(2026, 9, i + 1)).toISOString().slice(0, 10),
-          crawlerHits: i === 0 ? 137 : 0, crawlerContentHits: i === 0 ? 137 : 0,
+          crawlerHits: i === 0 ? hits : 0, crawlerContentHits: i === 0 ? hits : 0,
           aiUserFetchHits: 0, aiReferralHits: 0, aiReferralLandedHits: 0, measured: i < 30,
         }))
         return jsonResponse({
@@ -87,7 +91,7 @@ async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewe
         groups: { entries: [], returned: 0, total: 0, truncated: false },
       })
     }
-    const source = sources.find(item => pathname === traffic + '/sources/' + item.id)
+    const source = listed.find(item => pathname === traffic + '/sources/' + item.id)
     if (source) {
       const content = source.id === 'edge' ? 137 : 246
       const totals = { ...defaultTotals, crawlerHits: content, crawlerContentHits: content, crawlerSegments: { content, sitemap: 0, robots: 0, asset: 0, other: 0 } }
@@ -163,6 +167,16 @@ test('Server traffic keeps partial days within the chart window and allows measu
   expect(await screen.findByText(/^Last synced Oct 30/)).toBeTruthy()
   expect(screen.queryByRole('heading', { name: 'Connected sources' })).toBeNull()
   expect(screen.queryByText(/Edge logs|Origin logs/)).toBeNull()
+})
+
+test('a period without requests says when something last arrived, and never that a Worker has to sync', async () => {
+  pinClockIn2026()
+  await openTab('new')
+  expect((await screen.findByRole('heading', { name: 'No requests in the last 30 days' })).parentElement!.textContent).toContain('Nothing has arrived from Cloudflare yet')
+
+  cleanup()
+  await openTab('quiet')
+  expect((await screen.findByRole('heading', { name: 'No requests in the last 30 days' })).parentElement!.textContent).toMatch(/Last update from Cloudflare: Oct 30/)
 })
 
 test('the pages list ranks the strongest page first and sorts by any column', async () => {

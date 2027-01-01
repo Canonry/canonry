@@ -1131,8 +1131,8 @@ export function ServerTrafficReport({
               </h2>
               <p className="max-w-[480px] text-copy-15 text-secondary">
                 {latestSyncedAt
-                  ? `The ${sourceNamesText} connection last synced ${formatSweepInstant(latestSyncedAt)}`
-                  : `The ${sourceNamesText} connection has not synced yet`}
+                  ? `Last update from ${sourceNamesText}: ${formatSweepInstant(latestSyncedAt)}`
+                  : `Nothing has arrived from ${sourceNamesText} yet`}
               </p>
               {!embedded ? (
                 <Button asChild variant="outline" className="mt-2 h-10 rounded-lg px-4 text-copy-15-strong">
