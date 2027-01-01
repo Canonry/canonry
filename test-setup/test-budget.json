@@ -49,7 +49,7 @@
     "provider-openai": {"files": 5, "tests": 22, "isolatedFiles": 0, "cpuSeconds": 2.11},
     "provider-openrouter": {"files": 1, "tests": 12, "isolatedFiles": 1, "cpuSeconds": 0.41},
     "provider-perplexity": {"files": 4, "tests": 50, "isolatedFiles": 0, "cpuSeconds": 1.83},
-    "web (dom)": {"files": 159, "tests": 2432, "isolatedFiles": 159, "cpuSeconds": 107.95},
+    "web (dom)": {"files": 160, "tests": 2432, "isolatedFiles": 160, "cpuSeconds": 107.95},
     "web (native)": {"files": 2, "tests": 2, "isolatedFiles": 0, "cpuSeconds": 2.37},
     "web (node)": {"files": 37, "tests": 282, "isolatedFiles": 0, "cpuSeconds": 4.60}
   },
@@ -74,7 +74,8 @@
     "apps/web/test/managed-sweeps.test.tsx": 2.688423,
     "apps/web/test/measurement-property-page.test.tsx": 5.248427,
     "apps/web/test/onboarding-launchpad-ui.test.tsx": 2.543381,
-    "apps/web/test/portfolio-route.test.tsx": 12.909177,
+    "apps/web/test/portfolio-route-controls.test.tsx": 8.468519,
+    "apps/web/test/portfolio-route.test.tsx": 5.613191,
     "apps/web/test/query-tracking-section.test.tsx": 5.26554,
     "apps/web/test/router.test.tsx": 2.526861,
     "apps/web/test/schedule-section.test.tsx": 3.245757,
