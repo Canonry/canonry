@@ -11,6 +11,7 @@ import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 // v8's own migrations took their numbers from 242 up and moved on each time main
 // shipped one of them, so a database that opened both a v8 preview and main skipped
 // some of one or the other, depending on which ran first and on that preview's numbers.
+// One that opened two previews can skip main's versions before the first and after it.
 
 const NOW = '2026-10-05T00:00:00.000Z'
 
@@ -112,11 +113,15 @@ test('a database that applied the v8 migrations under their earlier numbers catc
   const newest = firstThree[0]!.version - 1
   const current = schema(tempDb())
   const beforeBoth = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version < 242)).$client.serialize()
-  for (const [first, last] of [[242, 244], [243, 245], [244, 246], [245, 247], [245, 248], [245, 249], [245, 250], [246, 251], [248, 253], [249, 254], [250, 255]] as const) {
+  const previews = [[242, 244], [243, 245], [244, 246], [245, 247], [245, 248], [245, 249], [245, 250], [246, 251], [248, 253], [249, 254], [250, 255]] as const
+  /** The only preview that left out main's v243 and did not run it again wherever main had passed its v248. */
+  const again = [245, 250] as const
+  const afterFirst = tempDb(preview(...previews[0]), beforeBoth).$client.serialize()
+  for (const [older, [first, last]] of [...previews.map((ran) => [beforeBoth, ran] as const), [afterFirst, again] as const]) {
     // Where main had gone as far as the preview, the preview ran nothing.
     for (let main = first - 1; main < last && main <= newest; main += 1) {
-      const order = `main to v${main}, then the preview numbered from v${first} to v${last}`
-      const db = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version <= main), beforeBoth)
+      const order = `${older === afterFirst ? 'the first preview, ' : ''}main to v${main}, then the preview numbered from v${first} to v${last}`
+      const db = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version <= main), older)
       migrate(db, preview(first, last))
       // The last preview's own repair left nothing missing after main's newest.
       if (first < 250 || main < newest) expect(schema(db), order).not.toEqual(current)
@@ -131,6 +136,13 @@ test('a database that applied the v8 migrations under their earlier numbers catc
       insertLegacyRow(db, 'gsc_search_data', {
         id: 'row-1', project_id: 'project-1', sync_run_id: 'run-1', date: '2026-10-01', query: 'bakery', page: '/', impressions: 4, created_at: NOW,
       })
+      // A row without its parent must not stop the repair where that copies its table.
+      db.$client.pragma('foreign_keys = OFF')
+      insertLegacyRow(db, 'crawler_verification_manifests_hourly', {
+        project_id: 'project-1', source_id: 'gone', ts_hour: '2026-10-01T00', bot_id: 'bot', verification_status: 'verified', path_normalized: '/', status: 200,
+        manifest_id: 'list-1', hits: 3, created_at: NOW, updated_at: NOW,
+      })
+      db.$client.pragma('foreign_keys = ON')
 
       migrate(db)
 
@@ -138,6 +150,7 @@ test('a database that applied the v8 migrations under their earlier numbers catc
       expect(db.all(sql`SELECT id, body FROM project_notes`), order).toEqual(notes)
       // Only v251 takes the id away: where main ran it already, the whole table is not copied again.
       expect(db.all(sql`SELECT id, query, impressions FROM gsc_search_data`), order).toEqual([{ id: main < 251 ? null : 'row-1', query: 'bakery', impressions: 4 }])
+      expect(db.all(sql`SELECT hits FROM crawler_verification_manifests_hourly`), order).toEqual([{ hits: 3 }])
     }
   }
 })

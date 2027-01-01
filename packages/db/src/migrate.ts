@@ -7700,11 +7700,11 @@ export interface LegacyCredentialRows {
  */
 function moveV8PreviewReportDays(db: MigrationDb): void {
   if (columnExists(db, 'gsc_report_breakdowns', 'search_type')) {
-    runStatements(db, [
-      'ALTER TABLE gsc_report_breakdowns RENAME COLUMN search_type TO type',
-      // Rows put away for another site name their columns.
-      `UPDATE archived_connection_history SET columns = REPLACE(columns, '"search_type"', '"type"') WHERE table_name = 'gsc_report_breakdowns'`,
-    ])
+    runStatements(db, ['ALTER TABLE gsc_report_breakdowns RENAME COLUMN search_type TO type'])
+    // Rows put away for another site name their columns. A database that skipped v243 has none, and gets the table in v258.
+    if (tableExists(db, 'archived_connection_history')) {
+      runStatements(db, [`UPDATE archived_connection_history SET columns = REPLACE(columns, '"search_type"', '"type"') WHERE table_name = 'gsc_report_breakdowns'`])
+    }
   }
   if (tableExists(db, 'gsc_report_days') && columnExists(db, 'gsc_surface_coverage', 'detailed_from')) {
     runStatements(db, [
