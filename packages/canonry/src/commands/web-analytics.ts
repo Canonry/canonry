@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import {
   aiReferralEngineLabel,
   formatNumber,
@@ -9,60 +8,20 @@ import {
   type WebAnalyticsCountUnit,
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
-import { CliError, isMachineFormat } from '../cli-error.js'
+import { parsePairs, readCredentialsFile } from '../cli-credentials.js'
+import { isMachineFormat } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
 }
 
+const KEYS_HINT = 'Run "canonry web-analytics providers" for the keys.'
+
 const UNIT_LABELS: Record<WebAnalyticsCountUnit, string> = {
   page_views: 'page views',
   sessions: 'sessions',
   visits: 'visits',
-}
-
-/** `key=value` pairs from repeated flags. The value may contain `=`; the key may not be empty. */
-function parsePairs(pairs: readonly string[], flag: string): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const pair of pairs) {
-    const at = pair.indexOf('=')
-    const key = at > 0 ? pair.slice(0, at).trim() : ''
-    if (!key) {
-      throw new CliError({
-        code: 'CLI_USAGE_ERROR',
-        message: `${flag} takes key=value`,
-        displayMessage: `Error: ${flag} takes key=value (got a value with no key). Run "canonry web-analytics providers" for the keys.`,
-        details: { flag },
-      })
-    }
-    out[key] = pair.slice(at + 1)
-  }
-  return out
-}
-
-/** A JSON object of string values from a file. Never echoes the file's contents. */
-function readCredentialsFile(filePath: string): Record<string, string> {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as unknown
-  } catch {
-    throw new CliError({
-      code: 'CLI_USAGE_ERROR',
-      message: 'could not read --credentials-file as JSON',
-      displayMessage: `Error: could not read ${filePath} as a JSON object of credential keys.`,
-      details: { flag: '--credentials-file' },
-    })
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.values(parsed).every(value => typeof value === 'string')) {
-    throw new CliError({
-      code: 'CLI_USAGE_ERROR',
-      message: '--credentials-file must hold a JSON object of strings',
-      displayMessage: `Error: ${filePath} must hold a JSON object whose values are strings, such as {"apiKey": "...", "secretKey": "..."}.`,
-      details: { flag: '--credentials-file' },
-    })
-  }
-  return parsed as Record<string, string>
 }
 
 export async function webAnalyticsProviders(opts: { format?: string } = {}): Promise<void> {
@@ -99,15 +58,15 @@ export async function webAnalyticsConnect(project: string, opts: {
   format?: string
 }): Promise<void> {
   const credentials = {
-    ...(opts.credentialsFile ? readCredentialsFile(opts.credentialsFile) : {}),
-    ...parsePairs(opts.credentials, '--credential'),
+    ...(opts.credentialsFile ? readCredentialsFile(opts.credentialsFile, '{"apiKey": "...", "secretKey": "..."}') : {}),
+    ...parsePairs(opts.credentials, '--credential', KEYS_HINT),
   }
   const result = await getClient().webAnalyticsConnect(project, {
     provider: opts.provider,
     ...(opts.targetKey ? { targetKey: opts.targetKey } : {}),
     ...(opts.expectedRevision !== undefined ? { expectedRevision: opts.expectedRevision } : {}),
     credentials,
-    settings: parsePairs(opts.settings, '--setting'),
+    settings: parsePairs(opts.settings, '--setting', KEYS_HINT),
   })
   if (isMachineFormat(opts.format)) {
     printJson(result)

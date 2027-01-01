@@ -60,7 +60,7 @@ const registry = Object.entries({
   },
   'packages/api-routes/src/answer-identity.ts': { answerIdentityFrom: 2 },
   'packages/api-routes/src/answer-mentions.ts': { result: 2, readMentions: 1 },
-  'packages/api-routes/src/bing-data.ts': { statsRows: 1, bingDataRoutes: [false, false, true, true, true, true] },
+  'packages/api-routes/src/bing-data.ts': { statsRows: 1, bingDataRoutes: [false, false, true, true, true, true, true] },
   'packages/api-routes/src/chatgpt-accounts.ts': { settle: 1 },
   'packages/api-routes/src/competitor-writes.ts': { duplicateCompetitorRowsError: 1 },
   'packages/api-routes/src/composites.ts': {

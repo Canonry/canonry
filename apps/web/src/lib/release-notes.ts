@@ -60,6 +60,22 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     }],
   },
   {
+    version: '7.215.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Compare Google AI impressions month by month',
+      text: 'Canonry now saves your Google AI impressions, per day and per page, and your Discover, News, image and video numbers. It starts with the past months Google still has. It also remembers new and lost Bing links.',
+      command: 'canonry google surfaces <project>',
+    }] : [],
+  },
+  {
+    version: '7.214.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See how your Facebook posts did',
+      text: 'Connect a Facebook Page and Canonry keeps the views, clicks, reactions, comments and shares of each post, day by day. Your AI agent can read them too.',
+      command: 'cnry social-stats connect --help',
+    }] : [],
+  },
+  {
     version: '7.212.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Verify signed bot traffic on Cloudflare',

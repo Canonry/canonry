@@ -7,6 +7,8 @@ import type {
   GscReportDto,
   GscReportParams,
   GscQueryPagesDto,
+  GscAiPagesDto,
+  GscSurfacesDto,
   GscQueryTotalsDto,
   GscSubmitSitemapsResponseDto,
   GscUrlInspectionDto,
@@ -18,7 +20,7 @@ import { type ApiClient, createApiClient } from '../client.js'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
-import { formatPercent, GoogleApps, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, GscRichResultSeverities, type GscRichResultIssue, type GscRichResultSeverity, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
+import { formatPercent, formatSignedPercent, GoogleApps, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, GscReportTypes, GscRichResultSeverities, type GscRichResultIssue, type GscRichResultSeverity, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -626,6 +628,100 @@ export async function googleTopPages(project: string, opts: {
     console.log('Property total: not available for this window.')
     console.log(`  Adding up the page rows would not give it. Run "canonry google sync ${shellQuote(project)}" to fetch it.`)
   }
+}
+
+export async function googleAiPages(project: string, opts: { params: Record<string, string>; format?: string }): Promise<void> {
+  const data: GscAiPagesDto = await getClient().gscAiPages(project, opts.params)
+  if (opts.format === 'json') {
+    printJson(data)
+    return
+  } else if (opts.format === 'jsonl') {
+    emitJsonl(data.rows.map(row => ({ project, type: data.type, month: data.month?.month, ...row })))
+    return
+  }
+  if (!data.month) {
+    console.log(data.months.length > 0
+      ? `That month has not been read. Stored months: ${data.months.join(', ')}.`
+      : `No Google AI pages stored yet. Run "canonry google sync ${shellQuote(project)}" first.`)
+    return
+  }
+  const { month, previousMonth } = data
+  console.log(`Google AI impressions per page, ${month.from} to ${month.through}${previousMonth ? `, beside ${previousMonth.from} to ${previousMonth.through}` : ''}:`)
+  if (data.rows.length === 0) {
+    console.log('  No page had AI impressions.')
+    return
+  }
+  console.log(`  ${'IMPR'.padStart(8)}${'BEFORE'.padStart(8)}${'CHANGE'.padStart(9)}  PAGE`)
+  for (const row of data.rows) {
+    const change = row.impressionsPerDayChange === null ? '—' : formatSignedPercent(row.impressionsPerDayChange)
+    console.log(`  ${row.impressions.toLocaleString().padStart(8)}${(row.previousImpressions?.toLocaleString() ?? '—').padStart(8)}${change.padStart(9)}  ${row.page}`)
+  }
+  if (data.total > data.rows.length) console.log(`Showing ${data.rows.length} of ${data.total} pages.`)
+  console.log('CHANGE compares impressions per day with the month before.')
+}
+
+const SURFACE_NAMES: Record<GscSurfacesDto['surfaces'][number]['type'], string> = {
+  web: 'Web', webMultimodal: 'Image and voice search', discover: 'Discover', googleNews: 'Google News', news: 'News tab', image: 'Images', video: 'Videos',
+}
+
+function surfaceName({ scope, type }: Pick<GscSurfacesDto['surfaces'][number], 'scope' | 'type'>): string {
+  if (scope === GscReportScopes.overall) return SURFACE_NAMES[type]
+  return type === GscReportTypes.web ? 'AI Overviews and AI Mode' : `AI in ${SURFACE_NAMES[type]}`
+}
+
+export async function googleSurfaces(project: string, opts: {
+  startDate?: string
+  endDate?: string
+  daily?: boolean
+  format?: string
+}): Promise<void> {
+  const params: Record<string, string> = {}
+  if (opts.startDate) params.startDate = opts.startDate
+  if (opts.endDate) params.endDate = opts.endDate
+  const data: GscSurfacesDto = await getClient().gscSurfaces(project, Object.keys(params).length > 0 ? params : undefined)
+
+  if (opts.format === 'json') {
+    printJson(data)
+    return
+  } else if (opts.format === 'jsonl') {
+    emitJsonl(data.surfaces.flatMap(({ scope, type, coverage, months, daily }) => (opts.daily ? daily : months).map(row => ({ project, scope, type, coverage, ...row }))))
+    return
+  }
+
+  if (data.surfaces.every(surface => surface.coverage === null)) {
+    console.log(`No impressions stored yet. Run "canonry google sync ${shellQuote(project)}" first.`)
+    return
+  }
+  for (const { scope, type, coverage, totals, months, daily } of data.surfaces) {
+    const name = surfaceName({ scope, type })
+    if (!coverage) {
+      console.log(`${name}: not read from Google yet.\n`)
+      continue
+    }
+    console.log(`${name} (read ${coverage.from} to ${coverage.through}):`)
+    if (!totals) {
+      console.log('  No day in these dates has been read.\n')
+      continue
+    }
+    if (totals.impressions === 0) {
+      console.log('  No impressions in these dates.\n')
+      continue
+    }
+    if (opts.daily) {
+      console.log(`  ${'DATE'.padEnd(12)}${'IMPR'.padStart(10)}${'CLICKS'.padStart(8)}`)
+      for (const day of daily) console.log(`  ${day.date.padEnd(12)}${day.impressions.toLocaleString().padStart(10)}${day.clicks.toLocaleString().padStart(8)}`)
+    } else {
+      console.log(`  ${'MONTH'.padEnd(9)}${'IMPR'.padStart(10)}${'CLICKS'.padStart(8)}${'IMPR/DAY'.padStart(10)}${'CHANGE'.padStart(9)}`)
+      for (const row of months) {
+        const change = row.impressionsPerDayChange
+        const changeText = change === null ? '—' : formatSignedPercent(change)
+        const partial = row.complete ? '' : `  ${row.daysCovered} of ${row.daysInMonth} days`
+        console.log(`  ${row.month.padEnd(9)}${row.impressions.toLocaleString().padStart(10)}${row.clicks.toLocaleString().padStart(8)}${row.impressionsPerDay.toFixed(1).padStart(10)}${changeText.padStart(9)}${partial}`)
+      }
+    }
+    console.log()
+  }
+  if (!opts.daily) console.log('CHANGE compares impressions per day with the month before.')
 }
 
 export async function googleQueryTotals(project: string, opts: {

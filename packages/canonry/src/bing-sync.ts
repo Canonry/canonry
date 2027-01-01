@@ -50,11 +50,13 @@ import {
   getFeeds,
   getFetchedUrls,
   getKeywordHistory,
+  getLinkCounts,
   getPageStats,
   getQueryParameters,
   getQueryStats,
   getRankAndTrafficStats,
   getSiteRoles,
+  getUrlLinks,
   getUrlSubmissionQuota,
   parseBingDate,
   BingErrorCodes,
@@ -64,6 +66,7 @@ import {
   type BingQueryStats,
 } from '@canonry/canonry-integration-bing'
 import { getBingConnection } from './bing-config.js'
+import { syncBingLinks } from './bing-link-sync.js'
 import type { CanonryConfig } from './config.js'
 import { credentialGateKey, sharedRateGate, type SleepFn } from './inspect-rate-gate.js'
 import { createLogger } from './logger.js'
@@ -101,7 +104,7 @@ export interface BingSyncOptions {
   now?: () => Date
 }
 
-type SectionName = 'traffic' | 'queries' | 'pages' | 'crawl-stats' | 'sitemaps' | 'site' | 'keyword-demand'
+type SectionName = 'traffic' | 'queries' | 'pages' | 'crawl-stats' | 'sitemaps' | 'site' | 'keyword-demand' | 'links'
 
 interface SectionResult {
   section: SectionName
@@ -214,7 +217,8 @@ function mergeWeekly(rows: readonly BingQueryStats[]): Array<{ date: string; key
 /**
  * Read every Bing Webmaster data method for one project and store it:
  * daily traffic, weekly query and page stats, daily crawl stats, sitemaps,
- * site settings, and weekly search demand for the tracked queries.
+ * site settings, weekly search demand for the tracked queries, and the links
+ * other sites have to this one.
  *
  * Sections are independent: one failing marks the run `partial` and the rest
  * still land. A throttle that survives the client's own retries ends the run
@@ -666,6 +670,21 @@ export async function executeBingSync(
       if (failures > 0) {
         throw new BingSectionReadFailure(`${failures} of ${due.length} keyword demand reads failed; last: ${describeError(lastError)}`, lastError)
       }
+      return written
+    })
+
+    await section('links', async (saved) => {
+      const { written, failures, attempts, lastError } = await syncBingLinks(db, projectId, {
+        now,
+        readCounts: page => call(() => getLinkCounts(credential, siteUrl, page)),
+        readLinks: (url, page) => call(() => getUrlLinks(credential, siteUrl, url, page)),
+        endsSection: err => err instanceof BingSyncThrottled || endsRun(err),
+        requireRunning: tx => requireRunningSync(tx, running),
+        saved,
+      })
+      // Bing refusing some pages is no reason to call the sync partial every day.
+      if (failures > 0) log.warn('links.pages-failed', { runId, projectId, failures, attempts, error: describeError(lastError) })
+      if (failures > 0 && failures === attempts) throw new BingSectionReadFailure(`None of ${attempts} linked pages could be read; last: ${describeError(lastError)}`, lastError)
       return written
     })
 

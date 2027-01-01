@@ -2,9 +2,10 @@ import { and, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { operationInProgress, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import {
-  bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
+  bingCoverageSnapshots, bingCrawlStats, bingInboundLinks, bingLinkedPages, bingLinkSyncs, bingKeywordStats, bingPageStats, bingQueryStats,
   bingSiteSnapshots, bingSitemaps, bingTrafficDaily, bingUrlInspections,
-  gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals, gscReportBreakdowns, gscReportDays,
+  gscAiPageMonths, gscAiPageReads, gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals, gscReportBreakdowns, gscReportDays,
+  gscSurfaceCoverage, gscSurfaceDailyTotals,
   gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs, storedSearchSites,
 } from '@canonry/canonry-db'
 import { moveConnectionHistory } from './connection-history.js'
@@ -16,13 +17,13 @@ type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]
 const searchSites = {
   google: {
     connection: 'gsc',
-    tables: [gscSearchData, gscDailyTotals, gscReportDays, gscReportBreakdowns, gscQueryDailyTotals, gscDataWatermarks, gscUrlInspections, gscCoverageSnapshots, gscSitemaps],
+    tables: [gscSearchData, gscDailyTotals, gscReportDays, gscReportBreakdowns, gscQueryDailyTotals, gscDataWatermarks, gscSurfaceDailyTotals, gscSurfaceCoverage, gscAiPageMonths, gscAiPageReads, gscUrlInspections, gscCoverageSnapshots, gscSitemaps],
     runs: [RunKinds['gsc-sync'], RunKinds['inspect-sitemap']],
   },
   bing: {
     connection: 'bing',
     // Keyword demand measures a query in a market independently of the site.
-    tables: [bingTrafficDaily, bingKeywordStats, bingQueryStats, bingPageStats, bingCrawlStats, bingCoverageSnapshots, bingSiteSnapshots, bingSitemaps, bingUrlInspections],
+    tables: [bingTrafficDaily, bingKeywordStats, bingQueryStats, bingPageStats, bingCrawlStats, bingCoverageSnapshots, bingSiteSnapshots, bingSitemaps, bingUrlInspections, bingLinkSyncs, bingLinkedPages, bingInboundLinks],
     runs: [RunKinds['bing-sync'], RunKinds['bing-inspect'], RunKinds['bing-inspect-sitemap']],
   },
 } as const

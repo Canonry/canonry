@@ -1,8 +1,11 @@
 import crypto from 'node:crypto'
-import { and, asc, desc, eq, gte, lte, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, gte, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
   bingCrawlStats,
+  bingInboundLinks,
+  bingLinkedPages,
+  bingLinkSyncs,
   bingKeywordDemand,
   bingPageStats,
   bingQueryStats,
@@ -17,8 +20,10 @@ import {
   RatioUnits,
   RunKinds,
   RunStatuses,
+  bingLinkStatusSchema,
   bingSiteSnapshotKindSchema,
   calendarDateRange,
+  isCalendarDate,
   escapeLikePattern,
   linearTrend,
   normalizeQueryText,
@@ -30,6 +35,7 @@ import {
   type BingFetchedUrlsResponseDto,
   type BingKeywordDemandResponseDto,
   type BingKeywordResearchResponseDto,
+  type BingLinkHistoryDto,
   type BingLinksResponseDto,
   type BingPageQueriesResponseDto,
   type BingPageTotalsResponseDto,
@@ -737,6 +743,53 @@ export async function bingDataRoutes(app: FastifyInstance, opts: BingDataRoutesO
     }
     const counts = await liveRead(site.credential, 'inbound link counts', () => getLinkCounts(site.credential, site.siteUrl, page))
     return { url: null, page, totalPages: counts.TotalPages, rows: counts.Links.map((row) => ({ url: row.Url, count: Math.max(0, row.Count ?? 0), anchorText: null })) }
+  })
+
+  // GET /projects/:name/bing/link-history
+  app.get<{ Params: { name: string }; Querystring: { status?: string; since?: string; url?: string; limit?: string; offset?: string } }>('/projects/:name/bing/link-history', async (request): Promise<BingLinkHistoryDto> => {
+    const project = resolveProject(app.db, request.params.name)
+    const { since, url } = request.query
+    const status = request.query.status ? bingLinkStatusSchema.safeParse(request.query.status).data : null
+    if (status === undefined) throw validationError(`"status" must be one of: ${bingLinkStatusSchema.options.join(', ')}`)
+    if (since && !isCalendarDate(since)) throw validationError('"since" must be a YYYY-MM-DD date')
+    const limit = parseLimit(request.query.limit)
+    const offset = parseOffset(request.query.offset)
+    const links = eq(bingInboundLinks.projectId, project.id)
+    const matching = and(
+      links,
+      status === 'live' ? isNull(bingInboundLinks.lostAt) : status === 'lost' ? isNotNull(bingInboundLinks.lostAt) : undefined,
+      since ? or(gte(bingInboundLinks.firstSeenAt, since), gte(bingInboundLinks.lostAt, since)) : undefined,
+      url ? eq(bingInboundLinks.url, url) : undefined,
+    )
+    const synced = app.db.select().from(bingLinkSyncs).where(eq(bingLinkSyncs.projectId, project.id)).get()
+    const pages = app.db.select({ linked: count(), waiting: sql<number>`COALESCE(SUM(${bingLinkedPages.linksReadCount} IS NULL), 0)` })
+      .from(bingLinkedPages).where(and(eq(bingLinkedPages.projectId, project.id), gt(bingLinkedPages.linkCount, 0))).get()!
+    const totals = app.db.select({ all: count(), lost: count(bingInboundLinks.lostAt) }).from(bingInboundLinks).where(links).get()!
+    const months = new Map<string, { gained: number; lost: number }>()
+    for (const [column, key] of [[bingInboundLinks.firstSeenAt, 'gained'], [bingInboundLinks.lostAt, 'lost']] as const) {
+      const month = sql<string>`substr(${column}, 1, 7)`
+      for (const row of app.db.select({ month, links: count() }).from(bingInboundLinks).where(and(links, isNotNull(column))).groupBy(month).all()) {
+        months.set(row.month, { gained: 0, lost: 0, ...months.get(row.month), [key]: row.links })
+      }
+    }
+    const changedAt = sql`COALESCE(${bingInboundLinks.lostAt}, ${bingInboundLinks.firstSeenAt}, '')`
+    return {
+      firstSyncedAt: synced?.firstSyncedAt ?? null,
+      syncedAt: synced?.syncedAt ?? null,
+      linkedPages: pages.linked,
+      waitingPages: pages.waiting,
+      live: totals.all - totals.lost,
+      lost: totals.lost,
+      months: [...months].map(([month, moved]) => ({ month, ...moved })).sort((a, b) => a.month.localeCompare(b.month)),
+      total: app.db.select({ links: count() }).from(bingInboundLinks).where(matching).get()!.links,
+      limit,
+      offset,
+      links: app.db.select({
+        url: bingInboundLinks.url, sourceUrl: bingInboundLinks.sourceUrl, anchorText: bingInboundLinks.anchorText,
+        firstSeenAt: bingInboundLinks.firstSeenAt, lastSeenAt: bingInboundLinks.lastSeenAt, lostAt: bingInboundLinks.lostAt,
+      }).from(bingInboundLinks).where(matching)
+        .orderBy(desc(changedAt), asc(bingInboundLinks.url), asc(bingInboundLinks.sourceUrl)).limit(limit).offset(offset).all(),
+    }
   })
 
   // GET /projects/:name/bing/fetched-urls

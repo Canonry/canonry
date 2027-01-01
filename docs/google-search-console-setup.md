@@ -354,6 +354,18 @@ canonry google performance <project> --limit 2000 --offset 2000
 canonry google top-pages <project>
 canonry google top-pages <project> --start 2026-06-01 --end 2026-06-30 --limit 20
 
+# Google AI, Discover, News, image and video impressions per month, or per day.
+# Each sync stores them. The first one reads back 16 months (AI: to May 18, 2026,
+# when Google's AI data starts), and Canonry keeps the days after Google drops them.
+# IMPR/DAY and CHANGE compare months of different length and partly read months.
+canonry google surfaces <project>
+canonry google surfaces <project> --start 2026-11-01 --daily
+
+# The same AI impressions per page, one month beside the month before.
+# --sort lost puts the pages that lost the most per day first.
+canonry google ai-pages <project> --sort lost
+canonry google ai-pages <project> --month 2026-11
+
 # Totals per search query for a window (one row per query, clicks desc).
 # `position` is weighted by impressions and `days` counts the dates the query
 # appeared. These are the queries Google names; Google leaves rare queries

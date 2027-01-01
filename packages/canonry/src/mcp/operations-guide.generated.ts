@@ -137,6 +137,23 @@ export const OPERATIONS_GUIDE = {
           "pages per query",
           "queries behind"
         ],
+        "canonry_gsc_ai_pages": [
+          "ai impressions per page",
+          "ai impressions by page",
+          "pages lost ai impressions",
+          "lost ai impressions"
+        ],
+        "canonry_gsc_surfaces": [
+          "ai impressions",
+          "ai clicks",
+          "ai overview",
+          "ai overviews",
+          "ai mode",
+          "google discover",
+          "google news",
+          "image search",
+          "video search"
+        ],
         "canonry_gsc_query_totals": [
           "query",
           "queries",
@@ -188,6 +205,11 @@ export const OPERATIONS_GUIDE = {
         "canonry_bing_pages": [
           "pages",
           "urls"
+        ],
+        "canonry_bing_link_history": [
+          "links",
+          "link",
+          "backlinks"
         ],
         "canonry_bing_traffic": [
           "clicks",
@@ -810,7 +832,9 @@ export const OPERATIONS_GUIDE = {
         "ads",
         "gtm",
         "amplitude",
-        "web-analytics"
+        "web-analytics",
+        "social-stats",
+        "facebook"
       ],
       "next": [
         "canonry_status",
@@ -819,6 +843,7 @@ export const OPERATIONS_GUIDE = {
         "canonry_webflow_seo_context",
         "canonry_ga_status",
         "canonry_web_analytics_status",
+        "canonry_social_stats_status",
         "canonry_google_ads_status"
       ],
       "actions": [

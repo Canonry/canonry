@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { blob, check, customType, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { asRecord, competitorAutoAliasSchema, isIndependentRefreshKind } from '@canonry/canonry-contracts'
 import { parseJsonColumn } from './json.js'
-import type { AgentProviderBackgroundPause, AiReferralEngine, GscAiReportType, GscReportBreakdown, GscReportScope, GscRichResultIssue, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource, LocalBlockReason } from '@canonry/canonry-contracts'
+import type { AgentProviderBackgroundPause, AiReferralEngine, GscAiReportType, GscReportBreakdown, GscReportScope, GscReportType, GscRichResultIssue, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource, LocalBlockReason } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { RefreshKind, SchedulableRunKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaOverviewWindow, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
@@ -1468,6 +1468,60 @@ export const gscDailyTotals = sqliteTable('gsc_daily_totals', {
 ])
 
 /**
+ * Daily clicks and impressions of the selected site on the Search Console reports
+ * that `gsc_daily_totals` (web results) does not hold: Google AI (`generative_ai`
+ * scope) and Discover, News, images and video (`overall`). Google leaves out days
+ * without impressions: `gsc_surface_coverage` says whether an absent day was read.
+ * Never pruned, so it outlives the 16 months Google keeps.
+ */
+export const gscSurfaceDailyTotals = sqliteTable('gsc_surface_daily_totals', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  scope: text('scope').$type<GscReportScope>().notNull(),
+  type: text('type').$type<GscReportType>().notNull(),
+  date: text('date').notNull(),
+  clicks: integer('clicks').notNull(),
+  impressions: integer('impressions').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.scope, table.type, table.date] }),
+])
+
+/** The unbroken range of days read from Google into `gsc_surface_daily_totals`, one row per report. */
+export const gscSurfaceCoverage = sqliteTable('gsc_surface_coverage', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  scope: text('scope').$type<GscReportScope>().notNull(),
+  type: text('type').$type<GscReportType>().notNull(),
+  coveredFrom: text('covered_from').notNull(),
+  coveredThrough: text('covered_through').notNull(),
+  syncedAt: text('synced_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.scope, table.type] }),
+])
+
+/** Google AI clicks and impressions of each page per calendar month. A page without a row had none on the days `gsc_ai_page_reads` covers. */
+export const gscAiPageMonths = sqliteTable('gsc_ai_page_months', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  type: text('type').$type<GscAiReportType>().notNull(),
+  month: text('month').notNull(),
+  page: text('page').notNull(),
+  clicks: integer('clicks').notNull(),
+  impressions: integer('impressions').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.type, table.month, table.page] }),
+])
+
+/** Which days of a month `gsc_ai_page_months` adds up. A month is read again until its last day is published. */
+export const gscAiPageReads = sqliteTable('gsc_ai_page_reads', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  type: text('type').$type<GscAiReportType>().notNull(),
+  month: text('month').notNull(),
+  coveredFrom: text('covered_from').notNull(),
+  coveredThrough: text('covered_through').notNull(),
+  syncedAt: text('synced_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.type, table.month] }),
+])
+
+/**
  * Google's Search performance day by day, for the search types with figures from its generative AI
  * features: web (AI Overviews and AI Mode), multimodal search and Discover. Saved from 2026-05-18,
  * when Google's AI figures start.
@@ -2457,6 +2511,42 @@ export const bingKeywordDemand = sqliteTable('bing_keyword_demand', {
   uniqueIndex('idx_bing_keyword_demand_unique').on(table.projectId, table.query, table.country, table.language, table.date),
   index('idx_bing_keyword_demand_project_synced').on(table.projectId, table.syncedAt),
   index('idx_bing_keyword_demand_run').on(table.syncRunId),
+])
+
+/** When Bing's list of linked pages was read, per project. A page or link that turns up after the first read is new. */
+export const bingLinkSyncs = sqliteTable('bing_link_syncs', {
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
+  firstSyncedAt: text('first_synced_at').notNull(),
+  syncedAt: text('synced_at').notNull(),
+})
+
+/** The site's pages other sites link to (`GetLinkCounts`). `links_read_at` is null until the links to the page were read. */
+export const bingLinkedPages = sqliteTable('bing_linked_pages', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  linkCount: integer('link_count').notNull(),
+  firstListedAt: text('first_listed_at').notNull(),
+  linksReadAt: text('links_read_at'),
+  linksReadCount: integer('links_read_count'),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.url] }),
+])
+
+/**
+ * Every link to the site Bing has listed (`GetUrlLinks`). Bing shows only today's
+ * list, so a link that leaves it is kept with `lost_at`. `first_seen_at` is null for
+ * a link that was already there when Canonry first read the page.
+ */
+export const bingInboundLinks = sqliteTable('bing_inbound_links', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  sourceUrl: text('source_url').notNull(),
+  anchorText: text('anchor_text'),
+  firstSeenAt: text('first_seen_at'),
+  lastSeenAt: text('last_seen_at').notNull(),
+  lostAt: text('lost_at'),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.url, table.sourceUrl] }),
 ])
 
 export const gaConnections = sqliteTable('ga_connections', {

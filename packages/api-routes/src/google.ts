@@ -24,7 +24,7 @@ import {
   resolveNegativeReviewMaxStars,
   gscSubmitSitemapsRequestDtoSchema,
   gscPerformanceOrderBySchema, gscPositionBandSchema, GscPositionBands, reportMonthSchema,
-  GSC_AI_START_DATE, GSC_DASHBOARD_MAX_DAYS, GscReportScopes, GscReportTypes, GscReportDimensions,
+  GSC_AI_START_DATE, GSC_AI_PAGES_DEFAULT_LIMIT, GscAiPagesSorts, gscAiPagesQuerySchema, GSC_DASHBOARD_MAX_DAYS, GscReportScopes, GscReportTypes, GscReportDimensions,
   gscAiPerformanceTextParamsSchema, gscReportTextParamsSchema, gscReportValidationError, isGscPlatformProperty,
   type GscAiPerformanceDto, type GscReportDto,
   formatIsoDateInTimeZone,
@@ -64,6 +64,7 @@ import { computeGscPeriodComparison, type GscComparisonBasis } from './gsc-perio
 import { readGscAiPerformance } from './gsc-ai-performance.js'
 import { readGscGenerativeAi } from './gsc-generative-ai.js'
 import { readGscReport } from './gsc-report.js'
+import { readGscAiPages, readGscSurfaces } from './gsc-surfaces.js'
 import { parseGbpMetricsDays, readGbpDailyMetrics } from './gbp-daily-metrics.js'
 import { buildGbpSummary, computeFreshness } from './gbp-summary.js'
 import {
@@ -1679,6 +1680,29 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       // An unbounded window has not read the earliest day. It starts with it.
       generativeAi: readGscGenerativeAi(app.db, project.id, windowStart, windowEnd, earliestDataDate ?? daily[0]?.date ?? null),
     }
+  })
+
+  // Google AI, Discover, News, image and video impressions the sync stored, per day and per month. No call to Google.
+  app.get<{
+    Params: { name: string }
+    Querystring: { startDate?: string; endDate?: string }
+  }>('/projects/:name/google/gsc/surfaces', async (request) => {
+    const project = resolveProject(app.db, request.params.name)
+    const { startDate, endDate } = request.query
+    assertForwardRange(startDate, endDate)
+    return readGscSurfaces(app.db, project.id, startDate ?? null, endDate ?? null)
+  })
+
+  // The same for each page, one month beside the month before. AI reports only.
+  app.get<{ Params: { name: string }; Querystring: Record<string, string> }>('/projects/:name/google/gsc/ai-pages', async (request) => {
+    const project = resolveProject(app.db, request.params.name)
+    const parsed = gscAiPagesQuerySchema.safeParse(request.query)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]!
+      throw validationError(`Invalid ${issue.path.join('.') || 'parameters'}: ${issue.message}`)
+    }
+    const { type = GscReportTypes.web, sort = GscAiPagesSorts.impressions, limit = GSC_AI_PAGES_DEFAULT_LIMIT, offset = 0, month } = parsed.data
+    return readGscAiPages(app.db, project.id, type, { month, sort, limit, offset })
   })
 
   // GET /projects/:name/google/gsc/top-pages

@@ -54,6 +54,7 @@ test('every job puts another site\'s rows away before it asks for its own', asyn
     // Bing's client waits and retries when a request throws, but not when Bing refuses the key.
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => refuse().catch(() => new Response('{}', { status: 401 })))
     vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(refuse)
+    vi.spyOn(google, 'fetchGscReport').mockImplementation(refuse)
     vi.spyOn(sitemaps, 'fetchAndParseSitemap').mockImplementation(refuse)
     const getCredential = (signedIn: BingProject) => bingCredentialFor(db, config, signedIn, vi.fn())
     await execute(db, 'run', project.id, { config, getCredential, sleep: async () => {} }).catch(() => {})

@@ -19,6 +19,7 @@ import {
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { GSC_SAVED_REPORTS, syncGscReport } from './gsc-report-sync.js'
+import { syncGscSurfaces } from './gsc-surface-sync.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
 import { connectionGoogleClient, getGoogleConnection } from './google-config.js'
 import { createLogger } from './logger.js'
@@ -434,6 +435,21 @@ export async function executeGscSync(
       }
     }
 
+    // Google's AI impressions ride along too, so months can be compared later. A
+    // failure keeps the stored days and does not fail the sync.
+    let surfaceDays: number | null
+    try {
+      surfaceDays = await syncGscSurfaces(db, projectId, runId, accessToken, propertyId, {
+        syncStart: startDate, oldestKept: shiftIsoCalendarDate(endDate, -(MAX_SYNC_DAYS + lagOffset)), today: endDate,
+      })
+    } catch (err) {
+      if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
+      throw err
+    }
+
+    // The sitemap list rides along with the sync so nothing has to ask Google
+    // live to show it. A failure here keeps the last stored list and does not
+    // fail the sync: the search data above is already saved.
     let sitemapsStored: number | null = null
     try {
       const stored = await syncGscSitemaps(db, projectId, runId, accessToken, propertyId)
@@ -477,6 +493,7 @@ export async function executeGscSync(
       queryTotals,
       aiPerformance,
       sitemaps: sitemapsStored,
+      surfaceDays,
       dataThroughDate,
     }
     const coverage = db.transaction((tx) => {

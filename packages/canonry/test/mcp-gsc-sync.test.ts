@@ -186,7 +186,7 @@ describe('canonry_gsc_sync through the real API route', () => {
 
     expect(isError).toBe(false)
     // 7 days plus Google's 3-day reporting lag, ending today on its calendar.
-    const summary = { type: 'gsc', days: 7, startDate: '2026-11-20', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, aiPerformance: aiPerformance(), sitemaps: 2, dataThroughDate: '2026-11-27' }
+    const summary = { type: 'gsc', days: 7, startDate: '2026-11-20', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, aiPerformance: aiPerformance(), sitemaps: 2, surfaceDays: 2, dataThroughDate: '2026-11-27' }
     expect(body).toEqual({
       id: expect.any(String), projectId: 'proj-harborline', kind: 'gsc-sync', status: 'completed', trigger: 'manual',
       createdAt: NOW, startedAt: NOW, finishedAt: NOW, syncSummary: summary,
@@ -226,7 +226,7 @@ describe('canonry_gsc_sync through the real API route', () => {
     // A full sync asks for the 480 days Search Console keeps.
     expect(body).toMatchObject({
       status: 'completed',
-      syncSummary: { type: 'gsc', days: 480, startDate: '2025-08-04', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, aiPerformance: aiPerformance('overall web'), sitemaps: null, dataThroughDate: '2026-11-27' },
+      syncSummary: { type: 'gsc', days: 480, startDate: '2025-08-04', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, aiPerformance: aiPerformance('overall web'), sitemaps: null, surfaceDays: 2, dataThroughDate: '2026-11-27' },
     })
   })
 

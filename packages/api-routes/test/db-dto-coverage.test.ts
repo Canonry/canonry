@@ -804,6 +804,34 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'The pages, countries and devices behind each day of gscReportDays. Served added up over the period as the rows of GET /google/gsc/ai-performance; not exposed as a direct row DTO.',
   },
+  gscSurfaceDailyTotals: {
+    kind: 'internal-only',
+    reason: 'Daily impressions per Search Console report. Read through /google/gsc/surfaces as daily rows and months (GscSurfacesDto), never as raw rows.',
+  },
+  gscSurfaceCoverage: {
+    kind: 'internal-only',
+    reason: 'The range of days read into gscSurfaceDailyTotals, surfaced as `coverage` on /google/gsc/surfaces.',
+  },
+  gscAiPageMonths: {
+    kind: 'internal-only',
+    reason: 'Google AI impressions per page and month. Read through /google/gsc/ai-pages beside the month before (GscAiPagesDto), never as raw rows.',
+  },
+  gscAiPageReads: {
+    kind: 'internal-only',
+    reason: 'The days each month in gscAiPageMonths adds up, surfaced as `month` and `previousMonth` on /google/gsc/ai-pages.',
+  },
+  bingLinkSyncs: {
+    kind: 'internal-only',
+    reason: 'When Bing\'s link list was read, surfaced as firstSyncedAt and syncedAt on /bing/link-history.',
+  },
+  bingLinkedPages: {
+    kind: 'internal-only',
+    reason: 'Which pages\' links are read and when, surfaced as counts on /bing/link-history.',
+  },
+  bingInboundLinks: {
+    kind: 'internal-only',
+    reason: 'Read through /bing/link-history as BingLinkHistoryDto links.',
+  },
   gscQueryDailyTotals: {
     kind: 'internal-only',
     reason: 'Per-query daily GSC totals fetched without the `page` dimension, so Google deduplicates a multi-page SERP into the one impression it was. Backing store for the report top-queries + suggested-queries reads; not exposed as a direct row DTO. Mirrors gscDailyTotals.',

@@ -52,6 +52,7 @@ import { WEBFLOW_RELEASE_CLI_COMMANDS } from './cli-commands/webflow-release.js'
 import { WEBFLOW_UPLOAD_ASSET_COMMAND } from './cli-commands/webflow-assets.js'
 import { WEBFLOW_CLI_COMMANDS } from './cli-commands/webflow.js'
 import { WORDPRESS_CLI_COMMANDS } from './cli-commands/wordpress.js'
+import { SOCIAL_STATS_CLI_COMMANDS } from './cli-commands/social-stats.js'
 import { WEB_ANALYTICS_CLI_COMMANDS } from './cli-commands/web-analytics.js'
 import { AGENT_CLI_COMMANDS } from './cli-commands/agent.js'
 import { MEASUREMENT_PLAN_CLI_COMMANDS } from './cli-commands/measurement-plan.js'
@@ -96,6 +97,7 @@ const REGISTERED_COMMANDS: readonly CliCommandSpec[] = [
   ...ADS_CLI_COMMANDS,
   ...GA_CLI_COMMANDS,
   ...WEB_ANALYTICS_CLI_COMMANDS,
+  ...SOCIAL_STATS_CLI_COMMANDS,
   ...GBP_CLI_COMMANDS,
   ...createGoogleMarketingCliCommands(createApiClient),
   ...TRAFFIC_CLI_COMMANDS,

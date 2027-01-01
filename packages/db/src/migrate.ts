@@ -6385,6 +6385,73 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
   },
   {
     version: 249,
+    name: 'impressions-and-links-history',
+    // No backfill here: the first sync after the upgrade reads what Google still keeps. Bing keeps no past links.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS gsc_surface_daily_totals (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL,
+        type TEXT NOT NULL,
+        date TEXT NOT NULL,
+        clicks INTEGER NOT NULL,
+        impressions INTEGER NOT NULL,
+        PRIMARY KEY (project_id, scope, type, date)
+      )`,
+      `CREATE TABLE IF NOT EXISTS gsc_surface_coverage (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL,
+        type TEXT NOT NULL,
+        covered_from TEXT NOT NULL,
+        covered_through TEXT NOT NULL,
+        synced_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, scope, type)
+      )`,
+      `CREATE TABLE IF NOT EXISTS gsc_ai_page_months (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        month TEXT NOT NULL,
+        page TEXT NOT NULL,
+        clicks INTEGER NOT NULL,
+        impressions INTEGER NOT NULL,
+        PRIMARY KEY (project_id, type, month, page)
+      )`,
+      `CREATE TABLE IF NOT EXISTS gsc_ai_page_reads (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        month TEXT NOT NULL,
+        covered_from TEXT NOT NULL,
+        covered_through TEXT NOT NULL,
+        synced_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, type, month)
+      )`,
+      `CREATE TABLE IF NOT EXISTS bing_link_syncs (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        first_synced_at TEXT NOT NULL,
+        synced_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS bing_linked_pages (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        link_count INTEGER NOT NULL,
+        first_listed_at TEXT NOT NULL,
+        links_read_at TEXT,
+        links_read_count INTEGER,
+        PRIMARY KEY (project_id, url)
+      )`,
+      `CREATE TABLE IF NOT EXISTS bing_inbound_links (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        anchor_text TEXT,
+        first_seen_at TEXT,
+        last_seen_at TEXT NOT NULL,
+        lost_at TEXT,
+        PRIMARY KEY (project_id, url, source_url)
+      )`,
+    ],
+  },
+  {
+    version: 250,
     name: 'create-project-notes',
     statements: [
       `CREATE TABLE IF NOT EXISTS project_notes (
@@ -6403,7 +6470,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 250,
+    version: 251,
     name: 'ga-page-metrics',
     statements: [
       `CREATE TABLE IF NOT EXISTS ga_page_windows (
@@ -6450,7 +6517,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 251,
+    version: 252,
     name: 'add-backlink-domain-ranks',
     statements: [
       `CREATE TABLE IF NOT EXISTS backlink_domain_ranks (
@@ -6467,7 +6534,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 252,
+    version: 253,
     name: 'gsc-report-days',
     statements: [
       `CREATE TABLE IF NOT EXISTS gsc_report_days (
@@ -6497,25 +6564,25 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 253,
+    version: 254,
     name: 'drop-gsc-ai-daily-totals',
-    // An earlier table for v252's report, which only v8 previews had. Its days are not
+    // An earlier table for v253's report, which only v8 previews had. Its days are not
     // copied: a saved day stands for its pages, countries and devices too, so the next
     // sync reads them all.
     statements: [`DROP TABLE IF EXISTS gsc_ai_daily_totals`],
   },
   {
-    version: 254,
+    version: 255,
     name: 'v8-preview-repair',
-    // v242 to v253 again. v8's own migrations took their numbers from 242 up,
+    // v242 to v254 again. v8's own migrations took their numbers from 242 up,
     // and each release on main that used one of those numbers moved them on, so
-    // v8 previews reached 253 under several numberings. Only versions above the
+    // v8 previews reached 254 under several numberings. Only versions above the
     // highest applied one run, so a database that opened a v8 preview skipped
     // some of main's, and one that ran main first skipped some of v8's.
     // Everywhere else their tables, columns and indexes exist: a no-op.
     statements: [],
     run: (db) => {
-      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 254)) {
+      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 255)) {
         runStatements(db, skipped.statements)
         skipped.run?.(db)
       }

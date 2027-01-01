@@ -1,3 +1,4 @@
+import * as google from '@canonry/canonry-integration-google'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import { gscCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
@@ -65,10 +66,12 @@ describe('gsc-sync does not inspect URLs', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     requested = []
+    vi.spyOn(google, 'fetchGscReport').mockResolvedValue({})
   })
 
   afterEach(() => {
     globalThis.fetch = originalFetch
+    vi.restoreAllMocks()
   })
 
   it('never calls the URL Inspection endpoint, even with pages that would rank', async () => {

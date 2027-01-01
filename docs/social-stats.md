@@ -8,25 +8,20 @@ Facebook Pages are the first platform. Other platforms plug into the same storag
 
 You need the Page's id and a Page access token whose app has two permissions, `read_insights` and `pages_read_engagement`. See Meta's guide to [access tokens](https://developers.facebook.com/docs/facebook-login/guides/access-tokens). If the Meta app requires proof of its secret, also send the app secret.
 
-```sh
-curl -X POST "$CANONRY_URL/api/v1/projects/<project>/social-stats/connect" \
-  -H "Authorization: Bearer $CANONRY_API_KEY" -H "Content-Type: application/json" \
-  -d @facebook-page.json
-```
-
-`facebook-page.json` holds the request, so the token stays out of your shell history:
+Put the key in a file, so it stays out of your shell history:
 
 ```json
-{
-  "platform": "facebook",
-  "accountId": "<page id>",
-  "credentials": { "accessToken": "<page access token>", "appSecret": "<optional app secret>" }
-}
+{ "accessToken": "<page access token>", "appSecret": "<optional app secret>" }
 ```
 
-Canonry checks that the token works and belongs to that Page before it saves anything. The token is stored in `~/.canonry/config.yaml` (`socialStats.connections`), never in the database, API answers or logs.
+```sh
+canonry social-stats connect <project> --platform facebook --account-id <page id> --credentials-file facebook-page.json
+canonry social-stats sync <project>
+```
 
-A project can connect several accounts. In an Advanced portfolio, add `targetKey` (a Property's stable key) to say which Property the account belongs to. Connecting the same account again replaces its key and Property and keeps its posts.
+Delete the file afterwards. Canonry checks that the token works and belongs to that Page before it saves anything. The token is stored in `~/.canonry/config.yaml` (`socialStats.connections`), never in the database, API answers or logs.
+
+A project can connect several accounts. In an Advanced portfolio, add `--target-key` (a Property's stable key) to say which Property the account belongs to. Connecting the same account again replaces its key and Property and keeps its posts.
 
 ## Keep the numbers up to date
 
@@ -38,26 +33,30 @@ canonry schedule set <project> --kind social-stats-sync --preset daily
 
 Sync daily. Platforms report a post's total since it went out and keep no history, so the numbers of a day without a sync cannot be recovered.
 
-An account's first sync reads the last 365 days of posts. Later syncs read the last 90 days again, or back to the newest stored post when that is older. `days` in the sync request, 1 to 730, overrides both. If an account's first sync asks for fewer days, the older posts are not read later on their own: ask for them with a larger `days`. A post older than the window keeps its last reading.
+An account's first sync reads the last 365 days of posts. Later syncs read the last 90 days again, or back to the newest stored post when that is older. `--days`, 1 to 730, overrides both. If an account's first sync asks for fewer days, the older posts are not read later on their own: ask for them with a larger `--days`. A post older than the window keeps its last reading.
 
 ## Read the numbers
+
+```sh
+canonry social-stats posts <project> --start 2026-12-01 --history
+```
 
 - **One reading per post and UTC day:** a second sync on the same day replaces that day's reading. A number the platform leaves out the second time keeps its earlier value.
 - **Totals, not daily counts:** each number counts everything since the post went out. The growth between two days is the difference between their readings.
 - **`null` is not zero:** it means the platform gave no number. `0` is a measured zero.
 - **Views and viewers:** `views` counts every time the post was seen, `viewers` the different people who saw it.
 
-`GET .../social-stats/posts?history=true` returns every reading. Without `history`, each post has only its latest one.
+`--history` adds every reading. Without it, each post has only its latest one.
 
-## API
+## Commands, API and agent tools
 
-| Task | Request |
-|---|---|
-| Connect | `POST /api/v1/projects/{name}/social-stats/connect` |
-| Accounts, last sync and stored posts | `GET /api/v1/projects/{name}/social-stats/status` |
-| Sync now | `POST /api/v1/projects/{name}/social-stats/sync` |
-| Posts and their numbers | `GET /api/v1/projects/{name}/social-stats/posts` |
-| Disconnect | `DELETE /api/v1/projects/{name}/social-stats/connections/{platform}/{accountId}` |
+| Task | CLI | API | MCP |
+|---|---|---|---|
+| Connect | `social-stats connect` | `POST /api/v1/projects/{name}/social-stats/connect` | not offered: it takes a key |
+| Accounts, last sync and stored posts | `social-stats status` | `GET /api/v1/projects/{name}/social-stats/status` | `canonry_social_stats_status` |
+| Sync now | `social-stats sync` | `POST /api/v1/projects/{name}/social-stats/sync` | `canonry_social_stats_sync` |
+| Posts and their numbers | `social-stats posts` | `GET /api/v1/projects/{name}/social-stats/posts` | `canonry_social_stats_posts` |
+| Disconnect | `social-stats disconnect` | `DELETE /api/v1/projects/{name}/social-stats/connections/{platform}/{accountId}` | not offered |
 
 Disconnecting removes the key and keeps the posts already read. Deleting the project deletes them.
 

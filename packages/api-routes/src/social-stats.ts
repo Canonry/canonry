@@ -21,6 +21,7 @@ import {
   quotaExceeded,
   runCancelled,
   shiftIsoCalendarDate,
+  shellQuote,
   socialPlatformLabel,
   socialPlatformSchema,
   socialStatsConnectRequestSchema,
@@ -102,6 +103,12 @@ const METRICS = {
 /** Zod issues without the values that failed: a connect body carries secrets. */
 function issuesWithoutValues(issues: ReadonlyArray<{ path: PropertyKey[]; message: string }>): Array<{ path: string; message: string }> {
   return issues.map(issue => ({ path: issue.path.map(String).join('.'), message: issue.message }))
+}
+
+/** Names the fields that are wrong in the message too, because a terminal prints only that. */
+function invalidRequest(message: string, error: { issues: ReadonlyArray<{ path: PropertyKey[]; message: string }> }): AppError {
+  const issues = issuesWithoutValues(error.issues)
+  return validationError(`${message} ${issues.map(issue => issue.path ? `${issue.path}: ${issue.message}.` : `${issue.message}.`).join(' ')}`, { issues })
 }
 
 /** An account's sync-run `sourceId` and audit entity. */
@@ -237,7 +244,7 @@ export async function socialStatsRoutes(app: FastifyInstance, opts: SocialStatsR
         reason: 'credential-storage-unavailable', integration: 'social-stats', remediation,
       })
     }
-    const remediation = 'Connect an account first.'
+    const remediation = `Run \`canonry social-stats connect ${shellQuote(projectName)} --platform facebook --account-id <id> --credentials-file <path>\`.`
     return integrationNotConnected(`No matching social account is connected to project "${projectName}". ${remediation}`, {
       reason: 'integration-not-connected', integration: 'social-stats', remediation,
     })
@@ -270,7 +277,7 @@ export async function socialStatsRoutes(app: FastifyInstance, opts: SocialStatsR
     const project = resolveProject(app.db, request.params.name)
     const parsed = socialStatsConnectRequestSchema.safeParse(request.body)
     if (!parsed.success) {
-      throw validationError('A connect request needs "platform", "accountId" and a "credentials" object (and an optional Property "targetKey").', { issues: issuesWithoutValues(parsed.error.issues) })
+      throw invalidRequest('A connect request needs "platform", "accountId" and a "credentials" object (and an optional Property "targetKey").', parsed.error)
     }
     const { platform, accountId, targetKey, credentials } = parsed.data
     const store = requireStore()
@@ -405,7 +412,7 @@ export async function socialStatsRoutes(app: FastifyInstance, opts: SocialStatsR
     const project = resolveProject(app.db, request.params.name)
     const parsed = socialStatsSyncRequestSchema.safeParse(request.body ?? {})
     if (!parsed.success) {
-      throw validationError(`A sync request takes an optional "platform", "accountId" and whole number of "days" from 1 to ${SOCIAL_STATS_MAX_SYNC_DAYS}.`, { issues: issuesWithoutValues(parsed.error.issues) })
+      throw invalidRequest(`A sync request takes an optional "platform", "accountId" and whole number of "days" from 1 to ${SOCIAL_STATS_MAX_SYNC_DAYS}.`, parsed.error)
     }
     const { platform, accountId, days } = parsed.data
     const selected = (opts.socialStatsCredentialStore?.list(project.id) ?? [])
@@ -440,7 +447,7 @@ export async function socialStatsRoutes(app: FastifyInstance, opts: SocialStatsR
   app.get<{ Params: { name: string }; Querystring: Record<string, string> }>('/projects/:name/social-stats/posts', async (request): Promise<SocialStatsPostsResponse> => {
     const project = resolveProject(app.db, request.params.name)
     const parsed = socialStatsPostsQuerySchema.safeParse(request.query)
-    if (!parsed.success) throw validationError('Invalid social posts query.', { issues: issuesWithoutValues(parsed.error.issues) })
+    if (!parsed.success) throw invalidRequest('Invalid social posts query.', parsed.error)
     const query = parsed.data
 
     const filters = [eq(socialPosts.projectId, project.id)]

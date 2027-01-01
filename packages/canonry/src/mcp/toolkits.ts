@@ -11,6 +11,7 @@ export const CANONRY_MCP_TIERS = [
   'bing',
   'ga',
   'web-analytics',
+  'social-stats',
   'gbp',
   // `ads` is deliberately OpenAI / ChatGPT Ads. Google Ads has its own
   // toolkit so an agent never mistakes the two provider surfaces.
@@ -45,6 +46,7 @@ export const CANONRY_MCP_TOOLKIT_NAMES = [
   'bing',
   'ga',
   'web-analytics',
+  'social-stats',
   'gbp',
   'ads',
   'google-ads',
@@ -117,6 +119,12 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
     title: 'Web analytics providers (Amplitude)',
     description: 'Read AI-referral counts a site\'s own analytics tool recorded (Amplitude first): by engine, day, source and landing page, with the AI share of all counted traffic, and run a sync when stored data is stale. For sites that do not run GA4. Connecting carries secrets and stays on the CLI and API.',
     whenToLoad: 'Load when a project uses Amplitude (or another connected web analytics provider) instead of GA4, to read or refresh its AI-referral visits and landing pages.',
+  },
+  {
+    name: 'social-stats',
+    title: 'Social post stats (Facebook Pages)',
+    description: 'Read how a project\'s own social posts did: views, viewers, clicks, reactions, comments and shares per post and day, and run a sync when stored numbers are stale. Facebook Pages first. Connecting carries secrets and stays on the CLI and API.',
+    whenToLoad: 'Load to see which of a project\'s own social posts worked, compare posts over time, or refresh their numbers.',
   },
   {
     name: 'gbp',
