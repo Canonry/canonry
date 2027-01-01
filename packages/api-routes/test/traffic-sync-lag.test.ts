@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -181,6 +181,13 @@ describe('traffic sync lag', () => {
 })
 
 describe('unrecovered skips', () => {
+  // An alert writes a gap's day with its year only in another year. The gaps here are in 2026, so the clock is too.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-01T12:00:00.000Z'))
+  })
+  afterEach(() => { vi.useRealTimers() })
+
   it('keeps failing after the watermark recovers, because a skip does not heal itself', async () => {
     // The regression this exists for: the sync that clamps past traffic also
     // advances the watermark, so one cycle later current lag looks perfectly
