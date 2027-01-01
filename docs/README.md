@@ -56,6 +56,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`bing-webmaster-setup.md`](bing-webmaster-setup.md) | current | operators | Bing Webmaster Tools setup with an API key or a sign-in, and usage |
 | [`google-analytics-setup.md`](google-analytics-setup.md) | current | operators | Google Analytics 4 setup with Google sign-in or a service account, and usage |
 | [`web-analytics.md`](web-analytics.md) | current | operators, engineers | Web analytics layer: AI-referral counts from a site's own analytics tool, privacy rules, adding a provider |
+| [`social-stats.md`](social-stats.md) | current | operators | Your own social posts and their numbers over time: connect a Facebook Page, sync, read |
 | [`web-analytics/amplitude.md`](web-analytics/amplitude.md) | current | operators | Amplitude setup: keys, region, tracked events, query plan and limits |
 | [`webflow-setup.md`](webflow-setup.md) | current | operators | Connect Webflow, collect SEO evidence, and release staged CMS items |
 | [`webflow-onboarding.md`](webflow-onboarding.md) | current | operators | Preview a Webflow collection schema and apply a blog mapping |

@@ -59,6 +59,7 @@ export const sections = {
     ['/webflow-onboarding', 'Webflow onboarding'], ['/webflow-setup', 'Webflow publishing'],
     ['/business-profile', 'Google Business Profile', 'skills/canonry/references/google-business-profile.md'],
     ['/google-business-posts-and-review-events', 'Posts & reviews'], ['/google-marketing', 'Google Ads & GTM'],
+    ['/social-stats', 'Social post stats'],
     ['/ads-workflows', 'Conversion workflows', 'skills/canonry/references/google-marketing.md'],
   ],
   'Self-hosting': [

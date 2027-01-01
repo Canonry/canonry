@@ -83,5 +83,10 @@ function refreshScope(db: DatabaseClient, projectId: string, kind: RefreshKind, 
         conn.provider, conn.targetKey ?? null, conn.revision ?? null, conn.connectedAt,
       ])).sort()]
     }
+    case RunKinds['social-stats-sync']:
+      // Every stored post names its account, so whichever accounts are connected
+      // when the sync starts are the right ones. Reading them here would drop a
+      // day's readings when config.yaml changes after the receipt is saved.
+      return null
   }
 }

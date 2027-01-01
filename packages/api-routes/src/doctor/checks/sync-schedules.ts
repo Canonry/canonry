@@ -11,7 +11,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { trafficSources } from '@canonry/canonry-db'
 import { calendarRecurrence } from '../../schedule-utils.js'
-import { adsConnection, bingConnection, gaConnection, gbpConnection, gscConnection, selectedGoogleMarketingConnection, webAnalyticsConnection } from './integration-sync.js'
+import { adsConnection, bingConnection, gaConnection, gbpConnection, gscConnection, selectedGoogleMarketingConnection, socialStatsConnection, webAnalyticsConnection } from './integration-sync.js'
 import {
   canPause,
   everRuns,
@@ -264,6 +264,7 @@ const REFRESHED_INTEGRATIONS = [
   { key: 'google-ads', label: 'Google Ads', jobs: [{ kind: SchedulableRunKinds['google-ads-sync'], data: 'Google Ads' }], connection: selectedGoogleMarketingConnection('googleAds') },
   { key: 'gtm', label: 'Tag Manager', jobs: [{ kind: SchedulableRunKinds['gtm-sync'], data: 'Tag Manager' }], connection: selectedGoogleMarketingConnection('gtm') },
   { key: 'web-analytics', label: 'web analytics', jobs: [{ kind: SchedulableRunKinds['web-analytics-sync'], data: 'web analytics' }], connection: webAnalyticsConnection },
+  { key: 'social-stats', label: 'social stats', jobs: [{ kind: SchedulableRunKinds['social-stats-sync'], data: 'social stats' }], connection: socialStatsConnection },
 ] as const
 
 /** Each integration by its connection rule (`integration-sync.ts`), with the jobs that rely on the combined refresh and the ones turned off. */

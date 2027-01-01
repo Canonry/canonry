@@ -9,6 +9,7 @@ import {
   MIN_PCT_BASE,
   GBP_REVIEWER_MATCH_HEADER,
   INTEGRATION_SCHEDULES_HEADER,
+  SCHEDULE_KINDS_HEADER,
   OPERATIONAL_LOG_FIELDS_HEADER,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
@@ -4120,6 +4121,10 @@ const routeCatalog: OpenApiOperation[] = [
       {
         name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: { type: 'string' },
         description: 'Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.',
+      },
+      {
+        name: SCHEDULE_KINDS_HEADER, in: 'header', required: false, schema: { type: 'string' },
+        description: 'Comma-separated schedule kinds the client knows. Integration kinds added after 7.200.0, such as social-stats-sync, are listed only when named here.',
       },
     ],
     responses: {
@@ -8299,6 +8304,128 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Stored AI-referral counts returned.', 'WebAnalyticsAiReferralsResponse'),
       400: errorResponse('Invalid range, limit, provider or Property; no provider connected; several providers or Property connections and none named; or no connection covers the Property.'),
       404: errorResponse('Project not found.'),
+    },
+  },
+
+  // Social stats: the project's own posts and their numbers (Facebook first).
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/social-stats/connect',
+    summary: 'Connect a social account whose own posts a project tracks',
+    description: 'Checks that the key works and belongs to accountId, then stores it in the host\'s config.yaml (never the database). Nothing is published: Canonry only reads. A project can connect several accounts. Connecting the same account again replaces its key and Property and keeps its posts. Facebook takes a Page access token with read_insights and pages_read_engagement as accessToken, and appSecret when the Meta app requires proof of it.',
+    tags: ['social-stats'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['platform', 'accountId', 'credentials'],
+            additionalProperties: false,
+            properties: {
+              platform: { type: 'string', description: 'The platform the account is on. Only facebook for now.' },
+              accountId: { type: 'string', description: 'The platform\'s id for the account: a Facebook Page id.' },
+              targetKey: { type: 'string', description: 'Stable key of the Property the account belongs to. Omit for the whole project.' },
+              credentials: { type: 'object', additionalProperties: stringSchema, description: 'Secrets by name. Facebook: accessToken, and optionally appSecret.' },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Connected; the key was checked with the platform.', 'SocialStatsConnectResponse'),
+      400: errorResponse('Invalid request, a platform Canonry cannot read, unknown Property, wrong or missing credential names, a refused key or one of another account, or credential storage unavailable.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).'),
+      429: errorResponse('The platform\'s rate limit is used up.'),
+      502: errorResponse('The platform could not be reached or answered with an error.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/social-stats/connections/{platform}/{accountId}',
+    summary: 'Disconnect a social account from a project',
+    description: 'Removes the account\'s stored key. Its posts and readings stay, because platforms give no past numbers back; deleting the project deletes them. Idempotent: disconnected is false when the account was not connected.',
+    tags: ['social-stats'],
+    parameters: [
+      nameParameter,
+      { name: 'platform', in: 'path', required: true, description: 'The platform the account is on.', schema: stringSchema },
+      { name: 'accountId', in: 'path', required: true, description: 'The platform\'s id for the account.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Disconnected.', 'SocialStatsDisconnectResponse'),
+      400: errorResponse('Unknown platform.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/social-stats/status',
+    summary: 'Connected social accounts, last sync and stored posts',
+    description: 'One entry per connected account. Secrets are never returned. Stored data only.',
+    tags: ['social-stats'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Accounts returned.', 'SocialStatsStatusResponse'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/social-stats/sync',
+    summary: 'Read connected social accounts\' posts and their numbers',
+    description: 'Runs one social-stats-sync run per account and waits for it. Every post in the window is stored with its totals as that UTC day\'s reading; a second sync on the same day replaces the day\'s reading, except for a number the platform left out. Without days, an account\'s first sync reads posts of the last 365 days and later ones the last 90, or back to the newest stored post when that is older. Omit platform and accountId to sync every account. A failure carries the failed run id in details.runId and the accounts that synced in details.completed.',
+    tags: ['social-stats'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              platform: { type: 'string', description: 'Sync only this platform\'s accounts.' },
+              accountId: { type: 'string', description: 'Sync only this account.' },
+              days: { type: 'integer', minimum: 1, maximum: 730, description: 'Read posts published in the last N days.' },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Every account asked for synced.', 'SocialStatsSyncResponse'),
+      400: errorResponse('Invalid request, no connected account matches, or a refused key (details.reason social-stats-reconnect or social-stats-permission).'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: the run was cancelled, or its account disconnected, during the sync (details.reason); it stored nothing. CONFLICT: the accounts in config.yaml cannot be read, or a scheduled refresh is no longer current.'),
+      429: errorResponse('The platform\'s rate limit is used up.'),
+      502: errorResponse('The platform could not be reached or answered with an error.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/social-stats/posts',
+    summary: 'Read stored social posts and their numbers',
+    description: 'Stored data only: no platform call. Newest post first, each with its latest reading; history=true adds one reading per synced UTC day. Counts are totals since the post went out, so the growth between two days is the difference between their readings. null is a number the platform did not give, never zero. Posts of an account that was disconnected are included unless targetKey is set.',
+    tags: ['social-stats'],
+    parameters: [
+      nameParameter,
+      { name: 'platform', in: 'query', description: 'Only this platform.', schema: stringSchema },
+      { name: 'accountId', in: 'query', description: 'Only this account.', schema: stringSchema },
+      { name: 'targetKey', in: 'query', description: 'Only the accounts connected for this Property.', schema: stringSchema },
+      { name: 'startDate', in: 'query', description: 'Inclusive UTC publish date (YYYY-MM-DD).', schema: stringSchema },
+      { name: 'endDate', in: 'query', description: 'Inclusive UTC publish date (YYYY-MM-DD).', schema: stringSchema },
+      { name: 'limit', in: 'query', description: 'Posts returned, default 100. total counts them all.', schema: { type: 'integer', minimum: 1, maximum: 1000 } },
+      { name: 'history', in: 'query', description: 'true adds every stored reading of each post.', schema: { type: 'string', enum: ['true', 'false'] } },
+    ],
+    responses: {
+      200: jsonResponse('Stored posts returned.', 'SocialStatsPostsResponse'),
+      400: errorResponse('Invalid query, unknown Property, or no account connected and no post stored.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).'),
     },
   },
 

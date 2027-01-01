@@ -145,6 +145,7 @@ const INTEGRATION_SYNC_KINDS: ReadonlySet<string> = new Set<RunKind>([
   RunKinds['google-ads-sync'],
   RunKinds['gtm-sync'],
   RunKinds['web-analytics-sync'],
+  RunKinds['social-stats-sync'],
 ])
 
 const overviewRunColumns = {
