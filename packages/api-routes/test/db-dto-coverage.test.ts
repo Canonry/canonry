@@ -782,7 +782,8 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: gscSearchDataDtoSchema,
     internal: {
-      id: 'Surrogate key.',
+      rowId: 'Surrogate key.',
+      id: 'Former surrogate key, written only by older versions.',
       projectId: 'Implied by the route scope.',
       syncRunId: 'Internal join key.',
       createdAt: 'Row creation timestamp.',
@@ -1337,6 +1338,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
   crawlerEventsHourly: {
     kind: 'internal-only',
     reason: 'Hourly rollup consumed via /traffic/events composite, not directly mapped to a DTO.',
+  },
+  trafficVerificationManifests: {
+    kind: 'internal-only',
+    reason: 'Each verification manifest once, joined into the provenance served by /traffic/events, not directly mapped to a DTO.',
   },
   crawlerVerificationManifestsHourly: {
     kind: 'internal-only',

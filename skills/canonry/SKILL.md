@@ -233,7 +233,7 @@ Opaque escaped payloads containing secret assignments are omitted when safe
 partial masking cannot be guaranteed; correlate their retained error codes and IDs.
 
 File-backed hosts retain runtime logs in SQLite across restarts, bounded to
-10,000 events and seven days. In-memory hosts report `retention: "process"`.
+100,000 events and seven days. In-memory hosts report `retention: "process"`.
 Filter by `actor`, `requestId`, `runId`, `projectId`, `module`, `level`, or an
 inclusive `since`/`until` interval. Keep filters unchanged when resuming an
 opaque cursor; retention eviction can invalidate it. Inspect `retentionPolicy`,

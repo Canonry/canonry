@@ -153,7 +153,7 @@ test.each([
   expect(screen.getByRole('heading', { name: 'Inspection log' })).toBeTruthy()
   if (access.apiKey?.projectId) {
     // The site belongs to the whole account, so a project writer sees no row to change it.
-    expect(within(screen.getByRole('region', { name: 'Setup' })).getAllByRole('button').map(row => row.textContent)).toEqual(['Import30 days', 'Connectionexample.comAuthorized'])
+    expect(within(screen.getByRole('region', { name: 'Setup' })).getAllByRole('button').map(row => row.textContent)).toEqual(['ImportAll new days', 'Connectionexample.comAuthorized'])
     fireEvent.click(screen.getByRole('button', { name: /^Import/ }))
     expect(screen.getByRole('button', { name: 'Queue sync' }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByText('Ask an administrator to select a Search Console property.')).toBeTruthy()

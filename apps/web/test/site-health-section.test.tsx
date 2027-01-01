@@ -529,6 +529,21 @@ test('leads with the score view, truthful numbers row, and an explicit disabled 
   })).toBe(false)
 })
 
+test('an old scan keeps its figures, and says why it has no map', () => {
+  const queryClient = makeClient()
+  const linksRemovedAt = '2026-12-01T00:00:00.000Z'
+  seedRun(queryClient, 'run_1', { ...summary('run_1', 42), linksRemovedAt }, {
+    layout: { state: 'unavailable', version: null, reason: 'details-unavailable' }, linksRemovedAt, nodes: [], edges: [],
+  })
+  renderSection(queryClient)
+
+  const strip = numbersStrip()
+  expect(within(strip).getByText('of 42 found')).not.toBeNull()
+  expect(within(strip).queryByRole('tab', { name: /of 42 found/ })).toBeNull()
+  fireEvent.click(within(strip).getByRole('button', { name: 'Pages scanned' }))
+  expect(screen.getByRole('tooltip').textContent).toMatch(/The map is kept for recent scans only\.$/)
+})
+
 test('a scan whose pages and links did not load says so, never that its links were not checked', async () => {
   let failing = true
   let release!: () => void

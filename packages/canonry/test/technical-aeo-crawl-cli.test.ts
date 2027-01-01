@@ -942,6 +942,15 @@ describe('crawl reads from a scan that stopped at its budget', () => {
     expect(output).not.toContain('Partial crawl')
   })
 
+  it('says an old scan no longer keeps its links', async () => {
+    const removed = { ...neighbors(true), outbound: [], linksRemovedAt: '2026-12-01T00:00:00.000Z' }
+    mocked.getTechnicalAeoInternalLinkNeighbors.mockResolvedValue(removed)
+    mocked.getTechnicalAeoInternalLinks.mockResolvedValue({ ...removed, total: 0, nextCursor: null, edges: [] })
+    const note = ['Canonry keeps links for recent scans only, and has removed them for this one. Its pages and scores are still stored.']
+    expect(await captureConsole(() => technicalAeoLinkNeighbors('acme', { nodeKey: 'home' }))).toEqual(note)
+    expect(await captureConsole(() => technicalAeoInternalLinks('acme', {}))).toEqual(note)
+  })
+
   it('adds the caveat to page, structure, and link lists, empty or not', async () => {
     const partial = { project: 'acme', hasCrawlData: true, runId: 'run-1', complete: false, termination: 'max-pages', nextCursor: null }
     mocked.getTechnicalAeoCrawlPages.mockResolvedValue({

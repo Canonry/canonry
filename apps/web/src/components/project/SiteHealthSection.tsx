@@ -2528,9 +2528,11 @@ export function SiteHealthSection({
   const displayedPagesAudited = hasScoreData && score ? score.pagesAudited : (crawl?.counts.pagesFetched ?? 0)
   const displayedPagesDiscovered = hasScoreData && score ? score.pagesDiscovered : (crawl?.counts.pagesDiscovered ?? 0)
 
-  const pagesCheckedText = crawl?.counts.pagesFetched != null
-    ? `Pages checked: ${metricValue(crawl.counts.pagesFetched)}. How many of the pages it found this scan actually loaded.`
-    : 'How many of the pages it found this scan actually loaded.'
+  const pagesCheckedText = [
+    ...(crawl?.counts.pagesFetched != null ? [`Pages checked: ${metricValue(crawl.counts.pagesFetched)}.`] : []),
+    'How many of the pages it found this scan actually loaded.',
+    ...(crawl?.linksRemovedAt ? ['The map is kept for recent scans only.'] : []),
+  ].join(' ')
 
   const handleMetricKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: PrimaryView) => {
     if (!graphReady) return

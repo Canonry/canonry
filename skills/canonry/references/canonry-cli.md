@@ -665,7 +665,7 @@ cnry agent-readiness issue-pages <project> --issue-id <id> [--run-id <id>] [--si
 # Site structure and links
 cnry agent-readiness structure <project> [--run-id <id>] [--site <domain>] [--parent-path <path>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # one level of one site's path hierarchy (the main domain unless --site names another)
 cnry agent-readiness links <project> [--run-id <id>] [--source-url <url>] [--target-url <url>] [--followable|--nofollow] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # bounded internal-link edges
-cnry agent-readiness neighbors <project> (--node-key <key>|--url <url>) [--run-id <id>] [--limit <n>] [--format json]   # bounded inbound/outbound neighborhood of one page
+cnry agent-readiness neighbors <project> (--node-key <key>|--url <url>) [--run-id <id>] [--limit <n>] [--format json]   # bounded inbound/outbound neighborhood of one page; `linksRemovedAt` means this old scan no longer keeps its links, not that it has none
 cnry agent-readiness dead-links <project> [--run-id <id>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # disabled unless the run opted in
 cnry agent-readiness graph <project> [--run-id <id>] [--link-kind all|content|template] [--max-nodes <n>] [--max-edges <n>] [--format json]
 cnry agent-readiness subgraph <project> [--run-id <id>] [--node-key <key>|--url <url>] [--hops <n>] [--max-nodes <n>] [--max-edges <n>] [--format json]   # focused semantic graph (MCP defaults to 25 nodes / 50 edges)
@@ -1274,7 +1274,7 @@ cnry google sync <project> --days 30 --full --wait     # full sync with wait
 # of a finished one holds its startedAt, finishedAt, error and syncSummary.
 # `inspect-sitemap` and `discover-sitemaps` do the same, and a partial
 # inspection says why some pages failed.
-# `--full` re-fetches 480 days (GSC's 16-month retention ceiling) and is also the
+# `--full` re-fetches 500 days (GSC's 16-month retention ceiling) and is also the
 # BACKFILL path: it repopulates the accurate per-query totals (`dimensions:
 # ['date','query']`, no `page` fan-out) and the property daily totals for the
 # whole retained window, not just recent days. Run it once per project after
@@ -2497,7 +2497,7 @@ returns `{entries,nextCursor,truncated,dropped,retention,retentionPolicy,capture
 with an instance-wide `logs.read` grant (or wildcard). Only allowlisted
 diagnostic metadata and sanitized messages are exposed, including application
 and HTTP failures. File-backed hosts retain logs across restarts, capped at
-10,000 events and seven days; in-memory hosts report process retention. Raw
+100,000 events and seven days; in-memory hosts report process retention. Raw
 request/response bodies, headers, cookies, provider payloads, and stacks are
 excluded. Cursors bind the store and filters; expired or mismatched cursors
 return a validation error. Inspect retention/loss counters before assuming

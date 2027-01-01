@@ -99,6 +99,31 @@ const REVIEWED_DATA_STATEMENTS: ReadonlyMap<number, readonly RegExp[]> = new Map
   [241, [
     /^CREATE TRIGGER IF NOT EXISTS site_crawl_requests_require_run_(insert|update) BEFORE \1 ON site_crawl_run_requests WHEN NEW\.run_id IS NULL BEGIN SELECT RAISE\(ABORT, 'Site crawl request requires a run'\); END$/i,
   ]],
+  // v250 rebuilds the two manifest tables with the same columns, keys and
+  // cascades, stored once (WITHOUT ROWID). Every row is copied; a manifest is
+  // left null only where the new table now holds the same text. An older binary
+  // reads null there as a manifest without source and version, and keeps every
+  // hit count. The dropped indexes change no result.
+  // verification-manifests-migration.test.ts proves rows, writes and cascades.
+  [250, [
+    /^INSERT OR IGNORE INTO traffic_verification_manifests \(id, manifest_json\) SELECT manifest_id, manifest_json FROM (crawler|ai_user_fetch)_verification_manifests_hourly WHERE manifest_json IS NOT NULL AND manifest_json <> 'null' GROUP BY manifest_id$/i,
+    /^DROP TABLE IF EXISTS (crawler|ai_user_fetch)_verification_manifests_hourly_v250$/i,
+    /^CREATE TABLE (crawler|ai_user_fetch)_verification_manifests_hourly_v250 \(.+ON DELETE CASCADE \) WITHOUT ROWID$/i,
+    /^INSERT INTO (crawler|ai_user_fetch)_verification_manifests_hourly_v250 \(([a-z_, ]+), manifest_json, hits, created_at, updated_at\) SELECT \2, CASE WHEN manifest_json = \(SELECT m\.manifest_json FROM traffic_verification_manifests m WHERE m\.id = manifest_id\) THEN NULL ELSE manifest_json END, hits, created_at, updated_at FROM \1_verification_manifests_hourly ORDER BY \2$/i,
+    /^DROP TABLE (crawler|ai_user_fetch)_verification_manifests_hourly$/i,
+    /^ALTER TABLE (crawler|ai_user_fetch)_verification_manifests_hourly_v250 RENAME TO \1_verification_manifests_hourly$/i,
+    /^DROP INDEX IF EXISTS idx_[a-z_]+$/i,
+  ]],
+  // v251 copies every Search Console row without its random id, which no read
+  // needs. The nullable id column stays, so an older writer still inserts, and
+  // row_id fills itself.
+  [251, [
+    /^DROP TABLE IF EXISTS gsc_search_data_v251$/i,
+    /^CREATE TABLE gsc_search_data_v251 \( row_id INTEGER PRIMARY KEY, id TEXT, .+\)$/i,
+    /^INSERT INTO gsc_search_data_v251 \(([a-z_, ]+)\) SELECT \1 FROM gsc_search_data$/i,
+    /^DROP TABLE gsc_search_data$/i,
+    /^ALTER TABLE gsc_search_data_v251 RENAME TO gsc_search_data$/i,
+  ]],
 ])
 
 test(`every migration after v${DOWNGRADE_BASELINE} has additive schema or reviewed data changes (downgrade-safe)`, () => {
@@ -286,15 +311,15 @@ const RUN_HOOK_ALLOWLIST: ReadonlySet<number> = new Set([
   244,
   // v245 adds one more nullable inspection column in the same guarded way.
   245,
-  // v253 adds only nullable columns to v249's two tables, which older writers
-  // omit. The hook skips a database that has yet to make them (see v255).
-  253,
-  // v254 moves the days of tables that only v8 previews had, and drops those.
+  // v256 adds only nullable columns to v249's two tables, which older writers
+  // omit. The hook skips a database that has yet to make them (see v258).
+  256,
+  // v257 moves the days of tables that only v8 previews had, and drops those.
   // No release reads them, so none misses them.
-  254,
-  // v255 runs v242-v254 again and nothing else, for a database that skipped
+  257,
+  // v258 runs v242-v257 again and nothing else, for a database that skipped
   // some of them. Each is reviewed above under its own version and safe to repeat.
-  255,
+  258,
 ])
 
 test(`migrations after v${DOWNGRADE_BASELINE} define no run() hook unless explicitly allowlisted`, () => {

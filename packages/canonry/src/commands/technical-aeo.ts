@@ -301,6 +301,8 @@ export async function showCrawlGraph(project: string, selection: CrawlGraphSelec
   const graph = await getClient().getSiteHealthGraph(project, selection)
   if (isMachineFormat(format)) return printJson(graph)
   console.log(`Agent Readiness graph for ${project} · ${graph.runId ?? 'no scan'} · ${graph.layout.state}`)
+  const removed = linksRemovedNote(graph)
+  if (removed) return console.log(removed)
   console.log(`${graph.nodes.length} of ${graph.totalNodes} pages · ${graph.edges.length} of ${graph.totalEdges} links · ${graph.linkKind}`)
   for (const node of graph.nodes) console.log(`  ${node.nodeKey}  ${node.url}`)
 }
@@ -320,7 +322,7 @@ export async function technicalAeoSubgraph(
     return
   }
   if (res.state !== 'ready') {
-    console.log(`Agent Readiness subgraph details are unavailable for crawl ${res.runId ?? '-'}.`)
+    console.log(`Agent Readiness subgraph details are unavailable for crawl ${res.runId ?? '-'}. ${RECENT_LINKS_ONLY}`)
     return
   }
   const focus = res.focusUrl ?? res.focusNodeKey ?? 'crawl root'
@@ -351,7 +353,7 @@ export async function technicalAeoPath(
     return
   }
   if (res.state === 'details-unavailable') {
-    console.log(`Agent Readiness path details are unavailable for crawl ${res.runId ?? '-'}.`)
+    console.log(`Agent Readiness path details are unavailable for crawl ${res.runId ?? '-'}. ${RECENT_LINKS_ONLY}`)
     return
   }
   if (res.state === 'unreachable') {
@@ -389,7 +391,8 @@ export async function technicalAeoChanges(
     return
   }
   if (res.state === 'unavailable') {
-    console.log(`Agent Readiness changes unavailable: ${res.reason.replaceAll('-', ' ')}.`)
+    const hint = res.reason === 'details-unavailable' && opts.scope !== 'pages' ? ` ${RECENT_LINKS_ONLY} Use --scope pages to compare pages.` : ''
+    console.log(`Agent Readiness changes unavailable: ${res.reason.replaceAll('-', ' ')}.${hint}`)
     return
   }
   if (res.state === 'incompatible') {
@@ -431,6 +434,13 @@ function formatSiteHealthChangeRecord(record: SiteHealthChangeRecordDto): string
  * page or link the list leaves out may exist beyond what was crawled. Null for
  * a complete crawl, and for a server too old to report completeness.
  */
+const RECENT_LINKS_ONLY = 'Links are kept for recent scans only.'
+
+/** An old scan keeps its pages but not its links, so an empty list there is not a finding. */
+function linksRemovedNote(res: { linksRemovedAt?: string }): string | null {
+  return res.linksRemovedAt ? 'Canonry keeps links for recent scans only, and has removed them for this one. Its pages and scores are still stored.' : null
+}
+
 function partialCrawlNote(res: { hasCrawlData: boolean; complete?: boolean; termination?: string | null }): string | null {
   if (!res.hasCrawlData || res.complete !== false) return null
   return `Partial crawl (${res.termination ?? 'incomplete'}): pages and links beyond the crawl budget were not observed, so a missing page or link is not proof it does not exist.`
@@ -639,6 +649,7 @@ export async function technicalAeoInternalLinks(
       runId: res.runId,
       complete: res.complete,
       termination: res.termination,
+      ...(res.linksRemovedAt ? { linksRemovedAt: res.linksRemovedAt } : {}),
       total: res.total,
       nextCursor: res.nextCursor,
     }, res.edges.map((edge) => ({ project, runId: res.runId, ...edge })))
@@ -646,6 +657,11 @@ export async function technicalAeoInternalLinks(
   }
   if (opts.format === 'json') {
     printJson(res)
+    return
+  }
+  const removed = linksRemovedNote(res)
+  if (removed) {
+    console.log(removed)
     return
   }
   const note = partialCrawlNote(res)
@@ -670,6 +686,11 @@ export async function technicalAeoLinkNeighbors(
   const res = await getClient().getTechnicalAeoInternalLinkNeighbors(project, opts)
   if (isMachineFormat(opts.format)) {
     printJson(res)
+    return
+  }
+  const removed = linksRemovedNote(res)
+  if (removed) {
+    console.log(removed)
     return
   }
   const title = res.url ?? res.nodeKey ?? 'page'

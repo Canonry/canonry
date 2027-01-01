@@ -94,8 +94,8 @@ const LAYOUT_UNAVAILABLE_COPY: Record<SiteCrawlGraphLayoutUnavailableReason, { h
     detail: 'This scan has no map yet. Run a new scan to create one.',
   },
   'details-unavailable': {
-    heading: 'No map yet',
-    detail: 'This scan has no map yet. Run a new scan to create one.',
+    heading: 'No map for this scan',
+    detail: 'Maps are kept for recent scans only. Open a newer scan or run one.',
   },
   'empty-crawl': {
     heading: 'No pages to map',

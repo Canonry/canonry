@@ -163,7 +163,7 @@ function GscWorkspace({ projectName, projectDomain, refreshNonce, onSiteChange }
   const [inspectionResult, setInspectionResult] = useState<ApiGscInspection | null>(null)
   const [selectedProperty, setSelectedProperty] = useState('')
   const [inspectionUrl, setInspectionUrl] = useState('')
-  const [syncDays, setSyncDays] = useState('30')
+  const [syncDays, setSyncDays] = useState('')
   const [fullSync, setFullSync] = useState(false)
   const performance = useGscPerformance(projectName)
   const [inspectionFind, setInspectionFind] = useState('')
@@ -609,7 +609,7 @@ function GscWorkspace({ projectName, projectDomain, refreshNonce, onSiteChange }
         projectName,
         projectLabel: projectName,
         opts: {
-          days: parseInt(syncDays, 10) || undefined,
+          days: fullSync ? undefined : parseInt(syncDays, 10) || undefined,
           full: fullSync || undefined,
         },
       })
@@ -978,14 +978,14 @@ function GscWorkspace({ projectName, projectDomain, refreshNonce, onSiteChange }
                     </div>
                   </SettingRow>
                 )}
-                <SettingRow name="Import" value={`${syncDays || '0'} days`} quiet={fullSync ? 'Replaces imported rows' : undefined}
+                <SettingRow name="Import" value={fullSync ? 'All 16 months' : syncDays ? `${syncDays} ${syncDays === '1' ? 'day' : 'days'}` : 'All new days'} quiet={fullSync ? 'Replaces imported rows' : undefined}
                   open={openSetup === 'import'} onToggle={open => setOpenSetup(open ? 'import' : null)}>
                   <Fields>
                     <Field label="Days" third>
-                      <input type="number" min="1" value={syncDays} onChange={(e) => setSyncDays(e.target.value)} />
+                      <input type="number" min="1" placeholder="All new" disabled={fullSync} value={fullSync ? '' : syncDays} onChange={(e) => setSyncDays(e.target.value)} />
                     </Field>
                   </Fields>
-                  <Tick label="Replace existing imported rows for these days" checked={fullSync} onChange={setFullSync} />
+                  <Tick label="Read all 16 months again" checked={fullSync} onChange={setFullSync} />
                   <div className="flex flex-wrap items-center gap-3">
                     <Button type="button" size="lg" disabled={triggerGscSyncMutation.isPending || !gscConn.propertyId} onClick={asyncHandler(handleSync)}>
                       {triggerGscSyncMutation.isPending ? 'Queueing…' : 'Queue sync'}

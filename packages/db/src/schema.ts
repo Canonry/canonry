@@ -1405,7 +1405,10 @@ export const googleConnections = sqliteTable('google_connections', {
 ])
 
 export const gscSearchData = sqliteTable('gsc_search_data', {
-  id: text('id').primaryKey(),
+  /** SQLite's own row number, so it takes no space. */
+  rowId: integer('row_id').primaryKey(),
+  /** Empty since migration 251: only an older version fills it. */
+  id: text('id'),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   syncRunId: text('sync_run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
   date: text('date').notNull(),
@@ -1420,7 +1423,6 @@ export const gscSearchData = sqliteTable('gsc_search_data', {
   createdAt: text('created_at').notNull(),
 }, (table) => [
   index('idx_gsc_search_project_date').on(table.projectId, table.date),
-  index('idx_gsc_search_query').on(table.query),
   index('idx_gsc_search_run').on(table.syncRunId),
 ])
 
@@ -1595,7 +1597,6 @@ export const gscQueryDailyTotals = sqliteTable('gsc_query_daily_totals', {
   createdAt: text('created_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_gsc_query_daily_totals_project_date_query').on(table.projectId, table.date, table.query),
-  index('idx_gsc_query_daily_totals_project_date').on(table.projectId, table.date),
   index('idx_gsc_query_daily_totals_query').on(table.query),
   index('idx_gsc_query_daily_totals_run').on(table.syncRunId),
 ])
@@ -1823,6 +1824,8 @@ export const siteCrawlSnapshots = sqliteTable('site_crawl_snapshots', {
    * their sites: it covered the main domain only.
    */
   sites: text('sites', { mode: 'json' }).$type<SiteCrawlSiteDto[]>(),
+  /** When `removeOldCrawlLinks` deleted this scan's links and map. Its pages, scores and findings stay. */
+  linksRemovedAt: text('links_removed_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 }, (table) => [
@@ -2066,7 +2069,6 @@ export const siteCrawlGraphNodes = sqliteTable('site_crawl_graph_nodes', {
 }, (table) => [
   uniqueIndex('idx_site_crawl_graph_nodes_attempt_node').on(table.projectId, table.runId, table.attemptId, table.nodeKey),
   uniqueIndex('idx_site_crawl_graph_nodes_attempt_rank').on(table.projectId, table.runId, table.attemptId, table.sampleRank),
-  index('idx_site_crawl_graph_nodes_read').on(table.projectId, table.runId, table.attemptId, table.sampleRank),
   check('site_crawl_graph_nodes_rank_check', sql`${table.sampleRank} >= 0`),
   foreignKey({
     name: 'site_crawl_graph_nodes_layout_fk',
@@ -2103,7 +2105,6 @@ export const siteCrawlGraphEdges = sqliteTable('site_crawl_graph_edges', {
 }, (table) => [
   uniqueIndex('idx_site_crawl_graph_edges_attempt_edge').on(table.projectId, table.runId, table.attemptId, table.edgeKey),
   uniqueIndex('idx_site_crawl_graph_edges_attempt_rank').on(table.projectId, table.runId, table.attemptId, table.sampleRank),
-  index('idx_site_crawl_graph_edges_read').on(table.projectId, table.runId, table.attemptId, table.sampleRank),
   // These FKs otherwise make a layout cascade scan graph edges once per node.
   index('idx_site_crawl_graph_edges_source_node').on(table.projectId, table.runId, table.attemptId, table.sourceNodeKey),
   index('idx_site_crawl_graph_edges_target_node').on(table.projectId, table.runId, table.attemptId, table.targetNodeKey),
@@ -2574,8 +2575,6 @@ export const gaTrafficSnapshots = sqliteTable('ga_traffic_snapshots', {
   syncedAt: text('synced_at').notNull(),
   syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
 }, (table) => [
-  index('idx_ga_traffic_project_date').on(table.projectId, table.date),
-  index('idx_ga_traffic_page').on(table.landingPage),
   index('idx_ga_traffic_page_normalized').on(table.projectId, table.date, table.landingPageNormalized),
   index('idx_ga_traffic_run').on(table.syncRunId),
 ])
@@ -2681,8 +2680,6 @@ export const gaAcquisitionDaily = sqliteTable('ga_acquisition_daily', {
     table.hostName,
     table.landingPage,
   ),
-  index('idx_ga_acquisition_daily_project_date').on(table.projectId, table.date),
-  index('idx_ga_acquisition_daily_project_channel').on(table.projectId, table.date, table.channelGroup),
   index('idx_ga_acquisition_daily_project_page').on(table.projectId, table.date, table.landingPageNormalized),
   check('chk_ga_acquisition_daily_sessions', sql`${table.sessions} >= 0`),
   index('idx_ga_acquisition_daily_run').on(table.syncRunId),
@@ -2716,9 +2713,7 @@ export const gaLeadEventsDaily = sqliteTable('ga_lead_events_daily', {
     table.landingPage,
     table.attributionScope,
   ),
-  index('idx_ga_lead_events_daily_project_date').on(table.projectId, table.date),
   index('idx_ga_lead_events_daily_project_channel').on(table.projectId, table.date, table.channelGroup),
-  index('idx_ga_lead_events_daily_project_event').on(table.projectId, table.date, table.eventName),
   index('idx_ga_lead_events_daily_project_page').on(table.projectId, table.date, table.landingPageNormalized),
   check('chk_ga_lead_events_daily_count', sql`${table.eventCount} >= 0`),
   check(
@@ -3390,6 +3385,12 @@ export const crawlerEventsHourly = sqliteTable('crawler_events_hourly', {
   index('idx_crawler_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
+/** Each IP-range list or signing key that verified traffic, stored once. The hourly rows name it by id. */
+export const trafficVerificationManifests = sqliteTable('traffic_verification_manifests', {
+  id: text('id').primaryKey(),
+  manifestJson: text('manifest_json', { mode: 'json' }).$type<TrafficVerificationManifest>().notNull(),
+})
+
 // Provenance for the classifier manifests represented within one crawler
 // rollup. Kept in an additive sidecar so older writers can continue to upsert
 // the parent table using its original composite conflict target.
@@ -3402,6 +3403,7 @@ export const crawlerVerificationManifestsHourly = sqliteTable('crawler_verificat
   pathNormalized: text('path_normalized').notNull(),
   status: integer('status').notNull(),
   manifestId: text('manifest_id').notNull(),
+  /** Null since migration 250: read `trafficVerificationManifests`. Older rows and versions fill it. */
   manifestJson: text('manifest_json', { mode: 'json' }).$type<TrafficVerificationManifest | null>(),
   hits: integer('hits').notNull().default(0),
   createdAt: text('created_at').notNull(),
@@ -3510,6 +3512,7 @@ export const aiUserFetchVerificationManifestsHourly = sqliteTable('ai_user_fetch
   pathNormalized: text('path_normalized').notNull(),
   status: integer('status').notNull(),
   manifestId: text('manifest_id').notNull(),
+  /** Null since migration 250: read `trafficVerificationManifests`. Older rows and versions fill it. */
   manifestJson: text('manifest_json', { mode: 'json' }).$type<TrafficVerificationManifest | null>(),
   hits: integer('hits').notNull().default(0),
   createdAt: text('created_at').notNull(),

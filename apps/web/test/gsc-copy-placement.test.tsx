@@ -2,7 +2,7 @@ import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import type { GscCoverageSummaryDto } from '@canonry/canonry-contracts'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 // Recharts is irrelevant here and expensive to render; this suite is about
 // WHERE explanatory copy lives, not about the chart.
@@ -57,13 +57,18 @@ const COVERAGE: GscCoverageSummaryDto = {
  */
 function renderSection({ connected, googleConfigured = true, viewer = false }: { connected: boolean; googleConfigured?: boolean; viewer?: boolean }) {
   const settingsRead = vi.fn()
+  const syncs: unknown[] = []
   const signedIn = {
     id: 'gsc-1', domain: 'example.com', connectionType: 'gsc', propertyId: null, scopes: [],
     createdAt: '2026-07-01T00:00:00.000Z', updatedAt: '2026-07-04T00:00:00.000Z',
   }
   let connections: object[] = connected ? [{ ...signedIn, propertyId: 'sc-domain:example.com', sitemapUrl: 'https://example.com/sitemap.xml' }] : []
-  const restoreFetch = mockFetch((url) => {
+  const restoreFetch = mockFetch((url, init) => {
     const path = pathOf(url)
+    if (path.endsWith('/google/gsc/sync')) {
+      syncs.push(JSON.parse(String(init?.body)))
+      return jsonResponse({ error: { code: 'VALIDATION_ERROR', message: 'Not in this test.' } }, 400)
+    }
     if (path.split('?')[0]?.endsWith('/runs')) return jsonResponse([])
     if (path === '/api/v1/settings') {
       settingsRead()
@@ -111,7 +116,7 @@ function renderSection({ connected, googleConfigured = true, viewer = false }: {
       </AccountProvider>
     </QueryClientProvider>,
   )
-  return { ...result, settingsRead }
+  return { ...result, settingsRead, syncs }
 }
 
 /**
@@ -157,6 +162,27 @@ test('a setup row says what its choice does once it is open, as every settings r
   fireEvent.click(row)
   expect(screen.getByText('Syncs and URL inspections of this project use it.')).not.toBeNull()
   expect(await screen.findByRole('combobox', { name: 'Search Console property' })).not.toBeNull()
+})
+
+test('an import reads all new days, unless a number of days or all 16 months are chosen', async () => {
+  const { syncs } = renderSection({ connected: true })
+  const row = await screen.findByRole('button', { name: /^Import/ })
+  fireEvent.click(row)
+  const queue = async () => {
+    const before = syncs.length
+    fireEvent.click(screen.getByRole('button', { name: 'Queue sync' }))
+    await waitFor(() => expect(syncs).toHaveLength(before + 1))
+    await screen.findByRole('button', { name: 'Queue sync' })
+    return [row.textContent, syncs.at(-1)]
+  }
+  expect(await queue()).toEqual(['ImportAll new days', {}])
+  const days = screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Days' })
+  fireEvent.change(days, { target: { value: '7' } })
+  expect(await queue()).toEqual(['Import7 days', { days: 7 }])
+  // Everything is read then, so the number no longer counts.
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Read all 16 months again' }))
+  expect([days.disabled, days.value]).toEqual([true, ''])
+  expect(await queue()).toEqual(['ImportAll 16 monthsReplaces imported rows', { full: true }])
 })
 
 test('a page without a connection says so, and gives the one next step', async () => {

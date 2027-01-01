@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { eq, and, min, sql } from 'drizzle-orm'
+import { eq, and, count, min, sql } from 'drizzle-orm'
 import { claimSearchSite, reconnectProject } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks, gscSitemaps, sitemapListSyncs } from '@canonry/canonry-db'
@@ -38,8 +38,11 @@ const log = createLogger('GscSync')
 export const GSC_SITEMAP_INDEX_MAX_PER_SYNC = 20
 
 const DEFAULT_SYNC_DAYS = 30
-/** About the 16 months Search Console keeps. */
-const MAX_SYNC_DAYS = 480
+/** The 16 months Search Console keeps, and the extra days it still answers for: 500 measured on 2027-01-01. */
+const MAX_SYNC_DAYS = 500
+
+/** Failed syncs after which a first one records what it stored, though older days are missing. */
+const MAX_FIRST_SYNC_FAILURES = 5
 
 function countOrNull(value: string | undefined): number | null {
   if (value === undefined || value === '') return null
@@ -203,13 +206,23 @@ export async function executeGscSync(
     // Without a watermark no sync has stored all three reports, so start over from the first stored
     // day. A site whose queries Google withholds has it in the daily totals only.
     const firstStoredDay = (table: typeof gscSearchData | typeof gscDailyTotals) =>
-      db.select({ date: min(table.date) }).from(table).where(eq(table.projectId, projectId)).get()?.date ?? endDate
+      db.select({ date: min(table.date) }).from(table).where(eq(table.projectId, projectId)).get()?.date
     const collectedThrough = last
       ? collectedBy(last)
-      : [firstStoredDay(gscSearchData), firstStoredDay(gscDailyTotals)].sort()[0]!
-    const daysSinceCollected = inclusiveDayCount(collectedThrough, endDate) ?? 0
+      : [firstStoredDay(gscSearchData), firstStoredDay(gscDailyTotals)].filter(d => d != null).sort()[0]
+    // Google drops its oldest day every day, so a first sync reads all it still has. Only
+    // finishing it writes the watermark, so one that stops early starts over next time. A
+    // month Google keeps refusing must not hold that up for good, so failures are counted.
+    const firstSync = !last && (opts.full || opts.days === undefined)
+    const failedSyncs = firstSync
+      ? db.select({ n: count() }).from(runs).where(and(eq(runs.projectId, projectId), eq(runs.kind, kind), eq(runs.status, RunStatuses.failed))).get()!.n
+      : 0
+    const keepRetrying = firstSync && failedSyncs < MAX_FIRST_SYNC_FAILURES
+    // A first sync goes back from today, so the newest days are stored however often it stops.
+    const goOnFrom = firstSync ? endDate : collectedThrough ?? endDate
+    const daysSinceCollected = inclusiveDayCount(goOnFrom, endDate) ?? 0
     const requestedDays = opts.days && opts.days > 0 ? Math.trunc(opts.days) : DEFAULT_SYNC_DAYS
-    const days = opts.full ? MAX_SYNC_DAYS : Math.min(MAX_SYNC_DAYS, Math.max(requestedDays, daysSinceCollected))
+    const days = opts.full || firstSync ? MAX_SYNC_DAYS : Math.min(MAX_SYNC_DAYS, Math.max(requestedDays, daysSinceCollected))
     const startDate = shiftIsoCalendarDate(endDate, -(days + lagOffset))
     // A report over the row limit fails whole. Collect a longer range in slices no
     // longer than a usual sync, or than the shorter one asked for, so a site that
@@ -218,7 +231,7 @@ export async function executeGscSync(
     const sliceEnds = Array.from({ length: Math.ceil((days + lagOffset + 1) / sliceDays) }, (_, index) => shiftIsoCalendarDate(endDate, -index * sliceDays))
     // Go on from the last day collected to today, then back from it. Wherever a sync
     // stops, the stored days have no hole, which would read as days without traffic.
-    const forward = sliceEnds.filter(to => to >= collectedThrough).reverse()
+    const forward = sliceEnds.filter(to => to >= goOnFrom).reverse()
     // One timestamp for every slice's daily totals and the watermark: readers tell
     // by it which days a single sync covered.
     const syncedAt = new Date().toISOString()
@@ -231,7 +244,8 @@ export async function executeGscSync(
     let askedThrough = ''
 
     log.info('fetch.start', { runId, projectId, propertyId, startDate, endDate, sliceDays })
-    for (const to of [...forward, ...sliceEnds.slice(forward.length)]) {
+    const sliceOrder = [...forward, ...sliceEnds.slice(forward.length)]
+    for (const to of sliceOrder) {
       const sliceStart = shiftIsoCalendarDate(to, 1 - sliceDays)
       const from = sliceStart > startDate ? sliceStart : startDate
       if (to > askedThrough) askedThrough = to
@@ -265,7 +279,6 @@ export async function executeGscSync(
             // keys order matches dimensions: query, page, country, device, date
             const [query, page, country, device, date] = row.keys
             return {
-              id: crypto.randomUUID(),
               projectId,
               syncRunId: runId,
               date: date ?? '',
@@ -393,10 +406,10 @@ export async function executeGscSync(
         // `report.daily-data` counts days up to it as asked about by this very sync.
         const existing = tx.select().from(gscDataWatermarks)
           .where(eq(gscDataWatermarks.projectId, projectId)).get()
-        const nextThrough = [existing?.dataThroughDate ?? null, observedThrough]
+        const nextThrough = [existing?.dataThroughDate ?? null, dataThroughDate, observedThrough]
           .filter((d): d is string => d !== null)
           .reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
-        if (nextThrough !== null) {
+        if (nextThrough !== null && (!keepRetrying || to === sliceOrder.at(-1))) {
           const watermark = { dataThroughDate: nextThrough, syncedThroughDate: askedThrough, updatedAt: syncedAt }
           tx.insert(gscDataWatermarks).values({ projectId, ...watermark })
             .onConflictDoUpdate({ target: gscDataWatermarks.projectId, set: watermark }).run()

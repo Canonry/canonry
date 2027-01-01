@@ -21,6 +21,7 @@ import {
   retainedRawEventSampleTimestamp,
 } from './raw-event-sample-retention.js'
 import { recordJourneyBatch } from './journeys.js'
+import { saveVerificationManifest } from './verification-manifests.js'
 import { recordAgentJourneyBatch } from './agent-journey-capture.js'
 import { planScannerBursts, saveScannerBursts } from './agent-scanner-bursts.js'
 import { planAiReferralArrivals, planSocialReferralArrivals, saveAiReferralArrivals, saveSocialReferralArrivals } from './ai-referral-arrivals.js'
@@ -434,6 +435,7 @@ export function writeTrafficEventBatch(
         // verificationUnattributedHits to 0; the ABSENCE of a sidecar row is what
         // makes a read report them as unattributed.
         if (bucket.verificationManifest) {
+          saveVerificationManifest(tx, bucket.verificationManifest)
           tx
             .insert(crawlerVerificationManifestsHourly)
             .values({
@@ -445,7 +447,6 @@ export function writeTrafficEventBatch(
               pathNormalized: bucket.pathNormalized,
               status,
               manifestId: bucket.verificationManifest.id,
-              manifestJson: bucket.verificationManifest,
               hits: bucket.hits,
               createdAt: opts.receivedAt,
               updatedAt: opts.receivedAt,
@@ -463,7 +464,6 @@ export function writeTrafficEventBatch(
               ],
               set: {
                 hits: sql`${crawlerVerificationManifestsHourly.hits} + ${bucket.hits}`,
-                manifestJson: bucket.verificationManifest,
                 updatedAt: opts.receivedAt,
               },
             })
@@ -512,6 +512,7 @@ export function writeTrafficEventBatch(
         // verificationUnattributedHits to 0; the ABSENCE of a sidecar row is what
         // makes a read report them as unattributed.
         if (bucket.verificationManifest) {
+          saveVerificationManifest(tx, bucket.verificationManifest)
           tx
             .insert(aiUserFetchVerificationManifestsHourly)
             .values({
@@ -523,7 +524,6 @@ export function writeTrafficEventBatch(
               pathNormalized: bucket.pathNormalized,
               status,
               manifestId: bucket.verificationManifest.id,
-              manifestJson: bucket.verificationManifest,
               hits: bucket.hits,
               createdAt: opts.receivedAt,
               updatedAt: opts.receivedAt,
@@ -541,7 +541,6 @@ export function writeTrafficEventBatch(
               ],
               set: {
                 hits: sql`${aiUserFetchVerificationManifestsHourly.hits} + ${bucket.hits}`,
-                manifestJson: bucket.verificationManifest,
                 updatedAt: opts.receivedAt,
               },
             })

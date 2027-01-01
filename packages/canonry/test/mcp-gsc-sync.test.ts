@@ -217,10 +217,10 @@ describe('canonry_gsc_sync through the real API route', () => {
     const { isError, body } = await callSync({ full: true })
 
     expect(isError).toBe(false)
-    // A full sync asks for the 480 days Search Console keeps.
+    // A full sync asks for the 500 days Search Console answers for.
     expect(body).toMatchObject({
       status: 'completed',
-      syncSummary: { type: 'gsc', days: 480, startDate: '2025-08-04', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, sitemaps: null, surfaceDays: null, dataThroughDate: '2026-11-27' },
+      syncSummary: { type: 'gsc', days: 500, startDate: '2025-07-15', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, sitemaps: null, surfaceDays: null, dataThroughDate: '2026-11-27' },
     })
   })
 
