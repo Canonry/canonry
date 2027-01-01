@@ -15,6 +15,10 @@ import {
 } from '../src/traffic-limits.js'
 import type { DoctorContext } from '../src/doctor/types.js'
 
+// Alert text leaves out the year only while it is the current one.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-10T12:00:00.000Z') }) })
+afterEach(() => { vi.useRealTimers() })
+
 // Both Vercel traffic sources silently fell ~24h behind: every sync completed,
 // `status` stayed `connected`, `lastError` stayed empty, and once the watermark
 // passed the 24h single-sync reach each sync began discarding the oldest traffic
@@ -181,13 +185,6 @@ describe('traffic sync lag', () => {
 })
 
 describe('unrecovered skips', () => {
-  // An alert writes a gap's day with its year only in another year. The gaps here are in 2026, so the clock is too.
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date('2026-09-01T12:00:00.000Z'))
-  })
-  afterEach(() => { vi.useRealTimers() })
-
   it('keeps failing after the watermark recovers, because a skip does not heal itself', async () => {
     // The regression this exists for: the sync that clamps past traffic also
     // advances the watermark, so one cycle later current lag looks perfectly
