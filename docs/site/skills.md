@@ -1,6 +1,6 @@
 # Agent skills
 
-Canonry comes with 20+ agent playbooks and guides, packaged in two installable skills: **Canonry** for operations and **Aero** for analysis. Agents load the guides when the work calls for them, rather than loading everything at once.
+Choose from **14 agent skills**: the bundled Canonry and Aero skills, plus 12 individually installable marketing skills. Canonry and Aero contain 21 reference guides that load on demand.
 
 A skill alone grants no access to a project. Set up the [CLI](/quickstart) or [MCP](/mcp) first.
 
@@ -16,7 +16,38 @@ A skill alone grants no access to a project. Set up the [CLI](/quickstart) or [M
 
 Browse all [Canonry operator guides](https://github.com/Canonry/canonry/tree/main/skills/canonry/references) and [Aero analyst playbooks](https://github.com/Canonry/canonry/tree/main/skills/aero/references). MCP-connected agents can discover and read the available analyst playbooks with `canonry_help` without installing either skill. The [operations guide](/operations) explains how.
 
-## Check available skills
+## Install a task-specific skill
+
+List the public repository’s skills without installing anything:
+
+```bash
+npx skills add Canonry/canonry --list
+```
+
+Install just the workflow your agent needs, for example:
+
+```bash
+npx skills add Canonry/canonry --skill canonry-ai-traffic
+```
+
+| Skill | Use it for |
+| --- | --- |
+| [canonry-ai-visibility](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-ai-visibility) | Brand mentions, citations, competitors |
+| [canonry-ai-traffic](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-ai-traffic) | AI bots, server logs, referrals and conversions |
+| [canonry-seo-research](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-seo-research) | SEO keywords, rankings, Search Console |
+| [canonry-agent-readiness](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-agent-readiness) | Site and page audits |
+| [canonry-query-discovery](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-query-discovery) | Buyer queries and prompt research |
+| [canonry-multi-market](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-multi-market) | Locations, portfolios and measurement plans |
+| [canonry-visibility-regression](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-visibility-regression) | Diagnose lost mentions and citations |
+| [canonry-marketing-report](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-marketing-report) | Weekly and monthly reports |
+| [canonry-content-optimization](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-content-optimization) | Content briefs, CMS changes and indexing |
+| [canonry-google-ads](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-google-ads) | Google Ads, GTM and conversion integrity |
+| [canonry-chatgpt-ads](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-chatgpt-ads) | ChatGPT Ads workflows |
+| [canonry-local-seo](https://github.com/Canonry/canonry/tree/main/skills/marketplace/canonry-local-seo) | Google Business Profile and local visibility |
+
+These skills work with an existing Canonry CLI or MCP connection. They are separate, optional installs; the npm package and portable plugin continue to bundle the two full skills. The repository also contains a development-only test-audit skill, which is not a marketing skill.
+
+## Check bundled skills
 
 ```bash
 cnry skills list --format json

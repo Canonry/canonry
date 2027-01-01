@@ -14,7 +14,7 @@
 <p align="center">
   <strong>Open-source AI visibility for you and your agents.</strong><br/>
   An alternative to Profound and Peec AI. Track brand mentions, connect real traffic and run your entire AEO operation with AI agents.<br/>
-  <strong>564 CLI commands · 494 MCP tools · 579 REST API operations · <a href="https://docs.canonry.ai/skills/">20+ agent playbooks &amp; guides</a></strong><br/>
+  <strong>564 CLI commands · 494 MCP tools · 579 REST API operations · <a href="https://docs.canonry.ai/skills/">14 agent skills</a></strong><br/>
   <sub>MIT licensed · Self-hosted · Bring your own keys</sub>
 </p>
 
@@ -38,7 +38,7 @@ Canonry started with a CLI. Today the dashboard, CLI, and MCP use the same REST 
 | [CLI](skills/canonry/references/canonry-cli.md) | Run jobs from a shell or CI and pipe JSON into your workflow. |
 | [MCP](docs/mcp.md) · [Plugins](docs/plugins.md) | Give your agent typed tools for stored evidence, research, and approved actions. |
 | [REST API](docs/architecture.md) | Connect your own dashboards, pipelines, and operator tools. |
-| Agent skills: [Canonry](skills/canonry/SKILL.md) · [Aero](skills/aero/SKILL.md) | Teach your agent to set up and operate Canonry, analyze results, and prioritize marketing work. |
+| [Agent skills](https://docs.canonry.ai/skills/) | Install Canonry and Aero or choose task-specific skills for AI visibility, traffic, SEO, ads, content, and reporting. |
 
 ### AI Visibility
 
