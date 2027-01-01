@@ -44,8 +44,8 @@ test('labels aggregate answer coverage separately from property reach and explai
   const first = report.populations[0]!.trend[0]!
   report.populations[0]!.trend.push({ ...first, runId: 'run-3', createdAt: '2026-09-02T10:00:00Z', continuity: { state: 'comparable', comparedRunId: first.runId } })
   render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
-  expect(screen.getByText('Answers mentioning a property')).toBeTruthy()
-  expect(screen.getByText('Answers citing a property')).toBeTruthy()
+  expect(screen.getByText('Mentioned answers')).toBeTruthy()
+  expect(screen.getByText('Cited answers')).toBeTruthy()
   expect(screen.getByText('Properties mentioned')).toBeTruthy()
   const legend = screen.getByRole('group', { name: 'Trend legend' })
   expect(within(legend).getAllByRole('checkbox')).toHaveLength(2)
@@ -101,8 +101,16 @@ test('Property outcomes counts properties from the server total and keeps its ex
   expect(summary.querySelector('button')).toBeNull()
   // The partition measures only the selected properties, never a competitor.
   expect(help.getAttribute('aria-label')).not.toMatch(/recommend|somebody else|competitor|rival/i)
-  const rows = [...document.querySelectorAll('details.visibility-disclosure')]
-  expect(rows.map(row => row.querySelector('.visibility-disclosure-label')?.textContent)).toEqual(['Property outcomes', 'Query results', 'Competitors'])
+  const rows = [...document.querySelectorAll<HTMLDetailsElement>('details.visibility-disclosure')]
+  expect(rows.map(row => [row.querySelector('.visibility-disclosure-label')?.textContent, row.open])).toEqual([
+    ['Property outcomes', false],
+    ['Query results', true],
+  ])
+  // Competitors follow the query results as an open section, not a disclosure row.
+  const competitors = screen.getByRole('region', { name: 'Non-brand queries competitors' })
+  expect(rows[1]!.compareDocumentPosition(competitors) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(within(competitors).getByRole('heading', { name: 'Competitors' }).closest('details')).toBeNull()
+  expect(within(competitors).getByText('No measured competitors in this selection.').closest('details')).toBeNull()
 })
 
 test('a single property reads as one property', () => {
@@ -139,7 +147,7 @@ test('keeps the dated measured report unchanged when future assignments are pend
   const selection = parseVisibilitySelection({ queryClass: 'non-brand' })
   const toolbar = render(<VisibilityResultsToolbar report={current} selection={selection} {...props} />)
   const measuredToolbar = toolbar.container.innerHTML
-  expect(within(toolbar.container).getByText(formatObservedInstantLabel(observedInstant(current.selection.measurement.completedAt!)), { selector: 'span' })).toBeTruthy()
+  expect(within(toolbar.container).getByText(formatObservedInstantLabel(observedInstant(current.selection.measurement.completedAt!)), { selector: 'time' })).toBeTruthy()
   expect(within(toolbar.container).queryByRole('status')).toBeNull()
   toolbar.rerender(<VisibilityResultsToolbar report={report} selection={selection} {...props} />)
   const strip = within(toolbar.container).getByRole('status')
@@ -158,8 +166,8 @@ test.each(['simple', 'advanced'] as const)('keeps %s comparison warnings beside 
   render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
   const chart = screen.getByRole('img', { name: /mention and citation trend/ })
   const description = document.getElementById(chart.getAttribute('aria-describedby')!)!
-  expect(description.textContent).toContain('Gaps mark changes to what was measured.')
-  expect(description.textContent).toContain('Gaps mark changes to answer engines or models.')
+  expect(description.textContent).toContain('Dashed marks show changes to what was measured.')
+  expect(description.textContent).toContain('Dashed marks show checks where engines or models changed or could not be verified.')
   expect(description.textContent).toContain('Older runs lack the details needed for comparison.')
   const data = screen.getByRole('table', { name: 'Non-brand queries trend data' })
   expect(within(data).getAllByRole('row')).toHaveLength(5)

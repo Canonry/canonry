@@ -14,8 +14,8 @@ const integral = new Set(`
   batchReadExpired gbpRetryExpired insightMagnitudeChanged livenessObservation sentimentClaimLimit
   sentimentBudgetRefusal aiReferralClassCounts advanceScheduleTime partialProviderRun nextGapStreak
   terminalGap pressureBand nextSentimentBoundary sentimentAttemptFits sentimentDispatchFits
-  sentimentBackoffStreak seoRunCost seoSpendingAllows citationGapBase trackedRunExpired rateBase
-  runListLimit isNegativeReviewRating isRedirect moverOutranks sumInfraHits countsTotal citedBase isSuccessfulSetupRun
+  sentimentBackoffStreak seoRunCost seoSpendingAllows trackedRunExpired rateBase
+  runListLimit isNegativeReviewRating isRedirect moverOutranks sumInfraHits countsTotal citedBase isSuccessfulSetupRun urlVersionsFound
 `.trim().split(/\s+/))
 
 const not = x => x === 'true' ? 'false' : x === 'false' ? 'true' : '(not ' + x + ')'

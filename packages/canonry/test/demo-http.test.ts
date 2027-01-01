@@ -188,7 +188,7 @@ describe('dedicated public demo server', () => {
 
   it('labels synthetic data, supports deep links and serves only built public assets', async () => {
     const { app } = await fixture()
-    for (const url of ['/', '/projects/summit-roofing', '/projects/summit-roofing/technical-aeo', '/projects/summit-roofing/seo-data', '/projects/summit-roofing/traffic', '/projects/summit-roofing/journeys', '/projects/harbor-resorts/seo-data?queryClass=non-brand']) {
+    for (const url of ['/', '/projects/summit-roofing', '/projects/summit-roofing/competitors', '/projects/summit-roofing/technical-aeo', '/projects/summit-roofing/seo-data', '/projects/summit-roofing/traffic', '/projects/summit-roofing/journeys', '/projects/harbor-resorts/seo-data?queryClass=non-brand']) {
       const response = await app.inject(url)
       expect(response.statusCode).toBe(200)
       const [configScript] = inlineScripts(response.body)

@@ -85,7 +85,7 @@ export const gscSyncSummarySchema = z.object({
   queryTotals: count,
   /** Sitemaps stored, top level and the files inside indexes. Null when the list could not be read; the previous list stays. */
   sitemaps: count.nullable(),
-  /** Days of Google AI, Discover, News, image and video impressions stored, over every report read. Null when none could be read; the stored days stay. Absent from a server too old to save them. */
+  /** Days of Google AI, web, Discover, News, image and video impressions stored, over every report read. Null when none could be read; the stored days stay. Absent from a server too old to save them. */
   surfaceDays: count.nullable().optional(),
   /** Last day the project's stored Search Console data covers after the sync. Null when none is stored. */
   dataThroughDate: z.string().nullable(),

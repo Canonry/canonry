@@ -35,8 +35,13 @@ export type SeoContext = {
     connections: Array<{
         id: string;
         label: string;
-        provider: 'dataforseo';
+        provider: 'dataforseo' | 'cloro';
+        locations?: Array<{
+            code: number;
+            label: string;
+        }>;
         capabilities: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
+        maxRankingDepth?: number;
     }>;
     scopes: Array<{
         kind: 'project' | 'group' | 'market' | 'property';
@@ -190,6 +195,10 @@ export type SeoQuote = {
         includeSubdomains: boolean;
     }>;
     capabilities: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
+    marketLocations?: Array<{
+        code: number;
+        label: string;
+    }>;
     availability: 'ready' | 'unavailable';
     reason: string | null;
 };
@@ -290,7 +299,7 @@ export type SeoRunDetail = {
             }>;
             coreKeyword: string | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -314,7 +323,7 @@ export type SeoRunDetail = {
             top4To10: number | null;
             top11To20: number | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -343,7 +352,7 @@ export type SeoRunDetail = {
             keywordDifficulty: number | null;
             serpFeatures: Array<string>;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -378,7 +387,7 @@ export type SeoRunDetail = {
                 rankOrganic: number;
             }>;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -400,7 +409,7 @@ export type SeoRunDetail = {
             organicKeywords: number | null;
             estimatedOrganicTraffic: number | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -435,7 +444,7 @@ export type SeoRunDetail = {
             kind: 'shared' | 'missing' | 'outranked';
             rankGap: number | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -587,13 +596,15 @@ export type SeoOverview = {
         organicKeywords: number | null;
         inTop10: number | null;
         estimatedOrganicTraffic: number | null;
+        estimatedTrafficDisagrees?: true;
         top1?: number | null;
         top2To3?: number | null;
         top4To10?: number | null;
         top11To20?: number | null;
         beyond20?: number | null;
+        estimatedOrganicTrafficValueUsd?: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -628,6 +639,8 @@ export type SeoOverview = {
         searchVolume: number | null;
         estimatedTraffic: number | null;
         trackedInAiVisibility: boolean;
+        previousRank?: number | null;
+        rankChange?: number | null;
     }>;
     closeToPage1Keywords?: Array<{
         keyword: string;
@@ -636,6 +649,8 @@ export type SeoOverview = {
         searchVolume: number | null;
         estimatedTraffic: number | null;
         trackedInAiVisibility: boolean;
+        previousRank?: number | null;
+        rankChange?: number | null;
     }>;
     marketRankingSummary?: {
         depth: number | null;
@@ -652,6 +667,77 @@ export type SeoOverview = {
             rivalAhead: number;
         };
     } | null;
+    aiAnswers?: {
+        checkedAt: string | null;
+        total: number;
+        items: Array<{
+            keyword: string;
+            rankOrganic: number | null;
+            answerCount: number;
+            mentionedCount: number;
+            standing: 'google-only' | 'ai-only' | 'both' | 'neither';
+        }>;
+    };
+    rankingsComparedWith?: {
+        runId: string;
+        observedAt: string;
+    };
+    resultsFeatures?: Array<{
+        feature: 'questions' | 'local' | 'ai-overview' | 'images' | 'videos' | 'featured-answer' | 'products' | 'news';
+        searchCount: number;
+    }>;
+    topCompetitors?: Array<{
+        domain: string;
+        label: string;
+        sharedSearches: number | null;
+        aheadOfYou: number | null;
+    }>;
+    demand?: {
+        monthly?: {
+            /**
+             * Oldest month first. Every month adds up the same searches, so the months compare.
+             */
+            points: Array<{
+                year: number;
+                month: number;
+                searchVolume: number;
+            }>;
+            /**
+             * Saved searches with a figure for every month in points. Only these are added up.
+             */
+            searchCount: number;
+            /**
+             * All saved searches in the update, with or without monthly figures.
+             */
+            totalSearchCount: number;
+            latest: {
+                year: number;
+                month: number;
+                searchVolume: number;
+            };
+            /**
+             * The month with the highest total, the latest one on a tie.
+             */
+            busiest: {
+                year: number;
+                month: number;
+                searchVolume: number;
+            };
+        };
+        difficulty: {
+            easy: number;
+            medium: number;
+            hard: number;
+        };
+        top: Array<{
+            keyword: string;
+            searchVolume: number | null;
+            /**
+             * Provider difficulty score on a 0–100 scale; not a percentage.
+             */
+            keywordDifficulty: number | null;
+        }>;
+    };
 };
 
 export type SeoTrends = {
@@ -681,8 +767,39 @@ export type SeoTrends = {
         organicKeywords: number | null;
         inTop10: number | null;
         estimatedOrganicTraffic: number | null;
+        estimatedTrafficDisagrees?: true;
         page1: number | null;
         rankOrganic?: number | null;
+        positionBands?: {
+            top3: number;
+            pos4To10: number;
+            pos11To20: number;
+            pos21Plus: number;
+        } | null;
+    }>;
+    source?: {
+        connectionId: string;
+        label: string | null;
+    } | null;
+    earlierSources?: Array<{
+        connectionId: string;
+        label: string | null;
+        points: Array<{
+            runId: string;
+            observedAt: string;
+            organicKeywords: number | null;
+            inTop10: number | null;
+            estimatedOrganicTraffic: number | null;
+            estimatedTrafficDisagrees?: true;
+            page1: number | null;
+            rankOrganic?: number | null;
+            positionBands?: {
+                top3: number;
+                pos4To10: number;
+                pos11To20: number;
+                pos21Plus: number;
+            } | null;
+        }>;
     }>;
     changes: {
         organicKeywords: {
@@ -765,7 +882,7 @@ export type SeoKeywordMetricsList = {
         }>;
         coreKeyword: string | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -775,6 +892,37 @@ export type SeoKeywordMetricsList = {
             sourceUpdatedAt: string | null;
         };
     }>;
+    monthlyDemand?: {
+        /**
+         * Oldest month first. Every month adds up the same searches, so the months compare.
+         */
+        points: Array<{
+            year: number;
+            month: number;
+            searchVolume: number;
+        }>;
+        /**
+         * Saved searches with a figure for every month in points. Only these are added up.
+         */
+        searchCount: number;
+        /**
+         * All saved searches in the update, with or without monthly figures.
+         */
+        totalSearchCount: number;
+        latest: {
+            year: number;
+            month: number;
+            searchVolume: number;
+        };
+        /**
+         * The month with the highest total, the latest one on a tie.
+         */
+        busiest: {
+            year: number;
+            month: number;
+            searchVolume: number;
+        };
+    };
 };
 
 export type SeoCompetitorList = {
@@ -794,7 +942,7 @@ export type SeoCompetitorList = {
         organicKeywords: number | null;
         estimatedOrganicTraffic: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -836,7 +984,7 @@ export type SeoKeywordGapList = {
         kind: 'shared' | 'missing' | 'outranked';
         rankGap: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -867,7 +1015,7 @@ export type SeoDomainIntelligenceList = {
         top4To10: number | null;
         top11To20: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -903,7 +1051,7 @@ export type SeoRankedKeywordList = {
         keywordDifficulty: number | null;
         serpFeatures: Array<string>;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -913,6 +1061,12 @@ export type SeoRankedKeywordList = {
             sourceUpdatedAt: string | null;
         };
         trackedInAiVisibility?: boolean;
+        previousRank?: number | null;
+        rankChange?: number | null;
+        searchConsole?: {
+            clicks: number;
+            impressions: number;
+        } | null;
     }>;
     bandCounts?: {
         top3: number;
@@ -920,6 +1074,19 @@ export type SeoRankedKeywordList = {
         pos11To20: number;
         pos21Plus: number;
         unranked: number;
+    };
+    comparedWith?: {
+        runId: string;
+        observedAt: string;
+    };
+    moveCounts?: {
+        up: number;
+        down: number;
+        same: number;
+    };
+    searchConsoleWindow?: {
+        startDate: string;
+        endDate: string;
     };
     pages?: Array<{
         url: string | null;
@@ -963,7 +1130,7 @@ export type SeoMarketRankingList = {
             rankOrganic: number;
         }>;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -2278,7 +2445,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2287,7 +2454,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2296,7 +2463,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2311,6 +2478,7 @@ export type VisibilityReportResponse = {
             };
             notMeasuredUnchecked?: number;
             notMeasuredNoSources?: number;
+            notMeasuredUnconfirmed?: number;
         };
         trend: Array<{
             runId: string;
@@ -2335,7 +2503,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2344,7 +2512,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2367,7 +2535,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2383,7 +2551,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2399,7 +2567,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2409,9 +2577,38 @@ export type VisibilityReportResponse = {
                 state: 'unavailable';
                 reason: 'current-unavailable' | 'previous-unavailable' | 'not-applicable';
             };
+            queriesLost?: number;
+            queriesGained?: number;
         } | {
             state: 'unavailable';
             reason: 'no-selected-run' | 'no-previous-run' | 'scoped-run' | 'partial-run' | 'definition-changed' | 'model-changed' | 'legacy-unknown';
+            previousRun: {
+                id: string;
+                createdAt: string;
+                completedAt: string | null;
+            } | null;
+        };
+        matchedChange?: {
+            state: 'available';
+            previousRun: {
+                id: string;
+                createdAt: string;
+                completedAt: string | null;
+            };
+            sameModels: boolean;
+            mentionCoverage: {
+                previous: number;
+                current: number;
+                total: number;
+            } | null;
+            citationCoverage: {
+                previous: number;
+                current: number;
+                total: number;
+            } | null;
+        } | {
+            state: 'unavailable';
+            reason: 'no-previous-check' | 'no-shared-answers';
             previousRun: {
                 id: string;
                 createdAt: string;
@@ -2434,7 +2631,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2443,7 +2640,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2452,6 +2649,12 @@ export type VisibilityReportResponse = {
                     answers: number;
                     citedAnswers: number;
                     citedTargetKeys: Array<string>;
+                };
+                changes?: {
+                    mentionsLost: number;
+                    mentionsGained: number;
+                    citationsLost: number;
+                    citationsGained: number;
                 };
             }>;
             nextCursor: string | null;
@@ -2468,7 +2671,7 @@ export type VisibilityReportResponse = {
                 location: string | null;
                 targetKeys: Array<string>;
                 mentioned: boolean | null;
-                mentionUnavailableReason?: 'identity-ambiguous';
+                mentionUnavailableReason?: 'identity-ambiguous' | 'name-unconfirmed';
                 cited: boolean | null;
                 citationUnavailableReason?: 'citation-not-measured';
                 answerText: string | null;
@@ -2492,7 +2695,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2501,7 +2704,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2520,7 +2723,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2529,7 +2732,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2543,7 +2746,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2552,7 +2755,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2566,7 +2769,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2575,7 +2778,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2591,7 +2794,7 @@ export type VisibilityReportResponse = {
             numerator: number | null;
             denominator: number | null;
             rate: number | null;
-            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
             unattributed?: number;
             unchecked?: number;
             citationNotMeasured?: number;
@@ -2600,7 +2803,7 @@ export type VisibilityReportResponse = {
             numerator: number | null;
             denominator: number | null;
             rate: number | null;
-            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
             unattributed?: number;
             unchecked?: number;
             citationNotMeasured?: number;
@@ -2656,6 +2859,7 @@ export type QueryTrackingWorkspaceResponse = {
         parentGroupIds?: Array<string>;
         marketKeys?: Array<string>;
     }>;
+    nextCheckAt?: string | null;
     tracked: Array<{
         queryId: string;
         queryText: string;
@@ -2985,6 +3189,7 @@ export type AgentPromptRequest = {
             queryKey?: string;
             queryId?: string;
             search?: string;
+            change?: 'lost' | 'gained';
             cursor?: string;
             limit: number;
         };
@@ -4361,6 +4566,7 @@ export type BacklinkHistoryEntry = {
     top10HostsShare: string;
     queriedAt: string;
     source: 'commoncrawl' | 'bing-webmaster';
+    domainAuthority?: number | null;
 };
 
 export type BacklinkListResponse = {
@@ -4376,6 +4582,7 @@ export type BacklinkListResponse = {
         source: 'commoncrawl' | 'bing-webmaster';
         excludedLinkingDomains?: number;
         excludedHosts?: number;
+        domainAuthority?: number | null;
     } | null;
     total: number;
     rows: Array<{
@@ -4411,6 +4618,7 @@ export type BacklinkSummaryDto = {
     source: 'commoncrawl' | 'bing-webmaster';
     excludedLinkingDomains?: number;
     excludedHosts?: number;
+    domainAuthority?: number | null;
 };
 
 export type BacklinksInstallResultDto = {
@@ -5053,6 +5261,10 @@ export type BingSetSiteResponseDto = {
 
 export type BingSettingsSummaryDto = {
     configured: boolean;
+    /**
+     * Whether one API key is saved for every project. `configured` is also true when only a project connected itself.
+     */
+    sharedKey?: boolean;
     oauth?: {
         /**
          * Whether an OAuth client ID and secret are saved, so people can sign in to Bing.
@@ -6067,7 +6279,7 @@ export type ProjectOverviews = Array<{
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -6076,7 +6288,7 @@ export type ProjectOverviews = Array<{
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -6237,6 +6449,11 @@ export type ProjectOverviews = Array<{
                 since: string;
                 posts: number;
                 newPosts: number;
+            };
+            answerCount?: number;
+            plannedAnswers?: number;
+            answersByProvider?: {
+                [key: string]: number;
             };
             createdAt: string;
             snapshots?: Array<{
@@ -6435,7 +6652,6 @@ export type ProjectOverviews = Array<{
                     stopped: boolean;
                 };
             } | null;
-            plannedAnswers?: number;
             providerBatches?: Array<{
                 id: string;
                 provider: string;
@@ -6738,6 +6954,10 @@ export type ProjectOverviews = Array<{
         totalQueries: number;
         pressureLabel: 'None' | 'Low' | 'Moderate' | 'High';
         citedQueries: Array<string>;
+    }>;
+    competitorNames?: Array<{
+        domain: string;
+        label: string;
     }>;
     providerScores: Array<{
         provider: string;
@@ -7742,6 +7962,7 @@ export type CompetitorLandscapeResponse = {
     evidence: {
         answeredResults: number;
         sourceResults: number;
+        citationMeasuredResults?: number;
         missingAnswerTextResults: number;
         mentionCredits: number;
         incompleteSourceResults: number;
@@ -7831,6 +8052,7 @@ export type CompetitorLandscapeResponse = {
             evidence: {
                 answeredResults: number;
                 sourceResults: number;
+                citationMeasuredResults?: number;
                 missingAnswerTextResults: number;
                 mentionCredits: number;
                 incompleteSourceResults: number;
@@ -7855,6 +8077,8 @@ export type CompetitorLandscapeResponse = {
         provider: string | null;
         model?: string;
         groupBy?: 'model';
+        from?: string;
+        to?: string;
         queryClass: 'all' | 'branded' | 'non-brand';
         location: string | null;
         runId: string | null;
@@ -7863,6 +8087,36 @@ export type CompetitorLandscapeResponse = {
     truncated: boolean;
     runCount?: number;
     runIds?: Array<string>;
+    latestCheck?: {
+        createdAt: string;
+        runIds: Array<string>;
+    };
+    namedInstead?: {
+        domain: string;
+        queries: Array<{
+            query: string;
+            providers: Array<string>;
+        }>;
+    };
+    trend?: {
+        truncated: boolean;
+        points: Array<{
+            runId: string;
+            runIds?: Array<string>;
+            createdAt: string;
+            comparableToPrevious: boolean;
+            mentionCredits: number;
+            answeredResults: number;
+            sourceResults: number;
+            citationMeasuredResults?: number;
+            brands: Array<{
+                domain: string;
+                mentionCount: number;
+                citationCount: number;
+                shareOfVoice: number | null;
+            }>;
+        }>;
+    };
     countUnits?: {
         answers: Array<string>;
         distinctNames: Array<string>;
@@ -8099,6 +8353,8 @@ export type ContentSourcesResponseDto = {
 
 export type ContentTargetDismissalDto = {
     targetRef: string;
+    query: string | null;
+    action: 'create' | 'expand' | 'refresh' | 'add-schema' | null;
     addressedUrl: string | null;
     note: string | null;
     dismissedAt: string;
@@ -8107,6 +8363,8 @@ export type ContentTargetDismissalDto = {
 export type ContentTargetDismissalsResponseDto = {
     dismissals: Array<{
         targetRef: string;
+        query: string | null;
+        action: 'create' | 'expand' | 'refresh' | 'add-schema' | null;
         addressedUrl: string | null;
         note: string | null;
         dismissedAt: string;
@@ -8148,6 +8406,16 @@ export type ContentTargetsResponseDto = {
         } | null;
         winnabilityClass: 'ownable' | 'ceded';
         winnability: number | null;
+        citationAnswers?: {
+            checked: number;
+            citing: number;
+        };
+        mostCitedCompetitor?: {
+            domain: string;
+            name?: string;
+            answers: number;
+        };
+        queryClass?: 'branded' | 'non-brand';
     }>;
     contextMetrics: {
         totalAiReferralSessions: number;
@@ -9328,6 +9596,8 @@ export type InstanceStatusDto = {
             latestError: string | null;
             dataThrough: string | null;
             dataAgeDays: number | null;
+            schedule?: 'on' | 'off' | 'none';
+            overdueSince?: string | null;
             doctorChecks: Array<string>;
         }>;
     }>;
@@ -9358,6 +9628,7 @@ export type Ga4AiReferralDailyDto = {
             organicSessions: number;
         }>;
     }>;
+    measuredZeroDates?: Array<string>;
     sources: Array<string>;
     totalSessions: number;
     totalPaidSessions: number;
@@ -9746,6 +10017,7 @@ export type Ga4PropertiesDto = {
 };
 
 export type Ga4StatusDto = {
+    revision?: string;
     connected: boolean;
     propertyId: string | null;
     clientEmail: string | null;
@@ -9788,6 +10060,17 @@ export type Ga4SyncResponseDto = {
             status: 'ready' | 'unavailable' | 'error';
             windows: Array<{
                 window: '7d' | '28d' | '90d' | '180d';
+                rowCount: number;
+                reportRowCount: number;
+                rowsCapped: boolean;
+            }>;
+            rowCount: number;
+            error?: string;
+        };
+        pageMetrics?: {
+            status: 'ready' | 'error';
+            windows: Array<{
+                window: '7d' | '30d' | '90d' | '180d';
                 rowCount: number;
                 reportRowCount: number;
                 rowsCapped: boolean;
@@ -9948,6 +10231,120 @@ export type GaSearchLandingPagesResponse = {
         state: 'has-data' | 'not-linked' | 'no-search-data' | 'unknown';
         searchConsoleImpressions: number | null;
     } | null;
+};
+
+export type GaPagesResponse = {
+    source: 'ga4-page-metrics';
+    window: '7d' | '30d' | '90d' | '180d';
+    days: number;
+    sort: 'views' | 'visitors' | 'sessions' | 'time' | 'time-asc' | 'pages-per-session' | 'page';
+    q: string | null;
+    scope: {
+        project: string;
+        targetKey: string | null;
+        attribution: 'project-only';
+        unavailableDimensions: Array<'property' | 'target' | 'market'>;
+    };
+    period: {
+        startDate: string;
+        endDate: string;
+        timeZone: string | null;
+    } | null;
+    syncedAt: string | null;
+    total: {
+        sessions: number;
+        activeUsers: number;
+        screenPageViews: number;
+        userEngagementDuration: number;
+        averageEngagementSeconds: number | null;
+        pagesPerSession: number | null;
+    } | null;
+    reportRowCount: number | null;
+    rowsCapped: boolean;
+    subjectToThresholding: boolean;
+    dataLossFromOtherRow: boolean;
+    totalRows: number;
+    lowTrafficThreshold: number;
+    pages: Array<{
+        sessions: number;
+        activeUsers: number;
+        screenPageViews: number;
+        userEngagementDuration: number;
+        averageEngagementSeconds: number | null;
+        pagesPerSession: number | null;
+        pagePath: string;
+        viewShare: number | null;
+        lowTraffic: boolean;
+    }>;
+};
+
+export type HistorySummaryDto = {
+    total: number;
+    person: number;
+    automatic: number;
+    timeZone: string;
+    automaticDays: Array<{
+        day: string;
+        total: number;
+        kinds: Array<{
+            action: string;
+            count: number;
+        }>;
+    }>;
+};
+
+export type ProjectHistorySummaryDto = {
+    total: number;
+    person: number;
+    automatic: number;
+    timeZone: string;
+    automaticDays: Array<{
+        day: string;
+        total: number;
+        kinds: Array<{
+            action: string;
+            count: number;
+        }>;
+    }>;
+    notes: number;
+};
+
+export type ProjectNoteCreateRequest = {
+    occurredOn: string;
+    body: string;
+    clientVisible: boolean;
+};
+
+export type ProjectNoteDto = {
+    id: string;
+    projectId: string;
+    occurredOn: string;
+    body: string;
+    clientVisible: boolean;
+    authorId: string | null;
+    authorName: string;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type ProjectNotesResponse = {
+    notes: Array<{
+        id: string;
+        projectId: string;
+        occurredOn: string;
+        body: string;
+        clientVisible: boolean;
+        authorId: string | null;
+        authorName: string;
+        createdAt: string;
+        updatedAt: string;
+    }>;
+};
+
+export type ProjectNoteUpdateRequest = {
+    occurredOn?: string;
+    body?: string;
+    clientVisible?: boolean;
 };
 
 export type GaSocialReferralTrendResponse = {
@@ -10197,6 +10594,44 @@ export type GaTrafficResponse = {
     windowDays: number | null;
     periodStart: string | null;
     periodEnd: string | null;
+    listCoverage?: {
+        traffic: {
+            from: string;
+            to: string;
+        } | null;
+        ai: {
+            from: string;
+            to: string;
+        } | null;
+        social: {
+            from: string;
+            to: string;
+        } | null;
+        channels: {
+            from: string | null;
+            to: string | null;
+            complete: boolean;
+            capped: boolean;
+            returnedCount: number;
+            totalCount: number;
+        };
+        aiAssistants: {
+            from: string | null;
+            to: string | null;
+            complete: boolean;
+            capped: boolean;
+            returnedCount: number;
+            totalCount: number;
+        };
+        landingPages: {
+            from: string | null;
+            to: string | null;
+            complete: boolean;
+            capped: boolean;
+            returnedCount: number;
+            totalCount: number;
+        };
+    };
 };
 
 export type GbpLocalPost = {
@@ -10528,6 +10963,19 @@ export type GbpSummaryDto = {
         deltaPct: {
             [key: string]: number | null;
         };
+        window28?: {
+            startDate: string;
+            endDate: string;
+            totals: {
+                [key: string]: number;
+            };
+            priorTotals: {
+                [key: string]: number;
+            } | null;
+            deltaPct: {
+                [key: string]: number | null;
+            } | null;
+        } | null;
     };
     freshness: {
         dataThroughDate: string | null;
@@ -10774,6 +11222,15 @@ export type GoogleAdsPerformanceDto = {
                 costPerConversionMicros: number | null;
             };
         };
+        priorDaily?: Array<{
+            date: string;
+            origin: 'provider' | 'filled';
+            impressions: number;
+            clicks: number;
+            costMicros: number;
+            conversions: number;
+            ctr: number | null;
+        }>;
         change: {
             impressions: number | null;
             clicks: number | null;
@@ -11055,6 +11512,7 @@ export type GscCoverageSummaryDto = {
         localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
         inspectedAt: string;
     }>;
+    indexingUrls?: Array<string>;
     deindexed: Array<{
         url: string;
         previousState: string | null;
@@ -11344,6 +11802,59 @@ export type GscPerformanceDailyDto = {
             position: number | null;
         };
     } | null;
+    generativeAi?: {
+        window: {
+            startDate: string;
+            endDate: string;
+        };
+        totals: {
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            days: number;
+        };
+        daily: Array<{
+            date: string;
+            clicks: number;
+            impressions: number;
+            ctr: number;
+        }>;
+        periodComparison: {
+            days: number;
+            basis?: 'prior-window' | 'split-window';
+            prior: {
+                startDate: string;
+                endDate: string;
+                clicks: number;
+                impressions: number;
+                ctr: number | null;
+                position: number | null;
+                source: 'property-daily' | 'dimensioned' | 'mixed' | 'empty';
+            };
+            trailing: {
+                startDate: string;
+                endDate: string;
+                clicks: number;
+                impressions: number;
+                ctr: number | null;
+                position: number | null;
+                source: 'property-daily' | 'dimensioned' | 'mixed' | 'empty';
+            };
+            comparable: boolean;
+            change: {
+                clicks: number | null;
+                impressions: number | null;
+                ctr: number | null;
+                position: number | null;
+            };
+            difference?: {
+                clicks: number | null;
+                impressions: number | null;
+                ctr: number | null;
+                position: number | null;
+            };
+        } | null;
+    } | null;
 };
 
 export type GscPerformanceResponseDto = {
@@ -11405,6 +11916,26 @@ export type GscQueryTotalsDto = {
     };
 };
 
+export type GscQueryPagesDto = {
+    rows: Array<{
+        query: string;
+        page: string;
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number;
+        days: number;
+    }>;
+    totalMatching: number;
+    truncated: boolean;
+    window: {
+        startDate: string | null;
+        endDate: string | null;
+        latestDataDate: string | null;
+        daysSinceLatestData: number | null;
+    };
+};
+
 export type GscDiscoverSitemapsResponseDto = {
     sitemaps: Array<{
         path: string;
@@ -11434,6 +11965,78 @@ export type GscDiscoverSitemapsResponseDto = {
         trigger: string;
         createdAt: string;
     } | null;
+};
+
+export type GscAiPerformanceDto = {
+    /**
+     * The Search Console property the figures came from. Null before the first sync.
+     */
+    siteUrl: string | null;
+    /**
+     * First day of this answer. Null when no saved day is inside the dates asked for.
+     */
+    startDate: string | null;
+    endDate: string | null;
+    /**
+     * First and last day saved so far, whatever dates were asked for. A first sync saves the newest days first. Null until it has saved one.
+     */
+    saved: {
+        startDate: string;
+        endDate: string;
+    } | null;
+    scope: 'generativeAi' | 'overall';
+    type: 'web' | 'webMultimodal' | 'discover';
+    dimension: 'date' | 'total' | 'page' | 'country' | 'device' | 'query';
+    limit: number;
+    offset: number;
+    nextOffset: number | null;
+    /**
+     * Every row of the breakdown, not only this page of them.
+     */
+    totalRows: number;
+    /**
+     * First day `rows` cover. Later than startDate only for queries, which are saved from the first day the project collected.
+     */
+    rowsFrom: string | null;
+    rows: Array<{
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number | null;
+        key: string | null;
+    }>;
+    dashboard: {
+        totals: {
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number | null;
+        } | null;
+        daily: Array<{
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number | null;
+            date: string;
+        }>;
+        /**
+         * Ungrouped overall performance for the same property, search type and dates, including AI.
+         */
+        overall: {
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number | null;
+        } | null;
+        /**
+         * AI clicks divided by overall clicks, when comparable.
+         */
+        clickShare: number | null;
+        /**
+         * AI impressions divided by overall impressions, when comparable.
+         */
+        impressionShare: number | null;
+    };
 };
 
 export type GscReportDto = {
@@ -12790,6 +13393,11 @@ export type LatestProjectRunDto = {
             posts: number;
             newPosts: number;
         };
+        answerCount?: number;
+        plannedAnswers?: number;
+        answersByProvider?: {
+            [key: string]: number;
+        };
         createdAt: string;
         snapshots?: Array<{
             id: string;
@@ -12987,7 +13595,6 @@ export type LatestProjectRunDto = {
                 stopped: boolean;
             };
         } | null;
-        plannedAnswers?: number;
         providerBatches?: Array<{
             id: string;
             provider: string;
@@ -13166,6 +13773,11 @@ export type TriggerAllRunsResponse = Array<{
         posts: number;
         newPosts: number;
     };
+    answerCount?: number;
+    plannedAnswers?: number;
+    answersByProvider?: {
+        [key: string]: number;
+    };
     createdAt: string;
     projectName: string;
 } | {
@@ -13177,9 +13789,18 @@ export type TriggerAllRunsResponse = Array<{
 }>;
 
 export type RunPreviewDto = {
+    previewToken?: string;
     mode: 'simple' | 'advanced';
     revision: number | null;
     queryCount: number;
+    plannedQueries?: Array<{
+        id: string;
+        query: string;
+    }>;
+    unassignedQueries?: Array<{
+        id: string;
+        query: string;
+    }>;
     assignmentCount: number | null;
     queryClasses: Array<{
         queryClass: 'branded' | 'non-brand' | 'unknown';
@@ -13227,7 +13848,10 @@ export type LocationContext = {
 
 export type MeasurementDiscoveryRequest = {
     sitemapUrl: string;
-    rule: {
+    /**
+     * Omit to list the sitemap folders first, then use the host and pathTemplate of one as rule.primary.
+     */
+    rule?: {
         primary: {
             host: string;
             pathTemplate: string;
@@ -13246,6 +13870,18 @@ export type MeasurementDiscoveryRequest = {
 };
 
 export type MeasurementDiscoveryResponse = {
+    /**
+     * Every sitemap folder on the project's domains with a page that can become a Target, largest first.
+     */
+    folders: Array<{
+        host: string;
+        pathTemplate: string;
+        /**
+         * How many Targets this folder proposes as rule.primary, before exclusions.
+         */
+        pages: number;
+        exampleUrl: string;
+    }>;
     proposed: Array<{
         classification: 'proposed';
         reason: 'primary-match';
@@ -13421,6 +14057,10 @@ export type MeasurementDraftClearAssignmentsRequest = {
     targetKey: string;
 };
 
+export type MeasurementDraftConfirmTargetNamesRequest = {
+    targetKeys: Array<string>;
+};
+
 export type MeasurementDraftCompilePreviewResponse = {
     ok: true;
     compiledChecksum: string;
@@ -13466,6 +14106,7 @@ export type MeasurementDraftCompilePreviewResponse = {
                 host: string;
             }>;
             mentionNotApplicable: boolean;
+            nameUnconfirmed?: true;
             discoveryIdentity: string | null;
         }>;
         groups: Array<{
@@ -13602,6 +14243,7 @@ export type MeasurementDraftDiffPreviewResponse = {
                 host: string;
             }>;
             mentionNotApplicable: boolean;
+            nameUnconfirmed?: true;
             discoveryIdentity: string | null;
         }>;
         groups: Array<{
@@ -13789,6 +14431,7 @@ export type MeasurementDraftPinCompetitorRequest = {
     domain: string;
     label?: string;
     aliases?: Array<string>;
+    addAliases?: Array<string>;
 };
 
 export type MeasurementDraftPinCompetitorResponse = {
@@ -15994,6 +16637,7 @@ export type MeasurementPlanResponse = {
                     host: string;
                 }>;
                 mentionNotApplicable: boolean;
+                nameUnconfirmed?: true;
                 discoveryIdentity: string | null;
             }>;
             groups: Array<{
@@ -16108,6 +16752,7 @@ export type MeasurementPlanV2PublishResponse = {
                     host: string;
                 }>;
                 mentionNotApplicable: boolean;
+                nameUnconfirmed?: true;
                 discoveryIdentity: string | null;
             }>;
             groups: Array<{
@@ -16304,6 +16949,7 @@ export type MeasurementPlanVersionResponse = {
                     host: string;
                 }>;
                 mentionNotApplicable: boolean;
+                nameUnconfirmed?: true;
                 discoveryIdentity: string | null;
             }>;
             groups: Array<{
@@ -16983,9 +17629,9 @@ export type OnboardingTelemetryEvent = {
 export type UiTelemetryEvent = {
     eventId: string;
     uiSessionId: string;
-    page: '/' | '/projects' | '/projects/:projectName' | '/projects/:projectName/portfolio' | '/projects/:projectName/search-console' | '/projects/:projectName/seo-data' | '/projects/:projectName/journeys' | '/projects/:projectName/conversions' | '/projects/:projectName/local' | '/projects/:projectName/discovery' | '/projects/:projectName/queries' | '/projects/:projectName/properties/:targetKey' | '/projects/:projectName/report' | '/projects/:projectName/activity' | '/projects/:projectName/backlinks' | '/projects/:projectName/agent-readiness' | '/projects/:projectName/technical-aeo' | '/projects/:projectName/history' | '/projects/:projectName/settings' | '/runs' | '/history' | '/settings' | '/setup' | '/agent-setup' | '/backlinks' | '/traffic' | '/traffic/:projectName/:sourceId' | 'not-found' | 'other';
+    page: '/' | '/projects' | '/projects/:projectName' | '/projects/:projectName/portfolio' | '/projects/:projectName/search-console' | '/projects/:projectName/opportunities' | '/projects/:projectName/seo-data' | '/projects/:projectName/journeys' | '/projects/:projectName/conversions' | '/projects/:projectName/local' | '/projects/:projectName/discovery' | '/projects/:projectName/queries' | '/projects/:projectName/properties/:targetKey' | '/projects/:projectName/report' | '/projects/:projectName/activity' | '/projects/:projectName/backlinks' | '/projects/:projectName/agent-readiness' | '/projects/:projectName/technical-aeo' | '/projects/:projectName/history' | '/projects/:projectName/settings' | '/runs' | '/history' | '/settings' | '/setup' | '/agent-setup' | '/backlinks' | '/traffic' | '/traffic/:projectName/:sourceId' | 'not-found' | 'other';
     event: 'ui.page_time';
-    tab?: 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'discovery' | 'queries' | 'properties' | 'report' | 'activity' | 'backlinks' | 'agent-readiness' | 'technical-aeo' | 'history' | 'settings' | 'other';
+    tab?: 'overview' | 'portfolio' | 'search-console' | 'opportunities' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'discovery' | 'queries' | 'properties' | 'report' | 'activity' | 'backlinks' | 'agent-readiness' | 'technical-aeo' | 'history' | 'settings' | 'other';
     visitId: string;
     foregroundMs: number;
     activeMs: number;
@@ -16993,26 +17639,26 @@ export type UiTelemetryEvent = {
 } | {
     eventId: string;
     uiSessionId: string;
-    page: '/' | '/projects' | '/projects/:projectName' | '/projects/:projectName/portfolio' | '/projects/:projectName/search-console' | '/projects/:projectName/seo-data' | '/projects/:projectName/journeys' | '/projects/:projectName/conversions' | '/projects/:projectName/local' | '/projects/:projectName/discovery' | '/projects/:projectName/queries' | '/projects/:projectName/properties/:targetKey' | '/projects/:projectName/report' | '/projects/:projectName/activity' | '/projects/:projectName/backlinks' | '/projects/:projectName/agent-readiness' | '/projects/:projectName/technical-aeo' | '/projects/:projectName/history' | '/projects/:projectName/settings' | '/runs' | '/history' | '/settings' | '/setup' | '/agent-setup' | '/backlinks' | '/traffic' | '/traffic/:projectName/:sourceId' | 'not-found' | 'other';
+    page: '/' | '/projects' | '/projects/:projectName' | '/projects/:projectName/portfolio' | '/projects/:projectName/search-console' | '/projects/:projectName/opportunities' | '/projects/:projectName/seo-data' | '/projects/:projectName/journeys' | '/projects/:projectName/conversions' | '/projects/:projectName/local' | '/projects/:projectName/discovery' | '/projects/:projectName/queries' | '/projects/:projectName/properties/:targetKey' | '/projects/:projectName/report' | '/projects/:projectName/activity' | '/projects/:projectName/backlinks' | '/projects/:projectName/agent-readiness' | '/projects/:projectName/technical-aeo' | '/projects/:projectName/history' | '/projects/:projectName/settings' | '/runs' | '/history' | '/settings' | '/setup' | '/agent-setup' | '/backlinks' | '/traffic' | '/traffic/:projectName/:sourceId' | 'not-found' | 'other';
     event: 'ui.page_viewed';
-    tab?: 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'discovery' | 'queries' | 'properties' | 'report' | 'activity' | 'backlinks' | 'agent-readiness' | 'technical-aeo' | 'history' | 'settings' | 'other';
+    tab?: 'overview' | 'portfolio' | 'search-console' | 'opportunities' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'discovery' | 'queries' | 'properties' | 'report' | 'activity' | 'backlinks' | 'agent-readiness' | 'technical-aeo' | 'history' | 'settings' | 'other';
 } | {
     eventId: string;
     uiSessionId: string;
-    page: '/' | '/projects' | '/projects/:projectName' | '/projects/:projectName/portfolio' | '/projects/:projectName/search-console' | '/projects/:projectName/seo-data' | '/projects/:projectName/journeys' | '/projects/:projectName/conversions' | '/projects/:projectName/local' | '/projects/:projectName/discovery' | '/projects/:projectName/queries' | '/projects/:projectName/properties/:targetKey' | '/projects/:projectName/report' | '/projects/:projectName/activity' | '/projects/:projectName/backlinks' | '/projects/:projectName/agent-readiness' | '/projects/:projectName/technical-aeo' | '/projects/:projectName/history' | '/projects/:projectName/settings' | '/runs' | '/history' | '/settings' | '/setup' | '/agent-setup' | '/backlinks' | '/traffic' | '/traffic/:projectName/:sourceId' | 'not-found' | 'other';
+    page: '/' | '/projects' | '/projects/:projectName' | '/projects/:projectName/portfolio' | '/projects/:projectName/search-console' | '/projects/:projectName/opportunities' | '/projects/:projectName/seo-data' | '/projects/:projectName/journeys' | '/projects/:projectName/conversions' | '/projects/:projectName/local' | '/projects/:projectName/discovery' | '/projects/:projectName/queries' | '/projects/:projectName/properties/:targetKey' | '/projects/:projectName/report' | '/projects/:projectName/activity' | '/projects/:projectName/backlinks' | '/projects/:projectName/agent-readiness' | '/projects/:projectName/technical-aeo' | '/projects/:projectName/history' | '/projects/:projectName/settings' | '/runs' | '/history' | '/settings' | '/setup' | '/agent-setup' | '/backlinks' | '/traffic' | '/traffic/:projectName/:sourceId' | 'not-found' | 'other';
     event: 'ui.action';
     action: 'sweep.launch' | 'sweep.cancel' | 'site_audit.launch' | 'project.create' | 'project.update' | 'project.delete' | 'query.add' | 'query.delete' | 'query.generate' | 'competitor.save' | 'competitor.delete' | 'schedule.save' | 'schedule.delete' | 'provider.save' | 'settings.save' | 'feedback.submit' | 'integration.connect_started' | 'integration.connect' | 'integration.disconnect' | 'traffic.sync' | 'traffic.import' | 'traffic.source.activate' | 'bing.sync' | 'sitemap.submit' | 'journeys.visitor_open' | 'journeys.visit_open' | 'journeys.agent_open' | 'seo.refresh' | 'seo.profile.save' | 'seo.cancel' | 'notification.save' | 'notification.test' | 'measurement_plan.publish' | 'property_names.save' | 'discovery.run' | 'api_key.create' | 'api_key.revoke' | 'export.download' | 'report.download' | 'aero.open' | 'aero.send' | 'agent_setup.copy' | 'agent_setup.verify_copy' | 'filter.change' | 'search.submit';
-    tab?: 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'discovery' | 'queries' | 'properties' | 'report' | 'activity' | 'backlinks' | 'agent-readiness' | 'technical-aeo' | 'history' | 'settings' | 'other';
+    tab?: 'overview' | 'portfolio' | 'search-console' | 'opportunities' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'discovery' | 'queries' | 'properties' | 'report' | 'activity' | 'backlinks' | 'agent-readiness' | 'technical-aeo' | 'history' | 'settings' | 'other';
     integration?: 'google' | 'gsc' | 'ga' | 'bing' | 'gbp' | 'wordpress' | 'openai_ads' | 'google_ads' | 'gtm' | 'traffic_cloudflare' | 'traffic_vercel' | 'traffic_cloud_run' | 'traffic_wordpress';
     format?: 'csv' | 'json' | 'html';
     filter?: 'provider' | 'model' | 'location' | 'window' | 'query_class' | 'seoProfile' | 'other';
 } | {
     eventId: string;
     uiSessionId: string;
-    page: '/' | '/projects' | '/projects/:projectName' | '/projects/:projectName/portfolio' | '/projects/:projectName/search-console' | '/projects/:projectName/seo-data' | '/projects/:projectName/journeys' | '/projects/:projectName/conversions' | '/projects/:projectName/local' | '/projects/:projectName/discovery' | '/projects/:projectName/queries' | '/projects/:projectName/properties/:targetKey' | '/projects/:projectName/report' | '/projects/:projectName/activity' | '/projects/:projectName/backlinks' | '/projects/:projectName/agent-readiness' | '/projects/:projectName/technical-aeo' | '/projects/:projectName/history' | '/projects/:projectName/settings' | '/runs' | '/history' | '/settings' | '/setup' | '/agent-setup' | '/backlinks' | '/traffic' | '/traffic/:projectName/:sourceId' | 'not-found' | 'other';
+    page: '/' | '/projects' | '/projects/:projectName' | '/projects/:projectName/portfolio' | '/projects/:projectName/search-console' | '/projects/:projectName/opportunities' | '/projects/:projectName/seo-data' | '/projects/:projectName/journeys' | '/projects/:projectName/conversions' | '/projects/:projectName/local' | '/projects/:projectName/discovery' | '/projects/:projectName/queries' | '/projects/:projectName/properties/:targetKey' | '/projects/:projectName/report' | '/projects/:projectName/activity' | '/projects/:projectName/backlinks' | '/projects/:projectName/agent-readiness' | '/projects/:projectName/technical-aeo' | '/projects/:projectName/history' | '/projects/:projectName/settings' | '/runs' | '/history' | '/settings' | '/setup' | '/agent-setup' | '/backlinks' | '/traffic' | '/traffic/:projectName/:sourceId' | 'not-found' | 'other';
     event: 'ui.error';
     kind: 'render' | 'unhandled' | 'api';
-    tab?: 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'discovery' | 'queries' | 'properties' | 'report' | 'activity' | 'backlinks' | 'agent-readiness' | 'technical-aeo' | 'history' | 'settings' | 'other';
+    tab?: 'overview' | 'portfolio' | 'search-console' | 'opportunities' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'discovery' | 'queries' | 'properties' | 'report' | 'activity' | 'backlinks' | 'agent-readiness' | 'technical-aeo' | 'history' | 'settings' | 'other';
     component?: string;
     errorName?: string;
     route?: string;
@@ -17022,11 +17668,11 @@ export type UiTelemetryEvent = {
 } | {
     eventId: string;
     uiSessionId: string;
-    page: '/' | '/projects' | '/projects/:projectName' | '/projects/:projectName/portfolio' | '/projects/:projectName/search-console' | '/projects/:projectName/seo-data' | '/projects/:projectName/journeys' | '/projects/:projectName/conversions' | '/projects/:projectName/local' | '/projects/:projectName/discovery' | '/projects/:projectName/queries' | '/projects/:projectName/properties/:targetKey' | '/projects/:projectName/report' | '/projects/:projectName/activity' | '/projects/:projectName/backlinks' | '/projects/:projectName/agent-readiness' | '/projects/:projectName/technical-aeo' | '/projects/:projectName/history' | '/projects/:projectName/settings' | '/runs' | '/history' | '/settings' | '/setup' | '/agent-setup' | '/backlinks' | '/traffic' | '/traffic/:projectName/:sourceId' | 'not-found' | 'other';
+    page: '/' | '/projects' | '/projects/:projectName' | '/projects/:projectName/portfolio' | '/projects/:projectName/search-console' | '/projects/:projectName/opportunities' | '/projects/:projectName/seo-data' | '/projects/:projectName/journeys' | '/projects/:projectName/conversions' | '/projects/:projectName/local' | '/projects/:projectName/discovery' | '/projects/:projectName/queries' | '/projects/:projectName/properties/:targetKey' | '/projects/:projectName/report' | '/projects/:projectName/activity' | '/projects/:projectName/backlinks' | '/projects/:projectName/agent-readiness' | '/projects/:projectName/technical-aeo' | '/projects/:projectName/history' | '/projects/:projectName/settings' | '/runs' | '/history' | '/settings' | '/setup' | '/agent-setup' | '/backlinks' | '/traffic' | '/traffic/:projectName/:sourceId' | 'not-found' | 'other';
     event: 'ui.vitals';
     metric: 'LCP' | 'INP' | 'CLS' | 'FCP' | 'TTFB';
     rating: 'good' | 'needs-improvement' | 'poor';
-    tab?: 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'discovery' | 'queries' | 'properties' | 'report' | 'activity' | 'backlinks' | 'agent-readiness' | 'technical-aeo' | 'history' | 'settings' | 'other';
+    tab?: 'overview' | 'portfolio' | 'search-console' | 'opportunities' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'discovery' | 'queries' | 'properties' | 'report' | 'activity' | 'backlinks' | 'agent-readiness' | 'technical-aeo' | 'history' | 'settings' | 'other';
 };
 
 export type OrganicEvidenceDto = {
@@ -18108,7 +18754,7 @@ export type ProjectOverviewDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -18117,7 +18763,7 @@ export type ProjectOverviewDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -18278,6 +18924,11 @@ export type ProjectOverviewDto = {
                 since: string;
                 posts: number;
                 newPosts: number;
+            };
+            answerCount?: number;
+            plannedAnswers?: number;
+            answersByProvider?: {
+                [key: string]: number;
             };
             createdAt: string;
             snapshots?: Array<{
@@ -18476,7 +19127,6 @@ export type ProjectOverviewDto = {
                     stopped: boolean;
                 };
             } | null;
-            plannedAnswers?: number;
             providerBatches?: Array<{
                 id: string;
                 provider: string;
@@ -18780,6 +19430,10 @@ export type ProjectOverviewDto = {
         pressureLabel: 'None' | 'Low' | 'Moderate' | 'High';
         citedQueries: Array<string>;
     }>;
+    competitorNames?: Array<{
+        domain: string;
+        label: string;
+    }>;
     providerScores: Array<{
         provider: string;
         model: string | null;
@@ -19051,7 +19705,7 @@ export type ProjectOverviewSummaryDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -19060,7 +19714,7 @@ export type ProjectOverviewSummaryDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -19477,6 +20131,7 @@ export type ProjectSetupDto = {
     nextAction: 'run_agent_readiness' | 'retry_agent_readiness' | 'connect_engine' | 'add_queries' | 'publish_plan' | 'run_ai_visibility' | 'repair_ai_visibility' | 'wait' | 'open_project';
     tracks: {
         agentReadiness: {
+            quickScanPageLimit?: number;
             state: 'not_started' | 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
             runId: string | null;
             startedAt: string | null;
@@ -19506,6 +20161,8 @@ export type ProjectSetupDto = {
             mode?: 'simple' | 'advanced';
             blockedBy: 'no_engine' | 'no_queries' | 'plan_unpublished' | 'engines_failing' | null;
             engines: Array<string>;
+            nextCheckQueryCount?: number;
+            unassignedQueryCount?: number;
             queries: {
                 total: number;
                 nonBrand: number;
@@ -19586,6 +20243,7 @@ export type TrafficAnalyticsResponse = {
             prior: number;
             deltaPct: number | null;
         };
+        aiUserFetchLikelyFakeHits?: number;
         referralArrivals: {
             current: number;
             prior: number;
@@ -19730,6 +20388,10 @@ export type ProviderConnectionSettingsDto = {
     configured: boolean;
     revision: string;
     apiKeyConfigured: boolean;
+    /**
+     * The label of the SEO data connection whose account this provider runs on because it has no key of its own, or null. Saving a key here replaces it for AI answers only.
+     */
+    sharedAccount?: string | null;
     /**
      * Saved endpoint override, or null when the adapter default is selected or a private endpoint is withheld. Consult capabilities and blockers before editing.
      */
@@ -20111,6 +20773,7 @@ export type ResultsExportDto = {
         since: string | null;
         until: string | null;
         includeProbes: boolean;
+        queryClass?: 'all' | 'branded' | 'non-brand';
     };
     recordCount: number;
     records: Array<{
@@ -20393,6 +21056,11 @@ export type RunDetailDto = {
         posts: number;
         newPosts: number;
     };
+    answerCount?: number;
+    plannedAnswers?: number;
+    answersByProvider?: {
+        [key: string]: number;
+    };
     createdAt: string;
     snapshots?: Array<{
         id: string;
@@ -20590,7 +21258,6 @@ export type RunDetailDto = {
             stopped: boolean;
         };
     } | null;
-    plannedAnswers?: number;
     providerBatches?: Array<{
         id: string;
         provider: string;
@@ -20780,6 +21447,11 @@ export type RunDto = {
         posts: number;
         newPosts: number;
     };
+    answerCount?: number;
+    plannedAnswers?: number;
+    answersByProvider?: {
+        [key: string]: number;
+    };
     createdAt: string;
 };
 
@@ -20894,6 +21566,11 @@ export type RunsAttentionDto = {
                 posts: number;
                 newPosts: number;
             };
+            answerCount?: number;
+            plannedAnswers?: number;
+            answersByProvider?: {
+                [key: string]: number;
+            };
             createdAt: string;
         };
     }>;
@@ -20953,6 +21630,128 @@ export type SchedulePreviewDto = {
     } | null;
     timezone: string;
     nextRunAt: string | null;
+};
+
+export type SeoSettingsDto = {
+    enabled: boolean;
+    editable: boolean;
+    notEditableReason: string | null;
+    /**
+     * Whether an account here may also run AI answers. Never on a hosted install.
+     */
+    aiAnswersAllowed: boolean;
+    revision: string;
+    /**
+     * Null until someone sets them, and no account can be added before. Also null when a hosted install withholds them from the caller.
+     */
+    limits: {
+        /**
+         * One update sends no further request once it has cost this much.
+         */
+        maxRunCostMicros: number;
+        /**
+         * One account sends no further request that day once it has cost this much.
+         */
+        accountDailyLimitMicros: number;
+        /**
+         * One account sends no further request that month once it has cost this much.
+         */
+        accountMonthlyLimitMicros: number;
+        /**
+         * One project sends no further request that month once it has cost this much.
+         */
+        projectMonthlyLimitMicros: number;
+    } | null;
+    accounts: Array<{
+        id: string;
+        provider: 'dataforseo' | 'cloro';
+        label: string;
+        enabled: boolean;
+        source: 'own' | 'ai-answers' | 'missing';
+        /**
+         * Whether AI answers may run on this account's own credentials. That spending is outside `limits`.
+         */
+        aiAnswers: boolean;
+        savedFields: Array<string>;
+        /**
+         * Saved `usd-micros` fields by key.
+         */
+        prices: {
+            [key: string]: number;
+        };
+        reports: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
+        /**
+         * Projects whose AI checks run on this account. Zero while AI answers have a key of their own.
+         */
+        aiAnswerProjectCount: number;
+        /**
+         * Projects with a saved SEO profile that reads from this account.
+         */
+        projectCount: number;
+    }>;
+    providers: Array<{
+        id: 'dataforseo' | 'cloro';
+        displayName: string;
+        keyUrl: string;
+        reports: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
+        fields: Array<{
+            key: string;
+            label: string;
+            kind: 'text' | 'secret' | 'usd-micros';
+            help?: string;
+        }>;
+        /**
+         * Whether an account can be added without credentials of its own.
+         */
+        keySavedForAiAnswers: boolean;
+    }>;
+};
+
+export type SeoSettingsUpdate = {
+    expectedRevision?: string;
+    enabled?: boolean;
+    limits?: {
+        /**
+         * One update sends no further request once it has cost this much.
+         */
+        maxRunCostMicros?: number;
+        /**
+         * One account sends no further request that day once it has cost this much.
+         */
+        accountDailyLimitMicros?: number;
+        /**
+         * One account sends no further request that month once it has cost this much.
+         */
+        accountMonthlyLimitMicros?: number;
+        /**
+         * One project sends no further request that month once it has cost this much.
+         */
+        projectMonthlyLimitMicros?: number;
+    };
+    /**
+     * Confirms a change that leaves projects listed in `aiAnswerProjectCount` without the account their AI checks run on.
+     */
+    endAiAnswers?: boolean;
+    /**
+     * Accounts to add or change, by id. Null removes one; its saved results stay.
+     */
+    accounts?: {
+        [key: string]: {
+            /**
+             * Required for a new account, and fixed after that.
+             */
+            provider?: 'dataforseo' | 'cloro';
+            label?: string;
+            enabled?: boolean;
+            aiAnswers?: boolean;
+            /**
+             * Vendor fields by key, from `providers[].fields`. Null removes one. Credentials left out of a new account mean the key saved for AI answers.
+             */
+            values?: {
+                [key: string]: string | number | null;
+            };
+        } | null;
+    };
 };
 
 export type SettingsDto = {
@@ -21032,6 +21831,10 @@ export type SettingsDto = {
         configured: boolean;
         revision: string;
         apiKeyConfigured: boolean;
+        /**
+         * The label of the SEO data connection whose account this provider runs on because it has no key of its own, or null. Saving a key here replaces it for AI answers only.
+         */
+        sharedAccount?: string | null;
         /**
          * Saved endpoint override, or null when the adapter default is selected or a private endpoint is withheld. Consult capabilities and blockers before editing.
          */
@@ -21162,6 +21965,10 @@ export type SettingsDto = {
     };
     bing: {
         configured: boolean;
+        /**
+         * Whether one API key is saved for every project. `configured` is also true when only a project connected itself.
+         */
+        sharedKey?: boolean;
         oauth?: {
             /**
              * Whether an OAuth client ID and secret are saved, so people can sign in to Bing.
@@ -21400,6 +22207,7 @@ export type SiteAuditScoreDto = {
         weight: number;
         sharePct: number | null;
         avgScore: number;
+        potentialPoints?: number | null;
         status: 'pass' | 'partial' | 'fail';
         pagesPassing: number;
         pagesPartial: number;
@@ -23222,6 +24030,7 @@ export type TrafficEventsResponse = {
             other: number;
         };
         aiUserFetchHits: number;
+        aiUserFetchLikelyFakeHits?: number;
         aiReferralHits: number;
         aiReferralLandedHits: number;
         aiReferralRedirectedHits: number;
@@ -23240,6 +24049,10 @@ export type TrafficEventsResponse = {
         sourceId: string | null;
         path: string | null;
         agent: string | null;
+        pathClasses?: Array<'content' | 'sitemap' | 'robots' | 'asset' | 'other'>;
+        statuses?: Array<number>;
+        operator?: string;
+        verifications?: Array<'verified' | 'claimed_unverified' | 'unknown_ai_like'>;
     };
     eventRows: {
         total: number;
@@ -23319,17 +24132,21 @@ export type TrafficEventsResponse = {
         unknownHits: number;
     }>;
     groups?: {
-        by: Array<'agent' | 'path' | 'status' | 'source'>;
+        by: Array<'agent' | 'operator' | 'path' | 'status' | 'source' | 'verification'>;
         total: number;
         returned: number;
         truncated: boolean;
         entries: Array<{
             kind: 'crawler' | 'ai-user-fetch' | 'ai-referral' | 'social-referral';
             agent?: string;
+            operator?: string;
             path?: string;
             status?: number;
             sourceId?: string;
+            verification?: 'verified' | 'claimed_unverified' | 'unknown_ai_like';
             hits: number;
+            landedHits?: number;
+            redirectedHits?: number;
             rows: number;
             firstHour: string;
             lastHour: string;
@@ -24672,6 +25489,8 @@ export type WebAnalyticsAiReferralsResponse = {
 export type WebAnalyticsConnectResponse = {
     connection: {
         provider: string;
+        reconnectRequired?: boolean;
+        revision?: string;
         targetKey: string | null;
         displayName: string;
         countUnit: 'page_views' | 'sessions' | 'visits';
@@ -24738,6 +25557,8 @@ export type WebAnalyticsProvidersResponse = {
 export type WebAnalyticsStatusResponse = {
     connections: Array<{
         provider: string;
+        reconnectRequired?: boolean;
+        revision?: string;
         targetKey: string | null;
         displayName: string;
         countUnit: 'page_views' | 'sessions' | 'visits';
@@ -26541,7 +27362,7 @@ export type WebflowSeoContextDto = {
                         keywordDifficulty: number | null;
                         serpFeatures: Array<string>;
                         provenance: {
-                            provider: 'dataforseo';
+                            provider: 'dataforseo' | 'cloro';
                             dataset: string;
                             engine: 'google';
                             locationCode: number;
@@ -26583,7 +27404,7 @@ export type WebflowSeoContextDto = {
                             rankOrganic: number;
                         }>;
                         provenance: {
-                            provider: 'dataforseo';
+                            provider: 'dataforseo' | 'cloro';
                             dataset: string;
                             engine: 'google';
                             locationCode: number;
@@ -27817,7 +28638,13 @@ export type GetApiV1ProjectsByNameSeoProfilesByIdResponses = {
 export type GetApiV1ProjectsByNameSeoProfilesByIdResponse = GetApiV1ProjectsByNameSeoProfilesByIdResponses[keyof GetApiV1ProjectsByNameSeoProfilesByIdResponses];
 
 export type PutApiV1ProjectsByNameSeoProfilesByIdData = {
-    body: SeoProfileInput;
+    body: SeoProfileInput | {
+        profile: SeoProfileInput;
+        /**
+         * Last read profile revision. Zero creates only. A stale edit returns CONFLICT unless identical.
+         */
+        expectedRevision: number;
+    };
     path: {
         /**
          * Project name.
@@ -28217,6 +29044,10 @@ export type GetApiV1ProjectsByNameSeoRankedKeywordsData = {
          */
         band?: 'top-3' | '4-10' | '11-20' | '21-plus';
         /**
+         * Only searches whose position moved this way since the update before, from the same source with the same settings. Empty when no earlier update compares.
+         */
+        move?: 'up' | 'down';
+        /**
          * Sort after filtering and before pagination: keyword, rank, volume, traffic or difficulty. Prefix with - for descending. Missing values stay last in either direction. Omitted preserves stored order.
          */
         sort?: 'keyword' | '-keyword' | 'rank' | '-rank' | 'volume' | '-volume' | 'traffic' | '-traffic' | 'difficulty' | '-difficulty';
@@ -28224,6 +29055,10 @@ export type GetApiV1ProjectsByNameSeoRankedKeywordsData = {
          * Include server-aggregated per-URL roll-up (`pages`, `totalPages`) over matching rows.
          */
         includePages?: boolean;
+        /**
+         * Add `searchConsole` to each row: the clicks and impressions Google Search Console counted for that exact query over its last 30 published days, named by `searchConsoleWindow`. Null when it reported none.
+         */
+        includeSearchConsole?: boolean;
     };
     url: '/api/v1/projects/{name}/seo/ranked-keywords';
 };
@@ -28418,9 +29253,9 @@ export type GetApiV1ProjectsByNameSeoMarketRankingsData = {
          */
         regionKey?: string;
         /**
-         * Only rows with this outcome. `partly-checked` is a partial search that did not reach the site, so ranks past its depth are unknown; `needs-work` is ranks 11 and deeper, not ranked or partly checked; `rival-ahead` is rows where a tracked competitor ranks above the site.
+         * Only rows with this outcome. `lower` is ranks 11 and deeper (`ranks-11-20` or `ranks-21-plus`); `partly-checked` is a partial search that did not reach the site, so ranks past its depth are unknown; `needs-work` is ranks 11 and deeper, not ranked or partly checked; `rival-ahead` is rows where a tracked competitor ranks above the site.
          */
-        outcome?: 'needs-work' | 'page-1' | 'ranks-11-20' | 'ranks-21-plus' | 'not-ranked' | 'partly-checked' | 'rival-ahead' | 'failed' | 'cancelled';
+        outcome?: 'needs-work' | 'page-1' | 'ranks-11-20' | 'ranks-21-plus' | 'lower' | 'not-ranked' | 'partly-checked' | 'rival-ahead' | 'failed' | 'cancelled';
         /**
          * Only rows whose query, searched text or market label contains this text, ignoring case.
          */
@@ -29697,6 +30532,66 @@ export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetRespon
 };
 
 export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponse = PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponses[keyof PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponses];
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesData = {
+    body: MeasurementDraftConfirmTargetNamesRequest;
+    headers: {
+        /**
+         * Current draft ETag. Missing returns 428; stale returns 412.
+         */
+        'If-Match': string;
+        /**
+         * Replay key. The same key with a different request body returns 409.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/measurement-plan/draft/actions/confirm-target-names';
+};
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesErrors = {
+    /**
+     * The action payload is invalid.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller may read the draft but not mutate it.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or draft not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The idempotency key was already used with a different request body.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The draft changed since it was loaded.
+     */
+    412: ErrorEnvelope;
+    /**
+     * The draft ETag was not supplied in `If-Match`.
+     */
+    428: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesError = PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesErrors[keyof PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesErrors];
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponses = {
+    /**
+     * Draft mutated; the new ETag and counts are returned.
+     */
+    200: MeasurementDraftMutationResponse;
+};
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponse = PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponses[keyof PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponses];
 
 export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsMergeTargetsData = {
     body: MeasurementDraftMergeTargetsRequest;
@@ -31792,6 +32687,10 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          */
         scopeKey?: string;
         /**
+         * Limit project, group, or property results to the exact frozen market edges. Omit when scope is market.
+         */
+        marketKey?: string;
+        /**
          * All returns separate populations and, for a selected Simple sweep, engine totals across all queries.
          */
         queryClass?: 'non-brand' | 'branded' | 'unknown' | 'all';
@@ -31835,6 +32734,10 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          * Query list search only. Does not change summary or trend denominators.
          */
         search?: string;
+        /**
+         * Query list only: the queries with an answer that lost, or gained, a mention or a citation since the sweep in comparison. Empty when that comparison is unavailable.
+         */
+        change?: 'lost' | 'gained';
         /**
          * Exact frozen measurement revision.
          */
@@ -33219,6 +34122,10 @@ export type GetApiV1ProjectsByNameResultsExportData = {
          * Include operator/agent probe runs. Defaults to `false`.
          */
         includeProbes?: boolean;
+        /**
+         * Restrict exported observations to branded or non-brand queries (default unfiltered / all). Active v2 measurement plans use frozen assignment classes; Simple projects use compileQueryClassifier over project brand names.
+         */
+        queryClass?: 'all' | 'branded' | 'non-brand';
     };
     url: '/api/v1/projects/{name}/results/export';
 };
@@ -33324,6 +34231,9 @@ export type PostApiV1ProjectsByNameQueriesResponse = PostApiV1ProjectsByNameQuer
 export type PutApiV1ProjectsByNameQueriesData = {
     body: {
         queries: Array<string>;
+    } | {
+        replacement: Array<string>;
+        expectedQueries: Array<string>;
     };
     path: {
         /**
@@ -33334,6 +34244,15 @@ export type PutApiV1ProjectsByNameQueriesData = {
     query?: never;
     url: '/api/v1/projects/{name}/queries';
 };
+
+export type PutApiV1ProjectsByNameQueriesErrors = {
+    /**
+     * The saved query list changed or a tracked assignment prevents replacement.
+     */
+    409: ErrorEnvelope;
+};
+
+export type PutApiV1ProjectsByNameQueriesError = PutApiV1ProjectsByNameQueriesErrors[keyof PutApiV1ProjectsByNameQueriesErrors];
 
 export type PutApiV1ProjectsByNameQueriesResponses = {
     /**
@@ -33999,7 +34918,7 @@ export type PostApiV1ProjectsByNameCompetitorsByDomainAliasesBlockData = {
 
 export type PostApiV1ProjectsByNameCompetitorsByDomainAliasesBlockErrors = {
     /**
-     * Invalid names, more than 50 blocked names, or a name is a curated alias or a name of the plan's own pin of this competitor.
+     * Invalid names, more than 50 blocked names, or a name is a curated alias, the competitor's own domain name, or a name of the plan's own pin of this competitor.
      */
     400: ErrorEnvelope;
     /**
@@ -34109,6 +35028,14 @@ export type GetApiV1ProjectsByNameAnalyticsCompetitorsData = {
          */
         window?: '7d' | '30d' | '90d' | 'all';
         /**
+         * Inclusive UTC lower bound (YYYY-MM-DD) on run creation time. Overrides window when supplied.
+         */
+        from?: string;
+        /**
+         * Inclusive UTC upper bound (YYYY-MM-DD) on run creation time. Includes the whole UTC day.
+         */
+        to?: string;
+        /**
          * Advanced Measurement market (v2 group stable key). Omit for the project-wide landscape.
          */
         groupKey?: string;
@@ -34133,13 +35060,17 @@ export type GetApiV1ProjectsByNameAnalyticsCompetitorsData = {
          */
         queryClass?: 'all' | 'branded' | 'non-brand';
         /**
-         * Restrict evidence to one stored location label.
+         * Restrict evidence to one stored location label, ignoring case. An answer belongs to the location it was asked for, including from an engine that ignored it.
          */
         location?: string;
         /**
-         * Restrict evidence to one stored answer-visibility run, or pass latest for the latest sweep (same rule as analytics/sources).
+         * Restrict evidence to one stored answer-visibility run, or to several separated by commas (a check of several locations is one run each: latestCheck and each trend point list them). Pass latest for the latest sweep (same rule as analytics/sources). An unknown run is refused with 404.
          */
         runId?: string;
+        /**
+         * A competitor's domain. Adds namedInstead: every query with a counted answer that named this competitor and not the project, with the engines that did. It changes no count. A domain that is no competitor in the scope read is a 404, because the answers were not searched for it.
+         */
+        namedInstead?: string;
     };
     url: '/api/v1/projects/{name}/analytics/competitors';
 };
@@ -34150,7 +35081,7 @@ export type GetApiV1ProjectsByNameAnalyticsCompetitorsErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Project not found.
+     * Project, run or named competitor not found.
      */
     404: ErrorEnvelope;
 };
@@ -34363,6 +35294,10 @@ export type GetApiV1ProjectsByNameRunsData = {
          * Only return runs created at or before this ISO 8601 timestamp, applied before the limit. Omitted means no upper bound.
          */
         until?: string;
+        /**
+         * Set to "0" or "false" to exclude probe runs before the limit. Set to "1" or "true" to include them. Omitted preserves existing behavior (includes probes).
+         */
+        includeProbe?: string;
     };
     url: '/api/v1/projects/{name}/runs';
 };
@@ -34390,6 +35325,10 @@ export type PostApiV1ProjectsByNameRunsData = {
             targets?: Array<string>;
         };
         location?: string;
+        /**
+         * For a default manual check only. Send the token returned by run-preview to reject a changed workload before queueing.
+         */
+        previewToken?: string;
         allLocations?: boolean;
         noLocation?: boolean;
         /**
@@ -34417,7 +35356,7 @@ export type PostApiV1ProjectsByNameRunsErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Run already in progress.
+     * Run already in progress or the reviewed workload changed.
      */
     409: ErrorEnvelope;
     /**
@@ -34915,6 +35854,10 @@ export type GetApiV1ProjectsByNameHistoryData = {
          * Exact entity type filter.
          */
         entityType?: string;
+        /**
+         * Filter audit entries by origin class: person, automatic, or all (default).
+         */
+        actorClass?: 'person' | 'automatic' | 'all';
     };
     url: '/api/v1/projects/{name}/history';
 };
@@ -34972,6 +35915,10 @@ export type GetApiV1HistoryData = {
          * Exact entity type filter.
          */
         entityType?: string;
+        /**
+         * Filter audit entries by origin class: person, automatic, or all (default).
+         */
+        actorClass?: 'person' | 'automatic' | 'all';
     };
     url: '/api/v1/history';
 };
@@ -34984,6 +35931,312 @@ export type GetApiV1HistoryResponses = {
 };
 
 export type GetApiV1HistoryResponse = GetApiV1HistoryResponses[keyof GetApiV1HistoryResponses];
+
+export type GetApiV1ProjectsByNameHistorySummaryData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Inclusive ISO 8601 lower bound.
+         */
+        since?: string;
+        /**
+         * Inclusive ISO 8601 upper bound.
+         */
+        until?: string;
+        /**
+         * Literal audit action prefix.
+         */
+        actionPrefix?: string;
+        /**
+         * Exact entity identity filter.
+         */
+        entityId?: string;
+        /**
+         * Exclude entity types; repeated or comma-separated.
+         */
+        excludeEntityTypes?: Array<string>;
+        /**
+         * Exact audit action filter.
+         */
+        action?: string;
+        /**
+         * Exact actor, or api for legacy API, API-key, and user actors.
+         */
+        actor?: string;
+        /**
+         * Exact entity type filter.
+         */
+        entityType?: string;
+        /**
+         * IANA time zone for per-day automatic grouping (default UTC).
+         */
+        tz?: string;
+    };
+    url: '/api/v1/projects/{name}/history/summary';
+};
+
+export type GetApiV1ProjectsByNameHistorySummaryErrors = {
+    /**
+     * Invalid filters or time zone.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameHistorySummaryError = GetApiV1ProjectsByNameHistorySummaryErrors[keyof GetApiV1ProjectsByNameHistorySummaryErrors];
+
+export type GetApiV1ProjectsByNameHistorySummaryResponses = {
+    /**
+     * Project history summary returned.
+     */
+    200: ProjectHistorySummaryDto;
+};
+
+export type GetApiV1ProjectsByNameHistorySummaryResponse = GetApiV1ProjectsByNameHistorySummaryResponses[keyof GetApiV1ProjectsByNameHistorySummaryResponses];
+
+export type GetApiV1HistorySummaryData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Inclusive ISO 8601 lower bound.
+         */
+        since?: string;
+        /**
+         * Inclusive ISO 8601 upper bound.
+         */
+        until?: string;
+        /**
+         * Literal audit action prefix.
+         */
+        actionPrefix?: string;
+        /**
+         * Exact entity identity filter.
+         */
+        entityId?: string;
+        /**
+         * Exclude entity types; repeated or comma-separated.
+         */
+        excludeEntityTypes?: Array<string>;
+        /**
+         * Exact audit action filter.
+         */
+        action?: string;
+        /**
+         * Exact actor, or api for legacy API, API-key, and user actors.
+         */
+        actor?: string;
+        /**
+         * Exact entity type filter.
+         */
+        entityType?: string;
+        /**
+         * IANA time zone for per-day automatic grouping (default UTC).
+         */
+        tz?: string;
+    };
+    url: '/api/v1/history/summary';
+};
+
+export type GetApiV1HistorySummaryErrors = {
+    /**
+     * Invalid filters or time zone.
+     */
+    400: ErrorEnvelope;
+};
+
+export type GetApiV1HistorySummaryError = GetApiV1HistorySummaryErrors[keyof GetApiV1HistorySummaryErrors];
+
+export type GetApiV1HistorySummaryResponses = {
+    /**
+     * Workspace history summary returned.
+     */
+    200: HistorySummaryDto;
+};
+
+export type GetApiV1HistorySummaryResponse = GetApiV1HistorySummaryResponses[keyof GetApiV1HistorySummaryResponses];
+
+export type GetApiV1ProjectsByNameNotesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Inclusive YYYY-MM-DD lower bound on occurredOn.
+         */
+        from?: string;
+        /**
+         * Inclusive YYYY-MM-DD upper bound on occurredOn.
+         */
+        to?: string;
+        /**
+         * Alias for from (inclusive YYYY-MM-DD lower bound).
+         */
+        since?: string;
+        /**
+         * Alias for to (inclusive YYYY-MM-DD upper bound).
+         */
+        until?: string;
+        /**
+         * Filter by client visibility (ignored on embed surfaces, which always force true).
+         */
+        clientVisible?: 'true' | 'false';
+    };
+    url: '/api/v1/projects/{name}/notes';
+};
+
+export type GetApiV1ProjectsByNameNotesErrors = {
+    /**
+     * Invalid query parameters.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameNotesError = GetApiV1ProjectsByNameNotesErrors[keyof GetApiV1ProjectsByNameNotesErrors];
+
+export type GetApiV1ProjectsByNameNotesResponses = {
+    /**
+     * Project notes returned.
+     */
+    200: ProjectNotesResponse;
+};
+
+export type GetApiV1ProjectsByNameNotesResponse = GetApiV1ProjectsByNameNotesResponses[keyof GetApiV1ProjectsByNameNotesResponses];
+
+export type PostApiV1ProjectsByNameNotesData = {
+    body: ProjectNoteCreateRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/notes';
+};
+
+export type PostApiV1ProjectsByNameNotesErrors = {
+    /**
+     * Invalid note payload.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Requires admin session and projects.write scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameNotesError = PostApiV1ProjectsByNameNotesErrors[keyof PostApiV1ProjectsByNameNotesErrors];
+
+export type PostApiV1ProjectsByNameNotesResponses = {
+    /**
+     * Project note created.
+     */
+    201: ProjectNoteDto;
+};
+
+export type PostApiV1ProjectsByNameNotesResponse = PostApiV1ProjectsByNameNotesResponses[keyof PostApiV1ProjectsByNameNotesResponses];
+
+export type DeleteApiV1ProjectsByNameNotesByNoteIdData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Project note ID.
+         */
+        noteId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/notes/{noteId}';
+};
+
+export type DeleteApiV1ProjectsByNameNotesByNoteIdErrors = {
+    /**
+     * Requires admin session and projects.write scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or note not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type DeleteApiV1ProjectsByNameNotesByNoteIdError = DeleteApiV1ProjectsByNameNotesByNoteIdErrors[keyof DeleteApiV1ProjectsByNameNotesByNoteIdErrors];
+
+export type DeleteApiV1ProjectsByNameNotesByNoteIdResponses = {
+    /**
+     * Project note deleted.
+     */
+    204: void;
+};
+
+export type DeleteApiV1ProjectsByNameNotesByNoteIdResponse = DeleteApiV1ProjectsByNameNotesByNoteIdResponses[keyof DeleteApiV1ProjectsByNameNotesByNoteIdResponses];
+
+export type PatchApiV1ProjectsByNameNotesByNoteIdData = {
+    body: ProjectNoteUpdateRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Project note ID.
+         */
+        noteId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/notes/{noteId}';
+};
+
+export type PatchApiV1ProjectsByNameNotesByNoteIdErrors = {
+    /**
+     * Invalid note update payload.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Requires admin session and projects.write scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or note not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PatchApiV1ProjectsByNameNotesByNoteIdError = PatchApiV1ProjectsByNameNotesByNoteIdErrors[keyof PatchApiV1ProjectsByNameNotesByNoteIdErrors];
+
+export type PatchApiV1ProjectsByNameNotesByNoteIdResponses = {
+    /**
+     * Project note updated.
+     */
+    200: ProjectNoteDto;
+};
+
+export type PatchApiV1ProjectsByNameNotesByNoteIdResponse = PatchApiV1ProjectsByNameNotesByNoteIdResponses[keyof PatchApiV1ProjectsByNameNotesByNoteIdResponses];
 
 export type GetApiV1ProjectsByNameSnapshotsData = {
     body?: never;
@@ -35214,7 +36467,7 @@ export type GetApiV1ProjectsByNameAnalyticsSourcesData = {
          */
         offset?: number;
         /**
-         * Read one stored answer-visibility run instead of pooling every run in the window. An unknown id is 404; a probe, unfinished, partially measured, or out-of-window run is 400. Pass latest to read the latest sweep: with an active measurement plan, the run the measurement reads display; otherwise the newest completed or partial sweep, every location included. A latest sweep older than the window is 400.
+         * Read one stored answer-visibility run, or several separated by commas (a check of several locations is one run each), instead of pooling every run in the window. An unknown id is 404; a probe, unfinished, partially measured, or out-of-window run is 400. Pass latest to read the latest sweep: with an active measurement plan, the run the measurement reads display; otherwise the newest completed or partial sweep, every location included. A latest sweep older than the window is 400.
          */
         runId?: string;
         /**
@@ -35648,6 +36901,76 @@ export type PostApiV1SettingsProvidersByNameTestResponses = {
 };
 
 export type PostApiV1SettingsProvidersByNameTestResponse = PostApiV1SettingsProvidersByNameTestResponses[keyof PostApiV1SettingsProvidersByNameTestResponses];
+
+export type GetApiV1SettingsSeoData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/settings/seo';
+};
+
+export type GetApiV1SettingsSeoErrors = {
+    /**
+     * The host could not read its saved configuration (error.details.reason config-unreadable).
+     */
+    400: ErrorEnvelope;
+    /**
+     * Install administrator authority is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * SEO accounts are not managed in this deployment.
+     */
+    501: ErrorEnvelope;
+};
+
+export type GetApiV1SettingsSeoError = GetApiV1SettingsSeoErrors[keyof GetApiV1SettingsSeoErrors];
+
+export type GetApiV1SettingsSeoResponses = {
+    /**
+     * SEO accounts and limits returned.
+     */
+    200: SeoSettingsDto;
+};
+
+export type GetApiV1SettingsSeoResponse = GetApiV1SettingsSeoResponses[keyof GetApiV1SettingsSeoResponses];
+
+export type PutApiV1SettingsSeoData = {
+    body: SeoSettingsUpdate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/settings/seo';
+};
+
+export type PutApiV1SettingsSeoErrors = {
+    /**
+     * Invalid account, field or limit.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Install administrator authority and settings.write are required. A hosted install also requires an operator key or an account its host listed.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The settings changed, an update of the account is active, or outstanding batches need the current registration.
+     */
+    409: ErrorEnvelope;
+    /**
+     * SEO accounts are not managed in this deployment.
+     */
+    501: ErrorEnvelope;
+};
+
+export type PutApiV1SettingsSeoError = PutApiV1SettingsSeoErrors[keyof PutApiV1SettingsSeoErrors];
+
+export type PutApiV1SettingsSeoResponses = {
+    /**
+     * SEO accounts and limits saved.
+     */
+    200: SeoSettingsDto;
+};
+
+export type PutApiV1SettingsSeoResponse = PutApiV1SettingsSeoResponses[keyof PutApiV1SettingsSeoResponses];
 
 export type PutApiV1SettingsGoogleData = {
     body: {
@@ -38677,6 +40000,73 @@ export type GetApiV1ProjectsByNameGoogleGscReportResponses = {
 
 export type GetApiV1ProjectsByNameGoogleGscReportResponse = GetApiV1ProjectsByNameGoogleGscReportResponses[keyof GetApiV1ProjectsByNameGoogleGscReportResponses];
 
+export type GetApiV1ProjectsByNameGoogleGscAiPerformanceData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * First day, inclusive, in Pacific time. Replaces the start of the window. Data starts on May 18, 2026.
+         */
+        startDate?: string;
+        /**
+         * Last day, inclusive, in Pacific time. With a window and no startDate, the window ends on this day.
+         */
+        endDate?: string;
+        /**
+         * Defaults to generativeAi. Overall is all traffic of the same search type and already includes it.
+         */
+        scope?: 'generativeAi' | 'overall';
+        /**
+         * Defaults to web, where AI Overviews and AI Mode are. webMultimodal is Lens and Circle to Search.
+         */
+        type?: 'web' | 'webMultimodal' | 'discover';
+        /**
+         * What each row is. Defaults to page. Discover has no device, and only overall web traffic has query.
+         */
+        dimension?: 'date' | 'total' | 'page' | 'country' | 'device' | 'query';
+        /**
+         * Rows per page, default 100.
+         */
+        limit?: number;
+        /**
+         * Zero-based row offset, default 0.
+         */
+        offset?: number;
+        /**
+         * The last 7, 30 or 90 days, ending on the last day with search data, or every saved day. Defaults to all.
+         */
+        window?: '7d' | '30d' | '90d' | 'all';
+    };
+    url: '/api/v1/projects/{name}/google/gsc/ai-performance';
+};
+
+export type GetApiV1ProjectsByNameGoogleGscAiPerformanceErrors = {
+    /**
+     * Invalid window, dates, search type or breakdown.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscAiPerformanceError = GetApiV1ProjectsByNameGoogleGscAiPerformanceErrors[keyof GetApiV1ProjectsByNameGoogleGscAiPerformanceErrors];
+
+export type GetApiV1ProjectsByNameGoogleGscAiPerformanceResponses = {
+    /**
+     * One page of the saved report.
+     */
+    200: GscAiPerformanceDto;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscAiPerformanceResponse = GetApiV1ProjectsByNameGoogleGscAiPerformanceResponses[keyof GetApiV1ProjectsByNameGoogleGscAiPerformanceResponses];
+
 export type GetApiV1ProjectsByNameGooglePropertiesData = {
     body?: never;
     path: {
@@ -39157,6 +40547,73 @@ export type GetApiV1ProjectsByNameGoogleGscQueryTotalsResponses = {
 };
 
 export type GetApiV1ProjectsByNameGoogleGscQueryTotalsResponse = GetApiV1ProjectsByNameGoogleGscQueryTotalsResponses[keyof GetApiV1ProjectsByNameGoogleGscQueryTotalsResponses];
+
+export type GetApiV1ProjectsByNameGoogleGscQueryPagesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Inclusive start date (YYYY-MM-DD). Replaces the window's lower bound.
+         */
+        startDate?: string;
+        /**
+         * Inclusive end date (YYYY-MM-DD). With a window and no startDate, the window's span ends on this date.
+         */
+        endDate?: string;
+        /**
+         * Only queries containing this text.
+         */
+        query?: string;
+        /**
+         * Only page addresses containing this text.
+         */
+        page?: string;
+        /**
+         * Only pairs whose average position is up to 3, up to 10, or past 10.
+         */
+        position?: 'top-3' | 'top-10' | 'beyond-10';
+        /**
+         * Maximum number of records to return.
+         */
+        limit?: number;
+        /**
+         * Number of records to skip.
+         */
+        offset?: number;
+        /**
+         * Time window for analytics queries. An unrecognised value is rejected with 400; it is never widened to the full history.
+         */
+        window?: '7d' | '30d' | '90d' | 'all';
+    };
+    url: '/api/v1/projects/{name}/google/gsc/query-pages';
+};
+
+export type GetApiV1ProjectsByNameGoogleGscQueryPagesErrors = {
+    /**
+     * Invalid date, range, window or position.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscQueryPagesError = GetApiV1ProjectsByNameGoogleGscQueryPagesErrors[keyof GetApiV1ProjectsByNameGoogleGscQueryPagesErrors];
+
+export type GetApiV1ProjectsByNameGoogleGscQueryPagesResponses = {
+    /**
+     * Search Console totals per query and page for the window.
+     */
+    200: GscQueryPagesDto;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscQueryPagesResponse = GetApiV1ProjectsByNameGoogleGscQueryPagesResponses[keyof GetApiV1ProjectsByNameGoogleGscQueryPagesResponses];
 
 export type PostApiV1ProjectsByNameGoogleGscInspectData = {
     body: {
@@ -45988,6 +47445,10 @@ export type PostApiV1ProjectsByNameGaConnectData = {
     body: {
         propertyId: string;
         keyJson?: string;
+        /**
+         * Opaque revision from GA4 status, including a disconnected state.
+         */
+        expectedRevision?: string;
     };
     path: {
         /**
@@ -46012,6 +47473,10 @@ export type PostApiV1ProjectsByNameGaConnectErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The reviewed GA4 connection changed.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGaConnectError = PostApiV1ProjectsByNameGaConnectErrors[keyof PostApiV1ProjectsByNameGaConnectErrors];
@@ -46035,7 +47500,12 @@ export type DeleteApiV1ProjectsByNameGaDisconnectData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Revision returned by GA4 status.
+         */
+        expectedRevision?: string;
+    };
     url: '/api/v1/projects/{name}/ga/disconnect';
 };
 
@@ -46052,6 +47522,10 @@ export type DeleteApiV1ProjectsByNameGaDisconnectErrors = {
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The reviewed GA4 connection changed.
+     */
+    409: ErrorEnvelope;
 };
 
 export type DeleteApiV1ProjectsByNameGaDisconnectError = DeleteApiV1ProjectsByNameGaDisconnectErrors[keyof DeleteApiV1ProjectsByNameGaDisconnectErrors];
@@ -46313,6 +47787,61 @@ export type GetApiV1ProjectsByNameGaSearchLandingPagesResponses = {
 };
 
 export type GetApiV1ProjectsByNameGaSearchLandingPagesResponse = GetApiV1ProjectsByNameGaSearchLandingPagesResponses[keyof GetApiV1ProjectsByNameGaSearchLandingPagesResponses];
+
+export type GetApiV1ProjectsByNameGaPagesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Window days: 7, 30, 90, or 180.
+         */
+        days?: '7' | '30' | '90' | '180';
+        /**
+         * Window key: 7d, 30d, 90d, or 180d.
+         */
+        window?: '7d' | '30d' | '90d' | '180d';
+        /**
+         * Optional target key (echoed in scope; GA4 page metrics are project-only).
+         */
+        targetKey?: string;
+        /**
+         * Sort column.
+         */
+        sort?: 'views' | 'sessions' | 'activeUsers' | 'averageEngagementSeconds' | 'pagesPerSession' | 'pagePath';
+        /**
+         * Case-insensitive page path substring filter.
+         */
+        q?: string;
+    };
+    url: '/api/v1/projects/{name}/ga/pages';
+};
+
+export type GetApiV1ProjectsByNameGaPagesErrors = {
+    /**
+     * Invalid query parameters.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGaPagesError = GetApiV1ProjectsByNameGaPagesErrors[keyof GetApiV1ProjectsByNameGaPagesErrors];
+
+export type GetApiV1ProjectsByNameGaPagesResponses = {
+    /**
+     * Stored GA4 per-page metrics returned.
+     */
+    200: GaPagesResponse;
+};
+
+export type GetApiV1ProjectsByNameGaPagesResponse = GetApiV1ProjectsByNameGaPagesResponses[keyof GetApiV1ProjectsByNameGaPagesResponses];
 
 export type PostApiV1ProjectsByNameGaSyncData = {
     body?: {
@@ -46770,6 +48299,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsConnectData = {
          */
         provider: string;
         /**
+         * Revision from web analytics status, or "absent" to require a new connection. Checked before and after verification.
+         */
+        expectedRevision?: string;
+        /**
          * Stable key of the Property this connection belongs to. Omit for the project-wide connection.
          */
         targetKey?: string;
@@ -46805,6 +48338,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsConnectErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The connection or its sync state changed. Refresh status and review the connection again.
+     */
+    409: ErrorEnvelope;
     /**
      * The provider rate limit held through every retry.
      */
@@ -46843,15 +48380,27 @@ export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderData = {
          * Stable key of the Property whose connection to remove. Omit for the project-wide connection.
          */
         targetKey?: string;
+        /**
+         * Revision from web analytics status, or "absent" to require no connection.
+         */
+        expectedRevision?: string;
     };
     url: '/api/v1/projects/{name}/web-analytics/connections/{provider}';
 };
 
 export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors = {
     /**
+     * Invalid Property key or revision.
+     */
+    400: ErrorEnvelope;
+    /**
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The connection or its sync state changed. Refresh status and review the connection again.
+     */
+    409: ErrorEnvelope;
 };
 
 export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderError = DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors[keyof DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors];
@@ -46873,7 +48422,12 @@ export type GetApiV1ProjectsByNameWebAnalyticsStatusData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Return changed sources for recovery with reconnectRequired and no saved data or sync details.
+         */
+        includeConflicts?: boolean;
+    };
     url: '/api/v1/projects/{name}/web-analytics/status';
 };
 
@@ -46882,6 +48436,10 @@ export type GetApiV1ProjectsByNameWebAnalyticsStatusErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The source changed or the host must reload configuration.
+     */
+    409: ErrorEnvelope;
 };
 
 export type GetApiV1ProjectsByNameWebAnalyticsStatusError = GetApiV1ProjectsByNameWebAnalyticsStatusErrors[keyof GetApiV1ProjectsByNameWebAnalyticsStatusErrors];
@@ -48966,6 +50524,14 @@ export type GetApiV1ProjectsByNameBacklinksDomainsData = {
          * Stored source. Common Crawl is active; bing-webmaster is historical-only.
          */
         source?: string;
+        /**
+         * Case-insensitive substring filter on linkingDomain.
+         */
+        q?: string;
+        /**
+         * Diff against the previous release of the same source (returns empty when no previous release exists).
+         */
+        change?: 'all' | 'new' | 'gone';
     };
     url: '/api/v1/projects/{name}/backlinks/domains';
 };
@@ -50164,11 +51730,27 @@ export type GetApiV1ProjectsByNameTrafficEventsData = {
          */
         agent?: string;
         /**
-         * The previous page's `eventRows.nextCursor`. Repeat the first page's kind, sourceId, path and agent; the cursor keeps the first page's window.
+         * `all` or a comma-separated list of path classes: content, sitemap, robots, asset, other. Totals, series, rows and groups all honor it.
+         */
+        pathClass?: string;
+        /**
+         * Comma-separated HTTP status codes (integers 0-599, where 0 is unobserved), for example `404,410`. Totals, series, rows and groups all honor it.
+         */
+        status?: string;
+        /**
+         * Exact company name as the rows carry it (for example OpenAI), or the social platform label on social-referral rows. Totals, series, rows and groups all honor it.
+         */
+        operator?: string;
+        /**
+         * Comma-separated verification states: verified (its signature is valid, or its address is on the list the company publishes), claimed_unverified (only the user agent says so), unknown_ai_like. Referral rows carry no state, so any value leaves them out. Totals, series, rows and groups all honor it.
+         */
+        verification?: string;
+        /**
+         * The previous page's `eventRows.nextCursor`. Repeat the first page's kind, sourceId, path, agent, pathClass (other than `all`), status, operator and verification; the cursor keeps the first page's window.
          */
         cursor?: string;
         /**
-         * Comma-separated totals over the whole filtered window: agent, path, status, source. Groups are always split by kind, sorted most hits first and capped by `limit`.
+         * Comma-separated totals over the whole filtered window: agent, operator, path, status, source, verification. Groups are always split by kind, sorted most hits first and capped by `limit`. `ai-referral` and `social-referral` groups also carry `landedHits` and `redirectedHits`.
          */
         groupBy?: string;
     };
@@ -52305,6 +53887,10 @@ export type GetApiV1ProjectsByNameAgentReadinessRunsResponse = GetApiV1ProjectsB
 export type PostApiV1ProjectsByNameAgentReadinessRunsData = {
     body?: {
         /**
+         * Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.
+         */
+        expectedMainDomain?: string;
+        /**
          * Deprecated compatibility alias for the sitemap override.
          */
         sitemapUrl?: string;
@@ -52361,7 +53947,7 @@ export type PostApiV1ProjectsByNameAgentReadinessRunsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * A crawl with different effective options is already queued or running.
+     * The main domain changed or a crawl with different effective options is already queued or running.
      */
     409: ErrorEnvelope;
     /**
@@ -52419,6 +54005,10 @@ export type GetApiV1ProjectsByNameTechnicalAeoRunsResponse = GetApiV1ProjectsByN
 export type PostApiV1ProjectsByNameTechnicalAeoRunsData = {
     body?: {
         /**
+         * Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.
+         */
+        expectedMainDomain?: string;
+        /**
          * Deprecated compatibility alias for the sitemap override.
          */
         sitemapUrl?: string;
@@ -52475,7 +54065,7 @@ export type PostApiV1ProjectsByNameTechnicalAeoRunsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * A crawl with different effective options is already queued or running.
+     * The main domain changed or a crawl with different effective options is already queued or running.
      */
     409: ErrorEnvelope;
     /**

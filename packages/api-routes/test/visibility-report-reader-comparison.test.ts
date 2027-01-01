@@ -186,13 +186,15 @@ function comparisonOf(report: VisibilityReportResponse, queryClass: VisibilityRe
   return report.populations.find(population => population.queryClass === queryClass)?.comparison
 }
 
-/** 18/36 then 24/36 mentioned, 9/36 then 12/36 cited, 1/2 then 2/2 Properties named. */
+/** 18/36 then 24/36 mentioned (6 South answers), 9/36 then 12/36 cited (3 North ones), 1/2 then 2/2 Properties named. */
 const NON_BRAND_CHANGE = {
   state: 'available',
   previousRun: PREVIOUS_RUN,
   mentionCoverage: { state: 'available', previous: { numerator: 18, denominator: 36, rate: 0.5 }, delta: 24 / 36 - 0.5 },
   citationCoverage: { state: 'available', previous: { numerator: 9, denominator: 36, rate: 0.25 }, delta: 12 / 36 - 0.25 },
   propertyReach: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0.5 },
+  queriesLost: 0,
+  queriesGained: 9,
 }
 
 const NON_BRAND_UNCHANGED = {
@@ -201,6 +203,8 @@ const NON_BRAND_UNCHANGED = {
   mentionCoverage: { state: 'available', previous: { numerator: 18, denominator: 36, rate: 0.5 }, delta: 0 },
   citationCoverage: { state: 'available', previous: { numerator: 9, denominator: 36, rate: 0.25 }, delta: 0 },
   propertyReach: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0 },
+  queriesLost: 0,
+  queriesGained: 0,
 }
 
 /** South has no branded assignment, so branded reach is incomplete in both sweeps. */
@@ -210,6 +214,8 @@ const BRANDED_UNCHANGED = {
   mentionCoverage: { state: 'available', previous: { numerator: 3, denominator: 6, rate: 0.5 }, delta: 0 },
   citationCoverage: { state: 'available', previous: { numerator: 0, denominator: 6, rate: 0 }, delta: 0 },
   propertyReach: { state: 'unavailable', reason: 'current-unavailable' },
+  queriesLost: 0,
+  queriesGained: 0,
 }
 
 const BRANDED_CHANGE = {
@@ -218,6 +224,8 @@ const BRANDED_CHANGE = {
   mentionCoverage: { state: 'available', previous: { numerator: 3, denominator: 6, rate: 0.5 }, delta: 0.5 },
   citationCoverage: { state: 'available', previous: { numerator: 0, denominator: 6, rate: 0 }, delta: 2 / 6 },
   propertyReach: { state: 'unavailable', reason: 'current-unavailable' },
+  queriesLost: 0,
+  queriesGained: 5,
 }
 
 describe('visibility report comparison math', () => {
@@ -401,6 +409,8 @@ describe('visibility report comparison selection', () => {
       mentionCoverage: { state: 'available', previous: { numerator: 18, denominator: 18, rate: 1 }, delta: 0 },
       citationCoverage: { state: 'available', previous: { numerator: 9, denominator: 18, rate: 0.5 }, delta: 12 / 18 - 0.5 },
       propertyReach: { state: 'unavailable', reason: 'not-applicable' },
+      queriesLost: 0,
+      queriesGained: 3,
     })
   })
 
@@ -421,6 +431,8 @@ describe('visibility report comparison selection', () => {
       mentionCoverage: { state: 'unavailable', reason: 'current-unavailable' },
       citationCoverage: { state: 'unavailable', reason: 'current-unavailable' },
       propertyReach: { state: 'unavailable', reason: 'current-unavailable' },
+      queriesLost: 0,
+      queriesGained: 0,
     })
 
     for (const queryClass of ['branded', 'non-brand'] as const) {
@@ -444,6 +456,8 @@ describe('visibility report comparison selection', () => {
       // The new citations (North 9-11) are Beta answers.
       citationCoverage: { state: 'available', previous: { numerator: 9, denominator: 18, rate: 0.5 }, delta: 0 },
       propertyReach: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0.5 },
+      queriesLost: 0,
+      queriesGained: 6,
     })
 
     const unrefined = buildVisibilityReport(input([previousRun(), currentRun()], { run: previousRun() }, group))
@@ -451,9 +465,9 @@ describe('visibility report comparison selection', () => {
   })
 
   it.each([
-    { selected: 'run-current', previous: 'run-previous' },
-    { selected: 'run-previous', previous: 'run-earliest' },
-  ])('matches the preceding trend point when $selected follows $previous', ({ selected, previous }) => {
+    { selected: 'run-current', previous: 'run-previous', queriesGained: 9 },
+    { selected: 'run-previous', previous: 'run-earliest', queriesGained: 12 },
+  ])('matches the preceding trend point when $selected follows $previous', ({ selected, previous, queriesGained }) => {
     const earliest = run('run-earliest', EARLIEST_AT, EARLIEST_AT, combine(
       { mentioned: answers('north', 0, 12), cited: answers('north', 0, 3) },
       PREVIOUS_BRANDED,
@@ -485,7 +499,114 @@ describe('visibility report comparison selection', () => {
         delta: point.citationCoverage.rate! - before.citationCoverage.rate!,
       },
       propertyReach: expect.objectContaining({ state: 'available' }),
+      queriesLost: 0,
+      queriesGained,
     })
+  })
+})
+
+describe('the queries behind a change', () => {
+  const QUERIES = ['a', 'b', 'c'] as const
+
+  /** Three North queries, each asked of two engines. */
+  function twoEngines(): VisibilityReportDefinitionInput {
+    return {
+      ...definition(),
+      slots: QUERIES.flatMap(key => (['gemini', 'openai'] as const).map(provider => ({
+        id: `${key}-${provider}`,
+        executionId: `exec-${key}`,
+        queryKey: `query-${key}`,
+        queryId: `q-${key}`,
+        query: `Query ${key}`,
+        provider,
+        location: null,
+      }))),
+      edges: QUERIES.map(key => ({
+        id: `edge-${key}`,
+        executionId: `exec-${key}`,
+        targetKey: 'north',
+        queryId: `q-${key}`,
+        queryClass: 'non-brand' as const,
+        groupKeys: ['collection'],
+        marketKeys: ['alpha'],
+        competitorDomains: [],
+      })),
+    }
+  }
+
+  const BEFORE: Signals = { mentioned: ['a-openai', 'a-gemini', 'b-openai'], cited: ['a-openai', 'c-gemini'] }
+  /** a-openai stopped naming North, c-gemini stopped citing it, b-gemini started naming it. */
+  const NOW: Signals = { mentioned: ['a-gemini', 'b-openai', 'b-gemini'], cited: ['a-openai'] }
+
+  const before = (overrides: Partial<VisibilityReportRunInput> = {}) => previousRun({ definition: twoEngines(), ...overrides }, BEFORE)
+  const now = () => currentRun({ definition: twoEngines() }, NOW)
+
+  function population(selection: Partial<VisibilityReportReaderSelection> = {}, previous = before()) {
+    return buildVisibilityReport(input([previous, now()], { run: previous }, { ...NON_BRAND, ...selection })).populations[0]!
+  }
+
+  function rows(selection: Partial<VisibilityReportReaderSelection> = {}, previous = before()) {
+    return population(selection, previous).queries.items.map(row => [row.queryKey, row.provider, row.changes ?? null])
+  }
+
+  const NONE = { mentionsLost: 0, mentionsGained: 0, citationsLost: 0, citationsGained: 0 }
+
+  it('counts lost and gained queries even where the rate stands still, and marks the answers that moved', () => {
+    const { comparison } = population()
+
+    // Three of six answers name North in both sweeps, so the headline alone says nothing changed.
+    expect(comparison).toMatchObject({ mentionCoverage: { delta: 0 }, queriesLost: 2, queriesGained: 1 })
+    expect(rows()).toEqual([
+      ['query-a', 'gemini', null],
+      ['query-a', 'openai', { ...NONE, mentionsLost: 1 }],
+      ['query-b', 'gemini', { ...NONE, mentionsGained: 1 }],
+      ['query-b', 'openai', null],
+      ['query-c', 'gemini', { ...NONE, citationsLost: 1 }],
+      ['query-c', 'openai', null],
+    ])
+  })
+
+  it('lists whole queries for one direction and leaves every other figure as it was', () => {
+    const everything = population()
+    const lost = population({ change: 'lost' })
+
+    expect(lost.queries.items.map(row => row.queryKey)).toEqual(['query-a', 'query-a', 'query-c', 'query-c'])
+    expect(rows({ change: 'gained' }).map(([queryKey]) => queryKey)).toEqual(['query-b', 'query-b'])
+    expect(rows({ change: 'lost', search: 'query c' }).map(([queryKey]) => queryKey)).toEqual(['query-c', 'query-c'])
+    expect({ ...lost, queries: null }).toEqual({ ...everything, queries: null })
+  })
+
+  it('keeps a page cursor inside the list it was issued for', () => {
+    const first = population({ change: 'lost', limit: 3 }).queries
+    expect(first.total).toBe(4)
+    expect(rows({ change: 'lost', limit: 3, cursor: first.nextCursor! })).toEqual([['query-c', 'openai', null]])
+    expect(() => population({ change: 'gained', limit: 3, cursor: first.nextCursor! })).toThrow('does not match the current selection')
+    expect(() => population({ limit: 3, cursor: first.nextCursor! })).toThrow('does not match the current selection')
+  })
+
+  it('moves nothing on an answer that either sweep could not measure', () => {
+    const readable = before()
+    // The answer that lost its mention has no readable text before, the one that lost its citation saved its sources in part, and the one that gained was missing.
+    const unreadable = before({
+      observations: readable.observations.filter(({ slotId }) => slotId !== 'b-gemini').map(observation => (
+        observation.slotId === 'a-openai' ? { ...observation, answerText: null }
+          : observation.slotId === 'c-gemini' ? { ...observation, citationComplete: false }
+            : observation
+      )),
+    })
+
+    expect(population({}, unreadable).comparison).toMatchObject({ state: 'available', queriesLost: 0, queriesGained: 0 })
+    expect(rows({}, unreadable).every(([, , changes]) => changes === null)).toBe(true)
+  })
+
+  it('lists no query while there is nothing to compare with', () => {
+    const changed = before({ definitionId: 'plan-v2' })
+
+    expect(population({ change: 'lost' }, changed)).toMatchObject({
+      comparison: { state: 'unavailable', reason: 'definition-changed' },
+      queries: { items: [], total: 0, nextCursor: null },
+    })
+    expect(rows({}, changed).every(([, , changes]) => changes === null)).toBe(true)
   })
 })
 

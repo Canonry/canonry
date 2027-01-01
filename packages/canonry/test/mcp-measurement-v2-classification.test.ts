@@ -12,6 +12,7 @@ const advancedMeasurementV2Operations = [
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/apply-sitemap-selection',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/upsert-target',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/rename-target',
+  'POST /api/v1/projects/{name}/measurement-plan/draft/actions/confirm-target-names',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/merge-targets',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/exclude-target',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/rebind-target',

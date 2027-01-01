@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
+  backlinkDomainRanks,
   backlinkDomains,
   backlinkSummaries,
   ccReleaseSyncs,
@@ -694,7 +695,7 @@ describe('Backlinks routes', () => {
 
   describe('GET /projects/:name/backlinks/history', () => {
     it('returns history entries ordered oldest-first by queriedAt', async () => {
-      insertProject(db, 'p1', 'roots', 'roots.io')
+      insertProject(db, 'p1', 'roots', 'docs.roots.io')
       const now = new Date().toISOString()
       db.insert(ccReleaseSyncs).values({
         id: 's1', release: 'cc-main-2025-oct-nov-dec', status: 'ready',
@@ -707,22 +708,40 @@ describe('Backlinks routes', () => {
       db.insert(backlinkSummaries).values({
         id: crypto.randomUUID(), projectId: 'p1',
         releaseSyncId: 's1', release: 'cc-main-2025-oct-nov-dec',
-        targetDomain: 'roots.io',
+        targetDomain: 'docs.roots.io',
         totalLinkingDomains: 3, totalHosts: 30, top10HostsShare: '1.000000',
         queriedAt: '2025-12-01T00:00:00.000Z', createdAt: '2025-12-01T00:00:00.000Z',
       }).run()
       db.insert(backlinkSummaries).values({
         id: crypto.randomUUID(), projectId: 'p1',
         releaseSyncId: 's2', release: 'cc-main-2026-jan-feb-mar',
-        targetDomain: 'roots.io',
+        targetDomain: 'docs.roots.io',
         totalLinkingDomains: 5, totalHosts: 100, top10HostsShare: '0.800000',
         queriedAt: now, createdAt: now,
       }).run()
+      // The release ranks the whole domain, and the project is a subdomain of it.
+      db.insert(backlinkDomainRanks).values({
+        domain: 'roots.io', releaseId: 'cc-main-2026-jan-feb-mar', rank: 1_234_567, domainAuthority: 25, fetchedAt: now,
+      }).run()
       const res = await app.inject({ method: 'GET', url: '/projects/roots/backlinks/history' })
-      const body = res.json() as Array<{ release: string; totalLinkingDomains: number }>
-      expect(body).toHaveLength(2)
-      expect(body[0]!.release).toBe('cc-main-2025-oct-nov-dec')
-      expect(body[1]!.release).toBe('cc-main-2026-jan-feb-mar')
+      const body = res.json() as Array<{ release: string; domainAuthority: number | null }>
+      // Ranks were never read for the older release, which is not a score of 0.
+      expect(body.map(entry => [entry.release, entry.domainAuthority])).toEqual([
+        ['cc-main-2025-oct-nov-dec', null],
+        ['cc-main-2026-jan-feb-mar', 25],
+      ])
+      // The newest release's score is the same one wherever it is read.
+      const latest = async () => [
+        (await app.inject({ method: 'GET', url: '/projects/roots/backlinks/summary' })).json().domainAuthority,
+        (await app.inject({ method: 'GET', url: '/projects/roots/backlinks/domains' })).json().summary.domainAuthority,
+      ]
+      expect(await latest()).toEqual([25, 25])
+      // A site on a shared platform never shows the platform's score.
+      db.update(backlinkSummaries).set({ targetDomain: 'roots.wordpress.com' }).run()
+      db.insert(backlinkDomainRanks).values(['wordpress.com', 'roots.wordpress.com'].map(domain => ({
+        domain, releaseId: 'cc-main-2026-jan-feb-mar', rank: 30, domainAuthority: 82, fetchedAt: now,
+      }))).run()
+      expect(await latest()).toEqual([null, null])
     })
   })
 

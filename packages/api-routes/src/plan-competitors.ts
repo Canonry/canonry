@@ -378,23 +378,37 @@ export function storedPlanPinGroups(canonicalJson: string): MarketPinGroup[] {
 }
 
 /**
- * Every competitor the project's Advanced markets pin: the active revision's
- * groups (v2 with their names, v1 as bare hosts) and the pending draft's
- * groups, which an Advanced read already counts, then the pins of every
- * superseded revision whose answers are scored with them
- * (`supersededRevisionPins`). A curated alias of a tracked competitor
- * must stay clear of all of them. An unreadable revision or draft pins nothing
- * here rather than failing a competitor write.
+ * The markets the project published: the active revision's groups (v2 with
+ * their competitors' names, v1 as bare hosts), then those of every superseded
+ * revision whose answers are scored with them (`supersededMarkets`). The
+ * pending draft's are left out, for reads a client may see. An unreadable
+ * revision has none.
  */
-export function readMarketCompetitorPins(db: Parameters<typeof draftRow>[0], projectId: string): CompetitorAliasMarketPin[] {
+export function readPublishedMarkets(db: Pick<DatabaseClient, 'select'>, projectId: string) {
   // Published revisions are parsed once (`cachedScope`): a recompute re-reads
   // the identity, and with it these pins, before every chunk it writes.
   const pointer = db.select({ activeVersionId: measurementPlans.activeVersionId })
     .from(measurementPlans).where(eq(measurementPlans.projectId, projectId)).get()
   const activeVersionId = pointer?.activeVersionId ?? null
-  const groups: MarketPinGroup[] = activeVersionId ? [...(cachedScope(db, activeVersionId)?.pinGroups ?? [])] : []
-  groups.push(...draftPinGroups(db, projectId))
-  return [...marketPinsFromGroups(groups), ...supersededRevisionPins(db, projectId, activeVersionId)]
+  return {
+    active: (activeVersionId && cachedScope(db, activeVersionId)?.pinGroups) || [],
+    superseded: supersededMarkets(db, projectId, activeVersionId),
+  }
+}
+
+/**
+ * Every competitor the project's Advanced markets pin: the active revision's
+ * groups and the pending draft's groups, which an Advanced read already
+ * counts, then the pins of the superseded revisions (`readPublishedMarkets`).
+ * A curated alias of a tracked competitor must stay clear of all of them. An
+ * unreadable draft pins nothing here rather than failing a competitor write.
+ */
+export function readMarketCompetitorPins(db: Parameters<typeof draftRow>[0], projectId: string): CompetitorAliasMarketPin[] {
+  const { active, superseded } = readPublishedMarkets(db, projectId)
+  return [
+    ...marketPinsFromGroups([...active, ...draftPinGroups(db, projectId)]),
+    ...superseded.flatMap(({ revision, groups }) => marketPinsFromGroups(groups).map(pin => ({ ...pin, supersededRevision: revision }))),
+  ]
 }
 
 /**
@@ -426,21 +440,21 @@ function draftPinGroups(db: Pick<DatabaseClient, 'select'>, projectId: string): 
 }
 
 /**
- * The pins of every superseded revision that scores answers, newest revision
- * first, each marked with its `supersededRevision`. The landscape and the
- * stored competitor columns score each run against its own frozen revision
- * (`createRunCompetitorResolver`), so those runs still count those pins after
- * a later revision drops or renames them. A revision scores answers when an
- * answer-visibility run measured under it stored at least one, or is still
- * queued or running (its answers will be scored with it). A revision no run
- * used, or whose runs all failed or were cancelled before storing an answer,
- * scores nothing and is not read, so it never blocks a write for good.
+ * The markets of every superseded revision that scores answers, newest
+ * revision first. The landscape and the stored competitor columns score each
+ * run against its own frozen revision (`createRunCompetitorResolver`), so
+ * those runs still count those pins after a later revision drops or renames
+ * them. A revision scores answers when an answer-visibility run measured
+ * under it stored at least one, or is still queued or running (its answers
+ * will be scored with it). A revision no run used, or whose runs all failed
+ * or were cancelled before storing an answer, scores nothing and is not read,
+ * so it never blocks a write for good.
  */
-function supersededRevisionPins(
-  db: Parameters<typeof draftRow>[0],
+function supersededMarkets(
+  db: Pick<DatabaseClient, 'select'>,
   projectId: string,
   activeVersionId: string | null,
-): CompetitorAliasMarketPin[] {
+): { revision: number; groups: readonly MarketPinGroup[] }[] {
   const measured = db.select({ id: runs.measurementPlanVersionId })
     .from(runs)
     .where(and(
@@ -461,6 +475,5 @@ function supersededRevisionPins(
     ))
     .orderBy(desc(measurementPlanVersions.revision))
     .all()
-  return versions.flatMap(version => marketPinsFromGroups(cachedScope(db, version.id)?.pinGroups ?? [])
-    .map(pin => ({ ...pin, supersededRevision: version.revision })))
+  return versions.map(({ id, revision }) => ({ revision, groups: cachedScope(db, id)?.pinGroups ?? [] }))
 }

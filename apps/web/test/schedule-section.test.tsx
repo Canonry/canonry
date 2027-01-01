@@ -1,11 +1,12 @@
 import { MANAGED_SWEEPS_COPY } from '../src/components/project/ManagedSweepStatus.js'
-import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, onTestFinished, test } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameSchedulesQueryKey } from '@canonry/canonry-api-client/react-query'
 
-import { ScheduleSection, SCHEDULE_COPY } from '../src/components/project/ScheduleSection.js'
+import { ScheduleSection } from '../src/components/project/ScheduleSection.js'
 import { heyClient, type ApiSchedule } from '../src/api.js'
+import { formatSweepDay } from '../src/lib/format-helpers.js'
 import { createQueryClient } from '../src/queries/query-client.js'
 import { jsonResponse, mockFetch as baseMockFetch } from './mock-fetch.js'
 
@@ -19,7 +20,7 @@ function mockFetch(handler: Parameters<typeof baseMockFetch>[0]) {
   return baseMockFetch((url, init) => {
     if (url.includes('/schedule/preview')) {
       const timing = JSON.parse(String(init?.body)) as { timezone: string }
-      return jsonResponse({ cronExpr: '0 6 * * *', recurrence: null, timezone: timing.timezone, nextRunAt: '2026-08-07T06:00:00.000Z' })
+      return jsonResponse({ cronExpr: '0 6 * * *', recurrence: null, timezone: timing.timezone, nextRunAt: '2026-08-07T12:00:00.000Z' })
     }
     return handler(url, init)
   })
@@ -35,12 +36,20 @@ function makeSchedule(overrides: Partial<ApiSchedule> = {}): ApiSchedule {
     timezone: 'UTC',
     enabled: true,
     providers: [],
-    nextRunAt: '2026-08-07T06:00:00.000Z',
+    nextRunAt: '2026-08-07T12:00:00.000Z',
     lastRunAt: null,
     createdAt: '2026-08-01T00:00:00.000Z',
     updatedAt: '2026-08-01T00:00:00.000Z',
     ...overrides,
   }
+}
+
+function rowTrigger(id: string): HTMLButtonElement {
+  return document.querySelector(`#${id} > button`) as HTMLButtonElement
+}
+
+function rowPanel(id: string): HTMLElement {
+  return document.querySelector(`#${id} [data-opened]`) as HTMLElement
 }
 
 test.each(['absent', 'active', 'paused'] as const)('managed %s schedule stays readable without mutation controls', async state => {
@@ -51,16 +60,24 @@ test.each(['absent', 'active', 'paused'] as const)('managed %s schedule stays re
   })
   onTestFinished(restore)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => client.clear())
   render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
 
-  if (state !== 'absent') {
-    expect(await screen.findByText('0 6 * * *')).toBeTruthy()
-    expect(screen.getByText(state === 'active' ? 'Active' : 'Paused')).toBeTruthy()
+  const trigger = await waitFor(() => rowTrigger('t-answer-visibility'))
+  if (state === 'active') {
+    await waitFor(() => expect(trigger.textContent).toContain('Every day'))
+    expect(trigger.textContent).toContain(`Next ${formatSweepDay('2026-08-07T12:00:00.000Z')}`)
+  } else if (state === 'paused') {
+    await waitFor(() => expect(trigger.textContent).toContain('Paused'))
+  } else {
+    await waitFor(() => expect(trigger.textContent).toContain('Not scheduled'))
   }
-  expect(await screen.findByText(MANAGED_SWEEPS_COPY)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: /Set schedule|Edit schedule|Pause|Resume|Remove|Save schedule/ })).toBeNull()
-  expect(screen.queryByText(/Set one to automatically trigger/)).toBeNull()
-  expect(screen.queryByRole('combobox', { name: 'Frequency' })).toBeNull()
+
+  fireEvent.click(trigger)
+  const panel = rowPanel('t-answer-visibility')
+  expect(within(panel).getByText(MANAGED_SWEEPS_COPY)).toBeTruthy()
+  expect(within(panel).queryByRole('combobox', { name: 'Repeats' })).toBeNull()
+  expect(within(panel).queryByRole('button', { name: /Save|Pause|Turn on|Run now/ })).toBeNull()
 })
 
 test.each([
@@ -70,7 +87,7 @@ test.each([
   ['sun', 'Sunday', 0, '09', 'edit'],
 ] as const)('keeps the CLI %s preset visible through preview and save', async (day, label, weekday, date, action) => {
   const timing = { preset: `weekly@${day}@7`, timezone: 'America/New_York' }
-  const nextRunAt = `2026-08-${date}T11:00:00.000Z`
+  const nextRunAt = `2026-08-${date}T12:00:00.000Z`
   const job = makeSchedule({ ...timing, kind: 'gbp-sync', cronExpr: `0 7 * * ${weekday}`, enabled: action === 'edit', nextRunAt: action === 'edit' ? nextRunAt : null })
   let preview: unknown
   let saved: unknown
@@ -88,26 +105,47 @@ test.each([
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
-  fireEvent.change(screen.getByLabelText('Scheduled job'), { target: { value: job.kind } })
-  fireEvent.click(await screen.findByRole('button', { name: SCHEDULE_COPY[action] }))
-  const frequency = screen.getByRole('combobox', { name: 'Frequency' }) as HTMLSelectElement
-  expect(frequency.selectedOptions[0]?.label).toBe(`Every ${label}`)
-  const submit = screen.getByRole('button', { name: action === 'resume' ? 'Enable schedule' : SCHEDULE_COPY.save })
-  await waitFor(() => expect(submit).toHaveProperty('disabled', false))
+
+  const trigger = await screen.findByRole('button', { name: /Business Profile sync/ })
+  fireEvent.click(trigger)
+  const panel = rowPanel('t-gbp-sync')
+  const repeats = within(panel).getByRole('combobox', { name: 'Repeats' }) as HTMLSelectElement
+  expect(repeats.value).toBe('weekly')
+  const daySelect = within(panel).getByRole('combobox', { name: 'Day' }) as HTMLSelectElement
+  expect(daySelect.selectedOptions[0]?.label).toBe(label)
+  expect((within(panel).getByLabelText('Time') as HTMLInputElement).value).toBe('07:00')
+  expect((within(panel).getByRole('combobox', { name: 'Time zone' }) as HTMLSelectElement).value).toBe('America/New_York')
+
+  const saveBtn = within(panel).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await waitFor(() => expect(saveBtn.disabled).toBe(false))
   expect(preview).toEqual(timing)
-  fireEvent.click(submit)
+
+  if (action === 'resume') {
+    fireEvent.click(within(panel).getByRole('button', { name: 'Turn on' }))
+  } else {
+    fireEvent.click(saveBtn)
+  }
   await waitFor(() => expect(saved).toMatchObject({ ...timing, kind: job.kind, enabled: true, expectedUpdatedAt: job.updatedAt }))
 })
 
 test('a managed integration stays read-only while another job can be scheduled', async () => {
   window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['ga-sync'] } }
-  onTestFinished(mockFetch(() => jsonResponse([makeSchedule({ kind: 'ga-sync' })])))
+  onTestFinished(mockFetch(() => jsonResponse([makeSchedule({ kind: 'ga-sync', integrationEnabled: true })])))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => client.clear())
   render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
-  expect(await screen.findByRole('button', { name: '+ Set schedule' })).toBeTruthy()
-  fireEvent.change(screen.getByLabelText('Scheduled job'), { target: { value: 'ga-sync' } })
-  expect(await screen.findByText('Active')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: /Edit schedule|Pause|Remove/ })).toBeNull()
+
+  const gaTrigger = await screen.findByRole('button', { name: /GA sync/ })
+  expect(gaTrigger.textContent).toContain('Every day')
+  fireEvent.click(gaTrigger)
+  const gaPanel = rowPanel('t-ga-sync')
+  expect(within(gaPanel).queryByRole('combobox', { name: 'Repeats' })).toBeNull()
+  expect(within(gaPanel).queryByRole('button', { name: /Save|Pause|Turn on/ })).toBeNull()
+
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const aiPanel = rowPanel('t-answer-visibility')
+  expect(within(aiPanel).getByRole('combobox', { name: 'Repeats' })).toBeTruthy()
+  expect(within(aiPanel).getByRole('button', { name: 'Save' })).toBeTruthy()
 })
 
 test('discovers an existing schedule through the zero-noise collection read', async () => {
@@ -115,31 +153,19 @@ test('discovers an existing schedule through the zero-noise collection read', as
   const restore = mockFetch((url) => {
     expect(url).toContain('/api/v1/projects/citypoint/schedules')
     scheduleReads += 1
-    return jsonResponse([{
-      id: 'schedule-1',
-      projectId: 'project-1',
-      kind: 'answer-visibility',
-      cronExpr: '0 6 * * *',
-      preset: 'daily',
-      timezone: 'UTC',
-      enabled: true,
-      providers: [],
-      nextRunAt: '2026-08-07T06:00:00.000Z',
-      lastRunAt: null,
-      createdAt: '2026-08-01T00:00:00.000Z',
-      updatedAt: '2026-08-01T00:00:00.000Z',
-    }])
+    return jsonResponse([makeSchedule()])
   })
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(
     <QueryClientProvider client={queryClient}>
       <ScheduleSection projectName="citypoint" />
     </QueryClientProvider>,
   )
-  expect(await screen.findByText('0 6 * * *')).toBeTruthy()
-  expect(screen.getByText('Active')).toBeTruthy()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every day'))
+  expect(rowTrigger('t-answer-visibility').textContent).toContain(`Next ${formatSweepDay('2026-08-07T12:00:00.000Z')}`)
   expect(scheduleReads).toBe(1)
 })
 
@@ -147,14 +173,15 @@ test('does not present a persisted next run for a paused schedule', async () => 
   const restore = mockFetch(() => jsonResponse([makeSchedule({ enabled: false })]))
   onTestFinished(restore)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(
     <QueryClientProvider client={queryClient}>
       <ScheduleSection projectName="citypoint" />
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByText('Paused')).toBeTruthy()
-  expect(screen.queryByText(/Next run:/)).toBeNull()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Paused'))
+  expect(rowTrigger('t-answer-visibility').textContent).not.toContain('Next ')
 })
 
 test('refreshes a stale cached absence before schedule editing is available', async () => {
@@ -169,6 +196,7 @@ test('refreshes a stale cached absence before schedule editing is available', as
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   queryClient.setQueryData(
     getApiV1ProjectsByNameSchedulesQueryKey({ client: heyClient, path: { name: 'citypoint' } }),
     [],
@@ -181,31 +209,24 @@ test('refreshes a stale cached absence before schedule editing is available', as
     </QueryClientProvider>,
   )
 
-  expect(screen.getByText('Loading…')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: '+ Set schedule' })).toBeNull()
-  expect(screen.queryByText(/No schedule configured/)).toBeNull()
+  expect(rowTrigger('t-answer-visibility').textContent).toContain('Loading…')
+  expect(screen.queryByText('Not scheduled')).toBeNull()
 
   await act(async () => {
-    resolveScheduleRead(jsonResponse([{
+    resolveScheduleRead(jsonResponse([makeSchedule({
       id: 'schedule-2',
-      projectId: 'project-1',
-      kind: 'answer-visibility',
       cronExpr: '0 9 * * 1-5',
       preset: null,
       timezone: 'America/New_York',
-      enabled: true,
-      providers: [],
       nextRunAt: '2026-08-10T13:00:00.000Z',
-      lastRunAt: null,
-      createdAt: '2026-08-01T00:00:00.000Z',
       updatedAt: '2026-08-07T00:00:00.000Z',
-    }]))
+    })]))
     await scheduleRead
   })
 
-  expect(await screen.findByText('0 9 * * 1-5')).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Edit schedule' })).toBeTruthy()
-  expect(screen.queryByText(/No schedule configured/)).toBeNull()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Custom (0 9 * * 1-5)'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  expect((within(rowPanel('t-answer-visibility')).getByRole('combobox', { name: 'Repeats' }) as HTMLSelectElement).value).toBe('custom')
 })
 
 test('renders no schedule from an empty collection without a 404 path', async () => {
@@ -216,13 +237,14 @@ test('renders no schedule from an empty collection without a 404 path', async ()
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(
     <QueryClientProvider client={queryClient}>
       <ScheduleSection projectName="fresh-site" />
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByText(/No schedule configured/)).toBeTruthy()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Not scheduled'))
 })
 
 test('does not report schedule absence when the authoritative read fails', async () => {
@@ -237,17 +259,18 @@ test('does not report schedule absence when the authoritative read fails', async
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(
     <QueryClientProvider client={queryClient}>
       <ScheduleSection projectName="offline-site" />
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByText('Canonry could not verify this schedule.')).toBeTruthy()
-  expect(screen.queryByText(/No schedule configured/)).toBeNull()
+  expect(await screen.findByText('Canonry could not verify schedules.')).toBeTruthy()
+  expect(screen.queryByText('Not scheduled')).toBeNull()
 
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-  expect(await screen.findByText(/No schedule configured/)).toBeTruthy()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Not scheduled'))
   expect(attempts).toBe(2)
 })
 
@@ -268,29 +291,36 @@ test('refreshes the mounted schedule on focus before editing is available', asyn
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(
     <QueryClientProvider client={queryClient}>
       <ScheduleSection projectName="citypoint" />
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByText('0 6 * * *')).toBeTruthy()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every day'))
 
   await act(async () => {
     focusManager.setFocused(false)
     focusManager.setFocused(true)
   })
 
-  expect(await screen.findByText('0 9 * * 3')).toBeTruthy()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every week'))
   expect(scheduleReads).toBe(2)
 
-  fireEvent.click(screen.getByRole('button', { name: 'Edit schedule' }))
-  expect((screen.getByRole('combobox', { name: 'Frequency' }) as HTMLSelectElement).value).toBe('weekly@wed')
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const panel = rowPanel('t-answer-visibility')
+  expect((within(panel).getByRole('combobox', { name: 'Repeats' }) as HTMLSelectElement).value).toBe('weekly')
+  expect((within(panel).getByRole('combobox', { name: 'Day' }) as HTMLSelectElement).value).toBe('wed')
+  expect((within(panel).getByLabelText('Time') as HTMLInputElement).value).toBe('09:00')
 })
 
 test('blocks an open editor when focus finds a newer schedule', async () => {
   let scheduleReads = 0
   const restore = mockFetch((_url, init) => {
+    if (init?.method === 'POST') {
+      return jsonResponse({ cronExpr: '0 6 * * 5', recurrence: null, timezone: 'UTC', nextRunAt: '2026-08-14T12:00:00.000Z' })
+    }
     expect(init?.method).toBe('GET')
     scheduleReads += 1
     return jsonResponse([makeSchedule(scheduleReads === 1
@@ -305,31 +335,37 @@ test('blocks an open editor when focus finds a newer schedule', async () => {
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(
     <QueryClientProvider client={queryClient}>
       <ScheduleSection projectName="citypoint" />
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByText('0 6 * * *')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Edit schedule' }))
-  const frequency = screen.getByRole('combobox', { name: 'Frequency' }) as HTMLSelectElement
-  fireEvent.change(frequency, { target: { value: 'weekly@fri' } })
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every day'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const panel = rowPanel('t-answer-visibility')
+  const repeats = within(panel).getByRole('combobox', { name: 'Repeats' }) as HTMLSelectElement
+  fireEvent.change(repeats, { target: { value: 'weekly' } })
+  fireEvent.change(within(panel).getByRole('combobox', { name: 'Day' }), { target: { value: 'fri' } })
 
   await act(async () => {
     focusManager.setFocused(false)
     focusManager.setFocused(true)
   })
 
-  expect((await screen.findByRole('alert')).textContent).toContain('This schedule changed elsewhere.')
-  expect(frequency.value).toBe('weekly@fri')
-  expect((screen.getByRole('button', { name: 'Save schedule' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((await within(panel).findByRole('alert')).textContent).toContain('This schedule changed elsewhere.')
+  expect(repeats.value).toBe('weekly')
+  expect((within(panel).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
 
-  fireEvent.click(screen.getByRole('button', { name: 'Load latest schedule' }))
-  expect(screen.queryByRole('alert')).toBeNull()
-  expect(frequency.value).toBe('custom')
-  expect((screen.getByPlaceholderText('0 9 * * 1-5') as HTMLInputElement).value).toBe('0 11 * * 1-5')
-  await waitFor(() => expect((screen.getByRole('button', { name: 'Save schedule' }) as HTMLButtonElement).disabled).toBe(false))
+  // Close and reopen to reload the latest schedule.
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const reloaded = rowPanel('t-answer-visibility')
+  expect(within(reloaded).queryByRole('alert')).toBeNull()
+  expect((within(reloaded).getByRole('combobox', { name: 'Repeats' }) as HTMLSelectElement).value).toBe('custom')
+  expect((within(reloaded).getByLabelText('Minute, hour, day, month, weekday') as HTMLInputElement).value).toBe('0 11 * * 1-5')
+  await waitFor(() => expect((within(reloaded).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false))
 })
 
 test('revalidates before saving and refuses a version that changed after editing began', async () => {
@@ -353,28 +389,34 @@ test('revalidates before saving and refuses a version that changed after editing
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(
     <QueryClientProvider client={queryClient}>
       <ScheduleSection projectName="citypoint" />
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByText('0 6 * * *')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Edit schedule' }))
-  await waitFor(() => expect((screen.getByRole('button', { name: 'Save schedule' }) as HTMLButtonElement).disabled).toBe(false))
-  fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every day'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const panel = rowPanel('t-answer-visibility')
+  const save = within(panel).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
 
-  expect((await screen.findByRole('alert')).textContent).toContain('This schedule changed elsewhere.')
+  await waitFor(() => {
+    const alerts = within(panel).getAllByRole('alert')
+    expect(alerts.some(el => el.textContent?.includes('This schedule changed elsewhere.'))).toBe(true)
+  })
   expect(scheduleReads).toBe(2)
   expect(scheduleWrites).toBe(0)
-  expect((screen.getByRole('button', { name: 'Save schedule' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(save.disabled).toBe(true)
 })
 
 test('does not call its own successful save an external change while the response body is pending', async () => {
   const saved = makeSchedule({
     cronExpr: '0 9 * * *',
     preset: 'daily@9',
-    nextRunAt: '2026-08-09T09:00:00.000Z',
+    nextRunAt: '2026-08-09T12:00:00.000Z',
     updatedAt: '2026-08-08T00:00:00.001Z',
   })
   let current = makeSchedule()
@@ -408,22 +450,24 @@ test('does not call its own successful save an external change while the respons
   onTestFinished(() => queryClient.clear())
   render(<QueryClientProvider client={queryClient}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
 
-  fireEvent.click(await screen.findByRole('button', { name: SCHEDULE_COPY.edit }))
-  fireEvent.change(screen.getByRole('combobox', { name: /^Time ·/ }), { target: { value: '9' } })
-  await waitFor(() => expect((screen.getByRole('button', { name: SCHEDULE_COPY.save }) as HTMLButtonElement).disabled).toBe(false))
-  fireEvent.click(screen.getByRole('button', { name: SCHEDULE_COPY.save }))
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every day'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const panel = rowPanel('t-answer-visibility')
+  fireEvent.change(within(panel).getByLabelText('Time'), { target: { value: '09:00' } })
+  const save = within(panel).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
 
   await waitFor(() => expect(scheduleReads).toBe(3))
-  await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull())
-  expect(screen.getByRole('button', { name: 'Saving…' })).toBeTruthy()
-  const prematureConflict = screen.queryByRole('alert')?.textContent ?? null
+  expect(save.disabled).toBe(true)
+  const prematureConflict = within(panel).queryByRole('alert')?.textContent ?? null
   await act(async () => { finishWrite?.() })
 
-  expect(await screen.findByText('0 9 * * *')).toBeTruthy()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').getAttribute('aria-expanded')).toBe('false'))
   expect(prematureConflict).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: SCHEDULE_COPY.edit }))
-  expect((screen.getByRole('combobox', { name: /^Time ·/ }) as HTMLSelectElement).value).toBe('9')
-  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  expect((within(rowPanel('t-answer-visibility')).getByLabelText('Time') as HTMLInputElement).value).toBe('09:00')
+  expect(within(rowPanel('t-answer-visibility')).queryByRole('alert')).toBeNull()
 })
 
 test('sends the editor version and reloads accessibly after an atomic save conflict', async () => {
@@ -456,25 +500,33 @@ test('sends the editor version and reloads accessibly after an atomic save confl
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(
     <QueryClientProvider client={queryClient}>
       <ScheduleSection projectName="citypoint" />
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByText('0 6 * * *')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Edit schedule' }))
-  await waitFor(() => expect((screen.getByRole('button', { name: 'Save schedule' }) as HTMLButtonElement).disabled).toBe(false))
-  fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every day'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const panel = rowPanel('t-answer-visibility')
+  const save = within(panel).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
 
-  expect((await screen.findByRole('alert')).textContent).toContain('This schedule changed elsewhere.')
-  expect(screen.getByRole('button', { name: 'Load latest schedule' })).toBeTruthy()
+  await waitFor(() => {
+    const alerts = within(panel).getAllByRole('alert')
+    expect(alerts.some(el => el.textContent?.includes('This schedule changed elsewhere.'))).toBe(true)
+  })
   expect(scheduleReads).toBe(3)
   expect(scheduleWrites).toBe(1)
 
-  fireEvent.click(screen.getByRole('button', { name: 'Load latest schedule' }))
-  expect((screen.getByRole('combobox', { name: 'Frequency' }) as HTMLSelectElement).value).toBe('weekly@mon')
-  expect((screen.getByRole('combobox', { name: /^Time ·/ }) as HTMLSelectElement).value).toBe('10')
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const reloaded = rowPanel('t-answer-visibility')
+  expect((within(reloaded).getByRole('combobox', { name: 'Repeats' }) as HTMLSelectElement).value).toBe('weekly')
+  expect((within(reloaded).getByRole('combobox', { name: 'Day' }) as HTMLSelectElement).value).toBe('mon')
+  expect((within(reloaded).getByLabelText('Time') as HTMLInputElement).value).toBe('10:00')
 })
 
 test('sends the displayed version when toggling and deleting a schedule', async () => {
@@ -502,22 +554,26 @@ test('sends the displayed version when toggling and deleting a schedule', async 
     }
     expect(init?.method).toBe('GET')
     scheduleReads += 1
-    return jsonResponse([current])
+    return jsonResponse([scheduleWrites > 0 ? paused : current])
   })
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(
     <QueryClientProvider client={queryClient}>
       <ScheduleSection projectName="citypoint" />
     </QueryClientProvider>,
   )
 
-  expect(await screen.findByText('Active')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
-  expect(await screen.findByText('Paused')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
-  expect(await screen.findByText(/No schedule configured/)).toBeTruthy()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every day'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  fireEvent.click(within(rowPanel('t-answer-visibility')).getByRole('button', { name: 'Pause' }))
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Paused'))
+
+  fireEvent.change(within(rowPanel('t-answer-visibility')).getByRole('combobox', { name: 'Repeats' }), { target: { value: 'none' } })
+  fireEvent.click(within(rowPanel('t-answer-visibility')).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Not scheduled'))
 
   expect(scheduleReads).toBe(2)
   expect(scheduleWrites).toBe(1)
@@ -526,8 +582,8 @@ test('sends the displayed version when toggling and deleting a schedule', async 
 
 test('keeps an integration edit, pause and deletion scoped to the selected project and job', async () => {
   const sweep = makeSchedule()
-  const ga = makeSchedule({ id: 'ga', kind: 'ga-sync', preset: 'daily@11', cronExpr: '0 11 * * *', updatedAt: '2026-10-02T00:00:00.000Z' })
-  const paused = { ...ga, enabled: false, updatedAt: '2026-10-03T00:00:00.000Z' }
+  const ga = makeSchedule({ id: 'ga', kind: 'ga-sync', integrationEnabled: true, preset: 'daily@11', cronExpr: '0 11 * * *', updatedAt: '2026-10-02T00:00:00.000Z' })
+  const paused = { ...ga, enabled: false, integrationEnabled: false, updatedAt: '2026-10-03T00:00:00.000Z' }
   const rows = [sweep, ga]
   onTestFinished(mockFetch((url, init) => {
     if (url.includes('/projects/second/')) return jsonResponse([])
@@ -544,29 +600,35 @@ test('keeps an integration edit, pause and deletion scoped to the selected proje
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
-  const section = (projectName: string) => <QueryClientProvider client={client}><ScheduleSection projectName={projectName} /></QueryClientProvider>
+  const section = (projectName: string) => <QueryClientProvider client={client}><ScheduleSection key={projectName} projectName={projectName} /></QueryClientProvider>
   const view = render(section('first'))
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit schedule' }))
-  const job = screen.getByLabelText('Scheduled job')
-  job.focus()
-  fireEvent.change(job, { target: { value: 'ga-sync' } })
-  expect(document.activeElement === screen.getByLabelText('Scheduled job')).toBe(true)
-  expect(screen.queryByLabelText('Frequency')).toBeNull()
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit schedule' }))
+
+  await screen.findByRole('button', { name: /GA sync/ })
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  expect(rowTrigger('t-answer-visibility').getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(rowTrigger('t-ga-sync'))
+  expect(rowTrigger('t-answer-visibility').getAttribute('aria-expanded')).toBe('false')
+  expect(rowTrigger('t-ga-sync').getAttribute('aria-expanded')).toBe('true')
+
   view.rerender(section('second'))
-  expect(await screen.findByText('No schedule configured.')).toBeTruthy()
-  expect(screen.queryByLabelText('Frequency')).toBeNull()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Not scheduled'))
+  expect(screen.queryByRole('button', { name: /GA sync/ })).toBeNull()
+
   view.rerender(section('first'))
-  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }))
-  expect(await screen.findByText('Paused')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
-  expect(await screen.findByText('No schedule configured.')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: /GA sync/ }))
+  const gaPanel = rowPanel('t-ga-sync')
+  fireEvent.click(within(gaPanel).getByRole('button', { name: 'Pause' }))
+  await waitFor(() => expect(rowTrigger('t-ga-sync').textContent).toContain('Paused'))
+
+  fireEvent.change(within(gaPanel).getByRole('combobox', { name: 'Repeats' }), { target: { value: 'none' } })
+  fireEvent.click(within(gaPanel).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /GA sync/ })).toBeNull())
   expect(client.getQueryData(getApiV1ProjectsByNameSchedulesQueryKey({ client: heyClient, path: { name: 'first' } }))).toEqual([sweep])
 })
 
 test('creates a native calendar schedule with its local-day anchor and time', async () => {
   const recurrence = { everyDays: 14, startDate: '2026-09-23', time: '00:00' }
-  const saved = makeSchedule({ cronExpr: '', preset: null, recurrence, timezone: 'America/New_York', nextRunAt: '2026-09-23T04:00:00.000Z' })
+  const saved = makeSchedule({ cronExpr: '', preset: null, recurrence, timezone: 'America/New_York', nextRunAt: '2026-09-23T12:00:00.000Z' })
   let reads = 0
   const restore = mockFetch((_url, init) => {
     if (init?.method === 'PUT') {
@@ -583,29 +645,23 @@ test('creates a native calendar schedule with its local-day anchor and time', as
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(<QueryClientProvider client={queryClient}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
 
-  expect(await screen.findByText(/No schedule configured/)).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: '+ Set schedule' }))
-  fireEvent.change(screen.getByRole('combobox', { name: 'Frequency' }), { target: { value: 'calendar' } })
-  expect(screen.queryByRole('combobox', { name: /^Time ·/ })).toBeNull()
-  fireEvent.change(screen.getByRole('spinbutton', { name: 'Repeat every days' }), { target: { value: '14' } })
-  fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-09-23' } })
-  fireEvent.change(screen.getByLabelText('Recurrence time'), { target: { value: '00:00' } })
-  fireEvent.change(screen.getByRole('combobox', { name: 'Timezone' }), { target: { value: 'America/New_York' } })
-  const NativeDateTimeFormat = Intl.DateTimeFormat
-  function MockDateTimeFormat(...args: ConstructorParameters<typeof Intl.DateTimeFormat>) {
-    return new NativeDateTimeFormat(...args)
-  }
-  const formatSpy = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(MockDateTimeFormat)
-  await waitFor(() => expect((screen.getByRole('button', { name: 'Save schedule' }) as HTMLButtonElement).disabled).toBe(false))
-  fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Not scheduled'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const panel = rowPanel('t-answer-visibility')
+  fireEvent.change(within(panel).getByRole('combobox', { name: 'Repeats' }), { target: { value: 'biweekly' } })
+  fireEvent.change(within(panel).getByLabelText('Starts'), { target: { value: '2026-09-23' } })
+  fireEvent.change(within(panel).getByLabelText('Time'), { target: { value: '00:00' } })
+  fireEvent.change(within(panel).getByRole('combobox', { name: 'Time zone' }), { target: { value: 'America/New_York' } })
+  const save = within(panel).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
 
-  expect(await screen.findByText('Every 14 days starting Sep 23, 2026 at 12:00 AM · New York')).toBeTruthy()
-  expect(formatSpy).toHaveBeenCalledWith('en-US', expect.objectContaining({ hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }))
-  formatSpy.mockRestore()
-  expect(screen.getByText('Next run: Wed, Sep 23, 2026, 12:00 AM EDT')).toBeTruthy()
-  expect(screen.queryByText(/Cron:/)).toBeNull()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every 2 weeks'))
+  expect(rowTrigger('t-answer-visibility').textContent).toContain(`Next ${formatSweepDay('2026-09-23T12:00:00.000Z')}`)
+  expect(rowTrigger('t-answer-visibility').textContent).not.toContain('Custom (')
   expect(reads).toBe(2)
 })
 
@@ -634,29 +690,33 @@ test('edits a calendar schedule without converting it to cron', async () => {
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(<QueryClientProvider client={queryClient}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
 
-  expect(await screen.findByText(/Every 14 days starting/)).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Edit schedule' }))
-  expect((screen.getByRole('combobox', { name: 'Frequency' }) as HTMLSelectElement).value).toBe('calendar')
-  expect((screen.getByRole('spinbutton', { name: 'Repeat every days' }) as HTMLInputElement).value).toBe('14')
-  expect((screen.getByLabelText('Start date') as HTMLInputElement).value).toBe('2026-09-23')
-  expect((screen.getByLabelText('Recurrence time') as HTMLInputElement).value).toBe('00:00')
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every 2 weeks'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const panel = rowPanel('t-answer-visibility')
+  expect((within(panel).getByRole('combobox', { name: 'Repeats' }) as HTMLSelectElement).value).toBe('biweekly')
+  expect((within(panel).getByLabelText('Starts') as HTMLInputElement).value).toBe('2026-09-23')
+  expect((within(panel).getByLabelText('Time') as HTMLInputElement).value).toBe('00:00')
 
-  fireEvent.change(screen.getByRole('spinbutton', { name: 'Repeat every days' }), { target: { value: '21' } })
-  fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-10-14' } })
-  fireEvent.change(screen.getByLabelText('Recurrence time'), { target: { value: '09:30' } })
-  await waitFor(() => expect((screen.getByRole('button', { name: 'Save schedule' }) as HTMLButtonElement).disabled).toBe(false))
-  fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+  fireEvent.change(within(panel).getByRole('combobox', { name: 'Repeats' }), { target: { value: 'every-few' } })
+  fireEvent.change(within(panel).getByRole('spinbutton', { name: 'Days between' }), { target: { value: '21' } })
+  fireEvent.change(within(panel).getByLabelText('Starts'), { target: { value: '2026-10-14' } })
+  fireEvent.change(within(panel).getByLabelText('Time'), { target: { value: '09:30' } })
+  const save = within(panel).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
 
-  expect(await screen.findByText('Every 21 days starting Oct 14, 2026 at 9:30 AM · New York')).toBeTruthy()
-  expect(screen.queryByText(/Cron:/)).toBeNull()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every 21 days'))
+  expect(rowTrigger('t-answer-visibility').textContent).not.toContain('Custom (')
 })
 
 test('pauses a calendar schedule while preserving its recurrence payload', async () => {
   const recurrence = { everyDays: 14, startDate: '2026-09-23', time: '00:00' }
   const active = makeSchedule({ cronExpr: '', preset: null, recurrence, timezone: 'America/New_York' })
   const paused = makeSchedule({ ...active, enabled: false, updatedAt: '2026-08-02T00:00:00.000Z' })
+  let isPaused = false
   const restore = mockFetch((_url, init) => {
     if (init?.method === 'PUT') {
       expect(JSON.parse(String(init.body))).toMatchObject({
@@ -664,20 +724,21 @@ test('pauses a calendar schedule while preserving its recurrence payload', async
         enabled: false,
         expectedUpdatedAt: active.updatedAt,
       })
+      isPaused = true
       return jsonResponse(paused)
     }
-    return jsonResponse([active])
+    return jsonResponse([isPaused ? paused : active])
   })
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => queryClient.clear())
   render(<QueryClientProvider client={queryClient}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
 
-  expect(await screen.findByText(/Every 14 days starting/)).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
-  expect(await screen.findByText('Paused')).toBeTruthy()
-  expect(screen.getByText('Every 14 days starting Sep 23, 2026 at 12:00 AM · New York')).toBeTruthy()
-  expect(screen.queryByText(/Cron:/)).toBeNull()
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Every 2 weeks'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  fireEvent.click(within(rowPanel('t-answer-visibility')).getByRole('button', { name: 'Pause' }))
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Paused'))
 })
 
 test.each(['pause', 'edit', 'resume'] as const)('preserves the pinned engines and unrelated state during schedule %s', async action => {
@@ -691,19 +752,30 @@ test.each(['pause', 'edit', 'resume'] as const)('preserves the pinned engines an
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => queryClient.clear())
   render(<QueryClientProvider client={queryClient}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
-  if (action === 'pause') fireEvent.click(await screen.findByRole('button', { name: SCHEDULE_COPY.pause }))
-  else if (action === 'resume') {
-    fireEvent.click(await screen.findByRole('button', { name: SCHEDULE_COPY.resume }))
-    expect(payload).toBeUndefined()
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Enable schedule' }) as HTMLButtonElement).disabled).toBe(false))
-    expect(screen.getByText(/Next run:/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Enable schedule' }))
-  }
-  else { fireEvent.click(await screen.findByRole('button', { name: SCHEDULE_COPY.edit })); await waitFor(() => expect((screen.getByRole('button', { name: SCHEDULE_COPY.save }) as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(screen.getByRole('button', { name: SCHEDULE_COPY.save })) }
-  await waitFor(() => expect(payload).toBeDefined())
-  expect(payload).toMatchObject({ providers: initial.providers, enabled: action === 'resume', recurrence: initial.recurrence, timezone: initial.timezone, expectedUpdatedAt: initial.updatedAt })
-})
 
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain(action === 'pause' ? 'Every 2 weeks' : 'Paused'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const panel = rowPanel('t-answer-visibility')
+
+  if (action === 'pause') {
+    fireEvent.click(within(panel).getByRole('button', { name: 'Pause' }))
+  } else if (action === 'resume') {
+    fireEvent.click(within(panel).getByRole('button', { name: 'Turn on' }))
+  } else {
+    const save = within(panel).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+  }
+
+  await waitFor(() => expect(payload).toBeDefined())
+  expect(payload).toMatchObject({
+    providers: initial.providers,
+    enabled: action === 'resume',
+    recurrence: initial.recurrence,
+    timezone: initial.timezone,
+    expectedUpdatedAt: initial.updatedAt,
+  })
+})
 
 test('requires a matching server preview before enabling a new local-time schedule', async () => {
   let resolvePreview: ((response: Response) => void) | undefined
@@ -720,21 +792,27 @@ test('requires a matching server preview before enabling a new local-time schedu
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
-  fireEvent.click(await screen.findByRole('button', { name: '+ Set schedule' }))
-  const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  expect((screen.getByLabelText('Timezone') as HTMLSelectElement).value === localTimezone || screen.getByLabelText('Custom timezone').getAttribute('value') === localTimezone).toBe(true)
-  expect((screen.getByRole('button', { name: SCHEDULE_COPY.save }) as HTMLButtonElement).disabled).toBe(true)
+
+  await waitFor(() => expect(rowTrigger('t-answer-visibility').textContent).toContain('Not scheduled'))
+  fireEvent.click(rowTrigger('t-answer-visibility'))
+  const panel = rowPanel('t-answer-visibility')
+  fireEvent.change(within(panel).getByRole('combobox', { name: 'Repeats' }), { target: { value: 'daily' } })
+  const save = within(panel).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  expect(save.disabled).toBe(true)
+
   await waitFor(() => expect(resolvePreview).toBeDefined())
-  await act(async () => resolvePreview?.(jsonResponse({ cronExpr: '0 6 * * *', recurrence: null, timezone: 'UTC', nextRunAt: '2030-02-03T04:05:00.000Z' })))
-  expect(await screen.findByText(/Next run:/)).toBeTruthy()
-  expect(document.querySelector('time')?.getAttribute('datetime')).toBe('2030-02-03T04:05:00.000Z')
+  await act(async () => resolvePreview?.(jsonResponse({ cronExpr: '0 6 * * *', recurrence: null, timezone: 'UTC', nextRunAt: '2030-02-03T12:00:00.000Z' })))
+  expect(await within(panel).findByText(new RegExp(`Next ${formatSweepDay('2030-02-03T12:00:00.000Z')}`))).toBeTruthy()
+  expect(save.disabled).toBe(false)
   expect(writes).toEqual([])
+
   resolvePreview = undefined
-  fireEvent.change(screen.getByLabelText('Timezone'), { target: { value: localTimezone === 'America/New_York' ? 'Europe/London' : 'America/New_York' } })
-  expect((screen.getByRole('button', { name: SCHEDULE_COPY.save }) as HTMLButtonElement).disabled).toBe(true)
+  const tz = within(panel).getByRole('combobox', { name: 'Time zone' }) as HTMLSelectElement
+  fireEvent.change(tz, { target: { value: tz.value === 'America/New_York' ? 'Europe/London' : 'America/New_York' } })
+  expect(save.disabled).toBe(true)
   await waitFor(() => expect(resolvePreview).toBeDefined())
   await act(async () => resolvePreview?.(jsonResponse({ error: { code: 'VALIDATION_ERROR', message: 'Schedule timing could not be calculated' } }, 400)))
-  expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Schedule timing could not be calculated')
-  expect((screen.getByRole('button', { name: SCHEDULE_COPY.save }) as HTMLButtonElement).disabled).toBe(true)
+  expect(await within(panel).findByRole('alert')).toHaveProperty('textContent', 'Schedule timing could not be calculated')
+  expect(save.disabled).toBe(true)
   expect(writes).toEqual([])
 })

@@ -1,16 +1,14 @@
 import type { ReactNode } from 'react'
 
-import { DisclosureRow } from './DisclosureRow.js'
 import { Button } from '../ui/button.js'
+import { Fold } from './Fold.js'
 
 /** The ways to connect other than the one-click sign-in, closed until someone asks for them. */
 export function SetUpYourselfList({ summary, startOpen, children }: { summary: string; startOpen: boolean; children: ReactNode }) {
   return (
-    <div className="mt-3">
-      <DisclosureRow summary={summary} startOpen={startOpen}>
-        <ul className="divide-y divide-default border-t border-default">{children}</ul>
-      </DisclosureRow>
-    </div>
+    <Fold summary={summary} open={startOpen || undefined} className="mt-4">
+      <ul className="divide-y divide-(--line-row) border-y border-(--line-row)">{children}</ul>
+    </Fold>
   )
 }
 
@@ -19,18 +17,18 @@ export function ManualOption({ title, detail, action, badge, open, onToggle, chi
   title: string; detail: string; action: string; badge?: ReactNode; open: boolean; onToggle: () => void; children: ReactNode
 }) {
   return (
-    <li className="py-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <li className="py-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div className="min-w-0 grow basis-52">
-          <p className="text-label-14 text-heading">{title}</p>
-          <p className="mt-0.5 max-w-prose text-copy-14 text-secondary">{detail}</p>
+          <p className="text-copy-15-strong text-primary">{title}</p>
+          <p className="max-w-[560px] text-copy-14 text-secondary">{detail}</p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-3">
           {badge}
-          <Button type="button" variant="outline" size="sm" aria-expanded={open} onClick={onToggle}>{open ? 'Cancel' : action}</Button>
+          <Button type="button" variant="outline" size="lg" aria-expanded={open} onClick={onToggle}>{open ? 'Cancel' : action}</Button>
         </div>
       </div>
-      {open && <div className="mt-3">{children}</div>}
+      {open && <div className="mt-4">{children}</div>}
     </li>
   )
 }

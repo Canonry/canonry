@@ -72,7 +72,7 @@ function buildApp() {
 function seedInspection(db: ReturnType<typeof createClient>, url: string, state: string): void {
   const now = new Date().toISOString()
   db.insert(gscUrlInspections).values({
-    id: `insp-${Buffer.from(url).toString('base64url').slice(0, 24)}`,
+    id: `insp-${Buffer.from(url).toString('base64url')}`,
     projectId: PROJECT_ID,
     url,
     indexingState: state,
@@ -117,6 +117,22 @@ describe('request-indexing: allUnindexed gathers only submittable URLs', () => {
     globalThis.fetch = originalFetch
     await ctx.app.close()
     ctx.db.$client.close()
+  })
+
+  it('submits exactly the project URLs previewed by coverage, preferring HTTPS over duplicate HTTP inspections', async () => {
+    seedInspection(ctx.db, 'http://canonical.example/guide', 'NOT_INDEXED')
+    seedInspection(ctx.db, 'https://canonical.example/guide', 'NOT_INDEXED')
+    seedInspection(ctx.db, 'https://app.canonical.example/guide', 'NOT_INDEXED')
+    seedInspection(ctx.db, 'https://canonical.example/guide?id=2', 'NOT_INDEXED')
+
+    const preview = await ctx.app.inject({ method: 'GET', url: `/projects/${PROJECT_NAME}/google/gsc/coverage` })
+    expect(preview.statusCode).toBe(200)
+    // Coverage counts one page. Google is still asked about each query of it.
+    expect(preview.json().summary.notIndexed).toBe(1)
+    const res = await requestIndexing(ctx.app, { allUnindexed: true })
+    expect(res.statusCode).toBe(200)
+    expect([...notifiedUrls].sort()).toEqual(['https://canonical.example/guide', 'https://canonical.example/guide?id=2'])
+    expect(preview.json().indexingUrls).toEqual(notifiedUrls)
   })
 
   it('skips a previous domain the project migrated away from', async () => {

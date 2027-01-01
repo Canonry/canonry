@@ -453,7 +453,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['traffic', 'events'],
-    usage: 'canonry traffic events <project> [--kind all|crawler|ai-user-fetch|ai-referral|social-referral[,...]] [--source <id>] [--since-minutes 1440] [--since <iso>] [--until <iso>] [--path <page>] [--agent <id>] [--group-by agent,path,status,source] [--limit 500] [--cursor <next-cursor>] [--granularity hour|day|month] [--format json|jsonl]',
+    usage: 'canonry traffic events <project> [--kind all|crawler|ai-user-fetch|ai-referral|social-referral[,...]] [--source <id>] [--since-minutes 1440] [--since <iso>] [--until <iso>] [--path <page>] [--agent <id>] [--operator <company>] [--status 404,410] [--verification verified|claimed_unverified|unknown_ai_like[,...]] [--group-by agent,operator,path,status,source,verification] [--limit 500] [--cursor <next-cursor>] [--granularity hour|day|month] [--format json|jsonl]',
     options: {
       kind: stringOption(),
       source: stringOption(),
@@ -464,6 +464,9 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
       granularity: stringOption(),
       path: stringOption(),
       agent: stringOption(),
+      operator: stringOption(),
+      status: stringOption(),
+      verification: stringOption(),
       cursor: stringOption(),
       'group-by': stringOption(),
     },
@@ -496,6 +499,9 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         path: getString(input.values, 'path'),
         agent: getString(input.values, 'agent'),
         cursor: getString(input.values, 'cursor'),
+        operator: getString(input.values, 'operator'),
+        status: getString(input.values, 'status'),
+        verification: getString(input.values, 'verification'),
         groupBy: getString(input.values, 'group-by'),
         format: input.format,
       })

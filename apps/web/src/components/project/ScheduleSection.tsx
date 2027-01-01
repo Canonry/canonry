@@ -1,33 +1,95 @@
-import { useId, useState } from 'react'
-import { describeError, formatZonedTimestamp, refreshKinds, SchedulableRunKinds, type RefreshKind, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { getApiV1ProjectsByNameSchedulesOptions, getApiV1ProjectsByNameSchedulesQueryKey } from '@canonry/canonry-api-client/react-query'
+import {
+  isScheduleEnabled,
+  refreshKinds,
+  RunKinds,
+  SchedulableRunKinds,
+  siteAuditPageBudgetSchema,
+  type RefreshKind,
+  type SchedulableRunKind,
+  type SchedulePreviewRequest,
+} from '@canonry/canonry-contracts'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
+import {
+  getApiV1ProjectsByNameQueryKey,
+  getApiV1ProjectsByNameSchedulesOptions,
+  getApiV1ProjectsByNameSchedulesQueryKey,
+  getApiV1ProjectsQueryKey,
+} from '@canonry/canonry-api-client/react-query'
+import { patchApiV1ProjectsByName } from '@canonry/canonry-api-client'
 
-import { Button } from '../ui/button.js'
-import { ToneBadge } from '../shared/ToneBadge.js'
-import { formatHour, buildPreset, parsePreset, scheduleLabel } from '../../lib/format-helpers.js'
-import { addToast } from '../../lib/toast-store.js'
-import { asyncHandler } from '../../lib/async-handler.js'
-import { ApiError, heyClient, saveSchedule, previewSchedule, removeSchedule, isEmbed, isPublicDemo, isDashboardManagedRunKind, type ApiSchedule } from '../../api.js'
-import { formatTrackedRunKind } from '../../lib/run-labels.js'
+import {
+  ApiError,
+  heyClient,
+  invokeWeb,
+  isDashboardManagedRunKind,
+  isEmbed,
+  isPublicDemo,
+  previewSchedule,
+  removeSchedule,
+  saveSchedule,
+  triggerSiteAudit,
+  type ApiProject,
+  type ApiSchedule,
+  type ProjectSettingsPatch,
+} from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
-import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
+import { asyncHandler } from '../../lib/async-handler.js'
+import { cronRepeatLabel, formatSweepDay } from '../../lib/format-helpers.js'
+import { formatTrackedRunKind } from '../../lib/run-labels.js'
+import { PAGE_BUDGET_PRESETS } from '../../lib/site-audit-page-budget.js'
+import { scanSiteChoices } from '../../lib/site-audit-sites.js'
+import { trackRun } from '../../lib/run-tracker-store.js'
+import { addToast } from '../../lib/toast-store.js'
+import { useTriggerRun } from '../../queries/mutations.js'
+import { Drawer } from '../layout/Drawer.js'
+import { Field, Fields, Saves, SettingRow, SettingSection } from '../shared/SettingRows.js'
+import { MANAGED_SCANS_COPY, MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
+import { RunPreviewSummary, useRunPreview } from './RunAdmissionNotice.js'
 
 export const SCHEDULE_COPY = { edit: 'Edit schedule', pause: 'Pause', resume: 'Resume', save: 'Save schedule' } as const
 
-// --- Schedule helpers ---
-const FREQ_OPTIONS = [
-  { value: 'daily', label: 'Every day' },
-  { value: 'weekly@mon', label: 'Every Monday' },
-  { value: 'weekly@tue', label: 'Every Tuesday' },
-  { value: 'weekly@wed', label: 'Every Wednesday' },
-  { value: 'weekly@thu', label: 'Every Thursday' },
-  { value: 'weekly@fri', label: 'Every Friday' },
-  { value: 'weekly@sat', label: 'Every Saturday' },
-  { value: 'weekly@sun', label: 'Every Sunday' },
-  { value: 'twice-daily', label: 'Twice a day (6am & 6pm)' },
-  { value: 'calendar', label: 'Every N days' },
-  { value: 'custom', label: 'Custom cron expression' },
+const OUTLINE_BTN_CLASS =
+  'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50'
+
+type RepeatChoice =
+  | 'none'
+  | '10m'
+  | '30m'
+  | '1h'
+  | '6h'
+  | 'daily'
+  | 'twice-daily'
+  | 'weekly'
+  | 'biweekly'
+  | 'every-few'
+  | 'monthly'
+  | 'custom'
+
+const REPEAT_LABELS: Record<RepeatChoice, string> = {
+  none: 'Not scheduled',
+  '10m': 'Every 10 minutes',
+  '30m': 'Every 30 minutes',
+  '1h': 'Every hour',
+  '6h': 'Every 6 hours',
+  daily: 'Every day',
+  'twice-daily': 'Twice a day',
+  weekly: 'Every week',
+  biweekly: 'Every 2 weeks',
+  'every-few': 'Every few days',
+  monthly: 'Every month',
+  custom: 'Custom',
+}
+
+const WEEKDAYS = [
+  { key: 'sun', label: 'Sunday' },
+  { key: 'mon', label: 'Monday' },
+  { key: 'tue', label: 'Tuesday' },
+  { key: 'wed', label: 'Wednesday' },
+  { key: 'thu', label: 'Thursday' },
+  { key: 'fri', label: 'Friday' },
+  { key: 'sat', label: 'Saturday' },
 ] as const
 
 const COMMON_TIMEZONES = [
@@ -35,518 +97,889 @@ const COMMON_TIMEZONES = [
   'America/New_York',
   'America/Chicago',
   'America/Denver',
+  'America/Phoenix',
   'America/Los_Angeles',
   'America/Toronto',
-  'America/Vancouver',
+  'America/Sao_Paulo',
   'Europe/London',
   'Europe/Paris',
   'Europe/Berlin',
-  'Asia/Tokyo',
-  'Asia/Shanghai',
+  'Europe/Athens',
+  'Asia/Dubai',
   'Asia/Singapore',
+  'Asia/Tokyo',
   'Australia/Sydney',
 ] as const
 
-type CalendarRecurrence = NonNullable<ApiSchedule['recurrence']>
+const FREQUENT_KINDS = new Set<SchedulableRunKind>([
+  SchedulableRunKinds['traffic-sync'],
+  SchedulableRunKinds.doctor,
+])
 
-function calendarRecurrenceLabel(recurrence: CalendarRecurrence, timezone: string): string {
-  const tzShort = timezone === 'UTC' ? 'UTC' : (timezone.split('/').pop()?.replace(/_/g, ' ') ?? timezone)
-  const date = new Date(`${recurrence.startDate}T00:00:00Z`)
-  const startDate = Number.isNaN(date.getTime())
-    ? recurrence.startDate
-    : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date)
-  const [hours, minutes] = recurrence.time.split(':').map(Number)
-  const time = Number.isInteger(hours) && Number.isInteger(minutes)
-    ? new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(Date.UTC(1970, 0, 1, hours, minutes)))
-    : recurrence.time
-  return `Every ${recurrence.everyDays} days starting ${startDate} at ${time} · ${tzShort}`
+function rowTitleForKind(kind: SchedulableRunKind): string {
+  switch (kind) {
+    case SchedulableRunKinds['answer-visibility']: return 'AI checks'
+    case SchedulableRunKinds['site-audit']: return 'Agent Readiness'
+    case SchedulableRunKinds['data-refresh']: return 'Data updates'
+    case SchedulableRunKinds['traffic-sync']: return 'Server logs'
+    case SchedulableRunKinds['seo-sync']: return 'Search rankings'
+    case SchedulableRunKinds['backlinks-sync']: return 'Backlinks'
+    case SchedulableRunKinds.doctor: return 'Health check'
+    default: return formatTrackedRunKind(kind as never)
+  }
 }
 
-export function ScheduleSection({ projectName }: { projectName: string }) {
-  const [kind, setKind] = useState<EditableScheduleKind>(SchedulableRunKinds['answer-visibility'])
-  const id = useId()
-  return (
-    <section className="page-section-divider">
-      <div className="section-head section-head-inline">
-        <h2>Scheduled runs</h2>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {!isEmbed() && (
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="text-label-13-strong text-secondary" htmlFor={`${id}-kind`}>Scheduled job</label>
-            <select id={`${id}-kind`} className="max-w-full rounded border border-strong bg-bg-elevated px-2 py-1.5 text-label-14 text-strong"
-              value={kind} onChange={event => setKind(event.target.value as EditableScheduleKind)}>
-              {editableKinds.map(value => <option key={value} value={value}>{scheduleKindLabel(value)}</option>)}
-            </select>
-          </div>
-        )}
-        <ScheduleEditor key={`${projectName}:${kind}`} projectName={projectName} kind={kind} />
-      </div>
-    </section>
-  )
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
 }
 
-type EditableScheduleKind = 'answer-visibility' | 'data-refresh' | RefreshKind
-const editableKinds = [SchedulableRunKinds['answer-visibility'], SchedulableRunKinds['data-refresh'], ...refreshKinds] as const
-
-function scheduleKindLabel(kind: EditableScheduleKind): string {
-  return kind === SchedulableRunKinds['data-refresh'] ? 'Combined data refresh' : formatTrackedRunKind(kind)
+function todayInZone(timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date())
+  } catch {
+    return new Date().toISOString().slice(0, 10)
+  }
 }
 
-function ScheduleEditor({ projectName, kind }: {
+interface ParsedScheduleState {
+  repeat: RepeatChoice
+  weekday: string
+  everyDays: number
+  monthDay: number
+  startDate: string
+  time: string
+  customCron: string
+  timezone: string
+}
+
+function parseScheduleState(schedule: ApiSchedule | null): ParsedScheduleState {
+  const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  const fallbackTz = (COMMON_TIMEZONES as readonly string[]).includes(localTz) ? localTz : 'UTC'
+  if (!schedule) {
+    return {
+      repeat: 'none',
+      weekday: 'mon',
+      everyDays: 3,
+      monthDay: 1,
+      startDate: todayInZone(fallbackTz),
+      time: '06:00',
+      customCron: '0 6 * * 1',
+      timezone: fallbackTz,
+    }
+  }
+
+  const tz = schedule.timezone || 'UTC'
+  if (schedule.recurrence) {
+    const isBiweekly = schedule.recurrence.everyDays === 14
+    return {
+      repeat: isBiweekly ? 'biweekly' : 'every-few',
+      weekday: 'mon',
+      everyDays: schedule.recurrence.everyDays,
+      monthDay: 1,
+      startDate: schedule.recurrence.startDate,
+      time: schedule.recurrence.time,
+      customCron: '',
+      timezone: tz,
+    }
+  }
+
+  const preset = schedule.preset ?? null
+  const cron = schedule.cronExpr.trim()
+
+  if (preset === 'twice-daily') {
+    return { repeat: 'twice-daily', weekday: 'mon', everyDays: 3, monthDay: 1, startDate: todayInZone(tz), time: '06:00', customCron: '', timezone: tz }
+  }
+  const dailyMatch = preset?.match(/^daily(?:@(\d+))?$/)
+  if (dailyMatch) {
+    const hour = dailyMatch[1] ? Number(dailyMatch[1]) : 6
+    return { repeat: 'daily', weekday: 'mon', everyDays: 3, monthDay: 1, startDate: todayInZone(tz), time: `${pad2(hour)}:00`, customCron: '', timezone: tz }
+  }
+  const weeklyMatch = preset?.match(/^weekly@(mon|tue|wed|thu|fri|sat|sun)(?:@(\d+))?$/)
+  if (weeklyMatch) {
+    const hour = weeklyMatch[2] ? Number(weeklyMatch[2]) : 6
+    return { repeat: 'weekly', weekday: weeklyMatch[1]!, everyDays: 3, monthDay: 1, startDate: todayInZone(tz), time: `${pad2(hour)}:00`, customCron: '', timezone: tz }
+  }
+
+  if (cron === '*/10 * * * *') return { repeat: '10m', weekday: 'mon', everyDays: 3, monthDay: 1, startDate: todayInZone(tz), time: '06:00', customCron: cron, timezone: tz }
+  if (cron === '*/30 * * * *') return { repeat: '30m', weekday: 'mon', everyDays: 3, monthDay: 1, startDate: todayInZone(tz), time: '06:00', customCron: cron, timezone: tz }
+  if (cron === '0 * * * *') return { repeat: '1h', weekday: 'mon', everyDays: 3, monthDay: 1, startDate: todayInZone(tz), time: '06:00', customCron: cron, timezone: tz }
+  if (cron === '0 */6 * * *') return { repeat: '6h', weekday: 'mon', everyDays: 3, monthDay: 1, startDate: todayInZone(tz), time: '06:00', customCron: cron, timezone: tz }
+
+  const monthlyMatch = cron.match(/^0\s+(\d{1,2})\s+(\d{1,2})\s+\*\s+\*$/)
+  if (monthlyMatch) {
+    const hour = Math.min(23, Math.max(0, Number(monthlyMatch[1])))
+    const day = Math.min(28, Math.max(1, Number(monthlyMatch[2])))
+    return { repeat: 'monthly', weekday: 'mon', everyDays: 3, monthDay: day, startDate: todayInZone(tz), time: `${pad2(hour)}:00`, customCron: cron, timezone: tz }
+  }
+
+  return {
+    repeat: 'custom',
+    weekday: 'mon',
+    everyDays: 3,
+    monthDay: 1,
+    startDate: todayInZone(tz),
+    time: '06:00',
+    customCron: cron || '0 6 * * 1',
+    timezone: tz,
+  }
+}
+
+function summarizeRepeat(schedule: ApiSchedule): string {
+  const parsed = parseScheduleState(schedule)
+  if (parsed.repeat === 'every-few') return `Every ${parsed.everyDays} days`
+  if (parsed.repeat === 'custom') return cronRepeatLabel(schedule.cronExpr) ?? `Custom (${schedule.cronExpr})`
+  return REPEAT_LABELS[parsed.repeat]
+}
+
+function buildTimingRequest(state: ParsedScheduleState): SchedulePreviewRequest | null {
+  if (state.repeat === 'none') return null
+  const tz = state.timezone.trim()
+  if (!tz) return null
+  const [hourRaw] = state.time.split(':')
+  const hour = Number.isInteger(Number(hourRaw)) ? Math.min(23, Math.max(0, Number(hourRaw))) : 6
+
+  switch (state.repeat) {
+    case '10m': return { timezone: tz, cron: '*/10 * * * *' }
+    case '30m': return { timezone: tz, cron: '*/30 * * * *' }
+    case '1h': return { timezone: tz, cron: '0 * * * *' }
+    case '6h': return { timezone: tz, cron: '0 */6 * * *' }
+    case 'daily': return { timezone: tz, preset: `daily@${hour}` }
+    case 'twice-daily': return { timezone: tz, preset: 'twice-daily' }
+    case 'weekly': return { timezone: tz, preset: `weekly@${state.weekday}@${hour}` }
+    case 'biweekly':
+      if (!state.startDate || !state.time) return null
+      return { timezone: tz, recurrence: { everyDays: 14, startDate: state.startDate, time: state.time } }
+    case 'every-few':
+      if (!Number.isInteger(state.everyDays) || state.everyDays < 1 || state.everyDays > 3650 || !state.startDate || !state.time) return null
+      return { timezone: tz, recurrence: { everyDays: state.everyDays, startDate: state.startDate, time: state.time } }
+    case 'monthly': {
+      const dom = Math.min(28, Math.max(1, Math.round(state.monthDay || 1)))
+      return { timezone: tz, cron: `0 ${hour} ${dom} * *` }
+    }
+    case 'custom':
+      if (!state.customCron.trim()) return null
+      return { timezone: tz, cron: state.customCron.trim() }
+  }
+}
+
+function nextThreeDates(firstIso: string | null | undefined, state: ParsedScheduleState): string[] {
+  if (!firstIso) return []
+  const base = new Date(firstIso)
+  if (Number.isNaN(base.getTime())) return []
+  const stepDays = state.repeat === 'daily'
+    ? 1
+    : state.repeat === 'weekly'
+      ? 7
+      : state.repeat === 'biweekly'
+        ? 14
+        : state.repeat === 'every-few'
+          ? state.everyDays
+          : null
+
+  const out: string[] = []
+  for (let i = 0; i < 3; i += 1) {
+    const next = new Date(base)
+    if (state.repeat === 'monthly') next.setUTCMonth(next.getUTCMonth() + i)
+    else if (stepDays !== null) next.setUTCDate(next.getUTCDate() + i * stepDays)
+    else if (i > 0) break
+    out.push(formatSweepDay(next.toISOString()))
+  }
+  return out
+}
+
+export interface ScheduleSectionProps {
   projectName: string
-  kind: EditableScheduleKind
-}) {
-  const id = useId()
-  const { canWrite } = useAccount()
-  const managed = isDashboardManagedRunKind(kind)
-  const canManageSchedule = canWrite && !isEmbed() && !isPublicDemo() && !managed
-  const emptyMessage = kind !== SchedulableRunKinds['answer-visibility'] ? 'No schedule configured.'
-    : managed ? MANAGED_SWEEPS_COPY : 'No schedule configured. Set one to automatically trigger AI Visibility checks.'
-  const queryClient = useQueryClient()
-  const [editing, setEditing] = useState(false)
-  const [enableOnSave, setEnableOnSave] = useState(false)
-  const [freq, setFreq] = useState('daily')
-  const [hour, setHour] = useState(6)
-  const [customCron, setCustomCron] = useState('')
-  const [recurrenceEveryDays, setRecurrenceEveryDays] = useState(14)
-  const [recurrenceStartDate, setRecurrenceStartDate] = useState('')
-  const [recurrenceTime, setRecurrenceTime] = useState('00:00')
-  const [timezone, setTimezone] = useState('UTC')
-  const [tzOther, setTzOther] = useState(false)
-  const [tzOtherValue, setTzOtherValue] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [removing, setRemoving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [editingVersion, setEditingVersion] = useState<string | null | undefined>(undefined)
+  project?: Pick<ApiProject, 'name' | 'configRevision' | 'canonicalDomain' | 'ownedDomains' | 'siteAuditMaxPages' | 'siteAuditDomains'>
+  onUpdateProject?: (projectName: string, updates: ProjectSettingsPatch) => Promise<void>
+  openRowId?: string | null
+  onOpenRowChange?: (rowId: string | null) => void
+}
 
-  const schedulesQueryKey = getApiV1ProjectsByNameSchedulesQueryKey({
-    client: heyClient,
-    path: { name: projectName },
-  })
+export function ScheduleSection({
+  projectName,
+  project,
+  onUpdateProject,
+  openRowId,
+  onOpenRowChange,
+}: ScheduleSectionProps) {
+  const { canWrite } = useAccount()
+  const embed = isEmbed()
+  const demo = isPublicDemo()
+  const fieldId = useId()
+
+  const [localOpen, setLocalOpen] = useState<string | null>(null)
+  const [trackedProject, setTrackedProject] = useState(projectName)
+  if (trackedProject !== projectName) {
+    setTrackedProject(projectName)
+    setLocalOpen(null)
+  }
+  const currentOpen = openRowId !== undefined ? openRowId : localOpen
+  const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+
+  const [addedRefreshKinds, setAddedRefreshKinds] = useState<RefreshKind[]>([])
+  const [selectedExtraKind, setSelectedExtraKind] = useState<string>('')
+  const [runAiDialogOpen, setRunAiDialogOpen] = useState(false)
+  const [runningSiteAudit, setRunningSiteAudit] = useState(false)
+
+  const setRowOpen = (rowId: string, nextOpen: boolean, restoreFocus = false) => {
+    const next = nextOpen ? rowId : null
+    if (!nextOpen && restoreFocus) {
+      queueMicrotask(() => buttonRefs.current[rowId]?.focus())
+    }
+    if (openRowId === undefined) setLocalOpen(next)
+    onOpenRowChange?.(next)
+  }
+
   const schedulesQuery = useQuery({
     ...getApiV1ProjectsByNameSchedulesOptions({
       client: heyClient,
       path: { name: projectName },
     }),
-    // The settings form can overwrite this server state, so an old cache entry
-    // is never authoritative enough to unlock editing on mount or after the
-    // operator returns from another tab or the CLI.
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
     retry: false,
   })
-  const scheduleLoading = schedulesQuery.isPending || schedulesQuery.isFetching
-  const loadFailed = schedulesQuery.isError
-  const schedule = schedulesQuery.data?.find(item => item.kind === kind) ?? null
-  const scheduleChangedElsewhere = editing
-    && editingVersion !== undefined
-    && (schedule?.updatedAt ?? null) !== editingVersion
 
-  const effectiveTimezone = tzOther ? tzOtherValue.trim() : timezone
-  const timing: SchedulePreviewRequest = {
-    timezone: effectiveTimezone,
-    ...(freq === 'calendar'
-      ? { recurrence: { everyDays: recurrenceEveryDays, startDate: recurrenceStartDate, time: recurrenceTime } }
-      : freq === 'custom' ? { cron: customCron.trim() } : { preset: buildPreset(freq, hour) }),
-  }
-  const timingComplete = Boolean(effectiveTimezone)
-    && (freq !== 'custom' || Boolean(customCron.trim()))
-    && (freq !== 'calendar' || (Number.isInteger(recurrenceEveryDays) && recurrenceEveryDays >= 1 && recurrenceEveryDays <= 3650 && Boolean(recurrenceStartDate) && Boolean(recurrenceTime)))
-  const preview = useQuery({
-    queryKey: ['schedule-preview', projectName, kind, timing],
-    queryFn: () => previewSchedule(projectName, timing),
-    enabled: canManageSchedule && editing && timingComplete,
-    retry: false,
-    staleTime: 0,
-  })
-  const previewReady = timingComplete && preview.isSuccess && !preview.isFetching && Boolean(preview.data.nextRunAt)
-
-  const updateScheduleCache = (nextSchedule: ApiSchedule | null) => {
-    queryClient.setQueryData<ApiSchedule[]>(schedulesQueryKey, currentSchedules => {
-      const otherSchedules = (currentSchedules ?? []).filter(item => item.kind !== kind)
-      return nextSchedule ? [...otherSchedules, nextSchedule] : otherSchedules
-    })
-  }
-
-  const loadScheduleIntoEditor = (nextSchedule: ApiSchedule | null) => {
-    if (nextSchedule) {
-      if (nextSchedule.recurrence) {
-        setFreq('calendar')
-        setRecurrenceEveryDays(nextSchedule.recurrence.everyDays)
-        setRecurrenceStartDate(nextSchedule.recurrence.startDate)
-        setRecurrenceTime(nextSchedule.recurrence.time)
-      } else {
-        const parsed = parsePreset(nextSchedule.preset ?? null, nextSchedule.cronExpr)
-        setFreq(parsed.freq)
-        setHour(parsed.hour)
-        setCustomCron(parsed.customCron)
-      }
-      const isKnownTz = (COMMON_TIMEZONES as readonly string[]).includes(nextSchedule.timezone)
-      setTimezone(isKnownTz ? nextSchedule.timezone : 'Other')
-      setTzOther(!isKnownTz)
-      setTzOtherValue(isKnownTz ? '' : nextSchedule.timezone)
-    } else {
-      setFreq('daily')
-      setHour(6)
-      setCustomCron('')
-      setRecurrenceEveryDays(14)
-      setRecurrenceStartDate('')
-      setRecurrenceTime('00:00')
-      const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-      const isKnownTz = (COMMON_TIMEZONES as readonly string[]).includes(localTimezone)
-      setTimezone(isKnownTz ? localTimezone : 'Other')
-      setTzOther(!isKnownTz)
-      setTzOtherValue(isKnownTz ? '' : localTimezone)
-    }
-    setEditingVersion(nextSchedule?.updatedAt ?? null)
-  }
-
-  const startEditing = () => {
-    if (!canManageSchedule) return
-    loadScheduleIntoEditor(schedule)
-    setEnableOnSave(false)
-    setError(null)
-    setEditing(true)
-  }
-
-  const loadLatestSchedule = () => {
-    loadScheduleIntoEditor(schedule)
-    setError(null)
-  }
-
-  const recoverFromConflict = async () => {
-    const latest = await schedulesQuery.refetch()
-    if (latest.isError) {
-      setError('The schedule changed, but Canonry could not load the latest version. Retry the schedule check.')
-    } else if (!editing) {
-      setError('This schedule changed elsewhere. The latest version is now shown; review it and try again.')
-    } else {
-      setError(null)
-    }
-  }
-
-  const handleMutationError = async (caught: unknown, fallback: string) => {
-    if (caught instanceof ApiError && caught.code === 'SCHEDULE_VERSION_CONFLICT') {
-      await recoverFromConflict()
-      return
-    }
-    setError(caught instanceof Error ? caught.message : fallback)
-  }
-
-  const handleSave = async () => {
-    if (!canManageSchedule) return
-    if (scheduleChangedElsewhere || editingVersion === undefined || !previewReady) return
-    setSaving(true)
-    setError(null)
-    try {
-      // Revalidate immediately before the write as well as on focus. This
-      // catches an external update made after this editor opened; the server
-      // remains authoritative if a still-later write races this request.
-      const latestResult = await schedulesQuery.refetch()
-      if (latestResult.isError || latestResult.data === undefined) {
-        setError('Canonry could not verify the latest schedule. Try again before saving.')
-        return
-      }
-      const latestSchedule = latestResult.data.find(item => item.kind === kind) ?? null
-      if ((latestSchedule?.updatedAt ?? null) !== editingVersion) return
-
-      const body: Parameters<typeof saveSchedule>[1] = {
-        ...timing,
-        kind,
-        enabled: enableOnSave || (latestSchedule?.enabled ?? true),
-        providers: latestSchedule?.providers ?? [],
-        expectedUpdatedAt: editingVersion,
-      }
-      const result = await saveSchedule(projectName, body)
-      setEditing(false)
-      setEditingVersion(undefined)
-      updateScheduleCache(result)
-      addToast({
-        title: 'Schedule saved',
-        detail: result.recurrence ? calendarRecurrenceLabel(result.recurrence, result.timezone) : scheduleLabel(result.preset ?? null, result.cronExpr, result.timezone),
-        tone: 'positive',
-        dedupeKey: `schedule:${projectName}:${kind}`,
-        dedupeMode: 'replace',
-      })
-    } catch (e) {
-      await handleMutationError(e, 'Failed to save schedule')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleToggleEnabled = async () => {
-    if (!canManageSchedule || !schedule) return
-    if (!schedule.enabled) {
-      loadScheduleIntoEditor(schedule)
-      setEnableOnSave(true)
-      setError(null)
-      setEditing(true)
-      return
-    }
-    const editingScheduleVersion = schedule.updatedAt
-    setSaving(true)
-    setError(null)
-    try {
-      const latestResult = await schedulesQuery.refetch()
-      if (latestResult.isError || latestResult.data === undefined) {
-        setError('Canonry could not verify the latest schedule. Try again before updating it.')
-        return
-      }
-      const latestSchedule = latestResult.data.find(item => item.kind === kind) ?? null
-      if (!latestSchedule || latestSchedule.updatedAt !== editingScheduleVersion) {
-        setError('This schedule changed elsewhere. Review the latest version and try again.')
-        return
-      }
-      const body: Parameters<typeof saveSchedule>[1] = {
-        kind,
-        timezone: latestSchedule.timezone,
-        enabled: !latestSchedule.enabled,
-        providers: latestSchedule.providers,
-        expectedUpdatedAt: editingScheduleVersion,
-      }
-      if (latestSchedule.recurrence) body.recurrence = latestSchedule.recurrence
-      else if (latestSchedule.preset) body.preset = latestSchedule.preset
-      else body.cron = latestSchedule.cronExpr
-      const nextSchedule = await saveSchedule(projectName, body)
-      updateScheduleCache(nextSchedule)
-      addToast({
-        title: nextSchedule.enabled ? 'Schedule resumed' : 'Schedule paused',
-        detail: nextSchedule.recurrence ? calendarRecurrenceLabel(nextSchedule.recurrence, nextSchedule.timezone) : scheduleLabel(nextSchedule.preset ?? null, nextSchedule.cronExpr, nextSchedule.timezone),
-        tone: 'positive',
-        dedupeKey: `schedule:toggle:${projectName}:${kind}`,
-        dedupeMode: 'replace',
-      })
-    } catch (e) {
-      await handleMutationError(e, 'Failed to update schedule')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleRemove = async () => {
-    if (!canManageSchedule || !schedule) return
-    const removingScheduleVersion = schedule.updatedAt
-    setRemoving(true)
-    setError(null)
-    try {
-      await removeSchedule(projectName, removingScheduleVersion, kind)
-      updateScheduleCache(null)
-      setEditing(false)
-      setEditingVersion(undefined)
-      addToast({
-        title: 'Schedule removed',
-        detail: `${scheduleKindLabel(kind)} · ${projectName}`,
-        tone: 'positive',
-        dedupeKey: `schedule:remove:${projectName}:${kind}`,
-        dedupeMode: 'drop',
-      })
-    } catch (e) {
-      await handleMutationError(e, 'Failed to remove schedule')
-    } finally {
-      setRemoving(false)
-    }
-  }
-
-  const details = (
-    <div className="min-w-0 basis-full">
-      {kind !== SchedulableRunKinds['answer-visibility'] && <p className="supporting-copy mb-3">{kind === SchedulableRunKinds['data-refresh']
-        ? 'Refreshes connected integrations. New individual schedules take over their jobs while active.'
-        : kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync']
-          ? 'If both schedules existed before the upgrade, both times still run. A shared time runs once.'
-          : 'An active schedule runs this job independently. Pausing or removing it lets the combined data refresh include it again.'}</p>}
-
-      {scheduleLoading && <p className="supporting-copy">Loading…</p>}
-
-      {error && !editing && <p className="mt-2 text-copy-14 text-negative" role="alert">{error}</p>}
-
-      {!scheduleLoading && loadFailed && (
-        <div>
-          <p className="supporting-copy">Canonry could not verify this schedule.</p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="mt-3"
-            onClick={() => { void schedulesQuery.refetch() }}
-          >
-            Retry
-          </Button>
-        </div>
-      )}
-
-      {!scheduleLoading && !loadFailed && !editing && schedule === null && (
-        <div>
-          <p className="supporting-copy">{emptyMessage}</p>
-        </div>
-      )}
-
-      {!scheduleLoading && !loadFailed && !editing && schedule !== null && (
-        <div>
-          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
-            <div className="space-y-1">
-              {managed && kind === SchedulableRunKinds['answer-visibility'] && <p className="text-copy-14 text-secondary">{MANAGED_SWEEPS_COPY}</p>}
-              <p className="text-copy-14-strong text-strong">{schedule.recurrence
-                ? calendarRecurrenceLabel(schedule.recurrence, schedule.timezone)
-                : scheduleLabel(schedule.preset ?? null, schedule.cronExpr, schedule.timezone)}</p>
-
-              {!schedule.recurrence && <details className="text-copy-13 text-muted"><summary className="cursor-pointer">Schedule details</summary><p>Cron: <span className="font-mono">{schedule.cronExpr}</span></p></details>}
-              {schedule.enabled && schedule.nextRunAt && (
-                <p className="text-copy-13 text-muted">Next run: {formatZonedTimestamp(schedule.nextRunAt, schedule.timezone)}</p>
-              )}
-              {schedule.lastRunAt && (
-                <p className="text-copy-13 text-muted">Last run: {new Date(schedule.lastRunAt).toLocaleString()}</p>
-              )}
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <ToneBadge tone={schedule.enabled ? 'positive' : 'neutral'}>
-                {schedule.enabled ? 'Active' : 'Paused'}
-              </ToneBadge>
-              {canManageSchedule && (
-                <Button type="button" variant="outline" size="sm" disabled={saving} onClick={asyncHandler(handleToggleEnabled)}>
-                  {schedule.enabled ? SCHEDULE_COPY.pause : SCHEDULE_COPY.resume}
-                </Button>
-              )}
-              {canManageSchedule && (
-                <Button type="button" variant="ghost" size="sm" disabled={removing} onClick={asyncHandler(handleRemove)}>
-                  {removing ? 'Removing…' : 'Remove'}
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {canManageSchedule && editing && (
-        <div className="space-y-3">
-          {scheduleChangedElsewhere && !saving && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-caution bg-caution-soft px-3 py-2 text-label-14 text-caution" role="alert">
-              <p>This schedule changed elsewhere. Load the latest version before saving.</p>
-              <Button type="button" variant="outline" size="sm" onClick={loadLatestSchedule}>
-                Load latest schedule
-              </Button>
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-label-12-strong text-secondary">Frequency</label>
-              <select
-                className="w-full rounded border border-strong bg-bg-elevated px-2 py-1.5 text-label-14 text-strong focus:border-mono-500 focus:outline-none"
-                aria-label="Frequency"
-                value={freq}
-                onChange={(e) => setFreq(e.target.value)}
-              >
-                {FREQ_OPTIONS.map(o => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
-            </div>
-            {freq !== 'calendar' && (
-              <div className="space-y-1.5">
-                <label className="text-label-13-strong text-secondary" htmlFor={`${id}-hour`}>Time · {effectiveTimezone || 'choose timezone'}</label>
-                <select
-                  id={`${id}-hour`}
-                  className="w-full rounded border border-strong bg-bg-elevated px-2 py-1.5 text-label-14 text-strong focus:border-mono-500 focus:outline-none disabled:opacity-40"
-                  value={hour}
-                  disabled={freq === 'twice-daily' || freq === 'custom'}
-                  onChange={(e) => setHour(parseInt(e.target.value))}
-                >
-                  {Array.from({ length: 24 }, (_, i) => (
-                    <option key={i} value={i}>{formatHour(i)}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
-          {freq === 'custom' && (
-            <div className="space-y-1.5">
-              <label className="text-label-13-strong text-secondary" htmlFor={`${id}-cron`}>Cron expression</label>
-              <input
-                id={`${id}-cron`}
-                className="w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14-mono text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                type="text"
-                placeholder="0 9 * * 1-5"
-                value={customCron}
-                onChange={(e) => setCustomCron(e.target.value)}
-              />
-            </div>
-          )}
-          {freq === 'calendar' && (
-            <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-label-12-strong text-secondary">Repeat every</label>
-                <input className="w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong focus:border-mono-500 focus:outline-none" aria-label="Repeat every days" type="number" min="1" max="3650" value={recurrenceEveryDays} onChange={(e) => setRecurrenceEveryDays(Number(e.target.value))} />
-                <p className="text-copy-13 text-muted">days</p>
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-label-12-strong text-secondary">Start date</label>
-                <input className="w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong focus:border-mono-500 focus:outline-none" aria-label="Start date" type="date" value={recurrenceStartDate} onChange={(e) => setRecurrenceStartDate(e.target.value)} />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-label-12-strong text-secondary">Time</label>
-                <input className="w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong focus:border-mono-500 focus:outline-none" aria-label="Recurrence time" type="time" value={recurrenceTime} onChange={(e) => setRecurrenceTime(e.target.value)} />
-              </div>
-            </div>
-          )}
-          <div className="space-y-1.5">
-            <label className="text-label-12-strong text-secondary">Timezone</label>
-            <select
-              className="w-full rounded border border-strong bg-bg-elevated px-2 py-1.5 text-label-14 text-strong focus:border-mono-500 focus:outline-none"
-              aria-label="Timezone"
-              value={tzOther ? 'Other' : timezone}
-              onChange={(e) => {
-                if (e.target.value === 'Other') { setTzOther(true); setTimezone('Other') }
-                else { setTzOther(false); setTimezone(e.target.value) }
-              }}
-            >
-              {COMMON_TIMEZONES.map(tz => (
-                <option key={tz} value={tz}>{tz}</option>
-              ))}
-              <option value="Other">Other (enter manually){'\u2026'}</option>
-            </select>
-            {tzOther && (
-              <input
-                className="w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                type="text"
-                aria-label="Custom timezone"
-                placeholder="e.g. America/New_York"
-                value={tzOtherValue}
-                onChange={(e) => setTzOtherValue(e.target.value)}
-              />
-            )}
-          </div>
-          {timingComplete && <div aria-live="polite" className="text-copy-14">
-            {preview.isFetching || preview.isPending ? <p role="status" className="text-secondary">Checking next run…</p>
-              : preview.isError ? <div><p role="alert" className="text-negative">{describeError(preview.error)}</p><Button type="button" variant="ghost" size="sm" onClick={() => { void preview.refetch() }}>Retry preview</Button></div>
-              : <p className="text-heading">Next run: {preview.data.nextRunAt ? <time dateTime={preview.data.nextRunAt}>{formatZonedTimestamp(preview.data.nextRunAt, preview.data.timezone)}</time> : 'No future occurrence'}</p>}
-          </div>}
-          {error && <p className="text-negative-400 text-copy-14" role="alert">{error}</p>}
-          <div className="flex gap-2 justify-end">
-            <Button type="button" variant="outline" size="sm" onClick={() => { setEditing(false); setEditingVersion(undefined); setError(null) }}>Cancel</Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={saving || schedulesQuery.isFetching || loadFailed || scheduleChangedElsewhere || !previewReady}
-              onClick={asyncHandler(handleSave)}
-            >
-              {saving ? 'Saving…' : enableOnSave ? 'Enable schedule' : SCHEDULE_COPY.save}
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
+  const schedules = schedulesQuery.data ?? []
+  const savedRefreshKinds = useMemo(
+    () => refreshKinds.filter(kind => schedules.some(s => s.kind === kind)),
+    [schedules],
   )
+  const visibleRefreshKinds = useMemo(
+    () => [...new Set([...savedRefreshKinds, ...addedRefreshKinds])],
+    [savedRefreshKinds, addedRefreshKinds],
+  )
+  const unscheduledRefreshKinds = useMemo(
+    () => refreshKinds.filter(kind => !visibleRefreshKinds.includes(kind)),
+    [visibleRefreshKinds],
+  )
+
+  const triggerRunMutation = useTriggerRun()
+  const runPreviewQuery = useRunPreview(projectName, runAiDialogOpen && !embed && !demo)
+
+  const orderedKinds: SchedulableRunKind[] = useMemo(() => [
+    SchedulableRunKinds['answer-visibility'],
+    SchedulableRunKinds['site-audit'],
+    SchedulableRunKinds['data-refresh'],
+    ...visibleRefreshKinds,
+    SchedulableRunKinds['traffic-sync'],
+    SchedulableRunKinds['seo-sync'],
+    SchedulableRunKinds['backlinks-sync'],
+    SchedulableRunKinds.doctor,
+  ], [visibleRefreshKinds])
+
+  async function handleRunSiteAuditNow() {
+    if (!canWrite || embed || demo || runningSiteAudit) return
+    setRunningSiteAudit(true)
+    try {
+      const res = await triggerSiteAudit(projectName, {
+        ...(project?.siteAuditMaxPages ? { maxPages: project.siteAuditMaxPages } : {}),
+        ...(project?.siteAuditDomains?.length ? { sites: project.siteAuditDomains } : {}),
+      })
+      trackRun({
+        id: res.runId,
+        projectId: projectName,
+        kind: RunKinds['site-audit'],
+        projectLabel: projectName,
+        sourceAction: 'site-audit',
+      })
+      addToast({ title: 'Agent Readiness audit scan started', tone: 'neutral' })
+    } catch (err) {
+      addToast({ title: 'Could not start scan', detail: extractErrorMessage(err), tone: 'negative' })
+    } finally {
+      setRunningSiteAudit(false)
+    }
+  }
 
   return (
     <>
-      {canManageSchedule && !scheduleLoading && !loadFailed && !editing && (
-        <Button type="button" variant="outline" size="sm" onClick={startEditing}>
-          {schedule ? SCHEDULE_COPY.edit : '+ Set schedule'}
-        </Button>
-      )}
-      {details}
+      <SettingSection id="scheduled-runs" title="What repeats">
+        {schedulesQuery.isError ? (
+          <div className="grid gap-3 py-4">
+            <p role="alert" className="text-copy-14 text-negative">Canonry could not verify schedules.</p>
+            <div>
+              <button type="button" onClick={() => void schedulesQuery.refetch()} className={OUTLINE_BTN_CLASS}>
+                Retry
+              </button>
+            </div>
+          </div>
+        ) : (
+          orderedKinds.map(kind => {
+            const rowId = `t-${kind}`
+            const schedule = schedules.find(item => item.kind === kind) ?? null
+            return (
+              <ScheduleKindRow
+                key={`${projectName}:${kind}`}
+                rowId={rowId}
+                projectName={projectName}
+                kind={kind}
+                schedule={schedule}
+                schedulesLoading={schedulesQuery.isPending || schedulesQuery.isFetching}
+                refetchSchedules={async () => {
+                  const res = await schedulesQuery.refetch()
+                  return res.data
+                }}
+                open={currentOpen === rowId}
+                onToggle={(nextOpen, restoreFocus) => setRowOpen(rowId, nextOpen, restoreFocus)}
+                buttonRef={el => { buttonRefs.current[rowId] = el }}
+                project={project}
+                onUpdateProject={onUpdateProject}
+                onRunNow={
+                  kind === SchedulableRunKinds['answer-visibility']
+                    ? () => setRunAiDialogOpen(true)
+                    : kind === SchedulableRunKinds['site-audit']
+                      ? () => void handleRunSiteAuditNow()
+                      : undefined
+                }
+                runningNow={kind === SchedulableRunKinds['site-audit'] ? runningSiteAudit : false}
+                dataRefreshExtras={
+                  kind === SchedulableRunKinds['data-refresh'] && unscheduledRefreshKinds.length > 0 && canWrite && !embed && !demo ? (
+                    <Fields>
+                      <Field label="Separate schedule for an integration" htmlFor={`${fieldId}-add-refresh-kind`}>
+                        <select
+                          id={`${fieldId}-add-refresh-kind`}
+                          value={selectedExtraKind}
+                          onChange={event => {
+                            const val = event.target.value as RefreshKind | ''
+                            if (!val) return
+                            setAddedRefreshKinds(prev => [...new Set([...prev, val])])
+                            setSelectedExtraKind('')
+                            setRowOpen(`t-${val}`, true)
+                          }}
+                        >
+                          <option value="">Add separate schedule…</option>
+                          {unscheduledRefreshKinds.map(k => (
+                            <option key={k} value={k}>{formatTrackedRunKind(k)}</option>
+                          ))}
+                        </select>
+                      </Field>
+                    </Fields>
+                  ) : null
+                }
+              />
+            )
+          })
+        )}
+      </SettingSection>
+
+      <Drawer
+        title="Run AI check"
+        subtitle={projectName}
+        open={runAiDialogOpen}
+        onClose={() => setRunAiDialogOpen(false)}
+      >
+        <div className="grid gap-5">
+          <RunPreviewSummary
+            preview={runPreviewQuery.data}
+            pending={runPreviewQuery.isFetching}
+            failed={runPreviewQuery.isError}
+            onRetry={() => { void runPreviewQuery.refetch() }}
+          />
+          <Saves
+            primaryLabel={triggerRunMutation.isPending ? 'Starting…' : 'Run check'}
+            saving={triggerRunMutation.isPending}
+            disabled={!runPreviewQuery.data?.canStart || !runPreviewQuery.data?.previewToken}
+            onSave={asyncHandler(async () => {
+              const token = runPreviewQuery.data?.previewToken
+              if (!token) return
+              await triggerRunMutation.mutateAsync({
+                projectName,
+                opts: { previewToken: token },
+                sourceAction: 'project-run',
+              })
+              setRunAiDialogOpen(false)
+            })}
+            onCancel={() => setRunAiDialogOpen(false)}
+          />
+        </div>
+      </Drawer>
     </>
+  )
+}
+
+function ScheduleKindRow({
+  rowId,
+  projectName,
+  kind,
+  schedule,
+  schedulesLoading,
+  refetchSchedules,
+  open,
+  onToggle,
+  buttonRef,
+  project,
+  onUpdateProject,
+  onRunNow,
+  runningNow,
+  dataRefreshExtras,
+}: {
+  rowId: string
+  projectName: string
+  kind: SchedulableRunKind
+  schedule: ApiSchedule | null
+  schedulesLoading: boolean
+  refetchSchedules: () => Promise<ApiSchedule[] | undefined>
+  open: boolean
+  onToggle: (nextOpen: boolean, restoreFocus?: boolean) => void
+  buttonRef: (el: HTMLButtonElement | null) => void
+  project?: ScheduleSectionProps['project']
+  onUpdateProject?: ScheduleSectionProps['onUpdateProject']
+  onRunNow?: () => void
+  runningNow?: boolean
+  dataRefreshExtras?: React.ReactNode
+}) {
+  const { canWrite } = useAccount()
+  const embed = isEmbed()
+  const demo = isPublicDemo()
+  const managed = isDashboardManagedRunKind(kind)
+  const canManageSchedule = canWrite && !embed && !demo && !managed
+  const queryClient = useQueryClient()
+  const fieldId = useId()
+
+  const schedulesQueryKey = getApiV1ProjectsByNameSchedulesQueryKey({
+    client: heyClient,
+    path: { name: projectName },
+  })
+
+  const [draft, setDraft] = useState<ParsedScheduleState>(() => parseScheduleState(schedule))
+  const [editingVersion, setEditingVersion] = useState<string | null | undefined>(undefined)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // Site audit 'Pages to read' state when kind === 'site-audit'
+  const isSiteAudit = kind === SchedulableRunKinds['site-audit']
+  const storedPages = project?.siteAuditMaxPages ?? null
+  const [pagesDraft, setPagesDraft] = useState<string>(storedPages === null ? 'full' : String(storedPages))
+  useEffect(() => {
+    if (!open) setPagesDraft(storedPages === null ? 'full' : String(storedPages))
+  }, [storedPages, open])
+
+  useEffect(() => {
+    if (!open) {
+      setDraft(parseScheduleState(schedule))
+      setEditingVersion(undefined)
+      setError(null)
+    } else if (editingVersion === undefined) {
+      setEditingVersion(schedule?.updatedAt ?? null)
+    }
+  }, [schedule, open, editingVersion])
+
+  const timing = useMemo(() => buildTimingRequest(draft), [draft])
+  const previewQuery = useQuery({
+    queryKey: ['schedule-preview', projectName, kind, timing],
+    queryFn: () => previewSchedule(projectName, timing!),
+    enabled: canManageSchedule && open && timing !== null,
+    retry: false,
+    staleTime: 0,
+  })
+
+  const scheduleChangedElsewhere = open
+    && editingVersion !== undefined
+    && (schedule?.updatedAt ?? null) !== editingVersion
+
+  const updateScheduleCache = (nextSchedule: ApiSchedule | null) => {
+    queryClient.setQueryData<ApiSchedule[]>(schedulesQueryKey, currentSchedules => {
+      const others = (currentSchedules ?? []).filter(item => item.kind !== kind)
+      return nextSchedule ? [...others, nextSchedule] : others
+    })
+  }
+
+  const enabledNow = schedule ? isScheduleEnabled(schedule) : false
+  const summary = schedulesLoading
+    ? { quiet: 'Loading…' }
+    : !schedule
+      ? { quiet: 'Not scheduled' }
+      : enabledNow
+        ? {
+            value: summarizeRepeat(schedule),
+            quiet: schedule.nextRunAt ? `Next ${formatSweepDay(schedule.nextRunAt)}` : undefined,
+          }
+        : { quiet: 'Paused' }
+
+  const pagesValueNow = pagesDraft === 'full' ? null : Number(pagesDraft)
+  const pagesChanged = isSiteAudit && project && onUpdateProject && pagesValueNow !== storedPages
+
+  const allowFrequent = FREQUENT_KINDS.has(kind)
+  const repeatOptions: RepeatChoice[] = [
+    'none',
+    ...(allowFrequent ? (['10m', '30m', '1h', '6h'] as const) : []),
+    'daily',
+    'twice-daily',
+    'weekly',
+    'biweekly',
+    'every-few',
+    'monthly',
+    'custom',
+  ]
+
+  const timedChoices = new Set<RepeatChoice>(['daily', 'weekly', 'biweekly', 'every-few', 'monthly'])
+  const showTimeField = timedChoices.has(draft.repeat)
+  const showZoneField = draft.repeat !== 'none' && !['10m', '30m', '1h', '6h'].includes(draft.repeat)
+  const isCustomTz = !(COMMON_TIMEZONES as readonly string[]).includes(draft.timezone)
+
+  const datesPreview = previewQuery.data?.nextRunAt ? nextThreeDates(previewQuery.data.nextRunAt, draft) : []
+
+  async function handleSave() {
+    if (!canManageSchedule || saving) return
+    setSaving(true)
+    setError(null)
+    try {
+      let latestForSave: ApiSchedule | null = null
+      const expectedForSave: string | null = editingVersion !== undefined ? editingVersion : (schedule?.updatedAt ?? null)
+
+      if (draft.repeat !== 'none') {
+        if (!timing || !previewQuery.data?.nextRunAt) {
+          setError('Check the schedule timing before saving.')
+          return
+        }
+        const latestList = await refetchSchedules()
+        latestForSave = latestList?.find(item => item.kind === kind) ?? null
+        if ((latestForSave?.updatedAt ?? null) !== expectedForSave) {
+          setError('This schedule changed elsewhere. Reload the row and try again.')
+          return
+        }
+      }
+
+      if (isSiteAudit && pagesChanged && project) {
+        const parsed = pagesValueNow === null ? null : siteAuditPageBudgetSchema.parse(pagesValueNow)
+        const updated = await invokeWeb<ApiProject>(() =>
+          patchApiV1ProjectsByName({
+            client: heyClient,
+            path: { name: project.name },
+            body: {
+              expectedConfigRevision: project.configRevision,
+              siteAuditMaxPages: parsed,
+            },
+          }),
+        )
+        queryClient.setQueryData(
+          getApiV1ProjectsByNameQueryKey({ client: heyClient, path: { name: project.name } }),
+          updated,
+        )
+        queryClient.setQueryData<ApiProject[]>(
+          getApiV1ProjectsQueryKey({ client: heyClient }),
+          items => items?.map(item => (item.name === updated.name ? updated : item)),
+        )
+      }
+
+      if (draft.repeat === 'none') {
+        if (schedule) {
+          await removeSchedule(projectName, editingVersion ?? schedule.updatedAt, kind)
+          updateScheduleCache(null)
+          setEditingVersion(null)
+        }
+        onToggle(false, true)
+        addToast({ title: 'Saved', detail: `${rowTitleForKind(kind)} schedule removed.`, tone: 'positive' })
+        return
+      }
+
+      const result = await saveSchedule(projectName, {
+        ...timing!,
+        kind,
+        enabled: latestForSave ? isScheduleEnabled(latestForSave) : true,
+        providers: latestForSave?.providers ?? [],
+        expectedUpdatedAt: expectedForSave,
+      })
+      updateScheduleCache(result)
+      setEditingVersion(result.updatedAt)
+      onToggle(false, true)
+      addToast({ title: 'Saved', detail: `${rowTitleForKind(kind)} schedule updated.`, tone: 'positive' })
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'SCHEDULE_VERSION_CONFLICT') {
+        await refetchSchedules()
+        setError('This schedule changed elsewhere. Review the latest schedule and try again.')
+      } else {
+        setError(extractErrorMessage(err))
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleTogglePause() {
+    if (!canManageSchedule || !schedule || saving) return
+    setSaving(true)
+    setError(null)
+    try {
+      const latestList = await refetchSchedules()
+      const latest = latestList?.find(item => item.kind === kind) ?? null
+      const expected = editingVersion !== undefined ? editingVersion : schedule.updatedAt
+      if (!latest || latest.updatedAt !== expected) {
+        setError('This schedule changed elsewhere. Review the latest version and try again.')
+        return
+      }
+      const nextEnabled = !isScheduleEnabled(latest)
+      const body: Parameters<typeof saveSchedule>[1] = {
+        kind,
+        timezone: latest.timezone,
+        enabled: nextEnabled,
+        providers: latest.providers,
+        expectedUpdatedAt: latest.updatedAt,
+      }
+      if (latest.recurrence) body.recurrence = latest.recurrence
+      else if (latest.preset) body.preset = latest.preset
+      else body.cron = latest.cronExpr
+
+      const updated = await saveSchedule(projectName, body)
+      updateScheduleCache(updated)
+      setEditingVersion(updated.updatedAt)
+      addToast({
+        title: nextEnabled ? 'Schedule turned on' : 'Schedule paused',
+        tone: 'positive',
+      })
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'SCHEDULE_VERSION_CONFLICT') {
+        await refetchSchedules()
+        setError('This schedule changed elsewhere. Review the latest schedule and try again.')
+      } else {
+        setError(extractErrorMessage(err))
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const siteChoices = scanSiteChoices(project)
+  const siteCount = (siteChoices.main ? 1 : 0) + (project?.siteAuditDomains?.length ?? 0)
+  const pageOptions = useMemo(() => {
+    const base = [
+      { value: 'full', label: 'The whole site' },
+      ...PAGE_BUDGET_PRESETS.map(p => ({ value: String(p.value), label: p.value.toLocaleString('en-US') })),
+    ]
+    if (storedPages !== null && !base.some(opt => opt.value === String(storedPages))) {
+      base.push({ value: String(storedPages), label: storedPages.toLocaleString('en-US') })
+    }
+    return base
+  }, [storedPages])
+
+  return (
+    <SettingRow
+      id={rowId}
+      name={rowTitleForKind(kind)}
+      value={summary.value}
+      quiet={summary.quiet}
+      open={open}
+      onToggle={nextOpen => {
+        if (nextOpen) {
+          setDraft(parseScheduleState(schedule))
+          setEditingVersion(schedule?.updatedAt ?? null)
+          setError(null)
+        }
+        onToggle(nextOpen)
+      }}
+      buttonRef={buttonRef}
+    >
+      {managed ? (
+        <p>{kind === SchedulableRunKinds['site-audit'] ? MANAGED_SCANS_COPY : MANAGED_SWEEPS_COPY}</p>
+      ) : null}
+
+      {kind === SchedulableRunKinds['data-refresh'] ? (
+        <p>Refreshes connected integrations. New individual schedules take over their jobs while active.</p>
+      ) : null}
+
+      {scheduleChangedElsewhere && !saving ? (
+        <p role="alert" className="text-copy-14 text-caution">
+          This schedule changed elsewhere. Close and reopen to load the latest version.
+        </p>
+      ) : null}
+
+      {canManageSchedule ? (
+        <>
+          <Fields>
+            <Field label="Repeats" htmlFor={`${fieldId}-repeats`}>
+              <select
+                id={`${fieldId}-repeats`}
+                disabled={saving}
+                value={draft.repeat}
+                onChange={event => {
+                  const nextRepeat = event.target.value as RepeatChoice
+                  setDraft(current => ({ ...current, repeat: nextRepeat }))
+                  setError(null)
+                }}
+              >
+                {repeatOptions.map(choice => (
+                  <option key={choice} value={choice}>{REPEAT_LABELS[choice]}</option>
+                ))}
+              </select>
+            </Field>
+          </Fields>
+
+          {draft.repeat !== 'none' && !['10m', '30m', '1h', '6h'].includes(draft.repeat) ? (
+            <Fields>
+              {draft.repeat === 'weekly' ? (
+                <Field label="Day" third htmlFor={`${fieldId}-day`}>
+                  <select
+                    id={`${fieldId}-day`}
+                    disabled={saving}
+                    value={draft.weekday}
+                    onChange={event => setDraft(current => ({ ...current, weekday: event.target.value }))}
+                  >
+                    {WEEKDAYS.map(d => (
+                      <option key={d.key} value={d.key}>{d.label}</option>
+                    ))}
+                  </select>
+                </Field>
+              ) : null}
+
+              {draft.repeat === 'every-few' ? (
+                <Field label="Days between" third htmlFor={`${fieldId}-every-days`}>
+                  <input
+                    id={`${fieldId}-every-days`}
+                    type="number"
+                    min={1}
+                    max={3650}
+                    disabled={saving}
+                    value={draft.everyDays}
+                    onChange={event => setDraft(current => ({ ...current, everyDays: Number(event.target.value) }))}
+                  />
+                </Field>
+              ) : null}
+
+              {draft.repeat === 'monthly' ? (
+                <Field label="Day of the month" third htmlFor={`${fieldId}-month-day`}>
+                  <input
+                    id={`${fieldId}-month-day`}
+                    type="number"
+                    min={1}
+                    max={28}
+                    disabled={saving}
+                    value={draft.monthDay}
+                    onChange={event => setDraft(current => ({ ...current, monthDay: Number(event.target.value) }))}
+                  />
+                </Field>
+              ) : null}
+
+              {draft.repeat === 'biweekly' || draft.repeat === 'every-few' ? (
+                <Field label="Starts" third htmlFor={`${fieldId}-starts`}>
+                  <input
+                    id={`${fieldId}-starts`}
+                    type="date"
+                    disabled={saving}
+                    value={draft.startDate}
+                    onChange={event => setDraft(current => ({ ...current, startDate: event.target.value }))}
+                  />
+                </Field>
+              ) : null}
+
+              {draft.repeat === 'custom' ? (
+                <Field label="Minute, hour, day, month, weekday" third htmlFor={`${fieldId}-cron`}>
+                  <input
+                    id={`${fieldId}-cron`}
+                    type="text"
+                    disabled={saving}
+                    placeholder="0 6 * * 1"
+                    value={draft.customCron}
+                    onChange={event => setDraft(current => ({ ...current, customCron: event.target.value }))}
+                  />
+                </Field>
+              ) : null}
+
+              {showTimeField ? (
+                <Field label="Time" third htmlFor={`${fieldId}-time`}>
+                  <input
+                    id={`${fieldId}-time`}
+                    type="time"
+                    disabled={saving}
+                    value={draft.time}
+                    onChange={event => setDraft(current => ({ ...current, time: event.target.value }))}
+                  />
+                </Field>
+              ) : null}
+
+              {showZoneField ? (
+                <Field label="Time zone" third htmlFor={`${fieldId}-tz`}>
+                  <select
+                    id={`${fieldId}-tz`}
+                    disabled={saving}
+                    value={isCustomTz ? 'Other' : draft.timezone}
+                    onChange={event => {
+                      const val = event.target.value
+                      if (val !== 'Other') setDraft(current => ({ ...current, timezone: val }))
+                    }}
+                  >
+                    {COMMON_TIMEZONES.map(tz => (
+                      <option key={tz} value={tz}>{tz}</option>
+                    ))}
+                    {isCustomTz ? <option value="Other">{draft.timezone}</option> : null}
+                  </select>
+                </Field>
+              ) : null}
+            </Fields>
+          ) : null}
+
+          {draft.repeat === 'twice-daily' ? (
+            <p className="text-copy-14 text-secondary">At 6 in the morning and 6 in the evening</p>
+          ) : draft.repeat === 'custom' ? (
+            <p className="text-copy-14 text-secondary">A star means every. This one is Monday at 6 in the morning</p>
+          ) : timedChoices.has(draft.repeat) && datesPreview.length > 0 ? (
+            <p className="text-copy-14 text-secondary">
+              Next {datesPreview.length === 3 ? `${datesPreview[0]}, ${datesPreview[1]} and ${datesPreview[2]}` : datesPreview.join(', ')}
+            </p>
+          ) : previewQuery.isError ? (
+            <p role="alert" className="text-copy-14 text-negative">{extractErrorMessage(previewQuery.error)}</p>
+          ) : null}
+
+          {isSiteAudit && project && onUpdateProject ? (
+            <Fields>
+              <Field
+                label="Pages to read"
+                htmlFor={`${fieldId}-pages`}
+                help={siteCount > 1 ? `Shared by ${siteCount} sites. Pick them under Project, Other sites you own` : undefined}
+              >
+                <select
+                  id={`${fieldId}-pages`}
+                  disabled={saving}
+                  value={pagesDraft}
+                  onChange={event => setPagesDraft(event.target.value)}
+                >
+                  {pageOptions.map(opt => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </Field>
+            </Fields>
+          ) : null}
+
+          {dataRefreshExtras}
+
+          <Saves
+            saving={saving}
+            disabled={
+              scheduleChangedElsewhere
+              || (draft.repeat !== 'none' && (!timing || previewQuery.isPending || previewQuery.isError))
+            }
+            onSave={() => void handleSave()}
+            onCancel={() => onToggle(false, true)}
+            status={error}
+            statusTone="negative"
+            extras={
+              <>
+                {onRunNow ? (
+                  <button
+                    type="button"
+                    disabled={saving || runningNow}
+                    onClick={onRunNow}
+                    className={OUTLINE_BTN_CLASS}
+                  >
+                    {runningNow ? 'Starting…' : 'Run now'}
+                  </button>
+                ) : null}
+                {schedule ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={asyncHandler(handleTogglePause)}
+                    className={OUTLINE_BTN_CLASS}
+                  >
+                    {enabledNow ? 'Pause' : 'Turn on'}
+                  </button>
+                ) : null}
+              </>
+            }
+          />
+        </>
+      ) : null}
+    </SettingRow>
   )
 }

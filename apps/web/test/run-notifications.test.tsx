@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import React from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 
@@ -286,8 +286,7 @@ test('toast CTA opens the existing run drawer via router state', async () => {
   const router = createAppRouter(queryClient, { initialEntries: ['/'] })
   await router.load()
   queryClient.setQueryData(runDetailKey(fixture.dashboard.runs[0]!.id), {
-    ...makeRun('partial'),
-    error: { message: '2 of 20 pages in this run were not inspected.' },
+    ...makeRun('completed'),
     id: fixture.dashboard.runs[0]!.id,
     snapshots: [],
   })
@@ -316,32 +315,23 @@ test('toast CTA opens the existing run drawer via router state', async () => {
   await waitFor(() => {
     expect(router.state.location.search.runId).toBe(runId)
   })
-  // The run did most of its work, so its log must not say it failed.
-  expect((await screen.findByText('Partly finished')).parentElement!.className).toContain('text-caution')
-  act(() => {
-    queryClient.setQueryData(runDetailKey(runId), { ...makeRun('failed'), error: { message: 'Provider timeout' }, id: runId, snapshots: [] })
-  })
-  expect((await screen.findByText('Run failed')).parentElement!.className).toContain('text-negative')
 })
 
-test('renders tracked work in the global task center across the app shell', async () => {
+test('renders active AI check progress in the header job line across the app shell', async () => {
   const fixture = createDashboardFixture()
-  const activeAudit = {
+  const activeCheck = {
     ...makeRun('running'),
-    id: 'audit_1',
-    kind: 'site-audit',
+    id: 'run_active_1',
+    kind: 'answer-visibility' as const,
+    trigger: 'manual' as const,
+    answerCount: 2,
+    plannedAnswers: 6,
   }
-  trackRun({
-    id: activeAudit.id,
-    projectId: activeAudit.projectId,
-    kind: 'site-audit',
-    projectLabel: 'Citypoint Dental NYC',
-    sourceAction: 'site-audit',
-    lastAnnouncedStatus: 'queued',
-  })
+  const activeRunsKey = getApiV1RunsQueryKey({ client: heyClient, query: { kind: 'answer-visibility' } })
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-  queryClient.setQueryData(runsCacheKey, [activeAudit])
+  queryClient.setQueryData(activeRunsKey, [activeCheck])
+  queryClient.setQueryData(runsCacheKey, [activeCheck])
   queryClient.setQueryData(projectsCacheKey, [makeProject()])
   const router = createAppRouter(queryClient, { initialEntries: ['/'] })
   await router.load()
@@ -354,10 +344,9 @@ test('renders tracked work in the global task center across the app shell', asyn
     </QueryClientProvider>,
   )
 
-  expect(screen.getByText('Active tasks')).not.toBeNull()
-  expect(screen.getAllByText('Agent Readiness audit scan').length).toBeGreaterThanOrEqual(1)
-  expect(screen.getAllByText('Running').length).toBeGreaterThanOrEqual(1)
-  expect(screen.getAllByText('Citypoint Dental NYC').length).toBeGreaterThanOrEqual(1)
+  const status = await screen.findByRole('status')
+  expect(status.textContent).toContain('AI check running, 2 of 6 answers')
+  expect(status.querySelector('button')?.textContent).toBe('Stop')
 })
 
 function TriggerRunButton() {

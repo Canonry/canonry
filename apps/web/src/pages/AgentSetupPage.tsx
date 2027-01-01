@@ -1,5 +1,5 @@
-import { useId, useState } from 'react'
-import { Check, Copy, ExternalLink } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
+import { Bot, Check, Copy, ExternalLink, Terminal } from 'lucide-react'
 import { HostedMcpStatuses, HostedMcpUnavailableReasons, McpTransportStatuses, type HostedMcpUnavailableReason, type McpPluginConnection, type UiAction } from '@canonry/canonry-contracts'
 
 import { getPublicBase, isEmbed, isLoopbackHostname, isPublicDemo, shouldShowDashboardLocalAgentSetup, shouldShowDashboardResourceLinks } from '../api.js'
@@ -10,7 +10,10 @@ import { agentSetupRequest } from '../lib/agent-setup-request.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { trackUiAction } from '../lib/ui-telemetry.js'
 import { Button } from '../components/ui/button.js'
+import { WorkspaceTabs } from '../components/shared/WorkspaceTabs.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
+import { CopyBox, Saves, SettingRow, SettingSection } from '../components/shared/SettingRows.js'
+import { ConnectionMark } from '../components/settings/ConnectionMark.js'
 
 const MCP_GUIDE = 'https://github.com/Canonry/canonry/blob/main/docs/mcp.md'
 const PLUGIN_GUIDE = 'https://github.com/Canonry/canonry/blob/main/docs/plugins.md'
@@ -31,8 +34,8 @@ const HOSTED_REQUIREMENTS: Record<HostedMcpUnavailableReason, string> = {
 
 /** The plugin commands as the README's Quick start lists them; a test keeps the two equal. */
 const LOCAL_PLUGIN_COMMANDS = [
-  { client: 'Claude Code', command: 'claude plugin marketplace add Canonry/canonry\nclaude plugin install canonry@canonry' },
-  { client: 'Codex', command: 'codex plugin marketplace add Canonry/canonry\ncodex plugin add canonry@canonry' },
+  { id: 'claude', client: 'Claude Code', command: 'claude plugin marketplace add Canonry/canonry\nclaude plugin install canonry@canonry' },
+  { id: 'codex', client: 'Codex', command: 'codex plugin marketplace add Canonry/canonry\ncodex plugin add canonry@canonry' },
 ] as const
 const LOCAL_MCP_COMMAND = 'canonry-mcp'
 
@@ -261,20 +264,24 @@ ${resources}Preserve existing client connections, credentials, and access. Do no
   const setupRequest = `${agentSetupRequest(showResourceLinks)}
 
 This Canonry dashboard is already running at ${instanceUrl}. Work only with the install that serves it. If \`cnry doctor\` reports no config, or you cannot confirm your config belongs to this dashboard, stop and ask me which config folder it uses, then pass that folder as \`CANONRY_CONFIG_DIR\` on every \`cnry\` command. Do not bootstrap, start, or create another install.`
+  const tabsId = useId()
+  const [client, setClient] = useState('claude')
+  const plugin = LOCAL_PLUGIN_COMMANDS.find(option => option.id === client)
   const pluginSteps = (
     <div className="space-y-5">
-      {LOCAL_PLUGIN_COMMANDS.map(({ client, command }) => (
-        <div key={client} className="space-y-2">
-          <h3 className="text-label-14-strong text-heading">{client}</h3>
-          <CopyText label={`Copy ${client} commands`} value={command} showText secondary />
-        </div>
-      ))}
-      <div className="space-y-2">
-        <h3 className="text-label-14-strong text-heading">Other MCP clients</h3>
-        <p className="max-w-prose text-copy-14 text-secondary">Add this executable as a stdio MCP server in your client.</p>
-        <CopyText label="Copy MCP command" value={LOCAL_MCP_COMMAND} showText secondary />
+      <WorkspaceTabs
+        id={tabsId} label="Local client" value={client} onChange={setClient}
+        options={[['claude', 'Claude Code'], ['codex', 'Codex'], ['other', 'Other MCP clients']]}
+      />
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${client}`} className="space-y-3">
+        {plugin ? <CopyText key={client} label={`Copy ${plugin.client} commands`} value={plugin.command} showText secondary /> : (
+          <>
+            <p className="max-w-prose text-copy-14 text-secondary">Add this executable as a stdio MCP server in your client.</p>
+            <CopyText label="Copy MCP command" value={LOCAL_MCP_COMMAND} showText secondary />
+          </>
+        )}
+        <p className="max-w-prose text-copy-14 text-secondary">Reload your client and verify the connection. Keep one connection per instance.</p>
       </div>
-      <p className="max-w-prose text-copy-14 text-secondary">Reload your client after installing the plugin. Keep one Canonry connection per instance.</p>
       {showResourceLinks ? <a href={PLUGIN_GUIDE} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 text-label-14 underline">Runtime and plugin instructions <ExternalLink className="size-3.5" aria-hidden="true" /></a> : null}
       <VerificationPrompt target={instanceUrl} local />
     </div>
@@ -307,5 +314,276 @@ This Canonry dashboard is already running at ${instanceUrl}. Work only with the 
         {pluginSteps}
       </section>
     </>
+  )
+}
+
+function CopyRequestButton({
+  label,
+  value,
+  action = 'agent_setup.copy',
+}: {
+  label: string
+  value: string
+  action?: UiAction
+}) {
+  const id = useId()
+  const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1800)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value)
+      trackUiAction(action)
+      setCopied(true)
+      setCopyFailed(false)
+    } catch {
+      setCopied(false)
+      setCopyFailed(true)
+    }
+  }
+
+  return (
+    <div className="contents">
+      <button
+        type="button"
+        onClick={asyncHandler(copy)}
+        className="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+      >
+        {copied ? <Check className="size-4 text-positive" aria-hidden="true" /> : <Copy className="size-4 text-secondary" aria-hidden="true" />}
+        <span>{copied ? 'Copied' : label}</span>
+      </button>
+      {copyFailed ? (
+        <div className="w-full pt-2">
+          <label htmlFor={id} className="block text-copy-14 text-secondary">Copy unavailable. Select the text below.</label>
+          <textarea
+            id={id}
+            readOnly
+            rows={6}
+            value={value}
+            className="mt-2 w-full max-w-[640px] rounded-lg border border-(--line-control) bg-bg p-3 text-copy-14 text-primary"
+          />
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function AgentRequestFooter({
+  setupRequest,
+  testRequest,
+  links,
+}: {
+  setupRequest: string
+  testRequest: string
+  links?: readonly { label: string; href: string }[]
+}) {
+  return (
+    <div className="grid gap-3">
+      <p className="max-w-[640px] text-copy-14 text-secondary">
+        Or paste the setup request into the agent, and it connects itself. The test request reads your projects and starts nothing
+      </p>
+      <Saves
+        primary={<CopyRequestButton label="Copy setup request" value={setupRequest} action="agent_setup.copy" />}
+        cancel={<CopyRequestButton label="Copy test request" value={testRequest} action="agent_setup.verify_copy" />}
+        extras={links && links.length > 0 ? links.map(link => (
+          <a
+            key={link.href}
+            href={link.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+          >
+            {link.label}
+          </a>
+        )) : undefined}
+      />
+    </div>
+  )
+}
+
+function buildTestRequest(target: string): string {
+  return `Verify my existing Canonry connection targets ${target}. Call canonry_help with intent "status", follow its available tool guidance, then list accessible projects using stored reads only. Report the instance, connection method, and whether the project read succeeded. An empty project list can still be a successful connection. If the target cannot be confirmed, stop and explain. Do not install anything, change configuration, create projects, run scans, sweeps, research, or live provider checks.`
+}
+
+/**
+ * Settings > Agents: four connection rows per SET-4 (Claude Code, Codex,
+ * ChatGPT or Claude Desktop, Another agent).
+ */
+export function AgentsSettingsTab({
+  openRow,
+  onToggleRow,
+  registerButtonRef,
+}: {
+  openRow?: string | null
+  onToggleRow?: (id: string, nextOpen: boolean) => void
+  registerButtonRef?: (id: string, el: HTMLButtonElement | null) => void
+} = {}) {
+  const initial = useInitialDashboard()
+  const { isAdmin } = useAccount()
+  const showLocalAgentSetup = shouldShowDashboardLocalAgentSetup()
+  const showResourceLinks = shouldShowDashboardResourceLinks()
+  const health = useHealth(!initial, initial?.health, false)
+  const apiStatus = health.data?.apiStatus
+  const mcp = apiStatus?.state === 'ok' ? apiStatus.mcp : undefined
+  const hosted = mcp?.status === McpTransportStatuses.available && mcp.hosted?.status === HostedMcpStatuses.ready ? mcp.hosted : undefined
+  const requirement = mcp?.hosted?.status === HostedMcpStatuses.unavailable ? mcp.hosted.reason : undefined
+  const instanceUrl = typeof window === 'undefined' ? '' : `${window.location.origin}${getPublicBase()}`
+
+  const [localOpen, setLocalOpen] = useState<string | null>(null)
+  const activeRow = openRow !== undefined ? openRow : localOpen
+  const handleToggle = (id: string, nextOpen: boolean) => {
+    if (openRow === undefined) setLocalOpen(nextOpen ? id : null)
+    onToggleRow?.(id, nextOpen)
+  }
+
+  let requirementMessage = 'This server has not confirmed a public URL and OAuth sign-in. Ask your administrator to check the connection configuration or update Canonry.'
+  if (health.isPending) {
+    requirementMessage = 'Checking the instance’s hosted connection settings.'
+  } else if (requirement) {
+    requirementMessage = isAdmin && showLocalAgentSetup ? HOSTED_REQUIREMENTS[requirement] : 'Ask your Canonry administrator to finish hosted connection setup for this instance.'
+  } else if (apiStatus?.state === 'error') {
+    requirementMessage = 'The instance’s connection settings could not be checked. Try again after the service is available.'
+  } else if (mcp?.status === McpTransportStatuses['not-supported']) {
+    requirementMessage = 'This deployment does not provide hosted MCP connections. Ask your administrator for a supported connection.'
+  }
+
+  const hostedSetupRequest = hosted ? `Help me connect this existing Canonry instance to ChatGPT or Claude Desktop using its remote MCP URL: ${hosted.url}
+
+Use the client's remote MCP connection flow with OAuth sign-in. For Claude, set the OAuth client option to Register automatically; Claude's published identity is not supported here, and on Team or Enterprise plans an Owner adds custom connectors. Have me sign in to Canonry in the browser and review the requested access before approving it. Keep passwords, API keys, browser sessions, and other credentials out of chat. Do not install software, run local commands, create another instance, or broaden access.
+
+ChatGPT guide: ${CHATGPT_GUIDE}
+Claude guide: ${CLAUDE_GUIDE}
+
+After authorization, enable the connection in this conversation. Call canonry_help with intent "status", follow its available tool guidance, and list accessible projects using stored reads only. Confirm the target instance and report whether the read succeeded; an empty list can still mean success. Do not run scans, sweeps, research, live provider checks, or other writes.` : undefined
+
+  const localFirst = showLocalAgentSetup && !hosted && typeof window !== 'undefined' && isLoopbackHostname(window.location.hostname)
+  const resources = showResourceLinks ? `Official connection guide: ${MCP_GUIDE}\nOptional plugin guide for Codex or Claude Code: ${PLUGIN_GUIDE}\n\n` : ''
+  const connectRequest = `Connect my local agent to this existing Canonry instance: ${instanceUrl}
+
+Use an installed Canonry runtime whose private configuration already points to this exact instance. A local plugin or canonry-mcp process does not inherit the browser connection, and shell environment changes do not retarget an already-connected tool. Check the saved API URL before using it.
+
+${resources}Preserve existing client connections, credentials, and access. Do not create another Canonry instance, bootstrap a config, or create projects. Keep secrets and configuration contents out of chat. Ask before changing client configuration or installing software. Reload the client if needed, then verify with stored reads only. Do not run scans, sweeps, research, live provider checks, or other writes.`
+
+  const localSetupRequest = localFirst
+    ? `${agentSetupRequest(showResourceLinks)}\n\nThis Canonry dashboard is already running at ${instanceUrl}. Work only with the install that serves it. If \`cnry doctor\` reports no config, or you cannot confirm your config belongs to this dashboard, stop and ask me which config folder it uses, then pass that folder as \`CANONRY_CONFIG_DIR\` on every \`cnry\` command. Do not bootstrap, start, or create another install.`
+    : connectRequest
+  const localTestRequest = buildTestRequest(instanceUrl)
+
+  const codexCommands = hosted?.plugin ? PLUGIN_INSTALL_COMMAND.split('\n') : LOCAL_PLUGIN_COMMANDS[1].command.split('\n')
+  const claudeCommands = LOCAL_PLUGIN_COMMANDS[0].command.split('\n')
+
+  return (
+    <SettingSection>
+      {showLocalAgentSetup && (
+        <SettingRow
+          id="a-code"
+          name="Claude Code"
+          quiet="Two commands"
+          mark={<ConnectionMark id="provider-claude" fallback={Terminal} />}
+          open={activeRow === 'a-code'}
+          onToggle={next => handleToggle('a-code', next)}
+          buttonRef={el => registerButtonRef?.('a-code', el)}
+        >
+          <p>Run these on the computer where you use Claude Code</p>
+          {claudeCommands.map(cmd => (
+            <CopyBox key={cmd} value={cmd} onCopy={() => trackUiAction('agent_setup.copy')} />
+          ))}
+          <AgentRequestFooter setupRequest={localSetupRequest} testRequest={localTestRequest} />
+        </SettingRow>
+      )}
+
+      {(showLocalAgentSetup || hosted?.plugin) && (
+        <SettingRow
+          id="a-codex"
+          name="Codex"
+          quiet="Two commands"
+          mark={<ConnectionMark id="provider-openai" fallback={Terminal} />}
+          open={activeRow === 'a-codex'}
+          onToggle={next => handleToggle('a-codex', next)}
+          buttonRef={el => registerButtonRef?.('a-codex', el)}
+        >
+          <p>Run these on the computer where you use Codex</p>
+          {codexCommands.map(cmd => (
+            <CopyBox key={cmd} value={cmd} onCopy={() => trackUiAction('agent_setup.copy')} />
+          ))}
+          {hosted?.plugin?.workspace ? (
+            <>
+              <p>When Canonry asks which workspace to open, enter:</p>
+              <CopyBox value={hosted.plugin.workspace} onCopy={() => trackUiAction('agent_setup.copy')} />
+            </>
+          ) : null}
+          <AgentRequestFooter
+            setupRequest={hosted && hostedSetupRequest ? hostedSetupRequest : localSetupRequest}
+            testRequest={hosted ? buildTestRequest(hosted.url) : localTestRequest}
+          />
+        </SettingRow>
+      )}
+
+      <SettingRow
+        id="a-chat"
+        name="ChatGPT or Claude Desktop"
+        quiet="Add one address"
+        mark={<Bot className="size-5" aria-hidden="true" />}
+        open={activeRow === 'a-chat'}
+        onToggle={next => handleToggle('a-chat', next)}
+        buttonRef={el => registerButtonRef?.('a-chat', el)}
+      >
+        {hosted && hostedSetupRequest ? (
+          <>
+            <p>
+              Add this address to the app’s connectors, pick OAuth and sign in with your Canonry account. It needs a public https address. In Claude, pick Register automatically
+            </p>
+            <CopyBox value={hosted.url} onCopy={() => trackUiAction('agent_setup.copy')} />
+            <AgentRequestFooter
+              setupRequest={hostedSetupRequest}
+              testRequest={buildTestRequest(hosted.url)}
+              links={[
+                { label: 'ChatGPT guide', href: CHATGPT_GUIDE },
+                { label: 'Claude guide', href: CLAUDE_GUIDE },
+              ]}
+            />
+          </>
+        ) : (
+          <>
+            <p>{requirementMessage}</p>
+            {showResourceLinks ? (
+              <div className="flex flex-wrap gap-3">
+                <a
+                  href={MCP_GUIDE}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+                >
+                  Read the connection guide
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                </a>
+              </div>
+            ) : null}
+          </>
+        )}
+      </SettingRow>
+
+      {showLocalAgentSetup && (
+        <SettingRow
+          id="a-other"
+          name="Another agent"
+          quiet="MCP or command line"
+          mark={<Terminal className="size-5" aria-hidden="true" />}
+          open={activeRow === 'a-other'}
+          onToggle={next => handleToggle('a-other', next)}
+          buttonRef={el => registerButtonRef?.('a-other', el)}
+        >
+          <p>Any agent that speaks MCP can start Canonry itself</p>
+          <CopyBox value={LOCAL_MCP_COMMAND} onCopy={() => trackUiAction('agent_setup.copy')} />
+          <AgentRequestFooter setupRequest={localSetupRequest} testRequest={localTestRequest} />
+        </SettingRow>
+      )}
+    </SettingSection>
   )
 }

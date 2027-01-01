@@ -200,6 +200,29 @@ export function normalizeCompetitorDomain(input: string): string {
   return registrableDomain(input) || normalizeProjectDomain(input)
 }
 
+/** Platforms that give each customer a site under their own domain and are not on the Public Suffix List. */
+const SHARED_PLATFORMS = [
+  'atlassian.net', 'bandcamp.com', 'beehiiv.com', 'bigcartel.com', 'business.site', 'canva.site', 'clickfunnels.com',
+  'edublogs.org', 'eklablog.com', 'etsy.com', 'freshdesk.com', 'ghost.io', 'glide.page', 'glideapp.io', 'godaddysites.com',
+  'guestybookings.com', 'hashnode.dev', 'holidayfuture.com', 'homestead.com', 'hs-sites.com', 'itch.io', 'jimdofree.com',
+  'jimdosite.com', 'kinsta.cloud', 'libsyn.com', 'livejournal.com', 'lodgify.com', 'medium.com', 'multiscreensite.com',
+  'mybigcommerce.com', 'mykajabi.com', 'mystrikingly.com', 'negocio.site', 'over-blog.com', 'podbean.com', 'site123.me',
+  'sites.google.com', 'softr.app', 'squarespace.com', 'strikingly.com', 'substack.com', 'super.site', 'teachable.com',
+  'thinkific.com', 'tilda.ws', 'tumblr.com', 'typeform.com', 'typepad.com', 'ueniweb.com', 'unbouncepages.com',
+  'vistaprintdigital.com', 'webnode.com', 'webnode.page', 'webs.com', 'weebly.com', 'weeblysite.com', 'wordpress.com',
+  'wpcomstaging.com', 'wpengine.com', 'zendesk.com',
+] as const
+
+/** Whether a site is one customer's space on a platform many share: `name.github.io`, `name.wordpress.com`. */
+export function isOnSharedPlatform(site: string): boolean {
+  const host = hostOf(site)
+  // The registered domain, reading no private suffix, so `name.github.io` gives `github.io`.
+  const domain = host && getDomain(host)
+  if (!domain) return false
+  return normalizeCompetitorDomain(host) !== domain
+    || (host !== domain && SHARED_PLATFORMS.some(platform => hostMatchesDomain(host, platform)))
+}
+
 /** The registrable domain without its public suffix. */
 export function brandLabelFromDomain(value: string | null | undefined): string {
   if (value == null || value.trim() === '') return ''
@@ -213,6 +236,11 @@ export function brandLabelFromDomain(value: string | null | undefined): string {
  */
 export function competitorLabelFromDomain(domain: string): string {
   return brandLabelFromDomain(domain) || domain
+}
+
+/** Whether a name only repeats the address, with or without its ending. Advanced setup fills one in for a website added without a name. */
+export function repeatsAddress(domain: string, name: string): boolean {
+  return [domain.replace(/^www\./, ''), normalizeCompetitorDomain(domain), brandLabelFromDomain(domain)].includes(name.trim())
 }
 
 /**

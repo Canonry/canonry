@@ -284,6 +284,9 @@ describe('content routes', () => {
         expect.objectContaining({
           query: 'best crm for saas', action: 'create', demandSource: 'competitor-evidence',
           ourBestPage: null, winningCompetitor: expect.any(Object), actionConfidence: 'low',
+          citationAnswers: { checked: 1, citing: 0 },
+          mostCitedCompetitor: { domain: expect.any(String), name: expect.any(String), answers: 1 },
+          queryClass: 'non-brand',
         }),
         expect.objectContaining({
           query: 'best email marketing software', action: 'refresh', demandSource: 'both',
@@ -836,6 +839,30 @@ describe('content routes', () => {
   })
 
   describe('regression: own-domain grounding tally preserves citationCount + providers', () => {
+    it('counts a competitor once per answer, across all of its pages', async () => {
+      const { projectId, latestRunId } = seedProject(db)
+      const queryId = crypto.randomUUID()
+      const createdAt = new Date().toISOString()
+      db.insert(queries).values({ id: queryId, projectId, query: 'observability platform', createdAt }).run()
+      const [small, large] = [`one-page.example`, `many-pages.example`]
+      db.insert(competitors).values([small, large].map(domain => ({ id: crypto.randomUUID(), projectId, domain, createdAt }))).run()
+      // Three answers each cite a different page of the large one, twice over. Two cite one page of the small one.
+      for (const [index, provider] of ['gemini', 'openai', 'claude'].entries()) {
+        const sources = [`https://${large}/a${index}`, `https://${large}/b${index}`, ...(index < 2 ? [`https://${small}/guide`] : [])]
+        db.insert(querySnapshots).values({
+          id: crypto.randomUUID(), runId: latestRunId, queryId, provider, citationState: 'not-cited', competitorOverlap: [],
+          rawResponse: JSON.stringify({ groundingSources: sources.map(uri => ({ uri, title: '' })) }), createdAt,
+        }).run()
+      }
+      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
+      const row = contentTargetsResponseDtoSchema.parse(res.json()).targets.find(target => target.query === 'observability platform')
+      expect(row).toMatchObject({
+        citationAnswers: { checked: 3, citing: 0 },
+        winningCompetitor: { domain: small, citationCount: 2 },
+        mostCitedCompetitor: { domain: large, answers: 3 },
+      })
+    })
+
     it('aggregates our domain URL across providers the same way it does for competitors', async () => {
       // New project to control snapshot count.
       const projectId = crypto.randomUUID()
@@ -924,10 +951,14 @@ describe('content routes', () => {
       const first = await app.inject({ method: 'POST', url, payload: { targetRef, note: 'initial' } })
       expect(first.statusCode).toBe(200)
       const dismissal = first.json()
-      expect(dismissal).toMatchObject({ targetRef, note: 'initial', addressedUrl: null })
+      expect(dismissal).toMatchObject({ targetRef, note: 'initial', addressedUrl: null, query: 'best crm for saas', action: before.find(target => target.targetRef === targetRef)!.action })
       expect(dismissal.dismissedAt).toBeTruthy()
       expect((await targets()).map(target => target.targetRef).sort()).toEqual(ids.filter(id => id !== targetRef))
       expect(await dismissals()).toEqual([dismissal])
+      // A query that is no longer tracked leaves a record nobody can name.
+      const other = await app.inject({ method: 'POST', url, payload: { targetRef: 'tgt_gone' } })
+      expect(other.json()).toMatchObject({ targetRef: 'tgt_gone', query: null, action: null })
+      expect((await app.inject({ method: 'DELETE', url: `${url}/tgt_gone` })).statusCode).toBe(204)
 
       const payload = { targetRef, addressedUrl: 'https://example.com/blog/crm-guide', note: 'updated' }
       const updated = await app.inject({ method: 'POST', url, payload })

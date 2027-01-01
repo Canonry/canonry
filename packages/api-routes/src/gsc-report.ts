@@ -1,10 +1,11 @@
 import {
-  GSC_DASHBOARD_MAX_DAYS, GscReportDimensions, GscReportScopes, roundRatio,
+  GSC_DASHBOARD_MAX_DAYS, GscReportDimensions, GscReportScopes,
   type GscReportDto, type GscReportParams,
 } from '@canonry/canonry-contracts'
 import {
   fetchGscReport, type FetchGscReportOptions, type GscReportResponse,
 } from '@canonry/canonry-integration-google'
+import { gscAiShare } from './gsc-generative-ai.js'
 
 type GoogleRow = NonNullable<GscReportResponse['rows']>[number]
 
@@ -47,12 +48,10 @@ export async function readGscReport(
   ])
   const totals = selected.rows?.[0] ? metrics(selected.rows[0]) : null
   const overall = comparison?.rows?.[0] ? metrics(comparison.rows[0]) : null
-  function share(key: 'clicks' | 'impressions') {
-    if (!ai || !totals || !overall || !selected.responseAggregationType
-      || selected.responseAggregationType !== comparison?.responseAggregationType
-      || overall[key] <= 0 || totals[key] > overall[key]) return null
-    return roundRatio(totals[key] / overall[key], 'fraction')
-  }
+  const countedAlike = selected.responseAggregationType !== undefined
+    && selected.responseAggregationType === comparison?.responseAggregationType
+  const share = (key: 'clicks' | 'impressions') =>
+    ai && totals && overall ? gscAiShare(totals[key], overall[key], countedAlike) : null
 
   const daily = (dates.rows ?? []).map(row => ({ date: row.keys![0]!, ...metrics(row) }))
     .sort((a, b) => a.date.localeCompare(b.date))

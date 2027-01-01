@@ -8,7 +8,7 @@ You can complete the entire setup via the **web dashboard** or the **CLI** — b
 
 ## Quick path: sign in with Google
 
-Canonry has its own Google app, so you need no Google Cloud project. Choose **Sign in with Google** in project setup, global **Settings**, or your project’s Search Console report. To have an AI agent do it, open **Use your AI agent or your own Google Cloud project** and copy the prompt. From the CLI, run `canonry google connect <project>`, with `--type ga4` for Analytics.
+Canonry has its own Google app, so you need no Google Cloud project. Choose **Sign in with Google** in project setup, **Project settings → Connections**, **Settings → Data sources**, or your project’s empty **Search engines** report. To have an AI agent do it, copy the prompt shown there. In setup and the report, it is under **Use your AI agent or your own Google Cloud project**. From the CLI, run `canonry google connect <project>`, with `--type ga4` for Analytics.
 
 **More websites, one Google account.** Once one website is connected, other projects show **Use the same Google account** beside Search Console and Google Analytics, in setup and in Settings. Choose it, then pick the property: there is no new sign-in. Canonry stores no email address, so it names the account by the websites that use it. Each website keeps its own connection, so disconnecting one leaves the others working. Removing Canonry in your Google account ends all of them. This needs an administrator. From the CLI:
 
@@ -107,11 +107,11 @@ This is a one-time setup that tells canonry your Google OAuth app credentials.
 ### Web UI
 
 1. Go to **Settings** (gear icon in the sidebar)
-2. Find **Your own Google app** and choose **Add your app** (or **Update app**)
+2. Open **Data sources → Your own Google app**
 3. Enter your **Client ID** and **Client secret**
 4. Click **Save Google OAuth app**
 
-The row shows **Configured** when credentials are saved. The same form is in project setup, under **Use your AI agent or your own Google Cloud project**.
+The row shows **Configured** once saved. The same form is in project setup, under **Use your AI agent or your own Google Cloud project**.
 
 ### CLI
 
@@ -153,11 +153,12 @@ Projects with the same connection domain share their selected property. Selectin
 
 ### Web UI
 
-1. Navigate to your project → **Search Console** tab
-2. Click **Connect to Google Search Console**
-3. A popup opens with the Google OAuth consent screen
-4. Sign in and grant access
-5. The popup closes automatically and the page refreshes with your connection status
+1. Open **Project settings → Connections** and expand **Google Search Console**
+2. Choose **Sign in with Google**. A popup opens with the Google OAuth consent screen.
+3. Sign in and grant access. The popup closes automatically.
+4. Check the suggested property, then choose **Connect and sync**
+
+The reports are in **Search engines → Google**. In **Performance**, choose **Custom** to set a date range and select **Apply dates**. Clearing table filters keeps that range. Open **AI performance** beside Performance to compare AI clicks and impressions with all traffic.
 
 > If the popup is blocked by your browser, canonry falls back to a full-page redirect. Allow popups for your canonry server URL for the smoothest experience.
 
@@ -178,13 +179,13 @@ canonry google connect <project> --public-url https://your-server.com
 
 ## Step 5 — Set Your GSC Property
 
-Select a website for scheduled sync and indexing. For a social or video profile, go to [AI and platform performance](#ai-and-platform-performance) and use its ID for that report only.
+Select a website for scheduled sync and indexing. For a social or video profile, go to [Live and platform reports](#live-and-platform-reports) and use its ID for that report only.
 
 ### Web UI
 
-1. Open **Search engines → Google → Setup & Configuration**.
-2. Select the website under **Property URL**.
-3. Choose **Save property**. Switching websites puts the previous website's saved history away for projects sharing that connection. It returns when you select that website again.
+1. Open **Project settings → Connections**, expand **Google Search Console** and choose **Change property**. **Search engines → Google → Setup → Property** has the same choice.
+2. Select the website.
+3. Save it. Switching websites puts the previous website's saved history away for projects sharing that connection. It returns when you select that website again.
 
 ### CLI
 
@@ -209,7 +210,7 @@ one or more sitemap URLs for refetching.
 
 ### Web UI
 
-On the **Search Console** tab, enter your sitemap URL in the sitemap input field.
+Open **Search engines → Google → Sitemaps** and choose **Set as default** on a sitemap's row.
 
 ### CLI
 
@@ -245,20 +246,55 @@ more files and Canonry batches them in groups of 50.
 
 ## Usage
 
-### AI and platform performance
+### AI performance
 
-Open **Search engines → Google → AI performance**. Select 7, 28 or 90 days, or choose a custom date range.
-Select clicks, impressions or click-through rate (CTR) to change the chart.
+Open **Search engines → Google → AI performance** to see how your website does in Google's AI features.
+Select clicks, impressions or click-through rate (CTR) to change the chart. The table lists pages, countries or devices.
+Choose the last 7, 30 or 90 days, everything since May 18, 2026, or your own dates.
 
-The tab requests the list of platform properties and a live report for the connected website.
-The default period covers 28 days and ends three days ago. The table starts with the top pages.
+Each Search Console update saves this report day by day, by page, country and device, so opening it does not call Google.
+Everyone who can see the project can open it. It covers three search types:
 
-The dashboard shows how much of your Google traffic comes from AI features.
-Each share compares AI clicks or impressions with the overall total for the same property, search type and dates.
-Google supplies the totals separately. A page of results can omit some traffic.
+- **Web**: AI Overviews and AI Mode together.
+- **Multimodal search**: Google Lens and Circle to Search.
+- **Discover**, which has no devices.
+
+**Overall traffic** shows all traffic of the same search type. It already includes AI, so do not add the two.
+The shares compare AI clicks or impressions with that total for the same property and dates.
+Google never says which searches led to its AI features, and gives them no position.
+Pages can add up to more than the total: when Google shows two of your pages at once, each counts, and the property counts once.
+
+Google's AI figures begin on May 18, 2026, and your report on the first day Google showed your site, if that is later.
+The first update that saves the report reads every day and takes longer.
+Later updates read the days that are new or that Google corrected. Add `--full` to read them all again.
+`canonry google sync <project> --wait` starts one now. Until it has run, administrators see the report live from Google.
+
+**Overview → Impressions** shows the AI impressions in web search under the site's own, with their line and change.
+`canonry google performance-daily <project>` prints them too, and the API returns them as `generativeAi`.
+
+```bash
+# Pages in AI Overviews and AI Mode over the last 30 days, with totals and shares
+canonry google ai-performance <project> --window 30d
+
+# Countries in Discover over every saved day
+canonry google ai-performance <project> --type discover --dimension country
+```
+
+The API is `GET /api/v1/projects/{name}/google/gsc/ai-performance` and the MCP tool is `canonry_gsc_ai_performance`.
+`startDate` and `endDate` in the answer are the days it covers, and `saved` is every day there is.
+When `saved` is null, no update has read the report. That is not a zero.
+
+### Live and platform reports
+
+An administrator can also read a report from Google at that moment. The page then says **Live**.
+Use it for what an update does not save:
+
+- A verified YouTube, Instagram, TikTok or X profile, from the property menu.
+- The pages, countries and devices of the News tab, Google News, image and video search.
+- The pages, countries and devices of any traffic before May 18, 2026.
 
 If your connected website and a verified platform profile are available, open **Compare properties** below the chart.
-Choose **Compare** beside the connected website or a verified YouTube, Instagram, TikTok or X profile.
+Choose **Compare** beside the connected website or a profile.
 Canonry requests that property's total for the same dates, scope and search type.
 Google measures how that profile appears on Google surfaces. The platform's own views and engagement are separate.
 
@@ -284,11 +320,11 @@ See Google's [Search Analytics reference](https://developers.google.com/webmaste
 
 ### Web UI
 
-The **Search Console** tab on each project page provides:
+**Search engines → Google** in each project provides:
 
 - **Connection status** — shows whether GSC is connected and which property is selected
 - **Search performance table** — date, query, page, clicks, impressions, CTR, and position
-- **Index coverage summary** — breakdown of indexed, not indexed, and deindexed pages
+- **Index coverage summary** — breakdown of indexed, not indexed, and deindexed pages. Bulk indexing uses the project-wide list of unindexed URLs on the main host, even under table filters. When HTTP and HTTPS inspections exist for the same page, coverage and bulk indexing both prefer HTTPS.
 - **URL inspection** — inspect individual URLs and view inspection history
 - **Request indexing** — submit URLs to Google directly from the UI
 
@@ -323,6 +359,7 @@ canonry google top-pages <project> --start 2026-06-01 --end 2026-06-30 --limit 2
 # Each sync stores them. The first one reads back 16 months (AI: to May 18, 2026,
 # when Google's AI data starts), and Canonry keeps the days after Google drops them.
 # IMPR/DAY and CHANGE compare months of different length and partly read months.
+# For countries, devices and the share of all traffic, use ai-performance above.
 canonry google surfaces <project>
 canonry google surfaces <project> --start 2026-11-01 --daily
 
@@ -339,6 +376,10 @@ canonry google ai-pages <project> --month 2026-11
 # that starts before it is only partly covered, not a low-traffic period.
 canonry google query-totals <project> --start 2026-06-01 --end 2026-06-30
 canonry google query-totals <project> --window 90d --limit 500 --offset 500
+
+# Which page Google showed for which search, one row per query and page.
+# A search that showed two pages is in both rows, so never add them up.
+canonry google query-pages <project> --page /pricing --position beyond-10
 
 # Index coverage summary
 canonry google coverage <project>
@@ -377,7 +418,7 @@ canonry google disconnect <project>
 
 The OAuth tokens are missing or expired beyond recovery.
 
-**UI:** On the Search Console tab, click **Disconnect**, then **Connect to Google Search Console** again.
+**UI:** In **Project settings → Connections**, expand **Google Search Console**, click **Disconnect**, then **Sign in with Google** again.
 
 **CLI:**
 ```bash
@@ -460,7 +501,7 @@ Your Google account doesn't have any verified properties in Search Console, or y
 
 Both values are required.
 
-**UI:** Go to **Settings** and check the Google Search Console card — fill in both fields.
+**UI:** Go to **Settings → Data sources → Your own Google app** and fill in both fields.
 
 **CLI:**
 ```bash

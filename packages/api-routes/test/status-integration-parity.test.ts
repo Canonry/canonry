@@ -5,8 +5,8 @@ import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { adsConnections, createClient, gbpLocations, projects, runs, trafficSources } from '@canonry/canonry-db'
-import { instanceStatusDtoSchema, type RunKind } from '@canonry/canonry-contracts'
+import { adsConnections, createClient, gbpLocations, projects, runs, scheduleTableForKind, trafficSources } from '@canonry/canonry-db'
+import { instanceStatusDtoSchema, type RunKind, type SchedulableRunKind } from '@canonry/canonry-contracts'
 import { statusRoutes, type StatusRoutesOptions } from '../src/status.js'
 import { INTEGRATION_SYNC_CHECKS } from '../src/doctor/checks/integration-sync.js'
 import type { GoogleMarketingDoctorInput } from '../src/doctor/checks/google-marketing.js'
@@ -104,6 +104,50 @@ describe('stored status integration parity', () => {
       const oldRows = await f.read()
       expect(oldRows.filter(row => !['bing', 'traffic'].includes(row.integration)).every(row => row.state === 'stale')).toBe(true)
     } finally { await f.close() }
+  })
+
+  it('says since when a planned update has not come, by the schedule that updates each source', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-18T12:00:00.000Z'))
+    const f = await fixture()
+    const schedule = (kind: SchedulableRunKind, cronExpr: string, enabled = true) => f.db.insert(scheduleTableForKind(kind)).values({
+      id: kind, projectId: 'p', kind, cronExpr, timezone: 'UTC', enabled, integrationEnabled: enabled, createdAt: daysAgo(60), updatedAt: daysAgo(60),
+    }).run()
+    const late = async () => Object.fromEntries((await f.read()).filter(row => ['ga', 'gsc', 'gbp'].includes(row.integration)).map(row => [row.integration, [row.schedule, row.overdueSince]]))
+    try {
+      // Each was last read on Monday, Dec 14, at noon.
+      for (const kind of ['ga-sync', 'gsc-sync', 'gbp-sync'] as const) f.addRun(kind, 'completed', 4)
+      expect(await late()).toEqual({ ga: ['none', null], gsc: ['none', null], gbp: ['none', null] })
+
+      schedule('data-refresh', '0 6 * * *')
+      schedule('ga-sync', '0 6 * * 1')
+      schedule('gsc-sync', '0 6 * * 1', false)
+      expect(await late()).toEqual({ ga: ['on', null], gsc: ['on', '2026-12-15T06:00:00.000Z'], gbp: ['on', '2026-12-15T06:00:00.000Z'] })
+      // Connected and never read, which its state says.
+      expect((await f.read()).find(row => row.integration === 'gtm')).toMatchObject({ state: 'never-synced', schedule: 'on', overdueSince: null })
+
+      // Switched off and on again this morning, so the next one it planned is still to come.
+      f.db.update(scheduleTableForKind('data-refresh')).set({ enabledAt: '2026-12-18T09:00:00.000Z' }).run()
+      expect(await late()).toMatchObject({ gsc: ['on', null], gbp: ['on', null] })
+
+      f.db.update(scheduleTableForKind('data-refresh')).set({ enabled: false, enabledAt: null }).run()
+      expect(await late()).toEqual({ ga: ['on', null], gsc: ['off', null], gbp: ['off', null] })
+
+      // Moved this morning from Mondays to Wednesdays. Last Wednesday was never planned, next Wednesday is.
+      const moved = (values: object) => f.db.update(scheduleTableForKind('ga-sync')).set(values).run()
+      moved({ cronExpr: '0 6 * * 3', lastRunAt: '2026-12-14T06:00:00.000Z', nextRunAt: '2026-12-23T06:00:00.000Z' })
+      expect(await late()).toMatchObject({ ga: ['on', null] })
+      vi.setSystemTime(new Date('2026-12-25T12:00:00.000Z'))
+      expect(await late()).toMatchObject({ ga: ['on', '2026-12-23T06:00:00.000Z'] })
+      // Had it stayed on Mondays: the run this Monday started and read nothing, so waiting for the next one hides nothing.
+      moved({ cronExpr: '0 6 * * 1', lastRunAt: '2026-12-21T06:00:00.000Z', nextRunAt: '2026-12-28T06:00:00.000Z' })
+      expect(await late()).toMatchObject({ ga: ['on', '2026-12-21T06:00:00.000Z'] })
+      // The scheduler cannot run this one, so the run it had saved never came.
+      moved({ cronExpr: '0 0 31 2 *', lastRunAt: '2026-12-14T06:00:00.000Z', nextRunAt: '2026-12-23T06:00:00.000Z' })
+      expect(await late()).toMatchObject({ ga: ['on', '2026-12-23T06:00:00.000Z'] })
+      // Someone read it by hand since, so the next one planned counts.
+      moved({ cronExpr: '0 6 * * 3', nextRunAt: '2026-12-09T06:00:00.000Z' })
+      expect(await late()).toMatchObject({ ga: ['on', '2026-12-16T06:00:00.000Z'] })
+    } finally { vi.useRealTimers(); await f.close() }
   })
 
   it('uses stored ads and marketing freshness after a successful run, while no run remains never-synced', async () => {

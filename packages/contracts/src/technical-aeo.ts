@@ -116,6 +116,13 @@ export const siteAuditFactorSummarySchema = z.object({
    */
   sharePct: percent(z.number().min(0).max(100)).nullable().default(null),
   avgScore: z.number(),
+  /**
+   * About how many of the site score's 100 points this factor would add if every
+   * page passed it: `sharePct` of what its average score lacks, to one decimal.
+   * An estimate, because a page's share and score can move together. `null`
+   * when `sharePct` is.
+   */
+  potentialPoints: z.number().min(0).max(100).nullable().optional(),
   /** Worst observed page band: any failing page makes the factor fail, then partial, then pass. */
   status: siteAuditFactorStatusSchema,
   pagesPassing: z.number().int().nonnegative(),
@@ -2135,6 +2142,8 @@ export const SITE_AUDIT_MAX_EDGE_LIMIT = 1_000_000
 
 /** Body for `POST /projects/:name/technical-aeo/runs`. */
 export const siteAuditRunRequestSchema = z.object({
+  /** Compare the exact canonicalDomain read at review. Does not select a different target. */
+  expectedMainDomain: z.string().min(1).optional(),
   /** @deprecated Prefer the configured project sitemap; retained for compatibility. */
   sitemapUrl: z.string().url().optional(),
   /** @deprecated Prefer `maxPages`; retained for compatibility. */
@@ -2172,12 +2181,14 @@ export type SiteAuditRunRequest = z.infer<typeof siteAuditRunRequestSchema>
  * budget and the engine derives one, which is a DIFFERENT crawl from any
  * explicit number — including the number that used to be substituted here.
  *
- * schemaVersion 4 adds the extra sites. Earlier rows cannot be reused: version
+ * Version 5 pins the main domain. Version 4 added the extra sites. Earlier
+ * rows cannot be reused across versions. Version
  * 3 added optional factor selection, and version 1 also conflated derived and
  * explicit edge budgets.
  */
 export interface SiteAuditEffectiveRequest {
-  schemaVersion: 4
+  schemaVersion: 5
+  mainDomain: string | null
   sitemapUrl: string | null
   maxPages: number
   /** `null` = unset; the crawl engine derives the budget from the page count. */
@@ -2205,7 +2216,8 @@ export function normalizeSiteAuditRunRequest(
   savedSites?: readonly string[],
 ): SiteAuditEffectiveRequest {
   return {
-    schemaVersion: 4,
+    schemaVersion: 5,
+    mainDomain: request.expectedMainDomain ?? null,
     sitemapUrl: request.sitemapUrl ? new URL(request.sitemapUrl).toString() : null,
     maxPages: request.maxPages ?? request.limit ?? savedMaxPages ?? SITE_AUDIT_DEFAULT_PAGE_LIMIT,
     maxEdges: request.maxEdges ?? null,
@@ -2225,6 +2237,7 @@ export function normalizeSiteAuditRunRequest(
 export function siteAuditRequestIdentity(request: SiteAuditEffectiveRequest): string {
   return JSON.stringify([
     request.schemaVersion,
+    request.mainDomain,
     request.sitemapUrl,
     request.maxPages,
     request.maxEdges,

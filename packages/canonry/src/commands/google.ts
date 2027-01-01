@@ -1,7 +1,12 @@
 import type {
+  GscGenerativeAiPerformance,
   GoogleApp,
   GscPerformanceDailyDto,
+  GscAiPerformanceDto,
+  GscAiPerformanceParams,
+  GscReportDto,
   GscReportParams,
+  GscQueryPagesDto,
   GscAiPagesDto,
   GscSurfacesDto,
   GscQueryTotalsDto,
@@ -293,10 +298,35 @@ export async function googleReport(project: string, params: GscReportParams, for
   const { rows, ...report } = data
   if (format === 'jsonl') return emitJsonlPage({ kind: 'gsc-report', project, ...report }, rows)
 
+  printGscReport(data)
+  if (rows.length === 0) console.log(`Google returned no rows at offset ${report.offset}.`)
+}
+
+export async function googleAiPerformance(project: string, params: GscAiPerformanceParams, format?: string): Promise<void> {
+  const data = await getClient().gscAiPerformance(project, params)
+  if (format === 'json') return printJson(data)
+  const { rows, ...report } = data
+  if (format === 'jsonl') return emitJsonlPage({ kind: 'gsc-ai-performance', project, ...report }, rows)
+
+  if (!report.saved) {
+    console.log(`No sync has read this report yet. Run "canonry google sync ${shellQuote(project)} --wait".`)
+    return
+  }
+  if (!report.startDate) {
+    console.log(`Nothing was read for these dates. The report has ${report.saved.startDate} to ${report.saved.endDate}.`)
+    return
+  }
+  printGscReport(data)
+  if (rows.length === 0) console.log(`No rows at offset ${report.offset}.`)
+  else if (report.rowsFrom && report.rowsFrom > report.startDate) console.log(`These rows start on ${report.rowsFrom}, the first day with saved queries.`)
+}
+
+/** Totals, shares and one page of rows, for the live report and the saved one. */
+function printGscReport({ rows, dashboard, ...report }: GscReportDto | GscAiPerformanceDto): void {
   const scope = report.scope === GscReportScopes.generativeAi ? 'Generative AI' : 'Overall (includes generative AI)'
-  console.log(`${scope} · ${report.type} · ${report.siteUrl} · ${report.startDate} to ${report.endDate} (Pacific)`)
-  if (report.dashboard) {
-    const { totals, overall, clickShare, impressionShare } = report.dashboard
+  console.log(`${[scope, report.type, report.siteUrl].filter(Boolean).join(' · ')} · ${report.startDate} to ${report.endDate} (Pacific)`)
+  if (dashboard) {
+    const { totals, overall, clickShare, impressionShare } = dashboard
     const summarize = (value: typeof totals) => value
       ? `${value.clicks.toLocaleString()} clicks · ${value.impressions.toLocaleString()} impressions · ${formatPercent(value.ctr, 'fraction')} CTR`
       : 'Unavailable'
@@ -307,10 +337,7 @@ export async function googleReport(project: string, params: GscReportParams, for
       console.log(`AI share of overall · Clicks ${formatPercent(clickShare, 'fraction')} · Impressions ${formatPercent(impressionShare, 'fraction')}`)
     }
   }
-  if (rows.length === 0) {
-    console.log(`Google returned no rows at offset ${report.offset}.`)
-    return
-  }
+  if (rows.length === 0) return
   const position = rows.some(row => row.position !== null)
   console.log(`    CLICKS  IMPRESSIONS       CTR${position ? '  POSITION' : ''}  ${report.dimension.toUpperCase()}`)
   for (const row of rows) {
@@ -377,6 +404,32 @@ export async function googleSync(project: string, opts: {
   }
 }
 
+/** A period of `days` days against the one before it, in words. */
+function changeText(ratio: number | null, prior: number | null, trailing: number | null, days: number): string {
+  const period = `last ${days} day${days === 1 ? '' : 's'}`
+  if (ratio === null) {
+    if (prior !== null && trailing !== null && prior <= 0 && trailing > 0) return `new in ${period}`
+    if (prior === null || prior <= 0) return 'no prior period to compare'
+    if (trailing === null) return `no value in ${period}`
+    return 'comparison unavailable'
+  }
+  return ratio === 0 ? 'no change' : `${ratio > 0 ? '+' : '-'}${formatPercent(Math.abs(ratio))}`
+}
+
+/** Google's generative AI features on their own, with their change against the period before. */
+function printGenerativeAi({ window, totals, periodComparison }: GscGenerativeAiPerformance): void {
+  console.log(`\nIn Google AI features, part of the figures above (${window.startDate} to ${window.endDate}):`)
+  for (const [label, key] of [['Clicks', 'clicks'], ['Impressions', 'impressions']] as const) {
+    let change = ''
+    if (periodComparison) {
+      const { days, prior, trailing, change: ratios } = periodComparison
+      // None in either period needs no word.
+      if (prior[key] || trailing[key]) change = `  ${changeText(ratios[key], prior[key], trailing[key], days)}${ratios[key] === null ? '' : ` vs prior ${days}d`}`
+    }
+    console.log(`  ${`${label}:`.padEnd(13)}${totals[key].toLocaleString()}${change}`)
+  }
+}
+
 export async function googlePerformanceDaily(project: string, opts: {
   window?: string
   startDate?: string
@@ -397,7 +450,8 @@ export async function googlePerformanceDaily(project: string, opts: {
   } else if (opts.format === 'jsonl') {
     // Carry the envelope's window onto every record — a bare daily row cannot
     // say which period it belongs to or how fresh that period is.
-    emitJsonl(data.daily.map((row) => ({ project, window: data.window, ...row })))
+    const aiByDate = new Map(data.generativeAi?.daily.map(({ date, ...counts }) => [date, counts]))
+    emitJsonl(data.daily.map((row) => ({ project, window: data.window, ...row, generativeAi: aiByDate.get(row.date) ?? null })))
     return
   }
 
@@ -430,6 +484,7 @@ export async function googlePerformanceDaily(project: string, opts: {
   console.log(`  Impressions: ${impressions.toLocaleString()}`)
   console.log(`  CTR:         ${formatPercent(ctr)}`)
   console.log(`  Position:    ${position == null ? '—' : position.toFixed(1)}`)
+  if (data.generativeAi) printGenerativeAi(data.generativeAi)
 
   // The same fit the dashboard chart draws, so the two surfaces can never
   // disagree about which way a metric is going.
@@ -479,17 +534,10 @@ export async function googlePerformanceDaily(project: string, opts: {
       trailing: number | null,
       inverted: boolean,
     ): string => {
-      if (ratio === null) {
-        if (prior !== null && trailing !== null && prior <= 0 && trailing > 0) {
-          return `new in last ${cmp.days} day${cmp.days === 1 ? '' : 's'}`
-        }
-        if (prior === null || prior <= 0) return 'no prior period to compare'
-        if (trailing === null) return `no value in last ${cmp.days} day${cmp.days === 1 ? '' : 's'}`
-        return 'comparison unavailable'
-      }
-      if (ratio === 0) return 'no change'
+      const text = changeText(ratio, prior, trailing, cmp.days)
+      if (ratio === null || ratio === 0) return text
       const better = inverted ? ratio < 0 : ratio > 0
-      return `${ratio > 0 ? '+' : '-'}${formatPercent(Math.abs(ratio))}  ${better ? 'better' : 'worse'}`
+      return `${text}  ${better ? 'better' : 'worse'}`
     }
     console.log(
       `\nLast ${cmp.days} day${cmp.days === 1 ? '' : 's'} (${cmp.trailing.startDate} to ${cmp.trailing.endDate})`
@@ -582,6 +630,9 @@ export async function googleTopPages(project: string, opts: {
   }
 }
 
+/** With nothing stored, either no sync has asked Google or Google gave it nothing. */
+const syncFirst = (project: string) => `Run "canonry google sync ${shellQuote(project)}" first. If it has run, Google has not given these figures yet.`
+
 export async function googleAiPages(project: string, opts: { params: Record<string, string>; format?: string }): Promise<void> {
   const data: GscAiPagesDto = await getClient().gscAiPages(project, opts.params)
   if (opts.format === 'json') {
@@ -594,7 +645,7 @@ export async function googleAiPages(project: string, opts: { params: Record<stri
   if (!data.month) {
     console.log(data.months.length > 0
       ? `That month has not been read. Stored months: ${data.months.join(', ')}.`
-      : `No Google AI pages stored yet. Run "canonry google sync ${shellQuote(project)}" first.`)
+      : `No Google AI pages stored yet. ${syncFirst(project)}`)
     return
   }
   const { month, previousMonth } = data
@@ -613,7 +664,7 @@ export async function googleAiPages(project: string, opts: { params: Record<stri
 }
 
 const SURFACE_NAMES: Record<GscSurfacesDto['surfaces'][number]['type'], string> = {
-  web: 'Web', webMultimodal: 'Image and voice search', discover: 'Discover', googleNews: 'Google News', news: 'News tab', image: 'Images', video: 'Videos',
+  web: 'Web', webMultimodal: 'Multimodal search', discover: 'Discover', googleNews: 'Google News', news: 'News tab', image: 'Images', video: 'Videos',
 }
 
 function surfaceName({ scope, type }: Pick<GscSurfacesDto['surfaces'][number], 'scope' | 'type'>): string {
@@ -641,7 +692,7 @@ export async function googleSurfaces(project: string, opts: {
   }
 
   if (data.surfaces.every(surface => surface.coverage === null)) {
-    console.log(`No impressions stored yet. Run "canonry google sync ${shellQuote(project)}" first.`)
+    console.log(`No impressions stored yet. ${syncFirst(project)}`)
     return
   }
   for (const { scope, type, coverage, totals, months, daily } of data.surfaces) {
@@ -744,6 +795,53 @@ export async function googleQueryTotals(project: string, opts: {
   }
   console.log('  These are the queries Google names. Google leaves rare queries out, so the rows do not add up')
   console.log(`  to the property total. Use "canonry google performance-daily ${shellQuote(project)}" for that.`)
+}
+
+export async function googleQueryPages(project: string, opts: {
+  window?: string
+  startDate?: string
+  endDate?: string
+  keyword?: string
+  page?: string
+  position?: string
+  limit?: number
+  offset?: number
+  format?: string
+}): Promise<void> {
+  const params: Record<string, string> = {}
+  if (opts.startDate) params.startDate = opts.startDate
+  if (opts.endDate) params.endDate = opts.endDate
+  if (opts.window) params.window = opts.window
+  if (opts.keyword) params.query = opts.keyword
+  if (opts.page) params.page = opts.page
+  if (opts.position) params.position = opts.position
+  if (opts.limit !== undefined) params.limit = String(opts.limit)
+  if (opts.offset !== undefined) params.offset = String(opts.offset)
+
+  const data: GscQueryPagesDto = await getClient().gscQueryPages(project, params)
+  const { rows, totalMatching, truncated, window } = data
+  if (opts.format === 'json') {
+    printJson(data)
+    return
+  } else if (opts.format === 'jsonl') {
+    emitJsonl(rows.map((row) => ({ project, window, ...row })))
+    return
+  }
+
+  if (rows.length === 0) {
+    console.log(totalMatching > 0
+      ? `Offset ${opts.offset ?? 0} is past the end of the result set (${totalMatching.toLocaleString()} rows). Lower --offset to page through them.`
+      : 'No query and page matches in this window.')
+    return
+  }
+  console.log(`GSC queries and pages (${rows.length.toLocaleString()} of ${totalMatching.toLocaleString()}, ${window.startDate ?? 'earliest'} to ${window.endDate ?? 'latest'}):\n`)
+  console.log(`  ${'CLICKS'.padStart(8)}${'IMPR'.padStart(10)}${'CTR'.padStart(8)}${'POS'.padStart(7)}  QUERY / PAGE`)
+  for (const row of rows.slice(0, 50)) {
+    console.log(`  ${row.clicks.toLocaleString().padStart(8)}${row.impressions.toLocaleString().padStart(10)}${formatPercent(row.ctr).padStart(8)}${row.position.toFixed(1).padStart(7)}  ${row.query}\n${' '.repeat(37)}${row.page}`)
+  }
+  if (rows.length > 50) console.log(`\n  ... and ${rows.length - 50} more rows on this page (use --format json for full output)`)
+  if (truncated) console.log(`\n  This is one page. Use --offset ${(opts.offset ?? 0) + rows.length} (with the same --limit) to read the next.`)
+  console.log(`\n  A search that showed two of your pages is in both rows. Use "canonry google query-totals ${shellQuote(project)}" for a query's total.`)
 }
 
 export async function googlePerformance(project: string, opts: {

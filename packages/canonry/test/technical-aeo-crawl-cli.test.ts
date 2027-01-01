@@ -985,7 +985,7 @@ describe('Agent Readiness factor shares in the CLI', () => {
     const [output] = await captureConsole(() => technicalAeoScore('acme', {}))
     const lines = output!.split('\n')
     const header = lines.find((line) => line.startsWith('Factor'))!
-    expect(header).toMatch(/Factor\s+Share\s+Avg\s+Status\s+Pass\/Part\/Fail/)
+    expect(header).toMatch(/Factor\s+Share\s+Avg\s+Could add\s+Status\s+Pass\/Part\/Fail/)
     expect(header).not.toMatch(/\bWt\b/)
 
     const shown = CORE_FACTOR_SHARES.map(([name, , , formatted]) => {

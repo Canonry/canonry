@@ -1,10 +1,13 @@
-import { and, asc, count, getTableColumns, desc, eq, gte, inArray, isNull, like, lte, ne, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, count, getTableColumns, desc, eq, gte, inArray, isNull, like, lte, ne, not, notInArray, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { runFills, auditLog, projects, competitors, querySnapshots, runs, queries, parseJsonColumn, researchRuns, researchRunQueries, insights, healthSnapshots } from '@canonry/canonry-db'
+import { z } from 'zod'
+import { runFills, auditLog, projectNotes, projects, competitors, querySnapshots, runs, queries, parseJsonColumn, researchRuns, researchRunQueries, insights, healthSnapshots } from '@canonry/canonry-db'
 import { compileCompetitiveSignalResolver, providerKey } from '@canonry/canonry-intelligence'
 import { runFillInProgress,
   auditHistoryQuerySchema,
+  formatIsoDateInTimeZone,
+  isCalendarDate,
   parseDecimalInteger,
   escapeLikePattern,
   type AuditHistoryQuery,
@@ -28,7 +31,7 @@ import { runFillInProgress,
   ComputedTransitions,
   isCitationStateMeasured,
 } from '@canonry/canonry-contracts'
-import { requireAdminSession, requireScope } from './auth.js'
+import { isEmbedSurfaceRequest, requireAdminSession, requireScope } from './auth.js'
 import { createSnapshotPlanAttributor } from './measurement-report-adapter.js'
 import { compileSnapshotMentionResolver, writeAuditLog, notProbeRun, resolveProject } from './helpers.js'
 import { redactNotificationDiff } from './notification-redaction.js'
@@ -112,7 +115,7 @@ export async function historyRoutes(app: FastifyInstance) {
   // GET /projects/:name/history — audit log for project
   app.get<{
     Params: { name: string }
-    Querystring: AuditHistoryQuery
+    Querystring: HistoryQueryInput
   }>('/projects/:name/history', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
     const filters = [eq(auditLog.projectId, project.id)]
@@ -131,12 +134,52 @@ export async function historyRoutes(app: FastifyInstance) {
     return reply.send(rows.map(row => formatAuditEntry({ ...row, project: project.name })))
   })
 
+  // GET /projects/:name/history/summary — counts (total, person, automatic, notes)
+  // and per-day automatic rollup for a single project.
+  app.get<{
+    Params: { name: string }
+    Querystring: Record<string, unknown>
+  }>('/projects/:name/history/summary', async (request, reply) => {
+    const project = resolveProject(app.db, request.params.name)
+    const query = parseHistorySummaryQuery(request.query)
+    const timeZone = resolveSummaryTimeZone(query.tz)
+    const filters = [eq(auditLog.projectId, project.id)]
+    if (request.operatorAccess !== true) filters.push(ne(auditLog.entityType, 'telemetry'))
+    addAuditHistoryFilters(filters, query)
+
+    const summary = computeHistorySummary(app.db, filters, timeZone)
+    const noteFilters: SQL[] = [eq(projectNotes.projectId, project.id)]
+    if (query.since) noteFilters.push(gte(projectNotes.occurredOn, noteBoundaryDate(query.since, timeZone)))
+    if (query.until) noteFilters.push(lte(projectNotes.occurredOn, noteBoundaryDate(query.until, timeZone)))
+    if (isEmbedSurfaceRequest(request)) noteFilters.push(eq(projectNotes.clientVisible, true))
+    const notes = app.db
+      .select({ value: count() })
+      .from(projectNotes)
+      .where(and(...noteFilters))
+      .get()?.value ?? 0
+
+    return reply.send({ ...summary, notes })
+  })
+
+  // GET /history/summary — workspace counts (total, person, automatic) and
+  // per-day automatic rollup. Respects project-scoped keys and operator visibility.
+  app.get<{ Querystring: Record<string, unknown> }>('/history/summary', async (request, reply) => {
+    const scopedProjectId = request.apiKey?.projectId
+    const query = parseHistorySummaryQuery(request.query)
+    const timeZone = resolveSummaryTimeZone(query.tz)
+    const filters = scopedProjectId ? [eq(auditLog.projectId, scopedProjectId)] : []
+    if (request.operatorAccess !== true) filters.push(ne(auditLog.entityType, 'telemetry'))
+    addAuditHistoryFilters(filters, query)
+
+    return reply.send(computeHistorySummary(app.db, filters, timeZone))
+  })
+
   // GET /history — audit log. Full-instance keys see every project's entries;
   // a project-scoped key sees ONLY its own project's audit log. This global
   // list is not under the /projects/:name auth gate, so filter explicitly
   // (NULL-project instance-level entries are intentionally hidden from a
   // scoped key).
-  app.get<{ Querystring: AuditHistoryQuery }>('/history', async (request, reply) => {
+  app.get<{ Querystring: HistoryQueryInput }>('/history', async (request, reply) => {
     const scopedProjectId = request.apiKey?.projectId
     const filters = scopedProjectId ? [eq(auditLog.projectId, scopedProjectId)] : []
     // Internal telemetry state must not escape through its audit diff.
@@ -332,6 +375,7 @@ export async function historyRoutes(app: FastifyInstance) {
 
     const runIds = projectRuns.map(r => r.id)
     const runCreatedAtById = new Map(projectRuns.map(r => [r.id, r.createdAt]))
+    const runLocationById = new Map(projectRuns.map(r => [r.id, r.location]))
 
     // Project only the columns timeline computes from (never load unused
     // rawResponse / answerEvidence / citedUrls / usage blobs) and push the
@@ -461,35 +505,45 @@ export async function historyRoutes(app: FastifyInstance) {
       else dedupedByQuery.set(combined.resolvedQueryId, [combined])
     }
 
+    // Where an answer counts. An answer whose engine ignored the location is
+    // saved without one and counts where its run asked from, as in the
+    // visibility report of a Simple check. An Advanced run stores no location,
+    // so its ignored answers stay unlocated, like those of a run without one.
+    function placeOf(snap: ResolvedTimelineSnapshot): string | null {
+      return snap.location ?? runLocationById.get(snap.runId) ?? null
+    }
+
     // A run asks a query once per engine and location, but merging two
     // spellings of a query moves both spellings' answers onto the kept one,
     // so a run that asked both holds two answers in one engine's slot. Read
     // them as one answer, as `runs` does (mentioned if either was, cited if
-    // either was), so an engine's history never changes inside one run.
+    // either was), so an engine's history never changes inside one run. It
+    // names the location if either answer used it.
     function oneAnswerPerRunAndLocation(snaps: readonly ResolvedTimelineSnapshot[]): ResolvedTimelineSnapshot[] {
-      const slots = new Map<string, { snap: ResolvedTimelineSnapshot; states: CitationState[] }>()
+      const slots = new Map<string, { snap: ResolvedTimelineSnapshot; location: string | null; states: CitationState[] }>()
       for (const snap of snaps) {
-        const key = JSON.stringify([snap.runId, snap.location])
+        const key = JSON.stringify([snap.runId, placeOf(snap)])
         const slot = slots.get(key)
         if (!slot) {
-          slots.set(key, { snap, states: [snap.citationState] })
+          slots.set(key, { snap, location: snap.location, states: [snap.citationState] })
           continue
         }
         slot.states.push(snap.citationState)
+        slot.location ??= snap.location
         if (!slot.snap.answerMentioned && snap.answerMentioned) slot.snap = snap
       }
       return [...slots.values()]
-        .map(({ snap, states }) => ({ ...snap, citationState: combineCitationStates(states)! }))
+        .map(({ snap, location, states }) => ({ ...snap, location, citationState: combineCitationStates(states)! }))
         .sort(bySweep)
     }
 
     function computeTransitions(snaps: readonly ResolvedTimelineSnapshot[], scope: 'query' | 'location') {
       // Query points combine all locations. Engine and model points keep
-      // their own history for each location, including the unlocated slot.
+      // their own history for each place, including the unlocated slot.
       const previous = new Map<string | null, { answerMentioned: boolean; lastMeasured: CitationState | null }>()
       return snaps.map(snap => {
         const runCreatedAt = runCreatedAtById.get(snap.runId)
-        const key = scope === 'location' ? snap.location : null
+        const key = scope === 'location' ? placeOf(snap) : null
         const prev = previous.get(key)
         const lastMeasured = prev?.lastMeasured ?? null
         const transition = citationTransition(lastMeasured, snap.citationState)
@@ -770,13 +824,116 @@ function formatAuditEntry(row: {
   }
 }
 
-function parseAuditHistoryQuery(query: unknown): AuditHistoryQuery {
-  const parsed = auditHistoryQuerySchema.safeParse(query)
+const AUTOMATIC_AUDIT_ACTORS = ['scheduler', 'system', 'sample-data'] as const
+/** A schedule reads the logs every few minutes with an API key, and no such row says so. Only a signed-in person is known to have asked. */
+const LOG_READ_AUDIT_ACTIONS = [
+  'traffic.cloudflare.queue-synced', 'traffic.cloud-run.synced', 'traffic.vercel.synced', 'traffic.wordpress.synced',
+] as const
+
+const actorClassSchema = z.enum(['person', 'automatic', 'all'])
+type ActorClass = z.infer<typeof actorClassSchema>
+
+const historyListQuerySchema = auditHistoryQuerySchema.extend({
+  actorClass: actorClassSchema.optional().default('all'),
+})
+type HistoryListQuery = z.infer<typeof historyListQuerySchema>
+type HistoryQueryInput = AuditHistoryQuery & { actorClass?: ActorClass }
+
+const historySummaryQuerySchema = auditHistoryQuerySchema.omit({ limit: true, offset: true }).extend({
+  tz: z.string().trim().min(1).optional(),
+})
+type HistorySummaryQuery = z.infer<typeof historySummaryQuerySchema>
+
+/**
+ * Strict 0/1 SQLite predicate for timer-driven and seeded audit rows so
+ * `NOT (automatic)` never drops rows with NULL or malformed `diff`.
+ */
+function automaticAuditPredicate(): SQL {
+  return or(
+    inArray(auditLog.actor, AUTOMATIC_AUDIT_ACTORS),
+    and(inArray(auditLog.action, LOG_READ_AUDIT_ACTIONS), not(like(auditLog.actor, 'user:%'))),
+    and(
+      eq(auditLog.action, 'sentiment.job-admitted'),
+      sql`CASE WHEN json_valid(${auditLog.diff}) AND json_extract(${auditLog.diff}, '$.origin') = 'automatic' THEN 1 ELSE 0 END = 1`,
+    ),
+  )!
+}
+
+function parseAuditHistoryQuery(query: unknown): HistoryListQuery {
+  const parsed = historyListQuerySchema.safeParse(query)
   if (!parsed.success) throw validationError('Invalid audit history filters', { issues: parsed.error.issues })
   return parsed.data
 }
 
-function addAuditHistoryFilters(filters: SQL[], query: AuditHistoryQuery): void {
+function parseHistorySummaryQuery(query: unknown): HistorySummaryQuery {
+  const parsed = historySummaryQuerySchema.safeParse(query)
+  if (!parsed.success) throw validationError('Invalid audit history summary filters', { issues: parsed.error.issues })
+  return parsed.data
+}
+
+function resolveSummaryTimeZone(raw: string | undefined): string {
+  const tz = raw ?? 'UTC'
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz })
+  } catch {
+    throw validationError(`Invalid IANA time zone "${tz}".`)
+  }
+  return tz
+}
+
+function noteBoundaryDate(raw: string, timeZone: string): string {
+  return isCalendarDate(raw) ? raw : formatIsoDateInTimeZone(new Date(raw).toISOString(), timeZone)
+}
+
+function computeHistorySummary(db: FastifyInstance['db'], filters: SQL[], timeZone: string) {
+  const automaticPredicate = automaticAuditPredicate()
+  const whereClause = filters.length > 0 ? and(...filters) : undefined
+  const countsRow = db
+    .select({
+      total: count(),
+      automatic: sql<number>`coalesce(sum(case when ${automaticPredicate} then 1 else 0 end), 0)`,
+    })
+    .from(auditLog)
+    .where(whereClause)
+    .get()
+  const total = countsRow?.total ?? 0
+  const automatic = Number(countsRow?.automatic ?? 0)
+  const person = total - automatic
+
+  const dayMap = new Map<string, { total: number; kinds: Map<string, number> }>()
+  if (automatic > 0) {
+    const autoWhere = filters.length > 0 ? and(...filters, automaticPredicate) : automaticPredicate
+    const autoRows = db
+      .select({ action: auditLog.action, createdAt: auditLog.createdAt })
+      .from(auditLog)
+      .where(autoWhere)
+      .all()
+    for (const row of autoRows) {
+      const day = formatIsoDateInTimeZone(row.createdAt, timeZone)
+      let bucket = dayMap.get(day)
+      if (!bucket) {
+        bucket = { total: 0, kinds: new Map() }
+        dayMap.set(day, bucket)
+      }
+      bucket.total += 1
+      bucket.kinds.set(row.action, (bucket.kinds.get(row.action) ?? 0) + 1)
+    }
+  }
+
+  const automaticDays = [...dayMap.entries()]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([day, bucket]) => ({
+      day,
+      total: bucket.total,
+      kinds: [...bucket.kinds.entries()]
+        .map(([action, countValue]) => ({ action, count: countValue }))
+        .sort((a, b) => b.count - a.count || a.action.localeCompare(b.action)),
+    }))
+
+  return { total, person, automatic, timeZone, automaticDays }
+}
+
+function addAuditHistoryFilters(filters: SQL[], query: Omit<HistoryListQuery, 'limit' | 'offset' | 'actorClass'> & { actorClass?: ActorClass }): void {
   if (query.since) filters.push(gte(auditLog.createdAt, new Date(query.since).toISOString()))
   if (query.until) filters.push(lte(auditLog.createdAt, new Date(query.until).toISOString()))
   if (query.actionPrefix) filters.push(sql`${auditLog.action} LIKE ${escapeLikePattern(query.actionPrefix) + '%'} ESCAPE '\\'`)
@@ -793,6 +950,8 @@ function addAuditHistoryFilters(filters: SQL[], query: AuditHistoryQuery): void 
   )!)
   else if (query.actor) filters.push(eq(auditLog.actor, query.actor))
   if (query.entityType) filters.push(eq(auditLog.entityType, query.entityType))
+  if (query.actorClass === 'automatic') filters.push(automaticAuditPredicate())
+  else if (query.actorClass === 'person') filters.push(not(automaticAuditPredicate()))
 }
 
 function parseBoundedInt(value: string | number | undefined, fallback: number, max: number): number {

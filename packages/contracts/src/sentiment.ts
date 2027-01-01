@@ -329,3 +329,26 @@ export function aggregateSentiment(items: readonly SentimentAggregateItem[], opt
     score: { favorableRate, mixedRate, unfavorableRate, favorableDisplay: sentimentRateDisplay(favorableRate), mixedDisplay: sentimentRateDisplay(mixedRate), unfavorableDisplay: sentimentRateDisplay(unfavorableRate), interval: options.disabled ? null : wilsonInterval(counts.favorable, judged), method: 'wilson-independent-v1' as const, limitation: SENTIMENT_INTERVAL_LIMITATION },
   }
 }
+
+/**
+ * A quoted sentence as a person reads it. The stored evidence is an exact slice
+ * of an AI answer, so it can hold that answer's Markdown, often only half of a
+ * pair (`**Slow replies`) because bold text may span two sentences. For display
+ * only: `start` and `end` index the stored text, never this one.
+ */
+export function plainSentimentQuote(text: string): string {
+  return text
+    // Block marks a sentence can start with: heading, quote, bullet, list number.
+    .replace(/^[^\S\n]*(?:(?:#{1,6}|[>*+•-]|\d{1,2}[.)])[^\S\n]+)+/gm, '')
+    // A link or image keeps its label.
+    .replace(/!?\[((?:[^[\]]|\[[^[\]]*\])*)\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+"[^"]*")?\)/g, '$1')
+    // Bold, strikethrough and code marks go even without their partner.
+    .replace(/(?<!\\)\*{2,}|(?<!\\)~~|(?<!\\)`+/g, '')
+    .replace(/(?<![\w\\])__(?=\S)|(?<=[^\s\\])__\b/g, '')
+    // A single mark can be a footnote star or part of a name, so only pairs around words go.
+    .replace(/(?<![\w*\\])\*(?=\S)([^*\n]*[^\s*\\])\*(?![\w*])/g, '$1')
+    .replace(/(?<![\w\\])_(?=\S)([^_\n]*[^\s_\\])_\b/g, '$1')
+    .replace(/\\([\\`*_{}[\]()#+\-.!~>|$])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+}

@@ -8,6 +8,7 @@ import {
   formatCalendarDay,
   formatDate,
   formatDayDuration,
+  formatZonedInstant,
   formatZonedTimestamp,
   formatIsoDate,
   formatIsoDateInTimeZone,
@@ -638,6 +639,29 @@ test('formatZonedTimestamp keeps the configured timezone, including daylight sav
   expect(formatZonedTimestamp('2026-11-04T05:00:00Z', 'America/New_York')).toBe('Wed, Nov 4, 2026, 12:00 AM EST')
   expect(formatZonedTimestamp('2026-09-23T04:00:00Z', 'invalid')).toBe('Wed, Sep 23, 2026, 4:00 AM UTC')
   expect(formatZonedTimestamp('invalid')).toBeNull()
+})
+
+describe('formatZonedInstant', () => {
+  const now = new Date('2026-12-20T12:00:00.000Z')
+
+  test('names the day and time in the zone, with the year only outside the current one', () => {
+    expect(formatZonedInstant('2026-03-29T01:00:00Z', 'UTC', now)).toBe('Mar 29, 1:00 AM UTC')
+    expect(formatZonedInstant('2026-10-20T12:00:00Z', 'America/Los_Angeles', now)).toBe('Oct 20, 5:00 AM PDT')
+    expect(formatZonedInstant('2025-12-31T23:30:00Z', 'UTC', now)).toBe('Dec 31, 2025, 11:30 PM UTC')
+  })
+
+  test('takes both years in the zone it names, not in UTC', () => {
+    // 3 AM UTC on Jan 1, 2026 is still Dec 31, 2025 in New York.
+    expect(formatZonedInstant('2026-01-01T03:00:00Z', 'America/New_York', now)).toBe('Dec 31, 2025, 10:00 PM EST')
+    expect(formatZonedInstant('2026-01-01T03:00:00Z', 'UTC', now)).toBe('Jan 1, 3:00 AM UTC')
+    // At that moment it is still 2025 in New York, so a New York day in 2025 needs no year.
+    expect(formatZonedInstant('2025-12-31T12:00:00Z', 'America/New_York', new Date('2026-01-01T03:00:00Z'))).toBe('Dec 31, 7:00 AM EST')
+  })
+
+  test('falls back to UTC for an unknown zone and gives nothing for a bad instant', () => {
+    expect(formatZonedInstant('2026-10-20T12:00:00Z', 'Not/A_Zone', now)).toBe('Oct 20, 12:00 PM UTC')
+    expect(formatZonedInstant('not a date', 'UTC', now)).toBeNull()
+  })
 })
 
 describe('formatDayDuration', () => {

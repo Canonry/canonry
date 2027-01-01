@@ -352,6 +352,10 @@ describe('GET /projects/:name/google-ads/performance', () => {
           costPerConversionMicros: 2_400_000,
         },
       },
+      priorDaily: expect.arrayContaining([
+        expect.objectContaining({ date: '2026-08-11' }),
+        expect.objectContaining({ date: '2026-08-17' }),
+      ]),
       change: {
         impressions: 1,
         clicks: 1,

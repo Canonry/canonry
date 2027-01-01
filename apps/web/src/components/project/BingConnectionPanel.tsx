@@ -9,9 +9,11 @@ import { latestSyncOptions, useLatestSync } from '../../hooks/use-latest-sync.js
 import { asyncHandler } from '../../lib/async-handler.js'
 import { bingAgentPrompt } from '../../lib/bing-agent-prompt.js'
 import { startBingOAuthPopup } from '../../lib/bing-oauth-popup.js'
+import { trackRun } from '../../lib/run-tracker-store.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { BingOAuthConfigForm } from '../settings/BingOAuthConfigForm.js'
 import { CopyPrompt } from '../shared/CopyPrompt.js'
+import { Field } from '../shared/SettingRows.js'
 import { ManualOption, SetUpYourselfList } from '../shared/SetUpYourself.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { Button } from '../ui/button.js'
@@ -22,10 +24,13 @@ import { useCanConnectGoogle } from './GoogleConnectionPanel.js'
  * by itself, or once a site is chosen when Canonry cannot tell which one it is.
  * An API key, your own OAuth client or an agent that does it sits below.
  */
-export function BingConnectionPanel({ projectName, domain }: {
+export function BingConnectionPanel({ projectName, domain, agentPrompt = true, onConnected }: {
   projectName: string
   /** The project's website, to suggest the site that covers it. */
   domain?: string
+  /** False where the setting around it already has a prompt for the person's agent. */
+  agentPrompt?: boolean
+  onConnected?: () => void
 }) {
   const allowed = useCanConnectGoogle()
   const bing = useBingConnection(projectName, allowed)
@@ -46,7 +51,7 @@ export function BingConnectionPanel({ projectName, domain }: {
     return (
       <div role="alert" className="flex flex-wrap items-center gap-3">
         <p className="text-copy-14 text-negative">Could not load the Bing connection.</p>
-        <Button type="button" variant="outline" size="sm" onClick={() => { void bing.refresh() }}>Retry</Button>
+        <Button type="button" variant="outline" size="lg" onClick={() => { void bing.refresh() }}>Retry</Button>
       </div>
     )
   }
@@ -55,11 +60,18 @@ export function BingConnectionPanel({ projectName, domain }: {
   const oneClick = !ownClient && bing.oauth?.oneClick === BingOneClickStates.ready
   const canSignIn = ownClient || oneClick
 
-  async function attempt(step: NonNullable<typeof busy>, fallback: string, work: () => Promise<void>) {
+  /** Whether the work succeeded. A failure is shown here. */
+  async function attempt(step: NonNullable<typeof busy>, fallback: string, work: () => Promise<void>): Promise<boolean> {
     setBusy(step)
     setError('')
     setNotice('')
-    try { await work() } catch (cause) { setError(cause instanceof Error ? cause.message : fallback) } finally { setBusy(null) }
+    try {
+      await work()
+      return true
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : fallback)
+      return false
+    } finally { setBusy(null) }
   }
 
   function showSites(all: ApiBingSite[]) {
@@ -73,10 +85,13 @@ export function BingConnectionPanel({ projectName, domain }: {
 
   const sync = () => attempt('syncing', 'Could not start the sync.', async () => {
     const run = await triggerBingSync(projectName)
+    // Followed to its end wherever the person goes next.
+    trackRun({ id: run.id, projectId: run.projectId, kind: RunKinds['bing-sync'], projectLabel: projectName, sourceAction: 'bing-sync' })
     const { queryKey } = latestSyncOptions(projectName, RunKinds['bing-sync'])
     await queryClient.cancelQueries({ queryKey })
     queryClient.setQueryData(queryKey, [run])
     await invalidateProjectQueryDomain(queryClient, 'bing')
+    onConnected?.()
   })
 
   /** Reads what was saved, then starts the first sync or asks for the site. */
@@ -125,13 +140,13 @@ export function BingConnectionPanel({ projectName, domain }: {
     action = (
       <>
         <ToneBadge tone="positive">Connected</ToneBadge>
-        <Button type="button" variant="outline" size="sm" disabled={busy !== null || syncing} onClick={asyncHandler(sync)}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
+        <Button type="button" variant="outline" size="lg" disabled={busy !== null || syncing} onClick={asyncHandler(sync)}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
       </>
     )
   } else if (signedIn && !sites) {
-    action = <Button type="button" variant="secondary" size="sm" disabled={busy !== null} onClick={asyncHandler(listSites)}>{busy === 'listing' ? 'Reading sites…' : 'Choose site'}</Button>
+    action = <Button type="button" variant="secondary" size="lg" disabled={busy !== null} onClick={asyncHandler(listSites)}>{busy === 'listing' ? 'Reading sites…' : 'Choose site'}</Button>
   } else if (!signedIn && canSignIn) {
-    action = <Button type="button" variant="secondary" disabled={busy !== null} onClick={asyncHandler(signIn)}>{waiting ? 'Waiting for Bing…' : 'Sign in to Bing'}</Button>
+    action = <Button type="button" variant="secondary" size="lg" disabled={busy !== null} onClick={asyncHandler(signIn)}>{waiting ? 'Waiting for Bing…' : 'Sign in to Bing'}</Button>
   }
   const lastFailed = !syncing && latest?.status === RunStatuses.failed
   // A sign-in can end at Bing's side, and only signing in again brings it back.
@@ -149,22 +164,21 @@ export function BingConnectionPanel({ projectName, domain }: {
             </>
           )}
         </p>
-        {action && <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:flex-1">{action}</div>}
+        {action && <div className="flex shrink-0 flex-wrap items-center gap-3 max-sm:w-full max-sm:[&>button]:flex-1">{action}</div>}
       </div>
       {siteUrl === null && sites && (
         sites.length > 0 ? (
-          <div className="mt-3 flex flex-wrap items-end gap-2">
-            <div className="min-w-0 grow basis-64">
-              <label htmlFor={selectId} className="block text-label-13 text-secondary">Bing site</label>
-              <select id={selectId} className="setup-input mt-1 h-9 w-full py-0" value={selected} disabled={busy !== null} onChange={event => setSelected(event.target.value)}>
+          <div className="mt-4 flex flex-wrap items-end gap-3">
+            <Field label="Bing site" htmlFor={selectId} className="w-auto min-w-0 grow basis-64">
+              <select id={selectId} value={selected} disabled={busy !== null} onChange={event => setSelected(event.target.value)}>
                 <option value="">Choose a site</option>
                 {sites.map(site => <option key={site.url} value={site.url}>{site.url}</option>)}
               </select>
-            </div>
-            <Button type="button" className="max-sm:w-full" disabled={selected === '' || busy !== null} onClick={asyncHandler(chooseSite)}>{busy === 'connecting' ? 'Connecting…' : 'Connect and sync'}</Button>
+            </Field>
+            <Button type="button" size="lg" className="max-sm:w-full" disabled={selected === '' || busy !== null} onClick={asyncHandler(chooseSite)}>{busy === 'connecting' ? 'Connecting…' : 'Connect and sync'}</Button>
           </div>
         ) : (
-          <p className="mt-3 text-copy-14 text-secondary">
+          <p className="mt-4 text-copy-14 text-secondary">
             This Bing account has no verified site. Verify yours in{' '}
             <a href="https://www.bing.com/webmasters/" target="_blank" rel="noopener noreferrer" className="text-link hover:underline">Bing Webmaster Tools</a>, then{' '}
             <button type="button" className="text-link hover:underline" disabled={busy !== null} onClick={asyncHandler(listSites)}>check again</button>.
@@ -172,28 +186,28 @@ export function BingConnectionPanel({ projectName, domain }: {
         )
       )}
       {signInAgain && (
-        <Button type="button" variant="ghost" size="sm" className="-ml-3 mt-2" disabled={busy !== null} onClick={asyncHandler(signIn)}>{waiting ? 'Waiting for Bing…' : siteUrl === null ? 'Use another Bing account' : 'Sign in again'}</Button>
+        <Button type="button" variant="ghost" size="lg" className="-ml-4 mt-2" disabled={busy !== null} onClick={asyncHandler(signIn)}>{waiting ? 'Waiting for Bing…' : siteUrl === null ? 'Use another Bing account' : 'Sign in again'}</Button>
       )}
       {siteUrl !== null && syncing
-        ? <p role="status" className="mt-2 text-copy-13 text-secondary">The report fills in when the sync finishes.</p>
-        : notice && <p role="status" className="mt-2 text-copy-13 text-secondary">{notice}</p>}
+        ? <p role="status" className="mt-2 text-copy-14 text-secondary">The report fills in when the sync finishes.</p>
+        : notice && <p role="status" className="mt-2 text-copy-14 text-secondary">{notice}</p>}
       {!error && lastFailed && <p role="alert" className="mt-2 text-copy-14 text-negative">The last sync failed{latest.error ? `: ${formatRunErrorOneLine(latest.error)}` : '.'}</p>}
       {error && <p role="alert" className="mt-2 text-copy-14 text-negative">{error}</p>}
       {oneClick && !signedIn && (
-        <p className="mt-2 max-w-prose text-copy-13 text-secondary">
+        <p className="mt-3 text-copy-14 text-secondary">
           Read-only access. Sign-in goes through connect.canonry.ai.{' '}
           <a href="https://canonry.ai/privacy" target="_blank" rel="noreferrer" className="text-link hover:underline">Privacy</a>
         </p>
       )}
       {!canSignIn && !signedIn && (
-        <p className="mt-2 max-w-prose text-copy-14 text-secondary">
+        <p className="mt-3 max-w-[640px] text-copy-14 text-secondary">
           {bing.oauth?.oneClick === BingOneClickStates['needs-safe-address']
             ? 'One-click sign-in works at an https address, or at localhost on the computer that runs Canonry. Set publicUrl to one of these, or use an API key.'
             : 'One-click sign-in is turned off on this server. Use an API key.'}
         </p>
       )}
       <SetUpBingYourself
-        prompt={siteUrl !== null || !canSignIn ? null : bingAgentPrompt({
+        prompt={!agentPrompt || siteUrl !== null || !canSignIn ? null : bingAgentPrompt({
           projectName,
           domain,
           instanceUrl: `${window.location.origin}${getPublicBase()}`.replace(/\/$/, ''),
@@ -220,7 +234,8 @@ function SetUpBingYourself({ prompt, keyInUse, ownClient, redirectUri, startOpen
   redirectUri: string | null
   startOpen: boolean
   connecting: boolean
-  onKey: (apiKey: string) => Promise<void>
+  /** Whether the key connected. */
+  onKey: (apiKey: string) => Promise<boolean>
   onClientSaved: () => void
 }) {
   const keyId = useId()
@@ -230,7 +245,7 @@ function SetUpBingYourself({ prompt, keyInUse, ownClient, redirectUri, startOpen
   return (
     <SetUpYourselfList startOpen={startOpen} summary={prompt === null ? 'Use an API key or your own OAuth client' : 'Use your AI agent, an API key or your own OAuth client'}>
       {prompt !== null && (
-        <li className="py-3">
+        <li className="py-4">
           <CopyPrompt title="Your AI agent" detail="Paste this into Claude Code, Codex or another agent." prompt={prompt} />
         </li>
       )}
@@ -242,14 +257,17 @@ function SetUpBingYourself({ prompt, keyInUse, ownClient, redirectUri, startOpen
         open={form === 'api-key'}
         onToggle={() => toggle('api-key')}
       >
-        <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void onKey(apiKey.trim()).then(() => setApiKey('')) }}>
-          <div className="min-w-0 grow basis-64">
-            <label htmlFor={keyId} className="block text-label-13 text-secondary">API key</label>
-            <input id={keyId} type="password" autoComplete="off" className="setup-input mt-1 h-9 w-full" placeholder="Leave blank to use the key in Settings" value={apiKey} onChange={event => setApiKey(event.target.value)} />
-          </div>
-          <Button type="submit" size="sm" disabled={connecting}>{connecting ? 'Connecting…' : apiKey.trim() ? 'Connect' : 'Connect with saved key'}</Button>
+        <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+          event.preventDefault()
+          // A refused key stays: with the field empty, the same button would connect with the key in Settings.
+          void onKey(apiKey.trim()).then(connected => { if (connected) setApiKey('') })
+        }}>
+          <Field label="API key" htmlFor={keyId} className="w-auto min-w-0 grow basis-64">
+            <input id={keyId} type="password" autoComplete="off" placeholder="Leave blank to use the key in Settings" value={apiKey} onChange={event => setApiKey(event.target.value)} />
+          </Field>
+          <Button type="submit" size="lg" disabled={connecting}>{connecting ? 'Connecting…' : apiKey.trim() ? 'Connect' : 'Connect with saved key'}</Button>
         </form>
-        <p className="mt-2 text-copy-13 text-secondary">
+        <p className="mt-2 text-copy-14 text-secondary">
           Find it in <a href="https://www.bing.com/webmasters/" target="_blank" rel="noopener noreferrer" className="text-link hover:underline">Bing Webmaster Tools</a> under Settings, API Access.
         </p>
       </ManualOption>

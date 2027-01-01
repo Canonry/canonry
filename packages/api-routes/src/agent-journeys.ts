@@ -12,6 +12,7 @@ import { DEFAULT_AI_CRAWLER_RULES } from '@canonry/canonry-integration-traffic'
 import { requireAdminSession } from './auth.js'
 import { resolveProject } from './helpers.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
+import { trafficSourceReceivedAt } from './traffic-recording.js'
 
 const DAY_MS = 86_400_000
 // A hosted browser loads a page the way a person's browser does, so capture
@@ -110,6 +111,7 @@ function readSequences(db: DatabaseClient, name: string, query: AgentJourneysQue
   const duration = Date.parse(windowEnd) - Date.parse(windowStart)
   if (duration < 0 || duration > 31 * DAY_MS) throw validationError('Select an ordered window of at most 31 days.', { reason: 'invalid-window' })
   const sources = db.select().from(trafficSources).where(eq(trafficSources.projectId, project.id)).orderBy(asc(trafficSources.id)).all()
+    .map(source => ({ ...source, lastSyncedAt: trafficSourceReceivedAt(source) }))
   if (query.sourceId && !sources.some(source => source.id === query.sourceId)) throw notFound('Traffic source', query.sourceId)
   const active = activeMeasurementPlan(db, project.id)
   const targets: Target[] = active ? active.plan.schemaVersion === 2

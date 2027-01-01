@@ -1,11 +1,10 @@
 import { useId, useState, type ReactNode } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ChevronRight } from 'lucide-react'
 import { formatPercent, RatioUnits } from '@canonry/canonry-contracts'
 import type { VisibilityStatsDto } from '@canonry/canonry-api-client'
 import { getApiV1ProjectsByNameVisibilityStatsOptions } from '@canonry/canonry-api-client/react-query'
 import { heyClient, isDashboardManagedSweeps } from '../../api.js'
-import { useAccount } from '../../contexts/account-context.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { STATIC_VISIBILITY_STALE_MS } from '../../queries/query-client.js'
@@ -26,11 +25,6 @@ type TopicCounts = Pick<TopicRow, 'total' | 'checked' | 'mentioned' | 'cited' | 
 
 /** Topic ids are UUIDs, so this key cannot collide with one. */
 const UNASSIGNED_KEY = 'unassigned'
-
-const CLASS_OPTIONS: readonly SegmentedRadioOption<RequestedClass>[] = [
-  { value: 'non-brand', label: 'Non-brand', description: 'Queries that do not name you.' },
-  { value: 'branded', label: 'Branded', description: 'Queries that name you, where a mention is nearly certain.' },
-]
 
 const CLASS_LABEL: Record<TopicClass, string> = {
   'non-brand': 'Non-brand queries',
@@ -100,7 +94,7 @@ function queryCountLabel(count: number, queryClass: TopicClass): string {
   return `${count} ${qualifier}${plural(count, 'query', 'queries')}`
 }
 
-/** Switches the card to this topic's queries in the other class. */
+/** Follow the topic to its other class in the whole report. */
 function ClassSwitch({ other, onShowClass, children }: {
   other: (typeof OTHER_CLASS)[RequestedClass]
   onShowClass: (queryClass: RequestedClass) => void
@@ -234,15 +228,13 @@ function TopicRowGroup({ row, queryClass, expanded, onToggle, onShowClass }: {
  * behind them and each engine. Simple projects only, never in an embed: the
  * caller decides both.
  */
-export function TopicVisibilitySection({ projectName, revision, onManageTopics }: {
+export function TopicVisibilitySection({ projectName, revision, queryClass: requestedClass, onQueryClassChange }: {
+  queryClass: RequestedClass
+  onQueryClassChange: (queryClass: RequestedClass) => void
   projectName: string
   revision?: string
-  /** Opens the Queries tab, where topics are made. Omitted, the empty state offers no action. */
-  onManageTopics?: () => void
 }) {
   const titleId = useId()
-  const { canWrite } = useAccount()
-  const [requestedClass, setRequestedClass] = useState<RequestedClass>('non-brand')
   const [timeWindow, setTimeWindow] = useState<TopicWindow>('latest')
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   // One date per mount, so the 30 and 90 day windows keep a stable cache key.
@@ -258,8 +250,6 @@ export function TopicVisibilitySection({ projectName, revision, onManageTopics }
     // A completed sweep rotates this key, so the latest check is never stale.
     queryKey: [{ ...options.queryKey[0], tags: [revision ?? 'no-sweep'] }],
     staleTime: STATIC_VISIBILITY_STALE_MS,
-    // Switching class or window keeps the table in place until the new read lands.
-    placeholderData: keepPreviousData,
   })
 
   const data = statsQuery.data
@@ -291,36 +281,24 @@ export function TopicVisibilitySection({ projectName, revision, onManageTopics }
   } else if (!byTopic) {
     body = <p className="text-copy-14 text-secondary">Topic results are unavailable for this project.</p>
   } else if (!hasTopics) {
-    body = (
-      <div>
-        <p className="text-copy-14 text-secondary">
-          {canWrite && onManageTopics
-            ? 'No topics yet. Group your queries into topics to see how each one does.'
-            : 'No topics yet. Someone with edit access can add them on the Queries tab.'}
-        </p>
-        {canWrite && onManageTopics ? (
-          <Button type="button" size="sm" variant="outline" className="mt-3" onClick={onManageTopics}>Create topics</Button>
-        ) : null}
-      </div>
-    )
+    // Topics are configured in Queries. A missing response or failed read
+    // is handled above, independently of a confirmed empty topic list.
+    return null
   } else {
     const noChecks = runCount === 0 ? noChecksCopy(timeWindow) : null
     body = (
-      <div className="space-y-3" aria-busy={statsQuery.isPlaceholderData || undefined}>
+      <div className="space-y-4">
         <div className="topic-table-controls">
-          {queryClass !== 'pooled' ? (
-            <SegmentedRadioGroup label="Query type" className="flex-wrap" options={CLASS_OPTIONS} value={requestedClass} onChange={setRequestedClass} />
-          ) : null}
           <SegmentedRadioGroup label="Time window" className="flex-wrap" options={WINDOW_OPTIONS} value={timeWindow} onChange={setTimeWindow} />
         </div>
         {noChecks ? <p className="text-copy-14 text-secondary">{noChecks}</p> : (
           <>
-            <table className={`engine-comparison topic-comparison${statsQuery.isPlaceholderData ? ' opacity-60' : ''}`} aria-label={`By topic, ${CLASS_LABEL[queryClass].toLowerCase()}`}>
+            <table className="engine-comparison topic-comparison w-full border-collapse" aria-label={`By topic, ${CLASS_LABEL[queryClass].toLowerCase()}`}>
               <thead>
-                <tr>
-                  <th scope="col">Topic</th>
-                  <th scope="col">Mentioned</th>
-                  <th scope="col">Cited</th>
+                <tr className="border-b border-(--line-row)">
+                  <th scope="col" className="h-11 text-left text-copy-14 font-normal text-secondary">Topic</th>
+                  <th scope="col" className="h-11 text-right max-sm:text-left text-copy-14 font-normal text-secondary">Mentioned</th>
+                  <th scope="col" className="h-11 text-right max-sm:text-left text-copy-14 font-normal text-secondary">Cited</th>
                 </tr>
               </thead>
               {rows.map(row => (
@@ -330,11 +308,11 @@ export function TopicVisibilitySection({ projectName, revision, onManageTopics }
                   queryClass={queryClass}
                   expanded={expanded.has(rowKey(row))}
                   onToggle={() => toggle(rowKey(row))}
-                  onShowClass={setRequestedClass}
+                  onShowClass={onQueryClassChange}
                 />
               ))}
             </table>
-            {timeWindow !== 'latest' ? <p className="topic-caveat"><InfoTooltip label={REGROUPED_LABEL} text={REGROUPED_HELP} /></p> : null}
+            {timeWindow !== 'latest' ? <p className="topic-caveat text-copy-14 text-secondary"><InfoTooltip label={REGROUPED_LABEL} text={REGROUPED_HELP} /></p> : null}
           </>
         )}
       </div>
@@ -342,16 +320,16 @@ export function TopicVisibilitySection({ projectName, revision, onManageTopics }
   }
 
   return (
-    <section className="overview-brief max-w-2xl" aria-labelledby={titleId}>
-      <div className="av-card-head">
-        <div className="inline-flex flex-wrap items-center">
-          <h2 id={titleId} className="av-card-title">By topic</h2>
+    <section className="overview-brief mt-10 border-t border-(--line-control) bg-transparent px-0 pt-8 pb-0 shadow-none" aria-labelledby={titleId}>
+      <div className="av-card-head mb-4 flex flex-wrap items-center justify-between gap-3 px-0 pt-0">
+        <div className="inline-flex flex-wrap items-center gap-2">
+          <h2 id={titleId} className="av-card-title text-heading-18 text-primary">By topic</h2>
           <InfoTooltip text={queryClass === 'pooled' ? `${HELP} ${POOLED_HELP}` : HELP} />
-          {byTopic && hasTopics ? <span className="ml-3 text-label-13 text-secondary">{CLASS_LABEL[queryClass]}</span> : null}
+          {byTopic && hasTopics ? <span className="ml-1 text-copy-14 text-secondary">{CLASS_LABEL[queryClass]}</span> : null}
         </div>
-        {byTopic && hasTopics && windowMeta(timeWindow, runCount) ? <p className="av-card-meta">{windowMeta(timeWindow, runCount)}</p> : null}
+        {byTopic && hasTopics && windowMeta(timeWindow, runCount) ? <p className="av-card-meta text-copy-14 text-secondary">{windowMeta(timeWindow, runCount)}</p> : null}
       </div>
-      <div className="av-card-body">{body}</div>
+      <div className="av-card-body px-0 pb-0">{body}</div>
     </section>
   )
 }

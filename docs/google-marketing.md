@@ -80,7 +80,8 @@ URI that Canonry displays for those integrations.
 
 ## Connect the providers
 
-1. In **Settings → Google OAuth**, enter the OAuth client ID and client secret.
+1. In **Settings → Data sources → Your own Google app**, enter the OAuth client
+   ID and client secret.
 2. Save the Google OAuth application.
 3. Open **Project → Conversions**.
 4. Select **Connect Google Ads**.
@@ -364,8 +365,8 @@ restart, browser change, or expiry.
 
 ### Google reports `redirect_uri_mismatch`
 
-Open **Settings → Google OAuth**. Copy the exact Google Ads and Tag Manager
-redirect URI into the Web application OAuth client.
+Open **Settings → Data sources → Your own Google app**. Copy the exact Google
+Ads and Tag Manager redirect URI into the Web application OAuth client.
 
 ### Canonry lists no Ads customers
 

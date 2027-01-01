@@ -38,7 +38,7 @@ test('shows the features and agent prompts once per browser', () => {
   expect(within(dialog).getAllByRole('region').map(region => region.querySelector('h3')!.textContent)).toEqual(['In your project', 'Workflows for your agent'])
   const features = within(dialog).getByRole('region', { name: 'In your project' })
   expect(within(features).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/projects/acme', '/projects/acme/search-console', '/projects/acme/seo-data', '/projects/acme/activity', '/projects/acme/agent-readiness',
+    '/projects/acme', '/projects/acme/seo-data', '/projects/acme/search-console', '/projects/acme/agent-readiness', '/projects/acme/activity',
     '/projects/acme/traffic', '/projects/acme/conversions', '/projects/acme/local', '/projects/acme/backlinks',
   ])
   const agent = within(dialog).getByRole('region', { name: 'Workflows for your agent' })

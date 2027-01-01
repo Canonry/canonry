@@ -39,10 +39,11 @@ function unwrapped(node) {
   return ts.isParenthesizedExpression(node) ? unwrapped(node.expression) : node
 }
 
-function fields(node, omitLast = false) {
+function fields(node, omit = 0) {
   assert.ok(ts.isObjectLiteralExpression(node))
   const result = Object.create(null)
-  for (const p of omitLast ? node.properties.slice(0, -1) : node.properties) {
+  const list = omit < 0 ? node.properties.slice(0, omit) : node.properties.slice(omit)
+  for (const p of list) {
     assert.ok(ts.isPropertyAssignment(p) || (ts.isShorthandPropertyAssignment(p) && !p.objectAssignmentInitializer))
     const key = name(p.name)
     assert.ok(!Object.hasOwn(result, key))
@@ -51,9 +52,9 @@ function fields(node, omitLast = false) {
   return result
 }
 
-function returned(stmt) {
+function returned(stmt, omitFirst = false) {
   assert.ok(ts.isReturnStatement(stmt))
-  return fields(stmt.expression)
+  return fields(stmt.expression, omitFirst ? 1 : 0)
 }
 
 function expr(node, vars) {
@@ -81,13 +82,15 @@ function expr(node, vars) {
 }
 
 // Don't let a new write, shadow, or early return hide in a section projected
-// away (e.g. the nested source/alias loops).
+// away (e.g. the nested source/alias loops). A nested helper function may
+// return from itself, but still cannot touch the evidence counters.
 function independent(nodes) {
-  function visit(n, nested = false) {
+  function visit(n, nested = false, inFn = false) {
     if (ts.isIdentifier(n)) assert.ok(!counts.includes(n.text), n.parent.getText())
-    assert.ok(!ts.isReturnStatement(n))
+    assert.ok(inFn || !ts.isReturnStatement(n))
     if (ts.isBreakStatement(n) || ts.isContinueStatement(n)) assert.ok(nested && !n.label)
-    n.forEachChild(child => visit(child, nested || ts.isForOfStatement(n)))
+    const isFn = ts.isFunctionDeclaration(n) || ts.isArrowFunction(n) || ts.isFunctionExpression(n)
+    n.forEachChild(child => visit(child, !isFn && (nested || ts.isForOfStatement(n)), inFn || isFn))
   }
   for (const node of nodes) visit(node)
 }
@@ -325,7 +328,7 @@ function publish(stmts) {
   const scoped = fields(conditional.whenTrue)
   assert.deepEqual(Object.keys(scoped), ['observedFrame'])
   assert.equal(ref(scoped.observedFrame), 'options.observedFrame')
-  const args = fields(input, true)
+  const args = fields(input, -1)
   assert.ok(!Object.hasOwn(args, 'observedFrame'))
   const [row, competitor] = callback(method(args.competitors, 'competitiveRows', 'map', 1)[0])
   const pair = fields(competitor)
@@ -336,7 +339,17 @@ function publish(stmts) {
   assert.ok(ts.isNewExpression(set) && name(set.expression) === 'Set')
   assert.deepEqual(set.arguments.map(ref), ['frame.domains'])
   const vars = { ...countsIn, 'frame.denominator': 'f.total', 'frame.availability': 'f.availability', 'frame.reason': 'f.reason' }
-  const out = returned(end)
+  assert.ok(ts.isReturnStatement(end) && ts.isObjectLiteralExpression(end.expression))
+  const firstSpread = end.expression.properties[0]
+  assert.ok(ts.isSpreadAssignment(firstSpread))
+  const trendSpread = unwrapped(firstSpread.expression)
+  assert.ok(ts.isConditionalExpression(trendSpread) && ref(trendSpread.condition) === 'mentionsByRun.size')
+  assert.deepEqual(Object.keys(fields(trendSpread.whenFalse)), [])
+  const trendFields = fields(trendSpread.whenTrue)
+  assert.deepEqual(Object.keys(trendFields), ['mentionsByRun'])
+  assert.equal(ref(trendFields.mentionsByRun), 'mentionsByRun')
+  const out = returned(end, true)
+  assert.ok(!Object.hasOwn(out, 'mentionsByRun'))
   assert.equal(ref(out.basis), 'frame.basis')
   assert.equal(ref(out.comparison), 'frame.comparison')
   const evidence = fields(out.evidence)

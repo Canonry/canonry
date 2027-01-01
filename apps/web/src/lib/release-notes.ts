@@ -36,6 +36,30 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '8.0.0',
+    highlights: ({ canWrite, whatsNewOnly }) => [{
+      title: 'Find a project and compare results',
+      text: 'Overview shows project trends and the latest mention and citation rates side by side for non-brand queries.',
+      bullets: [
+        'Overview also shows each project’s visits, and how often its site appeared in Google, AI answers included: choose Visits or Impressions.',
+        'Open project reports from the sidebar or the menu on your phone.',
+        'Activity has Visitors, Pages and Social reports. When Amplitude is connected too, choose the source at the top. Each keeps its own units.',
+        'In Activity → Social, see the visits each platform sends, ads included.',
+        'In Search engines, choose a Google or Bing report and filter its results. AI performance is open to everyone who can see the project: which pages, countries and devices bring clicks from Google’s AI answers.',
+        'In AI Visibility, pick Mentioned, Cited or Share of voice to chart it beside the brands and AI engines. Competitors has its own page.',
+        'Runs shows every project’s latest check, its answers and its schedule. Open a project there for its past checks.',
+        'Backlinks shows a Domain authority score from 0 to 100, worked out from Common Crawl’s public link data.',
+        'SEO opens with your totals, where you rank, and short lists: your top searches and how they moved, your best pages, and competitors on Google. Switch the source at the top.',
+        'Opportunities lists what to do next: queries where AI answers could cite you more often, searches just off Google’s first page, and fixes for your site. Find it under More reports.',
+        'Agent Readiness starts with the fixes that could add the most points.',
+        'AI Visibility shows the favorable share of what AI answers say about you, and quotes what they criticize, when sentiment is on.',
+        'Where available, open Ask Aero from a project to discuss the report. On wide screens, the report stays beside the conversation.',
+        ...(canWrite ? ['Open Queries → Tracked to edit a query and review changes before confirming.', 'Advanced measurement setup takes four steps: tick your sitemap’s folders, group the Properties, assign queries and publish.', 'Connect Google Analytics 4 or Amplitude in Project settings → Connections.', 'Have your own agent change a setting: choose Copy prompt on its row in Settings or Project settings.', 'Your agent can read, add, edit and delete team notes. A new note stays with your team unless you ask to show it to your client.'] : []),
+        ...(canWrite && !whatsNewOnly ? ['Get Google positions for tracked queries from cloro or DataForSEO, and switch between them in Project settings → Connections. Each source keeps its own history.', 'Add SEO data accounts and set what they may spend in Settings → Data sources.', 'Move an AI engine to another provider with Read through. One DataForSEO or cloro account covers SEO data and AI answers.'] : []),
+      ],
+    }],
+  },
+  {
     version: '7.217.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Start with all the history Google still has',

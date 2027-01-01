@@ -1,9 +1,9 @@
 import { and, eq, inArray } from 'drizzle-orm'
-import { OutcomeReasonCodes, SeoAdapterOutcomes, SeoProviders, SeoRunStatuses, type OutcomeReasonCode, type SeoAdapter, type SeoAdapterRequest, type SeoAdapterResult } from '@canonry/canonry-contracts'
-import type { SeoInstallConfig } from '@canonry/canonry-config'
-import { createDataForSeoAdapter } from '@canonry/canonry-integration-dataforseo'
+import { OutcomeReasonCodes, SeoAdapterOutcomes, SeoRunStatuses, type OutcomeReasonCode, type SeoAdapter, type SeoAdapterRequest, type SeoAdapterResult } from '@canonry/canonry-contracts'
 import { SeoRepository, emptySeoResults, seoJobs, seoTasks, type DatabaseClient } from '@canonry/canonry-db'
+import type { CanonryConfig } from './config.js'
 import { createLogger } from './logger.js'
+import { seoAdapterFor } from './provider-accounts.js'
 import { trackFeatureCompleted } from './outcome-telemetry.js'
 import { claimSeoOutcome, readSeoOutcome, type SeoRoutesOptions } from '@canonry/canonry-api-routes'
 
@@ -15,6 +15,9 @@ interface PendingSettlement {
   settled: boolean
   heartbeat: ReturnType<typeof setInterval>
 }
+
+/** How long one adapter request may run when the adapter sets no limit of its own. */
+const DEFAULT_REQUEST_TIMEOUT_MS = 90_000
 
 /** The task ID is what an operator needs to look the charge up and correct the totals. */
 function warnUnreportedCharge(taskId: string): void {
@@ -36,7 +39,7 @@ export class SeoRuntime {
   private readonly repository: SeoRepository
   constructor(
     private readonly db: DatabaseClient,
-    private readonly config: () => SeoInstallConfig | undefined,
+    private readonly config: () => Pick<CanonryConfig, 'providers' | 'seo'>,
     private readonly fingerprint?: () => string,
   ) {
     this.repository = new SeoRepository(db)
@@ -45,14 +48,15 @@ export class SeoRuntime {
     try {
       const fingerprint = this.fingerprint?.()
       if (!this.configUnavailable && fingerprint !== undefined && this.cached?.fingerprint === fingerprint) return this.cached.runtime
-      const config = this.config()
+      const loaded = this.config()
+      const config = loaded.seo
       if (fingerprint !== undefined && this.fingerprint?.() !== fingerprint) throw new Error('SEO configuration changed during reload.')
       const runtime: RuntimeSnapshot = config?.enabled ? {
         policy: config.policy,
-        connections: Object.entries(config.connections).filter(([, value]) => value.enabled).map(([id, value]) => {
-          switch (value.provider) {
-            case SeoProviders.dataforseo: return { id, label: value.label, adapter: createDataForSeoAdapter(value) }
-          }
+        // A connection with no account in either place is left out, as a disabled one is.
+        connections: Object.entries(config.connections).flatMap(([id, value]) => {
+          const adapter = value.enabled ? seoAdapterFor(value, loaded) : null
+          return adapter ? [{ id, label: value.label, adapter }] : []
         }),
       } : null
       this.configUnavailable = false
@@ -155,7 +159,10 @@ export class SeoRuntime {
   private async execute(adapter: SeoAdapter, request: SeoAdapterRequest): Promise<SeoAdapterResult> {
     const controller = new AbortController()
     this.activeRequest = controller
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)])
+    // A timer that aborts the same controller as shutdown does. Each adapter can set its own limit.
+    const deadline = setTimeout(() => controller.abort(), adapter.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS)
+    deadline.unref?.()
+    const signal = controller.signal
     const unknown = (): SeoAdapterResult => ({ outcome: SeoAdapterOutcomes.unknown, tasks: [], results: emptySeoResults(), error: null, fetchedAt: new Date().toISOString() })
     let timeout: ReturnType<typeof setTimeout> | undefined
     let onAbort: () => void = () => {}
@@ -168,6 +175,7 @@ export class SeoRuntime {
     try { return await Promise.race([adapter.execute(request, { signal }), aborted]) }
     catch { return unknown() }
     finally {
+      clearTimeout(deadline)
       signal.removeEventListener('abort', onAbort)
       if (timeout) clearTimeout(timeout)
       this.activeRequest = null

@@ -128,6 +128,10 @@ export const contractsRules = [
   contract('ga.ts', 'gaSearchLandingHasSearchData(total)', [
     '!outcome === (total.organicGoogleSearchClicks <= 0 && total.organicGoogleSearchImpressions <= 0)',
   ]),
+  // Nothing pulls a Worker that pushes. A source from before Queues names no mode.
+  contract('traffic.ts', 'isDirectPushSource(sourceType, deliveryMode)', [
+    '!outcome === (sourceType !== "cloudflare" || (deliveryMode !== undefined && deliveryMode !== "direct-push"))',
+  ]),
   contract('traffic-class.ts', 'aiReferralClassCounts(total, paid, organic)', [
     'outcome.total === total',
     'outcome.organic === organic',

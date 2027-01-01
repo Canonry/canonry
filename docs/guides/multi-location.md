@@ -118,7 +118,7 @@ In the demo, Key West answers cite `https://harbor-resorts.example/destinations/
 Other reads that take a location:
 
 - `cnry visibility-compare acme --from 2026-10 --to 2026-11 --location Denver` compares two months for one location, with confidence intervals.
-- `mention.lost`, `mention.gained`, `citation.lost` and `citation.gained` webhooks name the location of each change. It is `null` when the engine did not apply the location.
+- `mention.lost`, `mention.gained`, `citation.lost` and `citation.gained` webhooks name the location of each change. It is `null` when the engine did not apply the location. A Simple project still compares such an answer with earlier answers from the location its run asked from. An Advanced project leaves it out.
 
 ## How each engine receives the location
 

@@ -87,8 +87,8 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'monitoring',
     title: 'Measurement, runs, insights, health',
-    description: 'Inspect portfolio and Property measurement, query results, branded and non-brand sentiment and evidence, source owners and YouTube channel lookups, saved content briefs and analysis, project analytics, run history, intelligence insights, health timelines, and bounded Agent Readiness reads (score, overview, issues, page audit evidence, focused subgraphs, paths, and scan changes).',
-    whenToLoad: 'Load when finding weak Properties, reviewing answers, sentiment and competitors, checking or recording who owns a channel or community, looking up missing YouTube channels, marking or restoring addressed content targets, checking data quality, tying an Agent Readiness page score to concrete findings, investigating site architecture, comparing scans, or diagnosing regressions.',
+    description: 'Inspect portfolio and Property measurement, query results, branded and non-brand sentiment and evidence, source owners and YouTube channel lookups, saved content briefs and analysis, project analytics, run history, team notes, intelligence insights, health timelines, and bounded Agent Readiness reads (score, overview, issues, page audit evidence, focused subgraphs, paths, and scan changes).',
+    whenToLoad: 'Load when finding weak Properties, reviewing answers, sentiment and competitors, checking or recording who owns a channel or community, looking up missing YouTube channels, marking or restoring addressed content targets, reading or writing team notes, checking data quality, tying an Agent Readiness page score to concrete findings, investigating site architecture, comparing scans, or diagnosing regressions.',
   },
   {
     name: 'setup',
@@ -99,7 +99,7 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'gsc',
     title: 'Google Search Console',
-    description: 'Read stored GSC data, inspect indexing and sitemaps, run a sync, or request live generative AI and platform performance.',
+    description: 'Read stored GSC data and performance in Google\'s AI features, inspect indexing and sitemaps, run a sync, or request live platform reports.',
     whenToLoad: 'Load to connect Search Console, select a property, inspect indexing, coverage and sitemaps, or refresh search data with a Search Console sync.',
   },
   {

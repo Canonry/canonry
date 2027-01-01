@@ -3,6 +3,7 @@ import { getApiV1ProjectsByNameGaStatusOptions, getApiV1ProjectsByNameGoogleConn
 import { RunKinds, type GoogleSettingsSummaryDto } from '@canonry/canonry-contracts'
 
 import { heyClient } from '../api.js'
+import { isAccessRefused } from '../lib/extract-error-message.js'
 import { latestSyncOptions } from './use-latest-sync.js'
 
 export type GoogleSource = 'gsc' | 'ga4'
@@ -13,6 +14,8 @@ export interface GoogleSourceState {
   signedIn: boolean
   /** The Search Console site or Analytics property that syncs read. Null until one is connected. */
   property: string | null
+  /** The Analytics connection shown here. Sent with a new property, so the server refuses it if someone changed the connection meanwhile. */
+  revision?: string
 }
 
 export interface GoogleSources {
@@ -27,12 +30,12 @@ export interface GoogleSources {
 
 type Connections = ReadonlyArray<{ connectionType: string; propertyId?: string | null }>
 
-function sourceStates(sources: readonly GoogleSource[], connections: Connections | undefined, analytics: { connected: boolean; propertyId?: string | null } | undefined): GoogleSourceState[] {
+function sourceStates(sources: readonly GoogleSource[], connections: Connections | undefined, analytics: { connected: boolean; propertyId?: string | null; revision?: string } | undefined): GoogleSourceState[] {
   return sources.map(source => {
     const connection = connections?.find(item => item.connectionType === source)
     // Analytics may also be connected with a service account, which has no Google sign-in.
     const property = source === 'ga4' ? (analytics?.connected ? analytics.propertyId : null) : connection?.propertyId
-    return { source, signedIn: connection !== undefined, property: property ?? null }
+    return { source, signedIn: connection !== undefined, property: property ?? null, revision: source === 'ga4' ? analytics?.revision : undefined }
   })
 }
 
@@ -45,7 +48,9 @@ export function useGoogleSources(projectName: string, sources: readonly GoogleSo
   const withAnalytics = sources.includes('ga4')
   const analytics = useQuery({ ...getApiV1ProjectsByNameGaStatusOptions({ client: heyClient, path }), enabled: active && withAnalytics })
   const states = sourceStates(sources, connections.data, analytics.data)
-  const missing = [settings, connections, ...(withAnalytics ? [analytics] : [])].filter(query => query.data === undefined)
+  // The cache keeps an earlier answer when a later read fails. A refusal ends that answer too.
+  const missing = [settings, connections, ...(withAnalytics ? [analytics] : [])]
+    .filter(query => query.data === undefined || isAccessRefused(query.error))
   return {
     loading: active && missing.some(query => !query.isError),
     failed: missing.some(query => query.isError),

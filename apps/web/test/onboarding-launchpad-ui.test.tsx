@@ -100,14 +100,14 @@ function mockSetupApi(options: {
       projects.push(created)
       return jsonResponse(created, 201)
     }
-    if (path === '/api/v1/projects') return options.listProjects?.() ?? jsonResponse(projects)
-    const projectPath = /^\/api\/v1\/projects\/([^/?]+)(\/[^?]*)?/.exec(path)
+    const pathname = path.split('?')[0]!
+    if (pathname === '/api/v1/projects') return options.listProjects?.() ?? jsonResponse(projects)
+    if (pathname === '/api/v1/settings') return jsonResponse({ providers: [], google: { configured: false, builtInSources: ['gsc', 'ga4'] }, bing: { configured: false } })
+    const projectPath = /^\/api\/v1\/projects\/([^/?]+)(\/[^?]*)?/.exec(pathname)
     const project = projects.find(entry => entry.name === decodeURIComponent(projectPath?.[1] ?? ''))
     if (project && projectPath?.[2] === '/setup') return jsonResponse(setupRead(project))
     if (project && projectPath?.[2] === undefined) return jsonResponse(project)
-    if (path.endsWith('/queries') || path.includes('/runs')) return jsonResponse([])
-    if (path === '/api/v1/settings') return jsonResponse({ google: { configured: false, builtInSources: ['gsc', 'ga4'] } })
-    if (path.endsWith('/google/connections')) return jsonResponse([])
+    if (['/queries', '/google/connections'].some(end => pathname.endsWith(end)) || pathname.includes('/runs')) return jsonResponse([])
     return jsonResponse({})
   }))
   return { projects, requests, events }

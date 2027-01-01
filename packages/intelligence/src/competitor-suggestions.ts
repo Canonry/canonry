@@ -6,6 +6,7 @@ import {
   brandLabelFromDomain,
   brandKeyFromText,
   competitorBrandAliases,
+  untrackedDomainBrandAliases,
   competitorDomainProjectClaim,
   externalCitedDomains,
   findOwnedUrlPrefix,
@@ -299,7 +300,7 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
       await yieldToEventLoop()
       const identity = scoped === undefined ? trackedByDomain.get(candidate.domain) : scoped.get(candidate.domain)
       if (scoped !== undefined && candidate.tracked && !identity) continue
-      for (const alias of competitorBrandAliases(identity ?? { domain: candidate.domain })) {
+      for (const alias of identity ? competitorBrandAliases(identity) : untrackedDomainBrandAliases(candidate.domain)) {
         const key = brandKeyFromText(alias)
         if (!key) continue
         const owners = candidatesByAlias.get(key) ?? []
@@ -313,8 +314,10 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
   }
 
   // Count canonical identity matches across every selected answer after the
-  // candidate universe is known. This preserves the bare-add invariant when a
-  // source is first cited in a later answer, including the domain-label floor.
+  // candidate universe is known, so a source first cited in a later answer
+  // still counts its earlier mentions. An untracked candidate keeps the
+  // 4-letter domain-label floor; adding the domain counts a 3-letter label,
+  // so for a 3-letter domain the add preview can count more naming answers.
   for (const answer of options.answers) {
     await yieldToEventLoop()
     const prose = answerProseForMentions(answer.answerText)

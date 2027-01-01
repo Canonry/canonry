@@ -20,6 +20,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { loadConfig, type CanonryConfig, type ProviderConfigEntry } from './config.js'
 import { buildAgentProvidersResponse, resolveApiKeySource } from './agent/providers.js'
+import { assertSeoAccountsIdle, borrowedSeoAccount, seoAccountsOnKey } from './provider-accounts.js'
 import { providerConfigFromEntry } from './provider-batch-config.js'
 import { assertProviderReloadKeepsPendingBatches } from './provider-reload-batch-guard.js'
 import { configuredProviderEntries, DEFAULT_CDP_QUOTA, DEFAULT_PROVIDER_QUOTA, resolveProviderQuotaPolicy } from './provider-runtime-config.js'
@@ -28,7 +29,7 @@ import type { ProviderConnectionTestStore } from './provider-connection-tests.js
 
 type ProviderAuditContext = Parameters<NonNullable<ApiRoutesOptions['onProviderUpdate']>>[5]
 
-interface ProviderSettingsHost {
+export interface ProviderSettingsHost {
   config: CanonryConfig
   configPath: string | undefined
   db: DatabaseClient
@@ -42,33 +43,37 @@ interface ProviderSettingsHost {
   connectionTests: Pick<ProviderConnectionTestStore, 'read' | 'forget'>
 }
 
+/** The install's config as saved on disk now, or the running one when it has no file. */
+export function readSavedConfig({ config, configPath }: Pick<ProviderSettingsHost, 'config' | 'configPath'>): CanonryConfig {
+  if (!configPath || !fs.existsSync(configPath)) return config
+  try {
+    return loadConfig(configPath)
+  } catch {
+    // YAML exceptions can contain the credential-bearing source line, and
+    // loader messages name the file's path; neither belongs in a response.
+    throw validationError('Saved provider settings could not be read from config.yaml. Repair the file on the host, then reload provider connections.', {
+      reason: ProviderConnectionsUnavailableReasons['config-unreadable'],
+    })
+  }
+}
+
+export function isConfigWritable(configPath: string | undefined): boolean {
+  if (!configPath) return true
+  try {
+    if (fs.existsSync(configPath) && (fs.statSync(configPath).mode & 0o222) === 0) return false
+    let directory = path.dirname(configPath)
+    while (!fs.existsSync(directory)) directory = path.dirname(directory)
+    fs.accessSync(directory, fs.constants.W_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Saved connection lifecycle; provider calls and project/history mutations never belong here. */
 export function createProviderSettingsController(host: ProviderSettingsHost) {
-  function savedConfig(): CanonryConfig {
-    if (!host.configPath || !fs.existsSync(host.configPath)) return host.config
-    try {
-      return loadConfig(host.configPath)
-    } catch {
-      // YAML exceptions can contain the credential-bearing source line, and
-      // loader messages name the file's path; neither belongs in a response.
-      throw validationError('Saved provider settings could not be read from config.yaml. Repair the file on the host, then reload provider connections.', {
-        reason: ProviderConnectionsUnavailableReasons['config-unreadable'],
-      })
-    }
-  }
-
-  function writable(): boolean {
-    if (!host.configPath) return true
-    try {
-      if (fs.existsSync(host.configPath) && (fs.statSync(host.configPath).mode & 0o222) === 0) return false
-      let directory = path.dirname(host.configPath)
-      while (!fs.existsSync(directory)) directory = path.dirname(directory)
-      fs.accessSync(directory, fs.constants.W_OK)
-      return true
-    } catch {
-      return false
-    }
-  }
+  const savedConfig = () => readSavedConfig(host)
+  const writable = () => isConfigWritable(host.configPath)
 
   function revision(name: string, entry: ProviderConfigEntry | undefined): string {
     return crypto.createHmac('sha256', host.config.apiKey).update(JSON.stringify({ name, entry: entry ?? null })).digest('hex')
@@ -111,6 +116,7 @@ export function createProviderSettingsController(host: ProviderSettingsHost) {
       blockers.push({ code: 'outstanding-batches', message: error.message, runIds: strings(error.details?.runIds), batchIds: strings(error.details?.batchIds) })
     }
     const hostUses: string[] = []
+    if (entry?.apiKey && seoAccountsOnKey(adapter.name, saved).length > 0) hostUses.push('SEO data')
     if (buildAgentProvidersResponse(host.config).defaultProvider === adapter.name) hostUses.push('Aero default provider')
     if (host.config.sentiment?.provider === adapter.name) hostUses.push('Sentiment evaluation')
     if (host.config.classification?.provider === adapter.name) hostUses.push('Answer classification')
@@ -123,6 +129,7 @@ export function createProviderSettingsController(host: ProviderSettingsHost) {
       configured: Boolean(current),
       revision: revision(adapter.name, browser ? undefined : entry),
       apiKeyConfigured: Boolean(entry?.apiKey),
+      sharedAccount: borrowedSeoAccount(adapter.name, saved)?.label ?? null,
       baseUrl,
       model: entry?.model ?? null,
       defaultModel: adapter.modelRegistry.defaultModel || null,
@@ -135,7 +142,8 @@ export function createProviderSettingsController(host: ProviderSettingsHost) {
         resetBaseUrl: mutable && !answerService && !vertex && endpointEditable && adapter.name !== ProviderNames.local,
         model: mutable && !answerService,
         quota: mutable,
-        disconnect: mutable && !vertex && !environmentFallback,
+        // With nothing saved here, an account borrowed from SEO data is removed where it is saved.
+        disconnect: mutable && !vertex && !environmentFallback && (entry !== undefined || !borrowedSeoAccount(adapter.name, saved)),
         reload: Boolean(host.configPath),
       },
       hostManaged: { vertex, batch: entry?.batch ?? null, pricing: entry?.pricing ?? null },
@@ -171,6 +179,7 @@ export function createProviderSettingsController(host: ProviderSettingsHost) {
     const next = configuredProviderEntries(nextConfig, host.apiAdapters, host.browserAdapter)
     assertProviderReloadKeepsPendingBatches(host.db, host.registry.getAll(), next, host.executingBatches())
     const previousEntry = saved.providers?.[name]
+    if (previousEntry?.apiKey !== entry?.apiKey) assertSeoAccountsIdle(host.db, seoAccountsOnKey(name, saved))
     const previous = host.registry.get(name) ?? (previousEntry ? {
       adapter,
       config: providerConfigFromEntry(name, previousEntry, resolveProviderQuotaPolicy(previousEntry.quota, adapter.defaultQuota ?? DEFAULT_PROVIDER_QUOTA)),

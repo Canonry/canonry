@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import {
   CitationStates,
   QueryClasses,
@@ -58,35 +59,33 @@ export function citationUnmeasured(counts: ObservedQueryCounts | undefined): boo
   return Boolean(counts && counts.totalQueries > 0 && (counts.citationNotMeasuredQueries ?? 0) === counts.totalQueries)
 }
 
-/** "3 of 7 queries", or Unavailable when the run reports no query counts. */
-function QueryShare({ count, total }: { count: number | undefined; total: number | undefined }) {
-  if (count === undefined || total === undefined) return <span className="text-label-14 text-secondary">Unavailable</span>
+/** "3 of 7 answers": the count carries the row, its base stands beside it. */
+export function CountOf({ count, total, one, many }: { count: number; total: number; one: string; many: string }) {
   return (
     <>
       <span className="text-heading-20 tabular-nums text-heading">{count}</span>{' '}
-      <span className="text-label-14 text-secondary">of {total} {total === 1 ? 'query' : 'queries'}</span>
+      <span className="text-label-14 text-secondary">of {total} {total === 1 ? one : many}</span>
     </>
   )
 }
 
+/** "3 of 7 queries", or Unavailable when the run reports no query counts. */
+function QueryShare({ count, total }: { count: number | undefined; total: number | undefined }) {
+  if (count === undefined || total === undefined) return <span className="text-label-14 text-secondary">Unavailable</span>
+  return <CountOf count={count} total={total} one="query" many="queries" />
+}
+
 /**
- * Mentioned and cited for one check (the first, unless the caption names
- * another), one row per query class. Branded and
- * non-brand queries never share a denominator, and "cited" counts only the
- * queries some answer's sources were checked for.
+ * Mentioned and cited for one check, one row per query class. Branded and
+ * non-brand queries never share a denominator, so queries without a class are
+ * named under the table instead of counted in a row.
  */
-export function FirstResultTable({
-  byClass,
-  pooled,
-  caption = 'First AI Visibility check by query class',
-}: {
-  byClass: RunQueryCountsByClass | null | undefined
-  pooled: ObservedQueryCounts | null | undefined
-  /** The table's accessible name, for a check that is not the first. */
-  caption?: string
+export function ClassResultTable({ caption, rows, unclassifiedQueries }: {
+  /** The table's accessible name. */
+  caption: string
+  rows: readonly { label: string; mentioned: ReactNode; cited: ReactNode }[]
+  unclassifiedQueries: number
 }) {
-  const rows = firstResultRows(byClass, pooled)
-  const unclassifiedQueries = byClass?.unclassifiedQueries ?? 0
   return (
     <div>
       <table className="w-full text-left">
@@ -102,19 +101,45 @@ export function FirstResultTable({
           {rows.map(row => (
             <tr key={row.label}>
               <th scope="row" className="py-3 pr-4 text-label-14-strong text-heading">{row.label}</th>
-              <td className="py-3 pr-4"><QueryShare count={row.counts?.mentionedQueries} total={row.counts?.totalQueries} /></td>
-              <td className="py-3">
-                {/* An engine that returns no sources is not measured, never 0. */}
-                {citationUnmeasured(row.counts)
-                  ? <span className="inline-flex items-center gap-1 text-label-14 text-secondary">{CITATION_NOT_MEASURED.label}<InfoTooltip text={CITATION_NOT_MEASURED.sources} /></span>
-                  : <QueryShare count={row.counts?.citedQueries} total={row.counts ? row.counts.totalQueries - (row.counts.citationNotMeasuredQueries ?? 0) : undefined} />}
-              </td>
+              <td className="py-3 pr-4">{row.mentioned}</td>
+              <td className="py-3">{row.cited}</td>
             </tr>
           ))}
         </tbody>
       </table>
       {unclassifiedQueries > 0 ? <p className="mt-2 text-label-14 text-secondary">{unclassifiedQueries} {unclassifiedQueries === 1 ? 'query has' : 'queries have'} no single query class and {unclassifiedQueries === 1 ? 'is' : 'are'} not counted above.</p> : null}
     </div>
+  )
+}
+
+/**
+ * A run's own counts, by query: "cited" counts only the queries some answer's
+ * sources were checked for. `CheckResult` counts answers, as AI Visibility
+ * does, and falls back to this one where the report has no rate.
+ */
+export function FirstResultTable({
+  byClass,
+  pooled,
+  caption = 'First AI Visibility check by query class',
+}: {
+  byClass: RunQueryCountsByClass | null | undefined
+  pooled: ObservedQueryCounts | null | undefined
+  /** The table's accessible name, for a check that is not the first. */
+  caption?: string
+}) {
+  return (
+    <ClassResultTable
+      caption={caption}
+      unclassifiedQueries={byClass?.unclassifiedQueries ?? 0}
+      rows={firstResultRows(byClass, pooled).map(({ label, counts }) => ({
+        label,
+        mentioned: <QueryShare count={counts?.mentionedQueries} total={counts?.totalQueries} />,
+        // An engine that returns no sources is not measured, never 0.
+        cited: citationUnmeasured(counts)
+          ? <span className="inline-flex items-center gap-1 text-label-14 text-secondary">{CITATION_NOT_MEASURED.label}<InfoTooltip text={CITATION_NOT_MEASURED.sources} /></span>
+          : <QueryShare count={counts?.citedQueries} total={counts ? counts.totalQueries - (counts.citationNotMeasuredQueries ?? 0) : undefined} />,
+      }))}
+    />
   )
 }
 

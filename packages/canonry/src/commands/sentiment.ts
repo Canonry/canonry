@@ -3,7 +3,7 @@ import type {
   SentimentSummaryRead, SentimentSettingsRead, SentimentBackfillSelection, sentimentSummaryRequestSchema, sentimentJobRequestSchema,
   sentimentSettingsUpdateSchema, sentimentEvidenceRequestSchema, sentimentCompareRequestSchema, sentimentBackfillRequestSchema,
 } from '@canonry/canonry-contracts'
-import { formatPercent, RatioUnits } from '@canonry/canonry-contracts'
+import { formatPercent, plainSentimentQuote, RatioUnits } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, type CliFormat } from '../cli-error.js'
 import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
@@ -112,9 +112,9 @@ export async function showSentimentEvidence(project: string, query: z.infer<type
     console.log(`\n${item.subject.displayName} · ${item.outcome} · ${item.context.provider} · run ${item.runId}`)
     if (item.reason) console.log(item.reason)
     console.log(item.sourceText)
-    for (const quote of item.conclusion) console.log(`Conclusion [${quote.start}:${quote.end}]: ${quote.text}`)
+    for (const quote of item.conclusion) console.log(`Conclusion [${quote.start}:${quote.end}]: ${plainSentimentQuote(quote.text)}`)
     if (item.complaint === null) console.log('Complaint: none selected')
-    else for (const quote of item.complaint) console.log(`Complaint [${quote.start}:${quote.end}]: ${quote.text}`)
+    else for (const quote of item.complaint) console.log(`Complaint [${quote.start}:${quote.end}]: ${plainSentimentQuote(quote.text)}`)
   }
   if (value.nextCursor) console.log(`Next cursor: ${value.nextCursor}`)
 }

@@ -34,6 +34,7 @@ import {
   MENTIONED_KEY,
   normalizeProviderKey,
 } from '../src/lib/visibility-trend-helpers.js'
+import { placeChartLabel } from '../src/lib/chart-label-place.js'
 import { observedInstant, providerSeriesColor } from '../src/components/shared/ChartPrimitives.js'
 import { AINYC_SWEEP_TIMES, ainycMetrics } from './ainyc-visibility-fixture.js'
 import { cancelledSweepBetweenMetrics, removedAndReAddedMetrics, roundTripInsidePointMetrics } from './basket-scenarios-fixture.js'
@@ -70,6 +71,26 @@ function dto(buckets: BrandMetricsDto['buckets']): BrandMetricsDto {
     queryChanges: [],
   }
 }
+
+describe('placeChartLabel', () => {
+  it('keeps a value off a line that runs close or crosses, inside the chart, and above its point when nothing is near', () => {
+    const line = (...ys: number[]) => ys.map((y, index) => ({ x: 100 * index, y }))
+    const place = (own: number[], ...others: number[][]) =>
+      placeChartLabel({ point: line(...own)[1]!, width: 36, own: line(...own), others: others.map(ys => line(...ys)), plot: { top: 0, bottom: 300 } })
+    expect(place([150, 150, 150], [250, 250, 250])).toBe(140)
+    // The other line is just above, or it crosses there from below: the value goes under the point.
+    expect(place([150, 150, 150], [138, 138, 138])).toBe(169)
+    expect(place([150, 150, 150], [220, 142, 60])).toBe(169)
+    // One line close above and one close below: past the nearer of them.
+    expect(place([150, 150, 150], [138, 138, 138], [168, 168, 168])).toBe(128)
+    // The value would leave the chart at the bottom, so it goes past the line above instead.
+    expect(place([292, 292, 292], [280, 280, 280])).toBe(270)
+    // Its own line climbs steeply under the other one: clear of its own line, still on its own side.
+    expect(place([230, 150, 150], [180, 132, 132])).toBeGreaterThan(150)
+    // A steep valley of its own line leaves the value more room below.
+    expect(place([20, 150, 20])).toBe(169)
+  })
+})
 
 describe('buildSelectedTrendRows', () => {
   it('selects the requested signal and rounds plotted values without rounding the underlying rates', () => {

@@ -59,9 +59,10 @@ interface CompetitorIdentity {
  *
  * Citation evidence comes only from source material (`citedDomains` and
  * grounding-source URIs). Mention evidence comes only from `answerText`.
- * Exact written domains are always strong identities. A bare label derived
- * from a domain uses the same specificity floor as project answer mentions,
- * so `ai.com` is recognized when written but the generic word "AI" is not.
+ * Exact written domains are always strong identities. A tracked
+ * competitor's bare domain label counts at the alias floor (3 letters or
+ * digits, `QVX` for `qvx.example`), so `ai.com` is recognized when written
+ * but the generic word "AI" is not.
  * Curated and auto-detected aliases (`{ domain, aliases, autoAliases,
  * blockedAliases }` entries, merged by `competitorIdentityAliases`) are names
  * too, at the alias floor, so "TuneSpoke" marks `spoketuneworks.example` mentioned.

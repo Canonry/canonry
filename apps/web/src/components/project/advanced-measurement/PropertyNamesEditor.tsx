@@ -3,11 +3,9 @@ import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   effectiveBrandNames,
-  measurementTargetNameIssueMessage,
   measurementTargetNameIssues,
   type MeasurementDraftResponse,
   type MeasurementDraftTarget,
-  type MeasurementTargetNameIssue,
 } from '@canonry/canonry-contracts'
 import {
   getApiV1ProjectsByNameMeasurementPlanDraftOptions,
@@ -19,6 +17,7 @@ import { useAccount } from '../../../contexts/account-context.js'
 import { WriteButton } from '../../shared/AccessControls.js'
 import { InfoTooltip } from '../../shared/InfoTooltip.js'
 import { Button } from '../../ui/button.js'
+import { NameIssues } from './NameIssues.js'
 import { advancedMeasurementService, isDraftConflict, type AdvancedMeasurementService } from './service.js'
 
 /**
@@ -37,7 +36,7 @@ export const PROPERTY_NAMES_COPY = {
   cancel: 'Cancel',
   namesHint: 'One name per line.',
   qualifiedHint: 'One per line. Include a name above plus words that identify this specific Property.',
-  qualifiedNote: 'With qualified names set, an answer that uses only a plain name counts as a mention only when it also cites this Property’s own page. Otherwise it is left out as not tied to one property.',
+  qualifiedNote: 'With qualified names set, an answer that uses only a plain name counts as a mention only when it also cites this Property’s own page. Otherwise it is left out as not tied to one property by name.',
   draftOnly: 'Saving changes the draft only. Nothing is measured differently until the setup is published.',
   saved: 'Saved to the draft. Publish the setup to start using these names.',
   pending: 'Name changes are saved in the draft and not published yet.',
@@ -88,17 +87,6 @@ function NameList({ label, names }: { label: string; names: readonly string[] })
         {names.map(name => <li key={name} className="text-label-14 text-secondary">{name}</li>)}
       </ul>
     </div>
-  )
-}
-
-function IssueList({ id, issues }: { id: string; issues: readonly MeasurementTargetNameIssue[] }) {
-  if (issues.length === 0) return null
-  return (
-    <ul id={id} className="mt-2 space-y-1" aria-label="Name warnings">
-      {issues.map(issue => (
-        <li key={`${issue.field}:${issue.index}`} className="text-label-14 text-caution">{measurementTargetNameIssueMessage(issue)}</li>
-      ))}
-    </ul>
   )
 }
 
@@ -330,7 +318,7 @@ export function PropertyNamesSection({
               value={namesText}
               onChange={event => setNamesText(event.target.value)}
             />
-            <IssueList id={`${fieldId}-names-issues`} issues={nameIssues} />
+            <NameIssues id={`${fieldId}-names-issues`} issues={nameIssues} />
             {names.length === 0 ? <p className="mt-2 text-copy-14 text-caution">{PROPERTY_NAMES_COPY.noNames}</p> : null}
           </div>
           <div>
@@ -343,7 +331,7 @@ export function PropertyNamesSection({
               value={qualifiedText}
               onChange={event => setQualifiedText(event.target.value)}
             />
-            <IssueList id={`${fieldId}-qualified-issues`} issues={qualifiedIssues} />
+            <NameIssues id={`${fieldId}-qualified-issues`} issues={qualifiedIssues} />
             <p id={`${fieldId}-qualified-note`} className="mt-2 max-w-3xl text-copy-14 text-secondary">{PROPERTY_NAMES_COPY.qualifiedNote}</p>
           </div>
           <p className="text-copy-14 text-secondary">{PROPERTY_NAMES_COPY.draftOnly}</p>

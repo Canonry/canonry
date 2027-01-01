@@ -71,7 +71,7 @@ export async function addQueries(project: string, queries: string[], format?: st
 export async function replaceQueries(
   project: string,
   queries: string[],
-  opts?: { dryRun?: boolean; format?: string },
+  opts?: { dryRun?: boolean; format?: string; expectedQueries?: string[] },
 ): Promise<void> {
   const client = getClient()
   const isJson = isMachineFormat(opts?.format)
@@ -103,7 +103,7 @@ export async function replaceQueries(
     return
   }
 
-  await client.putQueries(project, queries)
+  await client.putQueries(project, queries, opts?.expectedQueries)
   // A replace stores each query once, trimmed, and drops a blank one.
   const replacedCount = uniqueQueryTexts(queries).length
 

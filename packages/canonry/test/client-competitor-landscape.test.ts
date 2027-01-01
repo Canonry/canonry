@@ -18,7 +18,7 @@ describe('ApiClient competitor landscape reads', () => {
     const client = new ApiClient('https://canonry.test', 'cnry_test', { skipProbe: true })
     const result = await client.getCompetitorLandscape('acme', {
       ...scope, groupBy: 'model', provider: 'gemini', model: 'vendor/model:2026-09+beta',
-      queryClass: 'non-brand', location: 'New York', runId: 'run-1', window: '30d',
+      queryClass: 'non-brand', location: 'New York', runId: 'run-1', window: '30d', namedInstead: 'rival.example',
     })
 
     expect(received?.method).toBe('GET')
@@ -26,7 +26,7 @@ describe('ApiClient competitor landscape reads', () => {
     expect(url.pathname).toBe('/api/v1/projects/acme/analytics/competitors')
     expect(Object.fromEntries(url.searchParams)).toEqual({
       ...scope, groupBy: 'model', provider: 'gemini', model: 'vendor/model:2026-09+beta',
-      queryClass: 'non-brand', location: 'New York', runId: 'run-1', window: '30d',
+      queryClass: 'non-brand', location: 'New York', runId: 'run-1', window: '30d', namedInstead: 'rival.example',
     })
     expect(result).toEqual(payload)
     expect(received?.headers.get('authorization')).toBe('Bearer cnry_test')

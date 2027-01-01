@@ -237,6 +237,11 @@ const ANSWER_SURFACE_NAMES: ReadonlyMap<string, string> = new Map([
   ['bing-aimode', 'Bing AI Mode'],
 ])
 
+/** Whether services share this profile id because it names one public surface, not a mode of their own (`standard`). */
+export function isSharedAnswerSurface(profileId: string): boolean {
+  return ANSWER_SURFACE_NAMES.has(profileId)
+}
+
 /** Service names that word-by-word formatting would misspell, for viewers without the catalog. */
 const ANSWER_SERVICE_NAMES: ReadonlyMap<string, string> = new Map([['dataforseo', 'DataForSEO']])
 

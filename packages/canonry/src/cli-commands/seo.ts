@@ -3,7 +3,7 @@ import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, getString, requirePositional, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
 import {
-  showSeoContext, showSeoStatus, listSeoProfiles, showSeoProfile, setSeoProfile,
+  showSeoContext, showSeoStatus, listSeoProfiles, showSeoProfile, moveSeoProfile, setSeoProfile,
   prepareSeoRefresh, syncSeo, listSeoRuns, showSeoRun, cancelSeoRun,
   showSeoOperatorTask, reconcileSeoTask,
   showSeoOverview, showSeoTrends, showSeoKeywordMetrics, showSeoDomainIntelligence, showSeoRankedKeywords, showSeoCompetitors, showSeoKeywordGaps, showSeoMarketRankings, showSeoMarketSummary,
@@ -23,7 +23,7 @@ function selection(input: CliCommandInput) {
   return result.data
 }
 const rankingOptions = { ...selectionOptions, market: stringOption(), region: stringOption(), outcome: stringOption(), search: stringOption(), sort: stringOption() }
-const rankedKeywordOptions = { ...selectionOptions, search: stringOption(), band: stringOption(), sort: stringOption(), 'by-page': { type: 'boolean' as const } }
+const rankedKeywordOptions = { ...selectionOptions, search: stringOption(), band: stringOption(), move: stringOption(), sort: stringOption(), 'by-page': { type: 'boolean' as const }, 'search-console': { type: 'boolean' as const } }
 const competitorOptions = { ...selectionOptions, sort: stringOption() }
 const gapOptions = { ...competitorOptions, kind: stringOption(), search: stringOption() }
 function competitorSelection(input: CliCommandInput) {
@@ -42,8 +42,10 @@ function rankedKeywordSelection(input: CliCommandInput) {
     ...selection(input),
     q: getString(input.values, 'search'),
     band: getString(input.values, 'band'),
+    move: getString(input.values, 'move'),
     sort: getString(input.values, 'sort'),
     includePages,
+    includeSearchConsole: getBoolean(input.values, 'search-console') ? true : undefined,
   })
   if (!result.success) throw usageError(result.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; '))
   return result.data
@@ -85,10 +87,17 @@ export const SEO_CLI_COMMANDS: readonly CliCommandSpec[] = [
   { path: ['seo', 'profile', 'list'], usage: 'canonry seo profile list <project> [--format json|jsonl]', access: 'stored', run: input => listSeoProfiles(project(input), input.format) },
   { path: ['seo', 'profile', 'show'], usage: 'canonry seo profile show <project> <profile-id> [--format json]', access: 'stored', run: input => showSeoProfile(project(input), id(input), input.format) },
   {
-    path: ['seo', 'profile', 'set'], usage: 'canonry seo profile set <project> <profile-id> --file <json-path|-> [--format json]', access: 'write',
-    help: 'Create or replace the complete profile. JSON includes name, connectionId, capabilities, targets, keywords, locationCode, languageCode, limit and scope. keyword-gaps also requires explicit competitors. Competitor discovery and gaps compare whole domains at project scope; Advanced scope pins expectedPlanRevision. Does not start provider work or change host spending policy.',
-    options: { file: stringOption() },
-    run: input => setSeoProfile(project(input), id(input), requireStringOption(input, 'file', { command: 'seo.profile.set', usage: 'canonry seo profile set <project> <id> --file <json-path|->', message: '--file is required' }), input.format),
+    path: ['seo', 'profile', 'set'], usage: 'canonry seo profile set <project> <profile-id> (--file <json-path|-> [--expect-revision <n>] | --connection <id>) [--format json]', access: 'write',
+    help: 'Create or replace the complete profile. Use --expect-revision with the last read revision or 0 for creation. Omit to replace unconditionally. JSON includes name, connectionId, capabilities, targets, keywords, locationCode, languageCode, limit and scope. keyword-gaps also requires explicit competitors. Competitor discovery and gaps compare whole domains at project scope; Advanced scope pins expectedPlanRevision. Use --connection instead of --file to move the saved profile to another source from seo context, with everything else kept. Does not start provider work or change host spending policy.',
+    options: { file: stringOption(), connection: stringOption(), 'expect-revision': stringOption() },
+    run: input => {
+      const connection = getString(input.values, 'connection')
+      if (connection !== undefined) {
+        if (getString(input.values, 'file') !== undefined || getString(input.values, 'expect-revision') !== undefined) throw usageError('Use --connection on its own, without --file or --expect-revision.')
+        return moveSeoProfile(project(input), id(input), connection, input.format)
+      }
+      return setSeoProfile(project(input), id(input), requireStringOption(input, 'file', { command: 'seo.profile.set', usage: 'canonry seo profile set <project> <id> --file <json-path|->', message: '--file or --connection is required' }), input.format, getString(input.values, 'expect-revision'))
+    },
   },
   {
     path: ['seo', 'refresh-intent'], usage: 'canonry seo refresh-intent <project> <profile-id> [--format json]', access: 'stored',
@@ -122,7 +131,7 @@ export const SEO_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   { path: ['seo', 'keyword-metrics'], usage: 'canonry seo keyword-metrics <project> [--profile-id <id>] [--run-id <id>] [--limit <n>] [--offset <n>] [--format json]', access: 'stored', options: selectionOptions, help: evidenceHelp, run: input => showSeoKeywordMetrics(project(input), selection(input), input.format) },
   { path: ['seo', 'domain-intelligence'], usage: 'canonry seo domain-intelligence <project> [--profile-id <id>] [--run-id <id>] [--limit <n>] [--offset <n>] [--format json]', access: 'stored', options: selectionOptions, help: evidenceHelp, run: input => showSeoDomainIntelligence(project(input), selection(input), input.format) },
-  { path: ['seo', 'ranked-keywords'], usage: 'canonry seo ranked-keywords <project> [--profile-id <id>] [--run-id <id>] [--search <text>] [--band top-3|4-10|11-20|21-plus] [--sort=keyword|-keyword|rank|-rank|volume|-volume|traffic|-traffic|difficulty|-difficulty] [--by-page] [--limit <n>] [--offset <n>] [--format json]', access: 'stored', options: rankedKeywordOptions, help: 'Read saved Google searches your domain ranks for in the SEO database (independent of AI Visibility tracked queries; matching tracked queries are marked). Filter with --search and --band, sort all filtered rows before paging with --sort, and add --by-page for the server-computed per-URL roll-up. Preserve --run-id when paging.', run: input => showSeoRankedKeywords(project(input), rankedKeywordSelection(input), input.format) },
+  { path: ['seo', 'ranked-keywords'], usage: 'canonry seo ranked-keywords <project> [--profile-id <id>] [--run-id <id>] [--search <text>] [--band top-3|4-10|11-20|21-plus] [--move up|down] [--sort=keyword|-keyword|rank|-rank|volume|-volume|traffic|-traffic|difficulty|-difficulty] [--by-page] [--search-console] [--limit <n>] [--offset <n>] [--format json]', access: 'stored', options: rankedKeywordOptions, help: 'Read saved Google searches your domain ranks for in the SEO database (independent of AI Visibility tracked queries; matching tracked queries are marked). Shows the position in the update before, when one compares. Filter with --search, --band and --move, sort all filtered rows before paging with --sort, and add --by-page for the server-computed per-URL roll-up. Add --search-console for the clicks and times shown Search Console counted for each search. Preserve --run-id when paging.', run: input => showSeoRankedKeywords(project(input), rankedKeywordSelection(input), input.format) },
   { path: ['seo', 'competitors'], usage: 'canonry seo competitors <project> [--profile-id <id>] [--run-id <id>] [--sort=domain|-domain|shared|-shared|position|-position|traffic|-traffic] [--limit <n>] [--offset <n>] [--format json]', access: 'stored', options: competitorOptions, help: 'Read saved organic competitor discovery for whole domains. Preserves target, locale and source date. Discovery does not pin rivals or start provider work. Sorts all saved rows before paging, with missing values last in either direction. Omitted sort preserves source order; use --sort=-shared for descending counts. Keep --run-id and sort fixed when paging.', run: input => showSeoCompetitors(project(input), competitorSelection(input), input.format) },
   { path: ['seo', 'keyword-gaps'], usage: 'canonry seo keyword-gaps <project> [--profile-id <id>] [--run-id <id>] [--kind shared|missing|outranked] [--search <text>] [--sort=keyword|-keyword|kind|-kind|target-rank|-target-rank|competitor-rank|-competitor-rank|rank-gap|-rank-gap|volume|-volume] [--limit <n>] [--offset <n>] [--format json]', access: 'stored', options: gapOptions, help: 'Read saved whole-domain organic search comparisons. shared includes searches where both domains rank, including outranked; missing means the source database has a rival rank and no target rank; outranked means the rival ranks higher. Rank gap is target rank minus rival rank, or unavailable without both. Filter with --kind and --search; --sort orders all filtered rows before paging, with missing values last in either direction. Omitted sort preserves source order; use --sort=-volume for descending demand. Reads never start provider work. Preserve --run-id and sort when paging.', run: input => showSeoKeywordGaps(project(input), gapSelection(input), input.format) },
   {

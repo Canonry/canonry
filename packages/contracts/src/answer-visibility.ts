@@ -23,9 +23,10 @@ export const MIN_DOMAIN_BRAND_KEY_LENGTH = 4
  * column and this metric report different mention counts for the same run.
  *
  * Operator-curated aliases (project aliases, competitor aliases) take this
- * floor; a label DERIVED from a domain takes the stricter
- * `MIN_DOMAIN_BRAND_KEY_LENGTH`, so a 3-letter brand counts only once someone
- * approved it.
+ * floor, and so does a tracked competitor's domain label: adding the domain as
+ * a competitor approved it, and share of voice and By brand must count the
+ * same names. Other labels DERIVED from a domain (the project's own, a cited
+ * domain no one added) take the stricter `MIN_DOMAIN_BRAND_KEY_LENGTH`.
  */
 export const MIN_BRAND_ALIAS_KEY_LENGTH = 3
 

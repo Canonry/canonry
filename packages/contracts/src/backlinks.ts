@@ -85,8 +85,25 @@ export const backlinkSummaryDtoSchema = z.object({
   // can show "N hidden" hints without re-deriving them.
   excludedLinkingDomains: z.number().int().optional(),
   excludedHosts: z.number().int().optional(),
+  // Optional 0..100 log-scale Common Crawl rank score; null when ranks were not read.
+  domainAuthority: z.number().int().min(0).max(100).nullable().optional(),
 })
 export type BacklinkSummaryDto = z.infer<typeof backlinkSummaryDtoSchema>
+
+export const backlinkDomainChangeFilterSchema = z.enum(['all', 'new', 'gone'])
+export type BacklinkDomainChangeFilter = z.infer<typeof backlinkDomainChangeFilterSchema>
+export const BacklinkDomainChangeFilters = backlinkDomainChangeFilterSchema.enum
+
+export const backlinkDomainsQuerySchema = z.object({
+  limit: z.string().optional(),
+  offset: z.string().optional(),
+  release: z.string().optional(),
+  excludeCrawlers: z.string().optional(),
+  source: z.string().optional(),
+  q: z.string().optional(),
+  change: backlinkDomainChangeFilterSchema.optional(),
+})
+export type BacklinkDomainsQuery = z.infer<typeof backlinkDomainsQuerySchema>
 
 export const backlinkListResponseSchema = z.object({
   source: backlinkSourceSchema,
@@ -103,6 +120,7 @@ export const backlinkHistoryEntrySchema = z.object({
   top10HostsShare: z.string(),
   queriedAt: z.string(),
   source: backlinkSourceSchema,
+  domainAuthority: z.number().int().min(0).max(100).nullable().optional(),
 })
 export type BacklinkHistoryEntry = z.infer<typeof backlinkHistoryEntrySchema>
 

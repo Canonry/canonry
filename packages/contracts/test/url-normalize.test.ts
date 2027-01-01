@@ -12,6 +12,7 @@ import {
   normalizeHostname,
   redactUrlPrivateFields,
   registrableDomain,
+  repeatsAddress,
   textContainsDomain,
   URL_PATH_NORMALIZATION_VERSION,
 } from '../src/url-normalize.js'
@@ -88,6 +89,12 @@ describe('domain identity', () => {
     expect(competitorLabelFromDomain('news.bbc.co.uk')).toBe('bbc')
     expect(competitorLabelFromDomain('localhost')).toBe('localhost')
     expect(competitorLabelFromDomain('10.0.0.1')).toBe('10.0.0.1')
+  })
+
+  it('tells a name that only repeats the address, with or without its ending', () => {
+    for (const name of ['rivalhomes.example', 'rivalhomes', ' rivalhomes ']) expect(repeatsAddress('www.rivalhomes.example', name)).toBe(true)
+    expect(repeatsAddress('offers.rivalhomes.example', 'offers.rivalhomes.example')).toBe(true)
+    for (const name of ['RivalHomes', 'Rival Homes', '']) expect(repeatsAddress('rivalhomes.example', name)).toBe(false)
   })
 
   it('normalizes configured hosts on either side before testing domain membership', () => {

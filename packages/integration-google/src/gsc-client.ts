@@ -2,9 +2,10 @@ import { GSC_API_BASE, URL_INSPECTION_API, GSC_MAX_ROWS_PER_REQUEST, INDEXING_AP
 import {
   describeFetchError, gscPlatformPropertyIdSchema, GscReportDimensions, GscReportScopes, gscReportValidationError,
   inclusiveDayCount, isRetryableHttpError, retryAfterDelayMs, withRetry,
-  type GscReportParams,
+  type GscReportBreakdown, type GscReportParams,
 } from '@canonry/canonry-contracts'
 import type {
+  GscReportBreakdownRow,
   GscReportResponse,
   GscSite,
   GscSitemap,
@@ -223,23 +224,67 @@ function matchesReportScope(
   return finitePosition === undefined || (scope !== GscReportScopes.generativeAi && finitePosition)
 }
 
-function isReportPage(data: unknown, { dimension, scope, limit }: FetchGscReportOptions): data is GscReportResponse {
+function isReportPage(
+  data: unknown, scope: FetchGscReportOptions['scope'], keyCount: number, rowLimit: number,
+): data is GscReportResponse {
   if (!data || typeof data !== 'object' || Array.isArray(data) || 'error' in data) return false
   if ('responseAggregationType' in data && typeof data.responseAggregationType !== 'string') return false
   // Google omits rows when a property has no impressions for the requested scope.
   if (!('rows' in data)) return true
-  const grouped = dimension !== GscReportDimensions.total
-  if (!Array.isArray(data.rows) || data.rows.length > reportRowLimit(dimension, limit)) return false
+  if (!Array.isArray(data.rows) || data.rows.length > rowLimit) return false
   return data.rows.every((row: unknown) =>
     typeof row === 'object' && row !== null
     && 'clicks' in row && typeof row.clicks === 'number' && Number.isFinite(row.clicks) && row.clicks >= 0
     && 'impressions' in row && typeof row.impressions === 'number' && Number.isFinite(row.impressions) && row.impressions >= 0
     && 'ctr' in row && typeof row.ctr === 'number' && row.ctr >= 0 && row.ctr <= 1
     && matchesReportScope(scope, 'position' in row ? Number.isFinite(row.position) : undefined)
-    && (grouped
-      ? 'keys' in row && Array.isArray(row.keys) && row.keys.length === 1 && typeof row.keys[0] === 'string'
-      : !('keys' in row) || (Array.isArray(row.keys) && row.keys.length === 0)),
+    // Totals come without keys.
+    && ('keys' in row
+      ? Array.isArray(row.keys) && row.keys.length === keyCount && row.keys.every(key => typeof key === 'string')
+      : keyCount === 0),
   )
+}
+
+/** One checked page of finalized results. A malformed answer throws, so it can never read as an empty report. */
+async function queryGscReport(
+  accessToken: string,
+  siteUrl: string,
+  { startDate, endDate, type, scope, dimension, limit, offset }: FetchGscReportOptions,
+  byDay = false,
+): Promise<GscReportResponse> {
+  const dimensions = [
+    ...(byDay ? [GscReportDimensions.date] : []),
+    ...(dimension === GscReportDimensions.total ? [] : [dimension]),
+  ]
+  const data = await withRetry(() => gscFetchJson<unknown>(
+    accessToken,
+    `${GSC_API_BASE}/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`,
+    { method: 'POST', body: { startDate, endDate, type, scope, dimensions, rowLimit: limit, startRow: offset } },
+  ), {
+    isRetryable: isRetryableHttpError,
+    computeDelayMs: (_attempt, err, defaultMs) => retryAfterDelayMs(err) ?? defaultMs,
+  })
+  if (!isReportPage(data, scope, dimensions.length, reportRowLimit(dimension, limit))) {
+    throw new GoogleApiError('Invalid Search Analytics report from Google', 502)
+  }
+  return data
+}
+
+type GscReportSelection = Pick<FetchGscReportOptions, 'startDate' | 'endDate' | 'type' | 'scope'>
+
+function validateReport(
+  accessToken: string, siteUrl: string, opts: GscReportSelection & Pick<FetchGscReportOptions, 'dimension'>,
+): void {
+  validateAccessToken(accessToken)
+  if (!gscPlatformPropertyIdSchema.safeParse(siteUrl).success) validateSiteUrl(siteUrl)
+  validateDate(opts.startDate, 'startDate')
+  validateDate(opts.endDate, 'endDate')
+  const invalid = gscReportValidationError(opts)
+  if (invalid) throw new GoogleApiError(invalid, 400)
+}
+
+function isReportDate(date: string | undefined, { startDate, endDate }: GscReportSelection): boolean {
+  return date !== undefined && date >= startDate && date <= endDate && inclusiveDayCount(date, date) !== null
 }
 
 /** One page of finalized results, separate from the website sync's query and position requirements. */
@@ -248,41 +293,43 @@ export async function fetchGscReport(
   siteUrl: string,
   opts: FetchGscReportOptions,
 ): Promise<GscReportResponse> {
-  validateAccessToken(accessToken)
-  if (!gscPlatformPropertyIdSchema.safeParse(siteUrl).success) validateSiteUrl(siteUrl)
-  validateDate(opts.startDate, 'startDate')
-  validateDate(opts.endDate, 'endDate')
-  const invalid = gscReportValidationError(opts)
-  if (invalid) throw new GoogleApiError(invalid, 400)
-
-  const url = `${GSC_API_BASE}/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`
-  const body = {
-    startDate: opts.startDate,
-    endDate: opts.endDate,
-    type: opts.type,
-    scope: opts.scope,
-    dimensions: opts.dimension === GscReportDimensions.total ? [] : [opts.dimension],
-    rowLimit: opts.limit,
-    startRow: opts.offset,
-  }
-  const data = await withRetry(() => gscFetchJson<unknown>(accessToken, url, { method: 'POST', body }), {
-    isRetryable: isRetryableHttpError,
-    computeDelayMs: (_attempt, err, defaultMs) => retryAfterDelayMs(err) ?? defaultMs,
-  })
-  if (!isReportPage(data, opts)) {
-    throw new GoogleApiError('Invalid Search Analytics report from Google', 502)
-  }
+  validateReport(accessToken, siteUrl, opts)
+  const data = await queryGscReport(accessToken, siteUrl, opts)
   if (opts.dimension === GscReportDimensions.date) {
-    const seen = new Set<string>()
-    for (const row of data.rows ?? []) {
-      const date = row.keys?.[0]
-      if (!date || date < opts.startDate || date > opts.endDate || !inclusiveDayCount(date, date) || seen.has(date)) {
-        throw new GoogleApiError('Invalid daily Search Analytics data from Google', 502)
-      }
-      seen.add(date)
+    const dates = (data.rows ?? []).map(row => row.keys?.[0])
+    if (!dates.every(date => isReportDate(date, opts)) || new Set(dates).size < dates.length) {
+      throw new GoogleApiError('Invalid daily Search Analytics data from Google', 502)
     }
   }
   return data
+}
+
+export interface FetchGscReportBreakdownOptions extends GscReportSelection {
+  dimension: GscReportBreakdown
+  /** Runs before each page's request. A sync passes its run check: throwing stops paging. */
+  beforeRequest?: () => void
+}
+
+/** The pages, countries or devices of every day in a report, all of them, for a sync to store. */
+export async function fetchGscReportBreakdown(
+  accessToken: string,
+  siteUrl: string,
+  opts: FetchGscReportBreakdownOptions,
+): Promise<GscReportBreakdownRow[]> {
+  validateReport(accessToken, siteUrl, opts)
+  const all: GscReportBreakdownRow[] = []
+  for (;;) {
+    opts.beforeRequest?.()
+    const offset = all.length
+    const { rows = [] } = await queryGscReport(accessToken, siteUrl, { ...opts, limit: searchAnalyticsRowLimit(offset), offset }, true)
+    const done = isLastSearchAnalyticsPage(siteUrl, offset, rows.length)
+    for (const { keys, clicks, impressions, position } of rows) {
+      const [date, value] = keys!
+      if (!isReportDate(date, opts)) throw new GoogleApiError('Invalid daily Search Analytics data from Google', 502)
+      all.push({ date: date!, value: value!, clicks, impressions, position: position ?? null })
+    }
+    if (done) return all
+  }
 }
 
 export interface FetchSearchAnalyticsOptions {
@@ -302,6 +349,21 @@ function searchAnalyticsPage(offset: number, received: number): 'done' | 'more' 
   return received < GSC_MAX_ROWS_PER_REQUEST ? 'done' : 'more'
 }
 
+function searchAnalyticsRowLimit(startRow: number): number {
+  return startRow >= GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES ? 1 : GSC_MAX_ROWS_PER_REQUEST
+}
+
+/** Whether a sync has every row of a report now. Throws when Google has more than a sync reads. */
+function isLastSearchAnalyticsPage(siteUrl: string, startRow: number, received: number): boolean {
+  const action = searchAnalyticsPage(startRow, received)
+  if (action === 'overflow') {
+    const maxRows = GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES
+    gscClientLog('error', 'pagination.safety-limit', { siteUrl, startRow, maxRows })
+    throw new GoogleApiError(`Search Console returned more than ${maxRows} rows. Sync a shorter date range.`, 502)
+  }
+  return action === 'done'
+}
+
 export async function fetchSearchAnalytics(
   accessToken: string,
   siteUrl: string,
@@ -316,13 +378,12 @@ export async function fetchSearchAnalytics(
   const dimensions = opts.dimensions ?? ['query', 'page', 'country', 'device', 'date']
 
   for (;;) {
-    const atLimit = startRow >= GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES
     opts.beforeRequest?.()
     const requestBody: GscSearchAnalyticsRequest = {
       startDate: opts.startDate,
       endDate: opts.endDate,
       dimensions,
-      rowLimit: atLimit ? 1 : GSC_MAX_ROWS_PER_REQUEST,
+      rowLimit: searchAnalyticsRowLimit(startRow),
       startRow,
     }
 
@@ -343,14 +404,9 @@ export async function fetchSearchAnalytics(
     )
 
     const rows = data.rows ?? []
-    const action = searchAnalyticsPage(startRow, rows.length)
-    if (action === 'overflow') {
-      const maxRows = GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES
-      gscClientLog('error', 'pagination.safety-limit', { siteUrl, startRow, maxRows })
-      throw new GoogleApiError(`Search Console returned more than ${maxRows} rows. Sync a shorter date range.`, 502)
-    }
+    const done = isLastSearchAnalyticsPage(siteUrl, startRow, rows.length)
     allRows.push(...rows)
-    if (action === 'done') break
+    if (done) break
     startRow += rows.length
   }
 

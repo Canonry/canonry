@@ -6,7 +6,7 @@ import {
  projects, runs,
   gscSearchData, gscQueryDailyTotals, gscDailyTotals,
 } from '@canonry/canonry-db'
-import { AppError, gscQueryTotalsDtoSchema, type GscQueryTotalRow, type GscQueryTotalsDto } from '@canonry/canonry-contracts'
+import { AppError, gscQueryPagesDtoSchema, gscQueryTotalsDtoSchema, type GscQueryTotalRow, type GscQueryTotalsDto } from '@canonry/canonry-contracts'
 import { googleRoutes } from '../src/google.js'
 
 /**
@@ -352,5 +352,37 @@ describe('googleRoutes: GET /projects/:name/google/gsc/query-totals', () => {
     const res = await get(JULY, 'no-such-project')
     expect(res.statusCode).toBe(404)
     expect(res.json().error.code).toBe('NOT_FOUND')
+  })
+
+  it('gives one row per query and page, with the position weighted and every filter counted', async () => {
+    seedPage('2026-07-01', 'roof repair', 'https://widgets.example.com/repair', 3, 30, '2')
+    seedPage('2026-07-02', 'roof repair', 'https://widgets.example.com/repair', 1, 10, '6')
+    seedPage('2026-07-02', 'roof repair', 'https://widgets.example.com/blog', 0, 5, '14')
+    seedPage('2026-07-02', 'metal roofs', 'https://widgets.example.com/metal_roofs', 4, 8, '9')
+    seedPage('2026-08-01', 'roof repair', 'https://widgets.example.com/repair', 9, 9, '1')
+    seedPage('2026-07-02', 'roof repair', 'https://gadgets.example.com/', 50, 50, '1', otherProjectId)
+    const pairs = async (query: string) => {
+      const res = await context.app.inject({ method: 'GET', url: `/projects/widgets/google/gsc/query-pages?${JULY}${query}` })
+      expect(res.statusCode).toBe(200)
+      return gscQueryPagesDtoSchema.parse(res.json())
+    }
+
+    const all = await pairs('')
+    // Equal clicks fall to the times shown.
+    expect(all.rows).toEqual([
+      { query: 'roof repair', page: 'https://widgets.example.com/repair', clicks: 4, impressions: 40, ctr: 0.1, position: 3, days: 2 },
+      { query: 'metal roofs', page: 'https://widgets.example.com/metal_roofs', clicks: 4, impressions: 8, ctr: 0.5, position: 9, days: 1 },
+      { query: 'roof repair', page: 'https://widgets.example.com/blog', clicks: 0, impressions: 5, ctr: 0, position: 14, days: 1 },
+    ])
+    expect(all).toMatchObject({ totalMatching: 3, truncated: false, window: { startDate: '2026-07-01', endDate: '2026-07-31' } })
+
+    expect(await pairs('&limit=1&offset=1')).toMatchObject({ rows: [{ query: 'metal roofs' }], totalMatching: 3, truncated: true })
+    // An underscore is a letter in the address, not a wildcard.
+    expect((await pairs('&page=l_r')).rows.map(row => row.query)).toEqual(['metal roofs'])
+    expect((await pairs('&query=repair&position=top-3')).rows.map(row => row.page)).toEqual(['https://widgets.example.com/repair'])
+    expect(await pairs('&position=top-10')).toMatchObject({ totalMatching: 2 })
+    expect((await pairs('&position=beyond-10')).rows.map(row => row.page)).toEqual(['https://widgets.example.com/blog'])
+    const refused = await context.app.inject({ method: 'GET', url: '/projects/widgets/google/gsc/query-pages?position=first' })
+    expect(refused.statusCode).toBe(400)
   })
 })

@@ -31,6 +31,7 @@ import {
   type TrendCardFigure,
   type TrendCardGroup,
 } from '../src/components/shared/TrendCard.js'
+import { pinClockIn2026 } from './date-display.js'
 
 const days = (values: Array<number | null>) => values.map((current, index) => ({ date: `2026-10-0${index + 1}`, current }))
 
@@ -66,6 +67,7 @@ function SingleCard({ groups, initial = 'sessions', withPrevious = false }: { gr
 
 describe('TrendCard, one figure charted at a time', () => {
   test('selection skips unavailable figures and keeps the active chart and table aligned', () => {
+    pinClockIn2026()
     render(<SingleCard groups={[{ key: 'traffic', figures: figures() }]} />)
 
     // A tab list holds tabs only, so the plain number sits in it as a tab that cannot be chosen.
@@ -105,7 +107,7 @@ describe('TrendCard, one figure charted at a time', () => {
 
     expect(JSON.parse(screen.getByTestId('trend-chart').getAttribute('data-rows')!)).toEqual(days([10, 12, 15]))
     const table = screen.getByRole('table')
-    expect(within(table).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['Oct 1, 2026', 'Oct 2, 2026', 'Oct 3, 2026'])
+    expect(within(table).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['Oct 1', 'Oct 2', 'Oct 3'])
     expect(screen.getByRole('img').getAttribute('aria-label')).toBe('Sessions per day, last 3 days')
     expect(screen.getByText('Oct 1 to Oct 3, 2026')).toBeTruthy()
   })
@@ -249,8 +251,9 @@ describe('trend card helpers', () => {
   })
 
   test('a span that crosses a year names both years', () => {
-    // The same-year span ("Jul 13 to Jul 19, 2026") is pinned where the cards render it.
-    expect(trendSpanLabel({ date: '2025-12-20' }, { date: '2026-01-05' })).toBe('Dec 20, 2025 to Jan 5, 2026')
+    pinClockIn2026()
+    // The same-year span ("Jul 13 to Jul 19") is pinned where the cards render it.
+    expect(trendSpanLabel({ date: '2025-12-20' }, { date: '2026-01-05' })).toBe('Dec 20, 2025 to Jan 5')
   })
 
   test('no change and a note read as words too', () => {

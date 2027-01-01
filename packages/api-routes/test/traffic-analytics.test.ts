@@ -146,7 +146,7 @@ describe('GET /projects/:name/traffic/analytics', () => {
     const zero = { current: 0, prior: 0, deltaPct: null }
     expect(activity).toEqual({
       windowStart: daysAgo(30), windowEnd: NOW, coverageStart: null, priorWindowComplete: false, aiReferralCountingChangedAt: null, aiUserFetchCountingChangedAt: null, hasData: false,
-      verifiedCrawlerHits: zero, unverifiedCrawlerHits: zero, aiUserFetchHits: zero,
+      verifiedCrawlerHits: zero, unverifiedCrawlerHits: zero, aiUserFetchHits: zero, aiUserFetchLikelyFakeHits: 0,
       referralArrivals: zero, referralRedirects: 0,
       referralArrivalsByClass: { paid: zero, organic: zero, unclassified: zero },
       referralArrivalsClassSummary: '', byOperator: [], topCrawledPaths: [],

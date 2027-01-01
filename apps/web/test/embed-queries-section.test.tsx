@@ -108,7 +108,7 @@ async function typeAndAdd(text: string) {
 test('shows the query count, adds a query with one review and save, then clears the field', async () => {
   renderSection()
   expect(await screen.findByText('best hvac company in denver')).toBeTruthy()
-  expect(screen.getByText('3 of 10 queries')).toBeTruthy()
+  expect(screen.getByText(EMBED_QUERIES_COPY.count(3, 10))).toBeTruthy()
   expect(screen.getByText(/New queries show results after the next check/)).toBeTruthy()
   expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(3)
 
@@ -124,7 +124,7 @@ test('shows the query count, adds a query with one review and save, then clears 
   })
   expect(save!.body).toMatchObject({ previewToken: TOKEN, reviewedAt: REVIEWED_AT, expectedWorkspaceVersion: VERSION_A })
   await waitFor(() => expect(input().value).toBe(''))
-  expect(screen.getByText('4 of 10 queries')).toBeTruthy()
+  expect(screen.getByText(EMBED_QUERIES_COPY.count(4, 10))).toBeTruthy()
   expect(window.sessionStorage.getItem('canonry:embed-query-draft:summit')).toBeNull()
 })
 

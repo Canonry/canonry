@@ -2,7 +2,7 @@
 
 [DataForSEO](https://docs.dataforseo.com/v3/ai_optimization/overview/) asks ChatGPT, Gemini or Google AI Mode your tracked query and returns the answer a logged-out visitor sees. It is one of the [search answer services](../answer-services.md), so everything on that page applies here.
 
-The login saved here is for AI answers only. [SEO data](../../seo-data.md) keeps its own connection, so save the login in both places when you use both.
+The same DataForSEO account can also supply [SEO data](../../seo-data.md#one-account-for-seo-data-and-ai-answers).
 
 ## Setup
 

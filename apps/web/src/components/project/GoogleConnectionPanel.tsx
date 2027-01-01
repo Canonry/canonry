@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { getApiV1ProjectsByNameGoogleConnectionsByTypeSignInsOptions } from '@canonry/canonry-api-client/react-query'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { GoogleApps, RunStatuses, formatRunErrorOneLine, isSitemapOwnedByProperty, type GoogleApp, type GoogleReusableSignIn } from '@canonry/canonry-contracts'
+import { GoogleApps, RunStatuses, formatRunErrorOneLine, isGscPlatformProperty, isSitemapOwnedByProperty, type GoogleApp, type GoogleReusableSignIn } from '@canonry/canonry-contracts'
 
 import { connectGa, fetchGaProperties, fetchGoogleProperties, getPublicBase, heyClient, isEmbed, isPublicDemo, reuseGoogleSignIn, saveGoogleProperty, shouldShowDashboardLocalAgentSetup, triggerGaSync, triggerGscSync } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
@@ -12,16 +12,20 @@ import { asyncHandler } from '../../lib/async-handler.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { googleAgentPrompt } from '../../lib/google-agent-prompt.js'
 import { googleSignInApp } from '../../lib/google-sign-in.js'
+import { trackRun } from '../../lib/run-tracker-store.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { invalidateQueriesForRunKind } from '../../queries/run-invalidations.js'
 import { GoogleOAuthConfigForm } from '../settings/GoogleOAuthConfigForm.js'
 import { CopyPrompt } from '../shared/CopyPrompt.js'
 import { GoogleMark } from '../shared/GoogleMark.js'
+import { Field } from '../shared/SettingRows.js'
 import { ManualOption, SetUpYourselfList } from '../shared/SetUpYourself.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { Button } from '../ui/button.js'
 import { Ga4ServiceAccountForm } from './Ga4ServiceAccountForm.js'
 
 export const GOOGLE_SOURCES: readonly GoogleSource[] = ['gsc', 'ga4']
+export const SEARCH_CONSOLE_ONLY: readonly GoogleSource[] = ['gsc']
 export const ANALYTICS_ONLY: readonly GoogleSource[] = ['ga4']
 
 const SOURCE_COPY = {
@@ -44,7 +48,8 @@ function searchPropertyCoversSite(siteUrl: string, domain: string): boolean {
 async function readProperties(source: GoogleSource, projectName: string, domain: string | undefined): Promise<PropertyChoice[]> {
   if (source === 'gsc') {
     const { sites } = await fetchGoogleProperties(projectName)
-    return sites.map(({ siteUrl }) => ({
+    // A YouTube channel or another social account can never be the project's website.
+    return sites.filter(({ siteUrl }) => !isGscPlatformProperty(siteUrl)).map(({ siteUrl }) => ({
       id: siteUrl,
       label: siteUrl.replace(/^sc-domain:/, ''),
       matches: domain !== undefined && searchPropertyCoversSite(siteUrl, domain),
@@ -62,13 +67,15 @@ async function readProperties(source: GoogleSource, projectName: string, domain:
  * One place to connect a project's Google data: sign in, choose the property, sync.
  * Your own Google Cloud project, or an agent that does it, sits below, closed until someone asks for it.
  */
-export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SOURCES, ownAppForm = true, onConnected }: {
+export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SOURCES, ownAppForm = true, agentPrompt = true, onConnected }: {
   projectName: string
   /** The project's website, to suggest the property that covers it. */
   domain?: string
   sources?: readonly GoogleSource[]
   /** False where the page has its own row for your own Google app (Settings). */
   ownAppForm?: boolean
+  /** False where the setting around it already has a prompt for the person's agent. */
+  agentPrompt?: boolean
   onConnected?: () => void
 }) {
   const allowed = useCanConnectGoogle()
@@ -79,22 +86,24 @@ export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SO
     return (
       <div role="alert" className="flex flex-wrap items-center gap-3">
         <p className="text-copy-14 text-negative">Could not load Google connections.</p>
-        <Button type="button" variant="outline" size="sm" onClick={() => { void google.refresh() }}>Retry</Button>
+        <Button type="button" variant="outline" size="lg" onClick={() => { void google.refresh() }}>Retry</Button>
       </div>
     )
   }
   const oneClick = sources.some(source => googleSignInApp(google.settings, source) === GoogleApps.canonry)
   const unavailable = sources.every(source => googleSignInApp(google.settings, source) === null)
   const toConnect = google.sources.filter(state => state.property === null).map(state => state.source)
+  const analytics = google.sources.find(state => state.source === 'ga4')
   return (
     <div>
-      <ul className="divide-y divide-default">
+      <ul className="divide-y divide-(--line-row)">
         {google.sources.map(state => (
           <GoogleSourceRow
             key={state.source}
             state={state}
             projectName={projectName}
             domain={domain}
+            named={sources.length > 1}
             app={googleSignInApp(google.settings, state.source)}
             refresh={google.refresh}
             onConnected={onConnected}
@@ -102,13 +111,13 @@ export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SO
         ))}
       </ul>
       {oneClick && !google.connected && (
-        <p className="mt-2 max-w-prose text-copy-13 text-secondary">
+        <p className="mt-3 text-copy-14 text-secondary">
           Read-only access. Sign-in goes through connect.canonry.ai.{' '}
           <a href="https://canonry.ai/privacy" target="_blank" rel="noreferrer" className="text-link hover:underline">Privacy</a>
         </p>
       )}
       {unavailable && (
-        <p className="mt-2 max-w-prose text-copy-14 text-secondary">
+        <p className="mt-3 max-w-[640px] text-copy-14 text-secondary">
           {google.settings?.builtInSources?.length
             ? 'One-click sign-in works at an https address, or at localhost on the computer that runs Canonry. Open Canonry there, or use your own Google Cloud project.'
             : 'One-click sign-in is turned off on this server. Use your own Google Cloud project.'}
@@ -117,8 +126,8 @@ export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SO
       <SetUpYourself
         projectName={projectName}
         ownApp={ownAppForm ? { saved: google.settings?.configured === true } : null}
-        serviceAccount={google.sources.some(state => state.source === 'ga4' && state.property === null)}
-        prompt={toConnect.length === 0 ? null : googleAgentPrompt({
+        serviceAccount={analytics?.property === null ? { revision: analytics.revision } : null}
+        prompt={!agentPrompt || toConnect.length === 0 ? null : googleAgentPrompt({
           projectName,
           domain,
           sources: toConnect,
@@ -133,15 +142,17 @@ export function GoogleConnectionPanel({ projectName, domain, sources = GOOGLE_SO
   )
 }
 
-function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected }: {
+function GoogleSourceRow({ state, projectName, domain, named, app, refresh, onConnected }: {
   state: GoogleSourceState
   projectName: string
   domain: string | undefined
+  /** False where this is the only source, so the page or the setting around it already names it. */
+  named: boolean
   app: GoogleApp | null
   refresh: () => Promise<GoogleSourceState[]>
   onConnected?: () => void
 }) {
-  const { source, signedIn, property } = state
+  const { source, signedIn, property, revision } = state
   const copy = SOURCE_COPY[source]
   const queryClient = useQueryClient()
   const selectId = useId()
@@ -211,13 +222,17 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
 
   const connectAndSync = (choice: string | null) => attempt('syncing', 'Could not connect or sync.', async () => {
     if (choice !== null) {
-      await (source === 'gsc' ? saveGoogleProperty(projectName, 'gsc', choice) : connectGa(projectName, { propertyId: choice }))
-      await refresh()
+      // After a refusal, someone else may have connected a property, so the saved state is read again too.
+      try {
+        await (source === 'gsc' ? saveGoogleProperty(projectName, 'gsc', choice) : connectGa(projectName, { propertyId: choice, expectedRevision: revision }))
+      } finally { await refresh() }
     }
     const { queryKey } = latestGoogleSyncOptions(projectName, source)
     if (source === 'gsc') {
       // Search Console answers with a queued run, Analytics once its sync is done.
       const run = await triggerGscSync(projectName)
+      // Followed to its end wherever the person goes next.
+      trackRun({ id: run.id, projectId: run.projectId, kind: run.kind, projectLabel: projectName, sourceAction: 'gsc-sync' })
       await queryClient.cancelQueries({ queryKey })
       queryClient.setQueryData(queryKey, [run])
     } else {
@@ -225,7 +240,7 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
         await triggerGaSync(projectName)
         setNotice('Sync finished.')
       } finally {
-        await queryClient.invalidateQueries({ queryKey })
+        invalidateQueriesForRunKind(queryClient, GOOGLE_SYNC_KINDS.ga4, projectName)
       }
     }
     await invalidateProjectQueryDomain(queryClient, source === 'gsc' ? 'google' : 'ga')
@@ -237,15 +252,15 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
     action = (
       <>
         <ToneBadge tone="positive">Connected</ToneBadge>
-        <Button type="button" variant="outline" size="sm" disabled={busy !== null || syncing} onClick={asyncHandler(() => connectAndSync(null))}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
+        <Button type="button" variant="outline" size="lg" disabled={busy !== null || syncing} onClick={asyncHandler(() => connectAndSync(null))}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
       </>
     )
   } else if (signedIn && !choices) {
-    action = <Button type="button" variant="secondary" size="sm" disabled={busy !== null} onClick={asyncHandler(listProperties)}>{busy === 'listing' ? 'Reading properties…' : 'Choose property'}</Button>
+    action = <Button type="button" variant="secondary" size="lg" disabled={busy !== null} onClick={asyncHandler(listProperties)}>{busy === 'listing' ? 'Reading properties…' : 'Choose property'}</Button>
   } else if (!signedIn && app) {
     const label = busy === 'signing-in' ? 'Waiting for Google…' : 'Sign in with Google'
     action = (
-      <Button type="button" variant="secondary" aria-label={`${label} for ${copy.name}`} disabled={busy !== null} onClick={asyncHandler(signIn)}>
+      <Button type="button" variant="secondary" size="lg" aria-label={`${label} for ${copy.name}`} disabled={busy !== null} onClick={asyncHandler(signIn)}>
         <GoogleMark />
         {label}
       </Button>
@@ -256,37 +271,36 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
     <li className="py-4 first:pt-0">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div className="min-w-0 grow basis-52">
-          <p className="text-label-14-strong text-heading">{copy.name}</p>
+          {named && <p className="text-copy-15-strong text-primary">{copy.name}</p>}
           {property === null
-            ? <p className="mt-0.5 text-copy-14 text-secondary">{copy.purpose}</p>
+            ? <p className="text-copy-14 text-secondary">{copy.purpose}</p>
             : (
-              <p className="mt-0.5 break-words text-copy-14 text-secondary">
+              <p className="break-words text-copy-14 text-secondary">
                 {source === 'gsc' ? property.replace(/^sc-domain:/, '') : `Property ${property}`}
                 {' · '}
                 <Link to={copy.report} params={{ projectName }} className="text-link hover:underline">Open report</Link>
               </p>
             )}
         </div>
-        {action && <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:flex-1">{action}</div>}
+        {action && <div className="flex shrink-0 flex-wrap items-center gap-3 max-sm:w-full max-sm:[&>button]:flex-1">{action}</div>}
       </div>
       {property === null && choices && (
         choices.length > 0 ? (
-          <div className="mt-3 flex flex-wrap items-end gap-2">
-            <div className="min-w-0 grow basis-64">
-              <label htmlFor={selectId} className="block text-label-13 text-secondary">{copy.property}</label>
-              <select id={selectId} className="setup-input mt-1 h-9 w-full py-0" value={selected} disabled={busy !== null} onChange={event => setSelected(event.target.value)}>
+          <div className="mt-4 flex flex-wrap items-end gap-3">
+            <Field label={copy.property} htmlFor={selectId} className="w-auto min-w-0 grow basis-64">
+              <select id={selectId} value={selected} disabled={busy !== null} onChange={event => setSelected(event.target.value)}>
                 <option value="">Choose a property</option>
                 {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
               </select>
-            </div>
-            <Button type="button" className="max-sm:w-full" disabled={selected === '' || busy !== null} onClick={asyncHandler(() => connectAndSync(selected))}>
+            </Field>
+            <Button type="button" size="lg" className="max-sm:w-full" disabled={selected === '' || busy !== null} onClick={asyncHandler(() => connectAndSync(selected))}>
               {busy === 'syncing' ? 'Connecting…' : 'Connect and sync'}
             </Button>
           </div>
-        ) : <p className="mt-3 text-copy-14 text-secondary">This Google account has no {copy.name} properties.</p>
+        ) : <p className="mt-4 text-copy-14 text-secondary">This Google account has no {copy.name} properties.</p>
       )}
       {property === null && signedIn && app && (
-        <Button type="button" variant="ghost" size="sm" className="-ml-3 mt-2" disabled={busy !== null} onClick={asyncHandler(signIn)}>{busy === 'signing-in' ? 'Waiting for Google…' : 'Use another Google account'}</Button>
+        <Button type="button" variant="ghost" size="lg" className="-ml-4 mt-2" disabled={busy !== null} onClick={asyncHandler(signIn)}>{busy === 'signing-in' ? 'Waiting for Google…' : 'Use another Google account'}</Button>
       )}
       {property === null && signIns.length > 0 && (
         <ReuseGoogleAccount
@@ -298,8 +312,8 @@ function GoogleSourceRow({ state, projectName, domain, app, refresh, onConnected
         />
       )}
       {property !== null && syncing
-        ? <p role="status" className="mt-2 text-copy-13 text-secondary">The report fills in when the sync finishes.</p>
-        : notice && <p role="status" className="mt-2 text-copy-13 text-secondary">{notice}</p>}
+        ? <p role="status" className="mt-2 text-copy-14 text-secondary">The report fills in when the sync finishes.</p>
+        : notice && <p role="status" className="mt-2 text-copy-14 text-secondary">{notice}</p>}
       {!error && !syncing && latest?.status === RunStatuses.failed && (
         <p role="alert" className="mt-2 text-copy-14 text-negative">The last sync failed{latest.error ? `: ${formatRunErrorOneLine(latest.error)}` : '.'}</p>
       )}
@@ -321,18 +335,18 @@ function ReuseGoogleAccount({ signIns, source, busy, disabled, onUse }: {
   const selected = signIns.find(signIn => signIn.project === chosen) ?? signIns[0]
   if (!selected) return null
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
       {signIns.length === 1
         ? <p className="min-w-0 break-words text-copy-14 text-secondary">Already connected: {websitesLabel(selected.websites)}</p>
         : (
-          <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
+          <div className="flex min-w-0 flex-wrap items-center gap-3 max-sm:w-full">
             <label htmlFor={selectId} className="text-copy-14 text-secondary">Already connected</label>
-            <select id={selectId} className="setup-input h-8 min-w-0 py-0 max-sm:w-full" value={selected.project} disabled={disabled} onChange={event => setChosen(event.target.value)}>
+            <select id={selectId} className="h-10 min-w-0 rounded-lg border border-(--line-control) bg-bg px-3 text-copy-15 text-primary focus:border-(--you) focus:outline-none focus:ring-1 focus:ring-(--you) disabled:opacity-50 max-sm:w-full" value={selected.project} disabled={disabled} onChange={event => setChosen(event.target.value)}>
               {signIns.map(signIn => <option key={signIn.project} value={signIn.project}>{websitesLabel(signIn.websites)}</option>)}
             </select>
           </div>
         )}
-      <Button type="button" variant="outline" size="sm" className="max-sm:w-full" aria-label={`Use the same Google account for ${source}`} disabled={disabled} onClick={() => onUse(selected.project)}>
+      <Button type="button" variant="outline" size="lg" className="max-sm:w-full sm:ml-auto" aria-label={`Use the same Google account for ${source}`} disabled={disabled} onClick={() => onUse(selected.project)}>
         {busy ? 'Connecting…' : 'Use the same Google account'}
       </Button>
     </div>
@@ -347,7 +361,8 @@ function websitesLabel(websites: readonly string[]): string {
 function SetUpYourself({ projectName, ownApp, serviceAccount, prompt, startOpen, onSaved, onConnected }: {
   projectName: string
   ownApp: { saved: boolean } | null
-  serviceAccount: boolean
+  /** The Analytics connection that a key file would replace. Null where Analytics is connected or not offered. */
+  serviceAccount: { revision: string | undefined } | null
   /** What to paste into an AI agent. Null once every source is connected. */
   prompt: string | null
   startOpen: boolean
@@ -356,7 +371,7 @@ function SetUpYourself({ projectName, ownApp, serviceAccount, prompt, startOpen,
 }) {
   const [form, setForm] = useState<'own-app' | 'service-account' | null>(null)
   const toggle = (next: NonNullable<typeof form>) => setForm(current => current === next ? null : next)
-  const ownProject = ownApp !== null || serviceAccount
+  const ownProject = ownApp !== null || serviceAccount !== null
   if (!ownProject && prompt === null) return null
   return (
     <SetUpYourselfList
@@ -364,7 +379,7 @@ function SetUpYourself({ projectName, ownApp, serviceAccount, prompt, startOpen,
       summary={!ownProject ? 'Use your AI agent' : prompt === null ? 'Use your own Google Cloud project' : 'Use your AI agent or your own Google Cloud project'}
     >
       {prompt !== null && (
-        <li className="py-3">
+        <li className="py-4">
           <CopyPrompt title="Your AI agent" detail="Paste this into Claude Code, Codex or another agent." prompt={prompt} />
         </li>
       )}
@@ -388,7 +403,7 @@ function SetUpYourself({ projectName, ownApp, serviceAccount, prompt, startOpen,
           open={form === 'service-account'}
           onToggle={() => toggle('service-account')}
         >
-          <Ga4ServiceAccountForm projectName={projectName} onConnected={() => { setForm(null); void onConnected() }} />
+          <Ga4ServiceAccountForm projectName={projectName} expectedRevision={serviceAccount.revision} onConnected={() => { setForm(null); void onConnected() }} />
         </ManualOption>
       )}
     </SetUpYourselfList>

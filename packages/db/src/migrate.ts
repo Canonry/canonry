@@ -6592,6 +6592,145 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `ALTER TABLE site_crawl_snapshots ADD COLUMN links_removed_at TEXT`,
     ],
   },
+  {
+    version: 253,
+    name: 'create-project-notes',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS project_notes (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        occurred_on TEXT NOT NULL,
+        body TEXT NOT NULL,
+        client_visible INTEGER NOT NULL DEFAULT 0,
+        author_id TEXT,
+        author_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_project_notes_project_occurred
+       ON project_notes (project_id, occurred_on DESC, created_at DESC)`,
+    ],
+  },
+  {
+    version: 254,
+    name: 'ga-page-metrics',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS ga_page_windows (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        property_id TEXT NOT NULL,
+        window_key TEXT NOT NULL CHECK (window_key IN ('7d', '30d', '90d', '180d')),
+        period_start TEXT NOT NULL,
+        period_end TEXT NOT NULL,
+        time_zone TEXT,
+        report_definition TEXT,
+        total_sessions INTEGER NOT NULL DEFAULT 0,
+        total_active_users INTEGER NOT NULL DEFAULT 0,
+        total_views INTEGER NOT NULL DEFAULT 0,
+        total_engagement_seconds REAL NOT NULL DEFAULT 0,
+        report_row_count INTEGER NOT NULL DEFAULT 0,
+        rows_capped INTEGER NOT NULL DEFAULT 0,
+        subject_to_thresholding INTEGER NOT NULL DEFAULT 0,
+        data_loss_from_other_row INTEGER NOT NULL DEFAULT 0,
+        synced_at TEXT NOT NULL,
+        sync_run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        CHECK (total_sessions >= 0 AND total_active_users >= 0 AND total_views >= 0 AND total_engagement_seconds >= 0 AND report_row_count >= 0)
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_ga_page_windows_project_window ON ga_page_windows (project_id, window_key)`,
+      `CREATE INDEX IF NOT EXISTS idx_ga_page_windows_run ON ga_page_windows (sync_run_id)`,
+      `CREATE TABLE IF NOT EXISTS ga_page_metrics (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        window_key TEXT NOT NULL CHECK (window_key IN ('7d', '30d', '90d', '180d')),
+        page_path TEXT NOT NULL,
+        sessions INTEGER NOT NULL DEFAULT 0,
+        active_users INTEGER NOT NULL DEFAULT 0,
+        views INTEGER NOT NULL DEFAULT 0,
+        engagement_seconds REAL NOT NULL DEFAULT 0,
+        synced_at TEXT NOT NULL,
+        sync_run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        CHECK (sessions >= 0 AND active_users >= 0 AND views >= 0 AND engagement_seconds >= 0)
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_ga_page_metrics_grain ON ga_page_metrics (project_id, window_key, page_path)`,
+      `CREATE INDEX IF NOT EXISTS idx_ga_page_metrics_order ON ga_page_metrics (project_id, window_key, views)`,
+      `CREATE INDEX IF NOT EXISTS idx_ga_page_metrics_run ON ga_page_metrics (sync_run_id)`,
+    ],
+  },
+  {
+    version: 255,
+    name: 'add-backlink-domain-ranks',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS backlink_domain_ranks (
+        domain TEXT NOT NULL,
+        release_id TEXT NOT NULL,
+        rank INTEGER,
+        harmonic_centrality REAL,
+        domain_authority INTEGER,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (domain, release_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_backlink_domain_ranks_release
+        ON backlink_domain_ranks (release_id)`,
+    ],
+  },
+  {
+    version: 256,
+    name: 'gsc-report-details',
+    // No backfill: the next sync reads what Google still keeps.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS gsc_report_breakdowns (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL,
+        type TEXT NOT NULL,
+        dimension TEXT NOT NULL,
+        date TEXT NOT NULL,
+        value TEXT NOT NULL,
+        clicks INTEGER NOT NULL,
+        impressions INTEGER NOT NULL,
+        position REAL,
+        PRIMARY KEY (project_id, scope, type, dimension, date, value)
+      ) WITHOUT ROWID`,
+    ],
+    run: (db) => {
+      // A database that opened an earlier v8 preview can be past v249 without its tables.
+      // v258 then makes them and runs this again.
+      if (!tableExists(db, 'gsc_surface_coverage')) return
+      runStatements(db, [
+        'ALTER TABLE gsc_surface_daily_totals ADD COLUMN position REAL',
+        'ALTER TABLE gsc_surface_daily_totals ADD COLUMN aggregation TEXT',
+        'ALTER TABLE gsc_surface_coverage ADD COLUMN detailed_from TEXT',
+        'ALTER TABLE gsc_surface_coverage ADD COLUMN detailed_through TEXT',
+      ])
+    },
+  },
+  {
+    version: 257,
+    name: 'v8-preview-report-days',
+    statements: [],
+    run: moveV8PreviewReportDays,
+  },
+  {
+    version: 258,
+    name: 'v8-preview-repair',
+    // v242 to v257 again. v8's own migrations took their numbers from 242 up,
+    // and each release on main that used one of those numbers moved them on, so
+    // v8 previews reached 255 under several numberings. Only versions above the
+    // highest applied one run, so a database that opened a v8 preview skipped
+    // some of main's, and one that ran main first skipped some of v8's.
+    // Everywhere else their tables, columns and indexes exist: a no-op. v250 and
+    // v251 copy whole tables, so those run only where they were skipped.
+    disableForeignKeys: true,
+    statements: [],
+    run: (db) => {
+      const copied = new Map([[250, tableExists(db, 'traffic_verification_manifests')], [251, columnExists(db, 'gsc_search_data', 'row_id')]])
+      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 258 && !copied.get(version))) {
+        runStatements(db, skipped.statements)
+        skipped.run?.(db)
+      }
+    },
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {
@@ -7515,6 +7654,17 @@ function isDuplicateColumnError(err: unknown): boolean {
   return false
 }
 
+/** Runs one version's statements. A column that is already there counts as added. */
+function runStatements(db: MigrationDb, statements: readonly string[]): void {
+  for (const statement of statements) {
+    try {
+      db.run(sql.raw(statement))
+    } catch (err: unknown) {
+      if (!isDuplicateColumnError(err)) throw err
+    }
+  }
+}
+
 export interface LegacyGoogleConnectionRow {
   domain: string
   connectionType: 'gsc' | 'ga4'
@@ -7540,6 +7690,36 @@ export interface LegacyGa4ConnectionRow {
 export interface LegacyCredentialRows {
   google: LegacyGoogleConnectionRow[]
   ga4: LegacyGa4ConnectionRow[]
+}
+
+/**
+ * Only v8 previews had `gsc_report_days`, with a row for every day read, zeros too, and before it
+ * `gsc_ai_daily_totals`. The days move to v249's tables, so nothing has to be read from Google
+ * again. Days before the site's first web search impression stay out, because it may not have been
+ * in Search Console yet, and so does a report with a day missing: the next sync reads it whole.
+ */
+function moveV8PreviewReportDays(db: MigrationDb): void {
+  if (columnExists(db, 'gsc_report_breakdowns', 'search_type')) {
+    runStatements(db, ['ALTER TABLE gsc_report_breakdowns RENAME COLUMN search_type TO type'])
+    // Rows put away for another site name their columns. A database that skipped v243 has none, and gets the table in v258.
+    if (tableExists(db, 'archived_connection_history')) {
+      runStatements(db, [`UPDATE archived_connection_history SET columns = REPLACE(columns, '"search_type"', '"type"') WHERE table_name = 'gsc_report_breakdowns'`])
+    }
+  }
+  if (tableExists(db, 'gsc_report_days') && columnExists(db, 'gsc_surface_coverage', 'detailed_from')) {
+    runStatements(db, [
+      `INSERT OR IGNORE INTO gsc_surface_daily_totals (project_id, scope, type, date, clicks, impressions, position, aggregation)
+        SELECT project_id, scope, search_type, date, clicks, impressions, position, aggregation FROM gsc_report_days WHERE impressions > 0`,
+      `INSERT OR IGNORE INTO gsc_surface_coverage (project_id, scope, type, covered_from, covered_through, synced_at, detailed_from, detailed_through)
+        SELECT project_id, scope, search_type, MIN(date), MAX(date), MAX(created_at), MIN(date), MAX(date)
+        FROM gsc_report_days AS day
+        WHERE date >= (SELECT MIN(date) FROM gsc_report_days WHERE project_id = day.project_id AND scope = 'overall' AND search_type = 'web' AND impressions > 0)
+        GROUP BY project_id, scope, search_type
+        HAVING COUNT(*) = julianday(MAX(date)) - julianday(MIN(date)) + 1`,
+      'DROP TABLE gsc_report_days',
+    ])
+  }
+  runStatements(db, ['DROP TABLE IF EXISTS gsc_ai_daily_totals'])
 }
 
 function columnExists(db: MigrationDb, table: string, column: string): boolean {
@@ -7825,14 +8005,7 @@ export function migrate(
     if (mv.disableForeignKeys) db.run(sql.raw('PRAGMA foreign_keys = OFF'))
     try {
       db.transaction((tx) => {
-        for (const statement of mv.statements) {
-          try {
-            tx.run(sql.raw(statement))
-          } catch (err: unknown) {
-            if (isDuplicateColumnError(err)) continue
-            throw err
-          }
-        }
+        runStatements(tx, mv.statements)
         mv.run?.(tx)
         recordMigration(tx, mv.version, mv.name)
       })

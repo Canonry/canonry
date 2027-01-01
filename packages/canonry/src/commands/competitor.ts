@@ -563,6 +563,7 @@ export async function showCompetitorLandscape(project: string, options: Competit
     location: options.location,
     runId: options.runId,
     answers: options.answers,
+    namedInstead: options.namedInstead,
   })
 
   if (options.format === 'json') {
@@ -663,6 +664,10 @@ function printCompetitorLandscape(data: CompetitorLandscapeResponse): void {
       ? `Names observed in answers (not a comparison set), top ${data.observedNames.length} of ${total}:`
       : 'Names observed in answers (not a comparison set):')
     for (const row of data.observedNames) console.log(`  ${row.name} · ${row.answerCount} answers`)
+  }
+  if (data.namedInstead) {
+    console.log(`Queries that named ${data.namedInstead.domain} and not you: ${data.namedInstead.queries.length || 'none'}`)
+    for (const row of data.namedInstead.queries) console.log(`  ${row.query} · ${row.providers.join(', ')}`)
   }
   if (data.modelComparison) printModelComparison(data.modelComparison, data.filters.queryClass)
 }

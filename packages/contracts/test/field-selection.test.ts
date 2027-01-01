@@ -334,6 +334,7 @@ const NOT_PAGE_CONTEXT: Readonly<Record<string, string>> = {
   totalProviders: 'a count in a summary row',
   totalQueries: 'a count of tracked queries',
   totalRuns: 'a count of runs',
+  totalSearchCount: 'how many searches the saved update measured, beside how many the monthly chart sums',
   totalSelected: 'how many locations are selected',
   totalSessions: 'a traffic metric',
   totalTemplateEdges: 'a split of totalEdges by link kind',

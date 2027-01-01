@@ -10,6 +10,7 @@ import {
   gscDailyTotals,
   gscQueryDailyTotals,
   gscDataWatermarks,
+  gscSurfaceCoverage,
 } from '@canonry/canonry-db'
 import { calendarDateRange, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from '../src/config.js'
@@ -325,6 +326,25 @@ describe('executeGscSync — days since the last sync', () => {
     const every = calendarDateRange(start, '2026-11-30')
     expect(storedDays()).toEqual(tables.map(() => every))
     expect(db.select().from(gscDataWatermarks).get()).toMatchObject({ dataThroughDate: '2026-11-30', syncedThroughDate: '2026-11-30' })
+  })
+
+  test('tells the saved reports how far the search figures reach, and when to read all of them again', async () => {
+    db = createTestDatabase()
+    seedProject(db)
+    // Two days behind Google's usual lag.
+    const last = dayBefore(google.GSC_DATA_LAG_DAYS + 2)
+    const row = { keys: [last], clicks: 1, impressions: 10, ctr: 0.1, position: 5 }
+    fetchSearchAnalyticsMock.mockReset().mockImplementation(async (_token: string, _property: string, report: { startDate: string; endDate: string; dimensions?: string[] }) =>
+      report.dimensions?.length === 1 && report.startDate <= last && report.endDate >= last ? [row] : [])
+    vi.mocked(google.fetchGscReport).mockResolvedValue({ rows: [{ ...row, keys: [dayBefore(google.GSC_DATA_LAG_DAYS + 5)] }] })
+    const parts = vi.spyOn(google, 'fetchGscReportBreakdown').mockResolvedValue([])
+    for (const [id, full, read] of [['run_first', false, true], ['run_next', false, false], ['run_full', true, true]] as const) {
+      parts.mockClear()
+      seedRun(db, id)
+      await executeGscSync(db, id, 'proj_gsc', { config: testConfig(), full })
+      expect(parts.mock.calls.length > 0, id).toBe(read)
+      expect(db.selectDistinct({ through: gscSurfaceCoverage.coveredThrough }).from(gscSurfaceCoverage).all(), id).toEqual([{ through: last }])
+    }
   })
 
   test('starts a quiet site no earlier after a sync that stopped halfway', async () => {

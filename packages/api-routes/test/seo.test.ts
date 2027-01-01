@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { SeoRepository, auditLog, emptySeoResults, measurementPlans, measurementPlanVersions, projects, queries, runs, seoBudgets, seoJobs, seoTasks } from '@canonry/canonry-db'
-import { canonicalMeasurementPlanV2Json, compareText, seoCompetitorListSchema, seoKeywordGapListSchema, seoOverviewSchema, seoRankedKeywordListSchema, SeoCapabilities, SeoRunStatuses, validationError, type MeasurementPlanV2, type SeoContext, type SeoDomainIntelligence, type SeoProfileInput, type SeoQuote, type SeoRun, type SeoRunDetail } from '@canonry/canonry-contracts'
-import { createSeoHarness, seedSeoKey, seoProfileFixture } from './seo-fixture.js'
+import { canonicalMeasurementPlanV2Json, compareText, seoCompetitorListSchema, seoKeywordGapListSchema, seoKeywordMetricsListSchema, seoOverviewSchema, seoRankedKeywordListSchema, SeoCapabilities, SeoRunStatuses, validationError, type MeasurementPlanV2, type SeoContext, type SeoDomainIntelligence, type SeoProfileInput, type SeoQuote, type SeoRun, type SeoRunDetail } from '@canonry/canonry-contracts'
+import { createSeoHarness, seedSeoEvidence, seedSeoKey, seoProfileFixture } from './seo-fixture.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 import { featureOutcomes } from './feature-outcome-capture.js'
 import type { OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
@@ -80,6 +80,29 @@ describe('SEO durable API', () => {
       expect(response.body).not.toMatch(/reservedMicros|actualMicros|accountKey|password|login|catalogRevision/)
     }
     expect(h.state.executions).toBe(0)
+  })
+
+  it('adds up monthly demand over the whole update, not only the page that was asked for', async () => {
+    const h = harness(); await save(h)
+    const provenance = { provider: 'dataforseo' as const, dataset: 'keyword_overview', engine: 'google' as const, locationCode: 2840, languageCode: 'en', device: 'unspecified' as const, collectedAt: '2026-10-22T12:00:00.000Z', sourceUpdatedAt: null }
+    const months = (...volumes: (number | null)[]) => volumes.map((searchVolume, index) => ({ year: 2026, month: 8 + index, searchVolume }))
+    const metrics = (keyword: string, monthlySearches: ReturnType<typeof months>) => ({ keyword, searchVolume: 10, cpcUsd: null, adCompetition: null, keywordDifficulty: null, searchIntent: null, coreKeyword: null, monthlySearches, provenance })
+    const request = { capability: SeoCapabilities['keyword-metrics'], target: null, keywords: ['solar installer'], locationCode: 2840, languageCode: 'en', limit: 100, tag: 'demand' }
+    const seed = (id: string, day: string, tasks: ReturnType<typeof metrics>[][]) => seedSeoEvidence(h.db, {
+      id, projectId: 'alpha', profileId: 'main', profile: seoProfileFixture, status: 'completed', createdAt: `${day}T12:00:00.000Z`, finishedAt: `${day}T12:01:00.000Z`,
+      tasks: tasks.map(keywordMetrics => ({ request, results: { ...emptySeoResults(), keywordMetrics } })),
+    })
+    seed('no-months', '2026-10-20', [[metrics('solar installer', [])]])
+    seed('two-batches', '2026-10-21', [[metrics('solar installer', months(100, 0)), metrics('solar quote', months(5, null))], [metrics('solar panels', months(20, 70))]])
+    const read = async (query: string) => seoKeywordMetricsListSchema.parse((await h.app.inject({ url: `${base}/keyword-metrics?profileId=main&${query}` })).json())
+
+    const page = await read('limit=1&offset=2')
+    expect([page.items.map(item => item.keyword), page.total]).toEqual([['solar panels'], 3])
+    expect(page.monthlyDemand).toEqual({
+      points: [{ year: 2026, month: 8, searchVolume: 120 }, { year: 2026, month: 9, searchVolume: 70 }], searchCount: 2, totalSearchCount: 3,
+      latest: { year: 2026, month: 9, searchVolume: 70 }, busiest: { year: 2026, month: 8, searchVolume: 120 },
+    })
+    expect((await read('runId=no-months')).monthlyDemand).toBeUndefined()
   })
 
   it('keeps an unchanged profile PUT idempotent and hides deleted run sidecars without admitting their intent again', async () => {
@@ -214,7 +237,14 @@ describe('SEO durable API', () => {
     expect(context.scopes.find(scope => scope.kind === 'market' && scope.key === 'north')).toMatchObject({ supported: true, capabilities: ['keyword-metrics'] })
     expect(context.scopes.find(scope => scope.kind === 'group')).toMatchObject({ supported: true, capabilities: ['keyword-metrics'] })
     const scoped = { ...seoProfileFixture, scope: { kind: 'market' as const, key: 'north', expectedPlanRevision: 1 } }
-    await save(h, scoped)
+    const guarded = (expectedRevision: number, name: string) => h.app.inject({
+      method: 'PUT', url: `${base}/profiles/main`, payload: { profile: { ...scoped, name }, expectedRevision },
+    })
+    expect((await guarded(0, scoped.name)).statusCode).toBe(200)
+    const staleCreate = await guarded(0, 'Another market label')
+    expect(staleCreate.statusCode).toBe(409)
+    expect(staleCreate.json().error).toMatchObject({ code: 'CONFLICT', details: { expectedRevision: 0, currentRevision: 1 } })
+    expect((await guarded(1, 'Another market label')).json()).toMatchObject({ revision: 2, scope: scoped.scope })
     const accepted = await sync(h, 'advanced'); expect(accepted.statusCode, accepted.body).toBe(202)
     const stored = h.db.select().from(seoJobs).get()!
     expect(stored.scopeSnapshot.assignments).toEqual([{ targetKey: 'harbor', queryId: 'q-nearby', queryClass: 'non-brand', executionNodeKey: 'exec-nearby' }])
@@ -417,6 +447,8 @@ describe('SEO durable API', () => {
     }
     const overview = (await h.app.inject({ url: `${base}/overview?profileId=main` })).json()
     expect(overview).toMatchObject({ latestRun: { id: next.json().id }, evidenceRunId: id, competitorCount: 3, keywordGapCount: 3, keywordGapCounts: { missing: 1, outranked: 1, shared: 1 } })
+    // The comparison gives both counts, so the discovery totals for beta.com never mix in.
+    expect(overview.topCompetitors).toEqual([{ domain: 'beta.com', label: 'beta.com', sharedSearches: 2, aheadOfYou: 1 }])
     const searchedGap = seoKeywordGapListSchema.parse((await h.app.inject({ url: `${base}/keyword-gaps?runId=${id}&q=outranked` })).json())
     expect(searchedGap.total).toBe(1)
     expect(searchedGap.items.map(row => row.keyword)).toEqual(['outranked search'])
@@ -523,7 +555,7 @@ describe('SEO durable API', () => {
       { keyword: 'aeo guide', url: 'https://alpha.com/platform', rankOrganic: 12, searchVolume: 500, estimatedTraffic: 25, trackedInAiVisibility: false },
     ])
     if (mode === 'simple') {
-      expect(overview.summary).toMatchObject({ organicKeywords: 50, inTop10: 15, top1: 3, top2To3: 4, top4To10: 8, top11To20: 10, beyond20: 25 })
+      expect(overview.summary).toMatchObject({ organicKeywords: 50, inTop10: 15, top1: 3, top2To3: 4, top4To10: 8, top11To20: 10, beyond20: 25, estimatedOrganicTrafficValueUsd: 90 })
     }
 
     // bandCounts runs after text search (`q`) and before band filtering so dropdown counts match what selecting each band returns.

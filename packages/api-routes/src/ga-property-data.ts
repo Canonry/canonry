@@ -7,6 +7,8 @@ import {
   gaSyncCoverage,
   gaLeadEventsDaily,
   gaMeasurementSyncStates,
+  gaPageMetrics,
+  gaPageWindows,
   gaSearchLandingPages,
   gaSearchLandingWindows,
   gaSocialReferrals,
@@ -72,6 +74,8 @@ const gaHistory: HistorySource = {
     gaLeadEventsDaily,
     gaSearchLandingPages,
     gaSearchLandingWindows,
+    gaPageMetrics,
+    gaPageWindows,
     gaMeasurementSyncStates,
   ],
 }

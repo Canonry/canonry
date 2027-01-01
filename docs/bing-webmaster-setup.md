@@ -14,7 +14,7 @@ All three work in the dashboard, the CLI and MCP.
 
 ## Quick path: sign in to Bing
 
-Choose **Sign in to Bing** in project setup, global **Settings** or your project's Search Console tab. The first sync starts by itself. If Canonry cannot tell which site is yours, choose it from the list. To have an AI agent do it, open **Use your AI agent, an API key or your own OAuth client** and copy the prompt. From the CLI, run `canonry bing connect <project> --sign-in`.
+Choose **Sign in to Bing** in project setup, **Project settings → Connections**, **Settings → Data sources** or your project's empty **Search engines → Bing** report. The first sync starts by itself. If Canonry cannot tell which site is yours, choose it from the list. To have an AI agent do it, copy the prompt shown there. In setup and the report, it is under **Use your AI agent, an API key or your own OAuth client**. From the CLI, run `canonry bing connect <project> --sign-in`.
 
 Your site must be [verified in Bing](#step-1--verify-your-site-in-bing-webmaster-tools).
 
@@ -69,7 +69,7 @@ This is a one-time setup that stores your Bing API key so canonry can authentica
 ### Web UI
 
 1. Go to **Settings** (gear icon in the sidebar)
-2. Find **Shared Bing API key** and click **Add API key** (or **Update API key**)
+2. Open **Data sources → Shared Bing API key**
 3. Enter your key and click **Save Bing API key**
 
 The row shows **Configured** when the key is saved.
@@ -96,8 +96,8 @@ Saved Bing measurements belong to one site. Disconnecting or selecting another s
 
 ### Web UI
 
-1. In project setup, **Settings** or your project's Search Console tab, find Bing Webmaster Tools
-2. Open **Use your AI agent, an API key or your own OAuth client** and click **Use a key**
+1. In project setup, **Project settings → Connections** or **Settings → Data sources**, find Bing Webmaster Tools
+2. Open the line that ends in **an API key or your own OAuth client** and click **Use a key**
 3. Enter a key, or leave it blank to use the one in Settings
 4. Choose your site and click **Connect and sync**
 
@@ -197,12 +197,12 @@ Projects with the same domain share one connection, and an administrator must co
 
 ### Web UI
 
-The project page shows Bing Webmaster data including:
+**Search engines → Bing** in your project shows Bing Webmaster data including:
 
 - **Connection status** — whether Bing is connected and which site is selected
 - **Coverage summary** — percentage indexed, with breakdown of indexed / not indexed / unknown URLs
 - **Last inspection timestamp**
-- **URL inspection** — inspect individual URLs from the project page
+- **URL inspection** — inspect individual URLs
 
 ### CLI
 
@@ -336,7 +336,7 @@ Bing WMT enforces these limits on URL submissions via the API:
 
 You haven't connected Bing to this project yet.
 
-**UI:** Choose **Sign in to Bing** in **Settings** or on the project page.
+**UI:** Choose **Sign in to Bing** in **Project settings → Connections** or **Settings → Data sources**.
 
 **CLI:**
 ```bash
@@ -347,7 +347,7 @@ canonry bing connect <project> --sign-in
 
 Your API key is invalid or expired. Get a fresh key from Bing WMT → Settings → API Access.
 
-**UI:** Go to **Settings**, update the **Shared Bing API key**.
+**UI:** Go to **Settings → Data sources** and update the **Shared Bing API key**.
 
 **CLI:**
 ```bash
@@ -387,7 +387,7 @@ canonry settings bing --client-id <CLIENT_ID> --client-secret <CLIENT_SECRET>
 
 After connecting, you must select which site to use.
 
-**UI:** On the project page, select your site from the Bing site dropdown.
+**UI:** In **Project settings → Connections**, expand **Bing Webmaster Tools** and choose your site.
 
 **CLI:**
 ```bash
@@ -403,7 +403,7 @@ Your site may not be verified in Bing WMT, or the API key or the sign-in belongs
 
 This is normal for first-time setup. Bing hasn't inspected most URLs yet. Run inspections to populate coverage data:
 
-**UI:** Use the URL inspection feature on the project page to inspect key URLs.
+**UI:** Use the URL inspection in **Search engines → Bing** to inspect key URLs.
 
 **CLI:**
 ```bash

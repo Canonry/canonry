@@ -48,6 +48,8 @@ const expectedToolNames = new Set([
   'canonry_seo_refresh_intent',
   'canonry_seo_sync',
   'canonry_seo_runs',
+  'canonry_seo_settings_get',
+  'canonry_seo_settings_update',
   'canonry_seo_run',
   'canonry_seo_run_cancel',
   'canonry_seo_overview',
@@ -84,6 +86,7 @@ const expectedToolNames = new Set([
   'canonry_content_dismiss',
   'canonry_content_restore',
   'canonry_topics_list',
+  'canonry_notes_list',
   'canonry_schedule_preview',
   'canonry_provider_settings_get',
   'canonry_provider_disconnect',
@@ -117,6 +120,7 @@ const expectedToolNames = new Set([
   'canonry_google_reuse_sign_in',
   'canonry_gsc_properties',
   'canonry_gsc_set_property',
+  'canonry_gsc_ai_performance',
   'canonry_gsc_report',
   'canonry_gsc_top_pages',
   'canonry_gsc_surfaces',
@@ -182,6 +186,9 @@ const expectedToolNames = new Set([
   'canonry_measurement_query_template_delete',
   'canonry_measurement_query_template_apply',
   'canonry_feedback',
+  'canonry_note_add',
+  'canonry_note_update',
+  'canonry_note_delete',
   'canonry_topics_create',
   'canonry_topics_update',
   'canonry_topics_delete',
@@ -878,6 +885,8 @@ describe('MCP tool registry', () => {
       maxUrls: 200,
     }
     expect(measurementDiscovery?.inputSchema.parse(discoveryInput)).toEqual(discoveryInput)
+    const { rule: _rule, ...folderInput } = discoveryInput
+    expect(measurementDiscovery?.inputSchema.parse(folderInput)).toEqual(folderInput)
     expect(() => measurementDiscovery?.inputSchema.parse({ ...discoveryInput, maxUrls: 10_001 })).toThrow()
     expect(() => measurementDiscovery?.inputSchema.parse({ ...discoveryInput, unknown: true })).toThrow()
 
@@ -950,6 +959,12 @@ describe('MCP tool registry', () => {
       request: { queries: ['alpha'] },
     })
     expect(() => queriesTool!.inputSchema.parse({ project: 'acme', request: { queries: ['  '] } })).toThrow()
+    const replace = canonryMcpTools.find(candidate => candidate.name === 'canonry_queries_replace')!
+    const legacy = { project: 'acme', request: { queries: ['alpha'] } }
+    expect(replace.inputSchema.parse(legacy)).toEqual(legacy)
+    // A misspelled or misplaced precondition must never become an unconditional write.
+    expect(() => replace.inputSchema.parse({ ...legacy, expectedQueries: [] })).toThrow()
+    expect(() => replace.inputSchema.parse({ project: 'acme', request: { queries: ['alpha'], expectedQueries: [] } })).toThrow()
     expect(keywordsTool!.inputSchema.parse({ project: 'acme', request: { keywords: [' alpha '] } })).toEqual({
       project: 'acme',
       request: { keywords: ['alpha'] },
@@ -1044,6 +1059,8 @@ describe('MCP tool registry', () => {
       'canonry_doctor.check': 'checks',
       'canonry_content_targets.include-in-progress': 'includeInProgress',
       'canonry_content_targets.winnability-class': 'winnabilityClass',
+      'canonry_notes_list.from': 'since',
+      'canonry_notes_list.to': 'until',
     }
     function fields(schema: unknown, names = new Set<string>()): Set<string> {
       if (!schema || typeof schema !== 'object') return names

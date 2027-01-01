@@ -16,10 +16,13 @@ import {
   queries,
   querySnapshots,
   runs,
+  simpleMeasurementDefinitions,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 import {
+  buildSimpleMeasurementDefinition,
   canonicalMeasurementPlanV2Json,
+  canonicalSimpleMeasurementDefinitionJson,
   COMPETITOR_LANDSCAPE_COUNT_UNITS,
   competitorLandscapeResponseSchema,
   measurementPlanV2Schema,
@@ -201,6 +204,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
       project: { mentionCount: 0, shareOfVoice: null }, pinned: [{ mentionCount: 1, citationCount: 1, shareOfVoice: null }],
     })
     expect(body.modelComparison.groups).toHaveLength(1)
+    expect(body.trend).toBeUndefined()
     expect(body.modelComparison.groups[0]).toMatchObject({
       availability: 'not-measured', reason: 'answer-selection', project: { shareOfVoice: null }, pinned: [{ shareOfVoice: null }],
     })
@@ -343,7 +347,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
     }
   })
 
-  it.each(['', '&groupKey=regional', '&scope=all-markets'])('does not turn generated project pin labels into curated aliases (%s)', async scope => {
+  it.each(['', '&groupKey=regional', '&scope=all-markets'])('counts a short generated project pin label as a word (%s)', async scope => {
     db.insert(competitors).values(['car.com', 'www.car.com'].map((domain, index) => ({
       id: `short-domain-pin-${index}`,
       projectId: 'project_northwind',
@@ -377,16 +381,18 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect(response.statusCode, response.body).toBe(200)
     const body = competitorLandscapeResponseSchema.parse(response.json())
     const share = (value: number) => (scope ? value : null)
-    expect(body.project).toMatchObject({ mentionCount: 1, shareOfVoice: share(100) })
+    // A tracked competitor's 3-letter label counts as a word: "rent a car".
+    expect(body.project).toMatchObject({ mentionCount: 1, shareOfVoice: share(50) })
     expect(body.pinned.find(row => row.domain === 'car.com'))
-      .toMatchObject({ mentionCount: 0, citationCount: 1, shareOfVoice: share(0) })
+      .toMatchObject({ mentionCount: 1, citationCount: 1, shareOfVoice: share(50) })
     expect(body.modelComparison!.groups[0]!.pinned.find(row => row.domain === 'car.com'))
-      .toMatchObject({ mentionCount: 0, citationCount: 1, shareOfVoice: share(0) })
+      .toMatchObject({ mentionCount: 1, citationCount: 1, shareOfVoice: share(50) })
     expect(body.evidence.answeredResults).toBe(1)
   })
 
   it.each([
-    { input: {}, label: 'car.com', aliases: [], mentions: 0 },
+    // A domain-only pin counts its 3-letter label too; the stored identities stay distinct.
+    { input: {}, label: 'car.com', aliases: [], mentions: 1 },
     { input: { label: 'CAR' }, label: 'CAR', aliases: ['CAR'], mentions: 1 },
     { input: { aliases: ['CAR'] }, label: 'car.com', aliases: ['CAR'], mentions: 1 },
   ])('keeps Advanced domain-only pins distinct from explicit brand names ($input)', async ({ input, label, aliases, mentions }) => {
@@ -589,19 +595,22 @@ describe('GET /projects/:name/analytics/competitors', () => {
       expect(scoped.evidence.answeredResults).toBe(1)
       expect(scoped.project).toMatchObject({ mentionCount: 1, shareOfVoice: 50 })
       expect(scoped.pinned[0]).toMatchObject({ domain: 'rival.example', mentionCount: 1, shareOfVoice: 50 })
+      expect(scoped.trend?.points).toMatchObject([{ runId: 'run_normal', mentionCredits: 2 }])
     }
 
     // Both classes in one basket: the same counts, and no ratio over them.
     const pooled = await read('queryClass=all')
+    expect(pooled.trend).toBeUndefined()
     expect(pooled.evidence).toMatchObject({ answeredResults: 2, mentionCredits: 4 })
     expect(pooled.project).toMatchObject({ mentionCount: 2, shareOfVoice: null })
     expect(pooled.pinned[0]).toMatchObject({ domain: 'rival.example', mentionCount: 2, shareOfVoice: null })
 
     // Omitting the filter is the same pooled reading, not a scoped one.
     expect((await read('groupBy=model')).project.shareOfVoice).toBeNull()
+    expect((await read('runId=run_normal&queryClass=branded')).trend).toBeUndefined()
   })
 
-  it('names the runs it pools and reads the latest sweep with runId=latest', async () => {
+  it('names the runs it pools and reads the latest sweep with runId=latest, or the runs named', async () => {
     const OLDER = '2026-08-10T12:00:00.000Z'
     db.insert(runs).values({
       id: 'run_older', projectId: 'project_northwind', kind: 'answer-visibility', status: 'completed',
@@ -619,7 +628,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
 
     const pooled = await read()
     // Probe and failed runs are excluded, so they are not pooled either.
-    expect(pooled).toMatchObject({ runCount: 2, runIds: ['run_normal', 'run_older'], evidence: { answeredResults: 2 } })
+    expect(pooled).toMatchObject({ runCount: 2, runIds: ['run_normal', 'run_older'], latestCheck: { createdAt: NOW, runIds: ['run_normal'] }, evidence: { answeredResults: 2 } })
     expect(pooled.countUnits).toEqual(COMPETITOR_LANDSCAPE_COUNT_UNITS)
     expect(pooled.countUnits?.distinctNames).toEqual(['observedNamesTotal'])
 
@@ -627,6 +636,25 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect(latest).toMatchObject({ runCount: 1, runIds: ['run_normal'], evidence: { answeredResults: 1 }, competitorListRestated: false })
     expect(latest.filters.runId).toBe('latest')
     expect((await read('&runId=run_older')).runIds).toEqual(['run_older'])
+    // A check of several locations is one run each, so a read can name them all.
+    expect(await read('&runId=run_older,%20run_normal,run_older')).toMatchObject({ runCount: 2, runIds: ['run_normal', 'run_older'], evidence: { answeredResults: 2 } })
+    // One of them gone would read as a smaller check, so the read names it instead. So does another project's run, or an audit.
+    db.insert(projects).values({
+      id: 'project_other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example',
+      country: 'US', language: 'en', providers: ['openai'], locations: [], createdAt: NOW, updatedAt: NOW,
+    }).run()
+    db.insert(runs).values([
+      { id: 'run_elsewhere', projectId: 'project_other', kind: 'answer-visibility' as const, status: 'completed' as const, createdAt: NOW },
+      { id: 'run_audit', projectId: 'project_northwind', kind: 'site-audit' as const, status: 'completed' as const, createdAt: NOW },
+    ]).run()
+    for (const id of ['run_gone', 'run_elsewhere', 'run_audit']) {
+      const gone = await app.inject({ method: 'GET', url: `/api/v1/projects/northwind/analytics/competitors?window=all&runId=run_older,${id}` })
+      expect(gone.statusCode, gone.body).toBe(404)
+      expect(gone.json().error).toMatchObject({ code: 'NOT_FOUND', message: expect.stringContaining(id) })
+    }
+    const nobody = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&runId=,' })
+    expect(nobody.statusCode, nobody.body).toBe(400)
+    expect(nobody.json().error).toMatchObject({ code: 'VALIDATION_ERROR' })
   })
 
   it('resolves runId=latest to the run the measurement reads display on a v2 project', async () => {
@@ -663,7 +691,11 @@ describe('GET /projects/:name/analytics/competitors', () => {
       method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?queryClass=non-brand',
     })
     // The planless fixture run has no frozen class, so it contributes no answer and is not pooled.
-    expect(pooledLandscape.json()).toMatchObject({ runCount: 3, runIds: ['plan-partial', 'plan-current', 'plan-older'] })
+    // The newest check is the one its trend ends on, partial or not.
+    expect(pooledLandscape.json()).toMatchObject({
+      runCount: 3, runIds: ['plan-partial', 'plan-current', 'plan-older'],
+      latestCheck: { createdAt: '2026-08-21T12:00:00.000Z', runIds: ['plan-partial'] }, trend: { points: [{}, {}, { runId: 'plan-partial' }] },
+    })
 
     const sources = await app.inject({
       method: 'GET', url: '/api/v1/projects/northwind/analytics/sources?queryClass=non-brand&runId=latest&includeByQuery=false',
@@ -925,6 +957,10 @@ describe('GET /projects/:name/analytics/competitors', () => {
       citationCount: 1,
     })])
     expect(group.otherSources.some((row: { domain: string }) => row.domain === 'legacy-rival.example')).toBe(false)
+    // Only the older plan has it, and its answers were searched for it. The one that named it named the project too.
+    const legacy = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&groupKey=regional&namedInstead=legacy-rival.example' })
+    expect(legacy.statusCode, legacy.body).toBe(200)
+    expect(legacy.json().namedInstead).toEqual({ domain: 'legacy-rival.example', queries: [] })
 
     // A removed tracked-query row leaves its historic snapshot query_id NULL,
     // but the frozen execution still identifies its assigned class. The market reading
@@ -950,6 +986,19 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect(nonBrandResponse.json()).toMatchObject({
       scope: { kind: 'group', groupKey: 'regional' },
       evidence: { answeredResults: 3 },
+      trend: { truncated: false, points: [
+        // "Rival" matches both answers. The retired pin remains outside the tracked frame.
+        { runId: 'market_old_run', createdAt: '2026-08-10T12:00:00.000Z', comparableToPrevious: false, mentionCredits: 2, brands: [
+          { domain: 'northwind.example', mentionCount: 1, shareOfVoice: 50 },
+          { domain: 'current-rival.example', mentionCount: 0, shareOfVoice: 0 },
+          { domain: 'rival.example', mentionCount: 1, shareOfVoice: 50 },
+        ] },
+        { runId: 'market_current_run', createdAt: NOW, comparableToPrevious: false, mentionCredits: 6, brands: [
+          { domain: 'northwind.example', mentionCount: 2, shareOfVoice: 33.333333 },
+          { domain: 'current-rival.example', mentionCount: 2, shareOfVoice: 33.333333 },
+          { domain: 'rival.example', mentionCount: 2, shareOfVoice: 33.333333 },
+        ] },
+      ] },
     })
 
     const pinned = await app.inject({
@@ -1334,6 +1383,25 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect(crossMarketCandidate).toMatchObject({ namingAnswers: 2, citingAnswers: 2, names: [
       expect.objectContaining({ name: 'AlphaCo', answerCount: 2 }),
     ] })
+
+    // Where a competitor was named and the project was not, by the names the market in view counts.
+    db.update(querySnapshots).set({ answerText: 'BetaCo and RegionalName.' }).where(eq(querySnapshots.id, 'south_alias')).run()
+    const south = [{ query: 'south homes', providers: ['openai'] }]
+    for (const [scope, domain, mentionCount, queries] of [
+      ['scope=all-markets', 'parentco.com', 2, south], ['groupKey=southern', 'parentco.com', 1, south], ['groupKey=regional', 'parentco.com', 1, []],
+      ['scope=all-markets', 'regionalonly.example', 1, south],
+    ] as const) {
+      const opened = await app.inject({ method: 'GET', url: `/api/v1/projects/northwind/analytics/competitors?window=all&queryClass=non-brand&${scope}&namedInstead=${domain}` })
+      expect(opened.statusCode, opened.body).toBe(200)
+      const body = competitorLandscapeResponseSchema.parse(opened.json())
+      expect(body.namedInstead, `${scope} ${domain}`).toEqual({ domain, queries })
+      expect([...body.pinned, ...body.observed, ...body.otherSources].find(row => row.domain === domain)?.mentionCount).toBe(mentionCount)
+    }
+    // Southern only sees it cited. Its name was never looked for there, so no list can say it was not named.
+    const unread = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&queryClass=non-brand&groupKey=southern&namedInstead=regionalonly.example' })
+    expect([unread.statusCode, unread.json().error?.code]).toEqual([404, 'NOT_FOUND'])
+    db.update(querySnapshots).set({ answerText: 'Northwind and AlphaCo. Regionalonly.' }).where(eq(querySnapshots.id, 'south_alias')).run()
+
     const regionalSuggestions = await app.inject({
       method: 'GET', url: '/api/v1/projects/northwind/competitor-suggestions?window=all&groupKey=regional',
     })
@@ -1593,6 +1661,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
       filters: { scope: 'all-markets', groupKey: null, queryClass: 'non-brand' },
       evidence: { answeredResults: 1 },
       marketState: { activeRevision: 1 },
+      trend: { points: [{ runId: 'class-run', mentionCredits: 3 }] },
     })
 
     const explicitProject = await app.inject({
@@ -1601,6 +1670,13 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect(explicitProject.statusCode, explicitProject.body).toBe(200)
     // Project scope keeps the text classifier: the plan's non-brand query reads as branded there.
     expect(explicitProject.json()).toMatchObject({ scope: { kind: 'project' }, evidence: { answeredResults: 0 } })
+
+    const reclassified = await app.inject({
+      method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&queryClass=branded&scope=project',
+    })
+    expect(reclassified.statusCode, reclassified.body).toBe(200)
+    expect(reclassified.json()).toMatchObject({ availability: 'measured', runIds: ['class-run'], evidence: { mentionCredits: 2 } })
+    expect(reclassified.json().trend).toBeUndefined()
 
     // A pooled read has no class to resolve, so it keeps the project scope.
     const pooled = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all' })
@@ -1783,6 +1859,130 @@ describe('share of voice comparison policy', () => {
     expect(competitorLandscapeResponseSchema.safeParse(response.json()).success).toBe(true)
     return response.json()
   }
+  it('caps whole checks after grouping same-time Simple locations and excluding spot checks', async () => {
+    db.delete(querySnapshots).run()
+    db.update(queries).set({ query: 'best homes' }).run()
+    const checks = Array.from({ length: 51 }, (_, i) => ({
+      id: `daily-${i}`, projectId: 'project_northwind', kind: 'answer-visibility', status: 'completed', trigger: 'manual',
+      location: 'Portland', createdAt: new Date(Date.UTC(2026, 6, 1 + i, 12)).toISOString(),
+    }))
+    const rows = [...checks, { ...checks[50]!, id: 'daily-50-west', location: 'Seattle' },
+      { ...checks[50]!, id: 'spot', queries: ['best homes'], createdAt: '2026-08-20T16:00:00.000Z' }]
+    db.insert(runs).values(rows).run()
+    db.insert(querySnapshots).values(rows.map(run => ({
+      ...marketSnapshot(`answer-${run.id}`, run.id, null, run.location === 'Portland' ? 'Northwind.' : 'Rival and Northwind.',
+        'rival.example', run.createdAt, 'market-query', 'best homes'),
+      // The engine ignored Seattle, so the answer kept only what it was asked for.
+      ...(run.location === 'Seattle' ? { location: null, requestedContext: { label: 'Seattle', city: 'Seattle', region: 'Washington', country: 'US' } } : { location: run.location }),
+    }))).run()
+    const body = competitorLandscapeResponseSchema.parse(await read())
+    // The spot check started later, and it is no check of the project.
+    expect(body.latestCheck).toEqual({ createdAt: checks[50]!.createdAt, runIds: ['daily-50-west', 'daily-50'] })
+    expect((await read('&runId=daily-50-west,daily-50')).evidence.answeredResults).toBe(2)
+    expect((await read('&runId=spot')).latestCheck).toEqual({ createdAt: '2026-08-20T16:00:00.000Z', runIds: ['spot'] })
+    expect(await read('&location=seattle')).toMatchObject({ runIds: ['daily-50-west'], latestCheck: { runIds: ['daily-50-west'] }, evidence: { answeredResults: 1 } })
+    expect(await read('&location=Portland')).toMatchObject({ runCount: 52, latestCheck: { runIds: ['daily-50'] } })
+    expect(await read('&location=Boise')).toMatchObject({ runCount: 0, evidence: { answeredResults: 0 } })
+    expect((await read('&location=Boise')).latestCheck).toBeUndefined()
+    expect(body.runCount).toBe(53)
+    expect(body.evidence.mentionCredits).toBe(54)
+    expect(body.trend?.truncated).toBe(true)
+    const points = body.trend!.points
+    expect(points.map(p => p.createdAt)).toEqual(checks.slice(1).map(run => run.createdAt))
+    expect(points.at(-1)).toMatchObject({
+      runId: 'daily-50-west', runIds: ['daily-50-west', 'daily-50'], mentionCredits: 3,
+      brands: [
+        { domain: 'northwind.example', mentionCount: 2, shareOfVoice: 66.666667 },
+        { domain: 'rival.example', mentionCount: 1, shareOfVoice: 33.333333 },
+      ],
+    })
+  })
+  it('keeps the 101st rival in a check’s mention denominator', async () => {
+    db.delete(querySnapshots).run()
+    db.update(queries).set({ query: 'best homes' }).run()
+    const aliases = Array.from({ length: 100 }, (_, i) => `City Homes ${i}`)
+    db.insert(competitors).values(aliases.map((alias, i) => ({
+      id: `rival-${i}`, projectId: 'project_northwind', domain: `housing-${i}.example`, aliases: [alias], createdAt: NOW,
+    }))).run()
+    const prose = ['Northwind', 'Rival', ...aliases].join(', ')
+    db.insert(querySnapshots).values(marketSnapshot('many', 'run_normal', null, prose, 'rival.example', NOW, 'market-query', 'best homes')).run()
+    const body = competitorLandscapeResponseSchema.parse(await read())
+    expect(body.pinned).toHaveLength(101)
+    expect(body.evidence.mentionCredits).toBe(102)
+    expect(body.trend?.truncated).toBe(true)
+    const point = body.trend!.points[0]!
+    expect(point.brands).toHaveLength(101)
+    expect(point.mentionCredits).toBe(102)
+    expect(point.brands[0]).toEqual({ domain: 'northwind.example', mentionCount: 1, citationCount: 0, shareOfVoice: 0.980392 })
+  })
+  it('breaks the line at an Advanced revision even with the same slots and model', async () => {
+    seedVersion('first', 1, marketPlan('same-node', 'plan-rival.example', 'Plan Rival'))
+    seedVersion('second', 2, marketPlan('same-node', 'new-rival.example', 'New Rival'))
+    const projectId = 'project_northwind'
+    db.insert(measurementPlans).values({ projectId, activeVersionId: 'second', createdAt: NOW, updatedAt: NOW }).run()
+    const model = 'gpt-5-demo'
+    for (const [i, version] of ['first', 'first', 'second'].entries()) {
+      const id = `plan-run-${i}`
+      const createdAt = `2026-08-${i + 10}T12:00:00.000Z`
+      db.insert(runs).values({
+        id, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt,
+        measurementPlanVersionId: version,
+        measurementExecutionIdentity: { schemaVersion: 1, providers: ['openai'], models: { openai: model }, checksum: 'f'.repeat(64) },
+      }).run()
+      db.insert(querySnapshots).values({
+        ...marketSnapshot(`response-${i}`, id, 'same-node', 'Northwind and Rival.', 'rival.example', createdAt),
+        model, servedModel: model,
+      }).run()
+    }
+    const body = competitorLandscapeResponseSchema.parse(await read('&groupKey=regional'))
+    expect(body.trend?.points.map(p => [p.runId, p.mentionCredits, p.comparableToPrevious])).toEqual([
+      ['plan-run-0', 2, false], ['plan-run-1', 2, true], ['plan-run-2', 2, false],
+    ])
+  })
+  it('uses the observed floor across checks and breaks at a changed served model or a gap in credits', async () => {
+    // Each rival clears the three-answer floor only across checks.
+    seed([answer, answer, answer, 'No recommendation.', 'Elmpark.'])
+    const dates = [15, 16, 17, 18, 19].map(day => `2026-08-${day}T12:00:00.000Z`)
+    dates.forEach((capturedAt, i) => {
+      const runId = `check-${i}`
+      const projectId = 'project_northwind'
+      db.insert(runs).values({
+        id: runId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: capturedAt,
+      }).run()
+      const definition = buildSimpleMeasurementDefinition({
+        capturedAt, country: 'US', language: 'en', location: null,
+        identity: {
+          displayName: 'Northwind', canonicalDomain: 'northwind.example', ownedDomains: ['shop.northwind.example'],
+          aliases: i === 1 ? ['Northwind Homes', 'Northwind Realty'] : ['Northwind Realty', 'Northwind Homes'],
+        },
+        engines: [{ provider: 'openai', requestedModel: 'model-one' }], competitors: [],
+        queries: [{ queryId: 'market-query', queryText: 'best homes', provenance: 'manual' }],
+      })
+      db.insert(simpleMeasurementDefinitions).values({
+        runId, projectId, definition, capturedAt,
+        checksum: crypto.createHash('sha256').update(canonicalSimpleMeasurementDefinitionJson(definition)).digest('hex'),
+      }).run()
+      db.update(querySnapshots).set({
+        runId, createdAt: capturedAt, servedModel: i < 2 ? 'model-one-2026-06' : 'model-one-2026-08',
+        answerMentioned: i < 3,
+      }).where(eq(querySnapshots.id, `sov_${i}`)).run()
+    })
+    const body = competitorLandscapeResponseSchema.parse(await read())
+    expect(body.evidence.mentionCredits).toBe(13)
+    const points = body.trend!.points
+    expect(points.map(p => [p.runId, p.createdAt, p.mentionCredits, p.comparableToPrevious])).toEqual([
+      ['check-0', dates[0], 4, false], ['check-1', dates[1], 4, true], ['check-2', dates[2], 4, false],
+      ['check-3', dates[3], 0, false], ['check-4', dates[4], 1, false],
+    ])
+    expect(points[1]!.brands).toEqual([
+      { domain: 'northwind.example', mentionCount: 1, citationCount: 1, shareOfVoice: 25 },
+      { domain: 'elmpark.example', mentionCount: 1, citationCount: 0, shareOfVoice: 25 },
+      { domain: '1500arlington.com', mentionCount: 1, citationCount: 0, shareOfVoice: 25 },
+      { domain: 'oakgrove.example', mentionCount: 1, citationCount: 0, shareOfVoice: 25 },
+    ])
+    expect(points[3]!.brands.map(row => row.shareOfVoice)).toEqual([null, null, null, null])
+    expect(points[4]!.brands.map(row => row.shareOfVoice)).toEqual([0, 100, 0, 0])
+  })
   it('counts each resolved observed identity once per answer and excludes platforms', async () => {
     seed()
     const body = await read()
@@ -1812,6 +2012,7 @@ describe('share of voice comparison policy', () => {
     seed(texts)
     const body = await read()
     expect(body).toMatchObject({ basis: 'observed', availability: 'not-measured', reason: 'insufficient-observed', project: { mentionCount: 3, shareOfVoice: null }, evidence: { mentionCredits: denominator } })
+    expect(body.trend).toBeUndefined()
   })
   it('prioritizes selecting a class over the empty comparison set', async () => {
     seed(['Northwind.'])
@@ -1845,12 +2046,34 @@ describe('share of voice comparison policy', () => {
   })
   it('distinguishes a measured zero from a configured zero denominator', async () => {
     seed(['Rival.', 'Rival.', 'Rival.'])
-    db.insert(competitors).values({ id: 'zero-pin', projectId: 'project_northwind', domain: 'rival.example', provenance: 'manual', createdAt: NOW }).run()
-    const measured = await read()
+    // Saved before domains were kept in one form.
+    db.insert(competitors).values({ id: 'zero-pin', projectId: 'project_northwind', domain: 'www.Rival.example', provenance: 'manual', createdAt: NOW }).run()
+    // One answer listed no source. Another engine returns none at all, though its old row stored a domain from the prose.
+    db.update(querySnapshots).set({ citedDomains: [] }).where(eq(querySnapshots.id, 'sov_1')).run()
+    db.update(querySnapshots).set({ provider: 'local', citationState: 'cited' }).where(eq(querySnapshots.id, 'sov_2')).run()
+    const measured = await read('&groupBy=model')
     expect(measured).toMatchObject({ basis: 'tracked', availability: 'measured', project: { mentionCount: 0, shareOfVoice: 0 }, evidence: { mentionCredits: 3 } })
+    const base = { answeredResults: 3, sourceResults: 1, citationMeasuredResults: 2 }
+    expect(measured).toMatchObject({ project: { citationCount: 1 }, evidence: base, trend: { points: [base] } })
+    expect(measured.namedInstead).toBeUndefined()
+    expect((await read('&namedInstead=https://www.Rival.example/')).namedInstead).toEqual({ domain: 'rival.example', queries: [{ query: 'best homes', providers: ['local', 'openai'] }] })
+    // Nobody tracks these two, or gave a name for a domain. An empty list would say no answer named them.
+    for (const unknown of ['stranger.example', 'Rival']) {
+      const refused = await app.inject({ method: 'GET', url: `/api/v1/projects/northwind/analytics/competitors?window=all&queryClass=non-brand&namedInstead=${unknown}` })
+      expect([refused.statusCode, refused.json().error?.code], unknown).toEqual([404, 'NOT_FOUND'])
+    }
+    // The saved answers are searched for a competitor found in sources too, so its empty list is a true one.
+    expect((await read('&namedInstead=elmpark.example')).namedInstead).toEqual({ domain: 'elmpark.example', queries: [] })
+    expect(measured.modelComparison.groups.map((group: { provider: string; evidence: object; project: { citationCount: number } }) => [group.provider, group.evidence, group.project.citationCount])).toEqual([
+      ['local', expect.objectContaining({ answeredResults: 1, sourceResults: 0, citationMeasuredResults: 0 }), 0],
+      ['openai', expect.objectContaining({ answeredResults: 2, sourceResults: 1, citationMeasuredResults: 2 }), 1],
+    ])
     db.update(querySnapshots).set({ answerText: 'No named brands.' }).run()
     const empty = await read()
     expect(empty).toMatchObject({ basis: 'tracked', availability: 'not-measured', reason: 'no-mentions', project: { mentionCount: 0, shareOfVoice: null }, evidence: { mentionCredits: 0 } })
+    // Without a trend, this is how a page finds the newest check.
+    expect(empty.trend).toBeUndefined()
+    expect(empty.latestCheck).toEqual({ createdAt: NOW, runIds: ['run_normal'] })
   })
   it.each(['&groupKey=regional', '&scope=all-markets'])('uses the observed fallback within the frozen Advanced scope (%s)', async (scope) => {
     seed()

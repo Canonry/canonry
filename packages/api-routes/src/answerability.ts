@@ -72,7 +72,7 @@ import type { DoctorContext, ProjectInfo } from './doctor/types.js'
 import { countGbpDailyDays, readGbpDailySpan } from './gbp-daily-metrics.js'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { hasActiveMeasurementPlan } from './run-queue.js'
-import { nextRunFromSchedule, schedulerRefusal } from './schedule-utils.js'
+import { firstDueSince } from './schedule-utils.js'
 import { projectIntegrationRows, type StatusRoutesOptions } from './status.js'
 
 /**
@@ -133,8 +133,8 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
   'search-console': {
     label: 'Google Search Console',
     unit: AnswerabilityUnits.day,
-    answers: 'Google organic search clicks, impressions, click-through rate and average position by query, page and day, plus page indexing and sitemaps.',
-    readWith: ['canonry_gsc_performance', 'canonry_gsc_performance_daily', 'canonry_gsc_surfaces', 'canonry_gsc_query_totals', 'canonry_gsc_top_pages', 'canonry_gsc_coverage'],
+    answers: 'Google organic search clicks, impressions, click-through rate and average position by query, page and day, the part of them in Google\'s AI features by page, country and device, plus page indexing and sitemaps.',
+    readWith: ['canonry_gsc_performance', 'canonry_gsc_performance_daily', 'canonry_gsc_query_totals', 'canonry_gsc_query_pages', 'canonry_gsc_top_pages', 'canonry_gsc_ai_performance', 'canonry_gsc_surfaces', 'canonry_gsc_coverage'],
     caveats: ['Search Console data arrives a few days late, so the newest days are not stored yet.', 'Days are Pacific time, as Google reports them.'],
   },
   'google-analytics': {
@@ -381,8 +381,7 @@ function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, la
     .all()
   let runs = false
   for (const schedule of enabled) {
-    const since = latestOf([lastAt, instantOf(schedule.enabledAt), instantOf(schedule.createdAt)]) ?? lastAt
-    const due = schedulerRefusal(schedule) ? null : nextRunFromSchedule(schedule, new Date(since))
+    const due = firstDueSince(schedule, lastAt)
     if (!due) continue
     runs = true
     if (now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {

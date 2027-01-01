@@ -797,13 +797,17 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Property-level daily GSC totals (no query/page dims). Backing store for the report `gsc` headline/trend + the gsc performance/daily response; not exposed as a direct row DTO.',
   },
+  gscReportBreakdowns: {
+    kind: 'internal-only',
+    reason: 'The pages, countries and devices behind the days of gscSurfaceDailyTotals that have AI figures. Served added up over the period as the rows of GET /google/gsc/ai-performance; not exposed as a direct row DTO.',
+  },
   gscSurfaceDailyTotals: {
     kind: 'internal-only',
-    reason: 'Daily impressions per Search Console report. Read through /google/gsc/surfaces as daily rows and months (GscSurfacesDto), never as raw rows.',
+    reason: 'Daily figures per Search Console report. Read through /google/gsc/surfaces as daily rows and months (GscSurfacesDto), through /google/gsc/ai-performance as its dashboard and its rows by date, and as the `generativeAi` block of the gsc performance/daily response, never as raw rows.',
   },
   gscSurfaceCoverage: {
     kind: 'internal-only',
-    reason: 'The range of days read into gscSurfaceDailyTotals, surfaced as `coverage` on /google/gsc/surfaces.',
+    reason: 'The range of days read into gscSurfaceDailyTotals, surfaced as `coverage` on /google/gsc/surfaces, and the part of it with pages, countries and devices, surfaced as `saved` on /google/gsc/ai-performance.',
   },
   gscAiPageMonths: {
     kind: 'internal-only',
@@ -1468,6 +1472,22 @@ const COVERAGE: Record<string, CoverageEntry> = {
   agentSearchDocs: {
     kind: 'internal-only',
     reason: 'Administrator-only projected search document table backing agent_search_fts; /projects/:name/agent/memory and /projects/:name/agent/conversations hydrate Aero memory and conversation summaries.',
+  },
+  projectNotes: {
+    kind: 'internal-only',
+    reason: 'Team notes anchored to a calendar date; exposed via /projects/:name/notes with server-side clientVisible filtering for embed surfaces.',
+  },
+  gaPageWindows: {
+    kind: 'internal-only',
+    reason: 'Per-window GA4 page metrics snapshot totals; surfaced via /projects/:name/ga/pages.',
+  },
+  gaPageMetrics: {
+    kind: 'internal-only',
+    reason: 'Raw GA4 pagePath metrics rows per overview window; surfaced via /projects/:name/ga/pages.',
+  },
+  backlinkDomainRanks: {
+    kind: 'internal-only',
+    reason: 'Lookup table storing Common Crawl domain ranks and derived 0..100 authority scores; surfaced as domainAuthority on BacklinkSummaryDto, BacklinkHistoryEntry, and trends surface=backlinks.',
   },
 }
 

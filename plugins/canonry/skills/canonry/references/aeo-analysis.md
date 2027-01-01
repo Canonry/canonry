@@ -11,7 +11,7 @@ A "mentioned" query means the client's brand was NAMED in the AI provider's answ
 
 An answer can name a different company with the same name. On a Simple project, a `wrong-subject` verdict in `mentionIdentity` makes `answerMentioned` false. On an Advanced portfolio, `wrongSubjectTargetKeys` lists the Properties excluded from that answer’s mention counts. The portfolio brand has its own `answerMentioned` value. Treat `null` as unchecked and leave it out of the denominator.
 
-**Mention share** is the competitive read: of all brand names appearing across the answer set (the project plus tracked competitors), the fraction that were the project = AI share-of-voice. A competitor taking mention share on a query you used to own is the highest-signal regression. A competitor is named by its domain label (4+ letters or digits) plus its curated aliases and the names Canonry detected from the stored answers themselves (`autoAliases`); when answers call a competitor something its domain does not say ("TuneSpoke" for `spoketuneworks.example`, a 3-letter brand), check `cnry competitor aliases detect <project>`, or the share overstates the project. Names it lists only for review mix the competitor's real names with partners, rivals, places and services: confirm in the answers that a name refers to that competitor, then add it with `cnry competitor aliases <project> <domain> --add <name>`. Never `--set` from the review list: it replaces the curated list.
+**Mention share** is the competitive read: of all brand names appearing across the answer set (the project plus tracked competitors), the fraction that were the project = AI share-of-voice. A competitor taking mention share on a query you used to own is the highest-signal regression. A competitor is named by its domain label (3+ letters or digits) plus its curated aliases and the names Canonry detected from the stored answers themselves (`autoAliases`); when answers call a competitor something its domain does not say ("TuneSpoke" for `spoketuneworks.example`), check `cnry competitor aliases detect <project>`, or the share overstates the project. Names it lists only for review mix the competitor's real names with partners, rivals, places and services: confirm in the answers that a name refers to that competitor, then add it with `cnry competitor aliases <project> <domain> --add <name>`. Never `--set` from the review list: it replaces the curated list.
 
 ### First diagnostic read (mention-first)
 
@@ -24,6 +24,8 @@ cnry analytics <project> --feature gaps --format json
 Select the population by `queryClass`. Its `mentionCoverage` and
 `citationCoverage` each contain a numerator, denominator, and rate. Use the
 reported scope for mention share.
+
+For a competitor trend, use `cnry competitor landscape <project> --query-class non-brand --window 30d --format json`. Match each brand by domain across `trend.points`. Break the line at a null share or when the next check has `comparableToPrevious: false`. Quote the top-level share for the period. Averaging check percentages would give low-volume checks too much weight.
 
 ## What Citation Means
 
@@ -223,7 +225,9 @@ To answer "did it move since the last sweep?", read `populations[].comparison` f
 - Every query class population carries its own comparison. Never pool branded and non-brand changes.
 - `comparison` is absent when the previous sweep cannot be read. Absent is not zero change: say the change is unavailable.
 - `state: available`: quote each metric's `delta` (current rate minus the previous rate) with both rates' numerators and denominators and the `previousRun` date. The previous sweep can predate the report's date window.
+- To name the queries behind the change, read `queriesLost` and `queriesGained` beside the deltas, then ask for the same report with `"change": "lost"` or `"gained"` (`echo '{"change":"lost"}' | cnry measurement-plan visibility <project> - --format json`). Each row's `changes` counts the answers that stopped or started naming (`mentionsLost`, `mentionsGained`) or citing (`citationsLost`, `citationsGained`) the brand, or a Property in an Advanced project. One query can be in both lists.
 - `state: unavailable`: report its `reason` (`no-previous-run`, `partial-run`, `scoped-run`, `definition-changed`, `model-changed`, `legacy-unknown`, `no-selected-run`). An unavailable reason is not zero change; never subtract rates by hand to fill it.
+- On a Simple project, read `matchedChange` beside it, the change the dashboard shows. It counts only the answers both checks have (same query, engine and place), so an added query does not hide it. Quote `previous` and `current` of `total` with the `previousRun` date. When `sameModels` is false, an engine answered with another model: say so, and do not call the change a gain or a loss.
 - A metric inside an available comparison can still be unavailable (`current-unavailable`, `previous-unavailable`, `not-applicable`). Treat it the same way.
 
 ## What to Recommend
@@ -243,7 +247,7 @@ Red flag — the engine won't even say your name. Check (the lost citation for y
 - Is the homepage indexed?
 - Does `llms.txt` exist and list the business clearly?
 - Does schema include the exact brand name in `name` field?
-- Is a brand alias missing? (`spec.aliases` widens the `answerMentioned` detector for another name the brand goes by, such as a product or former name. Case, spacing and punctuation variants like "Acme Cloud" vs "AcmeCloud" already match.)
+- Is a brand alias missing? (`spec.aliases` widens the `answerMentioned` detector for another name the brand goes by, such as a product or former name. Case, spacing and punctuation variants like "Acme Cloud" vs "AcmeCloud" already match. One exception: a name shorter than 4 letters at the end of a hyphenated word counts only in capitals, so "follow-UPS" names UPS and "follow-ups" does not.)
 
 ### Informational terms not mentioned
 Content strategy play:

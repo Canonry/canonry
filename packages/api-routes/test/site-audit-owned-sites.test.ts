@@ -176,6 +176,30 @@ describe('POST /agent-readiness/runs with sites', () => {
   }
   const effectiveOptions = (runId: string) => ctx.db.select().from(siteCrawlRunRequests).where(eq(siteCrawlRunRequests.runId, runId)).get()!.effectiveOptions
 
+  it('requires fresh main-domain approval and never reuses a scan of the previous site', async () => {
+    const first = { expectedMainDomain: 'example.com', sites: [], maxPages: 100 }
+    const replacement = 'https://other.example.com/'
+    ctx.db.update(projects).set({ canonicalDomain: replacement }).where(eq(projects.id, ctx.projectId)).run()
+
+    const stale = await run(first)
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason: 'site-audit-domain-changed' } } })
+    expect(ctx.requested).toHaveLength(0)
+    expect(ctx.db.select().from(runs).all()).toEqual([])
+
+    const accepted = await run({ ...first, expectedMainDomain: replacement })
+    expect(accepted.statusCode).toBe(200)
+    const runId = accepted.json().runId
+    expect(effectiveOptions(runId).mainDomain).toBe(replacement)
+    expect((await run({ maxPages: 100 })).json()).toMatchObject({ runId })
+
+    ctx.db.update(projects).set({ canonicalDomain: first.expectedMainDomain }).where(eq(projects.id, ctx.projectId)).run()
+    const different = await run(first)
+    expect(different.statusCode).toBe(409)
+    expect(different.json()).toMatchObject({ error: { code: 'OPERATION_IN_PROGRESS', details: { activeRunId: runId } } })
+    expect(ctx.requested).toHaveLength(1)
+  })
+
   it('scans the saved sites by default, the named ones when given, and the main domain only for []', async () => {
     await patchProject({ siteAuditDomains: ['apartments.example.com'] })
     const saved = await run({})

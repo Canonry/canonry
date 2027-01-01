@@ -60,6 +60,27 @@ describe('apiFetch auth expiry', () => {
     expect(handler).not.toHaveBeenCalled()
   })
 
+  // A network sign-in, a proxy's error page, or this app itself under a wrong base path.
+  test.each([
+    ['a generated read', () => fetchProjects()],
+    ['a sign-in', () => loginWithPassword('a-long-password')],
+  ])('a web page is no answer to %s, and its source is no message', async (_request, request) => {
+    const realFetch = globalThis.fetch
+    onTestFinished(() => { globalThis.fetch = realFetch })
+    const answer = (status: number, statusText: string) => {
+      globalThis.fetch = vi.fn(async () => new Response('<!doctype html><title>Sign in to the network</title>', {
+        status, statusText, headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '7' },
+      }))
+    }
+    for (const [status, statusText] of [[200, 'OK'], [403, 'Forbidden'], [404, 'Not Found']] as const) {
+      answer(status, statusText)
+      await expect(request()).rejects.toMatchObject({ name: 'SyntaxError', message: 'Another page answered in place of Canonry.' })
+    }
+    // A proxy says this while the server restarts.
+    answer(502, 'Bad Gateway')
+    await expect(request()).rejects.toMatchObject({ name: 'ApiError', statusCode: 502, message: 'API 502: Bad Gateway', retryAfter: '7' })
+  })
+
   // A proxied provider 403 cannot be fixed by logging back in.
   test.each([
     [403, { error: { code: 'FORBIDDEN', message: 'Forbidden', details: ['invalid'] } }],

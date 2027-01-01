@@ -239,6 +239,69 @@ describe('mention coverage over attributable answers', () => {
   })
 })
 
+describe('answers asked only for Properties whose name is unconfirmed', () => {
+  /** North's branded answers beside a new page's own: "Botox" is in the plan, but nobody has said yet that its name counts. */
+  function reportWithNewPage(north: readonly BrandedAnswer[], newPageAnswers: number, marked = true, selection: Partial<VisibilityReportReaderInput['selection']> = {}) {
+    const total = north.length + newPageAnswers
+    const base = brandedRun([...north, ...Array.from({ length: newPageAnswers }, () => 'not-mentioned' as const)])
+    const frozen = {
+      ...base.definition,
+      targets: [...base.definition.targets, { id: 'botox', label: 'Botox', mentionEligible: false, ...(marked ? { nameUnconfirmed: true as const } : {}) }],
+      edges: base.definition.edges.map((edge, index) => index < north.length ? edge : { ...edge, targetKey: 'botox', groupKeys: [], marketKeys: [] }),
+    }
+    const selected = { ...base, definition: frozen }
+    expect(frozen.edges).toHaveLength(total)
+    return buildVisibilityReport(input({
+      activeDefinition: frozen,
+      runs: [selected],
+      selection: { queryClass: 'branded', scope: 'project', location: { kind: 'all' }, limit: 50, ...selection },
+    })).populations[0]!
+  }
+
+  it('leaves them out of the whole site\'s mentions instead of withholding the number', () => {
+    const population = reportWithNewPage(['mentioned', 'mentioned', 'not-mentioned'], 2)
+    expect(population.summary.mentionCoverage).toEqual({ numerator: 2, denominator: 3, rate: 2 / 3, unattributed: 2 })
+    // Citation needs no name, so it still reads all five answers.
+    expect(population.summary.citationCoverage).toMatchObject({ denominator: 5 })
+    expect(population.summary).toMatchObject({ notMeasuredUnconfirmed: 1, outcomes: { total: 3 } })
+    expect(population.trend.at(-1)!.mentionCoverage).toEqual(population.summary.mentionCoverage)
+    expect(population.breakdown.properties.find(row => row.id === 'botox')!.mentionCoverage)
+      .toEqual({ numerator: null, denominator: null, rate: null, reason: 'name-unconfirmed' })
+  })
+
+  it('names the reason on the answer itself and on a population of nothing else', () => {
+    const nothingElse = reportWithNewPage([], 2, true, { queryKey: 'brand:0' })
+    expect(nothingElse.summary.mentionCoverage).toEqual({ numerator: null, denominator: null, rate: null, reason: 'name-unconfirmed' })
+    expect(nothingElse.evidence.items[0]).toMatchObject({ mentioned: null, mentionUnavailableReason: 'name-unconfirmed' })
+  })
+
+  it('still withholds the number for a missing answer, and for any other Property without names', () => {
+    expect(reportWithNewPage(['mentioned', 'no-text'], 1).summary.mentionCoverage.reason).toBe('evidence-incomplete')
+    // Revisions published before the marker keep reading as they did.
+    const unmarked = reportWithNewPage(['mentioned', 'mentioned'], 1, false)
+    expect(unmarked.summary.mentionCoverage.reason).toBe('evidence-incomplete')
+    expect(unmarked.summary).not.toHaveProperty('notMeasuredUnconfirmed')
+  })
+})
+
+it('gives a Simple change on the same answers alone: same place, whole checks, and sources both times', () => {
+  type Run = VisibilityReportReaderInput['runs'][number]
+  const change = (previous: Run, current: Run, extra: Run[] = []) => buildVisibilityReport(input({
+    mode: 'simple', activeDefinition: current.definition, runs: [previous, ...extra, current], previousDay: { run: previous },
+    selection: { queryClass: 'non-brand', scope: 'project', location: { kind: 'all' }, limit: 50 },
+  })).populations[0]!.matchedChange
+  const first = citationRun(['cited', 'cited', 'no-sources'], 'run-1', '2026-09-01T12:00:00.000Z')
+  const latest = citationRun(['cited', 'not-cited', 'no-sources'])
+  // The local model gives no sources, so it is no lost citation and not in the total.
+  expect(change(first, latest)).toMatchObject({ state: 'available', citationCoverage: { previous: 2, current: 1, total: 2 } })
+
+  const spot = { ...citationRun(['not-cited', 'not-cited'], 'run-spot', '2026-09-03T12:00:00.000Z'), scoped: true }
+  expect(change(first, latest, [spot])).toMatchObject({ previousRun: { id: 'run-1' }, citationCoverage: { previous: 2, current: 1 } })
+
+  const elsewhere = { ...first, definition: { ...first.definition, slots: first.definition.slots.map(slot => ({ ...slot, location: 'Beta' })) } }
+  expect(change(elsewhere, latest)).toMatchObject({ state: 'unavailable', reason: 'no-shared-answers' })
+})
+
 type CitationAnswer = 'cited' | 'not-cited' | 'unchecked' | 'unchecked-cited' | 'missing' | 'no-sources'
 
 /**

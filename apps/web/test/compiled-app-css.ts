@@ -6,7 +6,7 @@ const stylesPath = resolve(import.meta.dirname, '../src/styles.css')
 const tailwindRoot = resolve(import.meta.dirname, '../node_modules/tailwindcss')
 
 async function loadTailwindStylesheet(id: string) {
-  if (id === './geist.css') {
+  if (['./geist.css', './tokens.css', './report-polish.css', './check-breakdown.css', './competitors.css'].includes(id)) {
     const path = resolve(dirname(stylesPath), id)
     return { path, base: dirname(path), content: await readFile(path, 'utf8') }
   }

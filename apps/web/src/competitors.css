@@ -1,0 +1,52 @@
+@layer components {
+  .competitor-frame {
+    @apply grid min-w-0 divide-y divide-default border-y border-default;
+  }
+
+  .competitor-trend, .competitor-period {
+    @apply min-w-0 px-5 py-5;
+  }
+
+  .competitor-trend {
+    @apply flex flex-col gap-4;
+  }
+
+  .competitor-values {
+    @apply h-[216px] overflow-auto;
+  }
+
+  .competitor-values thead {
+    @apply sticky top-0 bg-surface;
+  }
+
+  .competitor-brand {
+    @apply flex min-h-9 max-w-full cursor-pointer items-center gap-2 rounded-sm text-left text-label-14 wrap-anywhere hover:text-link;
+  }
+
+  .competitor-brand > span:first-child {
+    @apply size-2.5 shrink-0 rounded-full border border-subtle;
+  }
+
+  .competitor-brand[aria-pressed=true] {
+    @apply text-link;
+  }
+
+  .competitor-brand-static {
+    @apply cursor-default hover:text-inherit;
+  }
+
+  @container (width > 57rem) {
+    .competitor-frame {
+      @apply grid-cols-[1.02fr_1fr] divide-x divide-y-0;
+    }
+
+    .competitor-period .av-grid-brands thead th:first-child { width: 37%; }
+    .competitor-period .av-grid-brands .av-share-column { width: 28%; }
+    .competitor-period .av-grid-brands thead th:last-child { width: 15%; }
+    .competitor-period .av-share { @apply grid-cols-[minmax(0,1fr)_3.5rem] gap-1; }
+
+    .av-card-body .competitor-period .av-grid-brands tr > :is(th, td) {
+      @apply px-1 py-2 first:pl-0 last:pr-0;
+    }
+  }
+}

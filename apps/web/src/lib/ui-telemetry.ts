@@ -285,6 +285,7 @@ const ACTION_BY_ROUTE: ReadonlyArray<ActionRow> = [
   ['PUT', '/api/v1/projects/{name}/schedule', 'schedule.save'],
   ['DELETE', '/api/v1/projects/{name}/schedule', 'schedule.delete'],
   ['PUT', '/api/v1/settings/providers/{name}', 'provider.save'],
+  ['PUT', '/api/v1/settings/seo', 'settings.save'],
   ['PUT', '/api/v1/settings/google', 'settings.save'],
   ['PUT', '/api/v1/settings/bing', 'settings.save'],
   ['PUT', '/api/v1/settings/cdp', 'settings.save'],
@@ -360,7 +361,10 @@ const EXPECTED_STATUSES: ReadonlyArray<readonly [method: string | '*', template:
   ['*', /^\/api\/v1\/projects\/\{name\}\/measurement-plan(?:\/draft(?:\/.*)?)?$/, [404, 409, 412]],
   ['GET', /^\/api\/v1\/projects\/\{name\}\/agent-readiness\/runs\/\{runId\}\/progress$/, [404]],
   ['GET', /^\/api\/v1\/projects\/\{name\}\/backlinks\/domains$/, [404]],
+  // Most recommendations have no saved brief yet.
+  ['GET', /^\/api\/v1\/projects\/\{name\}\/content\/recommendations\/\{targetRef\}\/brief$/, [404]],
   ['POST', /^\/api\/v1\/projects$/, [409]],
+  ['PUT', /^\/api\/v1\/projects\/\{name\}\/seo\/profiles\/\{id\}$/, [409]],
   ['PUT', /^\/api\/v1\/projects\/\{name\}$/, [409]],
   ['PATCH', /^\/api\/v1\/projects\/\{name\}$/, [409]],
 ]

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { eq } from 'drizzle-orm'
+import { and, eq, isNotNull } from 'drizzle-orm'
 import Fastify from 'fastify'
 import { RunKinds, runKindSchema } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -9,13 +9,20 @@ import {
   backlinkSummaries,
   bingCoverageSnapshots,
   conversionTrackingContracts,
+  gaAcquisitionDaily,
   gaAiReferrals,
   gaDailyTotals,
+  gaLeadEventsDaily,
+  gaTrafficSnapshots,
   gaWindowMetrics,
   gbpDailyMetrics,
   gbpLocations,
+  gscAiPageMonths,
   gscDailyTotals,
   gscQueryDailyTotals,
+  gscReportBreakdowns,
+  gscSurfaceCoverage,
+  gscSurfaceDailyTotals,
   insights,
   projects,
   runs,
@@ -78,13 +85,59 @@ describe('seedDemoSignals', () => {
 
     for (const project of [context.simple, context.portfolio]) {
       const where = eq(gscDailyTotals.projectId, project.id)
-      expect(db.select().from(gscDailyTotals).where(where).all()).toHaveLength(14)
+      const searchDays = new Map(db.select().from(gscDailyTotals).where(where).all().map(total => [total.date, total]))
+      expect(searchDays.size).toBe(14)
+      // The days with their pages, countries and devices: the AI figures and all traffic beside them.
+      const detailed = db.select().from(gscSurfaceCoverage).where(and(eq(gscSurfaceCoverage.projectId, project.id), isNotNull(gscSurfaceCoverage.detailedFrom))).all()
+      expect(detailed.map(row => [row.detailedFrom, row.detailedThrough])).toEqual(Array(6).fill([[...searchDays.keys()][0], [...searchDays.keys()].at(-1)]))
+      const reportDays = db.select().from(gscSurfaceDailyTotals).where(eq(gscSurfaceDailyTotals.projectId, project.id)).all()
+        .filter(row => detailed.some(({ scope, type }) => row.scope === scope && row.type === type))
+      const allTraffic = new Map(reportDays.filter(row => row.scope === 'overall').map(row => [`${row.type} ${row.date}`, row]))
+      // All web traffic of the report on AI features is the site's search traffic, day by day.
+      expect([...searchDays.values()].map(({ date, clicks, impressions }) => ({ ...allTraffic.get(`web ${date}`), date, clicks, impressions })))
+        .toEqual([...searchDays.keys()].map(date => allTraffic.get(`web ${date}`)))
+      // Google's AI features are a part of each day of each search type, never more than it.
+      const aiDays = reportDays.filter(row => row.scope === 'generativeAi')
+      expect(aiDays).toHaveLength(3 * 14)
+      expect(aiDays.filter(ai => ai.impressions >= allTraffic.get(`${ai.type} ${ai.date}`)!.impressions || ai.clicks >= allTraffic.get(`${ai.type} ${ai.date}`)!.clicks)).toEqual([])
+      // The pages, countries and devices behind a day add up to it. Discover has no devices.
+      const parts: Record<string, { clicks: number; impressions: number }> = {}
+      for (const row of db.select().from(gscReportBreakdowns).where(eq(gscReportBreakdowns.projectId, project.id)).all()) {
+        const sum = parts[`${row.scope} ${row.type} ${row.date} ${row.dimension}`] ??= { clicks: 0, impressions: 0 }
+        sum.clicks += row.clicks
+        sum.impressions += row.impressions
+      }
+      expect(parts).toEqual(Object.fromEntries(reportDays.flatMap(({ scope, type, date, clicks, impressions }) =>
+        ['page', 'country', ...(type === 'discover' ? [] : ['device'])].map(dimension => [`${scope} ${type} ${date} ${dimension}`, { clicks, impressions }]))))
+      // The AI pages of the months are the same figures again.
+      const sumOf = (rows: Array<{ impressions: number }>) => rows.reduce((sum, row) => sum + row.impressions, 0)
+      expect(sumOf(db.select().from(gscAiPageMonths).where(eq(gscAiPageMonths.projectId, project.id)).all())).toBe(sumOf(aiDays))
       expect(db.select().from(bingCoverageSnapshots).where(eq(bingCoverageSnapshots.projectId, project.id)).all().length).toBeGreaterThan(1)
       // Every daily total a sync keeps, so each overview window has its previous period.
       expect(db.select().from(gaDailyTotals).where(eq(gaDailyTotals.projectId, project.id)).all()).toHaveLength(GA_OVERVIEW_HISTORY_DAYS)
       // Both periods of each overview window.
       expect(db.select().from(gaWindowMetrics).where(eq(gaWindowMetrics.projectId, project.id)).all()).toHaveLength(8)
       expect(db.select().from(gaAiReferrals).where(eq(gaAiReferrals.projectId, project.id)).all().length).toBeGreaterThan(1)
+      // Every visit counted by source is one of the site's visits, or a channel's share would pass 100%.
+      const visitsBySource = new Map<string, number>()
+      for (const row of db.select().from(gaAcquisitionDaily).where(eq(gaAcquisitionDaily.projectId, project.id)).all()) {
+        visitsBySource.set(row.date, (visitsBySource.get(row.date) ?? 0) + row.sessions)
+      }
+      // Two 30-day periods, so no channel's conversions read "Was 0" beside months of visits.
+      expect(visitsBySource.size).toBe(60)
+      const siteVisits = db.select().from(gaTrafficSnapshots).where(eq(gaTrafficSnapshots.projectId, project.id)).all()
+      expect(siteVisits.filter(day => visitsBySource.get(day.date)! > day.sessions || day.directSessions! < 0)).toEqual([])
+      // The channels split the same visits the overview counts, and conversions are some of its key events.
+      const overviewDays = new Map(db.select().from(gaDailyTotals).where(eq(gaDailyTotals.projectId, project.id)).all().map(day => [day.date, day]))
+      expect(siteVisits.filter(day => day.sessions !== overviewDays.get(day.date)!.sessions)).toEqual([])
+      const conversions = db.select().from(gaLeadEventsDaily).where(eq(gaLeadEventsDaily.projectId, project.id)).all()
+      const latestStart = siteVisits.map(day => day.date).sort()[30]!
+      for (const inPeriod of [(date: string) => date < latestStart, (date: string) => date >= latestStart]) {
+        const counted = conversions.filter(row => inPeriod(row.date)).reduce((sum, row) => sum + row.eventCount, 0)
+        const keyEvents = siteVisits.filter(day => inPeriod(day.date)).reduce((sum, day) => sum + overviewDays.get(day.date)!.keyEvents!, 0)
+        expect(counted).toBeGreaterThan(0)
+        expect(counted).toBeLessThan(keyEvents)
+      }
       expect(db.select().from(siteCrawlSnapshots).where(eq(siteCrawlSnapshots.projectId, project.id)).get()?.complete).toBe(true)
       expect(db.select().from(siteCrawlGraphNodes).where(eq(siteCrawlGraphNodes.projectId, project.id)).all().length).toBeGreaterThan(2)
       expect(db.select().from(siteCrawlFindings).where(eq(siteCrawlFindings.projectId, project.id)).all().length).toBeGreaterThan(1)

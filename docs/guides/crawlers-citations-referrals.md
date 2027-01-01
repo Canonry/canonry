@@ -79,6 +79,8 @@ The same read is available through `GET /api/v1/projects/acme/traffic/pages` and
 
 To see which bots read a page and the pages under it, run `cnry traffic events acme --kind crawler --path /pricing --group-by agent --format json`. To see which pages one bot read, use `--agent <bot-id> --group-by path`. The bot IDs are in `--group-by agent` output.
 
+To see what is behind missing pages, run `cnry traffic events acme --kind crawler,ai-user-fetch --status 404,410 --group-by path,status,agent,verification --format json`. A bot marked `verified` signed its request or asked from an address its company publishes. `claimed_unverified` only says it is that bot, and scanners often do. `--operator <company>` and `--verification <state>` narrow any of these reads.
+
 To match the page report, set `--since` to `window.since` and `--until` to one hour before `window.until`. For example, if the window ends at midnight on December 2, pass `--until 2026-12-01T23:00:00Z`. On `traffic events`, a date alone includes just that day's first hour.
 
 ## Count only verified crawlers

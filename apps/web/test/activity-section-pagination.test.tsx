@@ -117,9 +117,20 @@ function renderPanel(landingPages: ApiGaTrafficAiLandingPage[]) {
     if (urlPath.endsWith('/projects/test-project/ga/traffic')) {
       return jsonResponse(makeTraffic(landingPages))
     }
+    if (urlPath.endsWith('/projects/test-project/ga/overview')) {
+      return jsonResponse({
+        window: '30d',
+        current: { startDate: '2026-05-10', endDate: '2026-06-09' },
+        previous: { startDate: null, endDate: null },
+        totals: { activeUsers: 0, newUsers: 0, totalUsers: 0, sessions: 100, organicSessions: 0, views: 0, eventCount: 0, keyEvents: 0, engagementRate: null, bounceRate: null, averageEngagementTimeSeconds: null },
+        previousTotals: { activeUsers: null, newUsers: null, totalUsers: null, sessions: null, organicSessions: null, views: null, eventCount: null, keyEvents: null, engagementRate: null, bounceRate: null, averageEngagementTimeSeconds: null },
+        changePct: { activeUsers: null, newUsers: null, totalUsers: null, sessions: null, organicSessions: null, views: null, eventCount: null, keyEvents: null, engagementRate: null, bounceRate: null, averageEngagementTimeSeconds: null },
+        days: [],
+        syncedAt: '2026-06-09T00:00:00.000Z',
+      })
+    }
+    if (urlPath.endsWith('/api/v1/status')) return jsonResponse({ projects: [] })
     if (urlPath.endsWith('/projects/test-project/ga/ai-referral-daily')) return jsonResponse({ days: [], sources: [], totalSessions: 0, totalPaidSessions: 0, totalOrganicSessions: 0 })
-    if (urlPath.endsWith('/projects/test-project/ga/session-history')) return jsonResponse([])
-    if (urlPath.endsWith('/projects/test-project/ga/social-referral-history')) return jsonResponse([])
     throw new Error(`Unexpected fetch: ${url}`)
   })
   onTestFinished(restoreFetch)
@@ -132,67 +143,51 @@ function renderPanel(landingPages: ApiGaTrafficAiLandingPage[]) {
   )
 }
 
-/** The AI landing pages are a collapsed row: open it the way a reader would. */
+/** AI landing pages show top 5 rows with an "All N pages" link into the full list view. */
 async function openAiLandingPages() {
-  const label = await screen.findByText('Pages AI visitors landed on', { selector: 'summary > span' })
-  const row = label.closest('details') as HTMLDetailsElement
-  fireEvent.click(row.querySelector('summary') as HTMLElement)
-  await waitFor(() => expect(row.open).toBe(true))
+  const link = await screen.findByRole('button', { name: /^All \d+ pages$/ })
+  fireEvent.click(link)
+  await screen.findByRole('heading', { name: 'Pages AI visitors land on' })
 }
 
-test('paginates landing pages in groups of 25 and resets to the first page after sorting', async () => {
-  renderPanel(makeLandingPages(60))
+test('shows 10 landing pages first, steps by 100, and expands all rows', async () => {
+  renderPanel(makeLandingPages(120))
   await openAiLandingPages()
 
-  // Page 1: first 25 rows render, the 26th does not.
-  await waitFor(() => expect(screen.getByText('1 to 25 of 60 rows')).toBeTruthy())
+  // Initial view: first 10 rows render, the 11th does not.
+  expect(screen.getByRole('heading', { name: '120 pages' })).toBeTruthy()
+  expect(screen.getByText('Showing 10 of 120')).toBeTruthy()
   expect(screen.getByText('/page-000')).toBeTruthy()
-  expect(screen.getByText('/page-024')).toBeTruthy()
-  expect(screen.queryByText('/page-025')).toBeNull()
+  expect(screen.getByText('/page-009')).toBeTruthy()
+  expect(screen.queryByText('/page-010')).toBeNull()
 
-  // Controls: Page 1 of 3, Previous disabled, Next enabled.
-  expect(screen.getByText('Page 1 of 3')).toBeTruthy()
-  const prev = screen.getByRole('button', { name: 'Previous' })
-  const next = screen.getByRole('button', { name: 'Next' })
-  expect(prev.hasAttribute('disabled')).toBe(true)
-  expect(next.hasAttribute('disabled')).toBe(false)
+  // Step by 100 when more than 100 rows remain.
+  fireEvent.click(screen.getByRole('button', { name: 'Show 100 more' }))
+  await waitFor(() => expect(screen.getByText('Showing 110 of 120')).toBeTruthy())
+  expect(screen.getByText('/page-109')).toBeTruthy()
+  expect(screen.queryByText('/page-110')).toBeNull()
 
-  // Advance: page 2 shows the next 25 rows.
-  fireEvent.click(next)
-  await waitFor(() => expect(screen.getByText('26 to 50 of 60 rows')).toBeTruthy())
-  expect(screen.getByText('Page 2 of 3')).toBeTruthy()
-  expect(screen.getByText('/page-025')).toBeTruthy()
-  expect(screen.getByText('/page-049')).toBeTruthy()
-  expect(screen.queryByText('/page-024')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false)
-  expect(screen.getByRole('button', { name: 'Previous' }).hasAttribute('disabled')).toBe(false)
+  // Fewer than 100 remain: offer "Show all 120 pages" and reveal the rest.
+  fireEvent.click(screen.getByRole('button', { name: 'Show all 120 pages' }))
+  await waitFor(() => expect(screen.getByText('/page-119')).toBeTruthy())
+  expect(screen.queryByText(/^Showing /)).toBeNull()
 
-  // Page 3 shows the remaining 10 rows, and Next is now disabled.
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-  await waitFor(() => expect(screen.getByText('51 to 60 of 60 rows')).toBeTruthy())
-  expect(screen.getByText('Page 3 of 3')).toBeTruthy()
-  expect(screen.getByText('/page-050')).toBeTruthy()
-  expect(screen.getByText('/page-059')).toBeTruthy()
-  expect(screen.queryByText('/page-049')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(true)
-
-  // Re-sorting (click the "Landing page" header) snaps back to page 1.
-  fireEvent.click(screen.getByRole('button', { name: 'Landing page' }))
-  await waitFor(() => expect(screen.getByText('Page 1 of 3')).toBeTruthy())
-  expect(screen.getByText('1 to 25 of 60 rows')).toBeTruthy()
+  // Collapses back to 10 rows via "Show fewer".
+  fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
+  await waitFor(() => expect(screen.getByText('Showing 10 of 120')).toBeTruthy())
+  expect(screen.queryByText('/page-010')).toBeNull()
 })
 
-test('renders no pagination controls when there are 25 or fewer rows', async () => {
-  renderPanel(makeLandingPages(25))
+test('renders no show-more or search controls when there are 10 or fewer rows', async () => {
+  renderPanel(makeLandingPages(10))
   await openAiLandingPages()
 
-  await waitFor(() => expect(screen.getByText('25 rows')).toBeTruthy())
-  // The shared footer always reports the visible range, but omits page controls
-  // when there is only one page.
-  expect(screen.getByText('1 to 25 of 25 rows')).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '10 pages' })).toBeTruthy()
+  expect(screen.getByText('/page-009')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Show / })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Previous' })).toBeNull()
-  expect(screen.queryByText(/Page \d+ of/)).toBeNull()
+  expect(screen.queryByRole('searchbox', { name: 'Find a page' })).toBeNull()
 })
 
 test('middle-truncates long URLs while preserving the full value for filtering and accessibility', async () => {
@@ -203,31 +198,30 @@ test('middle-truncates long URLs while preserving the full value for filtering a
       medium: 'referral',
       sourceDimension: 'manual_utm',
       landingPage,
-      sessions: 12,
+      sessions: 50,
       users: 9,
     },
     ...makeLandingPages(30),
   ])
   await openAiLandingPages()
 
-  await waitFor(() => expect(screen.getByText('1 to 25 of 31 rows')).toBeTruthy())
+  expect(screen.getByText('Showing 10 of 31')).toBeTruthy()
   const expectedDisplay = `${[...landingPage].slice(0, 36).join('')}…${[...landingPage].slice(-18).join('')}`
   const displayedUrl = screen.getByText(expectedDisplay)
   expect(displayedUrl.getAttribute('aria-hidden')).toBe('true')
   expect(displayedUrl.parentElement?.getAttribute('title')).toBe(landingPage)
   expect(displayedUrl.parentElement?.querySelector('.sr-only')?.textContent).toBe(landingPage)
 
-  const filter = screen.getByRole('searchbox', { name: 'Filter landing page URLs or query parameters' })
+  const filter = screen.getByRole('searchbox', { name: 'Find a page' })
   fireEvent.change(filter, { target: { value: 'olref campaign summer footer' } })
 
-  await waitFor(() => expect(screen.getByText('1 match')).toBeTruthy())
+  await waitFor(() => expect(screen.queryByText('/page-000')).toBeNull())
   expect(screen.getByText(expectedDisplay)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Show / })).toBeNull()
 
   fireEvent.change(filter, { target: { value: 'campaign=missing' } })
-  await waitFor(() => expect(screen.getByText('0 matches')).toBeTruthy())
-  expect(screen.getByText('No landing pages match this filter')).toBeTruthy()
+  await waitFor(() => expect(screen.getByText('No matches')).toBeTruthy())
 
-  fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
-  await waitFor(() => expect(screen.getByText('1 to 25 of 31 rows')).toBeTruthy())
+  fireEvent.click(screen.getByRole('button', { name: 'Clear find a page' }))
+  await waitFor(() => expect(screen.getByText('Showing 10 of 31')).toBeTruthy())
 })

@@ -52,6 +52,30 @@ export function addLikelyFakeAgentHits(
   }
 }
 
+export function sumLikelyFakeAgentHits(
+  db: Pick<DatabaseClient, 'select'>,
+  input: {
+    projectId?: string
+    sourceId?: string | null
+    botId?: string | null
+    since: string
+    until?: string | null
+  },
+): number {
+  const filters = [gte(aiUserFetchLikelyFakeHourly.tsHour, input.since)]
+  if (input.projectId) filters.push(eq(aiUserFetchLikelyFakeHourly.projectId, input.projectId))
+  if (input.sourceId) filters.push(eq(aiUserFetchLikelyFakeHourly.sourceId, input.sourceId))
+  if (input.botId) filters.push(eq(aiUserFetchLikelyFakeHourly.botId, input.botId))
+  if (input.until) filters.push(lte(aiUserFetchLikelyFakeHourly.tsHour, input.until))
+  return Number(
+    db
+      .select({ total: sql<number>`COALESCE(SUM(${aiUserFetchLikelyFakeHourly.hits}), 0)` })
+      .from(aiUserFetchLikelyFakeHourly)
+      .where(and(...filters))
+      .get()?.total ?? 0,
+  )
+}
+
 /** Replace-mode backfill clears this window with the other hourly rollups. */
 export function clearLikelyFakeAgentHits(db: RollupDb, input: { sourceId: string; windowStart: string; windowEnd: string }): void {
   db.delete(aiUserFetchLikelyFakeHourly)

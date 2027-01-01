@@ -1,5 +1,4 @@
-import { percentOf } from '@canonry/canonry-contracts'
-import type { CitationVisibilityResponse, CompetitorLandscapeResponse, CompetitorLandscapeRow, MovementSummaryDto, QueryClass, RunDto } from '@canonry/canonry-contracts'
+import type { CitationVisibilityResponse, CompetitorLandscapeResponse, CompetitorLandscapeRow, MovementSummaryDto, QueryClass } from '@canonry/canonry-contracts'
 import type { CitationInsightVm, MovementComparisonVm, ProjectCommandCenterVm, RunHistoryPoint } from '../src/view-models.js'
 
 /**
@@ -277,22 +276,6 @@ export function ainycCitationVisibility(): CitationVisibilityResponse {
   }
 }
 
-/** The model each engine answered ainyc's latest sweep with (`modelAttribution`). */
-const LATEST_MODELS: Record<(typeof ENGINES)[number], string> = {
-  claude: 'claude-sonnet-5', gemini: 'gemini-3.5-flash', openai: 'chat-latest', perplexity: 'fast',
-}
-
-/**
- * `providerScores` from ainyc's GET /overview: the latest sweep's cited answers
- * per engine and model over all 14 queries, as `buildProviderScores` sums them.
- */
-export function ainycProviderScores(): ProjectCommandCenterVm['providerScores'] {
-  return ENGINES.map((provider, engine) => {
-    const cited = QUERIES.filter(([, , , latest]) => latest[engine]!.endsWith('C')).length
-    return { provider, model: LATEST_MODELS[provider], score: percentOf(cited, QUERIES.length) ?? 0, cited, total: QUERIES.length, citationNotMeasured: 0 }
-  })
-}
-
 const OBSERVED_NAMES: ReadonlyArray<[string, number]> = [
   ['PBJ Marketing', 25], ['Web Tonic', 18], ['Fuel Online', 15], ['AEO Engine', 12], ['NoGood', 9], ['Winston Digital Marketing', 8],
   ['Lemniscate Growth', 6], ['AI Search Rankings', 5], ['AI Search Rankings NYC', 5], ['CBI Digital', 3], ['Mimvi', 3], ['Primary Position', 3],
@@ -334,14 +317,14 @@ export function ainycLandscape(): CompetitorLandscapeResponse {
       sampleUrls: ['https://canonry.ai/how-to-choose-an-nyc-aeo-agency', 'https://ainyc.ai/', 'https://canonry.ai/about'],
     }),
     pinned: [landscapeRow({
-      domain: 'pbjmarketing.com', label: 'pbjmarketing', surfaceClass: 'direct-competitor', pinned: true, mentionCount: 28, shareOfVoice: 68.292683, citationCount: 28,
+      domain: 'pbjmarketing.com', label: 'PBJ Marketing', surfaceClass: 'direct-competitor', pinned: true, mentionCount: 28, shareOfVoice: 68.292683, citationCount: 28,
       sampleUrls: ['https://pbjmarketing.com/aeo-location/nyc-aeo-agency?utm_source=openai', 'https://pbjmarketing.com/aeo-location/nyc-aeo-agency', 'https://pbjmarketing.com/location/nyc-aeo-agency'],
     })],
     observed: [],
     otherSources: [
-      landscapeRow({ domain: 'webtonic.io', label: 'webtonic', citationCount: 27, sampleUrls: ['https://www.webtonic.io/locations/new-york-city-geo-aeo'] }),
-      landscapeRow({ domain: 'aeoengine.ai', label: 'aeoengine', citationCount: 21, sampleUrls: ['https://aeoengine.ai/'] }),
-      landscapeRow({ domain: 'semrush.com', label: 'semrush', citationCount: 20, sampleUrls: ['https://www.semrush.com/blog/ai-citations/'] }),
+      landscapeRow({ domain: 'webtonic.io', label: 'webtonic.io', citationCount: 27, sampleUrls: ['https://www.webtonic.io/locations/new-york-city-geo-aeo'] }),
+      landscapeRow({ domain: 'aeoengine.ai', label: 'aeoengine.ai', citationCount: 21, sampleUrls: ['https://aeoengine.ai/'] }),
+      landscapeRow({ domain: 'semrush.com', label: 'semrush.com', citationCount: 20, sampleUrls: ['https://www.semrush.com/blog/ai-citations/'] }),
       ...Array.from({ length: 97 }, (_, index) => landscapeRow({ domain: `site-${index + 1}.example`, label: `site-${index + 1}`, citationCount: 1 })),
     ],
     evidence: { answeredResults: 88, sourceResults: 86, missingAnswerTextResults: 0, mentionCredits: 41, incompleteSourceResults: 2, excludedProbeResults: 0, excludedNonCompletedResults: 0 },
@@ -353,20 +336,3 @@ export function ainycLandscape(): CompetitorLandscapeResponse {
   }
 }
 
-/**
- * ainyc's five latest answer-visibility runs (`av/runs.json`), newest first,
- * the May 17 probe included. Times are UTC; the page shows them in the
- * viewer's zone.
- */
-export function ainycRuns(): RunDto[] {
-  const run = (id: string, trigger: RunDto['trigger'], createdAt: string, startedAt: string, finishedAt: string): RunDto => ({
-    id, projectId: 'project_ainyc', kind: 'answer-visibility', status: 'completed', trigger, location: 'nyc', createdAt, startedAt, finishedAt, error: null,
-  })
-  return [
-    run(AINYC_LATEST_RUN.id, 'manual', AINYC_LATEST_RUN.createdAt, '2026-09-29T09:59:38.446Z', '2026-09-29T10:02:07.340Z'),
-    run(AINYC_PREVIOUS_RUN.id, 'manual', AINYC_PREVIOUS_RUN.createdAt, '2026-09-29T09:41:26.165Z', '2026-09-29T09:43:36.998Z'),
-    run('8891101e-7224-4843-8912-5c88d2579095', 'scheduled', '2026-07-14T06:00:00.016Z', '2026-07-14T06:00:00.021Z', '2026-07-14T06:03:53.977Z'),
-    run('f79e7929-841c-4f07-ac12-106ec43d325b', 'manual', '2026-05-28T20:30:59.109Z', '2026-05-28T20:30:59.112Z', '2026-05-28T20:34:53.187Z'),
-    run('cae71507-b133-4f49-ab69-fc3707eae805', 'probe', '2026-05-17T02:28:46.270Z', '2026-05-17T02:28:46.287Z', '2026-05-17T02:28:51.415Z'),
-  ]
-}

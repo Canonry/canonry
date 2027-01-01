@@ -24,21 +24,21 @@ export function CopyPrompt({ title, detail, prompt, compact = false }: { title: 
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div className="min-w-0 grow basis-52">
-          {showText ? <label htmlFor={id} className="block text-label-14 text-heading">{title}</label> : <p className="text-label-14 text-heading">{title}</p>}
-          {detail && <p className="mt-0.5 text-copy-14 text-secondary">{detail}</p>}
+          {showText ? <label htmlFor={id} className="block text-copy-15-strong text-primary">{title}</label> : <p className="text-copy-15-strong text-primary">{title}</p>}
+          {detail && <p className="text-copy-14 text-secondary">{detail}</p>}
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={asyncHandler(copy)}>
-          {result === 'copied' ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
+        <Button type="button" variant="outline" size="lg" onClick={asyncHandler(copy)}>
+          {result === 'copied' ? <Check className="size-4 text-positive" aria-hidden="true" /> : <Copy className="size-4 text-secondary" aria-hidden="true" />}
           {result === 'copied' ? 'Copied' : 'Copy prompt'}
           {compact && <span className="sr-only">: {title}</span>}
         </Button>
       </div>
-      <p role="status" className={result === 'refused' ? 'mt-2 text-copy-13 text-secondary' : 'sr-only'}>
+      <p role="status" className={result === 'refused' ? 'mt-2 text-copy-14 text-secondary' : 'sr-only'}>
         {result === 'refused' ? 'Your browser did not allow copying. Select the text below.' : result === 'copied' ? 'Prompt copied.' : ''}
       </p>
-      {showText && <textarea id={id} readOnly rows={6} value={prompt} className="mt-2 block w-full resize-y rounded-md border border-default bg-bg-elevated px-3 py-2 text-copy-13 text-secondary" />}
+      {showText && <textarea id={id} readOnly rows={6} value={prompt} className="mt-3 block w-full resize-y rounded-lg border border-(--line-control) bg-bg px-3 py-2 text-copy-14 text-secondary focus:border-(--you) focus:outline-none focus:ring-1 focus:ring-(--you)" />}
     </>
   )
 }

@@ -286,10 +286,13 @@ export interface WebhookPayload {
   run: { id: string; status: string; finishedAt: string | null }
   /**
    * Answers whose signal changed since the previous sweep, one per query,
-   * engine and location. On `mention.lost` / `mention.gained`, `from` and `to`
-   * are `mentioned` / `not-mentioned`. On every other event they are citation
-   * states (`cited` / `not-cited`): `run.completed` and `run.failed` carry the
-   * citation changes, as they always have.
+   * engine and location asked from. An answer that ignored its location
+   * carries `location: null`, so one payload can hold several such changes for
+   * a query and engine, in either direction. On `mention.lost` /
+   * `mention.gained`, `from` and `to` are `mentioned` / `not-mentioned`. On
+   * every other event they are citation states (`cited` / `not-cited`):
+   * `run.completed` and `run.failed` carry the citation changes, as they
+   * always have.
    *
    * On a custom portfolio (an active schema v2 measurement plan) each
    * transition is one Property's answer, read from the frozen plan as the

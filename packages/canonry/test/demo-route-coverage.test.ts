@@ -35,6 +35,7 @@ const SAMPLE_RECORDS = {
   querySet: async ({ read }: Lookup) => (await read('measurement-query-sets')).querySets[0]?.id,
   researchRun: async ({ read }: Lookup) => (await read('research/runs')).runs[0]?.id,
   siteAuditRun: async ({ read }: Lookup) => (await read('agent-readiness/runs')).scans[0]?.runId,
+  siteAuditIssue: async ({ read }: Lookup) => (await read('agent-readiness/issues')).issues[0]?.id,
   measurementProperty: async ({ read }: Lookup) => (await read('measurement-plan/draft/targets'))?.items?.[0]?.stableKey,
   measurementResult: async ({ read, record }: Lookup) => {
     const targetKey = await record('measurementProperty')
@@ -74,8 +75,10 @@ const PATH_PARAMETERS: Record<string, RecordKind | 'project'> = {
   '/api/v1/projects/:name/measurement-plan/versions/:revision': 'planRevision',
   '/api/v1/projects/:name/measurement-query-sets/:setId': 'querySet',
   '/api/v1/projects/:name/research/runs/:runId': 'researchRun',
+  '/api/v1/projects/:name/agent-readiness/issues/:issueId': 'siteAuditIssue',
   '/api/v1/projects/:name/agent-readiness/runs/:runId': 'siteAuditRun',
   // The deprecated technical-aeo twin of every Agent Readiness read is allowlisted too.
+  '/api/v1/projects/:name/technical-aeo/issues/:issueId': 'siteAuditIssue',
   '/api/v1/projects/:name/technical-aeo/runs/:runId': 'siteAuditRun',
   '/api/v1/projects/:name/traffic/agent-journeys/:journeyId': 'agentJourney',
   '/api/v1/projects/:name/traffic/sources/:id': 'trafficSource',

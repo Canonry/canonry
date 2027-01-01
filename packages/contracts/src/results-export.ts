@@ -9,6 +9,7 @@ import {
 import { citedUrlCaptureStatusSchema } from './cited-urls.js'
 import { answerEvidenceSchema } from './answer-evidence.js'
 import { mentionIdentitySchema } from './mention-identity.js'
+import { queryClassFilterSchema } from './query-class.js'
 
 /** Download format for the historical answer-engine results export. */
 export const resultsExportFormatSchema = z.enum(['json', 'csv'])
@@ -92,6 +93,8 @@ export const resultsExportFiltersSchema = z.object({
   since: z.string().nullable(),
   until: z.string().nullable(),
   includeProbes: z.boolean(),
+  /** Query-class filter echoed only when explicitly supplied; omitted otherwise. */
+  queryClass: queryClassFilterSchema.optional(),
 })
 export type ResultsExportFilters = z.infer<typeof resultsExportFiltersSchema>
 

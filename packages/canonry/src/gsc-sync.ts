@@ -11,7 +11,10 @@ import {
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
-import { formatIsoDateInTimeZone, inclusiveDayCount, isoDateDaysBeforeInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
+import {
+  describeError, FeatureNames, formatIsoDateInTimeZone, googleOAuthSetupSteps, inclusiveDayCount,
+  isoDateDaysBeforeInTimeZone, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, shiftIsoCalendarDate, type GscSyncSummary,
+} from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { syncGscSurfaces } from './gsc-surface-sync.js'
@@ -422,21 +425,20 @@ export async function executeGscSync(
       for (const row of rows) pages.add(row.keys[1] ?? '')
     }
 
-    // Google's AI impressions ride along too, so months can be compared later. A
-    // failure keeps the stored days and does not fail the sync.
+    // The rest rides along with the sync, so nothing has to ask Google live to show
+    // it. A failure keeps what an earlier sync stored and does not fail this one: the
+    // search data above is already saved.
     let surfaceDays: number | null
     try {
       surfaceDays = await syncGscSurfaces(db, projectId, runId, accessToken, propertyId, {
         syncStart: startDate, oldestKept: shiftIsoCalendarDate(endDate, -(MAX_SYNC_DAYS + lagOffset)), today: endDate,
+        searchThrough: dataThroughDate, full: opts.full ?? false,
       })
     } catch (err) {
       if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
       throw err
     }
 
-    // The sitemap list rides along with the sync so nothing has to ask Google
-    // live to show it. A failure here keeps the last stored list and does not
-    // fail the sync: the search data above is already saved.
     let sitemapsStored: number | null = null
     try {
       const stored = await syncGscSitemaps(db, projectId, runId, accessToken, propertyId)

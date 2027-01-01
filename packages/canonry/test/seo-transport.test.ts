@@ -5,12 +5,13 @@ import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SeoRepository, projects, queries } from '@canonry/canonry-db'
-import { SeoAdapterOutcomes, SeoCapabilities, SeoCompetitorSorts, SeoProviders, SeoKeywordGapKinds, SeoKeywordGapModes, SeoKeywordGapSorts, agentViewContextSchema, emptySeoResults, seoCompetitorListSchema, seoKeywordGapListSchema, seoKeywordMetricsListSchema, seoQuoteSchema, seoRunSchema, seoTrendsSchema, type SeoAdapter, type SeoMarketRanking } from '@canonry/canonry-contracts'
+import { SeoAdapterOutcomes, SeoCapabilities, SeoCompetitorSorts, SeoProviders, SeoKeywordGapKinds, SeoKeywordGapModes, SeoKeywordGapSorts, agentViewContextSchema, emptySeoResults, seoCompetitorListSchema, seoKeywordGapListSchema, seoKeywordMetricsListSchema, seoQuoteSchema, seoRunSchema, seoTrendsSchema, type SeoAdapter, type SeoMarketRanking, type SeoSettingsDto, type SeoSettingsUpdate } from '@canonry/canonry-contracts'
 import { eq } from 'drizzle-orm'
 import type { ApiRoutesOptions } from '@canonry/canonry-api-routes'
 import { createSeoHarness, seedSeoEvidence, seedSeoKey, seoProfileFixture } from '../../api-routes/test/seo-fixture.js'
 import { ApiClient } from '../src/client.js'
 import { SEO_CLI_COMMANDS } from '../src/cli-commands/seo.js'
+import { SETTINGS_CLI_COMMANDS } from '../src/cli-commands/settings.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 import { createCanonryMcpServer, type CanonryMcpScope } from '../src/mcp/server.js'
 import { readAeroViewEvidence } from '../src/agent/view-context.js'
@@ -56,6 +57,93 @@ function configureCli(url: string, apiKey: string) {
 }
 
 describe('SEO public transport parity', () => {
+  it('preserves the first editor’s SEO changes across a stale CLI and MCP pair, including retry after a lost response', async () => {
+    const h = await fixture()
+    const output = configureCli(h.url, h.root)
+    const mcp = await h.mcp(h.root, ['*'])
+    const file = path.join(process.env.CANONRY_CONFIG_DIR!, 'search.json')
+    const desktop = { ...seoProfileFixture, limit: 50 }
+    fs.writeFileSync(file, JSON.stringify(desktop))
+    const args = ['seo', 'profile', 'set', 'alpha', 'us', '--file', file, '--expect-revision', '1', '--format', 'json']
+    await dispatchRegisteredCommand(args, 'json', SEO_CLI_COMMANDS)
+    expect(JSON.parse(String(output.mock.calls.at(-1)?.[0]))).toMatchObject({ limit: 50, revision: 2 })
+    const write = (profile: typeof seoProfileFixture, expectedRevision: number) => mcp.callTool({
+      name: 'canonry_seo_profile_set', arguments: { project: 'alpha', id: 'us', profile: { profile, expectedRevision } },
+    })
+    expect((await write(desktop, 1)).structuredContent).toMatchObject({ revision: 2, limit: 50 })
+    const rename = { ...seoProfileFixture, name: 'Northstar US rankings' }
+    expect((await write(rename, 1)).structuredContent).toMatchObject({ error: { code: 'CONFLICT' } })
+    expect(await h.api(h.root).getSeoProfile('alpha', 'us')).toMatchObject({ name: seoProfileFixture.name, limit: 50, revision: 2 })
+    expect((await write({ ...rename, limit: 50 }, 2)).structuredContent).toMatchObject({ revision: 3, name: rename.name, limit: 50 })
+    expect(h.requested).toEqual([])
+  })
+
+  it('moves a saved profile to another source from the CLI, and refuses one that cannot supply it', async () => {
+    const adapter: SeoAdapter = {
+      provider: 'dataforseo', accountKey: 'account', capabilities: ['keyword-metrics'], validate: () => {},
+      execute: async () => { throw new Error('Unexpected live request') },
+    }
+    const policy = { maxRunCostMicros: 1000, accountDailyLimitMicros: 1000, accountMonthlyLimitMicros: 1000, projectMonthlyLimitMicros: 1000 }
+    const h = await fixture({ getSeoRuntime: () => ({ policy, connections: [
+      { id: 'primary', label: 'Search data', adapter }, { id: 'second', label: 'Second account', adapter },
+      { id: 'rankings', label: 'Rankings only', adapter: { ...adapter, capabilities: ['market-rankings'], maxRankingDepth: 30 } },
+    ] }) })
+    const output = configureCli(h.url, h.root)
+    const move = (connection: string, ...rest: string[]) => dispatchRegisteredCommand(['seo', 'profile', 'set', 'alpha', 'us', '--connection', connection, ...rest], 'text', SEO_CLI_COMMANDS)
+    await expect(move('rankings')).rejects.toThrow('cannot supply every report')
+    await expect(move('missing')).rejects.toThrow('Available: primary, second, rankings')
+    await expect(move('second', '--expect-revision', '1')).rejects.toThrow('on its own')
+    await move('second')
+    expect(output.mock.calls.at(-1)?.[0]).toBe('US organic search (us) now uses Second account · revision 2. No refresh started.')
+    expect(await h.api(h.root).getSeoProfile('alpha', 'us')).toMatchObject({ ...seoProfileFixture, connectionId: 'second', revision: 2 })
+    expect((await h.api(h.root).getSeoContext('alpha')).connections.map(item => item.maxRankingDepth)).toEqual([undefined, undefined, 30])
+    expect(h.requested).toEqual([])
+  })
+
+  it('changes SEO limits and accounts from the CLI in dollars, and keeps credentials out of MCP', async () => {
+    const saved: SeoSettingsUpdate[] = []
+    const settings: SeoSettingsDto = {
+      enabled: true, editable: true, notEditableReason: null, aiAnswersAllowed: true, revision: 'one',
+      limits: { maxRunCostMicros: 5_000_000, accountDailyLimitMicros: 10_000_000, accountMonthlyLimitMicros: 50_000_000, projectMonthlyLimitMicros: 25_500_000 },
+      accounts: [{ id: 'rankings', provider: 'cloro', label: 'Rankings', enabled: true, source: 'own', aiAnswers: false, aiAnswerProjectCount: 0, savedFields: ['apiKey', 'creditMicros'], prices: { creditMicros: 800 }, reports: ['market-rankings'], projectCount: 2 }],
+      providers: [{ id: 'cloro', displayName: 'cloro', keyUrl: 'https://example.test', reports: ['market-rankings'], keySavedForAiAnswers: false, fields: [{ key: 'apiKey', label: 'API key', kind: 'secret' }, { key: 'creditMicros', label: 'Price', kind: 'usd-micros' }] }],
+    }
+    const h = await fixture({ getSeoSettings: () => settings, onSeoSettingsUpdate: input => { saved.push(input); return settings } })
+    const output = configureCli(h.url, h.root)
+    const run = (...args: string[]) => dispatchRegisteredCommand(['settings', 'seo', ...args], 'text', SETTINGS_CLI_COMMANDS)
+    await run()
+    const shown = output.mock.calls.map(call => String(call[0])).join('\n')
+    expect(shown).toContain('$5 per update · $10 per account a day · $50 per account a month · $25.5 per project a month')
+    expect(shown).toContain('Rankings (rankings, cloro): on · own credentials')
+    await run('limits', '--per-update', '2.5', '--if-revision', 'one')
+    await run('account', 'rankings', '--set', 'creditMicros=0.0009', '--set', 'apiKey=a=b', '--ai-answers', 'on')
+    await run('remove-account', 'rankings', '--end-ai-answers')
+    expect(saved.splice(0)).toEqual([
+      { limits: { maxRunCostMicros: 2_500_000 }, expectedRevision: 'one' },
+      { accounts: { rankings: { aiAnswers: true, values: { creditMicros: 900, apiKey: 'a=b' } } } },
+      { accounts: { rankings: null }, endAiAnswers: true },
+    ])
+    for (const args of [['limits'], ['limits', '--per-day', '0'], ['account', 'rankings', '--set', 'apiKey'], ['account', 'rankings', '--ai-answers', 'yes'], ['account', 'rankings', '--enable', '--disable']]) await expect(run(...args)).rejects.toThrow()
+
+    const server = createCanonryMcpServer({ tiers: ['core', 'setup'], credentialScopes: ['*'], scope: 'all', clientFactory: () => h.api(h.root) })
+    const client = new Client({ name: 'seo-settings', version: '1' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    await client.connect(clientTransport)
+    cleanup.push(async () => { await client.close(); await server.close() })
+    expect((await client.callTool({ name: 'canonry_seo_settings_get', arguments: {} })).structuredContent).toEqual(settings)
+    const refused = await client.callTool({ name: 'canonry_seo_settings_update', arguments: { accounts: { rankings: { values: { apiKey: 'secret' } } } } })
+    expect(refused.isError).toBe(true)
+    expect(saved).toEqual([])
+    // A price is no credential, and cloro cannot be added without one.
+    const accounts = { ranks: { provider: 'cloro', values: { creditMicros: 800 } } }
+    await client.callTool({ name: 'canonry_seo_settings_update', arguments: { accounts } })
+    expect(saved.splice(0)).toEqual([{ accounts }])
+    // A key that only reads or writes one project cannot see or change them.
+    await expect(h.api(h.reader).getSeoSettings()).rejects.toThrow()
+    await expect(h.api(h.runner).updateSeoSettings({ enabled: false })).rejects.toThrow()
+  })
+
   it('runs an exact narrow-grant refresh through MCP without widening authority', async () => {
     const h = await fixture()
     const client = await h.mcp(h.runner, ['read', 'seo.run'])
@@ -157,7 +245,7 @@ describe('SEO public transport parity', () => {
     await dispatchRegisteredCommand([...args, '--format', 'json'], 'json', SEO_CLI_COMMANDS)
     expect(JSON.parse(String(output.mock.calls.at(-1)?.[0]))).toEqual(expected)
     await dispatchRegisteredCommand(args, 'text', SEO_CLI_COMMANDS)
-    expect(output.mock.calls.at(-1)?.[0]).toBe(`${observedAt}\t${run.id}\t8\t0\tUnavailable`)
+    expect(output.mock.calls.at(-1)?.[0]).toBe(`${observedAt}\t${run.id}\t8\t0\tUnavailable\t0\t0\t0\t8`)
     const context = agentViewContextSchema.parse({ view: 'seo', seoProfileId: profileId, seoTrend: { days: 30, metric: 'organicKeywords' } })
     expect(await readAeroViewEvidence({ client: h.api(h.reader), projectName: 'alpha', basePath: '/canonry/', context })).toMatchObject({
       trend: {
@@ -168,6 +256,35 @@ describe('SEO public transport parity', () => {
     })
     expect(h.requested).toEqual([older.run.id, run.id])
     expect(h.state.executions).toBe(0)
+  })
+
+  it('says in the CLI that visits are left out when the provider contradicts itself', async () => {
+    const h = await fixture()
+    const target = { kind: 'domain', value: 'alpha.com', includeSubdomains: true } as const
+    const capabilities = [SeoCapabilities['domain-intelligence'], SeoCapabilities['ranked-keywords']]
+    const profile = { ...seoProfileFixture, capabilities, targets: [target], keywords: [] }
+    await h.api(h.root).putSeoProfile('alpha', 'site', profile)
+    const observedAt = new Date(Date.now() - 86_400_000).toISOString()
+    const provenance = { provider: SeoProviders.dataforseo, dataset: 'google-labs', engine: 'google' as const, locationCode: profile.locationCode, languageCode: profile.languageCode, device: 'unspecified' as const, collectedAt: observedAt, sourceUpdatedAt: null }
+    seedSeoEvidence(h.db, {
+      id: 'disagrees', projectId: 'alpha', profileId: 'site', profile, createdAt: observedAt, finishedAt: observedAt, status: 'completed',
+      tasks: capabilities.map(capability => ({
+        request: { capability, target, keywords: [], locationCode: profile.locationCode, languageCode: profile.languageCode, limit: profile.limit, tag: capability },
+        results: capability === SeoCapabilities['ranked-keywords']
+          ? { ...emptySeoResults(), rankedKeywords: [{ target, keyword: 'solar panels', url: null, rankOrganic: 2, rankAbsolute: null, searchVolume: null, estimatedTraffic: 90, cpcUsd: null, keywordDifficulty: null, serpFeatures: [], provenance }] }
+          : { ...emptySeoResults(), domainIntelligence: [{ target, organicKeywords: 8, estimatedOrganicTraffic: 30, estimatedOrganicTrafficValueUsd: 12, top1: 0, top2To3: 1, top4To10: 0, top11To20: 0, provenance }] },
+      })),
+    })
+    const output = configureCli(h.url, h.reader)
+    const reason = "Estimated traffic is left out where the provider's site total is below the sum of its own listed searches."
+    for (const [view, line] of [
+      ['trends', `${observedAt}\tdisagrees\t8\t1\tLeft out\t1\t0\t0\t7`],
+      ['overview', 'alpha.com: 8 organic keywords · 1 in top 10 · Unavailable estimated monthly traffic · Unavailable a month as ads'],
+    ]) {
+      output.mockClear()
+      await dispatchRegisteredCommand(['seo', view!, 'alpha', '--profile-id', 'site'], 'text', SEO_CLI_COMMANDS)
+      expect(output.mock.calls.map(([text]) => text)).toEqual(expect.arrayContaining([line, reason]))
+    }
   })
 
   it('selects the same saved search through ranked trend HTTP, CLI and MCP reads', async () => {

@@ -392,6 +392,10 @@ describe('GET /api/v1/projects/:name/overview', () => {
       { id: crypto.randomUUID(), projectId, url: 'https://example.com/a', indexingState: 'INDEXING_ALLOWED', verdict: 'PASS', coverageState: 'Submitted and indexed', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: null, lastCrawlResult: null, isMobileFriendly: true, richResults: [], referringUrls: [], inspectedAt: '2026-04-15T00:00:00.000Z', createdAt: '2026-04-15T00:00:00.000Z' },
       // Latest inspection for /a — flipped to deindexed
       { id: crypto.randomUUID(), projectId, url: 'https://example.com/a', indexingState: 'BLOCKED', verdict: 'FAIL', coverageState: 'Excluded by noindex tag', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: null, lastCrawlResult: null, isMobileFriendly: true, richResults: [], referringUrls: [], inspectedAt: '2026-04-18T00:00:00.000Z', createdAt: '2026-04-18T00:00:00.000Z' },
+      // The same page and the same loss under an old host: still one page.
+      ...(['INDEXING_ALLOWED', 'BLOCKED'] as const).map((indexingState, i) => ({
+        id: crypto.randomUUID(), projectId, url: 'https://old.example.com/a', indexingState, inspectedAt: `2026-04-1${6 + i}T00:00:00.000Z`, createdAt: '2026-04-18T00:00:00.000Z',
+      })),
     ]).run()
     await app.ready()
 

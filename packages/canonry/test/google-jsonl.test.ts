@@ -3,6 +3,7 @@ import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockGscPerformance = vi.fn()
 const mockGscReport = vi.fn()
+const mockGscAiPerformance = vi.fn()
 const mockGscPerformanceDaily = vi.fn()
 const mockGscInspections = vi.fn()
 const mockGscCoverageHistory = vi.fn()
@@ -15,6 +16,7 @@ const mockGscSubmitSitemaps = vi.fn()
 mockApiClient(() => ({
   gscPerformance: mockGscPerformance,
   gscReport: mockGscReport,
+  gscAiPerformance: mockGscAiPerformance,
   gscPerformanceDaily: mockGscPerformanceDaily,
   gscInspections: mockGscInspections,
   gscCoverageHistory: mockGscCoverageHistory,
@@ -159,13 +161,16 @@ describe('google jsonl output', () => {
 
   describe('googlePerformanceDaily', () => {
     it('jsonl emits one line per daily row, project-tagged', async () => {
-      mockGscPerformanceDaily.mockResolvedValue(dailyEnvelope)
+      // No sync has read Google's AI features for the first and the last day.
+      const generativeAi = { daily: [{ date: '2026-05-02', clicks: 0, impressions: 12, ctr: 0 }] }
+      mockGscPerformanceDaily.mockResolvedValue({ ...dailyEnvelope, generativeAi })
       const cap = captureStdout(() => googlePerformanceDaily(PROJECT, { format: 'jsonl' }))
       await cap.run
       const records = cap.lines().map((l) => JSON.parse(l))
       expect(records).toHaveLength(3)
       expect(records.every((r) => r.project === PROJECT)).toBe(true)
       expect(records[0]).toMatchObject({ project: PROJECT, date: '2026-05-01', clicks: 5, impressions: 100 })
+      expect(records.map((r) => r.generativeAi)).toEqual([null, { clicks: 0, impressions: 12, ctr: 0 }, null])
     })
 
     it('jsonl on empty daily writes nothing', async () => {
@@ -352,6 +357,58 @@ describe('google jsonl output', () => {
     expect(text.text()).toContain('3.4%')
     expect(text.text()).not.toMatch(/position/i)
     expect(text.text()).toContain('--offset 1')
+  })
+
+  describe('google ai-performance', () => {
+    const totals = { clicks: 100, impressions: 2250, ctr: 0.04444444, position: null }
+    const saved = {
+      siteUrl: 'sc-domain:harborline.example', startDate: '2026-11-01', endDate: '2026-11-30', saved: { startDate: '2026-05-18', endDate: '2026-11-30' },
+      scope: 'generativeAi', type: 'web', dimension: 'page', limit: 1, offset: 0, nextOffset: 1, totalRows: 2, rowsFrom: '2026-11-01',
+      dashboard: { totals, daily: [{ date: '2026-11-01', ...totals }], overall: { ...totals, clicks: 400 }, clickShare: 0.25, impressionShare: null },
+    }
+    const rows = [{ key: 'https://harborline.example/decks', clicks: 42, impressions: 1250, ctr: 0.0336, position: null }]
+    const printed = async (answer: object) => {
+      mockGscAiPerformance.mockResolvedValue(answer)
+      let exitCode: number | undefined
+      const cap = captureLog(async () => { exitCode = await runCli(['google', 'ai-performance', PROJECT]) })
+      await cap.run
+      expect(exitCode).toBe(0)
+      return cap.text()
+    }
+
+    it('asks for every filter it is given and streams the page of rows under its totals', async () => {
+      mockGscAiPerformance.mockResolvedValue({ ...saved, rows })
+      const run = async (...flags: string[]) => {
+        const cap = captureStdout(async () => { await runCli(['google', 'ai-performance', PROJECT, ...flags, '--format', 'jsonl']) })
+        await cap.run
+        expect(cap.lines().map(line => JSON.parse(line))).toEqual([{ kind: 'gsc-ai-performance', project: PROJECT, ...saved }, ...rows])
+        return mockGscAiPerformance.mock.lastCall
+      }
+      expect(await run('--window', '30d', '--type', 'webMultimodal')).toEqual([PROJECT, { window: '30d', type: 'webMultimodal' }])
+      expect(await run(
+        '--start', '2026-11-01', '--end', '2026-11-30', '--scope', 'overall', '--type', 'discover', '--dimension', 'country', '--limit', '1', '--offset', '2',
+      )).toEqual([PROJECT, { startDate: '2026-11-01', endDate: '2026-11-30', scope: 'overall', type: 'discover', dimension: 'country', limit: 1, offset: 2 }])
+    })
+
+    it('prints the period, its totals, the comparable share and where the next rows start', async () => {
+      const text = await printed({ ...saved, rows })
+      expect(text).toContain('Generative AI · web · sc-domain:harborline.example · 2026-11-01 to 2026-11-30 (Pacific)')
+      expect(text).toContain('Period total · 100 clicks')
+      expect(text).toContain('AI share of overall · Clicks 25.0% · Impressions —')
+      expect(text).toContain('https://harborline.example/decks')
+      expect(text).toContain('--offset 1')
+      expect(text).not.toContain('These rows start')
+      // Searches can be saved from a later day than the totals above them.
+      expect(await printed({ ...saved, scope: 'overall', dimension: 'query', rowsFrom: '2026-11-12', rows }))
+        .toContain('These rows start on 2026-11-12')
+      expect(await printed({ ...saved, offset: 2, nextOffset: null, rows: [] })).toContain('No rows at offset 2.')
+    })
+
+    it('tells a report nobody has read from dates that it does not cover', async () => {
+      const empty = { ...saved, startDate: null, endDate: null, nextOffset: null, totalRows: 0, rowsFrom: null, rows: [], dashboard: { totals: null, daily: [], overall: null, clickShare: null, impressionShare: null } }
+      expect(await printed({ ...empty, siteUrl: null, saved: null })).toBe(`No sync has read this report yet. Run "canonry google sync ${PROJECT} --wait".`)
+      expect(await printed(empty)).toBe('Nothing was read for these dates. The report has 2026-05-18 to 2026-11-30.')
+    })
   })
 
   describe('googleListSitemaps', () => {

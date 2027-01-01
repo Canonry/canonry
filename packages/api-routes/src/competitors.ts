@@ -11,6 +11,7 @@ import {
   competitorBatchRequestSchema,
   competitorReplaceRequestSchema,
   competitorAliasProjectIdentity,
+  competitorBrandAliases,
   normalizeCompetitorAliases,
   normalizeCompetitorDomain,
   notFound,
@@ -391,6 +392,18 @@ export async function competitorRoutes(app: FastifyInstance, opts: CompetitorRou
         throw validationError(
           `${curated.map(name => `"${name}"`).join(', ')} ${curated.length === 1 ? 'is a curated alias' : 'are curated aliases'} of ${target.domain}; blocking only stops auto-detection. ${remove}`,
           { domain: target.domain, curated },
+        )
+      }
+      // The competitor's own domain names (its label at the alias floor and
+      // its written host) count whatever detection stores, so a block would
+      // report a name gone that is not.
+      const domainKeys = new Set(competitorBrandAliases({ domain: target.domain }).map(brandKeyFromText))
+      const domainNames = names.filter(name => domainKeys.has(brandKeyFromText(name)))
+      if (domainNames.length > 0) {
+        const one = domainNames.length === 1
+        throw validationError(
+          `${domainNames.map(name => `"${name}"`).join(', ')} ${one ? 'is' : 'are'} ${target.domain}'s own domain ${one ? 'name' : 'names'}; blocking only stops auto-detection, and an answer that writes ${one ? 'it' : 'them'} still names ${target.domain}.`,
+          { domain: target.domain, domainNames },
         )
       }
       // A name the plan's own pin of this competitor carries (a label or

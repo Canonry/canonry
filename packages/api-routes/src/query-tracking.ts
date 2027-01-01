@@ -15,6 +15,7 @@ import {
   effectiveBrandNames,
   expandQueryTemplate,
   isProviderAvailable,
+  isScheduleEnabled,
   measurementPlanV2ChecksumJson,
   measurementPlanV2Schema,
   measurementV2UsageEdgeKey,
@@ -31,6 +32,7 @@ import {
   RunKinds,
   RunStatuses,
   RunTriggers,
+  SchedulableRunKinds,
   simpleMeasurementDefinitionSchema,
   validationError,
   notFound,
@@ -57,6 +59,7 @@ import {
   EMBED_QUERIES_WRITE_SCOPE,
 } from '@canonry/canonry-contracts'
 import {
+  allSchedules,
   discoveryProbes,
   discoverySessions,
   measurementPlanVersions,
@@ -820,6 +823,25 @@ function savedSources(db: DbLike, projectId: string) {
   return { research, discovery }
 }
 
+function nextAnswerVisibilityCheckAt(db: DbLike, projectId: string): string | null {
+  const row = db
+    .select({
+      kind: allSchedules.kind,
+      enabled: allSchedules.enabled,
+      integrationEnabled: allSchedules.integrationEnabled,
+      nextRunAt: allSchedules.nextRunAt,
+    })
+    .from(allSchedules)
+    .where(and(
+      eq(allSchedules.projectId, projectId),
+      eq(allSchedules.kind, SchedulableRunKinds['answer-visibility']),
+    ))
+    .limit(1)
+    .get()
+  if (!row || !isScheduleEnabled(row)) return null
+  return row.nextRunAt ?? null
+}
+
 function workspaceDto(db: DbLike, state: WorkspaceState, opts: QueryTrackingRoutesOptions): QueryTrackingWorkspaceResponse {
   const plan = state.active?.plan ?? null
   const rows = new Map(state.queryRows.map(row => [row.id, row]))
@@ -836,6 +858,7 @@ function workspaceDto(db: DbLike, state: WorkspaceState, opts: QueryTrackingRout
     markets: plan?.reportingScopes?.map(scope => ({ stableKey: scope.stableKey, label: scope.label, usageEdges: scope.usageEdges, ...(scope.groupKey ? { groupKey: scope.groupKey } : {}) })) ?? [],
     // Tracked assignments have no market intersection, so Groups and Properties carry no market links.
     scopeOptions: plan ? planScopeOptions(plan, { marketLinks: false }) : simpleScopeOptions(),
+    nextCheckAt: nextAnswerVisibilityCheckAt(db, state.project.id),
     tracked: trackedRows(db, state, rows, plan, opts),
     savedSources: savedSources(db, state.project.id),
   })

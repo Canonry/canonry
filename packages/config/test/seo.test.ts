@@ -34,5 +34,16 @@ describe('SEO host policy', () => {
   it('rejects unsupported providers and missing credentials before constructing an adapter', () => {
     expect(seoInstallConfigSchema.safeParse({ ...config, connections: { other: { ...config.connections.primary, provider: 'unsupported' } } }).success).toBe(false)
     expect(seoInstallConfigSchema.safeParse({ ...config, connections: { primary: { ...config.connections.primary, password: '' } } }).success).toBe(false)
+    // Neither means the account saved for AI answers; one alone is a mistake.
+    expect(seoInstallConfigSchema.safeParse({ ...config, connections: { primary: { ...config.connections.primary, login: undefined, password: undefined } } }).success).toBe(true)
+    expect(seoInstallConfigSchema.safeParse({ ...config, connections: { primary: { ...config.connections.primary, password: undefined } } }).success).toBe(false)
+  })
+  it('accepts a cloro connection with its own key or the shared one, and only with a whole-microUSD price per credit', () => {
+    const cloro = { provider: 'cloro', label: 'Search rankings', enabled: true, apiKey: 'local-secret', creditMicros: 800 }
+    expect(seoInstallConfigSchema.parse({ ...config, connections: { rankings: cloro } }).connections.rankings).toEqual(cloro)
+    expect(seoInstallConfigSchema.safeParse({ ...config, connections: { rankings: { ...cloro, apiKey: undefined } } }).success).toBe(true)
+    for (const change of [{ apiKey: ' ' }, { creditMicros: 0 }, { creditMicros: 0.5 }, { creditMicros: undefined }, { login: 'operator@example.com' }]) {
+      expect(seoInstallConfigSchema.safeParse({ ...config, connections: { rankings: { ...cloro, ...change } } }).success).toBe(false)
+    }
   })
 })

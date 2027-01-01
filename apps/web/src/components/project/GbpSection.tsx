@@ -1,1123 +1,390 @@
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  getApiV1ProjectsByNameGoogleConnectionsOptions,
-  getApiV1SettingsOptions,
-  getApiV1ProjectsByNameGbpAccountsOptions,
-  getApiV1ProjectsByNameGbpSummaryOptions,
-  getApiV1ProjectsByNameGbpLocationsOptions,
-  getApiV1ProjectsByNameGbpKeywordsOptions,
-  getApiV1ProjectsByNameGbpLodgingOptions,
-  getApiV1ProjectsByNameGbpPlaceActionsOptions,
-  getApiV1ProjectsByNameGbpPlacesOptions,
-  postApiV1ProjectsByNameGbpSyncMutation,
-  postApiV1ProjectsByNameGbpLocationsDiscoverMutation,
-  deleteApiV1ProjectsByNameGbpConnectionMutation,
-  putApiV1ProjectsByNameGbpLocationsByLocationNameSelectionMutation,
-} from '@canonry/canonry-api-client/react-query'
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  MapPin,
+} from 'lucide-react'
+import {
+  getApiV1ProjectsByNameGbpReviewsAttempt,
+  postApiV1ProjectsByNameGbpReviewsReply,
+} from '@canonry/canonry-api-client'
 import type {
   GbpLocationDto,
-  GbpLodgingListResponse,
-  GbpPlaceActionListResponse,
-  GbpPlaceDetailsListResponse,
+  GbpReviewReplyAttempt,
   GbpSummaryDto,
 } from '@canonry/canonry-api-client'
-
 import {
-  formatGbpMetricLabel,
+  getApiV1ProjectsByNameGbpKeywordsOptions,
+  getApiV1ProjectsByNameGbpLocationsOptions,
+  getApiV1ProjectsByNameGbpLodgingOptions,
+  getApiV1ProjectsByNameGbpMetricsOptions,
+  getApiV1ProjectsByNameGbpPlaceActionsOptions,
+  getApiV1ProjectsByNameGbpReviewsOptions,
+  getApiV1ProjectsByNameGbpSummaryOptions,
+  getApiV1ProjectsByNameGoogleConnectionsOptions,
+  getApiV1ProjectsByNameOptions,
+} from '@canonry/canonry-api-client/react-query'
+import {
+  deltaPercent,
+  formatCalendarDay,
+  formatNumber,
   formatPercent,
-  classifyGbpMetric,
-  describeError,
-  GBP_CONVERSION_METRICS,
-  GBP_REACH_METRICS,
+  inclusiveDayCount,
+  isRealDailyChange,
   RatioUnits,
-  RunKinds,
-  type InsightType,
+  shareOf,
+  shiftIsoCalendarDate,
+  type GbpDailyMetricDto,
+  type GbpLodgingDto,
+  type GbpPlaceActionDto,
+  type GbpReviewDto,
+  type GbpReviewLocationDto,
 } from '@canonry/canonry-contracts'
 
-import { Button } from '../ui/button.js'
-import { WriteButton } from '../shared/AccessControls.js'
-import { Card } from '../ui/card.js'
-import { ToneBadge } from '../shared/ToneBadge.js'
-import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { heyClient, isEmbed, isPublicDemo } from '../../api.js'
+import { usePageChoice } from '../../hooks/use-page-choice.js'
+import { useAccount } from '../../contexts/account-context.js'
+import { asyncHandler } from '../../lib/async-handler.js'
+import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
+import { formatSweepDay, viewerIsoDay } from '../../lib/format-helpers.js'
+import { safeExternalUrl } from '../../lib/safe-url.js'
+import { addToast } from '../../lib/toast-store.js'
+import { cn } from '../../lib/utils.js'
+import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
 import {
-  ResponsiveContainer,
+  CHART_AXIS_STROKE,
+  CHART_AXIS_TICK,
+  CHART_GRID_STROKE,
+  CHART_NEUTRAL,
+  CartesianGrid,
   ComposedChart,
   Line,
-  Area,
+  RechartsTooltip,
+  ResponsiveContainer,
   XAxis,
   YAxis,
-  CartesianGrid,
-  RechartsTooltip,
-  Legend,
-  ReferenceArea,
-  CHART_TOOLTIP_STYLE,
-  CHART_AXIS_TICK,
-  CHART_AXIS_STROKE,
-  CHART_GRID_STROKE,
-  CHART_SERIES_COLORS,
-  CHART_NEUTRAL,
-  formatChartDateTick,
   formatChartDateLabel,
+  formatChartDateMonthDay,
+  formatChartDateTick,
+  shouldConnectSeries,
+  v8TooltipClassName,
 } from '../shared/ChartPrimitives.js'
-import { apiErrorDetails, fetchInsights, heyClient, isEmbed, isPublicDemo } from '../../api.js'
-import { useAccount } from '../../contexts/account-context.js'
-import { extractErrorMessage } from '../../lib/extract-error-message.js'
-import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
-import { addToast } from '../../lib/toast-store.js'
-import { getRunTrackerState, subscribeRunTracker, trackRun } from '../../lib/run-tracker-store.js'
-import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { ConnectionsLink } from '../shared/ConnectionsLink.js'
+import { CountTabs, type CountTab } from '../shared/CountTabs.js'
+import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
+import { EmptyState } from '../shared/EmptyState.js'
+import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { PageHead } from './page-head.js'
+import { RankedList, type RankedListItem } from '../shared/RankedList.js'
+import { Field, Fields, Saves } from '../shared/SettingRows.js'
+import { Button } from '../ui/button.js'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 
-const GBP_ATTENTION_TYPES = new Set<InsightType>([
-  'gbp-listing-discrepancy',
-  'gbp-lodging-gap',
-  'gbp-cta-gap',
-  'gbp-metric-drop',
-  'gbp-keyword-drop',
-])
+type LocalMetricKey = 'shown' | 'site' | 'calls' | 'way'
+type LocalListTab = 'kw' | 'rev' | 'prof'
 
-export const GBP_CONNECT_COPY = {
-  connect: 'Connect Google Business Profile',
-  connecting: 'Opening Google…',
-  waiting: 'Finish the Google consent flow in the popup. This section refreshes when it closes.',
-  refreshing: 'Refreshing the Business Profile connection…',
-  credentialsMissing: 'Google OAuth app credentials are not configured yet. Set them on the Settings page first.',
-} as const
+export interface GbpSectionProps {
+  projectName: string
+  projectId?: string
+  projectDomain?: string
+  localPlace?: string | null
+  onLocalPlaceChange?: (place: string | null) => void
+  hasPageTitle?: boolean
+}
 
-/** What a non-administrator sees in place of Connect, as GSC does. */
-export const GBP_MANAGED_EMPTY_COPY = 'Google Business Profile is not connected yet. Your Canonry team can set this up.'
+const GBP_STALE_MS = 30_000
+const INITIAL_ROWS = 10
+const STALE_DATA_DAYS_THRESHOLD = 9
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
 
-export const GBP_DISCOVER_COPY = {
-  accountLabel: 'Business Profile account',
-  loadingAccounts: 'Loading accounts…',
-  noAccounts: 'No Business Profile accounts are visible to this Google user. It needs manager or owner access on the profile.',
-  trackNew: 'Track new locations',
-  discover: 'Discover locations',
-  discovering: 'Discovering…',
-  refresh: 'Refresh locations',
-  noneDiscovered: 'No locations discovered yet. Choose the account and discover its locations.',
-  noneDiscoveredDefaultAccount: "No locations discovered yet. Discover them from the connection's account.",
-  noneDiscoveredManaged: 'No locations discovered yet. Your Canonry team can discover them.',
-} as const
+const IMPRESSION_METRICS = [
+  'BUSINESS_IMPRESSIONS_MOBILE_SEARCH',
+  'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH',
+  'BUSINESS_IMPRESSIONS_MOBILE_MAPS',
+  'BUSINESS_IMPRESSIONS_DESKTOP_MAPS',
+] as const
 
-export const GBP_DISCONNECT_COPY = {
-  disconnect: 'Disconnect',
-  confirmTitle: 'Disconnect Google Business Profile?',
-  confirmBody: 'Disconnecting permanently clears saved locations, reviews and metrics. If other projects share this connection, you can review them before deleting their data.',
-  confirmShared: 'Disconnect and clear all listed projects',
-  confirm: 'Disconnect and clear data',
-  disconnecting: 'Disconnecting…',
-  cancel: 'Cancel',
-} as const
+const LOCAL_METRIC_META: Record<LocalMetricKey, { label: string }> = {
+  shown: { label: 'Times shown' },
+  site: { label: 'Website clicks' },
+  calls: { label: 'Calls' },
+  way: { label: 'Directions' },
+}
 
-export function GbpSection({ projectName, projectId }: { projectName: string; projectId: string }) {
-  const queryClient = useQueryClient()
-  // `null` = all tracked locations (aggregate). A locationName scopes every read
-  // to one location. A single tracked location reads 1:1 with no selector.
-  const [scopeLocation, setScopeLocation] = useState<string | null>(null)
-  const [expandedLocation, setExpandedLocation] = useState<string | null>(null)
-  const [showManage, setShowManage] = useState(false)
-  const [connecting, setConnecting] = useState(false)
-  const [connectNotice, setConnectNotice] = useState<string | null>(null)
-  const [connectError, setConnectError] = useState<string | null>(null)
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false)
-  const { canWrite, isAdmin } = useAccount()
-  // Setup and disconnect change the install, so they never render in a
-  // read-only embed or the public demo; a viewer sees them switched off.
-  const canManage = !isEmbed() && !isPublicDemo()
-  // Starting the OAuth flow and choosing the account need an administrator:
-  // `GET /settings` requires an admin session and `GET /gbp/accounts` refuses
-  // project-scoped keys, so anyone else would only see those reads fail. This
-  // matches GscSection, which shows a managed empty state instead.
-  const canSetUp = canManage && isAdmin
-  const disconnectButtonRef = useRef<HTMLButtonElement>(null)
-  const connectButtonRef = useRef<HTMLButtonElement>(null)
-  const setupHeadingRef = useRef<HTMLHeadingElement>(null)
-  const focusSetupAfterDisconnect = useRef(false)
+const WHERE_PEOPLE_SAW_IT_ROWS: ReadonlyArray<{ metric: typeof IMPRESSION_METRICS[number]; label: string }> = [
+  { metric: 'BUSINESS_IMPRESSIONS_MOBILE_SEARCH', label: 'Search on phones' },
+  { metric: 'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH', label: 'Search on computers' },
+  { metric: 'BUSINESS_IMPRESSIONS_MOBILE_MAPS', label: 'Maps on phones' },
+  { metric: 'BUSINESS_IMPRESSIONS_DESKTOP_MAPS', label: 'Maps on computers' },
+]
 
-  const connectionsQuery = useQuery(
-    getApiV1ProjectsByNameGoogleConnectionsOptions({ client: heyClient, path: { name: projectName } }),
-  )
-  const gbpConnection = connectionsQuery.data?.find((c) => c.connectionType === 'gbp')
-  const connected = Boolean(gbpConnection)
+function readInitialLocalPlace(): string | null {
+  if (typeof window === 'undefined') return null
+  const val = new URLSearchParams(window.location.search).get('localPlace')
+  return val && val.trim().length > 0 ? val : null
+}
 
-  const scopeQuery = scopeLocation ? { locationName: scopeLocation } : undefined
+function writeLocalPlaceUrl(next: string | null): void {
+  if (typeof window === 'undefined') return
+  const url = new URL(window.location.href)
+  if (next) url.searchParams.set('localPlace', next)
+  else url.searchParams.delete('localPlace')
+  window.history.replaceState(null, '', url.toString())
+}
 
-  const locationsQuery = useQuery({
-    ...getApiV1ProjectsByNameGbpLocationsOptions({ client: heyClient, path: { name: projectName } }),
-    enabled: connected,
-  })
-  const summaryQuery = useQuery({
-    ...getApiV1ProjectsByNameGbpSummaryOptions({ client: heyClient, path: { name: projectName }, query: scopeQuery }),
-    enabled: connected,
-  })
-  const keywordsQuery = useQuery({
-    ...getApiV1ProjectsByNameGbpKeywordsOptions({ client: heyClient, path: { name: projectName }, query: scopeQuery }),
-    enabled: connected,
-  })
-  const lodgingQuery = useQuery({
-    ...getApiV1ProjectsByNameGbpLodgingOptions({ client: heyClient, path: { name: projectName }, query: scopeQuery }),
-    enabled: connected,
-  })
-  const placeActionsQuery = useQuery({
-    ...getApiV1ProjectsByNameGbpPlaceActionsOptions({ client: heyClient, path: { name: projectName }, query: scopeQuery }),
-    enabled: connected,
-  })
-  const placesQuery = useQuery({
-    ...getApiV1ProjectsByNameGbpPlacesOptions({ client: heyClient, path: { name: projectName }, query: scopeQuery }),
-    enabled: connected,
-  })
-  // Use the typed `fetchInsights` wrapper (the generated insights op is loosely
-  // typed) so `data` is `InsightDto[]` and the gap filter below is type-safe.
-  const insightsQuery = useQuery({
-    queryKey: ['gbp-section-insights', projectName],
-    queryFn: () => fetchInsights(projectName),
-    enabled: connected,
-  })
+function formatDateSpan(start: string, end: string): string {
+  const from = start.slice(0, 10)
+  const to = end.slice(0, 10)
+  return `${from.slice(0, 4) === to.slice(0, 4) ? formatChartDateMonthDay(from) : formatCalendarDay(from)} to ${formatCalendarDay(to)}`
+}
 
-  function invalidateGbp() {
-    void invalidateProjectQueryDomain(queryClient, 'gbp')
+function formatMonthCode(ym: string, withYear = false): string {
+  const match = /^(\d{4})-(\d{2})/.exec(ym.trim())
+  if (!match) return ym
+  const year = Number(match[1])
+  const monthIdx = Number(match[2]) - 1
+  const name = MONTH_NAMES[monthIdx] as string | undefined
+  if (!name) return ym
+  const currentYear = new Date().getFullYear()
+  return withYear || year !== currentYear ? `${name} ${year}` : name
+}
+
+function formatMonthSpan(startYm: string, endYm: string): string {
+  const startYear = startYm.slice(0, 4)
+  const endYear = endYm.slice(0, 4)
+  if (startYm === endYm) return formatMonthCode(endYm)
+  return `${formatMonthCode(startYm, startYear !== endYear)} to ${formatMonthCode(endYm)}`
+}
+
+function extractCity(address: string | null | undefined): string | null {
+  if (!address) return null
+  const parts = address.split(',').map((part) => part.trim()).filter(Boolean)
+  if (parts.length >= 3) return parts[1] ?? null
+  if (parts.length === 2) return parts[0] ?? null
+  return null
+}
+
+function hasText(value: string | null | undefined): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function isLodgingCategory(category: string | null | undefined): boolean {
+  return typeof category === 'string' && /\b(?:hotel|lodging|motel|inn|resort|hostel|bed and breakfast)\b/i.test(category)
+}
+
+function isBookingPlaceAction(action: GbpPlaceActionDto): boolean {
+  return /book|reserv/i.test(action.placeActionType)
+}
+
+function metricValueFor(totals: Record<string, number | undefined>, key: LocalMetricKey): number {
+  switch (key) {
+    case 'shown':
+      return IMPRESSION_METRICS.reduce((sum, metric) => sum + (totals[metric] ?? 0), 0)
+    case 'site':
+      return totals.WEBSITE_CLICKS ?? 0
+    case 'calls':
+      return totals.CALL_CLICKS ?? 0
+    case 'way':
+      return totals.BUSINESS_DIRECTION_REQUESTS ?? 0
   }
+}
 
-  // GBP sync is an async background run: POST /gbp/sync queues a `gbp-sync` run
-  // and returns immediately. Hand the run to the global RunNotificationObserver
-  // (via trackRun) so it polls to completion, invalidates the GBP queries once
-  // the data is actually refreshed, and emits the completion toast — rather than
-  // invalidating eagerly here (which refetches the same stale data while the run
-  // is still in flight) and re-enabling the button the instant the POST returns.
-  // Errors on the POST itself still surface through the global error toast.
-  const syncMutation = useMutation({
-    ...postApiV1ProjectsByNameGbpSyncMutation(),
-    onSuccess: (data) => {
-      trackRun({
-        id: data.runId,
-        projectId,
-        kind: RunKinds['gbp-sync'],
-        projectLabel: projectName,
-        sourceAction: 'gbp-sync',
-      })
-      addToast({
-        title: 'Business Profile sync started',
-        detail: `${projectName} will refresh when the sync completes.`,
-        tone: 'neutral',
-        dedupeKey: `gbp-sync:${projectName}`,
-        dedupeMode: 'replace',
-      })
-    },
-  })
+interface ComputedWindow28 {
+  startDate: string
+  endDate: string
+  totals: Record<string, number>
+  priorTotals: Record<string, number> | null
+  daily: Array<{ date: string; metrics: Record<string, number> }>
+}
 
-  // Keep the Sync button disabled until the queued run reaches a terminal
-  // status. `syncMutation.isPending` only covers the brief POST; the tracked
-  // run (cleared by RunNotificationObserver on completion) covers the
-  // background sync that follows.
-  const trackerState = useSyncExternalStore(subscribeRunTracker, getRunTrackerState, getRunTrackerState)
-  const gbpSyncInFlight = Object.values(trackerState.runs).some(
-    (run) => run.kind === RunKinds['gbp-sync'] && run.projectId === projectId,
-  )
-  const isSyncing = syncMutation.isPending || gbpSyncInFlight
+function computeFallbackWindow28(
+  metrics: readonly GbpDailyMetricDto[],
+  dataThroughDate: string | null,
+): ComputedWindow28 | null {
+  if (!dataThroughDate) return null
+  const startDate = shiftIsoCalendarDate(dataThroughDate, -27)
+  const priorEnd = shiftIsoCalendarDate(startDate, -1)
+  const priorStart = shiftIsoCalendarDate(priorEnd, -27)
+  const totals: Record<string, number> = {}
+  const priorTotals: Record<string, number> = {}
+  const priorDates = new Set<string>()
+  const byDate = new Map<string, Record<string, number>>()
 
-  const selectionMutation = useMutation({
-    ...putApiV1ProjectsByNameGbpLocationsByLocationNameSelectionMutation(),
-    onSuccess: () => invalidateGbp(),
-  })
-
-  // Whether the shared Google OAuth app is set up decides if Connect can start.
-  const settingsQuery = useQuery({
-    ...getApiV1SettingsOptions({ client: heyClient }),
-    enabled: !connectionsQuery.isLoading && !connected && canSetUp,
-  })
-  const googleConfigured = Boolean(settingsQuery.data?.google?.configured)
-
-  // A connection awaiting its first discovery loads the account picker on its
-  // own; once locations exist, discovery reuses the project's account and the
-  // account list (a live Google call) is not read. Without the picker, a first
-  // discovery sends no account, and the server uses the first visible one,
-  // exactly as `canonry gbp locations discover` does.
-  const awaitingDiscovery = connected && locationsQuery.data !== undefined && locationsQuery.data.locations.length === 0
-  const chooseAccount = awaitingDiscovery && canSetUp
-  const accountsQuery = useQuery({
-    ...getApiV1ProjectsByNameGbpAccountsOptions({ client: heyClient, path: { name: projectName } }),
-    enabled: chooseAccount,
-    retry: false,
-  })
-
-  const discoverMutation = useMutation({
-    ...postApiV1ProjectsByNameGbpLocationsDiscoverMutation(),
-    // No invalidation here: `createQueryClient` refreshes this project's reads
-    // after every successful SDK write, so another refetch would only repeat it.
-    onSuccess: (data) => {
-      setShowManage(true)
-      addToast({
-        title: 'Business Profile locations discovered',
-        detail: `${data.totalDiscovered} ${data.totalDiscovered === 1 ? 'location' : 'locations'} found, ${data.totalSelected} tracked.`,
-        tone: 'neutral',
-        dedupeKey: `gbp-discover:${projectName}`,
-        dedupeMode: 'replace',
-      })
-    },
-  })
-
-  const disconnectMutation = useMutation({
-    ...deleteApiV1ProjectsByNameGbpConnectionMutation(),
-    meta: { skipGlobalErrorToast: true },
-    onSuccess: (_, input) => {
-      if (input.query?.confirmShared) {
-        // The normal write refresh only covers the initiating project.
-        void invalidateProjectQueryDomain(queryClient, 'google')
-        void invalidateProjectQueryDomain(queryClient, 'gbp')
-      }
-      setConfirmDisconnect(false)
-      setScopeLocation(null)
-      setExpandedLocation(null)
-      setShowManage(false)
-      // The refreshed connections render the setup state; focus moves there.
-      focusSetupAfterDisconnect.current = true
-    },
-  })
-
-  const details = apiErrorDetails(disconnectMutation.error)
-  const shared = details?.reason === 'gbp-shared-disconnect-unconfirmed'
-    && typeof details.confirmShared === 'string'
-    && Array.isArray(details.affectedProjects) && details.affectedProjects.length > 1
-    && details.affectedProjects.every((name): name is string => typeof name === 'string')
-    && details.affectedProjects.includes(projectName)
-    ? { confirmation: details.confirmShared, projects: details.affectedProjects }
-    : null
-
-  // Keyboard focus would otherwise fall to <body> when the confirmation (and
-  // the whole connected view) unmounts after a disconnect.
-  useEffect(() => {
-    if (connected || !focusSetupAfterDisconnect.current) return
-    const connectButton = connectButtonRef.current
-    // Connect stays disabled until the settings read settles, and a disabled
-    // button cannot take focus; wait for it rather than give up.
-    if (connectButton?.disabled && settingsQuery.isLoading) return
-    const target = connectButton && !connectButton.disabled ? connectButton : setupHeadingRef.current
-    if (!target) return
-    focusSetupAfterDisconnect.current = false
-    target.focus()
-  })
-
-  function cancelDisconnect() {
-    disconnectMutation.reset()
-    setConfirmDisconnect(false)
-    // The confirmation unmounts with Cancel in it; return focus to the control
-    // that opened it, as DESIGN.md asks of a closing disclosure.
-    disconnectButtonRef.current?.focus()
-  }
-
-  // A connection with nothing discovered yet opens the panel that discovers,
-  // once; the operator can still close it.
-  useEffect(() => {
-    if (awaitingDiscovery) setShowManage(true)
-  }, [awaitingDiscovery])
-
-  async function handleConnect() {
-    if (!googleConfigured) {
-      setConnectError(GBP_CONNECT_COPY.credentialsMissing)
-      return
-    }
-    setConnecting(true)
-    setConnectError(null)
-    setConnectNotice(null)
-    try {
-      const opened = await startGoogleOAuthPopup(projectName, 'gbp', () => {
-        setConnectNotice(GBP_CONNECT_COPY.refreshing)
-        void Promise.all([
-          invalidateProjectQueryDomain(queryClient, 'google'),
-          invalidateProjectQueryDomain(queryClient, 'gbp'),
-        ]).finally(() => setConnectNotice(null))
-      })
-      if (opened === 'popup') setConnectNotice(GBP_CONNECT_COPY.waiting)
-    } catch (err) {
-      setConnectError(describeError(err))
-    } finally {
-      setConnecting(false)
+  for (const row of metrics) {
+    if (row.date >= startDate && row.date <= dataThroughDate) {
+      totals[row.metric] = (totals[row.metric] ?? 0) + row.value
+      const day = byDate.get(row.date) ?? {}
+      day[row.metric] = (day[row.metric] ?? 0) + row.value
+      byDate.set(row.date, day)
+    } else if (row.date >= priorStart && row.date <= priorEnd) {
+      priorTotals[row.metric] = (priorTotals[row.metric] ?? 0) + row.value
+      priorDates.add(row.date)
     }
   }
 
-  // If the active scope is no longer a selectable location — it was untracked,
-  // or the tracked set shrank below the 2 needed to render the scope selector —
-  // fall back to the aggregate view. Otherwise the selector disappears while
-  // `scopeLocation` persists, leaving the section stuck on a hidden/untracked
-  // location with no control to reset it.
-  useEffect(() => {
-    if (!scopeLocation || !locationsQuery.data) return
-    const tracked = locationsQuery.data.locations.filter((l) => l.selected)
-    if (tracked.length <= 1 || !tracked.some((l) => l.locationName === scopeLocation)) {
-      setScopeLocation(null)
-    }
-  }, [scopeLocation, locationsQuery.data])
+  const daily = [...byDate.keys()].sort().map((date) => ({
+    date,
+    metrics: byDate.get(date)!,
+  }))
 
-  useEffect(() => {
-    if (!expandedLocation || !locationsQuery.data) return
-    const visibleLocationNames = scopeLocation
-      ? [scopeLocation]
-      : locationsQuery.data.locations.filter((l) => l.selected).map((l) => l.locationName)
-    if (!visibleLocationNames.includes(expandedLocation)) setExpandedLocation(null)
-  }, [expandedLocation, locationsQuery.data, scopeLocation])
+  return {
+    startDate,
+    endDate: dataThroughDate,
+    totals,
+    priorTotals: priorDates.size >= 28 ? priorTotals : null,
+    daily,
+  }
+}
 
-  if (connectionsQuery.isLoading) return null
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value)
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
 
-  // The "Local Presence" tab is always reachable; when no Google Business
-  // Profile is connected it renders a setup state, not a blank page. Connect
-  // starts the shared Google OAuth flow; the CLI steps stay as a second path,
-  // and are the only path where the dashboard cannot change the install.
-  if (!gbpConnection) {
-    const steps: Array<{ title: string; command: string; note: ReactNode }> = [
-      {
-        title: 'Connect your Google account',
-        command: `canonry gbp connect ${projectName}`,
-        note: 'Opens Google OAuth. Grant Business Profile (business.manage) access.',
-      },
-      {
-        title: 'Choose the account',
-        command: `canonry gbp accounts ${projectName}`,
-        note: 'Pick which Business Profile account this project tracks.',
-      },
-      {
-        title: 'Select locations',
-        command: `canonry gbp locations discover ${projectName}`,
-        note: <>Then adopt the ones to sync: <code className="rounded bg-bg-elevated/80 px-1 py-0.5 text-label-12-mono text-secondary">canonry gbp locations select {projectName} &lt;location&gt;</code></>,
-      },
-      {
-        title: 'Sync, and keep it fresh',
-        command: `canonry gbp sync ${projectName}`,
-        note: <>Schedule it: <code className="rounded bg-bg-elevated/80 px-1 py-0.5 text-label-12-mono text-secondary">canonry schedule set {projectName} --kind gbp-sync --preset daily</code></>,
-      },
-    ]
-    const stepList = (
-      <ol className="mt-4 space-y-4">
-        {steps.map((step, index) => (
-          <li key={step.title} className="grid grid-cols-[1.5rem_1fr] gap-x-3">
-            <span className="mt-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-mono-800 text-label-12-strong tabular-nums text-neutral" aria-hidden="true">
-              {index + 1}
-            </span>
-            <div className="min-w-0">
-              <p className="text-copy-14-strong text-strong">{step.title}</p>
-              <code className="mt-1.5 inline-block w-fit max-w-full overflow-x-auto rounded bg-bg-elevated/80 px-2 py-1 text-label-12-mono text-neutral">
-                {step.command}
-              </code>
-              <p className="mt-1 text-copy-13 text-muted">{step.note}</p>
-            </div>
-          </li>
+function LocalSkeleton() {
+  return (
+    <div className="mt-8 space-y-8" aria-busy="true">
+      <div className="flex flex-wrap gap-10 border-b border-(--line-row) pb-6">
+        {[0, 1, 2, 3, 4].map((idx) => (
+          <div key={idx} className="min-w-[140px] space-y-2">
+            <div className="h-4 w-24 animate-pulse rounded bg-(--card)" />
+            <div className="h-10 w-24 animate-pulse rounded bg-(--card)" />
+            <div className="h-4 w-28 animate-pulse rounded bg-(--card)" />
+          </div>
         ))}
-      </ol>
-    )
+      </div>
+      <div className="h-[336px] w-full animate-pulse rounded-xl bg-(--card)" />
+      <p role="status" className="sr-only">Loading Local presence…</p>
+    </div>
+  )
+}
+
+function LocalDailyDelta({
+  current,
+  previous,
+  days,
+}: {
+  current: number
+  previous: number | null
+  days: number
+}) {
+  if (previous === null) return <span className="text-secondary">No earlier data</span>
+  if (previous === 0) return <span className="text-secondary">Was 0</span>
+  const basis = `from the ${days} days before`
+  const pct = deltaPercent(current, previous)
+  if (pct === null) return <span className="text-secondary">No earlier data</span>
+  if (Math.abs(pct) > 999) {
+    return <span className="text-secondary">Was {previous.toLocaleString('en-US')}</span>
+  }
+  if (pct === 0) {
+    return <span className="delta text-secondary">No change {basis}</span>
+  }
+  const realMove = isRealDailyChange(previous, current)
+  const toneClass = !realMove ? 'text-secondary' : pct > 0 ? 'text-positive' : 'text-negative'
+  const Icon = pct > 0 ? ArrowUpRight : ArrowDownRight
+  return (
+    <span className={cn('delta inline-flex items-center gap-1 whitespace-nowrap font-medium tabular-nums', toneClass)}>
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={2} />
+      <span>{formatPercent(Math.abs(pct), RatioUnits.percent)}</span>
+      <span className="font-normal text-secondary">{basis}</span>
+    </span>
+  )
+}
+
+function LocalDaysChart({
+  metricLabel,
+  points,
+}: {
+  metricLabel: string
+  points: ReadonlyArray<{ date: string; value: number }>
+}) {
+  if (points.length < 2) {
     return (
-      <section className="page-section">
-        <Card className="surface-card">
-          <h2 ref={setupHeadingRef} tabIndex={-1} className="focus:outline-none">Connect Google Business Profile</h2>
-          <p className="mt-2 max-w-2xl text-copy-14 text-secondary">
-            Track your Google Business Profile and local search performance.
-          </p>
-          {canSetUp ? (
-            <>
-              <div className="mt-4 flex flex-wrap items-center gap-3">
-                <WriteButton
-                  ref={connectButtonRef}
-                  type="button"
-                  disabled={connecting || settingsQuery.isLoading}
-                  onClick={() => void handleConnect()}
-                >
-                  {connecting ? GBP_CONNECT_COPY.connecting : GBP_CONNECT_COPY.connect}
-                </WriteButton>
-                {!settingsQuery.isLoading && !googleConfigured ? (
-                  <ToneBadge tone="negative">App credentials missing</ToneBadge>
-                ) : null}
-              </div>
-              {connectNotice ? <p role="status" className="mt-3 text-copy-13 text-secondary">{connectNotice}</p> : null}
-              {connectError ? <p role="alert" className="mt-3 text-copy-13 text-negative-400">{connectError}</p> : null}
-            </>
-          ) : canManage ? (
-            <p className="mt-3 text-copy-14 text-secondary">{GBP_MANAGED_EMPTY_COPY}</p>
-          ) : null}
-          <details className="mt-4">
-            <summary className="cursor-pointer text-label-14 text-secondary hover:text-primary">Connect using the CLI</summary>
-            {stepList}
-          </details>
-        </Card>
-      </section>
+      <div className="solo">
+        <p className="text-copy-15 text-secondary">The trend starts with the next check</p>
+      </div>
     )
   }
-
-  const summary = summaryQuery.data
-  const locations = locationsQuery.data?.locations ?? []
-  const trackedLocations = locations.filter((l) => l.selected)
-  const keywords = keywordsQuery.data?.keywords ?? []
-  const lodging = lodgingQuery.data?.lodging ?? []
-  const placeActions = placeActionsQuery.data?.placeActions ?? []
-  const places = placesQuery.data?.places ?? []
-  const account = locations.length > 0 ? locations[0].accountName : gbpConnection.domain
-
-  const scopeDisplayName = scopeLocation
-    ? locations.find((l) => l.locationName === scopeLocation)?.displayName ?? null
-    : null
-  const evidenceLocations = scopeLocation
-    ? locations.filter((l) => l.locationName === scopeLocation)
-    : trackedLocations
-  const evidenceLocationNames = new Set(evidenceLocations.map((l) => l.locationName))
-  const evidenceLodging = lodging.filter((l) => evidenceLocationNames.has(l.locationName))
-  const evidencePlaceActions = placeActions.filter((pa) => evidenceLocationNames.has(pa.locationName))
-  const evidencePlaces = places.filter((p) => evidenceLocationNames.has(p.locationName))
-  const keywordLocationNames = new Set(trackedLocations.map((l) => l.locationName))
-  const visibleKeywords = scopeLocation ? keywords : keywords.filter((kw) => keywordLocationNames.has(kw.locationName))
-  const showKeywordLocation = !scopeLocation && trackedLocations.length > 1
-
-  // Local-presence attention items are computed server-side by the GBP analyzer;
-  // the dashboard only filters them into this tab and scopes them to the active
-  // location when one is selected.
-  const attentionInsights = (insightsQuery.data ?? []).filter((ins) =>
-    !ins.dismissed
-    && GBP_ATTENTION_TYPES.has(ins.type)
-    && (!scopeDisplayName || ins.query === scopeDisplayName || ins.query === scopeLocation || ins.title.startsWith(scopeDisplayName)),
-  )
 
   return (
-    <section className="page-section">
-      <div>
-        <div className="section-head section-head-inline">
-          <div className="flex items-center gap-2">
-            <h2>Google Business Profile</h2>
-            <InfoTooltip text="How AI answer engines and Maps surface this business: performance, search terms, and how your public listing compares to the profile you control." />
-          </div>
-          <div className="flex items-center gap-2">
-            <ToneBadge tone="positive">Connected</ToneBadge>
-            {!isEmbed() && (
-              <WriteButton
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isSyncing}
-                onClick={() => syncMutation.mutate({ client: heyClient, path: { name: projectName }, body: {} })}
-              >
-                {isSyncing ? 'Syncing…' : 'Sync'}
-              </WriteButton>
-            )}
-            {canManage && (
-              <WriteButton
-                ref={disconnectButtonRef}
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-expanded={confirmDisconnect}
-                aria-controls="gbp-disconnect-confirm"
-                disabled={disconnectMutation.isPending}
-                onClick={() => {
-                  if (confirmDisconnect) cancelDisconnect()
-                  else setConfirmDisconnect(true)
-                }}
-              >
-                {GBP_DISCONNECT_COPY.disconnect}
-              </WriteButton>
-            )}
-          </div>
-        </div>
-
-        {canManage && confirmDisconnect && (
-          <div id="gbp-disconnect-confirm" role="group" aria-labelledby="gbp-disconnect-title" className="mb-4 rounded-md border border-base bg-bg-elevated/60 p-3">
-            <p id="gbp-disconnect-title" className="text-copy-14-strong text-strong">{GBP_DISCONNECT_COPY.confirmTitle}</p>
-            <p className="mt-1 text-copy-13 text-secondary">{GBP_DISCONNECT_COPY.confirmBody}</p>
-            {shared ? (
-              <p role="alert" className="mt-2 text-copy-14 text-negative break-words">
-                This will permanently delete locations, reviews and metrics for {shared.projects.join(', ')}.
-              </p>
-            ) : disconnectMutation.isError && (
-              <p role="alert" className="mt-2 text-copy-14 text-negative break-words">{extractErrorMessage(disconnectMutation.error)}</p>
-            )}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <WriteButton
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={disconnectMutation.isPending}
-                onClick={() => disconnectMutation.mutate({
-                  client: heyClient, path: { name: projectName },
-                  query: shared ? { confirmShared: shared.confirmation } : undefined,
-                })}
-              >
-                {disconnectMutation.isPending ? GBP_DISCONNECT_COPY.disconnecting
-                  : shared ? GBP_DISCONNECT_COPY.confirmShared : GBP_DISCONNECT_COPY.confirm}
-              </WriteButton>
-              <Button type="button" variant="outline" size="sm" disabled={disconnectMutation.isPending} onClick={cancelDisconnect}>
-                {GBP_DISCONNECT_COPY.cancel}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        <p className="mb-4 text-copy-13 text-muted">
-          {account ? <>Account <span className="font-mono text-secondary">{account}</span> · </> : null}
-          {locationsQuery.data ? `${locationsQuery.data.totalSelected} of ${locationsQuery.data.totalDiscovered} locations tracked` : 'Loading locations…'}
-        </p>
-
-        {/* Location scope selector — only when more than one location is tracked. */}
-        {trackedLocations.length > 1 && (
-          <div className="mb-5 max-w-xs">
-            <label htmlFor="local-presence-location" className="mb-1 block text-label-14-strong text-secondary">Location</label>
-            <select
-              id="local-presence-location"
-              value={scopeLocation ?? ''}
-              onChange={(event) => setScopeLocation(event.target.value || null)}
-              className="w-full rounded-md border border-base bg-bg px-3 py-2 text-label-14 text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-mono-500/60"
-            >
-              <option value="">All locations</option>
-              {trackedLocations.map((loc) => (
-                <option key={loc.id} value={loc.locationName}>{loc.displayName}</option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {trackedLocations.length === 0 ? (
-          <p className="text-copy-14 text-muted">
-            {awaitingDiscovery
-              ? chooseAccount
-                ? GBP_DISCOVER_COPY.noneDiscovered
-                : canManage && canWrite
-                  ? GBP_DISCOVER_COPY.noneDiscoveredDefaultAccount
-                  : GBP_DISCOVER_COPY.noneDiscoveredManaged
-              : <>No locations are tracked yet. Open <span className="text-copy-14-strong text-neutral">Manage locations</span> below to track the one(s) for this business.</>}
-          </p>
-        ) : (
-          <>
-            {attentionInsights.length > 0 && (
-              <div className="mb-6 grid gap-2">
-                <p className="eyebrow eyebrow-soft">Needs attention</p>
-                {attentionInsights.map((ins) => (
-                  <div key={ins.id} className={['surface-card insight-card', insightCardToneClass(ins.severity), 'p-3'].filter(Boolean).join(' ')}>
-                    <p className="flex items-center gap-2 text-copy-14-strong text-strong">
-                      {ins.title}
-                      {ins.recommendation?.reason && <InfoTooltip text={ins.recommendation.reason} />}
+    <div>
+      <div role="img" aria-label={`${metricLabel} per day`} className="h-[336px] w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <ComposedChart data={[...points]} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+            <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
+            <XAxis
+              dataKey="date"
+              tick={CHART_AXIS_TICK}
+              tickLine={false}
+              axisLine={{ stroke: CHART_AXIS_STROKE }}
+              tickFormatter={formatChartDateTick}
+              minTickGap={32}
+              padding={{ left: 12, right: 12 }}
+            />
+            <YAxis
+              orientation="left"
+              tick={CHART_AXIS_TICK}
+              tickLine={false}
+              axisLine={false}
+              width={44}
+              allowDecimals={false}
+              tickFormatter={(value: number) => formatNumber(value)}
+            />
+            <RechartsTooltip
+              cursor={{ stroke: CHART_NEUTRAL.textFaint, strokeWidth: 1 }}
+              wrapperStyle={{ outline: 'none' }}
+              content={({ active, payload }) => {
+                const row = (payload.length > 0 ? payload[0].payload : undefined) as { date: string; value: number } | undefined
+                if (!active || !row) return null
+                return (
+                  <div className={v8TooltipClassName}>
+                    <p className="mb-1.5 font-semibold text-primary">{metricLabel}</p>
+                    <p className="flex items-center justify-between gap-6">
+                      <span className="text-secondary">{formatChartDateLabel(row.date)}</span>
+                      <span className="tabular-nums text-primary">{row.value.toLocaleString('en-US')}</span>
                     </p>
                   </div>
-                ))}
-              </div>
-            )}
-
-            {/* Performance — graph-first: daily profile-action trend (the hero) and
-                a reach area, with the reporting-lag tail marked pending and
-                all-zero series collapsed to a footnote (#658). */}
-            {summary && (
-              <GbpPerformance
-                performance={summary.performance}
-                freshness={summary.freshness}
-                timeseries={summary.timeseries}
-              />
-            )}
-
-            {summary?.profileCompleteness && (
-              <GbpProfileCompleteness summary={summary.profileCompleteness} />
-            )}
-
-            {evidenceLocations.length > 0 && (
-              <GbpLocationEvidenceTable
-                locations={evidenceLocations}
-                lodging={evidenceLodging}
-                places={evidencePlaces}
-                placeActions={evidencePlaceActions}
-                expandedLocation={expandedLocation}
-                onToggleExpanded={(locationName) => {
-                  setExpandedLocation((current) => current === locationName ? null : locationName)
-                }}
-              />
-            )}
-
-            {/* Search keywords table. */}
-            <div className="mb-2">
-              <div className="section-head section-head-inline mb-2">
-                <p className="eyebrow eyebrow-soft">Search terms</p>
-                {keywordsQuery.data && keywordsQuery.data.total > 0 && (
-                  <span className="text-label-12 text-faint">
-                    {formatPercent(keywordsQuery.data.thresholdedPct, RatioUnits.percent)} privacy-thresholded
-                  </span>
-                )}
-              </div>
-              {visibleKeywords.length === 0 ? (
-                <p className="text-copy-14 text-muted">No keyword impressions stored yet.</p>
-              ) : (
-                <table className="data-table w-full text-label-14">
-                  <thead>
-                    <tr>
-                      <th className="text-left">Search term</th>
-                      {showKeywordLocation && <th className="text-left">Location</th>}
-                      <th className="text-right">Impressions</th>
-                      <th className="text-right">Window</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleKeywords.slice(0, 25).map((kw) => (
-                      <tr key={`${kw.locationName}:${kw.keyword}`}>
-                        <td className="text-neutral">{kw.keyword}</td>
-                        {showKeywordLocation && (
-                          <td className="text-muted">
-                            {locations.find((l) => l.locationName === kw.locationName)?.displayName ?? kw.locationName}
-                          </td>
-                        )}
-                        <td className="text-right font-mono text-strong">
-                          {kw.valueCount !== null
-                            ? kw.valueCount.toLocaleString()
-                            : <span className="text-muted" title="Privacy floor — Google withheld the exact count">{'<'}{kw.valueThreshold}</span>}
-                        </td>
-                        <td className="text-right text-label-12-mono text-faint">{kw.periodStart}–{kw.periodEnd}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </>
-        )}
-
-        {/* Manage locations — demoted. Discovery surfaces every location the
-            connected Google account can see (often unrelated businesses); track
-            only the one(s) for this project here. */}
-        <div className="mt-6 border-t border-default pt-4">
-          <button
-            type="button"
-            className="flex items-center gap-1.5 text-button-14 text-secondary hover:text-strong"
-            onClick={() => setShowManage((v) => !v)}
-            aria-expanded={showManage}
-          >
-            <span aria-hidden="true">{showManage ? '▾' : '▸'}</span> Manage locations ({locations.length})
-          </button>
-          {showManage && (
-            <div className="mt-3">
-              {canManage && (
-                <GbpDiscoverControl
-                  firstDiscovery={awaitingDiscovery}
-                  chooseAccount={chooseAccount}
-                  accounts={accountsQuery.data?.accounts ?? null}
-                  accountsLoading={accountsQuery.isLoading}
-                  accountsError={accountsQuery.error ? describeError(accountsQuery.error) : null}
-                  pending={discoverMutation.isPending}
-                  onDiscover={(body) => discoverMutation.mutate({ client: heyClient, path: { name: projectName }, body })}
-                />
-              )}
-              {locations.length === 0 ? (
-                canManage ? null : <p className="text-copy-14 text-muted">No locations discovered. Run <span className="font-mono">canonry gbp locations discover</span>.</p>
-              ) : (
-                <table className="data-table w-full text-label-14">
-                  <thead>
-                    <tr>
-                      <th className="text-left">Location</th>
-                      <th className="text-left">Address</th>
-                      <th className="text-left">Status</th>
-                      {!isEmbed() && <th className="text-right">Action</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {locations.map((loc) => (
-                      <ManagedLocationRow
-                        key={loc.id}
-                        location={loc}
-                        showAction={!isEmbed()}
-                        columnCount={isEmbed() ? 3 : 4}
-                        disabled={selectionMutation.isPending}
-                        onSetSelected={async (selected) => {
-                          await selectionMutation.mutateAsync({
-                            client: heyClient,
-                            path: { name: projectName, locationName: loc.locationName },
-                            body: { selected },
-                          })
-                        }}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          )}
-        </div>
+                )
+              }}
+            />
+            <Line
+              type="linear"
+              dataKey="value"
+              name={metricLabel}
+              stroke="var(--you)"
+              strokeWidth={2.25}
+              dot={points.length < 14 ? { r: 3, strokeWidth: 0, fill: 'var(--you)' } : false}
+              activeDot={{ r: 5, strokeWidth: 2, stroke: 'var(--you)', fill: 'var(--ds-background-100)' }}
+              connectNulls={shouldConnectSeries(points.map((p) => p.value))}
+              isAnimationActive={false}
+            />
+          </ComposedChart>
+        </ResponsiveContainer>
       </div>
-    </section>
-  )
-}
-
-type GbpLocation = GbpLocationDto
-type GbpLodgingSnapshot = GbpLodgingListResponse['lodging'][number]
-type GbpPlaceAction = GbpPlaceActionListResponse['placeActions'][number]
-type GbpPlaceDetails = GbpPlaceDetailsListResponse['places'][number]
-type ProfileCompletenessSummary = GbpSummaryDto['profileCompleteness']
-
-interface GbpAccountOption {
-  name: string
-  accountName: string | null
-}
-
-/**
- * One row of Manage locations. Untracking also removes the location's stored
- * reviews, rating history and stats, and a location flagged as another
- * business's website should not be tracked by accident, so both go through an
- * inline confirm. Tracking a location on the project's own site is direct.
- */
-function ManagedLocationRow({
-  location,
-  showAction,
-  columnCount,
-  disabled,
-  onSetSelected,
-}: {
-  location: GbpLocation
-  showAction: boolean
-  columnCount: number
-  disabled: boolean
-  onSetSelected: (selected: boolean) => Promise<void>
-}) {
-  const [confirming, setConfirming] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const actionRef = useRef<HTMLButtonElement>(null)
-  const cancelRef = useRef<HTMLButtonElement>(null)
-  const wasConfirmingRef = useRef(false)
-  const otherWebsite = location.websiteMatchesProject === false
-  const untracking = location.selected
-
-  useEffect(() => {
-    const wasConfirming = wasConfirmingRef.current
-    wasConfirmingRef.current = confirming
-    if (confirming) cancelRef.current?.focus()
-    else if (wasConfirming) actionRef.current?.focus()
-  }, [confirming])
-
-  async function apply() {
-    setSubmitting(true)
-    setError(null)
-    try {
-      await onSetSelected(!location.selected)
-      setConfirming(false)
-    } catch (applyError) {
-      setError(describeError(applyError))
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  function onAction() {
-    if (untracking || otherWebsite) {
-      setError(null)
-      setConfirming(true)
-    } else {
-      void apply()
-    }
-  }
-
-  function cancel() {
-    setError(null)
-    setConfirming(false)
-  }
-
-  const title = untracking ? `Untrack ${location.displayName}?` : `Track ${location.displayName} in this project?`
-  const detail = untracking
-    ? 'Its stored reviews, rating history and stats are removed from this project. Tracking it again fetches current data only; removed history does not come back.'
-    : `Its website${location.websiteDomain ? `, ${location.websiteDomain},` : ''} is not one of this project's domains. Its reviews, review alerts and stats would count in this project.`
-
-  return (
-    <>
-      <tr>
-        <td>
-          <span className="text-strong">{location.displayName}</span>
-          {otherWebsite && (
-            <span className="mt-1 flex flex-wrap items-center gap-1.5">
-              <ToneBadge tone="caution">Other website</ToneBadge>
-              {location.websiteDomain && <span className="text-copy-13 text-secondary">{location.websiteDomain}</span>}
-            </span>
-          )}
-        </td>
-        <td className="text-muted">{location.storefrontAddress ?? '—'}</td>
-        <td>
-          <ToneBadge tone={location.selected ? 'positive' : 'neutral'}>
-            {location.selected ? 'Tracked' : 'Not tracked'}
-          </ToneBadge>
-        </td>
-        {showAction && (
-          <td className="text-right">
-            <WriteButton
-              ref={actionRef}
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-expanded={untracking || otherWebsite ? confirming : undefined}
-              disabled={disabled || submitting || confirming}
-              onClick={onAction}
-            >
-              {location.selected ? 'Untrack' : 'Track'}
-            </WriteButton>
-          </td>
-        )}
-      </tr>
-      {showAction && (confirming || error) && (
-        <tr>
-          <td colSpan={columnCount}>
-            {confirming ? (
-              <div
-                role="group"
-                aria-label={title}
-                className="max-w-2xl py-1"
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape' && !submitting) cancel()
-                }}
-              >
-                <p className="text-copy-14-strong text-heading">{title}</p>
-                <p className="mt-1 text-copy-14 text-secondary">{detail}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button ref={cancelRef} type="button" variant="outline" size="sm" disabled={submitting} onClick={cancel}>
-                    {untracking ? 'Keep tracking' : 'Cancel'}
-                  </Button>
-                  <WriteButton
-                    type="button"
-                    variant={untracking ? 'destructive' : 'default'}
-                    size="sm"
-                    disabled={disabled || submitting}
-                    onClick={() => void apply()}
-                  >
-                    {submitting ? (untracking ? 'Untracking…' : 'Tracking…') : (untracking ? 'Untrack' : 'Track anyway')}
-                  </WriteButton>
-                </div>
-                {error && <p role="alert" className="mt-2 text-copy-14 text-negative">{error}</p>}
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-3">
-                <p role="alert" className="text-copy-14 text-negative">{error}</p>
-                <Button type="button" variant="outline" size="sm" onClick={() => setError(null)}>
-                  Dismiss
-                </Button>
-              </div>
-            )}
-          </td>
-        </tr>
-      )}
-    </>
-  )
-}
-
-/**
- * Discovers the account's locations through `POST /gbp/locations/discover`,
- * the same call as `canonry gbp locations discover`. The first discovery picks
- * the account; later ones reuse the project's account, because pointing a
- * project at another account replaces its data and stays an explicit CLI step
- * (`--switch-account`). "Track new locations" is the CLI's `--no-select-new`.
- */
-function GbpDiscoverControl({
-  firstDiscovery,
-  chooseAccount,
-  accounts,
-  accountsLoading,
-  accountsError,
-  pending,
-  onDiscover,
-}: {
-  firstDiscovery: boolean
-  /** Only an administrator can list accounts; others discover the default one. */
-  chooseAccount: boolean
-  accounts: GbpAccountOption[] | null
-  accountsLoading: boolean
-  accountsError: string | null
-  pending: boolean
-  onDiscover: (body: { accountName?: string; selectAllNew: boolean }) => void
-}) {
-  const [chosenAccount, setChosenAccount] = useState('')
-  const [trackNew, setTrackNew] = useState(true)
-  const account = chosenAccount || accounts?.[0]?.name || ''
-  const needsAccount = chooseAccount && !account
-  return (
-    <div className="mb-4 flex flex-wrap items-end gap-3">
-      {chooseAccount && (
-        <div className="min-w-0 max-w-xs flex-1">
-          <label htmlFor="gbp-discover-account" className="mb-1 block text-label-14-strong text-secondary">{GBP_DISCOVER_COPY.accountLabel}</label>
-          {accountsError ? (
-            <p role="alert" className="text-copy-13 text-negative-400">{accountsError}</p>
-          ) : accounts && accounts.length === 0 ? (
-            <p className="text-copy-13 text-secondary">{GBP_DISCOVER_COPY.noAccounts}</p>
-          ) : (
-            <select
-              id="gbp-discover-account"
-              value={account}
-              disabled={accountsLoading || !accounts}
-              onChange={(event) => setChosenAccount(event.target.value)}
-              className="w-full rounded-md border border-base bg-bg px-3 py-2 text-label-14 text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-mono-500/60"
-            >
-              {accountsLoading || !accounts ? <option value="">{GBP_DISCOVER_COPY.loadingAccounts}</option> : null}
-              {(accounts ?? []).map((option) => (
-                <option key={option.name} value={option.name}>
-                  {option.accountName ? `${option.accountName} (${option.name})` : option.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-      )}
-      <label className="flex min-h-9 items-center gap-2 text-label-14 text-secondary">
-        <input type="checkbox" checked={trackNew} onChange={(event) => setTrackNew(event.target.checked)} />
-        {GBP_DISCOVER_COPY.trackNew}
-      </label>
-      <WriteButton
-        type="button"
-        variant={firstDiscovery ? 'default' : 'outline'}
-        size="sm"
-        disabled={pending || needsAccount}
-        onClick={() => onDiscover(chooseAccount ? { accountName: account, selectAllNew: trackNew } : { selectAllNew: trackNew })}
-      >
-        {pending ? GBP_DISCOVER_COPY.discovering : firstDiscovery ? GBP_DISCOVER_COPY.discover : GBP_DISCOVER_COPY.refresh}
-      </WriteButton>
-    </div>
-  )
-}
-
-function GbpProfileCompleteness({ summary }: { summary: ProfileCompletenessSummary }) {
-  if (summary.locationCount === 0) return null
-  const total = summary.locationCount
-  const rows = [
-    {
-      label: 'Description',
-      value: `${summary.withDescription}/${total}`,
-      tone: completionTone(summary.withDescription, total, 'caution'),
-    },
-    {
-      label: 'Hours',
-      value: `${summary.withHours}/${total}`,
-      tone: completionTone(summary.withHours, total, 'caution'),
-    },
-    {
-      label: 'Phone',
-      value: `${summary.withPrimaryPhone}/${total}`,
-      tone: completionTone(summary.withPrimaryPhone, total, 'caution'),
-    },
-    {
-      label: 'Service area',
-      value: `${summary.withServiceArea}/${total}`,
-      tone: completionTone(summary.withServiceArea, total, 'neutral'),
-    },
-    {
-      label: 'Secondary categories',
-      value: `${summary.withSecondaryCategories}/${total}`,
-      detail: `${summary.secondaryCategoryTotal} total`,
-      tone: completionTone(summary.withSecondaryCategories, total, 'caution'),
-    },
-    {
-      label: 'Closed',
-      value: String(summary.permanentlyClosed + summary.temporarilyClosed),
-      detail: summary.permanentlyClosed || summary.temporarilyClosed
-        ? `${summary.permanentlyClosed} permanent, ${summary.temporarilyClosed} temporary`
-        : 'reported open',
-      tone: summary.permanentlyClosed > 0 ? 'negative' : summary.temporarilyClosed > 0 ? 'caution' : 'positive',
-    },
-  ] satisfies Array<{ label: string; value: string; detail?: string; tone: 'positive' | 'caution' | 'negative' | 'neutral' }>
-
-  return (
-    <div className="mb-6 border-y border-default py-3">
-      <div className="mb-3 flex items-center gap-2">
-        <p className="eyebrow eyebrow-soft">Owner profile · Business Information</p>
-        <InfoTooltip text="Counts selected locations where Google Business Information returned the owner-authored field. A missing value means it was not returned by this API response, not that every Google surface is empty." />
-      </div>
-      <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-        {rows.map((row) => (
-          <div key={row.label} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3">
-            <span className="text-label-12 text-muted">{row.label}</span>
-            <span className={`text-label-14-mono tabular-nums ${toneTextClass(row.tone)}`}>{row.value}</span>
-            {row.detail && <span className="col-span-2 text-label-12 text-faint">{row.detail}</span>}
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function GbpLocationEvidenceTable({
-  locations,
-  lodging,
-  places,
-  placeActions,
-  expandedLocation,
-  onToggleExpanded,
-}: {
-  locations: GbpLocation[]
-  lodging: GbpLodgingSnapshot[]
-  places: GbpPlaceDetails[]
-  placeActions: GbpPlaceAction[]
-  expandedLocation: string | null
-  onToggleExpanded: (locationName: string) => void
-}) {
-  const lodgingByLocation = new Map(lodging.map((l) => [l.locationName, l]))
-  const placeByLocation = new Map(places.map((p) => [p.locationName, p]))
-  const actionsByLocation = new Map<string, GbpPlaceAction[]>()
-  for (const action of placeActions) {
-    const existing = actionsByLocation.get(action.locationName) ?? []
-    existing.push(action)
-    actionsByLocation.set(action.locationName, existing)
-  }
-
-  return (
-    <div className="mb-6">
-      <div className="section-head section-head-inline mb-2">
-        <div className="flex items-center gap-2">
-          <p className="eyebrow eyebrow-soft">Source evidence</p>
-          <InfoTooltip text={isEmbed() ? 'Each column names the Google surface it came from. Missing or empty means that surface did not return a value in the latest sync, not that every Google product lacks the information.' : 'Each column names the Google surface it came from. Missing or empty means that surface did not return a value in the latest Canonry sync, not that every Google product lacks the information.'} />
-        </div>
-        <span className="text-label-12 text-faint">{locations.length} location{locations.length === 1 ? '' : 's'}</span>
-      </div>
-      <div className="data-table-wrapper">
-        <table className="data-table">
+      <div className="sr-only">
+        <table>
+          <caption>{metricLabel} per day</caption>
           <thead>
             <tr>
-              <th className="min-w-[14rem]">Location</th>
-              <th className="min-w-[15rem]">Owner profile</th>
-              <th className="min-w-[11rem]">Hotel data</th>
-              <th className="min-w-[11rem]">Public Maps</th>
-              <th className="min-w-[10rem]">CTAs</th>
-              <th className="text-right">Detail</th>
+              <th scope="col">Date</th>
+              <th scope="col">{metricLabel}</th>
             </tr>
           </thead>
           <tbody>
-            {locations.map((loc) => {
-              const locationLodging = lodgingByLocation.get(loc.locationName) ?? null
-              const locationPlace = placeByLocation.get(loc.locationName) ?? null
-              const locationActions = actionsByLocation.get(loc.locationName) ?? []
-              const expanded = expandedLocation === loc.locationName
-              return (
-                <Fragment key={loc.id}>
-                  <tr>
-                    <td>
-                      <div className="min-w-0">
-                        <p className="text-copy-14-strong text-strong">{loc.displayName}</p>
-                        <p className="mt-1 text-copy-13 text-faint">{loc.primaryCategoryDisplayName ?? 'Primary category not returned'}</p>
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          <ToneBadge tone={loc.selected ? 'positive' : 'neutral'}>
-                            {loc.selected ? 'Tracked' : 'Not tracked'}
-                          </ToneBadge>
-                          {loc.openStatus && loc.openStatus !== 'OPEN' && (
-                            <ToneBadge tone={loc.openStatus === 'CLOSED_PERMANENTLY' ? 'negative' : 'caution'}>
-                              {formatOpenStatus(loc.openStatus)}
-                            </ToneBadge>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                    <td><OwnerProfileCell location={loc} /></td>
-                    <td><LodgingCell lodging={locationLodging} /></td>
-                    <td><PlacesCell place={locationPlace} mapsUri={loc.mapsUri} /></td>
-                    <td><PlaceActionsCell actions={locationActions} /></td>
-                    <td className="text-right">
-                      <Button type="button" variant="outline" size="sm" onClick={() => onToggleExpanded(loc.locationName)}>
-                        {expanded ? 'Hide' : 'Details'}
-                      </Button>
-                    </td>
-                  </tr>
-                  {expanded && (
-                    <tr className="bg-mono-950/35 hover:bg-mono-950/35">
-                      <td colSpan={6} className="px-4 py-4">
-                        <LocationEvidenceDetail
-                          location={loc}
-                          lodging={locationLodging}
-                          place={locationPlace}
-                          placeActions={locationActions}
-                        />
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              )
-            })}
+            {points.map((row) => (
+              <tr key={row.date}>
+                <th scope="row">{formatChartDateLabel(row.date)}</th>
+                <td>{row.value.toLocaleString('en-US')}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -1125,447 +392,1125 @@ function GbpLocationEvidenceTable({
   )
 }
 
-export type GbpSourceTone = 'positive' | 'caution' | 'negative' | 'neutral'
+function computeWeightedRating(locations: readonly GbpReviewLocationDto[]): {
+  rating: number | null
+  totalReviews: number
+} {
+  let weightedSum = 0
+  let totalReviews = 0
+  for (const loc of locations) {
+    if (loc.rating !== null && loc.reviewCount !== null && loc.reviewCount > 0) {
+      weightedSum += loc.rating * loc.reviewCount
+      totalReviews += loc.reviewCount
+    }
+  }
+  if (totalReviews <= 0) return { rating: null, totalReviews: 0 }
+  return { rating: weightedSum / totalReviews, totalReviews }
+}
 
-export interface GbpSourceState {
-  tone: GbpSourceTone
+interface ProfileChecklistRow {
+  key: string
   label: string
-  detail: string
+  missingCount: number
+  totalCount: number
 }
 
-export function gbpOwnerProfileFacts(location: GbpLocation): Array<{ label: string; tone: GbpSourceTone; value: string }> {
-  return [
-    { label: 'Description', tone: hasText(location.description) ? 'positive' : 'neutral', value: hasText(location.description) ? 'set' : 'not returned' },
-    { label: 'Hours', tone: location.regularHours ? 'positive' : 'neutral', value: location.regularHours ? 'set' : 'not returned' },
-    { label: 'Phone', tone: hasText(location.primaryPhone) ? 'positive' : 'neutral', value: hasText(location.primaryPhone) ? 'set' : 'not returned' },
-    { label: 'Website', tone: hasText(location.websiteUri) ? 'positive' : 'neutral', value: hasText(location.websiteUri) ? 'set' : 'not returned' },
-    { label: 'Secondary', tone: location.additionalCategories.length > 0 ? 'positive' : 'neutral', value: location.additionalCategories.length > 0 ? String(location.additionalCategories.length) : 'not returned' },
-    { label: 'Service area', tone: location.serviceArea ? 'positive' : 'neutral', value: location.serviceArea ? 'set' : 'not returned' },
-  ]
-}
-
-function OwnerProfileCell({ location }: { location: GbpLocation }) {
-  const facts = gbpOwnerProfileFacts(location)
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {facts.map((fact) => (
-        <ToneBadge key={fact.label} tone={fact.tone}>{fact.label} {fact.value}</ToneBadge>
-      ))}
-    </div>
-  )
-}
-
-function LodgingCell({ lodging }: { lodging: GbpLodgingSnapshot | null }) {
-  return <SourceCell {...gbpLodgingSourceState(lodging)} />
-}
-
-export function gbpLodgingSourceState(lodging: GbpLodgingSnapshot | null): GbpSourceState {
-  if (!lodging) {
-    return { tone: 'neutral', label: 'No Lodging API snapshot', detail: 'Not returned for this scoped location.' }
-  }
-  if (lodging.populatedGroupCount === 0) {
-    return {
-      tone: 'neutral',
-      label: '0 groups returned',
-      detail: 'Lodging API returned no readable groups; verify Hotel details.',
-    }
-  }
-  return {
-    tone: 'positive',
-    label: `${lodging.populatedGroupCount} group${lodging.populatedGroupCount === 1 ? '' : 's'} returned`,
-    detail: 'Owner lodging attributes.',
-  }
-}
-
-function PlacesCell({ place, mapsUri }: { place: GbpPlaceDetails | null; mapsUri: string | null }) {
-  return <SourceCell {...gbpPlacesSourceState(place, mapsUri)} />
-}
-
-export function gbpPlacesSourceState(place: GbpPlaceDetails | null, mapsUri: string | null): GbpSourceState {
-  if (!place) {
-    return {
-      tone: 'neutral',
-      label: 'Public listing not checked',
-      detail: mapsUri ? 'Maps link available.' : 'No Places snapshot.',
-    }
-  }
-  const amenityCount = place.amenities.length
-  return {
-    tone: amenityCount > 0 ? 'positive' : 'neutral',
-    label: amenityCount > 0
-      ? `${amenityCount} signal${amenityCount === 1 ? '' : 's'} detected`
-      : '0 supported signals detected',
-    detail: `Places tier: ${place.tier}`,
-  }
-}
-
-function PlaceActionsCell({ actions }: { actions: GbpPlaceAction[] }) {
-  return <SourceCell {...gbpPlaceActionsSourceState(actions)} />
-}
-
-export function gbpPlaceActionsSourceState(actions: GbpPlaceAction[]): GbpSourceState {
-  if (actions.length === 0) {
-    return { tone: 'neutral', label: 'No CTAs stored', detail: 'No placeActionLinks returned.' }
-  }
-  const merchantCount = actions.filter((a) => a.providerType === 'MERCHANT').length
-  if (merchantCount === 0) {
-    return {
-      tone: 'neutral',
-      label: `${actions.length} aggregator CTA${actions.length === 1 ? '' : 's'}`,
-      detail: 'No merchant-owned CTA returned.',
-    }
-  }
-  return {
-    tone: 'positive',
-    label: `${merchantCount} merchant CTA${merchantCount === 1 ? '' : 's'}`,
-    detail: `${actions.length} total returned.`,
-  }
-}
-
-function SourceCell({
-  tone,
-  label,
-  detail,
-}: {
-  tone: GbpSourceTone
-  label: string
-  detail: string
-}) {
-  return (
-    <div>
-      <ToneBadge tone={tone}>{label}</ToneBadge>
-      <p className="mt-1.5 text-copy-13 text-faint">{detail}</p>
-    </div>
-  )
-}
-
-function LocationEvidenceDetail({
-  location,
+function buildProfileRows({
+  locations,
   lodging,
-  place,
   placeActions,
 }: {
-  location: GbpLocation
-  lodging: GbpLodgingSnapshot | null
-  place: GbpPlaceDetails | null
-  placeActions: GbpPlaceAction[]
-}) {
-  const lodgingGroups = lodging ? populatedLodgingGroups(lodging.attributes) : []
-  return (
-    <div className="grid gap-5 text-label-12 lg:grid-cols-3">
-      <EvidenceDetailGroup title="Owner profile · Business Information">
-        <EvidenceRow label="Primary category" value={location.primaryCategoryDisplayName ?? 'Not returned'} />
-        <EvidenceRow label="Secondary categories" value={location.additionalCategories.length > 0 ? location.additionalCategories.join(', ') : 'Not returned'} />
-        <EvidenceRow label="Description" value={hasText(location.description) ? location.description : 'Not returned'} />
-        <EvidenceRow label="Hours" value={location.regularHours ? 'Returned by Google' : 'Not returned'} />
-        <EvidenceRow label="Service area" value={location.serviceArea ? 'Returned by Google' : 'Not returned'} />
-        <EvidenceRow label="Phone" value={location.primaryPhone ?? 'Not returned'} />
-        <EvidenceRow label="Website" value={location.websiteUri ?? 'Not returned'} />
-        <EvidenceRow label="Open status" value={formatOpenStatus(location.openStatus)} />
-        <EvidenceRow label="Opening date" value={location.openingDate ?? 'Not returned'} />
-      </EvidenceDetailGroup>
-
-      <EvidenceDetailGroup title="Hotel data · Lodging API">
-        {lodging ? (
-          <>
-            <EvidenceRow label="Last checked" value={formatDateTime(lodging.syncedAt)} />
-            <EvidenceRow label="Groups returned" value={String(lodging.populatedGroupCount)} />
-            <EvidenceRow label="Populated groups" value={lodgingGroups.length > 0 ? lodgingGroups.join(', ') : 'None returned'} />
-          </>
-        ) : (
-          <p className="text-copy-13 text-secondary">No Lodging API snapshot was stored for this location.</p>
-        )}
-      </EvidenceDetailGroup>
-
-      <EvidenceDetailGroup title="Public listing + CTAs">
-        {place ? (
-          <>
-            <EvidenceRow label="Places tier" value={place.tier} />
-            <EvidenceRow label="Last checked" value={formatDateTime(place.syncedAt)} />
-            <EvidenceRow label="Public signals" value={place.amenities.length > 0 ? place.amenities.join(', ') : 'No supported signals detected'} />
-          </>
-        ) : (
-          <p className="text-copy-13 text-secondary">No Places Details snapshot was stored for this location.</p>
-        )}
-        {location.mapsUri && (
-          <a href={location.mapsUri} target="_blank" rel="noopener noreferrer" className="inline-block text-muted hover:text-neutral">
-            View on Google Maps →
-          </a>
-        )}
-        <div className="mt-3 border-t border-default pt-3">
-          {placeActions.length === 0 ? (
-            <p className="text-copy-13 text-secondary">No placeActionLinks returned.</p>
-          ) : (
-            <div className="grid gap-2">
-              {placeActions.map((action) => (
-                <div key={action.placeActionLinkName} className="grid gap-0.5">
-                  <span className="text-label-12-strong text-neutral">
-                    {formatToken(action.placeActionType)}
-                    {action.isPreferred ? ' · preferred' : ''}
-                  </span>
-                  <span className="text-faint">
-                    {formatToken(action.providerType)}{action.uri ? ` · ${displayDomain(action.uri)}` : ''}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </EvidenceDetailGroup>
-    </div>
-  )
-}
-
-function EvidenceDetailGroup({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div>
-      <p className="mb-2 text-label-12-strong normal-case text-muted">{title}</p>
-      <div className="grid gap-2">{children}</div>
-    </div>
-  )
-}
-
-function EvidenceRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="grid grid-cols-[7.25rem_minmax(0,1fr)] gap-3">
-      <span className="text-faint">{label}</span>
-      <span className="min-w-0 break-words text-secondary">{value}</span>
-    </div>
-  )
-}
-
-function completionTone(count: number, total: number, emptyTone: 'caution' | 'neutral'): GbpSourceTone {
-  if (count === total) return 'positive'
-  if (count === 0) return emptyTone
-  return 'caution'
-}
-
-function toneTextClass(tone: GbpSourceTone) {
-  switch (tone) {
-    case 'positive': return 'text-positive'
-    case 'caution': return 'text-caution'
-    case 'negative': return 'text-negative'
-    case 'neutral': return 'text-neutral'
+  locations: readonly GbpLocationDto[]
+  lodging: readonly GbpLodgingDto[]
+  placeActions: readonly GbpPlaceActionDto[]
+}): ProfileChecklistRow[] {
+  if (locations.length === 0) return []
+  const lodgingByLocation = new Map(lodging.map((l) => [l.locationName, l]))
+  const actionsByLocation = new Map<string, GbpPlaceActionDto[]>()
+  for (const action of placeActions) {
+    const existing = actionsByLocation.get(action.locationName) ?? []
+    existing.push(action)
+    actionsByLocation.set(action.locationName, existing)
   }
-}
 
-function insightCardToneClass(severity: string): string {
-  if (severity === 'critical' || severity === 'high') return 'insight-card-negative'
-  if (severity === 'medium') return 'insight-card-caution'
-  return ''
-}
+  const total = locations.length
+  const rows: ProfileChecklistRow[] = [
+    {
+      key: 'phone',
+      label: 'Phone',
+      missingCount: locations.filter((l) => !hasText(l.primaryPhone)).length,
+      totalCount: total,
+    },
+    {
+      key: 'website',
+      label: 'Website',
+      missingCount: locations.filter((l) => !hasText(l.websiteUri)).length,
+      totalCount: total,
+    },
+    {
+      key: 'description',
+      label: 'Description',
+      missingCount: locations.filter((l) => !hasText(l.description)).length,
+      totalCount: total,
+    },
+    {
+      key: 'hours',
+      label: 'Opening hours',
+      missingCount: locations.filter((l) => l.regularHours === null).length,
+      totalCount: total,
+    },
+    {
+      key: 'categories',
+      label: 'Other categories',
+      missingCount: locations.filter((l) => l.additionalCategories.length === 0).length,
+      totalCount: total,
+    },
+  ]
 
-function hasText(value: string | null | undefined): value is string {
-  return typeof value === 'string' && value.trim().length > 0
-}
-
-function formatOpenStatus(status: string | null | undefined): string {
-  if (!status) return 'Not returned'
-  return formatToken(status)
-}
-
-function formatToken(value: string | null | undefined): string {
-  if (!value) return 'Unknown'
-  return value
-    .toLowerCase()
-    .split('_')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
-}
-
-function displayDomain(uri: string): string {
-  try {
-    return new URL(uri).hostname.replace(/^www\./, '')
-  } catch {
-    return uri
+  const hasServiceArea = locations.some((l) => l.serviceArea !== null)
+  if (hasServiceArea) {
+    rows.push({
+      key: 'service-area',
+      label: 'Service area',
+      missingCount: locations.filter((l) => l.serviceArea === null).length,
+      totalCount: total,
+    })
   }
-}
 
-function formatDateTime(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
-function populatedLodgingGroups(attributes: Record<string, unknown>): string[] {
-  return Object.entries(attributes)
-    .filter(([key, value]) => key !== 'name' && key !== 'metadata' && isPopulated(value))
-    .map(([key]) => formatToken(key.replace(/([a-z])([A-Z])/g, '$1_$2')))
-}
-
-function isPopulated(value: unknown): boolean {
-  if (value === null || value === undefined) return false
-  if (Array.isArray(value)) return value.length > 0
-  if (typeof value === 'object') return Object.keys(value as object).length > 0
-  return true
-}
-
-// ----- Performance: graph-first profile-action trend + reach (#658) -----
-
-interface GbpTimeseriesDay {
-  date: string
-  pending: boolean
-  metrics: Record<string, number>
-}
-
-/**
- * Replaces the old wall of equal-weight metric tiles. Leads with daily profile
- * actions (directions, website clicks, calls), keeps reach as supporting
- * context, marks the reporting-lag tail as pending instead of a false decline,
- * and collapses all-zero series to a one-line footnote.
- */
-function GbpPerformance({
-  performance,
-  freshness,
-  timeseries,
-}: {
-  performance: { totals: Record<string, number> }
-  freshness: { dataThroughDate: string | null; pendingDays: number }
-  timeseries: GbpTimeseriesDay[]
-}) {
-  const totals = performance.totals
-  const profileActionMetrics = GBP_CONVERSION_METRICS.filter((m) => (totals[m] ?? 0) > 0)
-  const reachMetrics = GBP_REACH_METRICS.filter((m) => (totals[m] ?? 0) > 0)
-  // Active "other" outcomes (bookings, conversations, food) — shown as exact
-  // figures next to the profile-action totals only when they actually have volume.
-  const otherActive = Object.keys(totals)
-    .filter((m) => (totals[m] ?? 0) > 0 && classifyGbpMetric(m) === 'other')
-    .sort((a, b) => (totals[b] ?? 0) - (totals[a] ?? 0))
-  // All-zero series collapse to a footnote rather than occupying prime tiles.
-  const notActive = Object.keys(totals).filter((m) => (totals[m] ?? 0) === 0).sort()
-
-  // Recharts wants flat rows: { date, <metric>: value, … }.
-  const chartData = timeseries.map((d) => {
-    const row: Record<string, string | number> = { date: d.date }
-    for (const [metric, value] of Object.entries(d.metrics)) row[metric] = value
-    return row
+  rows.push({
+    key: 'booking-link',
+    label: 'Booking link',
+    missingCount: locations.filter((l) => !(actionsByLocation.get(l.locationName) ?? []).some(isBookingPlaceAction)).length,
+    totalCount: total,
   })
-  const firstPending = timeseries.find((d) => d.pending)?.date
-  const lastDate = timeseries.length > 0 ? timeseries[timeseries.length - 1]!.date : undefined
-  const hasSeries = chartData.length > 0
 
-  const freshnessLabel = freshness.dataThroughDate
-    ? `Data through ${formatChartDateLabel(freshness.dataThroughDate)}${freshness.pendingDays > 0 ? ` · ${freshness.pendingDays}d pending` : ''}`
+  const lodgingLocations = locations.filter(
+    (l) => lodgingByLocation.has(l.locationName) || isLodgingCategory(l.primaryCategoryDisplayName),
+  )
+  if (lodgingLocations.length > 0) {
+    rows.push({
+      key: 'hotel-details',
+      label: 'Hotel details',
+      missingCount: lodgingLocations.filter((l) => (lodgingByLocation.get(l.locationName)?.populatedGroupCount ?? 0) === 0).length,
+      totalCount: lodgingLocations.length,
+    })
+  }
+
+  return rows
+}
+
+function attemptOutcomeCopy(attempt: GbpReviewReplyAttempt): string {
+  switch (attempt.status) {
+    case 'accepted':
+      return 'Google accepted this reply. It can take a moment to appear publicly.'
+    case 'rejected':
+      return 'Google refused this reply. Check access and reply in Business Profile.'
+    case 'uncertain':
+      return 'Google has not confirmed this reply yet. Check Business Profile and do not resend.'
+  }
+}
+
+export function GbpSection({
+  projectName,
+  projectDomain,
+  localPlace: localPlaceProp,
+  onLocalPlaceChange,
+  hasPageTitle = false,
+}: GbpSectionProps) {
+  const queryClient = useQueryClient()
+  const { canWrite, isAdmin } = useAccount()
+  const canManage = canWrite && !isEmbed() && !isPublicDemo()
+  const canReplyToReviews = isAdmin && canManage
+  const tabsId = useId()
+
+  const [uncontrolledPlace, setUncontrolledPlace] = useState<string | null>(() => readInitialLocalPlace())
+  const scopeLocation = localPlaceProp !== undefined ? localPlaceProp : uncontrolledPlace
+
+  const [selectedMetric, setSelectedMetric] = usePageChoice<LocalMetricKey>('localShow', 'shown', ['shown', 'site', 'calls', 'way'])
+  const [requestedTab, setRequestedTab] = usePageChoice<LocalListTab | ''>('localList', '')
+  const [searchQ, setSearchQ] = useState('')
+  const [visibleRowsCount, setVisibleRowsCount] = useState(INITIAL_ROWS)
+  const [expandedReview, setExpandedReview] = useState<string | null>(null)
+  const moreRowsRef = useRef<HTMLButtonElement>(null)
+
+  // Answer sheet state (LOCAL-06: one attemptId generated when the panel opens)
+  const [answerReview, setAnswerReview] = useState<GbpReviewDto | null>(null)
+  const [answerAttemptId, setAnswerAttemptId] = useState<string>('')
+  const [answerDraft, setAnswerDraft] = useState('')
+  const [answerError, setAnswerError] = useState<string | null>(null)
+  const [uncertainAttempt, setUncertainAttempt] = useState<{
+    attemptId: string
+    reviewName: string
+    comment: string
+  } | null>(null)
+  const [attemptLookupResult, setAttemptLookupResult] = useState<GbpReviewReplyAttempt | null>(null)
+  const [checkingAttempt, setCheckingAttempt] = useState(false)
+  const answerOpenerRef = useRef<HTMLElement | null>(null)
+
+  function setScopeLocation(next: string | null) {
+    setExpandedReview(null)
+    setVisibleRowsCount(INITIAL_ROWS)
+    if (onLocalPlaceChange) {
+      onLocalPlaceChange(next)
+    } else {
+      setUncontrolledPlace(next)
+      writeLocalPlaceUrl(next)
+    }
+  }
+
+  const projectQuery = useQuery({
+    ...getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: projectName } }),
+    enabled: !projectDomain,
+    staleTime: GBP_STALE_MS,
+  })
+  const connectionsQuery = useQuery({
+    ...getApiV1ProjectsByNameGoogleConnectionsOptions({ client: heyClient, path: { name: projectName } }),
+    staleTime: GBP_STALE_MS,
+  })
+  const gbpConnection = connectionsQuery.data?.find((c) => c.connectionType === 'gbp')
+  const connected = Boolean(gbpConnection)
+
+  const locationsQuery = useQuery({
+    ...getApiV1ProjectsByNameGbpLocationsOptions({ client: heyClient, path: { name: projectName } }),
+    enabled: connected,
+    staleTime: GBP_STALE_MS,
+  })
+
+  const locations = locationsQuery.data?.locations ?? []
+  const trackedLocations = useMemo(() => locations.filter((l) => l.selected), [locations])
+
+  // Fall back to All places when the requested location is untracked or <= 1 locations are tracked
+  const effectiveScopeLocation = useMemo(() => {
+    if (!scopeLocation || trackedLocations.length <= 1) return null
+    return trackedLocations.some((l) => l.locationName === scopeLocation) ? scopeLocation : null
+  }, [scopeLocation, trackedLocations])
+
+  useEffect(() => {
+    if (!scopeLocation || !locationsQuery.data) return
+    if (trackedLocations.length <= 1 || !trackedLocations.some((l) => l.locationName === scopeLocation)) {
+      setScopeLocation(null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeLocation, locationsQuery.data])
+
+  const scopeQuery = effectiveScopeLocation ? { locationName: effectiveScopeLocation } : undefined
+  const hasTracked = connected && trackedLocations.length > 0
+
+  const summaryQuery = useQuery({
+    ...getApiV1ProjectsByNameGbpSummaryOptions({ client: heyClient, path: { name: projectName }, query: scopeQuery }),
+    enabled: hasTracked,
+    staleTime: GBP_STALE_MS,
+  })
+  const summary: GbpSummaryDto | undefined = summaryQuery.data
+
+  const needsMetricsFallback = Boolean(summary && !summary.performance.window28 && summary.freshness.dataThroughDate)
+  const metricsFallbackQuery = useQuery({
+    ...getApiV1ProjectsByNameGbpMetricsOptions({
+      client: heyClient,
+      path: { name: projectName },
+      query: { ...(scopeQuery ?? {}), days: 56 + (summary?.freshness.pendingDays ?? 0) },
+    }),
+    enabled: hasTracked && needsMetricsFallback,
+    staleTime: GBP_STALE_MS,
+  })
+
+  const keywordsQuery = useQuery({
+    ...getApiV1ProjectsByNameGbpKeywordsOptions({ client: heyClient, path: { name: projectName }, query: scopeQuery }),
+    enabled: hasTracked,
+    staleTime: GBP_STALE_MS,
+  })
+  const reviewsQuery = useQuery({
+    ...getApiV1ProjectsByNameGbpReviewsOptions({ client: heyClient, path: { name: projectName }, query: scopeQuery }),
+    enabled: hasTracked,
+    staleTime: GBP_STALE_MS,
+  })
+  const lodgingQuery = useQuery({
+    ...getApiV1ProjectsByNameGbpLodgingOptions({ client: heyClient, path: { name: projectName }, query: scopeQuery }),
+    enabled: hasTracked,
+    staleTime: GBP_STALE_MS,
+  })
+  const placeActionsQuery = useQuery({
+    ...getApiV1ProjectsByNameGbpPlaceActionsOptions({ client: heyClient, path: { name: projectName }, query: scopeQuery }),
+    enabled: hasTracked,
+    staleTime: GBP_STALE_MS,
+  })
+
+  const replyMutation = useMutation({
+    mutationFn: async (input: {
+      review: GbpReviewDto
+      accountName: string
+      comment: string
+      attemptId: string
+    }) => {
+      const { data } = await postApiV1ProjectsByNameGbpReviewsReply({
+        client: heyClient,
+        throwOnError: true,
+        path: { name: projectName },
+        body: {
+          accountName: input.accountName,
+          locationName: input.review.locationName,
+          reviewName: input.review.reviewName,
+          expectedUpdateTime: input.review.updateTime,
+          expectedStarRating: input.review.starRating ?? 5,
+          expectedComment: input.review.comment,
+          expectedReviewerName: input.review.reviewerName,
+          comment: input.comment,
+          attemptId: input.attemptId,
+        },
+      })
+      return data
+    },
+  })
+
+  const domain = projectDomain ?? projectQuery.data?.canonicalDomain ?? gbpConnection?.domain ?? projectName
+
+  // Resolve place menu labels (disambiguate duplicate displayNames with city)
+  const duplicateNames = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const loc of trackedLocations) {
+      counts.set(loc.displayName, (counts.get(loc.displayName) ?? 0) + 1)
+    }
+    return new Set([...counts.entries()].filter(([, n]) => n > 1).map(([name]) => name))
+  }, [trackedLocations])
+
+  function placeOptionLabel(loc: GbpLocationDto): string {
+    if (!duplicateNames.has(loc.displayName)) return loc.displayName
+    const city = extractCity(loc.storefrontAddress)
+    return city ? `${loc.displayName} (${city})` : loc.displayName
+  }
+
+  const activeSingleLocation = effectiveScopeLocation
+    ? trackedLocations.find((l) => l.locationName === effectiveScopeLocation) ?? null
+    : trackedLocations.length === 1
+      ? trackedLocations[0]!
+      : null
+
+  const placeLabelForHeader = activeSingleLocation ? activeSingleLocation.displayName : domain
+
+  // Resolve window28 (prefer server summary.performance.window28, fall back to /gbp/metrics)
+  const dataThroughDate = summary?.freshness.dataThroughDate ?? null
+  const serverWindow28 = summary?.performance.window28 ?? null
+  const fallbackWindow28 = useMemo(
+    () => (needsMetricsFallback && metricsFallbackQuery.data
+      ? computeFallbackWindow28(metricsFallbackQuery.data.metrics, dataThroughDate)
+      : null),
+    [needsMetricsFallback, metricsFallbackQuery.data, dataThroughDate],
+  )
+
+  const window28Start = serverWindow28?.startDate ?? fallbackWindow28?.startDate ?? null
+  const window28End = serverWindow28?.endDate ?? fallbackWindow28?.endDate ?? dataThroughDate
+  const totals28 = serverWindow28?.totals ?? fallbackWindow28?.totals ?? null
+  const priorTotals28 = serverWindow28 ? serverWindow28.priorTotals : (fallbackWindow28?.priorTotals ?? null)
+
+  // Stopped warning when dataThroughDate is more than 9 days before today
+  const today = viewerIsoDay(new Date().toISOString())
+  const staleDays = dataThroughDate ? (inclusiveDayCount(dataThroughDate, today) ?? 1) - 1 : 0
+  const isStopped = Boolean(dataThroughDate && staleDays > STALE_DATA_DAYS_THRESHOLD)
+
+  const pageHeader = (
+    <PageHead
+      className="mb-10"
+      heading={<h2 id="local-presence-title" className={hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Local presence</h2>}
+      line={[
+        <span key="place" data-quote="">{placeLabelForHeader}</span>,
+        connected && hasTracked && window28Start && window28End && `Google Business Profile, ${formatDateSpan(window28Start, window28End)}`,
+        connected && hasTracked && isStopped && dataThroughDate ? (
+          <InfoTooltip
+            key="stopped"
+            tone="caution"
+            label={`Stopped ${formatChartDateLabel(dataThroughDate)}`}
+            text={`Stopped ${formatChartDateLabel(dataThroughDate)}. Google Business Profile has no newer data here.`}
+          >
+            <span className="inline-flex items-center gap-1.5 text-caution">
+              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Stopped {formatChartDateLabel(dataThroughDate)}</span>
+            </span>
+          </InfoTooltip>
+        ) : null,
+      ]}
+    />
+  )
+
+  if (connectionsQuery.isLoading) {
+    return (
+      <section className="min-w-0" aria-labelledby="local-presence-title">
+        {pageHeader}
+        <LocalSkeleton />
+      </section>
+    )
+  }
+
+  if (connectionsQuery.isError) {
+    return (
+      <section className="min-w-0" aria-labelledby="local-presence-title">
+        {pageHeader}
+        <EmptyState
+          title="Could not load Google Business Profile"
+          action={(
+            <Button type="button" size="lg" variant="outline" onClick={() => void connectionsQuery.refetch()}>Try again</Button>
+          )}
+        >
+          {extractErrorMessage(connectionsQuery.error)}
+        </EmptyState>
+      </section>
+    )
+  }
+
+  if (!gbpConnection) {
+    return (
+      <section className="min-w-0" aria-labelledby="local-presence-title">
+        {pageHeader}
+        <EmptyState
+          title="Google Business Profile is not connected"
+          action={canManage && (
+            <Button asChild size="lg">
+              <ConnectionsLink projectName={projectName}>Connect Business Profile</ConnectionsLink>
+            </Button>
+          )}
+        >
+          Connect it to see how people find this business on Google Search and Maps
+        </EmptyState>
+      </section>
+    )
+  }
+
+  if (locationsQuery.isLoading) {
+    return (
+      <section className="min-w-0" aria-labelledby="local-presence-title">
+        {pageHeader}
+        <LocalSkeleton />
+      </section>
+    )
+  }
+
+  if (locationsQuery.isError) {
+    return (
+      <section className="min-w-0" aria-labelledby="local-presence-title">
+        {pageHeader}
+        <EmptyState
+          title="Could not load places"
+          action={(
+            <Button type="button" size="lg" variant="outline" onClick={() => void locationsQuery.refetch()}>Try again</Button>
+          )}
+        >
+          {extractErrorMessage(locationsQuery.error)}
+        </EmptyState>
+      </section>
+    )
+  }
+
+  if (trackedLocations.length === 0) {
+    return (
+      <section className="min-w-0" aria-labelledby="local-presence-title">
+        {pageHeader}
+        <EmptyState
+          title="No place is followed yet"
+          action={canManage && (
+            <Button asChild size="lg">
+              <ConnectionsLink projectName={projectName}>Choose places</ConnectionsLink>
+            </Button>
+          )}
+        >
+          Choose which Business Profile locations this project tracks.
+        </EmptyState>
+      </section>
+    )
+  }
+
+  if (summaryQuery.isLoading) {
+    return (
+      <section className="min-w-0" aria-labelledby="local-presence-title">
+        {pageHeader}
+        <LocalSkeleton />
+      </section>
+    )
+  }
+
+  if (summaryQuery.isError || !summary) {
+    return (
+      <section className="min-w-0" aria-labelledby="local-presence-title">
+        {pageHeader}
+        <EmptyState
+          title="Local presence did not load"
+          action={(
+            <Button type="button" size="lg" variant="outline" onClick={() => void summaryQuery.refetch()}>Try again</Button>
+          )}
+        >
+          {summaryQuery.error ? extractErrorMessage(summaryQuery.error) : 'Try again in a moment.'}
+        </EmptyState>
+      </section>
+    )
+  }
+
+  // Place menu
+  const placeMenuItems: ActionMenuItem[] = [
+    {
+      key: 'all',
+      label: 'All places',
+      selected: effectiveScopeLocation === null,
+      onSelect: () => setScopeLocation(null),
+    },
+    ...trackedLocations.map((loc) => ({
+      key: loc.locationName,
+      label: placeOptionLabel(loc),
+      selected: effectiveScopeLocation === loc.locationName,
+      onSelect: () => setScopeLocation(loc.locationName),
+    })),
+  ]
+  const selectedPlaceLabel = activeSingleLocation ? placeOptionLabel(activeSingleLocation) : 'All places'
+
+  // Daily chart points: complete days in the 28-day window (leave out pending lag tail)
+  const rawSeriesDays = fallbackWindow28
+    ? fallbackWindow28.daily
+    : summary.timeseries
+        .filter((d) => !d.pending && (!window28Start || d.date >= window28Start) && (!window28End || d.date <= window28End))
+  const chartPoints = rawSeriesDays.map((d) => ({
+    date: d.date,
+    value: metricValueFor(d.metrics, selectedMetric),
+  }))
+  const windowDaysCount = window28Start && window28End ? (inclusiveDayCount(window28Start, window28End) ?? 28) : 28
+
+  const activeTotals = totals28 ?? summary.performance.totals
+  const timesShownTotal = metricValueFor(activeTotals, 'shown')
+
+  // Rating (weighted mean across locations in scope)
+  const reviewLocations = reviewsQuery.data?.locations ?? []
+  const scopedReviewLocations = effectiveScopeLocation
+    ? reviewLocations.filter((l) => l.locationName === effectiveScopeLocation)
+    : reviewLocations
+  const { rating: weightedRating } = computeWeightedRating(scopedReviewLocations)
+
+  // Where people saw it rail (left out when Times shown is 0)
+  const whereItems: RankedListItem[] = timesShownTotal > 0
+    ? (() => {
+        const rows = WHERE_PEOPLE_SAW_IT_ROWS
+          .map((item) => ({ ...item, count: activeTotals[item.metric] ?? 0 }))
+          .sort((a, b) => b.count - a.count)
+        const maxVal = Math.max(...rows.map((r) => r.count), 0)
+        return rows.map((row) => ({
+          key: row.metric,
+          label: row.label,
+          title: `${row.count.toLocaleString('en-US')} times`,
+          value: formatPercent(shareOf(row.count, timesShownTotal), RatioUnits.fraction),
+          ratio: maxVal > 0 ? row.count / maxVal : 0,
+        }))
+      })()
+    : []
+
+  // List tabs data
+  const evidenceLocations = effectiveScopeLocation
+    ? trackedLocations.filter((l) => l.locationName === effectiveScopeLocation)
+    : trackedLocations
+  const evidenceLocationSet = new Set(evidenceLocations.map((l) => l.locationName))
+
+  const allKeywords = (keywordsQuery.data?.keywords ?? []).filter((kw) =>
+    effectiveScopeLocation ? kw.locationName === effectiveScopeLocation : evidenceLocationSet.has(kw.locationName),
+  )
+  const sortedKeywords = [...allKeywords].sort((a, b) => {
+    if (a.valueCount === null && b.valueCount === null) return a.keyword.localeCompare(b.keyword)
+    if (a.valueCount === null) return 1
+    if (b.valueCount === null) return -1
+    const diff = b.valueCount - a.valueCount
+    return diff !== 0 ? diff : a.keyword.localeCompare(b.keyword)
+  })
+  const keywordTotal = keywordsQuery.data?.total ?? sortedKeywords.length
+  const keywordPeriodNote = sortedKeywords.length > 0
+    ? formatMonthSpan(sortedKeywords[0]!.periodStart, sortedKeywords[0]!.periodEnd)
     : null
 
-  const profileActionStats = [...profileActionMetrics, ...otherActive]
+  const allReviews = reviewsQuery.data?.reviews ?? []
+  const reviewTotal = reviewsQuery.data?.total ?? allReviews.length
+  const placesReviewTotal = scopedReviewLocations
+    .filter((l) => l.ratingOrigin === 'places' && (l.reviewCount ?? 0) > 0)
+    .reduce((sum, l) => sum + (l.reviewCount ?? 0), 0)
+
+  const evidenceLodging = (lodgingQuery.data?.lodging ?? []).filter((l) => evidenceLocationSet.has(l.locationName))
+  const evidencePlaceActions = (placeActionsQuery.data?.placeActions ?? []).filter((a) => evidenceLocationSet.has(a.locationName))
+  const profileRows = buildProfileRows({
+    locations: evidenceLocations,
+    lodging: evidenceLodging,
+    placeActions: evidencePlaceActions,
+  })
+  const missingProfileRows = profileRows.filter((row) => row.missingCount > 0).length
+
+  const availableTabs: CountTab<LocalListTab>[] = [
+    ...(keywordTotal > 0 ? [{ key: 'kw' as const, label: 'Searches', count: keywordTotal }] : []),
+    ...(reviewTotal > 0 ? [{ key: 'rev' as const, label: 'Reviews', count: reviewTotal }] : []),
+    ...(profileRows.length > 0 ? [{ key: 'prof' as const, label: 'Profile' }] : []),
+  ]
+  const activeTab: LocalListTab | null = requestedTab && availableTabs.some(({ key }) => key === requestedTab)
+    ? requestedTab
+    : (availableTabs[0]?.key ?? null)
+
+  const normalizedQ = searchQ.trim().toLocaleLowerCase()
+  const filteredKeywords = normalizedQ
+    ? sortedKeywords.filter((kw) => kw.keyword.toLocaleLowerCase().includes(normalizedQ))
+    : sortedKeywords
+  const filteredReviews = normalizedQ
+    ? allReviews.filter((r) => `${r.reviewerName ?? ''} ${r.comment ?? ''}`.toLocaleLowerCase().includes(normalizedQ))
+    : allReviews
+
+  const showSearch = activeTab === 'kw'
+    ? (sortedKeywords.length > INITIAL_ROWS || searchQ.trim().length > 0)
+    : activeTab === 'rev'
+      ? (allReviews.length > INITIAL_ROWS || searchQ.trim().length > 0)
+      : false
+
+
+  function openAnswerSheet(review: GbpReviewDto, opener: HTMLElement | null) {
+    answerOpenerRef.current = opener
+    setAnswerReview(review)
+    setAnswerAttemptId(crypto.randomUUID())
+    setAnswerDraft(review.replyComment ?? '')
+    setAnswerError(null)
+    setUncertainAttempt(null)
+    setAttemptLookupResult(null)
+  }
+
+  function closeAnswerSheet() {
+    setAnswerReview(null)
+    setAnswerError(null)
+    setUncertainAttempt(null)
+    setAttemptLookupResult(null)
+    queueMicrotask(() => answerOpenerRef.current?.focus())
+  }
+
+  async function lookupAttemptStatus(attempt: { attemptId: string; reviewName: string; comment: string }) {
+    setCheckingAttempt(true)
+    try {
+      const commentDigest = await sha256Hex(attempt.comment)
+      const { data } = await getApiV1ProjectsByNameGbpReviewsAttempt({
+        client: heyClient,
+        throwOnError: true,
+        path: { name: projectName },
+        query: {
+          attemptId: attempt.attemptId,
+          reviewName: attempt.reviewName,
+          commentDigest,
+        },
+      })
+      setAttemptLookupResult(data)
+      if (data.status === 'accepted') {
+        void invalidateProjectQueryDomain(queryClient, 'gbp', { projectName })
+      }
+    } catch (lookupErr) {
+      setAnswerError(extractApiErrorInfo(lookupErr).message)
+    } finally {
+      setCheckingAttempt(false)
+    }
+  }
+
+  async function handleSubmitAnswer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!answerReview || !canReplyToReviews || uncertainAttempt) return
+    const trimmed = answerDraft.trim()
+    if (!trimmed) {
+      setAnswerError('Write a reply before sending.')
+      return
+    }
+    if (new TextEncoder().encode(trimmed).length > 4096) {
+      setAnswerError('Google replies cannot exceed 4096 UTF-8 bytes.')
+      return
+    }
+    const matchingLocation = locations.find((l) => l.locationName === answerReview.locationName)
+    if (!matchingLocation) {
+      setAnswerError('Location account details are not loaded yet.')
+      return
+    }
+    if (answerReview.starRating === null) {
+      setAnswerError('Google requires a star rating on the review to reply through the API.')
+      return
+    }
+
+    setAnswerError(null)
+    try {
+      await replyMutation.mutateAsync({
+        review: answerReview,
+        accountName: matchingLocation.accountName,
+        comment: trimmed,
+        attemptId: answerAttemptId,
+      })
+      void invalidateProjectQueryDomain(queryClient, 'gbp', { projectName })
+      addToast({ title: 'Reply sent', tone: 'positive', dedupeKey: `gbp-reply:${answerReview.reviewName}` })
+      closeAnswerSheet()
+    } catch (err) {
+      const info = extractApiErrorInfo(err)
+      const reason = typeof info.details?.reason === 'string' ? info.details.reason : null
+      const isUncertainOrTimeout = reason === 'gbp-reply-uncertain'
+        || !info.code
+        || info.message.toLowerCase().includes('timeout')
+        || info.message.toLowerCase().includes('network')
+
+      if (isUncertainOrTimeout) {
+        const nextUncertain = {
+          attemptId: answerAttemptId,
+          reviewName: answerReview.reviewName,
+          comment: trimmed,
+        }
+        setUncertainAttempt(nextUncertain)
+        setAnswerError('Reply status is uncertain. Do not resend — checking the saved attempt.')
+        await lookupAttemptStatus(nextUncertain)
+      } else {
+        setAnswerError(info.message)
+      }
+    }
+  }
 
   return (
-    <div className="mb-6 grid gap-6">
-      <div>
-        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <p className="eyebrow eyebrow-soft">Profile actions · daily</p>
-          {freshnessLabel && <span className="text-label-12 text-muted">{freshnessLabel}</span>}
+    <section className="min-w-0" aria-labelledby="local-presence-title">
+      {pageHeader}
+
+      {trackedLocations.length > 1 ? (
+        <div className="controls mb-10 flex flex-wrap items-center gap-3">
+          <ActionMenu
+            label={selectedPlaceLabel}
+            menuLabel="Choose a place"
+            icon={<MapPin aria-hidden="true" className="size-4" />}
+            items={placeMenuItems}
+          />
         </div>
-        {!hasSeries || profileActionMetrics.length === 0 ? (
-          <p className="text-copy-14 text-muted">No profile action activity yet — run a sync.</p>
-        ) : (
-          <>
-            <GbpTrendChart data={chartData} metrics={profileActionMetrics} kind="line" firstPending={firstPending} lastDate={lastDate} />
-            <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
-              {profileActionStats.map((m) => (
-                <span key={m} className="text-label-14 text-secondary">
-                  {formatGbpMetricLabel(m)}{' '}
-                  <span className="font-mono text-heading">{(totals[m] ?? 0).toLocaleString()}</span>
+      ) : null}
+
+      <div data-numbers="" className="tabs flex flex-col border-b border-(--line-row) min-[960px]:flex-row min-[960px]:items-end">
+        <div role="tablist" aria-label="Local presence figures" className="flex flex-wrap items-stretch gap-x-6 gap-y-3 wide:gap-x-10">
+          {(['shown', 'site', 'calls', 'way'] as const).map((key) => {
+            const active = selectedMetric === key
+            const currentVal = metricValueFor(activeTotals, key)
+            const priorVal = priorTotals28 ? metricValueFor(priorTotals28, key) : null
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                tabIndex={active ? 0 : -1}
+                onClick={() => setSelectedMetric(key)}
+                className={cn(
+                  'tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6 text-left',
+                  "after:content-[''] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:transition-colors after:duration-150",
+                  active ? 'after:bg-(--color-text-primary)' : 'after:bg-transparent hover:after:bg-(--line-control)',
+                  'focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)',
+                )}
+              >
+                <span className={cn('text-copy-15 font-medium transition-colors', active ? 'text-primary' : 'text-secondary')}>
+                  {LOCAL_METRIC_META[key].label}
                 </span>
-              ))}
-            </div>
-          </>
-        )}
+                <span className="v mt-1.5 flex min-h-10 wide:min-h-12 items-baseline whitespace-nowrap">
+                  <span
+                    className="text-heading-32 wide:text-heading-40 tabular-nums text-primary"
+                    title={currentVal.toLocaleString('en-US')}
+                  >
+                    {formatNumber(currentVal)}
+                  </span>
+                </span>
+                <span className="b mt-1 block min-h-6 text-copy-14 text-secondary whitespace-nowrap">
+                  <LocalDailyDelta current={currentVal} previous={priorVal} days={windowDaysCount} />
+                </span>
+              </button>
+            )
+          })}
+
+          <div className="tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6">
+            <span className="text-copy-15 font-medium text-secondary">Rating</span>
+            <span className="v mt-1.5 flex min-h-10 wide:min-h-12 items-baseline whitespace-nowrap">
+              {weightedRating === null ? (
+                <span className="soft v8-soft self-center">No reviews yet</span>
+              ) : (
+                <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary">
+                  {weightedRating.toFixed(1)}
+                </span>
+              )}
+            </span>
+            <span className="b mt-1 block min-h-6 text-copy-14 text-secondary whitespace-nowrap">
+              {weightedRating === null ? 'on Google' : 'out of 5 on Google'}
+            </span>
+          </div>
+        </div>
       </div>
 
-      {hasSeries && reachMetrics.length > 0 && (
-        <div>
-          <p className="eyebrow eyebrow-soft mb-2">Reach · impressions, daily</p>
-          <GbpTrendChart data={chartData} metrics={reachMetrics} kind="area" firstPending={firstPending} lastDate={lastDate} />
-        </div>
-      )}
-
-      {notActive.length > 0 && (
-        <p className="text-copy-13 text-faint">
-          Not active: {notActive.map((m) => formatGbpMetricLabel(m)).join(', ')}
-        </p>
-      )}
-    </div>
-  )
-}
-
-function GbpTrendChart({
-  data,
-  metrics,
-  kind,
-  firstPending,
-  lastDate,
-}: {
-  data: Array<Record<string, string | number>>
-  metrics: readonly string[]
-  kind: 'line' | 'area'
-  firstPending?: string
-  lastDate?: string
-}) {
-  return (
-    <div className="h-48 w-full">
-      <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
-          <XAxis
-            dataKey="date"
-            tick={CHART_AXIS_TICK}
-            tickLine={false}
-            axisLine={{ stroke: CHART_AXIS_STROKE }}
-            tickFormatter={formatChartDateTick}
-            minTickGap={24}
-          />
-          <YAxis tick={CHART_AXIS_TICK} tickLine={false} axisLine={false} allowDecimals={false} width={36} />
-          <RechartsTooltip
-            {...CHART_TOOLTIP_STYLE}
-            labelFormatter={formatChartDateLabel}
-            formatter={(value, name) => {
-              const formatted = typeof value === 'number' ? value.toLocaleString() : String(value ?? 0)
-              return [formatted, formatGbpMetricLabel(String(name ?? ''))]
-            }}
-          />
-          <Legend wrapperStyle={{ fontSize: 12, color: CHART_NEUTRAL.text }} formatter={(value: string) => formatGbpMetricLabel(value)} />
-          {/* The reporting-lag tail: a greyed band so a not-yet-reported day is
-              never read as a real dip. */}
-          {firstPending && lastDate && (
-            <ReferenceArea
-              x1={firstPending}
-              x2={lastDate}
-              fill={CHART_NEUTRAL.surface}
-              fillOpacity={0.55}
-              stroke="none"
-              label={{ value: 'pending', position: 'insideTopRight', fill: CHART_NEUTRAL.textDim, fontSize: 12 }}
+      <div
+        className={cn(
+          'grid grid-cols-1 gap-10 pt-8',
+          whereItems.length > 0 && 'min-[960px]:grid-cols-[minmax(0,1fr)_344px] min-[960px]:gap-16',
+        )}
+      >
+        <LocalDaysChart
+          metricLabel={LOCAL_METRIC_META[selectedMetric].label}
+          points={chartPoints}
+        />
+        {whereItems.length > 0 ? (
+          <aside aria-labelledby="where-people-saw-heading" className="min-w-0">
+            <h2 id="where-people-saw-heading" className="mb-4 text-heading-18 text-primary">Where people saw it</h2>
+            <RankedList
+              ariaLabelledBy="where-people-saw-heading"
+              items={whereItems}
             />
-          )}
-          {metrics.map((m, i) => (
-            kind === 'line' ? (
-              <Line
-                key={m}
-                type="monotone"
-                dataKey={m}
-                stroke={CHART_SERIES_COLORS[i % CHART_SERIES_COLORS.length]}
-                strokeWidth={2}
-                dot={false}
-                isAnimationActive={false}
+          </aside>
+        ) : null}
+      </div>
+
+      {availableTabs.length > 0 && activeTab !== null ? (
+        <section aria-label="Local presence details" className="mt-[72px]">
+          <div className="mb-3 flex min-h-10 flex-wrap items-center gap-4">
+            <CountTabs
+              id={tabsId}
+              label="Local presence lists"
+              tabs={availableTabs}
+              value={activeTab}
+              menuOnPhone
+              onChange={(next) => {
+                setRequestedTab(next)
+                setSearchQ('')
+                setVisibleRowsCount(INITIAL_ROWS)
+                setExpandedReview(null)
+              }}
+            />
+            {activeTab === 'kw' && keywordPeriodNote ? (
+              <span className="text-copy-14 text-secondary">{keywordPeriodNote}</span>
+            ) : null}
+            {activeTab === 'prof' ? (
+              <span className="text-copy-14 text-secondary">
+                {missingProfileRows > 0 ? `${missingProfileRows} missing` : 'All filled in'}
+              </span>
+            ) : null}
+            <span className="flex-1" />
+            {showSearch ? (
+              <DataTableSearch
+                value={searchQ}
+                onChange={(next) => {
+                  setSearchQ(next)
+                  setVisibleRowsCount(INITIAL_ROWS)
+                }}
+                label={activeTab === 'kw' ? 'Find a search' : 'Find a review'}
+                placeholder={activeTab === 'kw' ? 'Find a search' : 'Find a review'}
               />
+            ) : null}
+          </div>
+
+          <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${activeTab}`}>
+            {activeTab === 'kw' ? (
+              filteredKeywords.length === 0 ? (
+                <p className="py-6 text-copy-15 text-secondary">No matches</p>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full table-fixed border-collapse">
+                      <thead>
+                        <tr>
+                          <th scope="col" className="h-11 border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary">Search</th>
+                          <th scope="col" className="h-11 w-[160px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary">Times shown</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredKeywords.slice(0, visibleRowsCount).map((kw) => (
+                          <tr key={`${kw.locationName}:${kw.keyword}`} className="h-15">
+                            <td className="h-15 border-b border-(--line-row) pr-4 text-copy-15 font-medium text-primary">
+                              <span data-quote="" title={kw.keyword} className="block truncate">{kw.keyword}</span>
+                            </td>
+                            <td className="h-15 border-b border-(--line-row) pr-4 text-copy-15 tabular-nums text-primary">
+                              {kw.valueCount !== null ? (
+                                kw.valueCount.toLocaleString('en-US')
+                              ) : (
+                                <span className="text-secondary">Under {kw.valueThreshold ?? 15}</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <ShowMoreRows
+                    buttonRef={moreRowsRef}
+                    visibleCount={Math.min(visibleRowsCount, filteredKeywords.length)}
+                    totalCount={filteredKeywords.length}
+                    itemLabel="searches"
+                    initialLimit={INITIAL_ROWS}
+                    onShowMore={() => setVisibleRowsCount((c) => c + 100)}
+                    onShowFewer={() => setVisibleRowsCount(INITIAL_ROWS)}
+                    note={keywordTotal > sortedKeywords.length
+                      ? `The ${sortedKeywords.length.toLocaleString('en-US')} with most views of ${keywordTotal.toLocaleString('en-US')}`
+                      : undefined}
+                  />
+                </>
+              )
+            ) : activeTab === 'rev' ? (
+              filteredReviews.length === 0 ? (
+                <p className="py-6 text-copy-15 text-secondary">No matches</p>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full table-fixed border-collapse">
+                      <thead>
+                        <tr>
+                          <th scope="col" className="h-11 w-[130px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary">Rating</th>
+                          <th scope="col" className="h-11 border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary">Review</th>
+                          <th scope="col" className="h-11 w-[190px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary">From</th>
+                          <th scope="col" className="h-11 w-[120px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary">When</th>
+                          <th scope="col" className="h-11 w-[110px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary">Answered</th>
+                          <th scope="col" className="h-11 w-11 border-b border-(--line-control)"><span className="sr-only">Details</span></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredReviews.slice(0, visibleRowsCount).map((review) => {
+                          const isOpen = expandedReview === review.reviewName
+                          const reviewExternalUrl = safeExternalUrl(review.reviewUri)
+                          return (
+                            <Fragment key={review.reviewName}>
+                              <tr
+                                className={cn('h-15 cursor-pointer group', isOpen && 'open')}
+                                onClick={(event) => {
+                                  if ((event.target as HTMLElement).closest('button, a')) return
+                                  setExpandedReview((curr) => (curr === review.reviewName ? null : review.reviewName))
+                                }}
+                              >
+                                <td className={cn('h-15 pr-4 text-copy-15 tabular-nums', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                                  {review.starRating !== null ? (
+                                    <span className="text-primary">{review.starRating} of 5</span>
+                                  ) : (
+                                    <span className="text-secondary">No rating</span>
+                                  )}
+                                </td>
+                                <td className={cn('h-15 pr-4 text-copy-15', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                                  {review.comment ? (
+                                    <span data-quote="" title={review.comment} className="block truncate text-primary group-hover:underline underline-offset-4 decoration-(--ds-gray-900)">
+                                      {review.comment}
+                                    </span>
+                                  ) : (
+                                    <span className="text-secondary">No words</span>
+                                  )}
+                                </td>
+                                <td className={cn('h-15 pr-4 text-copy-15 text-primary', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                                  <span data-quote="" title={review.reviewerName ?? undefined} className="block truncate">
+                                    {review.reviewerName ?? 'Anonymous'}
+                                  </span>
+                                </td>
+                                <td className={cn('h-15 pr-4 text-copy-14 text-secondary whitespace-nowrap', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                                  {formatSweepDay(review.updateTime)}
+                                </td>
+                                <td className={cn('h-15 pr-4 text-copy-15', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                                  {review.replied === true ? (
+                                    <span className="text-primary">Yes</span>
+                                  ) : review.replied === false ? (
+                                    <span className="text-secondary">No</span>
+                                  ) : (
+                                    <span className="text-secondary">Not known</span>
+                                  )}
+                                </td>
+                                <td className={cn('h-15 w-11 text-right', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                                  <button
+                                    type="button"
+                                    aria-expanded={isOpen}
+                                    aria-label={isOpen ? `Hide review from ${review.reviewerName ?? 'customer'}` : `Show review from ${review.reviewerName ?? 'customer'}`}
+                                    onClick={() => setExpandedReview((curr) => (curr === review.reviewName ? null : review.reviewName))}
+                                    className="ml-auto grid size-8 place-items-center rounded-lg text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+                                  >
+                                    <ChevronRight aria-hidden="true" className={cn('size-4 transition-transform duration-150', isOpen && 'rotate-90')} />
+                                  </button>
+                                </td>
+                              </tr>
+                              {isOpen ? (
+                                <tr data-opened="" className="er">
+                                  <td colSpan={6} data-opened="" className="border-b border-(--line-row) pb-5 pt-1 pl-4 text-copy-15 text-primary">
+                                    <div className="grid gap-4">
+                                      {review.comment ? (
+                                        <p className="max-w-[760px] whitespace-pre-wrap text-copy-15 text-primary">
+                                          <span data-quote="">{review.comment}</span>
+                                        </p>
+                                      ) : (
+                                        <p className="max-w-[760px] text-copy-15 text-secondary">
+                                          This person left stars and no words
+                                        </p>
+                                      )}
+                                      {review.replyComment ? (
+                                        <div className="max-w-[760px] border-l border-(--line-control) pl-4">
+                                          <p className="text-label-13 text-secondary">Your answer</p>
+                                          <p className="mt-1 whitespace-pre-wrap text-copy-14 text-primary">
+                                            <span data-quote="">{review.replyComment}</span>
+                                          </p>
+                                        </div>
+                                      ) : null}
+                                      {((review.origin === 'gbp' && canReplyToReviews) || (review.origin === 'places' && reviewExternalUrl)) ? (
+                                        <div className="flex flex-wrap items-center gap-3">
+                                          {review.origin === 'gbp' && canReplyToReviews ? (
+                                            <button
+                                              type="button"
+                                              onClick={(event) => openAnswerSheet(review, event.currentTarget)}
+                                              className="inline-flex h-10 items-center rounded-lg border border-(--line-control) px-4 text-copy-15-strong text-primary hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+                                            >
+                                              {review.replied ? 'Edit answer' : 'Answer'}
+                                            </button>
+                                          ) : null}
+                                          {review.origin === 'places' && reviewExternalUrl ? (
+                                            <a
+                                              href={reviewExternalUrl}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="link text-copy-15-strong"
+                                            >
+                                              Open on Google
+                                            </a>
+                                          ) : null}
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  </td>
+                                </tr>
+                              ) : null}
+                            </Fragment>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <ShowMoreRows
+                    buttonRef={moreRowsRef}
+                    visibleCount={Math.min(visibleRowsCount, filteredReviews.length)}
+                    totalCount={filteredReviews.length}
+                    itemLabel="reviews"
+                    initialLimit={INITIAL_ROWS}
+                    onShowMore={() => setVisibleRowsCount((c) => c + 100)}
+                    onShowFewer={() => setVisibleRowsCount(INITIAL_ROWS)}
+                    note={placesReviewTotal > allReviews.length
+                      ? `The ${allReviews.length.toLocaleString('en-US')} reviews Google shows of ${placesReviewTotal.toLocaleString('en-US')}`
+                      : undefined}
+                  />
+                </>
+              )
             ) : (
-              <Area
-                key={m}
-                type="monotone"
-                dataKey={m}
-                stackId="reach"
-                stroke={CHART_SERIES_COLORS[i % CHART_SERIES_COLORS.length]}
-                fill={CHART_SERIES_COLORS[i % CHART_SERIES_COLORS.length]}
-                fillOpacity={0.25}
-                strokeWidth={1.5}
-                isAnimationActive={false}
-              />
-            )
-          ))}
-        </ComposedChart>
-      </ResponsiveContainer>
-    </div>
+              <div className="overflow-x-auto">
+                <table className="w-full table-fixed border-collapse">
+                  <thead>
+                    <tr>
+                      <th scope="col" className="h-11 border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary">On the profile</th>
+                      <th scope="col" className="h-11 w-[200px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary">State</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {profileRows.map((row) => (
+                      <tr key={row.key} className="h-15">
+                        <td className="h-15 border-b border-(--line-row) pr-4 text-copy-15 font-medium text-primary">
+                          {row.label}
+                        </td>
+                        <td className="h-15 border-b border-(--line-row) pr-4 text-copy-15">
+                          {row.missingCount === 0 ? (
+                            <span className="inline-flex items-center gap-2 font-medium text-primary">
+                              <Check aria-hidden="true" className="size-4 text-positive" />
+                              <span>Filled in</span>
+                            </span>
+                          ) : row.totalCount > 1 ? (
+                            <span className="text-secondary">
+                              Missing on {row.missingCount} of {row.totalCount}
+                            </span>
+                          ) : (
+                            <span className="text-secondary">Missing</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      <Sheet open={Boolean(answerReview)} onOpenChange={(open) => { if (!open) closeAnswerSheet() }}>
+        <SheetContent defaultWidth={480} className="sheet bg-bg">
+          <SheetHeader className="border-b border-(--line-row) pb-4">
+            <SheetTitle>{answerReview?.replied ? 'Edit answer' : 'Answer review'}</SheetTitle>
+            <SheetDescription>
+              {answerReview?.reviewerName ? (
+                <span>
+                  Reply to <span data-quote="">{answerReview.reviewerName}</span>
+                </span>
+              ) : (
+                'Send a reply to Google Business Profile.'
+              )}
+            </SheetDescription>
+          </SheetHeader>
+          {answerReview ? (
+            <div className="flex-1 overflow-y-auto py-6">
+              <div className="mb-6 border-b border-(--line-row) pb-4">
+                <p className="text-label-13 text-secondary">
+                  {answerReview.starRating !== null ? `${answerReview.starRating} of 5` : 'No rating'} · {formatSweepDay(answerReview.updateTime)}
+                </p>
+                <p className="mt-2 whitespace-pre-wrap text-copy-15 text-primary">
+                  {answerReview.comment ? (
+                    <span data-quote="">{answerReview.comment}</span>
+                  ) : (
+                    <span className="text-secondary">This person left stars and no words</span>
+                  )}
+                </p>
+              </div>
+
+              {uncertainAttempt ? (
+                <div className="space-y-4">
+                  {answerError ? (
+                    <p role="alert" className="text-copy-14 text-caution">{answerError}</p>
+                  ) : null}
+                  {attemptLookupResult ? (
+                    <p
+                      role="status"
+                      className={cn(
+                        'text-copy-15',
+                        attemptLookupResult.status === 'accepted'
+                          ? 'text-positive'
+                          : attemptLookupResult.status === 'rejected'
+                            ? 'text-negative'
+                            : 'text-caution',
+                      )}
+                    >
+                      {attemptOutcomeCopy(attemptLookupResult)}
+                    </p>
+                  ) : null}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={checkingAttempt}
+                      onClick={asyncHandler(() => lookupAttemptStatus(uncertainAttempt))}
+                      className="inline-flex h-10 items-center rounded-lg border border-(--line-control) px-4 text-copy-15-strong text-primary hover:bg-(--picked) disabled:opacity-50"
+                    >
+                      {checkingAttempt ? 'Checking…' : 'Check reply status'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeAnswerSheet}
+                      className="inline-flex h-10 items-center rounded-lg px-4 text-copy-15-strong text-secondary hover:text-primary"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form className="grid gap-6" onSubmit={asyncHandler(handleSubmitAnswer)}>
+                  <Fields one>
+                    <Field label="Your answer" htmlFor="gbp-review-answer" wide>
+                      <textarea
+                        id="gbp-review-answer"
+                        rows={5}
+                        required
+                        value={answerDraft}
+                        onChange={(event) => setAnswerDraft(event.target.value)}
+                        placeholder="Thank you for visiting…"
+                      />
+                    </Field>
+                  </Fields>
+                  {answerError ? (
+                    <p role="alert" className="text-copy-14 text-negative">{answerError}</p>
+                  ) : null}
+                  <Saves
+                    primaryType="submit"
+                    primaryLabel={replyMutation.isPending ? 'Sending…' : answerReview.replied ? 'Save answer' : 'Send answer'}
+                    saving={replyMutation.isPending}
+                    onCancel={closeAnswerSheet}
+                  />
+                </form>
+              )}
+            </div>
+          ) : null}
+        </SheetContent>
+      </Sheet>
+    </section>
   )
 }

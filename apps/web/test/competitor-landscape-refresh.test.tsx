@@ -31,11 +31,11 @@ test.each([false, true])('a revision change supersedes an in-flight old-history 
     useQuery({ queryKey: key, queryFn: fetchLandscape, staleTime: 0 })
     useCompetitorLandscapeRefresh('demo', revision, true)
   }, {
-    initialProps: { revision: 'before-pin' },
+    initialProps: { revision: ['before-pin'] as readonly unknown[] },
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   })
   await waitForState(() => expect(fetchLandscape).toHaveBeenCalledTimes(1))
-  rerender({ revision: 'after-pin' })
+  rerender({ revision: ['after-pin'] })
   await waitForState(() => expect(client.getQueryData(key)).toEqual({ observed: ['fresh-rival'] }))
   expect(fetchLandscape).toHaveBeenCalledTimes(2)
   await act(async () => { finishOld?.({ observed: ['stale-rival'] }) })
@@ -55,22 +55,55 @@ test('each revision refreshes all and only the active scopes for this project on
     useQueries({ queries })
     useCompetitorLandscapeRefresh('demo', revision, true)
   }, {
-    initialProps: { revision: 'history-1/pins-1/active-1/draft-none' },
+    initialProps: { revision: ['history-1', 'pins-1', 'active-1', 'draft-none'] as readonly unknown[] },
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   })
   await waitForState(() => expect(reads()).toEqual([1, 1, 1, 1]))
   await act(async () => { invalidateQueriesForRunKind(client, 'answer-visibility', 'demo') })
   expect(reads()).toEqual([1, 1, 1, 1])
-  rerender({ revision: 'history-2/pins-1/active-1/draft-none' })
+  rerender({ revision: ['history-2', 'pins-1', 'active-1', 'draft-none'] })
   await waitForState(() => expect(reads()).toEqual([2, 2, 2, 1]))
-  rerender({ revision: 'history-2/pins-1/active-1/draft-none' })
+  rerender({ revision: ['history-2', 'pins-1', 'active-1', 'draft-none'] })
   expect(reads()).toEqual([2, 2, 2, 1])
-  rerender({ revision: 'history-2/pins-2/active-1/draft-none' })
+  rerender({ revision: ['history-2', 'pins-2', 'active-1', 'draft-none'] })
   await waitForState(() => expect(reads()).toEqual([3, 3, 3, 1]))
-  rerender({ revision: 'history-2/pins-2/active-1/draft-2' })
+  rerender({ revision: ['history-2', 'pins-2', 'active-1', 'draft-2'] })
   await waitForState(() => expect(reads()).toEqual([4, 4, 4, 1]))
-  rerender({ revision: 'history-2/pins-2/active-2/draft-none' })
+  rerender({ revision: ['history-2', 'pins-2', 'active-2', 'draft-none'] })
   await waitForState(() => expect(reads()).toEqual([5, 5, 5, 1]))
   await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true) })
   await waitForState(() => expect(reads()).toEqual([6, 6, 6, 2]))
+})
+
+test('an input arriving is not a change: a first load reads competitor history once', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
+  const fetchLandscape = vi.fn().mockResolvedValue({ observed: [] })
+  const key = getApiV1ProjectsByNameAnalyticsCompetitorsQueryKey({ client: heyClient, path: { name: 'demo' }, query: { window: '30d' } })
+  const { rerender } = renderHook(({ revision }) => {
+    useQuery({ queryKey: key, queryFn: fetchLandscape, staleTime: 0 })
+    useCompetitorLandscapeRefresh('demo', revision, true)
+  }, {
+    // The overview names the competitors; until it loads they are unknown.
+    initialProps: { revision: ['history-1', undefined, 'draft-none'] as readonly unknown[] },
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+  await waitForState(() => expect(fetchLandscape).toHaveBeenCalledTimes(1))
+  rerender({ revision: ['history-1', ['rival.example='], 'draft-none'] })
+  await act(async () => {})
+  expect(fetchLandscape).toHaveBeenCalledTimes(1)
+  // Control: the same input changing once known still refreshes.
+  rerender({ revision: ['history-1', ['rival.example=Rival'], 'draft-none'] })
+  await waitForState(() => expect(fetchLandscape).toHaveBeenCalledTimes(2))
+  // A known input going unknown and back is not a change either.
+  rerender({ revision: ['history-1', undefined, 'draft-none'] })
+  rerender({ revision: ['history-1', ['rival.example=Rival'], 'draft-none'] })
+  await act(async () => {})
+  expect(fetchLandscape).toHaveBeenCalledTimes(2)
+  // But one that comes back different is: the overview reloads after a
+  // competitor edit and names a new list. The hook compares it with the last
+  // known list, not with the unknown in between.
+  rerender({ revision: ['history-1', undefined, 'draft-none'] })
+  await act(async () => {})
+  rerender({ revision: ['history-1', ['other.example=Other', 'rival.example=Rival'], 'draft-none'] })
+  await waitForState(() => expect(fetchLandscape).toHaveBeenCalledTimes(3))
 })

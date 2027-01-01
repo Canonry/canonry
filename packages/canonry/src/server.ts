@@ -22,7 +22,7 @@ const { version: PKG_VERSION } = _require("../package.json") as {
 };
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions, type BingProject } from "@canonry/canonry-api-routes";
+import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, providerConnectionSettings, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions, type BingProject } from "@canonry/canonry-api-routes";
 import {
   apiKeys,
   auditLog,
@@ -124,6 +124,7 @@ import type {
   CloudflareTrafficConnectionConfigEntry,
 } from "./config.js";
 import { createProviderSettingsController } from "./provider-settings.js";
+import { createSeoSettingsController } from "./seo-settings.js";
 import { createProviderConnectionTestStore } from "./provider-connection-tests.js";
 import { resolveEmbedConfig, SERVER_ENFORCED_EMBED_PROJECT_TABS, unsupportedEmbedProjectTabs } from "./embed.js";
 import { resolveAgentAllowViewers, resolveAgentEnabled, resolveAgentProactiveEnabled } from "./agent-config.js";
@@ -1317,7 +1318,7 @@ export async function createServer(opts: {
   // Stale-run recovery is deferred to the `onListen` hook below so a second
   // instance that fails to bind with EADDRINUSE cannot corrupt runs belonging
   // to the already-listening server.
-  const seoRuntime = new SeoRuntime(opts.db, () => loadConfig(runtimeConfigPath).seo, () => {
+  const seoRuntime = new SeoRuntime(opts.db, () => loadConfig(runtimeConfigPath), () => {
     const stat = fs.statSync(runtimeConfigPath, { bigint: true });
     return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
   });
@@ -2319,6 +2320,9 @@ export async function createServer(opts: {
         opts.config.bing?.apiKey ||
         opts.config.bing?.connections?.some((c) => c.apiKey || c.oauth),
       );
+    },
+    get sharedKey() {
+      return Boolean(opts.config.bing?.apiKey);
     },
     get oauth() {
       return {
@@ -3526,7 +3530,7 @@ export async function createServer(opts: {
   };
   // Keyed like the connection revision, with the install's own key.
   const connectionTests = createProviderConnectionTestStore(opts.db, opts.config.apiKey);
-  const providerSettings = createProviderSettingsController({
+  const settingsHost = {
     config: opts.config,
     configPath: persistedConfigPath,
     db: opts.db,
@@ -3534,12 +3538,20 @@ export async function createServer(opts: {
     apiAdapters: API_ADAPTERS,
     browserAdapter: cdpChatgptAdapter,
     executingBatches: () => jobRunner.getExecutingBatchRegistrations(),
+    refreshSummary: () => { providerSummary.splice(0, providerSummary.length, ...providerSummaries(registry, opts.config)); },
+  };
+  const seoSettings = createSeoSettingsController({
+    ...settingsHost,
+    persist: (seo) => persistConfigPatch(persistedConfigPath && fs.existsSync(persistedConfigPath) ? { seo } : { ...opts.config, seo }),
+    aiAnswerProjects: (provider) => providerConnectionSettings(opts.db, providerSettings.connections().filter(item => item.name === provider), API_ADAPTERS.map(providerAdapterInfo))[0]?.usage.projectCount ?? 0,
+  });
+  const providerSettings = createProviderSettingsController({
+    ...settingsHost,
     persist: (name, entry) => persistConfigPatch(
       persistedConfigPath && fs.existsSync(persistedConfigPath) ? {} : opts.config,
       { providerReplacement: { name, entry } },
     ),
     recordChange: recordProviderChange,
-    refreshSummary: () => { providerSummary.splice(0, providerSummary.length, ...providerSummaries(registry, opts.config)); },
     connectionTests,
   });
   const backlinkExtractQueue = createBacklinkExtractQueue((runId, projectId, release) =>
@@ -4122,12 +4134,16 @@ export async function createServer(opts: {
       // configuration remains the startup snapshot until an explicit restart.
       opts.config.providers = loaded.providers ?? {};
       opts.config.cdp = loaded.cdp;
+      // A provider can run on an SEO connection's account, so both come from the same read.
+      opts.config.seo = loaded.seo;
       opts.config.geminiApiKey = loaded.geminiApiKey;
       opts.config.geminiModel = loaded.geminiModel;
       opts.config.geminiQuota = loaded.geminiQuota;
       providerSummary.splice(0, providerSummary.length, ...providerSummaries(registry, opts.config));
       return providerSummaries(registry, opts.config, true);
     },
+    getSeoSettings: seoSettings.read,
+    onSeoSettingsUpdate: seoSettings.update,
     getProviderConnections: providerSettings.connections,
     onProviderSettingsUpdate: (name, input, auditContext) => {
       providerSettings.update(name, input, auditContext);

@@ -7,7 +7,7 @@ export { UNEXPECTED_OAUTH_URL_MESSAGE }
 /** The message the OAuth callback page posts to its opener (`googleOAuthSuccessHtml`). */
 export const GOOGLE_OAUTH_COMPLETE_MESSAGE = 'canonry:google-oauth-complete'
 
-export type GoogleOAuthConnectionType = 'gsc' | 'ga4' | 'gbp'
+export type GoogleOAuthConnectionType = 'gsc' | 'gbp' | 'ga4'
 
 /** Google itself, or the service that signs in with Canonry's own Google app. On this computer, that service is under test. */
 function isSignInUrl(url: string): boolean {

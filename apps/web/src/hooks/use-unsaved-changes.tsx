@@ -4,8 +4,14 @@ import * as Dialog from '@radix-ui/react-dialog'
 
 import { Button } from '../components/ui/button.js'
 
+const SETTINGS_WORDS = {
+  title: 'Discard unsaved changes?',
+  detail: 'Your saved settings have not changed. Keep editing to save this draft, or discard it to continue.',
+  discard: 'Discard changes',
+}
+
 /** Protect a settings draft both when switching an editor and when leaving its route. */
-export function useUnsavedChanges(dirty: boolean, busy = false) {
+export function useUnsavedChanges(dirty: boolean, busy = false, words = SETTINGS_WORDS) {
   const router = useRouter({ warn: false })
   const state = useRef({ dirty, busy })
   state.current = { dirty, busy }
@@ -22,7 +28,7 @@ export function useUnsavedChanges(dirty: boolean, busy = false) {
   }, [])
 
   useEffect(() => {
-    if (!router) return
+    if (!router?.history?.block) return
     const unblock = router.history.block({
       blockerFn: () => {
         if (state.current.busy) return true
@@ -56,8 +62,8 @@ export function useUnsavedChanges(dirty: boolean, busy = false) {
         event.preventDefault()
         proceed()
       }}>
-        <Dialog.Title className="text-heading-16 text-heading">Discard unsaved changes?</Dialog.Title>
-        <Dialog.Description className="mt-2 text-copy-14 text-secondary">Your saved settings have not changed. Keep editing to save this draft, or discard it to continue.</Dialog.Description>
+        <Dialog.Title className="text-heading-16 text-heading">{words.title}</Dialog.Title>
+        <Dialog.Description className="mt-2 text-copy-14 text-secondary">{words.detail}</Dialog.Description>
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <Button type="button" variant="outline" onClick={stay}>Keep editing</Button>
           <Button type="button" variant="destructive" onClick={() => {
@@ -65,7 +71,7 @@ export function useUnsavedChanges(dirty: boolean, busy = false) {
             pending.current = null
             afterClose.current = action?.proceed ?? null
             setOpen(false)
-          }}>Discard changes</Button>
+          }}>{words.discard}</Button>
         </div>
       </Dialog.Content>
     </Dialog.Portal>

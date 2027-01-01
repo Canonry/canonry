@@ -19,6 +19,7 @@ import {
   siteCrawlGraphLayouts,
   siteCrawlGraphNodes,
   siteCrawlPages,
+  siteCrawlRunRequests,
   siteCrawlSnapshots,
 } from '@canonry/canonry-db'
 
@@ -51,7 +52,7 @@ import { hashDomain } from '../src/run-telemetry.js'
 import { resolveSiteAuditRootUrl } from '../src/site-audit-root.js'
 import { SITE_CRAWL_GRAPH_LAYOUT_VERSION } from '../src/site-crawl-graph-layout.js'
 import { entityPlan, storePlanRevision } from './site-audit-entity-plan-fixture.js'
-import { deriveSiteHealthState } from '@canonry/canonry-contracts'
+import { deriveSiteHealthState, normalizeSiteAuditRunRequest, siteAuditRequestIdentity } from '@canonry/canonry-contracts'
 
 const NOW = '2026-08-08T00:00:00.000Z'
 
@@ -234,6 +235,28 @@ describe('executeSiteAudit', () => {
     db.insert(runs).values({ id, projectId, kind: 'site-audit', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
     return id
   }
+
+  it('rejects a changed queued main domain before resolving the crawl root', async () => {
+    vi.mocked(runSiteCrawl).mockImplementation(async (url, options) => emitCompleteGraph(options, true, url))
+    const queue = () => {
+      const runId = seedRun()
+      const effectiveOptions = normalizeSiteAuditRunRequest({ expectedMainDomain: 'example.com' })
+      db.insert(siteCrawlRunRequests).values({
+        runId, projectId, identityKey: siteAuditRequestIdentity(effectiveOptions), effectiveOptions, createdAt: NOW,
+      }).run()
+      return runId
+    }
+    const runId = queue()
+    db.update(projects).set({ canonicalDomain: 'other.example.com' }).where(eq(projects.id, projectId)).run()
+    await expect(executeSiteAudit(db, runId, projectId)).rejects.toMatchObject({ reason: 'target_rejected' })
+    expect(resolveSiteAuditRootUrl).not.toHaveBeenCalled()
+    expect(runSiteCrawl).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, runId)).get()?.status).toBe('failed')
+
+    db.update(projects).set({ canonicalDomain: 'example.com' }).where(eq(projects.id, projectId)).run()
+    await executeSiteAudit(db, queue(), projectId)
+    expect(runSiteCrawl).toHaveBeenCalledTimes(1)
+  })
 
   it('persists checkpoint batches, publishes a complete immutable graph, and keeps legacy audit reads populated', async () => {
     vi.mocked(runSiteCrawl).mockImplementation(async (url, options) => emitCompleteGraph(options, true, url))

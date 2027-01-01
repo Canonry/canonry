@@ -4,10 +4,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
-import { eq } from 'drizzle-orm'
+import { and, eq, lt } from 'drizzle-orm'
 import { enablePage, googleApiOff, INDEXING_API, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { createClient, apiKeys, projects, users, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
+import { createClient, apiKeys, projects, users, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscSearchData, gscDailyTotals, gscDataWatermarks, gscSurfaceCoverage, gscSurfaceDailyTotals } from '@canonry/canonry-db'
 import { AppError, formatPercent, googleOAuthStartResponseSchema, gscCoverageSummaryDtoSchema, gscSubmitSitemapsResponseDtoSchema, indexingRequestResponseDtoSchema, RatioUnits, type GscCoverageSummaryDto, type GscPerformanceDailyDto } from '@canonry/canonry-contracts'
 import * as googleIntegration from '@canonry/canonry-integration-google'
 import { googleOAuthSuccessHtml, googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
@@ -808,8 +808,9 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
         row('/fixed', 1, [crumb]), row('/fixed', 3, []),
         // Unknown now, which does not make the problem it last had go away.
         row('/unknown', 1, [crumb]), row('/unknown', 2, null),
-        // One page under two addresses: the https inspection stands for it.
+        // One page under several addresses: the one the project serves stands for it, as in the coverage summary.
         row('/b', 4, [crumb], { url: 'http://issues.example.com/b' }),
+        row('/fixed', 4, [crumb], { url: 'https://www.issues.example.com/fixed/?utm_source=mail' }),
         row('/elsewhere', 4, [crumb], { projectId: 'other' }),
       ]).run()
 
@@ -824,6 +825,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
       const page = (path: string, day: number, itemNames: string[] = []) => ({
         url: `https://issues.example.com${path}`, itemCount: 1, itemNames, crawlTime: `2026-05-0${day}T01:00:00Z`, inspectedAt: `2026-05-0${day}T08:00:00.000Z`,
       })
+      expect(coverage.summary.total).toBe(4)
       expect(res.json()).toEqual({
         pagesChecked: 3, pagesUnknown: 1, lastInspectedAt: '2026-05-03T08:00:00.000Z',
         issues: [
@@ -2317,6 +2319,70 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance/daily', () =>
     // blanked. And the dimensioned prior days never enter the reported series.
     expect(body.periodComparison?.change.clicks).toBe(2)
     expect(body.daily.map(row => row.date)).toEqual(['2026-03-05', '2026-03-06', '2026-03-07', '2026-03-08'])
+  })
+
+  it('reports Google AI features on their own, compared only with a period that is known in full', async () => {
+    const now = '2026-07-20T00:00:00.000Z'
+    const day = (d: number) => `2026-07-${String(d).padStart(2, '0')}`
+    const all = (d: number) => context.db.insert(gscDailyTotals)
+      .values({ id: crypto.randomUUID(), projectId, date: day(d), clicks: 10, impressions: 100, position: '5', createdAt: now }).run()
+    type Key = Partial<Pick<typeof gscSurfaceCoverage.$inferInsert, 'projectId' | 'scope' | 'type'>>
+    const report = (d: number, clicks: number, impressions: number, key: Key = {}) => context.db.insert(gscSurfaceDailyTotals)
+      .values({ projectId, scope: 'generativeAi', type: 'web', date: day(d), clicks, impressions, ...key }).run()
+    /** The days of a report that syncs have read. */
+    const covers = (from: number, through: number, key: Key = {}) => {
+      const range = { coveredFrom: day(from), coveredThrough: day(through), syncedAt: now }
+      context.db.insert(gscSurfaceCoverage).values({ projectId, scope: 'generativeAi', type: 'web', ...key, ...range })
+        .onConflictDoUpdate({ target: [gscSurfaceCoverage.projectId, gscSurfaceCoverage.scope, gscSurfaceCoverage.type], set: range }).run()
+    }
+    const performance = async (query: string) =>
+      (await context.app.inject({ url: `/projects/perf/google/gsc/performance/daily?${query}` })).json<GscPerformanceDailyDto>()
+    const read = (startDate: string, endDate: string) => performance(`startDate=${startDate}&endDate=${endDate}`)
+    const forgetBefore = (d: number) => context.db.delete(gscDailyTotals)
+      .where(and(eq(gscDailyTotals.projectId, projectId), lt(gscDailyTotals.date, day(d)))).run()
+    context.db.delete(gscSearchData).run()
+    context.db.insert(projects).values({
+      id: 'other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now,
+    }).run()
+    for (let d = 1; d <= 9; d++) all(d)
+    // Another project's figures, this one's from Discover, and all of its web traffic are not its AI features in web search.
+    for (const key of [{ projectId: 'other' }, { type: 'discover' }, { scope: 'overall' }] as const) {
+      for (let d = 1; d <= 9; d++) report(d, 50, 900, key)
+      covers(1, 9, key)
+    }
+    // Nothing has read the AI features of this project. That is not a zero.
+    expect((await read(day(5), day(8))).generativeAi).toBeNull()
+
+    // Google left out the 6th, which a sync has read, so that is a zero. It has not published the 9th.
+    for (const [d, clicks, impressions] of [[3, 0, 10], [4, 1, 10], [5, 1, 10], [7, 2, 20], [8, 1, 20]] as const) report(d, clicks, impressions)
+    covers(3, 8)
+    const body = await read(day(7), day(9))
+    // The site's own figures already include the AI features and do not change.
+    expect(body.totals).toMatchObject({ clicks: 30, impressions: 300, days: 3 })
+    expect(body.generativeAi).toMatchObject({
+      window: { startDate: day(7), endDate: day(8) },
+      totals: { clicks: 3, impressions: 40, ctr: 3 / 40, days: 2 },
+      daily: [{ date: day(7), clicks: 2, impressions: 20, ctr: 0.1 }, { date: day(8), clicks: 1, impressions: 20, ctr: 0.05 }],
+      // Two days against the two before, one of them a zero.
+      periodComparison: { days: 2, basis: 'prior-window', prior: { startDate: day(5), endDate: day(6), impressions: 10 }, change: { clicks: 2, impressions: 3 } },
+    })
+    // A range in the past ends where it was asked to.
+    expect((await read(day(5), day(6))).generativeAi).toMatchObject({
+      window: { startDate: day(5), endDate: day(6) }, totals: { clicks: 1, impressions: 10, ctr: 0.1, days: 2 },
+      daily: [{ date: day(5), ctr: 0.1 }, { date: day(6), clicks: 0, impressions: 0, ctr: 0 }],
+    })
+    // Four days would need the four before them, and the first two of those were never read.
+    expect((await read(day(5), day(8))).generativeAi).toMatchObject({ totals: { impressions: 50, days: 4 }, periodComparison: null })
+
+    covers(1, 8)
+    expect((await read(day(5), day(8))).generativeAi?.periodComparison).toMatchObject({ prior: { startDate: day(1), impressions: 20 }, change: { impressions: 1.5 } })
+
+    // A first sync reads every AI day, but only a month of the site's own figures. The part never covers more days than they do.
+    forgetBefore(7)
+    for (const { totals, generativeAi } of [await read(day(5), day(8)), await performance(`window=all&endDate=${day(8)}`)]) {
+      expect(totals).toMatchObject({ impressions: 200, days: 2 })
+      expect(generativeAi).toMatchObject({ window: { startDate: day(7), endDate: day(8) }, totals: { impressions: 40, days: 2 }, periodComparison: { prior: { impressions: 10 } } })
+    }
   })
 
   it('returns no comparison for an explicitly empty requested window', async () => {

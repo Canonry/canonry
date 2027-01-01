@@ -8,6 +8,7 @@
  */
 
 import { answerProseForMentions, escapeRegExp, measurementNameKey, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, compareText, sortedUnique, type MentionIdentity } from '@canonry/canonry-contracts'
+import { mentionOutcome } from './mention-outcome.js'
 
 export type MeasurementAttributionClass =
   | 'assigned'
@@ -42,6 +43,8 @@ export interface MeasurementTargetInput {
   id: string
   label: string
   aliases: readonly string[]
+  /** The revision marks its Properties without names, so their answers leave a mention rate instead of withholding it. */
+  nameUnconfirmed?: true
   /** Explicit, revision-frozen qualified names. Absent preserves legacy aliases. */
   identityAliases?: readonly string[]
   urls: readonly MeasurementTargetUrlInput[]
@@ -194,7 +197,8 @@ export interface MeasurementAnswerEvidence {
 
 /**
  * `unattributed` appears only on a mention rate that left answers out because
- * their identity could not be tied to one Property. `unchecked` appears only on
+ * their identity could not be tied to one Property, or because they were asked
+ * only for Properties without a name that counts. `unchecked` appears only on
  * a citation rate that left saved answers out because their source capture was
  * incomplete, and `citationNotMeasured` only on a citation rate that left out
  * answers whose engine returns no sources. Those answers are in neither the
@@ -1544,19 +1548,33 @@ function scopeMentionRate(
   if (answered.length !== slots.length) return unavailable('evidence-incomplete')
 
   const mentionableIds = new Set(mentionable.map(target => target.id))
+  const unconfirmedIds = new Set(input.targets.filter(target => target.nameUnconfirmed).map(target => target.id))
   const idsByExecution = new Map<string, Set<string>>()
-  for (const edge of edges) if (mentionableIds.has(edge.targetId)) addToSet(idsByExecution, edge.executionId, edge.targetId)
+  const namelessExecutions = new Set<string>()
+  for (const edge of edges) {
+    if (mentionableIds.has(edge.targetId)) addToSet(idsByExecution, edge.executionId, edge.targetId)
+    else if (!unconfirmedIds.has(edge.targetId)) namelessExecutions.add(edge.executionId)
+  }
   let numerator = 0
   let unattributed = 0
+  let unconfirmed = 0
   for (const slot of answered) {
     const observation = prepared.observationsBySlot.get(slot.id)!
     const ids = [...(idsByExecution.get(slot.executionId) ?? [])]
-    if (ids.length === 0) return unavailable('aliasless')
-    // One verified assigned Property makes the answer a mention. With none
-    // verified, an uncertain one makes the answer unattributable, not negative.
-    if (ids.some(id => observation.mentionedTargetIds.has(id))) numerator++
-    else if (ids.some(id => observation.unknownMentionTargetIds.has(id))) unattributed++
+    const outcome = mentionOutcome({
+      asked: true,
+      measurable: ids.length > 0,
+      nameless: namelessExecutions.has(slot.executionId),
+      complete: true,
+      mentioned: ids.some(id => observation.mentionedTargetIds.has(id)),
+      ambiguous: ids.some(id => observation.unknownMentionTargetIds.has(id)),
+    })
+    if (outcome === 'unmeasured') return unavailable('aliasless')
+    if (outcome === 'mentioned') numerator++
+    if (outcome === 'ambiguous' || outcome === 'name-unconfirmed') unattributed++
+    if (outcome === 'name-unconfirmed') unconfirmed++
   }
+  if (unconfirmed === answered.length) return unavailable('aliasless')
   return attributableMentionRate(numerator, answered.length, unattributed)
 }
 

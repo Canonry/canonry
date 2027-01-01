@@ -1,23 +1,14 @@
 import { describe, expect, test } from 'vitest'
-import type { MeasurementDraftTarget } from '@canonry/canonry-contracts'
+import { measurementDiscoveryIdentity, parseMeasurementDiscoveryIdentity, type MeasurementDraftTarget } from '@canonry/canonry-contracts'
 import { classifyMeasurementSitemapUrls } from '../src/measurement-discovery.js'
-import {
-  measurementDiscoveryIdentity,
-  parseMeasurementDiscoveryIdentity,
-  proposeMeasurementDiscoveryBindings,
-} from '../src/measurement-discovery-v2.js'
+import { proposeMeasurementDiscoveryBindings } from '../src/measurement-discovery-v2.js'
 
 const HOST = 'northstar.example'
 
 const rule = (pathTemplate: string) => ({ primary: { host: HOST, pathTemplate } })
 
-function candidates(pathTemplate: string, slugs: readonly string[]) {
-  return classifyMeasurementSitemapUrls({
-    ownedHosts: [HOST],
-    rules: rule(pathTemplate),
-    urls: slugs.map(slug => `https://${HOST}${pathTemplate.replace('{slug}', slug)}`),
-    maxUrls: 100,
-  }).proposed
+function pages(pathTemplate: string, slugs: readonly string[]) {
+  return slugs.map(slug => `https://${HOST}${pathTemplate.replace('{slug}', slug)}`)
 }
 
 function target(overrides: Partial<MeasurementDraftTarget> & { stableKey: string }): MeasurementDraftTarget {
@@ -43,11 +34,15 @@ function discovered(pathTemplate: string, slug: string, overrides: Partial<Measu
 function propose(input: {
   pathTemplate: string
   slugs: readonly string[]
+  /** Pages of the same sitemap that the rule does not match. */
+  otherPages?: readonly string[]
   targets?: readonly MeasurementDraftTarget[]
   exclusions?: readonly string[]
 }) {
+  const sitemapUrls = [...pages(input.pathTemplate, input.slugs), ...input.otherPages ?? []]
   return proposeMeasurementDiscoveryBindings({
-    candidates: candidates(input.pathTemplate, input.slugs),
+    candidates: classifyMeasurementSitemapUrls({ ownedHosts: [HOST], rules: rule(input.pathTemplate), urls: sitemapUrls, maxUrls: 100 }).proposed,
+    sitemapUrls,
     rule: rule(input.pathTemplate),
     exclusions: input.exclusions ?? [],
     targets: input.targets ?? [],
@@ -171,6 +166,29 @@ describe('rebind proposals', () => {
     expect(result.unchanged).toEqual(['target-north-park'])
     expect(result.proposals).toHaveLength(1)
     expect(result.proposals[0]).toMatchObject({ slug: 'north-park-village', kind: 'new-target' })
+  })
+
+  test('never rebinds onto a Target whose page the sitemap lists in another folder', () => {
+    // A published setup hands its Targets on with the identity alone, so that is what finds the page.
+    const { discoveredUrl: _discoveredUrl, ...published } = discovered('/Caf%C3%A9 Bars/{slug}', 'north-park')
+    const input = { pathTemplate: '/areas/{slug}', slugs: ['north-park'], targets: [published] }
+
+    expect(propose({ ...input, otherPages: [`http://www.${HOST}/caf%C3%A9%20bars/North-Park/?ref=1`] }).proposals)
+      .toMatchObject([{ kind: 'new-target', candidates: [] }])
+    expect(propose({ ...input, otherPages: ['not a url'] }).proposals).toMatchObject([{ kind: 'rebind', rebindTargetKey: 'target-north-park' }])
+  })
+
+  test('never rebinds onto a page that still waits for a decision, or a Target that is left out', () => {
+    const result = propose({
+      pathTemplate: '/areas/{slug}',
+      slugs: ['north-park'],
+      targets: [
+        discovered('/locations/{slug}', 'north-park', { stableKey: 'target-waiting', status: 'proposed' }),
+        discovered('/regions/{slug}', 'north-park', { stableKey: 'target-left-out', status: 'excluded' }),
+      ],
+    })
+
+    expect(result.proposals).toMatchObject([{ kind: 'new-target', candidates: [] }])
   })
 
   test('drops an excluded candidate by slug or by identity', () => {

@@ -472,12 +472,12 @@ export async function applyMeasurementPlanGroups(
 export async function discoverMeasurementTargets(
   project: string,
   sitemapUrl: string,
-  ruleSource: string,
+  ruleSource?: string,
   maxUrls?: number,
 ): Promise<void> {
   const request: MeasurementDiscoveryRequest = parseCliInput(measurementDiscoveryRequestSchema, {
     sitemapUrl,
-    rule: readDiscoveryRule(ruleSource),
+    ...(ruleSource === undefined ? {} : { rule: readDiscoveryRule(ruleSource) }),
     ...(maxUrls === undefined ? {} : { maxUrls }),
   }, 'The discovery request')
   printJson(await createApiClient().discoverMeasurementTargets(project, request))

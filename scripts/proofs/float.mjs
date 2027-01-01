@@ -53,7 +53,7 @@ function compile(tree, { name, file, constants = [], expected }) {
     if (ts.isIdentifier(node) && bindings.has(node.text)) return bindings.get(node.text)
     if (ts.isNumericLiteral(node)) return fp(Number(node.text))
     if (ts.isStringLiteral(node)) {
-      assert.match(node.text, /^[a-z0-9-]+$/i)
+      assert.match(node.text, /^[a-z0-9 -]+$/i)
       return '"' + node.text + '"'
     }
     if (ts.isParenthesizedExpression(node)) return expression(node.expression)

@@ -88,6 +88,8 @@ export const providerConnectionConfigDtoSchema = z.object({
   configured: z.boolean(),
   revision: z.string(),
   apiKeyConfigured: z.boolean(),
+  sharedAccount: z.string().nullable().optional()
+    .describe('The label of the SEO data connection whose account this provider runs on because it has no key of its own, or null. Saving a key here replaces it for AI answers only.'),
   baseUrl: z.string().nullable().describe('Saved endpoint override, or null when the adapter default is selected or a private endpoint is withheld. Consult capabilities and blockers before editing.'),
   model: z.string().nullable(),
   defaultModel: z.string().nullable(),
@@ -251,6 +253,8 @@ export type GoogleSettingsSummaryDto = z.infer<typeof googleSettingsSummaryDtoSc
 
 /** Bing's settings: whether a key or a connection is saved, and the app people sign in through. Never a secret. */
 export const bingSettingsSummaryDtoSchema = integrationSettingsSummaryDtoSchema.extend({
+  sharedKey: z.boolean().optional()
+    .describe('Whether one API key is saved for every project. `configured` is also true when only a project connected itself.'),
   oauth: z.object({
     configured: z.boolean().describe('Whether an OAuth client ID and secret are saved, so people can sign in to Bing.'),
     redirectUri: z.string().nullable()

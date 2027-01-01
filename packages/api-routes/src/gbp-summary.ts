@@ -13,7 +13,7 @@
  *   - Empty input yields zeros / empty maps, never `NaN`.
  */
 
-import { deltaPercent, percentOf } from '@canonry/canonry-contracts'
+import { deltaPercent, percentOf, type GbpWindow28 } from '@canonry/canonry-contracts'
 
 export interface DailyMetricInput {
   metric: string
@@ -107,6 +107,52 @@ export function computeWindowDelta(rows: DailyMetricInput[], referenceDate: stri
   }
 
   return { recent7d, prior7d, deltaPct }
+}
+
+/**
+ * Sum daily metrics over the 28 complete days ending on `dataThroughDate`, and
+ * compare against the preceding 28 calendar days when all 28 earlier dates are
+ * present in `rows` (distinct dates, so multiple locations on one day count
+ * once and a sparse older row never masquerades as a full prior window).
+ *
+ * Returns `null` when there is no complete day to anchor on.
+ */
+export function computeWindow28(
+  rows: DailyMetricInput[],
+  dataThroughDate: string | null,
+): GbpWindow28 | null {
+  if (dataThroughDate === null) return null
+  const startDate = shiftDate(dataThroughDate, -27)
+  const priorEnd = shiftDate(startDate, -1)
+  const priorStart = shiftDate(priorEnd, -27)
+  const totals: Record<string, number> = {}
+  const priorTotals: Record<string, number> = {}
+  const priorDates = new Set<string>()
+
+  for (const row of rows) {
+    if (row.date >= startDate && row.date <= dataThroughDate) {
+      totals[row.metric] = (totals[row.metric] ?? 0) + row.value
+    } else if (row.date >= priorStart && row.date <= priorEnd) {
+      priorTotals[row.metric] = (priorTotals[row.metric] ?? 0) + row.value
+      priorDates.add(row.date)
+    }
+  }
+
+  if (priorDates.size < 28) {
+    return { startDate, endDate: dataThroughDate, totals, priorTotals: null, deltaPct: null }
+  }
+
+  const deltaPct: Record<string, number | null> = {}
+  const metrics = new Set([...Object.keys(totals), ...Object.keys(priorTotals)])
+  for (const metric of metrics) {
+    const recent = totals[metric] ?? 0
+    const prior = priorTotals[metric] ?? 0
+    totals[metric] = recent
+    priorTotals[metric] = prior
+    deltaPct[metric] = deltaPercent(recent, prior)
+  }
+
+  return { startDate, endDate: dataThroughDate, totals, priorTotals, deltaPct }
 }
 
 export interface GbpFreshness {
@@ -317,6 +363,12 @@ export interface GbpSummaryInput {
   /** The server "today" (YYYY-MM-DD). The complete-day anchor is derived from the data, not this. */
   asOfDate: string
   dailyMetrics: DailyMetricInput[]
+  /**
+   * Optional 56-day complete window ending at `freshness.dataThroughDate` for
+   * `performance.window28`, keeping `totals` / `recent7d` / `timeseries` scoped
+   * to `dailyMetrics`. Defaults to `dailyMetrics` when omitted.
+   */
+  window28DailyMetrics?: DailyMetricInput[]
   keywords: KeywordInput[]
   placeActions: PlaceActionInput[]
   lodging: LodgingInput[]
@@ -330,6 +382,7 @@ export interface GbpSummary {
     recent7d: Record<string, number>
     prior7d: Record<string, number>
     deltaPct: Record<string, number | null>
+    window28: GbpWindow28 | null
   }
   freshness: GbpFreshness
   timeseries: TimeseriesDay[]
@@ -347,6 +400,7 @@ export function buildGbpSummary(input: GbpSummaryInput): GbpSummary {
   // window into a false red decline. Fall back to asOfDate when no data yet.
   const anchor = freshness.dataThroughDate ?? input.asOfDate
   const window = computeWindowDelta(input.dailyMetrics, anchor)
+  const window28 = computeWindow28(input.window28DailyMetrics ?? input.dailyMetrics, freshness.dataThroughDate)
   return {
     scope: { locationName: input.locationName, locationCount: input.locationCount },
     performance: {
@@ -354,6 +408,7 @@ export function buildGbpSummary(input: GbpSummaryInput): GbpSummary {
       recent7d: window.recent7d,
       prior7d: window.prior7d,
       deltaPct: window.deltaPct,
+      window28,
     },
     freshness,
     timeseries: buildTimeseries(input.dailyMetrics, freshness),

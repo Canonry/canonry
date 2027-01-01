@@ -77,7 +77,7 @@ export async function webflowReleaseRoutes(app: FastifyInstance, options: { webf
               beforeWrite: () => {
                 context.assertCurrent()
                 writeAuditLog(app.db, {
-                  projectId: project.id, actor: 'api', action: 'webflow.item_' + action + '_requested',
+                  projectId: project.id, actor: 'api', action: `webflow.item_${action}_requested`,
                   entityType: 'webflow_item', entityId: item.data,
                 })
               },

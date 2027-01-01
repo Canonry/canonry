@@ -102,7 +102,7 @@ const THIRD_ANSWERS: NearbyAnswers = {
   gemini: { answerText: 'Harbor Homes is recommended.', cited: true },
 }
 
-/** SECOND_ANSWERS measured against FIRST_ANSWERS. */
+/** SECOND_ANSWERS measured against FIRST_ANSWERS: openai stopped citing, gemini started naming. */
 function secondVersusFirst(previousRunId: string) {
   return {
     state: 'available',
@@ -110,6 +110,8 @@ function secondVersusFirst(previousRunId: string) {
     mentionCoverage: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0.5 },
     citationCoverage: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: -0.5 },
     propertyReach: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0.5 },
+    queriesLost: 1,
+    queriesGained: 1,
   }
 }
 
@@ -121,6 +123,8 @@ function thirdVersusSecond(previousRunId: string) {
     mentionCoverage: { state: 'available', previous: { numerator: 2, denominator: 2, rate: 1 }, delta: 0 },
     citationCoverage: { state: 'available', previous: { numerator: 0, denominator: 2, rate: 0 }, delta: 1 },
     propertyReach: { state: 'available', previous: { numerator: 2, denominator: 2, rate: 1 }, delta: -0.5 },
+    queriesLost: 0,
+    queriesGained: 1,
   }
 }
 
@@ -251,6 +255,8 @@ interface SimpleAnswer {
   provider: 'openai' | 'gemini'
   answerText: string
   cited: boolean
+  /** Another query than the one every check asks. */
+  query?: string
 }
 
 /** Mentioned 1/2, cited 1/2, the project named 1/1. */
@@ -272,6 +278,8 @@ function simpleChange(previousRunId: string) {
     mentionCoverage: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0.5 },
     citationCoverage: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: -0.5 },
     propertyReach: { state: 'available', previous: { numerator: 1, denominator: 1, rate: 1 }, delta: 0 },
+    queriesLost: 1,
+    queriesGained: 1,
   }
 }
 
@@ -285,6 +293,8 @@ function seedSimpleRun(input: {
 }): void {
   const openaiModel = input.openaiModel ?? 'simple-pin'
   const requestedModels = { openai: openaiModel, gemini: 'gemini-pin' }
+  const asked = [...new Set(input.answers.map(answer => answer.query ?? 'frozen simple query'))]
+    .map(text => ({ id: text === 'frozen simple query' ? 'simple-query' : `simple-query:${text}`, text }))
   db.insert(runs).values({
     id: input.id,
     projectId,
@@ -296,12 +306,12 @@ function seedSimpleRun(input: {
     createdAt: input.capturedAt,
   }).run()
   if (input.frozen) {
-    db.insert(queries).values({
-      id: 'simple-query',
+    db.insert(queries).values(asked.map(({ id, text }) => ({
+      id,
       projectId,
-      query: 'frozen simple query',
+      query: text,
       createdAt: input.capturedAt,
-    }).onConflictDoNothing().run()
+    }))).onConflictDoNothing().run()
     const definition = buildSimpleMeasurementDefinition({
       capturedAt: input.capturedAt,
       identity: { displayName: 'Frozen Northstar', aliases: ['Northstar'], canonicalDomain: 'northstar.example', ownedDomains: [] },
@@ -311,7 +321,7 @@ function seedSimpleRun(input: {
         { provider: 'gemini', requestedModel: requestedModels.gemini },
       ],
       competitors: [{ domain: 'challenger.example', label: 'Challenger', aliases: ['Challenger'] }],
-      queries: [{ queryId: 'simple-query', queryText: 'frozen simple query', provenance: 'manual' }],
+      queries: asked.map(({ id, text }) => ({ queryId: id, queryText: text, provenance: 'manual' })),
     })
     db.insert(simpleMeasurementDefinitions).values({
       runId: input.id,
@@ -325,8 +335,8 @@ function seedSimpleRun(input: {
     db.insert(querySnapshots).values({
       id: crypto.randomUUID(),
       runId: input.id,
-      queryId: input.frozen ? 'simple-query' : null,
-      queryText: input.frozen ? 'frozen simple query' : 'legacy query',
+      queryId: input.frozen ? asked.find(({ text }) => text === (answer.query ?? 'frozen simple query'))!.id : null,
+      queryText: input.frozen ? answer.query ?? 'frozen simple query' : 'legacy query',
       provider: answer.provider,
       model: input.frozen ? requestedModels[answer.provider] : null,
       servedModel: `${answer.provider}-served`,
@@ -365,6 +375,25 @@ describe('visibility report comparison: Advanced', () => {
     expect(latest.selection.run).toEqual({ id: third, explicit: false })
     expect(latest.populations[0]!.trend.map(point => point.runId)).toEqual([first, second, third])
     expect(latest.populations[0]!.comparison).toEqual(thirdVersusSecond(second))
+  })
+
+  it('lists the queries behind the change in one direction, and refuses a direction it does not know', async () => {
+    const frozenPlan = measurementPlanV2Fixture()
+    const versionId = seedVersion(1, frozenPlan)
+    activate(versionId)
+    seedAdvancedRun({ versionId, frozenPlan, createdAt: FIRST, nearby: FIRST_ANSWERS })
+    seedAdvancedRun({ versionId, frozenPlan, createdAt: SECOND, nearby: SECOND_ANSWERS })
+    seedAdvancedRun({ versionId, frozenPlan, createdAt: THIRD, nearby: THIRD_ANSWERS })
+
+    const changesIn = async (query: string) => (await report(`queryClass=non-brand&${query}`)).populations[0]!.queries.items
+      .map(row => [row.provider, row.changes ?? null])
+    const gainedCitation = { mentionsLost: 0, mentionsGained: 0, citationsLost: 0, citationsGained: 1 }
+
+    expect(await changesIn('change=gained')).toEqual([['gemini', gainedCitation], ['openai', gainedCitation]])
+    expect(await changesIn('change=lost')).toEqual([])
+
+    const refused = await app.inject({ method: 'GET', url: '/api/v1/projects/northstar/visibility-report?change=moved' })
+    expect(refused.statusCode, refused.body).toBe(400)
   })
 
   it('compares against a previous sweep that the date window excludes', async () => {
@@ -487,6 +516,44 @@ describe('visibility report comparison: Simple', () => {
     })
   })
 
+  it('gives the change on the answers both checks have, whatever was added, asked twice in a day or answered by a new model', async () => {
+    const added: readonly SimpleAnswer[] = [
+      { provider: 'openai', answerText: 'Northstar is recommended.', cited: true, query: 'added query' },
+      { provider: 'gemini', answerText: 'Northstar is recommended.', cited: true, query: 'added query' },
+    ]
+    const EVENING = '2026-09-02T20:00:00.000Z'
+    const changeOf = async (runId?: string) => (await report(`mode=simple&queryClass=non-brand${runId ? `&runId=${runId}` : ''}`)).populations[0]!.matchedChange
+    seedSimpleRun({ id: 'simple-first', capturedAt: FIRST, frozen: true, answers: FIRST_SIMPLE })
+    // Two checks of one day are one, the last: the noon check is not what the evening one is compared with.
+    seedSimpleRun({ id: 'simple-noon', capturedAt: SECOND, frozen: true, answers: FIRST_SIMPLE.map(answer => ({ ...answer, answerText: 'Northstar.', cited: true })) })
+    seedSimpleRun({ id: 'simple-evening', capturedAt: EVENING, frozen: true, answers: [...SECOND_SIMPLE, ...added] })
+
+    const evening = (await report('mode=simple&queryClass=non-brand')).populations[0]!
+    // The added query counts in the figure, and its two sources would have hidden the two that were lost.
+    expect(evening.summary).toMatchObject({ mentionCoverage: { numerator: 4, denominator: 4 }, citationCoverage: { numerator: 2, denominator: 4 } })
+    expect(evening.matchedChange).toEqual({
+      state: 'available',
+      previousRun: { id: 'simple-first', createdAt: FIRST, completedAt: FIRST },
+      sameModels: true,
+      mentionCoverage: { previous: 1, current: 2, total: 2 },
+      citationCoverage: { previous: 1, current: 0, total: 2 },
+    })
+    // The same change when the report holds only the evening check, or nothing before that day.
+    expect(await changeOf('simple-evening')).toEqual(evening.matchedChange)
+    for (const from of ['2026-09-02T19:00:00.000Z', '2026-09-02T00:00:00.000Z']) {
+      expect((await report(`mode=simple&queryClass=non-brand&from=${from}&to=2026-09-03T00:00:00.000Z`)).populations[0]!.matchedChange).toEqual(evening.matchedChange)
+    }
+    expect(await changeOf('simple-first')).toEqual({ state: 'unavailable', reason: 'no-previous-check', previousRun: null })
+
+    seedSimpleRun({ id: 'simple-repinned', capturedAt: '2026-09-04T12:00:00.000Z', frozen: true, answers: FIRST_SIMPLE, openaiModel: 'simple-pin-v2' })
+    expect(await changeOf('simple-repinned')).toMatchObject({ previousRun: { id: 'simple-evening' }, sameModels: false, mentionCoverage: { previous: 2, current: 1, total: 2 } })
+    // It shares nothing with the check right before, so the newest one in the report that asked any of its queries counts.
+    seedSimpleRun({ id: 'simple-other', capturedAt: '2026-09-06T12:00:00.000Z', frozen: true, answers: added })
+    expect(await changeOf()).toMatchObject({ previousRun: { id: 'simple-evening' }, sameModels: true, mentionCoverage: { previous: 2, current: 2, total: 2 } })
+    seedSimpleRun({ id: 'simple-unasked', capturedAt: '2026-09-08T12:00:00.000Z', frozen: true, answers: [{ ...added[0]!, query: 'never asked before' }] })
+    expect(await changeOf()).toMatchObject({ state: 'unavailable', reason: 'no-shared-answers', previousRun: { id: 'simple-other' } })
+  })
+
   it('orders sweeps created at the same instant by id when finding the previous sweep', async () => {
     seedSimpleRun({ id: 'simple-a', capturedAt: SECOND, frozen: true, answers: FIRST_SIMPLE })
     seedSimpleRun({ id: 'simple-b', capturedAt: SECOND, frozen: true, answers: SECOND_SIMPLE })
@@ -518,14 +585,20 @@ describe('visibility report comparison: Simple', () => {
   })
 })
 
-/** The same report with no population carrying a change. */
+/** The same report with no population, and no query row, carrying a change. */
 function withoutComparison(body: VisibilityReportResponse): VisibilityReportResponse {
   return {
     ...body,
     populations: body.populations.map(population => {
       const rest = { ...population }
       delete rest.comparison
-      return rest
+      delete rest.matchedChange
+      const items = population.queries.items.map(row => {
+        const unmarked = { ...row }
+        delete unmarked.changes
+        return unmarked
+      })
+      return { ...rest, queries: { ...population.queries, items } }
     }),
   }
 }

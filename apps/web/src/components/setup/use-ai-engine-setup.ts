@@ -17,6 +17,11 @@ import { PROVIDER_CONNECTION_TEST_COPY, connectionUsesProviderAccount, providerC
 
 export type AiEngineSetup = ReturnType<typeof useAiEngineSetup>
 
+/** The engines a project holds a model or a dispatch mode for. */
+function savedEngineSettings(project: Pick<ApiProject, 'providerModels' | 'providerDispatchModes'>): string[] {
+  return Object.keys({ ...project.providerModels, ...project.providerDispatchModes })
+}
+
 /**
  * The AI engines a setup surface can run its first check on: which are ready,
  * how far each saved connection is proven, and the provider form that connects
@@ -183,9 +188,13 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     enabled: openRouterPickerOpen,
   })
   const openRouterCatalog = (openRouterSettingsQuery.data?.providerCatalog ?? []).find(provider => provider.name === 'openrouter')
-  const directEngines = connections
-    .filter(provider => isConnected(provider) && !isOpenRouterConnection(provider) && !isAnswerService(provider))
-    .map(provider => normalizeProviderName(provider.name))
+  const directConnections = connections.filter(provider => !isOpenRouterConnection(provider) && !isAnswerService(provider))
+  const directEngines = directConnections.filter(isConnected).map(provider => normalizeProviderName(provider.name))
+  /** Engines an empty project list keeps settings for although nobody has connected them: a list written down now must name them, or their settings go. */
+  const waitingEngines = (from: ApiProject | null) => {
+    const kept = from && from.providers.length === 0 ? savedEngineSettings(from) : []
+    return directConnections.filter(provider => !isConnected(provider) && kept.includes(normalizeProviderName(provider.name)))
+  }
   // The settings read lists no browser, so Chrome is asked for on its own. An
   // unanswered read is not a "no": the save stops rather than drop Chrome.
   const readChromeInUse = async (): Promise<boolean> => {
@@ -200,9 +209,10 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
 
   // The project's engines, saved through the same project update the Answer
   // engines section uses. The returned project drives provider readiness here.
-  const saveEngines = async (next: Pick<ApiProject, 'providers' | 'providerModels'>) => {
+  const saveEngines = async (next: Pick<ApiProject, 'providers' | 'providerModels'> & { expectedConfigRevision?: number }) => {
     const name = engineProject?.name
     if (!name) throw new Error('Create a project before choosing models.')
+    if (!next.expectedConfigRevision) throw new Error('Reload setup to review the current engines.')
     const saved = await updateProject(name, next)
     setEngineProject(saved)
     await refresh()
@@ -213,10 +223,17 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     // An agent or another tab may have changed the list since it was read here.
     const latest = await fetchProject(engineProject.name)
     const current = latest.providers.map(normalizeProviderName)
-    const running = current.length === 0 && await readChromeInUse() ? [...directEngines, CDP_PROVIDER_NAME] : directEngines
+    const running = [...directEngines, ...waitingEngines(latest).map(provider => normalizeProviderName(provider.name))]
+    if (current.length === 0 && await readChromeInUse()) running.push(CDP_PROVIDER_NAME)
     const providers = withEngines({ projectProviders: current, directEngines: running, ...change })
-    const models = latest.providerModels
-    await saveEngines({ providers, providerModels: Object.fromEntries(Object.entries(models).filter(([name]) => providers.includes(name))) })
+    // A list drops the settings of what it leaves out. Only the engines removed here may lose theirs.
+    const dropped = current.length === 0 ? savedEngineSettings(latest).filter(name => !providers.includes(name)) : []
+    if (dropped.length > 0) throw new Error(`Saving would remove preferences for ${dropped.join(', ')}. Review the engines in Project settings.`)
+    await saveEngines({
+      expectedConfigRevision: latest.configRevision,
+      providers,
+      providerModels: Object.fromEntries(Object.entries(latest.providerModels).filter(([name]) => providers.includes(name))),
+    })
   }
   const choose = (name: string | null | undefined) => {
     setProviderDirty(false)
@@ -257,6 +274,8 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
       }
     },
     enginesError,
+    /** Names of the engines that keep their settings in the project's list until someone connects them. */
+    waitingEngineNames: waitingEngines(engineProject).map(provider => provider.displayName ?? provider.name),
     /** A shared account (OpenRouter, an answer service) is connected, so a project can be ready without a direct engine. */
     sharedAccountConnected: connections.some(provider => isConnected(provider) && (isOpenRouterConnection(provider) || isAnswerService(provider))),
     openRouterConnected,

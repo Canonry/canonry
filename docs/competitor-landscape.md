@@ -31,8 +31,33 @@ project pins + frozen market competitors + stored classifications
 - `observedNames` lists raw provider recommendations and answer counts, including unknown names and platforms. They are observations, never rate inputs. Only stored direct-competitor classifications and frozen identities supply candidates. The shared exact brand matcher recounts their presence from answer text. Domain normalization deduplicates identities, and repeated names or domain aliases within an answer earn one credit. No suffix-stripping, fuzzy identity guesses, new classification calls, or provider requests occur during the read.
 - Share of voice needs one query class behind it. `queryClass=all`, and omitting the parameter, pool branded and non-brand queries, and a brand wins its own branded queries by definition. Pooled readings return `shareOfVoice: null` on every row and publish the counts instead. Request `queryClass=branded` or `queryClass=non-brand` for a ratio. A project with no brand name or alias cannot split the classes, so a class-scoped read on one is refused rather than answered with an empty landscape.
 - Citation count is independent from mention count. Each answer gives a domain at most one citation credit.
+- `latestCheck` names the newest check counted: when it started and all its runs, one for each location. Pass its `runIds` to `runId`, separated by commas, to read that check alone. A run of chosen queries appears here only until the project has a whole check.
+- `namedInstead` appears when you ask for one competitor. It lists every query with an answer that named that competitor and not the project, and the engines that did, by the same matches as `mentionCount`. The answers are searched for the competitors of the scope you read, so any other domain returns 404, never an empty list.
 
 Observed competitors sort by mention count, then citation count. Other sources sort by citation count. The server returns at most 100 observed rows and 100 other-source rows and sets `truncated`. Pinned rows are never capped. Each row includes at most three stored sample URLs.
+
+## Share of voice over time
+
+Open **AI Visibility → View competitors** to compare saved checks. The chart shows each brand’s share of mentions at each check. The table shows its share across the entire period. A single check gives you a snapshot. You need at least two comparable checks to see a trend.
+
+For example, the fictional Summit Roofing project earned 14 of 34 brand mentions (41.2%) in its latest non-brand check. Across five checks in 30 days it earned 53 of 162 (32.7%). Checks with more mentions contribute more to the period total.
+
+To read the same figures with the CLI, request one query class and a window.
+
+```bash
+cnry competitor landscape <project> --query-class non-brand --window 30d --format json
+```
+
+The API, CLI JSON and JSONL, and `canonry_competitor_landscape` return the same optional `trend` object. Choose one query class and a period with at least one whole sweep and a measured comparison. Spot checks count toward period totals but have no chart points. Requests for a specific run or only answers that omit your brand leave the trend out.
+
+For Advanced portfolios, use the default all-markets view or select a group. The explicit `scope=project` override can classify a query differently from its saved assignment, so the server omits the trend when that override includes plan runs.
+
+Every point uses the same competitors as the period total. Without tracked competitors, the server selects observed rivals across the entire period. Changing the period can change which rivals qualify and the shares shown for a given date.
+
+- Read `trend.points` from oldest to newest. Each point identifies the check by `runId` and `createdAt`. Simple sweeps that checked several locations at once combine their counts in one point. Its `runIds` lists contributing runs, starting with the representative `runId`. Match brands by `domain`.
+- Each brand’s `mentionCount` uses the point’s `mentionCredits` as its base. `shareOfVoice` is a percentage from 0 to 100. A null share leaves a gap. Zero means the brand earned no mentions while other brands did.
+- Connect a point to its predecessor only when `comparableToPrevious` is true. Model changes, a different set of queries or incomplete checks can break the line.
+- The trend shows up to 50 whole sweeps, 100 competitors alongside the project and 50 run IDs per sweep. `trend.truncated` indicates that a limit left something out. All eligible competitors and locations still count toward each point’s base. Use the top-level rows for period totals.
 
 ## Existing projects
 
@@ -55,7 +80,7 @@ Adding a Simple-project competitor changes the identity set used by the next rea
 
 This means a newly pinned brand can acquire historical mentions and citations when the old evidence contains a matching brand alias or domain. Evidence that was never captured cannot be reconstructed.
 
-Curated competitor aliases (`canonry competitor aliases`, `PUT /projects/{name}/competitors/{domain}/aliases`, or `{ domain, aliases }` in a config spec) work the same way: a Simple pin matches its domain label (4 or more letters or digits), its written host, and its curated aliases (3 or more letters or digits) against stored answer text at read time, so setting "TuneSpoke" on `spoketuneworks.example` re-credits the selected history immediately. The generated domain label stays the display label; aliases are never generated from it.
+Curated competitor aliases (`canonry competitor aliases`, `PUT /projects/{name}/competitors/{domain}/aliases`, or `{ domain, aliases }` in a config spec) work the same way: a Simple pin matches its domain label, its written host, and its curated aliases (each 3 or more letters or digits) against stored answer text at read time, so setting "TuneSpoke" on `spoketuneworks.example` re-credits the selected history immediately. Aliases are never generated from the domain label. What a page calls a competitor is separate and changes no count: the name saved for it (its label or an alias in the published Advanced plan, else its first alias on the project), else the name AI answers use for it, else its full address. Two competitors that would share a name, and one that would have the project's own, show their addresses. A name typed in an Advanced draft appears once the draft is published.
 
 Answer-derived auto aliases (`autoAliases`) are matched the same way. Canonry detects them from the project's own stored answers, never from a competitor's website. The local server queues a detection pass after every completed or partial sweep (probes excluded), when a competitor is added (REST, apply or discovery promote), when a name is unblocked and when a market pin write changes the pins; a curated alias edit, a competitor removal, a block and a project edit queue none. What it does follows the project's `competitorAutoAliases` setting: `preview`, the default for every project, scores the answers and logs what it would add or remove but stores nothing; `apply` stores the names; `off` skips the pass. `canonry competitor aliases detect <project> --apply` stores one pass in any mode. Switching to `preview` or `off` never deletes names already stored.
 
@@ -96,8 +121,11 @@ GET /api/v1/projects/{name}/analytics/competitors
   &groupBy=model
   &queryClass=all|branded|non-brand
   &location={label}
-  &runId={id}
+  &runId={id}[,{id}...]
+  &namedInstead={competitor-domain}
 ```
+
+`location` ignores case. An answer belongs to the location it was asked for, including from an engine that ignored it. An unknown `runId` returns 404, and so does a `namedInstead` that is no competitor in that scope.
 
 `groupKey` and `scope=all-markets` are mutually exclusive. An Advanced scope requires an active version 2 measurement plan.
 For a competitive percentage, explicitly select `queryClass=non-brand`, CLI `--query-class non-brand`, or MCP `queryClass: "non-brand"`. The default is `all`, which returns pooled counts and null shares.
@@ -106,6 +134,7 @@ For a competitive percentage, explicitly select `queryClass=non-brand`, CLI `--q
 canonry competitor landscape <project> --window 30d --query-class non-brand
 canonry competitor landscape <project> --group-key north --query-class non-brand
 canonry competitor landscape <project> --scope all-markets --query-class non-brand --format json
+canonry competitor landscape <project> --run-id latest --query-class non-brand --named-instead rival.example
 ```
 
 The read-only MCP equivalent is `canonry_competitor_landscape`. Advanced market pinning uses the revision-guarded draft action endpoint. MCP agents can use the generic measurement-draft action workflow.

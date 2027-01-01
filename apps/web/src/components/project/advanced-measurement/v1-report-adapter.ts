@@ -1,4 +1,5 @@
 import type { MeasurementPlanResponse, MeasurementReportResponse } from '@canonry/canonry-api-client'
+import { formatCalendarDay } from '@canonry/canonry-contracts'
 
 import type {
   AdvancedMeasurementMetric,
@@ -41,7 +42,8 @@ function reportDate(value: string | null): string {
   if (!value) return 'Date unavailable'
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return 'Date unavailable'
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  // The UTC day, named as every dashboard date is: the year only outside the current one.
+  return formatCalendarDay(date.toISOString().slice(0, 10))
 }
 
 function measuredTargetId(evidence: ReportEvidence): string | null {

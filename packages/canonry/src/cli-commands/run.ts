@@ -3,8 +3,8 @@ import { getBoolean, getString, getStringArray, multiStringOption, parsePageOpti
 import { usageError } from '../cli-error.js'
 import { OperationAccesses, providerDispatchModeSchema, type ProviderDispatchMode } from '@canonry/canonry-contracts'
 
-const RUN_TRIGGER_USAGE = 'canonry run trigger <project> [--group <key>]... [--target <key>]... [--provider <name>] [--query <q>...] [--location <label>] [--all-locations] [--no-location] [--probe] [--dispatch-mode sync|batch] [--force] [--wait] [--format json]'
-const RUN_USAGE = 'canonry run <project|--all> [--group <key>]... [--target <key>]... [--provider <name>] [--query <q>...] [--location <label>] [--all-locations] [--no-location] [--probe] [--dispatch-mode sync|batch] [--force] [--wait] [--format json]'
+const RUN_TRIGGER_USAGE = 'canonry run trigger <project> [--group <key>]... [--target <key>]... [--provider <name>] [--query <q>...] [--location <label>] [--all-locations] [--no-location] [--probe] [--dispatch-mode sync|batch] [--force] [--preview-token <token>] [--wait] [--format json]'
+const RUN_USAGE = 'canonry run <project|--all> [--group <key>]... [--target <key>]... [--provider <name>] [--query <q>...] [--location <label>] [--all-locations] [--no-location] [--probe] [--dispatch-mode sync|batch] [--force] [--preview-token <token>] [--wait] [--format json]'
 const RUN_FILL_USAGE = 'canonry run fill <run-id> [--provider <name>[,<name>]] [--dry-run] [--wait] [--format json]'
 const RUNS_USAGE = 'canonry runs <project> | --all [--include-probes] [--limit <n>] [--kind <kind>] [--exclude-kind <kind>] [--exclude-kinds <kind>[,<kind>]]... [--status <status>] [--since <ISO>] [--until <ISO>] [--format json|jsonl]'
 
@@ -71,6 +71,7 @@ async function listRunsCommand(input: CliCommandInput): Promise<void> {
 }
 
 const RUN_TRIGGER_OPTIONS = {
+  'preview-token': stringOption(),
   provider: stringOption(),
   query: multiStringOption(),
   // Measure one slice of the project's published measurement plan. A group
@@ -113,7 +114,9 @@ async function triggerRunCommand(input: CliCommandInput, command: string): Promi
   const usage = command === 'run' ? RUN_USAGE : RUN_TRIGGER_USAGE
   const dispatchMode = parseDispatchMode(getString(input.values, 'dispatch-mode'), command, usage)
 
+  const previewToken = getString(input.values, 'preview-token')
   if (getBoolean(input.values, 'all')) {
+    if (previewToken !== undefined) throw usageError('--preview-token requires a single project.')
     if (input.positionals.length > 0) {
       throw usageError('Error: --all cannot be combined with a project name', {
         message: '--all cannot be combined with a project name',
@@ -168,6 +171,7 @@ async function triggerRunCommand(input: CliCommandInput, command: string): Promi
   )
 
   await triggerRun(project, {
+    previewToken,
     provider: getString(input.values, 'provider'),
     queries: queries.length ? queries : undefined,
     groups: groups.length ? groups : undefined,

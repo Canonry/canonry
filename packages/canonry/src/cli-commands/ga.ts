@@ -41,10 +41,11 @@ export const GA_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['ga', 'connect'],
-    usage: 'canonry ga connect <project> --property-id <id> [--key-file <path>] [--key-json <json>] [--format json]',
+    usage: 'canonry ga connect <project> --property-id <id> [--key-file <path>] [--key-json <json>] [--expected-revision <revision>] [--format json]',
     options: {
       'property-id': stringOption(),
       'key-file': stringOption(),
+      'expected-revision': stringOption(),
       'key-json': stringOption(),
     },
     run: async (input) => {
@@ -53,6 +54,7 @@ export const GA_CLI_COMMANDS: readonly CliCommandSpec[] = [
       await gaConnect(project, {
         propertyId: getString(input.values, 'property-id'),
         keyFile: getString(input.values, 'key-file'),
+        expectedRevision: getString(input.values, 'expected-revision'),
         keyJson: getString(input.values, 'key-json'),
         format: input.format,
       })
@@ -60,11 +62,12 @@ export const GA_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['ga', 'disconnect'],
-    usage: 'canonry ga disconnect <project> [--format json]',
+    options: { 'expected-revision': stringOption() },
+    usage: 'canonry ga disconnect <project> [--expected-revision <revision>] [--format json]',
     run: async (input) => {
       const { gaDisconnect } = await import('../commands/ga.js')
-      const project = requireProject(input, 'ga.disconnect', 'canonry ga disconnect <project> [--format json]')
-      await gaDisconnect(project, input.format)
+      const project = requireProject(input, 'ga.disconnect', 'canonry ga disconnect <project> [--expected-revision <revision>] [--format json]')
+      await gaDisconnect(project, input.format, getString(input.values, 'expected-revision'))
     },
   },
   {

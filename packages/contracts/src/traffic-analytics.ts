@@ -67,6 +67,14 @@ export const trafficActivitySummarySchema = z.object({
    */
   aiUserFetchHits: trafficActivityCountSchema,
   /**
+   * Requests in the selected window that claimed a user-triggered AI agent
+   * but were judged likely fake (secret or admin paths, or a user agent unlike
+   * the operator's published string). Read from
+   * `ai_user_fetch_likely_fake_hourly`; never included in `aiUserFetchHits`.
+   * Optional so a newer client reads an older API.
+   */
+  aiUserFetchLikelyFakeHits: z.number().int().nonnegative().optional(),
+  /**
    * AI-referral sessions during the selected period (sessionized from server-side request
    * evidence). Paid + organic + unclassified. Excludes subresource fetches and
    * requests answered with a Location redirect (301/302/303/307/308): a hop is

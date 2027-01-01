@@ -67,6 +67,12 @@ const draftActionCasesRaw = [
     args: [project, { targetKey: 'target-a', label: 'Renamed Target' }, idempotencyKey, etag],
   },
   {
+    action: 'confirm-target-names',
+    input: { project, action: 'confirm-target-names', request: { targetKeys: ['target-a'] }, etag, idempotencyKey },
+    method: 'confirmMeasurementDraftTargetNames',
+    args: [project, { targetKeys: ['target-a'] }, idempotencyKey, etag],
+  },
+  {
     action: 'merge-targets',
     input: { project, action: 'merge-targets', request: { targetKey: 'target-a', mergedKeys: ['target-b'] }, etag, idempotencyKey },
     method: 'mergeMeasurementDraftTargets',

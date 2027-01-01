@@ -15,6 +15,7 @@ import {
   isValidReleaseId,
   loadDuckdb as defaultLoadDuckdb,
   queryBacklinks,
+  queryDomainRanks,
   type BacklinkRow,
 } from '@canonry/canonry-integration-commoncrawl'
 import {
@@ -29,6 +30,7 @@ import {
   type FeatureCompletedProperties,
   type OutcomeTrigger,
 } from '@canonry/canonry-contracts'
+import { competitorDomains, storeDomainRanks } from './domain-ranks.js'
 import { createLogger } from './logger.js'
 import { currentOutcomeOrigin, outcomeFailure, startOutcomeTimer, trackFeatureCompleted } from './outcome-telemetry.js'
 
@@ -37,6 +39,7 @@ const log = createLogger('CommonCrawlSync')
 export interface ReleaseSyncDeps {
   downloadFile: typeof downloadFile
   queryBacklinks: typeof queryBacklinks
+  queryDomainRanks: typeof queryDomainRanks
   loadDuckdb: () => unknown
   now: () => Date
   cacheDir: string
@@ -58,6 +61,7 @@ function defaultDeps(): ReleaseSyncDeps {
   return {
     downloadFile,
     queryBacklinks,
+    queryDomainRanks,
     loadDuckdb: defaultLoadDuckdb,
     now: () => new Date(),
     cacheDir: CC_CACHE_DIR,
@@ -95,7 +99,7 @@ export async function executeReleaseSync(
     db.update(ccReleaseSyncs).set({
       status: CcReleaseSyncStatuses.downloading,
       downloadStartedAt,
-      phaseDetail: 'downloading vertices + edges',
+      phaseDetail: 'downloading vertices, edges and ranks',
       updatedAt: downloadStartedAt,
       error: null,
     }).where(eq(ccReleaseSyncs.id, syncId)).run()
@@ -104,10 +108,16 @@ export async function executeReleaseSync(
     const releaseCacheDir = path.join(deps.cacheDir, release)
     const vertexPath = path.join(releaseCacheDir, paths.vertexFilename)
     const edgesPath = path.join(releaseCacheDir, paths.edgesFilename)
+    const ranksPath = path.join(releaseCacheDir, paths.ranksFilename)
 
-    const [vertex, edges] = await Promise.all([
+    const [vertex, edges, hasRanks] = await Promise.all([
       deps.downloadFile({ url: paths.vertexUrl, destPath: vertexPath }),
       deps.downloadFile({ url: paths.edgesUrl, destPath: edgesPath }),
+      // Only Domain authority reads the ranks, so a missing file never fails the backlinks.
+      deps.downloadFile({ url: paths.ranksUrl, destPath: ranksPath }).then(() => true, (err: unknown) => {
+        log.warn('ranks.download-failed', { syncId, release, error: describeError(err) })
+        return false
+      }),
     ])
 
     const downloadFinishedAt = deps.now().toISOString()
@@ -211,6 +221,22 @@ export async function executeReleaseSync(
         }).run()
       }
     })
+
+    // Before the sync reads as ready, so another one cannot start in the middle.
+    if (hasRanks && targets.length > 0) {
+      db.update(ccReleaseSyncs).set({
+        phaseDetail: 'reading domain ranks',
+        updatedAt: deps.now().toISOString(),
+      }).where(eq(ccReleaseSyncs.id, syncId)).run()
+      await storeDomainRanks(db, {
+        release,
+        ranksPath,
+        domains: [...targets, ...competitorDomains(db)],
+        duckdb: deps.loadDuckdb(),
+        queryDomainRanks: deps.queryDomainRanks,
+        now: deps.now,
+      })
+    }
 
     const finishedAt = deps.now().toISOString()
     db.update(ccReleaseSyncs).set({

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createDemoServer } from '../src/demo-server.js'
-import { gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, trafficPagesResponseSchema, aiReferralEngineSchema } from '@canonry/canonry-contracts'
+import { gscAiPerformanceDtoSchema, gscPerformanceDailyDtoSchema, gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, trafficPagesResponseSchema, aiReferralEngineSchema } from '@canonry/canonry-contracts'
 
 const dir = mkdtempSync(join(tmpdir(), 'canonry-demo-integration-'))
 // The sample is seeded relative to this instant, so its dates stay fixed.
@@ -63,6 +63,35 @@ describe('populated demo integration', () => {
     expect(empty).toMatchObject({ rows: [], nextOffset: null, dashboard: { totals: null, daily: [], overall: null, clickShare: null, impressionShare: null } })
     expect(network).not.toHaveBeenCalled()
   })
+  it.each(['summit-roofing', 'harbor-resorts'])('serves the saved report on AI features for %s with the figures of its other Search Console pages', async name => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+    const read = async (path: string) => {
+      const response = await app.inject(`/api/v1/projects/${name}/google/gsc/${path}`)
+      expect(response.statusCode, response.body).toBe(200)
+      return response.json()
+    }
+    const saved = async (query = '') => gscAiPerformanceDtoSchema.parse(await read(`ai-performance?window=7d${query}`))
+    const daily = gscPerformanceDailyDtoSchema.parse(await read('performance/daily?window=7d'))
+    const [ai, all] = [await saved(), await saved('&scope=overall')]
+    expect(ai.siteUrl).toBe(`sc-domain:${name}.example`)
+    expect(ai.dashboard.daily).toHaveLength(7)
+    // Overview shows the same part of the same search traffic, and the Performance tab all of it.
+    const { clicks, impressions } = ai.dashboard.totals!
+    expect(daily.generativeAi!.totals).toMatchObject({ clicks, impressions })
+    expect(all.dashboard.totals).toMatchObject({ clicks: daily.totals.clicks, impressions: daily.totals.impressions })
+    expect(ai.dashboard.overall).toEqual(all.dashboard.totals)
+    expect(ai.dashboard.impressionShare).toBeCloseTo(impressions / daily.totals.impressions, 5)
+    // Every page, country and device adds up to the period.
+    for (const query of ['', '&dimension=country', '&dimension=device', '&type=discover', '&type=webMultimodal&scope=overall']) {
+      const { rows, dashboard, totalRows } = await saved(query)
+      expect(rows.length, query).toBe(totalRows)
+      expect(rows.reduce((sum, row) => sum + row.clicks, 0), query).toBe(dashboard.totals!.clicks)
+      expect(rows.reduce((sum, row) => sum + row.impressions, 0), query).toBe(dashboard.totals!.impressions)
+    }
+    expect((await saved('&scope=overall&dimension=query')).rows.length).toBeGreaterThan(0)
+    expect(network).not.toHaveBeenCalled()
+  })
   it('refuses unsupported AI evidence and another project’s platform while keeping valid Google reads available', async () => {
     const base = '/api/v1/projects/summit-roofing/google/gsc/report'
     const params = new URLSearchParams({ startDate: '2026-12-01', endDate: '2026-12-06', dimension: 'query' })
@@ -99,11 +128,11 @@ describe('populated demo integration', () => {
     expect(profiles).toHaveLength(advanced ? 20 : 1)
     expect(profiles[0]!.scope.kind).toBe('project')
     const overview = seoOverviewSchema.parse(await read('overview?profileId=all-site'))
-    expect(overview).toMatchObject({ keywordMetricsCount: advanced ? 12 : 8, rankedKeywordCount: advanced ? 12 : 8, domainIntelligenceCount: 1, competitorCount: 2, keywordGapCount: advanced ? 28 : 20, summary: { organicKeywords: advanced ? 3240 : 486, inTop10: advanced ? 1222 : 176, estimatedOrganicTraffic: advanced ? 18400 : 2750 } })
+    expect(overview).toMatchObject({ keywordMetricsCount: advanced ? 12 : 15, rankedKeywordCount: advanced ? 12 : 15, domainIntelligenceCount: 1, competitorCount: 2, keywordGapCount: advanced ? 28 : 42, summary: { organicKeywords: advanced ? 3240 : 486, inTop10: advanced ? 1222 : 176, estimatedOrganicTraffic: advanced ? 18400 : 2750 } })
     const run = seoRunDetailSchema.parse(await read(`runs/${overview.evidenceRunId}`))
     expect(run).toMatchObject({ status: 'completed', failedTasks: 0, profileId: 'all-site' })
     const ranked = seoRankedKeywordListSchema.parse(await read(`ranked-keywords?profileId=all-site&runId=${run.id}&limit=2&offset=1`))
-    expect(ranked).toMatchObject({ total: advanced ? 12 : 8, offset: 1, limit: 2 })
+    expect(ranked).toMatchObject({ total: advanced ? 12 : 15, offset: 1, limit: 2 })
     expect(ranked.items.map(item => item.rankOrganic)).toEqual([3, 4])
     expect(ranked.items.every(item => new URL(item.url!).hostname === `${name}.example`)).toBe(true)
     const expectedCompetitors = advanced ? ['coastal-stays.example', 'seaside-collection.example'] : ['everlast-roofing.example', 'roofcraft.example']

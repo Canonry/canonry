@@ -18,6 +18,8 @@ test('the Google connection domain includes connection-owned and GSC queries', a
   expect(matches('getApiV1ProjectsByNameGoogleConnections')).toBe(true)
   expect(matches('getApiV1ProjectsByNameGoogleProperties')).toBe(true)
   expect(matches('getApiV1ProjectsByNameGoogleGscCoverage')).toBe(true)
+  // Overview reads there which projects have a source.
+  expect(matches('getApiV1Status')).toBe(true)
   expect(matches('getApiV1ProjectsByNameGaStatus')).toBe(false)
   expect(matches('getApiV1ProjectsByNameBingStatus')).toBe(false)
 })

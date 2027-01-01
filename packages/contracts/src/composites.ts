@@ -364,6 +364,10 @@ export interface ProjectOverviewDto {
   /** Query-basket comparability and cohort changes for both movement fields. */
   movementComparison: MovementComparisonDto
   competitors: ProjectOverviewCompetitorDto[]
+  /** What every page calls each competitor, by website: those tracked now, for the whole project or in one market, and those
+   * only an older plan tracked. The name someone saved, else the one AI answers use, else the full address.
+   * Optional only for older servers. */
+  competitorNames?: { domain: string; label: string }[]
   providerScores: ProjectOverviewProviderScoreDto[]
   /** Insight echoes and server hints for the project page. Overview's "What changed" reads `whatChanged`. */
   attentionItems: AttentionItemDto[]
@@ -591,10 +595,10 @@ export type OverviewWhatChangedComparisonDto = z.output<typeof overviewWhatChang
  * Overview's "What changed": the latest check's lost and gained mentions and
  * citations, one per query, and the AI Visibility runs in progress. A query can
  * lose a signal on one answer and gain it on another, so it can count in both
- * directions. Simple
- * compares each engine's answer with that engine's previous check of the same
- * query and location. Advanced compares each Property's answer with the
- * comparable previous sweep, as the visibility report's change does.
+ * directions. Simple compares each engine's answer with that engine's previous
+ * check of the same query, asked from the same location. Advanced compares
+ * each Property's answer with the comparable previous sweep, as the visibility
+ * report's change does.
  */
 export const projectOverviewWhatChangedSchema = z.object({
   mode: z.enum(['simple', 'advanced']),
@@ -681,6 +685,7 @@ export const projectOverviewDtoSchema = z.object({
     pressureLabel: z.enum(['None', 'Low', 'Moderate', 'High']),
     citedQueries: z.array(z.string()),
   })),
+  competitorNames: z.array(z.object({ domain: z.string(), label: z.string() })).optional(),
   providerScores: z.array(z.object({
     provider: z.string(),
     model: z.string().nullable(),

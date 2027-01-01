@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { sentimentFixtureSummary, sentimentCompleteFixtureSummary } from './fixtures/sentiment.js'
 import { sentimentCoverageSchema, sentimentSummarySchema, sentimentOverviewSchema, sentimentOverallHeadlineSchema, sentimentEvidencePageSchema, sentimentOutcomeSchema, sentimentEvaluationDefinitionSchema } from '../src/sentiment.js'
 import { RatioUnits, ratioUnitOf } from '../src/ratio-unit.js'
-import { aggregateSentiment, canonicalSentimentDefinitionJson, createSentimentEvaluationDefinition, hasCurrentSentimentTemplate, sentimentJobRequestSchema, sentimentJobsSchema, sentimentSummaryRequestSchema, sentimentClassifierOutputSchema, sentimentRateDisplay, sentimentSettingsUpdateSchema, sentimentSelectionSchema, sentimentCompareRequestSchema, sentimentAssessmentSummarySchema, sentimentEvidenceRequestSchema, storedSentimentEvaluationDefinitionSchema, storedSentimentClassifierOutputSchema, type SentimentAggregateItem, type SentimentOutcome } from '../src/sentiment.js'
+import { plainSentimentQuote, aggregateSentiment, canonicalSentimentDefinitionJson, createSentimentEvaluationDefinition, hasCurrentSentimentTemplate, sentimentJobRequestSchema, sentimentJobsSchema, sentimentSummaryRequestSchema, sentimentClassifierOutputSchema, sentimentRateDisplay, sentimentSettingsUpdateSchema, sentimentSelectionSchema, sentimentCompareRequestSchema, sentimentAssessmentSummarySchema, sentimentEvidenceRequestSchema, storedSentimentEvaluationDefinitionSchema, storedSentimentClassifierOutputSchema, type SentimentAggregateItem, type SentimentOutcome } from '../src/sentiment.js'
 
 const outcomes: SentimentOutcome[] = ['favorable', 'favorable', 'favorable', 'mixed', 'unfavorable', 'factual', 'wrong-subject', 'invalid-conclusion-evidence', 'failed', 'pending']
 const canonical: SentimentAggregateItem[] = outcomes.map((outcome, index) => ({ assessmentId: `a${index}`, sourceSnapshotId: `s${index}`, outcome }))
@@ -216,4 +216,18 @@ describe('sentiment measurement invariants', () => {
   it('rejects a judged classifier output without conclusion evidence', () => {
     expect(sentimentClassifierOutputSchema.safeParse({ kind: 'classified', outcome: 'favorable', conclusion: [], complaint: null, returnedModel: 'jev-1.13.0', usage: { kind: 'reported', inputTokens: 10, outputTokens: 0 }, confidence: null }).success).toBe(false)
   })
+})
+
+it.each([
+  ['**Slow replies:** some customers wait a week.', 'Slow replies: some customers wait a week.'],
+  ['**Slow replies once the deposit is paid.', 'Slow replies once the deposit is paid.'],
+  ['It is overpriced.**', 'It is overpriced.'],
+  ['- **Price:** *higher* than __other__ _local_ roofers', 'Price: higher than other local roofers'],
+  ['### Drawbacks\n1. The `basic` plan is ~~cheap~~ costly.', 'Drawbacks The basic plan is cheap costly.'],
+  ['Reviews mention delays ([Example News](https://news.example/a_(b)_c?x=*1*)).', 'Reviews mention delays (Example News).'],
+  ['Escaped \\*stars\\* and \\$5.', 'Escaped *stars* and $5.'],
+  ['Rated 4.5* by snake_case_name for 3 * 2 rooms, -5% and #1.', 'Rated 4.5* by snake_case_name for 3 * 2 rooms, -5% and #1.'],
+  ['  Plain words stay as they are.  ', 'Plain words stay as they are.'],
+])('reads the stored quote %j as plain text', (stored, plain) => {
+  expect(plainSentimentQuote(stored)).toBe(plain)
 })

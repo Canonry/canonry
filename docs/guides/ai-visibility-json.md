@@ -160,7 +160,7 @@ The check runs in the background. Export again after it finishes to pick up late
 Canonry is free under the MIT license. You pay each provider for the API calls it makes with your key:
 
 - Each sweep sends every tracked query to every selected engine. 20 queries and 3 engines make 60 answers. Web search calls are billed by the provider on top of tokens.
-- `cnry run preview acme --format json` shows the workload of the next sweep without starting it.
+- `cnry run preview acme --format json` shows the workload of the next sweep without starting it. To start only that sweep, pass its `previewToken` to `cnry run acme --preview-token <token> --format json`. If the workload changes, review it again.
 - After a sweep, `cnry run show <run-id> --format json` reports tokens, searches and an estimated cost per provider.
 - `--dispatch-mode batch` sends a provider's answers to its batch API at half the token price, and answers can take up to 24 hours. Today only Claude has a batch API. A run batches only when it is a full sweep of a published measurement plan, is not a probe, has its models frozen, and `providers.claude.batch.enabled` is `true` in `config.yaml`. See [Batch processing](../batch-mode.md).
 

@@ -11,7 +11,7 @@ The default address is `http://127.0.0.1:4188`. Use a dedicated process and reve
 
 ## Rate limit and reverse proxies
 
-The rate limit is the demo's abuse control, and it counts per client IP address: 600 requests a minute for each visitor. Every API request counts, including HEAD requests, refused changes, and requests for unknown or malformed paths. Built browser assets, the icons, and the dashboard page itself do not.
+The rate limit is the demo's abuse control, and it counts per client IP address: 600 requests a minute for each visitor. Every API request counts, including HEAD requests, refused changes, and requests for unknown or malformed paths. Built browser assets, the icons, and the dashboard page itself do not. A visitor over the limit who opens a page reads that Canonry is busy, with the seconds to the next try, and the page then opens by itself. A report that is already open keeps its place and offers **Try again**.
 
 The demo takes the visitor address from `X-Forwarded-For` only when the connection comes from a trusted proxy. By default it trusts `127.0.0.1` and `::1`, which is a reverse proxy on the same machine. For a proxy on another address, name it with `--trust-proxy`, once for each address or CIDR range. The values replace the default, and every proxy hop between the visitor and the demo must be listed. A value, or set of values, that covers every IPv4 address or every IPv6 address is refused in any spelling, such as `0.0.0.0/0`, `::/0`, or the IPv4-mapped `::ffff:0:0/96`, because it would let any visitor choose the address they are counted under.
 

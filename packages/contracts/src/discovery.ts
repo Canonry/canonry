@@ -2,7 +2,9 @@ import { z } from 'zod'
 import { fraction } from './ratio-unit.js'
 import {
   brandKeyFromText,
-  textContainsAnyBrandAlias,
+  compileBrandAliases,
+  matcherMatchesText,
+  prepareQueryMatchText,
 } from './brand-matching.js'
 import { citationStateSchema } from './run.js'
 import { cosineSimilarity } from './embeddings.js'
@@ -268,7 +270,9 @@ export function seedCollapseWarning(input: {
  *
  * Matching is deliberately conservative and uses the shared identity layer:
  *  - approved brand names match across case, spacing, and punctuation
- *    presentation variants, but never spelling guesses or substrings;
+ *    presentation variants, but never spelling guesses or substrings, and
+ *    a candidate is read case-free, as the query classifier reads it
+ *    (`prepareQueryMatchText`);
  *  - canonical domains are recognized in prose as full hosts
  *    ("zyloqcoatings.example.com", "www.zyloqcoatings.example.com") but NEVER as the bare label —
  *    a business at roofing.com must not drop every "roofing" query;
@@ -286,10 +290,11 @@ export function filterBrandedSeedCandidates(input: {
   if (brandAliases.length === 0 && domains.length === 0) {
     return { kept: [...input.candidates], droppedBranded: [] }
   }
+  const brandMatcher = compileBrandAliases(brandAliases)
   const kept: string[] = []
   const droppedBranded: string[] = []
   for (const candidate of input.candidates) {
-    const branded = textContainsAnyBrandAlias(candidate, brandAliases)
+    const branded = matcherMatchesText(brandMatcher, prepareQueryMatchText(candidate))
       || domains.some(domain => textContainsDomain(candidate, domain))
     if (branded) droppedBranded.push(candidate)
     else kept.push(candidate)

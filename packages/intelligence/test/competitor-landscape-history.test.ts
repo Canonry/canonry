@@ -326,7 +326,7 @@ describe('buildCompetitorLandscapeHistory', () => {
     expect(result.pinned[0]).toMatchObject({ mentionCount: 1, shareOfVoice: 100 })
   })
 
-  it('does not promote short generated labels into aliases when duplicate identities merge', () => {
+  it('counts a short generated label once when duplicate identities merge', () => {
     const generated = { domain: 'car.com', label: 'car', labelSource: 'domain' as const }
     const result = buildCompetitorLandscapeHistory({
       project: { domain: 'acme.example', label: 'Acme', domains: ['acme.example'] },
@@ -344,10 +344,12 @@ describe('buildCompetitorLandscapeHistory', () => {
       ],
     })
 
+    // A tracked competitor's 3-letter label counts as a word ("rent a car"),
+    // once per answer even though car.com and www.car.com are both pinned.
     expect(result.pinned).toEqual([expect.objectContaining({
-      domain: 'car.com', mentionCount: 1, citationCount: 1, shareOfVoice: 50,
+      domain: 'car.com', mentionCount: 2, citationCount: 1, shareOfVoice: 66.666667,
     })])
-    expect(result.evidence.mentionCredits).toBe(2)
+    expect(result.evidence.mentionCredits).toBe(3)
   })
 
   it('applies the safe domain label threshold to automatically observed competitors', () => {

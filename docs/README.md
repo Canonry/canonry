@@ -13,6 +13,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`AGENTS.md`](../AGENTS.md) | current | Codex, Claude Code | Repo guidance optimized for Codex and Claude Code |
 | [`PRODUCT.md`](../PRODUCT.md) | current | product, design, coding agents | Dashboard purpose, users, voice, and product principles |
 | [`DESIGN.md`](../DESIGN.md) | current | designers, frontend contributors, coding agents | Durable dashboard hierarchy, copy, typography, controls, and review rules |
+| [`dashboard-design.md`](dashboard-design.md) | design reference | product, designers, coding agents | Selected screen patterns, portfolio walkthrough, Activity example and acceptance checks |
 
 ## Current Reference And Guides
 
@@ -54,7 +55,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`providers/perplexity.md`](providers/perplexity.md) | current | engineers | Perplexity provider behavior and constraints |
 | [`google-search-console-setup.md`](google-search-console-setup.md) | current | operators | Google Search Console OAuth setup and usage |
 | [`bing-webmaster-setup.md`](bing-webmaster-setup.md) | current | operators | Bing Webmaster Tools setup with an API key or a sign-in, and usage |
-| [`google-analytics-setup.md`](google-analytics-setup.md) | current | operators | Google Analytics 4 setup with Google sign-in or a service account, and usage |
+| [`google-analytics-setup.md`](google-analytics-setup.md) | current | operators | Google Analytics 4 setup with Google sign-in, a shared Google account or a service account, and usage |
 | [`web-analytics.md`](web-analytics.md) | current | operators, engineers | Web analytics layer: AI-referral counts from a site's own analytics tool, privacy rules, adding a provider |
 | [`social-stats.md`](social-stats.md) | current | operators | Your own social posts and their numbers over time: connect a Facebook Page, sync, read |
 | [`web-analytics/amplitude.md`](web-analytics/amplitude.md) | current | operators | Amplitude setup: keys, region, tracked events, query plan and limits |

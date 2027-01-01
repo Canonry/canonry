@@ -2,9 +2,9 @@ import { sql } from 'drizzle-orm'
 import { blob, check, customType, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { asRecord, competitorAutoAliasSchema, isIndependentRefreshKind } from '@canonry/canonry-contracts'
 import { parseJsonColumn } from './json.js'
-import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource, LocalBlockReason, GscAiReportType, GscReportScope, GscReportType, GscRichResultIssue } from '@canonry/canonry-contracts'
+import type { AgentProviderBackgroundPause, AiReferralEngine, GscAiReportType, GscReportBreakdown, GscReportScope, GscReportType, GscRichResultIssue, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource, LocalBlockReason } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
-import type { RefreshKind, SchedulableRunKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
+import type { RefreshKind, SchedulableRunKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaOverviewWindow, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
 export const projects = sqliteTable('projects', {
   id: text('id').primaryKey(),
@@ -1475,6 +1475,11 @@ export const gscDailyTotals = sqliteTable('gsc_daily_totals', {
  * scope) and Discover, News, images and video (`overall`). Google leaves out days
  * without impressions: `gsc_surface_coverage` says whether an absent day was read.
  * Never pruned, so it outlives the 16 months Google keeps.
+ *
+ * All web traffic is here too, for as long as Google keeps it: `gsc_daily_totals`
+ * starts with the first sync's month. Overall includes AI, so the two are never added.
+ * Google gives no position for AI features and Discover, and a share compares only
+ * days it counted the same way (`aggregation`).
  */
 export const gscSurfaceDailyTotals = sqliteTable('gsc_surface_daily_totals', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -1483,11 +1488,17 @@ export const gscSurfaceDailyTotals = sqliteTable('gsc_surface_daily_totals', {
   date: text('date').notNull(),
   clicks: integer('clicks').notNull(),
   impressions: integer('impressions').notNull(),
+  position: real('position'),
+  aggregation: text('aggregation'),
 }, (table) => [
   primaryKey({ columns: [table.projectId, table.scope, table.type, table.date] }),
 ])
 
-/** The unbroken range of days read from Google into `gsc_surface_daily_totals`, one row per report. */
+/**
+ * The unbroken range of days read from Google into `gsc_surface_daily_totals`, one row per report.
+ * `detailedFrom` to `detailedThrough` is the part of it whose pages, countries and devices are in
+ * `gsc_report_breakdowns` too. Both are null until a day is.
+ */
 export const gscSurfaceCoverage = sqliteTable('gsc_surface_coverage', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   scope: text('scope').$type<GscReportScope>().notNull(),
@@ -1495,6 +1506,8 @@ export const gscSurfaceCoverage = sqliteTable('gsc_surface_coverage', {
   coveredFrom: text('covered_from').notNull(),
   coveredThrough: text('covered_through').notNull(),
   syncedAt: text('synced_at').notNull(),
+  detailedFrom: text('detailed_from'),
+  detailedThrough: text('detailed_through'),
 }, (table) => [
   primaryKey({ columns: [table.projectId, table.scope, table.type] }),
 ])
@@ -1521,6 +1534,28 @@ export const gscAiPageReads = sqliteTable('gsc_ai_page_reads', {
   syncedAt: text('synced_at').notNull(),
 }, (table) => [
   primaryKey({ columns: [table.projectId, table.type, table.month] }),
+])
+
+/**
+ * The pages, countries and devices behind the days of Google's AI figures, and of all traffic of the
+ * same search types, from 2026-05-18, when Google's AI figures start. `value` is Google's own: an
+ * address, a three-letter country code or a device. Pages can add up to more than the day: when Google
+ * shows two of a site's pages at once, each counts, and the site counts once.
+ *
+ * WITHOUT ROWID: the key is most of the row, and an index would store it twice.
+ */
+export const gscReportBreakdowns = sqliteTable('gsc_report_breakdowns', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  scope: text('scope').$type<GscReportScope>().notNull(),
+  type: text('type').$type<GscAiReportType>().notNull(),
+  dimension: text('dimension').$type<GscReportBreakdown>().notNull(),
+  date: text('date').notNull(),
+  value: text('value').notNull(),
+  clicks: integer('clicks').notNull(),
+  impressions: integer('impressions').notNull(),
+  position: real('position'),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.scope, table.type, table.dimension, table.date, table.value] }),
 ])
 
 /**
@@ -5218,4 +5253,88 @@ export const citedSourceDetails = sqliteTable('cited_source_details', {
   fetchedAt: text('fetched_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_cited_source_details_project_url').on(table.projectId, table.url),
+])
+
+/**
+ * Operator team notes anchored to a calendar date (`YYYY-MM-DD`). Internal by
+ * default (`client_visible = 0`); embed surfaces always force `client_visible = 1`.
+ */
+export const projectNotes = sqliteTable('project_notes', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  occurredOn: text('occurred_on').notNull(),
+  body: text('body').notNull(),
+  clientVisible: integer('client_visible', { mode: 'boolean' }).notNull().default(false),
+  authorId: text('author_id'),
+  authorName: text('author_name').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  index('idx_project_notes_project_occurred').on(table.projectId, table.occurredOn, table.createdAt),
+])
+
+/**
+ * Per-page GA4 metrics (`pagePath` x sessions, activeUsers, screenPageViews,
+ * userEngagementDuration), one window snapshot per overview window. GA4's own
+ * TOTAL row lives here and is never summed from ga_page_metrics rows.
+ */
+export const gaPageWindows = sqliteTable('ga_page_windows', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  propertyId: text('property_id').notNull(),
+  windowKey: text('window_key').$type<GaOverviewWindow>().notNull(),
+  periodStart: text('period_start').notNull(),
+  periodEnd: text('period_end').notNull(),
+  timeZone: text('time_zone'),
+  reportDefinition: text('report_definition'),
+  totalSessions: integer('total_sessions').notNull().default(0),
+  totalActiveUsers: integer('total_active_users').notNull().default(0),
+  totalViews: integer('total_views').notNull().default(0),
+  totalEngagementSeconds: real('total_engagement_seconds').notNull().default(0),
+  reportRowCount: integer('report_row_count').notNull().default(0),
+  rowsCapped: integer('rows_capped', { mode: 'boolean' }).notNull().default(false),
+  subjectToThresholding: integer('subject_to_thresholding', { mode: 'boolean' }).notNull().default(false),
+  dataLossFromOtherRow: integer('data_loss_from_other_row', { mode: 'boolean' }).notNull().default(false),
+  syncedAt: text('synced_at').notNull(),
+  syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
+  createdAt: text('created_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_ga_page_windows_project_window').on(table.projectId, table.windowKey),
+  index('idx_ga_page_windows_run').on(table.syncRunId),
+  check('chk_ga_page_windows_window', sql`${table.windowKey} IN ('7d', '30d', '90d', '180d')`),
+  check('chk_ga_page_windows_counts', sql`${table.totalSessions} >= 0 AND ${table.totalActiveUsers} >= 0 AND ${table.totalViews} >= 0 AND ${table.totalEngagementSeconds} >= 0 AND ${table.reportRowCount} >= 0`),
+])
+
+/** Raw GA4 `pagePath` metrics (never normalized or merged) for one window above. */
+export const gaPageMetrics = sqliteTable('ga_page_metrics', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  windowKey: text('window_key').$type<GaOverviewWindow>().notNull(),
+  pagePath: text('page_path').notNull(),
+  sessions: integer('sessions').notNull().default(0),
+  activeUsers: integer('active_users').notNull().default(0),
+  views: integer('views').notNull().default(0),
+  engagementSeconds: real('engagement_seconds').notNull().default(0),
+  syncedAt: text('synced_at').notNull(),
+  syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
+  createdAt: text('created_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_ga_page_metrics_grain').on(table.projectId, table.windowKey, table.pagePath),
+  index('idx_ga_page_metrics_order').on(table.projectId, table.windowKey, table.views),
+  index('idx_ga_page_metrics_run').on(table.syncRunId),
+  check('chk_ga_page_metrics_window', sql`${table.windowKey} IN ('7d', '30d', '90d', '180d')`),
+  check('chk_ga_page_metrics_counts', sql`${table.sessions} >= 0 AND ${table.activeUsers} >= 0 AND ${table.views} >= 0 AND ${table.engagementSeconds} >= 0`),
+])
+
+/** Common Crawl domain ranks and derived 0..100 authority scores. */
+export const backlinkDomainRanks = sqliteTable('backlink_domain_ranks', {
+  domain: text('domain').notNull(),
+  releaseId: text('release_id').notNull(),
+  rank: integer('rank'),
+  harmonicCentrality: real('harmonic_centrality'),
+  domainAuthority: integer('domain_authority'),
+  fetchedAt: text('fetched_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.domain, table.releaseId] }),
+  index('idx_backlink_domain_ranks_release').on(table.releaseId),
 ])

@@ -14,6 +14,10 @@ import type { VisibilitySelectionState } from './measurement-view-url.js'
 
 export type QueryWorkspace = 'tracked' | 'research'
 
+export function queryWorkspaceFromSearch(workspace: unknown, discovery: boolean): QueryWorkspace {
+  return workspace === 'research' || (discovery && workspace === undefined) ? 'research' : 'tracked'
+}
+
 /** The plan-derived overview surface, or `unresolved` while neither plan read has landed. */
 export type ProjectScopeSurface = AdvancedMeasurementSurface | 'unresolved'
 
@@ -112,6 +116,7 @@ export function projectScopeSlot(input: ProjectScopeSlotInput): ProjectScopeSlot
     case 'local':
     case 'backlinks':
     case 'history':
+    case 'opportunities':
       return input.scoped && input.surface === 'advanced-overview' ? { kind: 'project-wide' } : { kind: 'none' }
     // The embedded client Queries tab lists a simple project's queries, and Journeys
     // (visitors and agent requests) is project-wide evidence: neither has a scope.
@@ -120,6 +125,7 @@ export function projectScopeSlot(input: ProjectScopeSlotInput): ProjectScopeSlot
     case 'portfolio':
     case 'seo-data':
     case 'journeys':
+    case 'competitors':
       return { kind: 'none' }
     default: {
       const unhandled: never = tab

@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import { gbpLocalPostsRoutes } from './gbp-local-posts.js'
 import { type SQL, isNotNull, eq, and, desc, sql, inArray } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import type { ZodType } from 'zod'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
   parseDecimalInteger,
@@ -22,9 +23,10 @@ import {
   isNegativeReviewRating,
   resolveNegativeReviewMaxStars,
   gscSubmitSitemapsRequestDtoSchema,
-  gscPerformanceOrderBySchema, reportMonthSchema,
+  gscPerformanceOrderBySchema, gscPositionBandSchema, GscPositionBands, reportMonthSchema,
   GSC_AI_START_DATE, GSC_AI_PAGES_DEFAULT_LIMIT, GscAiPagesSorts, gscAiPagesQuerySchema, GSC_DASHBOARD_MAX_DAYS, GscReportScopes, GscReportTypes, GscReportDimensions,
-  gscReportTextParamsSchema, gscReportValidationError, isGscPlatformProperty, type GscReportDto,
+  gscAiPerformanceTextParamsSchema, gscReportTextParamsSchema, gscReportValidationError, isGscPlatformProperty,
+  type GscAiPerformanceDto, type GscReportDto,
   formatIsoDateInTimeZone,
   linearTrend,
   calendarDateRange,
@@ -51,16 +53,20 @@ import {
   OutcomeStatuses,
   RunKinds,
   RunStatuses,
+  latestPageInspections,
+  lostIndexing,
   parseRichResultIssues,
   parseRichResultTypes,
 } from '@canonry/canonry-contracts'
 import { buildRichResultIssues } from './gsc-rich-result-issues.js'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import { computeGscPeriodComparison, type GscComparisonBasis } from './gsc-period-comparison.js'
+import { readGscAiPerformance } from './gsc-ai-performance.js'
+import { readGscGenerativeAi } from './gsc-generative-ai.js'
 import { readGscReport } from './gsc-report.js'
 import { readGscAiPages, readGscSurfaces } from './gsc-surfaces.js'
 import { parseGbpMetricsDays, readGbpDailyMetrics } from './gbp-daily-metrics.js'
-import { buildGbpSummary } from './gbp-summary.js'
+import { buildGbpSummary, computeFreshness } from './gbp-summary.js'
 import {
   mergeGscDailyTotalsWithFallback, readGscDailyTotals,
   readGscQueryTotalsPage,
@@ -315,6 +321,30 @@ function isOnProjectDomain(url: string, projectDomain: string): boolean {
   const urlHost = hostOf(url)
   const projectHost = hostOf(projectDomain)
   return urlHost !== null && projectHost !== null && urlHost === projectHost
+}
+
+/**
+ * The addresses that bulk indexing sends to Google, newest inspections first.
+ * Coverage counts pages, but Google is asked about addresses: two queries of
+ * one path can be two real pages, so only http and https are merged here.
+ */
+function unindexedAddresses(allInspections: (typeof gscUrlInspections.$inferSelect)[], domain: string) {
+  const latestByUrl = new Map<string, typeof allInspections[number]>()
+  for (const row of allInspections) {
+    const key = row.url.replace(/^http:\/\//, 'https://')
+    const existing = latestByUrl.get(key)
+    if (!existing || (existing.url.startsWith('http://') && row.url.startsWith('https://'))) latestByUrl.set(key, row)
+  }
+  // Site migrations and domain properties can leave inspections on other hosts.
+  const projectDomain = normalizeProjectDomain(domain)
+  const indexingUrls: string[] = []
+  let skippedOtherHost = 0
+  for (const row of latestByUrl.values()) {
+    if (row.indexingState === 'INDEXING_ALLOWED') continue
+    if (isOnProjectDomain(row.url, projectDomain)) indexingUrls.push(row.url)
+    else skippedOtherHost++
+  }
+  return { indexingUrls, skippedOtherHost }
 }
 
 /**
@@ -1219,15 +1249,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       requireAdminSession(request)
       requirePaidReadScope(request, [], 'Live Search Console reports require full-instance authority.')
       const project = resolveProject(app.db, request.params.name)
-      const parsed = gscReportTextParamsSchema.safeParse(request.query)
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0]!
-        throw validationError(`Invalid Search Console report ${issue.path.join('.') || 'parameters'}: ${issue.message}`)
-      }
       const {
         startDate, endDate, siteUrl: platform, scope = GscReportScopes.generativeAi, view,
         type = GscReportTypes.web, dimension = GscReportDimensions.date, limit = 100, offset = 0,
-      } = parsed.data
+      } = parseGscReportParams(gscReportTextParamsSchema, request.query)
       assertForwardRange(startDate, endDate)
       if (scope === GscReportScopes.generativeAi && startDate < GSC_AI_START_DATE) {
         throw validationError(`Generative AI data starts on ${GSC_AI_START_DATE}. Choose a later start date.`)
@@ -1249,6 +1274,24 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       } catch (err) {
         throw gscErrorToAppError(err, 'Failed to read Search Console performance', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
       }
+    },
+  )
+
+  // The same report as every sync saves it, for the website the project follows.
+  app.get<{ Params: { name: string }; Querystring: Record<string, unknown> }>(
+    '/projects/:name/google/gsc/ai-performance', async (request): Promise<GscAiPerformanceDto> => {
+      const project = resolveProject(app.db, request.params.name)
+      const {
+        window = 'all', startDate, endDate, scope = GscReportScopes.generativeAi, type = GscReportTypes.web,
+        dimension = GscReportDimensions.page, limit = 100, offset = 0,
+      } = parseGscReportParams(gscAiPerformanceTextParamsSchema, request.query)
+      assertForwardRange(startDate, endDate)
+      const problem = gscReportValidationError({ scope, type, dimension })
+      if (problem) throw validationError(problem)
+      // Every saved day includes those past the last one with search data.
+      const latest = window === 'all' ? null : readLatestGscDataDate(app.db, project.id)
+      const range = resolveGscRequestWindow(window, latest, gscToday(), startDate, endDate)
+      return readGscAiPerformance(app.db, project.id, range, { scope, type, dimension, limit, offset })
     },
   )
 
@@ -1634,6 +1677,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       // the same UI/CLI parity reason as the fit: a percentage derived in a
       // chart component is invisible to an agent.
       periodComparison,
+      // An unbounded window has not read the earliest day. It starts with it.
+      generativeAi: readGscGenerativeAi(app.db, project.id, windowStart, windowEnd, earliestDataDate ?? daily[0]?.date ?? null),
     }
   })
 
@@ -1818,6 +1863,66 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     }
   })
 
+  // GET /projects/:name/google/gsc/query-pages
+  //
+  // One row per query and page over the window. Only the page-dimensioned table knows which page was
+  // shown, so the rows are never added up into a query or property total.
+  app.get<{
+    Params: { name: string }
+    Querystring: { startDate?: string; endDate?: string; window?: string; query?: string; page?: string; position?: string; limit?: string; offset?: string }
+  }>('/projects/:name/google/gsc/query-pages', async (request) => {
+    const project = resolveProject(app.db, request.params.name)
+    const { startDate, endDate, query, page, limit, offset } = request.query
+    assertForwardRange(startDate, endDate)
+    const band = request.query.position === undefined ? null : gscPositionBandSchema.safeParse(request.query.position)
+    if (band && !band.success) {
+      throw validationError(`position must be one of: ${gscPositionBandSchema.options.join(', ')}`)
+    }
+    const window = resolveGscRequestWindow(
+      parseWindow(request.query.window), readLatestGscDataDate(app.db, project.id), gscToday(), startDate, endDate,
+    )
+
+    const conditions = [eq(gscSearchData.projectId, project.id)]
+    if (window.startDate) conditions.push(sql`${gscSearchData.date} >= ${window.startDate}`)
+    if (window.endDate) conditions.push(sql`${gscSearchData.date} <= ${window.endDate}`)
+    if (query) conditions.push(sql`${gscSearchData.query} LIKE ${'%' + escapeLikePattern(query) + '%'} ESCAPE '\\'`)
+    if (page) conditions.push(sql`${gscSearchData.page} LIKE ${'%' + escapeLikePattern(page) + '%'} ESCAPE '\\'`)
+
+    const limitVal = Math.max(gscPageInteger(limit, 'limit', 500), 1)
+    const offsetVal = Math.max(gscPageInteger(offset, 'offset', 0), 0)
+    const place = sql<number>`CASE WHEN SUM(${gscSearchData.impressions}) > 0
+      THEN SUM(CAST(${gscSearchData.position} AS REAL) * ${gscSearchData.impressions}) / SUM(${gscSearchData.impressions})
+      ELSE AVG(CAST(${gscSearchData.position} AS REAL)) END`
+    const inBand = !band ? undefined
+      : band.data === GscPositionBands['beyond-10'] ? sql`${place} > 10`
+        : sql`${place} <= ${band.data === GscPositionBands['top-3'] ? 3 : 10}`
+    const pairs = app.db
+      .select({
+        query: gscSearchData.query,
+        page: gscSearchData.page,
+        clicks: sql<number>`COALESCE(SUM(${gscSearchData.clicks}), 0)`.as('clicks_sum'),
+        impressions: sql<number>`COALESCE(SUM(${gscSearchData.impressions}), 0)`.as('impressions_sum'),
+        position: place.as('place'),
+        days: sql<number>`COUNT(DISTINCT ${gscSearchData.date})`.as('days_seen'),
+      })
+      .from(gscSearchData)
+      .where(and(...conditions))
+      .groupBy(gscSearchData.query, gscSearchData.page)
+      .having(inBand)
+      .as('pairs')
+    const rows = app.db.select().from(pairs)
+      .orderBy(desc(pairs.clicks), desc(pairs.impressions), pairs.query, pairs.page)
+      .limit(limitVal).offset(offsetVal).all()
+    const totalMatching = app.db.select({ total: sql<number>`COUNT(*)` }).from(pairs).get()?.total ?? 0
+
+    return {
+      rows: rows.map(row => ({ ...row, ctr: row.impressions > 0 ? row.clicks / row.impressions : 0 })),
+      totalMatching,
+      truncated: offsetVal + rows.length < totalMatching,
+      window,
+    }
+  })
+
   // POST /projects/:name/google/gsc/inspect
   app.post<{
     Params: { name: string }
@@ -1947,6 +2052,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const newest = (...where: SQL[]) => app.db
       .select({
         url: gscUrlInspections.url,
+        indexingState: gscUrlInspections.indexingState,
         crawlTime: gscUrlInspections.crawlTime,
         richResultIssues: gscUrlInspections.richResultIssues,
         inspectedAt: sql<string>`MAX(${gscUrlInspections.inspectedAt})`,
@@ -1955,7 +2061,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       .where(and(eq(gscUrlInspections.projectId, project.id), ...where))
       .groupBy(gscUrlInspections.url)
       .all()
-    return buildRichResultIssues(newest(), newest(isNotNull(gscUrlInspections.richResultIssues)))
+    return buildRichResultIssues(newest(), newest(isNotNull(gscUrlInspections.richResultIssues)), project.canonicalDomain)
   })
 
   // GET /projects/:name/google/gsc/deindexed
@@ -2011,7 +2117,6 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   app.get<{ Params: { name: string } }>('/projects/:name/google/gsc/coverage', async (request) => {
     const project = resolveProject(app.db, request.params.name)
 
-    // Get the latest inspection per URL
     const allInspections = app.db
       .select()
       .from(gscUrlInspections)
@@ -2019,34 +2124,14 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       .orderBy(desc(gscUrlInspections.inspectedAt))
       .all()
 
-    // Normalize http:// → https:// so both variants collapse into one entry.
-    // Prefer the https inspection; fall back to http if that's all we have.
-    const canonicalUrl = (url: string) => url.replace(/^http:\/\//, 'https://')
-
-    const latestByUrl = new Map<string, typeof allInspections[number]>()
-    const historyByUrl = new Map<string, typeof allInspections>()
-    for (const row of allInspections) {
-      const key = canonicalUrl(row.url)
-      const existing = latestByUrl.get(key)
-      if (!existing) {
-        latestByUrl.set(key, row)
-      } else if (existing.url.startsWith('http://') && row.url.startsWith('https://')) {
-        // Prefer the https variant even if the http one was seen first
-        latestByUrl.set(key, row)
-      }
-      const history = historyByUrl.get(key)
-      if (history) {
-        history.push(row)
-      } else {
-        historyByUrl.set(key, [row])
-      }
-    }
+    const pages = [...latestPageInspections(allInspections, project.canonicalDomain).values()]
+    const { indexingUrls } = unindexedAddresses(allInspections, project.canonicalDomain)
 
     const indexedUrls: typeof allInspections = []
     const notIndexedUrls: typeof allInspections = []
     let lastInspectedAt: string | null = null
 
-    for (const [, row] of latestByUrl) {
+    for (const { latest: row } of pages) {
       if (row.indexingState === 'INDEXING_ALLOWED') {
         indexedUrls.push(row)
       } else {
@@ -2064,24 +2149,17 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       currentState: string | null
       transitionDate: string
     }> = []
-    for (const [url, history] of historyByUrl) {
-      if (history.length < 2) continue
-      const latest = history[0]!
-      const previous = history[1]!
-      if (
-        previous.indexingState === 'INDEXING_ALLOWED' &&
-        latest.indexingState !== 'INDEXING_ALLOWED'
-      ) {
-        deindexedUrls.push({
-          url,
-          previousState: previous.indexingState,
-          currentState: latest.indexingState,
-          transitionDate: latest.inspectedAt,
-        })
-      }
+    for (const page of pages) {
+      if (!lostIndexing(page)) continue
+      deindexedUrls.push({
+        url: page.latest.url,
+        previousState: page.previous?.indexingState ?? null,
+        currentState: page.latest.indexingState,
+        transitionDate: page.latest.inspectedAt,
+      })
     }
 
-    const total = latestByUrl.size
+    const total = pages.length
     const indexed = indexedUrls.length
     const notIndexed = notIndexedUrls.length
 
@@ -2153,6 +2231,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       lastSyncedAt,
       indexed: indexedUrls.map(formatRow),
       notIndexed: notIndexedUrls.map(formatRow),
+      indexingUrls,
       deindexed: deindexedUrls,
       reasonGroups,
     }
@@ -2505,30 +2584,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         .orderBy(desc(gscUrlInspections.inspectedAt))
         .all()
 
-      const latestByUrl = new Map<string, typeof allInspections[number]>()
-      for (const row of allInspections) {
-        if (!latestByUrl.has(row.url)) {
-          latestByUrl.set(row.url, row)
-        }
-      }
-
-      // Inspection history accumulates hosts the Indexing API will not accept:
-      // URLs from a previous domain the project has since migrated off, and
-      // subdomains that a `sc-domain:` property legitimately reports. Skip them
-      // here rather than letting the canonical-domain check below reject the
-      // whole batch — one stale row must not make this endpoint unusable.
-      const gatherDomain = normalizeProjectDomain(project.canonicalDomain)
-      const unindexedUrls: string[] = []
-      let skippedOtherHost = 0
-      for (const [url, row] of latestByUrl) {
-        if (row.indexingState === 'INDEXING_ALLOWED') continue
-        if (!isOnProjectDomain(url, gatherDomain)) {
-          skippedOtherHost += 1
-          continue
-        }
-        unindexedUrls.push(url)
-      }
-
+      const { indexingUrls: unindexedUrls, skippedOtherHost } = unindexedAddresses(allInspections, project.canonicalDomain)
       if (unindexedUrls.length === 0) {
         const remediation = `If the sitemap has not been inspected recently, inspect it from the project's Search Console section first. From the CLI: \`canonry google inspect-sitemap ${shellQuote(project.name)}\`.`
         throw validationError(
@@ -3341,6 +3397,16 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     }
 
     const metricRows = readGbpDailyMetrics(app.db, { projectId: project.id, locationNames })
+    const dailyMetrics = metricRows.map((r) => ({ metric: r.metric, date: r.date, value: r.value }))
+    const freshness = computeFreshness(dailyMetrics, today)
+    const window28Rows = freshness.dataThroughDate
+      ? readGbpDailyMetrics(app.db, {
+          projectId: project.id,
+          locationNames,
+          endDate: freshness.dataThroughDate,
+          days: 56,
+        })
+      : []
     const keywordRows = app.db.select().from(gbpKeywordImpressions)
       .where(and(eq(gbpKeywordImpressions.projectId, project.id), inArray(gbpKeywordImpressions.locationName, locationNames))).all()
     const placeActionRows = app.db.select().from(gbpPlaceActions)
@@ -3373,7 +3439,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       locationName,
       locationCount: locationNames.length,
       asOfDate: today,
-      dailyMetrics: metricRows.map((r) => ({ metric: r.metric, date: r.date, value: r.value })),
+      dailyMetrics,
+      window28DailyMetrics: window28Rows.map((r) => ({ metric: r.metric, date: r.date, value: r.value })),
       keywords: keywordRows.map((r) => ({ valueCount: r.valueCount ?? null, valueThreshold: r.valueThreshold ?? null })),
       placeActions: placeActionRows.map((r) => ({ placeActionType: r.placeActionType, providerType: r.providerType ?? null })),
       lodging: [...latestLodgingByLocation.values()],
@@ -3459,6 +3526,13 @@ function reviewIdentity(review: { locationName: string; reviewerName: string | n
   const created = review.createTime === null ? Number.NaN : Date.parse(review.createTime)
   if (!reviewer || !Number.isFinite(created)) return null
   return `${review.locationName}\n${reviewer}\n${Math.floor(created / 1000)}`
+}
+
+function parseGscReportParams<Params>(schema: ZodType<Params>, query: Record<string, unknown>): Params {
+  const parsed = schema.safeParse(query)
+  if (parsed.success) return parsed.data
+  const issue = parsed.error.issues[0]!
+  throw validationError(`Invalid Search Console report ${issue.path.join('.') || 'parameters'}: ${issue.message}`)
 }
 
 /** Large decimal page bounds mean all rows or a page beyond the end. */

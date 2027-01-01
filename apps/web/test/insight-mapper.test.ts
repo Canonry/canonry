@@ -31,7 +31,7 @@ test('keeps each active query with its provider, direction, evidence and best av
     makeInsightDto({ id: 'gap', type: 'opportunity', recommendation: undefined, cause: undefined }),
   ])
   expect(insights).toMatchObject([
-    { id: 'ins_1', tone: 'negative', actionLabel: 'Re-submit to index', detail: 'rival.com now cited instead',
+    { id: 'ins_1', tone: 'negative', actionLabel: 'Regression', nextStep: 'Re-submit to index', detail: 'rival.com now cited instead',
       affectedPhrases: [{ query: 'roof repair phoenix', provider: 'chatgpt', citationState: 'lost', siteCitation: true }] },
     { id: 'new', tone: 'positive', actionLabel: 'Gain', detail: 'new content',
       affectedPhrases: [{ query: 'solar quotes', provider: 'gemini', citationState: 'emerging', siteCitation: true }] },

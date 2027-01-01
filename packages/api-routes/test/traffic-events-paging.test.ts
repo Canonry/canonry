@@ -23,8 +23,8 @@ describe('traffic events paging, filters and groups', () => {
   let app: ReturnType<typeof Fastify>
 
   const hour = (h: number) => `2026-10-01T${String(h).padStart(2, '0')}:00:00.000Z`
-  function crawler(h: number, botId: string, path: string, hits = 1, status = 200, sourceId = 'source') {
-    db.insert(crawlerEventsHourly).values({ projectId: 'project', sourceId, tsHour: hour(h), botId, operator: 'Op', verificationStatus: 'verified', pathNormalized: path, status, hits, createdAt: now, updatedAt: now }).run()
+  function crawler(h: number, botId: string, path: string, hits = 1, status = 200, sourceId = 'source', verificationStatus = 'verified', operator = 'Op') {
+    db.insert(crawlerEventsHourly).values({ projectId: 'project', sourceId, tsHour: hour(h), botId, operator, verificationStatus, pathNormalized: path, status, hits, createdAt: now, updatedAt: now }).run()
   }
   function userFetch(h: number, botId: string, path: string, hits = 1) {
     db.insert(aiUserFetchEventsHourly).values({ projectId: 'project', sourceId: 'source', tsHour: hour(h), botId, operator: 'OpenAI', verificationStatus: 'verified', pathNormalized: path, status: 200, hits, createdAt: now, updatedAt: now }).run()
@@ -215,6 +215,37 @@ describe('traffic events paging, filters and groups', () => {
       { kind: 'crawler', status: 404, sourceId: 'second', hits: 3, rows: 1, firstHour: hour(1), lastHour: hour(1) },
       { kind: 'crawler', status: 200, sourceId: 'source', hits: 2, rows: 1, firstHour: hour(1), lastHour: hour(1) },
     ])
+  })
+
+  it('splits and narrows by company and by whether the bot is proven, and leaves people out of the proof', async () => {
+    crawler(1, 'gptbot', '/a', 5, 200, 'source', 'verified', 'OpenAI')
+    crawler(2, 'gptbot', '/.env', 2, 404, 'source', 'claimed_unverified', 'OpenAI')
+    crawler(3, 'claudebot', '/a', 3, 200, 'source', 'verified', 'Anthropic')
+    referral(4, 'ChatGPT', '/a', 7)
+
+    const split = (await read(`${window}&groupBy=operator,verification`)).json()
+    expect(split.groups.entries.map((group: { kind: string; operator: string; verification?: string; hits: number }) => [group.kind, group.operator, group.verification, group.hits])).toEqual([
+      ['ai-referral', 'OpenAI', undefined, 7],
+      ['crawler', 'OpenAI', 'verified', 5],
+      ['crawler', 'Anthropic', 'verified', 3],
+      ['crawler', 'OpenAI', 'claimed_unverified', 2],
+    ])
+
+    const company = (await read(`${window}&operator=OpenAI`)).json()
+    expect(company.filters.operator).toBe('OpenAI')
+    expect(company.totals).toMatchObject({ crawlerHits: 7, aiReferralHits: 7 })
+    expect(company.eventRows.total).toBe(3)
+
+    const unproven = (await read(`${window}&verification=claimed_unverified,unknown_ai_like`)).json()
+    expect(unproven.filters.verifications).toEqual(['claimed_unverified', 'unknown_ai_like'])
+    expect(unproven.totals).toMatchObject({ crawlerHits: 2, aiReferralHits: 0 })
+    expect(unproven.events.map((row: EventRow) => row.pathNormalized)).toEqual(['/.env'])
+
+    // A cursor belongs to its filters, these two included.
+    const cursor = encodeURIComponent((await read(`${window}&limit=1&operator=OpenAI`)).json().eventRows.nextCursor)
+    expect((await read(`limit=1&operator=OpenAI&cursor=${cursor}`)).statusCode).toBe(200)
+    expect((await read(`limit=1&cursor=${cursor}`)).statusCode).toBe(400)
+    expect((await read(`${window}&verification=maybe`)).statusCode).toBe(400)
   })
 
   it('leaves groups out unless asked, and refuses an unknown group field', async () => {

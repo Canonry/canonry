@@ -309,6 +309,7 @@ describe('canonry-mcp stdio', () => {
       ['apply-sitemap-selection', 'selections'],
       ['upsert-target', 'target'],
       ['rename-target', 'label'],
+      ['confirm-target-names', 'targetKeys'],
       ['merge-targets', 'mergedKeys'],
       ['exclude-target', 'targetKey'],
       ['rebind-target', 'discoveredUrl'],

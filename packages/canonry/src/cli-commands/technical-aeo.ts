@@ -163,10 +163,11 @@ const AGENT_READINESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['agent-readiness', 'run'],
-    usage: 'canonry agent-readiness run <project> [--sitemap-url <url>] [--max-pages <n>] [--max-edges <n>] [--max-depth <n>] [--site <domain>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--wait] [--format json]',
+    usage: 'canonry agent-readiness run <project> [--sitemap-url <url>] [--max-pages <n>] [--max-edges <n>] [--max-depth <n>] [--site <domain>...] [--expected-main-domain <domain>] [--check-dead-links] [--include-geo] [--no-agent-skills] [--wait] [--format json]',
     help: 'Start an Agent Readiness audit scan. No answer-engine provider is required. Without --max-pages the scan uses the project\'s saved page budget (canonry project update <project> --site-audit-max-pages <n|full>), else the full site, up to 50,000 pages. Without --site the scan covers the main domain plus the project\'s saved sites (canonry project update <project> --add-site-audit-domain <domain>); each --site names an owned domain to cover instead, and --site with the main domain alone scans just the main domain. The page budget is shared across the sites. --wait polls for up to 15 minutes, so a large full-site scan can outlast it; follow it with canonry agent-readiness progress <project> --run-id <id>. Dead-link checking is off unless --check-dead-links is set. Add --include-geo for location and service-area checks. Agent integration checks are on by default; use --no-agent-skills to disable them.',
     options: {
       'sitemap-url': stringOption(),
+      'expected-main-domain': stringOption(),
       limit: stringOption(),
       'max-pages': stringOption(),
       'max-edges': stringOption(),
@@ -180,7 +181,7 @@ const AGENT_READINESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async (input) => {
       const { technicalAeoRun } = await import('../commands/technical-aeo.js')
-      const usage = 'canonry agent-readiness run <project> [--sitemap-url <url>] [--max-pages <n>] [--max-edges <n>] [--max-depth <n>] [--site <domain>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--wait] [--format json]'
+      const usage = 'canonry agent-readiness run <project> [--sitemap-url <url>] [--max-pages <n>] [--max-edges <n>] [--max-depth <n>] [--site <domain>...] [--expected-main-domain <domain>] [--check-dead-links] [--include-geo] [--no-agent-skills] [--wait] [--format json]'
       const project = requireProject(input, 'agent-readiness.run', usage)
       await technicalAeoRun(project, {
         sitemapUrl: getString(input.values, 'sitemap-url'),
@@ -198,6 +199,7 @@ const AGENT_READINESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
         maxDepth: parseIntegerOption(input, 'max-depth', {
           command: 'agent-readiness.run', usage, message: '--max-depth must be an integer',
         }),
+        expectedMainDomain: getString(input.values, 'expected-main-domain'),
         sites: getStringArray(input.values, 'site'),
         checkDeadLinks: getBoolean(input.values, 'check-dead-links'),
         includeGeo: getBoolean(input.values, 'include-geo'),

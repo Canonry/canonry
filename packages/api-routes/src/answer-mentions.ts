@@ -2,12 +2,13 @@ import { and, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
   answerMentionsQuerySchema, answerProseForMentions, brandKeyFromText, compareText, compileBrandAliases,
-  competitorLabelFromDomain, hostOf, matchedAliasKeys, matcherMatchesText, normalizeCompetitorDomain, normalizeQueryText,
+  hostOf, matchedAliasKeys, matcherMatchesText, normalizeCompetitorDomain, normalizeQueryText,
   QueryClasses, RunKinds, RunStatuses, validationError, windowCutoff,
   type AnswerMentionsQuery, type AnswerMentionsResponse,
 } from '@canonry/canonry-contracts'
 import { measurementPlanVersions as versions, parseJsonColumn, queries, querySnapshots as snapshots, runs } from '@canonry/canonry-db'
 import { compileCompetitiveSignalResolver } from '@canonry/canonry-intelligence'
+import { readCompetitorNames } from './competitor-names.js'
 import { competitorWritesFromEntries, readStoredCompetitors } from './competitor-writes.js'
 import { notProbeRun, resolveProject, snapshotMentionObserver } from './helpers.js'
 import { readMarketCompetitorNames } from './market-competitor-names.js'
@@ -74,6 +75,7 @@ function readMentions(app: FastifyInstance, name: string, filters: AnswerMention
   const attribute = createSnapshotPlanAttributor(db, project.id)
   const ownHost = hostOf(project.canonicalDomain)
   const ownDomain = normalizeCompetitorDomain(project.canonicalDomain)
+  const competitorNames = readCompetitorNames(db, project.id)
   const competitorsFor = createRunCompetitorResolver(db, readStoredCompetitors(db, project.id),
     advanced ? readMarketCompetitorNames(db, project.id) : new Map())
   function competitors(version: string | null, execution: string | null, targets: string[]) {
@@ -84,11 +86,10 @@ function readMentions(app: FastifyInstance, name: string, filters: AnswerMention
     const identities = competitorWritesFromEntries(domains.map(domain => ({ domain, aliases: aliases.get(domain) ?? [] })))
       .filter(entry => entry.domain !== ownDomain)
     const resolver = compileCompetitiveSignalResolver(identities)
+    const named = identities.map(({ domain }) => ({ domain, name: competitorNames.of(domain), targetKey: null }))
     return (answerText: string) => {
       const matches = new Set(resolver.resolve({ answerText }).mentionedCompetitorDomains)
-      return identities.map(({ domain, aliases }) => ({
-        domain, name: aliases?.[0] ?? competitorLabelFromDomain(domain), targetKey: null, mentioned: matches.has(domain),
-      }))
+      return named.map(identity => ({ ...identity, mentioned: matches.has(identity.domain) }))
     }
   }
   const resolvers = new Map<string, ReturnType<typeof competitors>>()

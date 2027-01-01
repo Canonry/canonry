@@ -74,6 +74,14 @@ export const measurementV2TargetSchema = z.object({
   urlMatchers: z.array(measurementV2UrlMatcherSchema),
   /** An aliasless Target can be cited but never mentioned; the flag keeps that out of a 0% reading. */
   mentionNotApplicable: z.boolean(),
+  /**
+   * Set on every aliasless Target since a sitemap import leaves a name without
+   * the brand unconfirmed. An answer asked only for such Targets leaves both
+   * sides of a mention rate and is counted in `unattributed`. An aliasless
+   * Target of an earlier revision has no mark and withholds the whole rate, so
+   * the reports of those revisions read as before.
+   */
+  nameUnconfirmed: z.literal(true).optional(),
   /** Set only on a discovered Target. Rebinding preserves it, so history follows the identity. */
   discoveryIdentity: z.string().min(1).nullable(),
 }).strict()
@@ -469,7 +477,8 @@ export const measurementMetricValueSchema = z.discriminatedUnion('state', [
     denominator: z.number().int().positive().optional(),
     /**
      * Mention coverage only: answers left out of numerator and denominator
-     * because they could not be tied to one Property. Absent means none.
+     * because they could not be tied to one Property, or were asked only for
+     * Properties without a name that counts as a mention. Absent means none.
      */
     unattributed: z.number().int().positive().optional(),
     /**

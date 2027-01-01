@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 
 import { updateBingSettings } from '../../api.js'
 import { asyncHandler } from '../../lib/async-handler.js'
+import { Field, Fields } from '../shared/SettingRows.js'
 import { Button } from '../ui/button.js'
 
 /** Saves this server's own OAuth client from Bing Webmaster Tools. */
@@ -26,21 +27,21 @@ export function BingOAuthConfigForm({ redirectUri, onSaved }: { redirectUri: str
   }
 
   return (
-    <div className="space-y-3">
-      <p className="max-w-prose text-copy-14 text-secondary">
+    <div className="grid justify-items-start gap-5">
+      <p className="max-w-[640px] text-copy-14 text-secondary">
         In <a href="https://www.bing.com/webmasters/" target="_blank" rel="noopener noreferrer" className="text-link hover:underline">Bing Webmaster Tools</a>, open Settings, API Access, OAuth Client.{' '}
-        {redirectUri ? <>Register this redirect address: <code className="break-all text-copy-14-mono text-heading">{redirectUri}</code></> : 'Set publicUrl in config.yaml and restart Canonry first, to get the redirect address.'}
+        {redirectUri ? <>Register this redirect address: <code className="break-all font-mono text-primary">{redirectUri}</code></> : 'Set publicUrl in config.yaml and restart Canonry first, to get the redirect address.'}
       </p>
-      <div>
-        <label htmlFor={`${id}-id`} className="block text-label-13 text-secondary">Client ID</label>
-        <input id={`${id}-id`} className="setup-input mt-1 h-9 w-full" autoComplete="off" value={clientId} onChange={event => setClientId(event.target.value)} />
-      </div>
-      <div>
-        <label htmlFor={`${id}-secret`} className="block text-label-13 text-secondary">Client secret</label>
-        <input id={`${id}-secret`} type="password" className="setup-input mt-1 h-9 w-full" autoComplete="off" value={clientSecret} onChange={event => setClientSecret(event.target.value)} />
-      </div>
+      <Fields>
+        <Field label="Client ID" htmlFor={`${id}-id`}>
+          <input id={`${id}-id`} autoComplete="off" value={clientId} onChange={event => setClientId(event.target.value)} />
+        </Field>
+        <Field label="Client secret" htmlFor={`${id}-secret`}>
+          <input id={`${id}-secret`} type="password" autoComplete="off" value={clientSecret} onChange={event => setClientSecret(event.target.value)} />
+        </Field>
+      </Fields>
       {error && <p role="alert" className="text-copy-14 text-negative">{error}</p>}
-      <Button type="button" size="sm" disabled={!clientId.trim() || !clientSecret.trim() || saving} onClick={asyncHandler(save)}>{saving ? 'Saving…' : 'Save OAuth client'}</Button>
+      <Button type="button" size="lg" disabled={!clientId.trim() || !clientSecret.trim() || saving} onClick={asyncHandler(save)}>{saving ? 'Saving…' : 'Save OAuth client'}</Button>
     </div>
   )
 }

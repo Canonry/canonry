@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { SeoMarketRankingOutcomes, formatNumber, marketRankingBands, seoProfileInputSchema, type SeoCompetitorQuery, type SeoEvidenceQuery, type SeoKeywordGapQuery, type SeoMarketRankingCounts, type SeoMarketRankingQuery, type SeoMarketRankingRow, type SeoMarketRankingSummaryQuery, type SeoRankedKeywordQuery, type SeoRun, type SeoSyncInput } from '@canonry/canonry-contracts'
+import { SeoMarketRankingOutcomes, formatNumber, marketRankingBands, seoProfileForConnection, seoProfileInputSchema, type SeoCompetitorQuery, type SeoEvidenceQuery, type SeoKeywordGapQuery, type SeoMarketRankingCounts, type SeoMarketRankingQuery, type SeoMarketRankingRow, type SeoMarketRankingSummaryQuery, type SeoRankedKeywordQuery, type SeoRun, type SeoSyncInput } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError, type CliFormat } from '../cli-error.js'
 import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
-import { SeoTrendKinds, seoReconcileInputSchema, type SeoTrendsQuery, type TrendChange } from '@canonry/canonry-contracts'
+import { SeoTrendKinds, seoReconcileInputSchema, type SeoTrendPoint, type SeoTrends, type SeoTrendsQuery, type TrendChange } from '@canonry/canonry-contracts'
 
 export async function showSeoOperatorTask(id: string, format: CliFormat): Promise<void> {
   const value = await createApiClient().getSeoOperatorTask(id)
@@ -76,20 +76,38 @@ export async function showSeoProfile(project: string, id: string, format: CliFor
   for (const keyword of value.keywords) console.log(`Keyword: ${keyword}`)
 }
 
-export async function setSeoProfile(project: string, id: string, source: string, format: CliFormat): Promise<void> {
+export async function setSeoProfile(project: string, id: string, source: string, format: CliFormat, revision?: string): Promise<void> {
+  if (revision !== undefined && (!/^\d+$/.test(revision) || !Number.isSafeInteger(Number(revision)))) {
+    throw usageError('--expect-revision must be a non-negative integer')
+  }
   let input: unknown
   try { input = JSON.parse(readFileSync(source === '-' ? 0 : source, 'utf8')) }
   catch { throw usageError('SEO profile input must be a readable JSON file (or - for stdin).') }
   const parsed = seoProfileInputSchema.safeParse(input)
   if (!parsed.success) throw usageError(`Invalid SEO profile: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`)
-  const value = await createApiClient().putSeoProfile(project, id, parsed.data)
+  const value = await createApiClient().putSeoProfile(project, id, revision === undefined ? parsed.data : { profile: parsed.data, expectedRevision: Number(revision) })
   if (!printSeoJson(value, format)) console.log(`Saved ${value.name} (${value.id}) · revision ${value.revision}. No refresh started.`)
+}
+
+/** Move a saved profile to another source, keeping the rest of it. */
+export async function moveSeoProfile(project: string, id: string, connectionId: string, format: CliFormat): Promise<void> {
+  const client = createApiClient()
+  const [context, profile] = await Promise.all([client.getSeoContext(project), client.getSeoProfile(project, id)])
+  const connection = context.connections.find(item => item.id === connectionId)
+  if (!connection) throw usageError(`No SEO connection "${connectionId}". Available: ${context.connections.map(item => item.id).join(', ') || 'none'}.`)
+  const next = seoProfileForConnection(profile, connection)
+  if (!next) throw usageError(`"${connectionId}" cannot supply every report in this profile. It supplies: ${connection.capabilities.join(', ')}.`)
+  const value = await client.putSeoProfile(project, id, { profile: next, expectedRevision: profile.revision })
+  if (printSeoJson(value, format)) return
+  console.log(`${value.name} (${value.id}) now uses ${connection.label} · revision ${value.revision}. No refresh started.`)
+  if (value.rankings && profile.rankings && value.rankings.depth < profile.rankings.depth) console.log(`Result depth shortened from ${profile.rankings.depth} to ${value.rankings.depth}, the most this source checks.`)
 }
 
 export async function prepareSeoRefresh(project: string, profileId: string, format: CliFormat): Promise<void> {
   const value = await createApiClient().createSeoRefreshIntent(project, { profileId })
   if (printSeoJson(value, format)) return
   console.log(`Refresh: ${value.availability} · ${value.taskCount} tasks · profile ${value.profileId} revision ${value.profileRevision}`)
+  if (value.marketLocations?.length) console.log(`Search locations: ${value.marketLocations.map(item => `${item.label} (${item.code})`).join(', ')}`)
   if (value.reason) console.log(value.reason)
   console.log(`Expires: ${value.expiresAt}`)
   console.log(`Intent token: ${value.token}`)
@@ -126,6 +144,8 @@ export async function cancelSeoRun(project: string, id: string, format: CliForma
   if (!printSeoJson(value, format)) printSeoRun(value)
 }
 
+const TRAFFIC_LEFT_OUT = 'Estimated traffic is left out where the provider\'s site total is below the sum of its own listed searches.'
+
 export async function showSeoOverview(project: string, query: SeoEvidenceQuery, format: CliFormat): Promise<void> {
   const value = await createApiClient().getSeoOverview(project, query)
   if (printSeoJson(value, format)) return
@@ -133,8 +153,28 @@ export async function showSeoOverview(project: string, query: SeoEvidenceQuery, 
   if (value.status.reason) console.log(value.status.reason)
   if (value.latestRun) printSeoRun(value.latestRun)
   console.log(`Saved rows: ${value.keywordMetricsCount} keyword metrics · ${value.rankedKeywordCount} ranked keywords · ${value.domainIntelligenceCount} domain summaries · ${value.marketRankingCount} market rankings · ${value.competitorCount} competitors · ${value.keywordGapCount} keyword gaps`)
-  if (value.summary) console.log(`${value.summary.target.value}: ${value.summary.organicKeywords ?? 'Unavailable'} organic keywords · ${value.summary.inTop10 ?? 'Unavailable'} in top 10 · ${value.summary.estimatedOrganicTraffic ?? 'Unavailable'} estimated monthly traffic`)
+  if (value.summary) console.log(`${value.summary.target.value}: ${value.summary.organicKeywords ?? 'Unavailable'} organic keywords · ${value.summary.inTop10 ?? 'Unavailable'} in top 10 · ${value.summary.estimatedOrganicTraffic ?? 'Unavailable'} estimated monthly traffic · ${value.summary.estimatedOrganicTrafficValueUsd == null ? 'Unavailable' : `$${Math.round(value.summary.estimatedOrganicTrafficValueUsd).toLocaleString('en-US')}`} a month as ads`)
+  if (value.summary?.estimatedTrafficDisagrees) console.log(TRAFFIC_LEFT_OUT)
+  if (value.aiAnswers && value.aiAnswers.total > 0) {
+    console.log(`On Google and in AI answers: ${value.aiAnswers.total} tracked non-brand searches`)
+    console.log('Search\tGoogle position\tAI answers that mention you\tStanding')
+    for (const row of value.aiAnswers.items) console.log(`${row.keyword}\t${row.rankOrganic ?? 'Not found'}\t${row.mentionedCount} of ${row.answerCount}\t${row.standing}`)
+  }
+  if (value.resultsFeatures) console.log(`Also on the results page: ${value.resultsFeatures.map(item => `${item.feature} ${item.searchCount}`).join(' · ')}`)
+  if (value.topCompetitors) {
+    console.log('Competitor\tSame searches\tAhead of you')
+    for (const row of value.topCompetitors) console.log(`${row.label}\t${row.sharedSearches ?? 'Not available'}\t${row.aheadOfYou ?? 'Not available'}`)
+  }
+  if (value.demand) console.log(`Difficulty: ${value.demand.difficulty.easy} easy · ${value.demand.difficulty.medium} medium · ${value.demand.difficulty.hard} hard`)
   if (value.evidenceRunId) console.log(`Evidence run: ${value.evidenceRunId}`)
+}
+
+/** Readings from the sources used before a switch, apart from the current ones and with no change between them. */
+function printEarlierSources(value: SeoTrends, reading: (point: SeoTrendPoint) => string): void {
+  for (const source of value.earlierSources ?? []) {
+    console.log(`Earlier source: ${source.label ?? `${source.connectionId} (no longer connected)`}. Not comparable with the readings above.`)
+    for (const point of source.points) console.log(`${point.observedAt}\t${point.runId}\t${reading(point)}`)
+  }
 }
 
 export async function showSeoTrends(project: string, query: SeoTrendsQuery, format: CliFormat): Promise<void> {
@@ -145,6 +185,7 @@ export async function showSeoTrends(project: string, query: SeoTrendsQuery, form
   if (value.target) console.log(`Target: ${value.target.value} · ${value.target.includeSubdomains ? 'includes subdomains' : 'exact host'}`)
   if (value.kind === SeoTrendKinds.market) console.log(`Google · market locations · ${value.languageCode}`)
   else if (value.locationCode !== null) console.log(`Google · location ${value.locationCode} · ${value.languageCode}`)
+  if (value.source) console.log(`Source: ${value.source.label ?? `${value.source.connectionId} (no longer connected)`}`)
   if (value.kind === SeoTrendKinds.ranked && value.keyword) console.log(`Search: ${value.keyword}`)
   if (value.points.length === 0) {
     console.log('No comparable saved observations in this window.')
@@ -160,19 +201,24 @@ export async function showSeoTrends(project: string, query: SeoTrendsQuery, form
     printChange('Change in page 1 queries', value.changes.page1)
     console.log('Observed at\tRefresh ID\tPage 1')
     for (const point of value.points) console.log(`${point.observedAt}\t${point.runId}\t${display(point.page1)}`)
+    printEarlierSources(value, point => String(display(point.page1)))
     return
   }
   if (value.kind === SeoTrendKinds.ranked) {
     printChange('Change in organic position', value.changes.rankOrganic ?? null)
     console.log('Observed at\tRefresh ID\tOrganic position')
     for (const point of value.points) console.log(`${point.observedAt}\t${point.runId}\t${display(point.rankOrganic ?? null)}`)
+    printEarlierSources(value, point => String(display(point.rankOrganic ?? null)))
     return
   }
   printChange('Change in ranked searches', value.changes.organicKeywords)
   printChange('Change in top-10 rankings', value.changes.inTop10)
   printChange('Change in estimated organic traffic', value.changes.estimatedOrganicTraffic)
-  console.log('Observed at\tRefresh ID\tRanked searches\tIn the top 10\tEstimated organic traffic')
-  for (const point of value.points) console.log(`${point.observedAt}\t${point.runId}\t${display(point.organicKeywords)}\t${display(point.inTop10)}\t${display(point.estimatedOrganicTraffic)}`)
+  console.log('Observed at\tRefresh ID\tRanked searches\tIn the top 10\tEstimated organic traffic\tTop 3\t4-10\t11-20\t21+')
+  const reading = (point: SeoTrendPoint) => `${display(point.organicKeywords)}\t${display(point.inTop10)}\t${point.estimatedTrafficDisagrees ? 'Left out' : display(point.estimatedOrganicTraffic)}\t${display(point.positionBands?.top3 ?? null)}\t${display(point.positionBands?.pos4To10 ?? null)}\t${display(point.positionBands?.pos11To20 ?? null)}\t${display(point.positionBands?.pos21Plus ?? null)}`
+  for (const point of value.points) console.log(`${point.observedAt}\t${point.runId}\t${reading(point)}`)
+  printEarlierSources(value, reading)
+  if ([...value.points, ...(value.earlierSources ?? []).flatMap(source => source.points)].some(point => point.estimatedTrafficDisagrees)) console.log(TRAFFIC_LEFT_OUT)
 }
 
 export async function showSeoKeywordMetrics(project: string, query: SeoEvidenceQuery, format: CliFormat): Promise<void> {
@@ -180,6 +226,11 @@ export async function showSeoKeywordMetrics(project: string, query: SeoEvidenceQ
   // Keep paging and the selected run even for an empty JSONL page.
   if (printSeoJson(value, format)) return
   console.log(`Keyword metrics · run ${value.runId ?? 'none'} · ${value.items.length} of ${value.total} rows · offset ${value.offset}`)
+  if (value.monthlyDemand) {
+    const { points, searchCount, totalSearchCount } = value.monthlyDemand
+    console.log(`Volume by month · ${searchCount} of ${totalSearchCount} searches have every month`)
+    for (const point of points) console.log(`${point.year}-${String(point.month).padStart(2, '0')}\t${formatNumber(point.searchVolume)}`)
+  }
   for (const row of value.items) console.log(`${row.keyword}\tVolume ${row.searchVolume === null ? 'Not available' : formatNumber(row.searchVolume)}\tDifficulty ${row.keywordDifficulty === null ? 'Not available' : `${row.keywordDifficulty}/100`}\t${row.provenance.provider} · ${row.provenance.locationCode}/${row.provenance.languageCode} · ${row.provenance.collectedAt}`)
 }
 
@@ -197,6 +248,7 @@ export async function showSeoRankedKeywords(project: string, query: SeoRankedKey
   if (value.bandCounts) {
     console.log(`Bands: Top 3 ${value.bandCounts.top3} · 4-10 ${value.bandCounts.pos4To10} · 11-20 ${value.bandCounts.pos11To20} · 21+ ${value.bandCounts.pos21Plus}`)
   }
+  if (value.comparedWith && value.moveCounts) console.log(`Since ${value.comparedWith.observedAt}: ${value.moveCounts.up} up · ${value.moveCounts.down} down · ${value.moveCounts.same} the same`)
   if (query.includePages && value.pages) {
     console.log(`Ranking pages (${value.pages.length}${value.totalPages !== undefined && value.totalPages > value.pages.length ? ` of ${value.totalPages}` : ''}):`)
     for (const page of value.pages) {
@@ -206,7 +258,7 @@ export async function showSeoRankedKeywords(project: string, query: SeoRankedKey
   }
   for (const row of value.items) {
     const tracked = row.trackedInAiVisibility ? ' [AI Visibility]' : ''
-    console.log(`${row.keyword}${tracked}\tOrganic rank ${row.rankOrganic ?? 'Not available'}\tVolume ${row.searchVolume === null ? 'Not available' : formatNumber(row.searchVolume)}\t${row.url ?? 'URL unavailable'}\t${row.provenance.provider} · ${row.provenance.locationCode}/${row.provenance.languageCode} · ${row.provenance.collectedAt}`)
+    console.log(`${row.keyword}${tracked}\tOrganic rank ${row.rankOrganic ?? 'Not available'}${row.previousRank == null ? '' : ` (was ${row.previousRank})`}\tVolume ${row.searchVolume === null ? 'Not available' : formatNumber(row.searchVolume)}${row.searchConsole === undefined ? '' : `\tSearch Console ${row.searchConsole ? `${formatNumber(row.searchConsole.clicks)} clicks, shown ${formatNumber(row.searchConsole.impressions)} times` : 'none'}`}\t${row.url ?? 'URL unavailable'}\t${row.provenance.provider} · ${row.provenance.locationCode}/${row.provenance.languageCode} · ${row.provenance.collectedAt}`)
   }
 }
 

@@ -50,7 +50,7 @@ async function harness(providers = ['openai', 'gemini']) {
     { id: 'branded', projectId: 'northstar', query: 'is Northstar reliable', createdAt: AT },
   ]).run()
   const preview = async (name = 'northstar') => app.inject({ method: 'GET', url: `/api/v1/projects/${name}/run-preview`, headers: { authorization: `Bearer ${READ}` } })
-  const launch = async () => app.inject({ method: 'POST', url: '/api/v1/projects/northstar/runs', payload: {}, headers: { authorization: `Bearer ${WRITE}` } })
+  const launch = async (payload: Record<string, unknown> = {}) => app.inject({ method: 'POST', url: '/api/v1/projects/northstar/runs', payload, headers: { authorization: `Bearer ${WRITE}` } })
   return { app, db, preview, launch, dispatched, requestErrors, setAvailable: (value: string[]) => { available = value } }
 }
 
@@ -61,7 +61,14 @@ describe('stored manual sweep preview', () => {
     expect(response.statusCode, response.body).toBe(200)
     const body = runPreviewDtoSchema.parse(response.json())
     expect(body).toEqual({
+      previewToken: expect.stringMatching(/^[a-f0-9]{64}$/),
       mode: 'simple', revision: null, queryCount: 3, assignmentCount: null,
+      plannedQueries: expect.arrayContaining([
+        { id: 'generic-a', query: 'best nearby service' },
+        { id: 'generic-b', query: 'find a local service' },
+        { id: 'branded', query: 'is Northstar reliable' },
+      ]),
+      unassignedQueries: [],
       queryClasses: [
         { queryClass: 'non-brand', queryCount: 2, assignmentCount: null },
         { queryClass: 'branded', queryCount: 1, assignmentCount: null },
@@ -80,7 +87,7 @@ describe('stored manual sweep preview', () => {
     expect(db.select().from(runs).all()).toEqual([])
     expect(db.select().from(auditLog).all()).toEqual([])
     expect(dispatched).toEqual([])
-    const started = await launch()
+    const started = await launch({ previewToken: body.previewToken })
     expect(started.statusCode, started.body).toBe(201)
     expect(started.json()).toMatchObject({ location: HARBOR_CONTEXT.label, kind: RunKinds['answer-visibility'] })
     expect(dispatched).toEqual([started.json().id])
@@ -116,10 +123,19 @@ describe('stored manual sweep preview', () => {
     db.insert(measurementPlans).values({ projectId: 'northstar', activeVersionId: 'v4', createdAt: AT, updatedAt: AT }).run()
     // Advanced measures frozen assignments even after the live query library changes.
     db.delete(queries).where(eq(queries.projectId, 'northstar')).run()
+    db.insert(queries).values([
+      { id: 'q-nearby', projectId: 'northstar', query: 'homes near harbor', createdAt: AT },
+      { id: 'q-extra', projectId: 'northstar', query: 'harbor movers', createdAt: AT },
+    ]).run()
     const response = await preview()
     expect(response.statusCode, [response.body, ...requestErrors].join('\n')).toBe(200)
     const body = response.json<RunPreviewDto>()
     expect(body).toMatchObject({ mode: 'advanced', revision: 4, queryCount: 2, assignmentCount: 3, requestCount: 4, expectedRequestCount: 4, canStart: true })
+    expect(body.plannedQueries).toEqual([
+      { id: 'q-brand', query: 'northstar reviews' },
+      { id: 'q-nearby', query: 'homes near harbor' },
+    ])
+    expect(body.unassignedQueries).toEqual([{ id: 'q-extra', query: 'harbor movers' }])
     expect(body.engines).toContainEqual({ provider: 'constructor', models: [], requestCount: 1, expectedRequestCount: 1, available: true })
     expect(body.queryClasses).toEqual([
       { queryClass: 'non-brand', queryCount: 1, assignmentCount: 1 },
@@ -133,6 +149,55 @@ describe('stored manual sweep preview', () => {
     expect(describeMeasurementExecutionIdentity(row.measurementExecutionIdentity!)).toBe('constructor, gemini on gemini-2.5-flash, openai on gpt-5')
     expect(parseMeasurementRunManifestV1(row.measurementManifest).expectedSlots).toHaveLength(4)
     expect(row.location).toBeNull()
+  })
+
+  it('refuses stale Advanced approval before dispatch when another operator publishes more requests', async () => {
+    const { db, preview, launch, dispatched } = await harness()
+    const full = measurementPlanV2Fixture()
+    const first = measurementPlanV2Fixture({
+      executionNodes: full.executionNodes.map(node => ({ ...node, context: { ...node.context, providers: ['openai'] }, expectedSnapshots: 1 })),
+      compiledChecksum: 'd'.repeat(64),
+    })
+    for (const [revision, plan] of [[4, first], [5, full]] as const) {
+      db.insert(measurementPlanVersions).values({
+        id: 'v' + revision, projectId: 'northstar', revision, schemaVersion: 2, canonicalJson: canonicalMeasurementPlanV2Json(plan),
+        checksum: String(revision).repeat(64), compiledChecksum: plan.compiledChecksum, createdAt: AT,
+      }).run()
+    }
+    db.insert(measurementPlans).values({ projectId: 'northstar', activeVersionId: 'v4', createdAt: AT, updatedAt: AT }).run()
+    const reviewed = (await preview()).json<RunPreviewDto>()
+    expect(reviewed).toMatchObject({ revision: 4, requestCount: 2, canStart: true })
+
+    db.update(measurementPlans).set({ activeVersionId: 'v5' }).where(eq(measurementPlans.projectId, 'northstar')).run()
+    const stale = await launch({ previewToken: reviewed.previewToken })
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason: 'run-preview-changed' } } })
+    expect(db.select().from(runs).all()).toEqual([])
+    expect(dispatched).toEqual([])
+
+    const refreshed = (await preview()).json<RunPreviewDto>()
+    expect(refreshed).toMatchObject({ revision: 5, requestCount: 4, canStart: true })
+    const accepted = await launch({ previewToken: refreshed.previewToken })
+    expect(accepted.statusCode).toBe(201)
+    expect(dispatched).toEqual([accepted.json().id])
+    expect(db.select().from(runs).get()?.measurementPlanVersionId).toBe('v5')
+  })
+
+  it('protects Simple approval against changed availability and location fan-out', async () => {
+    const { preview, launch, dispatched, setAvailable } = await harness()
+    setAvailable(['openai'])
+    const { previewToken } = (await preview()).json<RunPreviewDto>()
+    const expanded = await launch({ previewToken, allLocations: true })
+    expect(expanded.statusCode).toBe(400)
+    expect(expanded.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    setAvailable(['openai', 'gemini'])
+    const changed = await launch({ previewToken })
+    expect(changed.statusCode).toBe(409)
+    expect(changed.json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason: 'run-preview-changed' } } })
+    expect(dispatched).toEqual([])
+    setAvailable(['openai'])
+    expect((await launch({ previewToken })).statusCode).toBe(201)
+    expect(dispatched).toHaveLength(1)
   })
 
   it('blocks an edited, unpublished Advanced draft in both the preview and launch instead of running the Simple library', async () => {

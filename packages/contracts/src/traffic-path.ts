@@ -225,6 +225,40 @@ export function classifyTrafficPath(pathNormalized: string | null | undefined): 
   return TrafficPathClasses.content
 }
 
+/** What a missing address was, so a list of them says which are worth fixing. */
+export const MissingPathKinds = {
+  /** A page people or bots expected to read. */
+  page: 'page',
+  /** A picture, a script, or a small file bots and browsers ask every site for. */
+  siteFile: 'site-file',
+  /** Someone looking for passwords, backups or an admin login. */
+  probe: 'probe',
+} as const
+
+export type MissingPathKind = (typeof MissingPathKinds)[keyof typeof MissingPathKinds]
+
+const PROBE_EXTENSIONS = new Set(['bak', 'backup', 'conf', 'config', 'env', 'ini', 'key', 'log', 'old', 'orig', 'pem', 'save', 'sql', 'sqlite', 'swp', 'yaml', 'yml'])
+const PROBE_SEGMENTS = new Set([
+  'actuator', 'adminer.php', 'cgi-bin', 'config.php', 'id_rsa', 'info.php', 'phpinfo.php', 'phpmyadmin', 'phpunit',
+  'server-status', 'wlwmanifest.xml', 'wp-admin', 'wp-config.php', 'wp-login.php', 'xmlrpc.php',
+])
+const PROBE_BACKUP = /^(?:backup|database|db|dump|wp-config)(?:[-_.].*)?\.(?:7z|gz|php.*|rar|sql.*|tar|tgz|zip)$/
+const HABIT_FILES = new Set(['ads.txt', 'app-ads.txt', 'favicon.ico', 'humans.txt', 'security.txt', 'sellers.json'])
+
+/** Reads what a missing address was from the address alone. It names what was asked for, never who asked. */
+export function classifyMissingPath(path: string | null | undefined): MissingPathKind {
+  const segments = pathWithoutQuery((path ?? '').trim()).toLowerCase().split('/').filter(Boolean)
+  const name = segments.at(-1) ?? ''
+  if (segments[0] === '.well-known' || HABIT_FILES.has(name)) return MissingPathKinds.siteFile
+  const extension = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : ''
+  if (segments.some((segment) => segment.startsWith('.') || PROBE_SEGMENTS.has(segment))
+    || PROBE_EXTENSIONS.has(extension) || PROBE_BACKUP.test(name)) return MissingPathKinds.probe
+  const pathClass = classifyTrafficPath(path)
+  return pathClass === TrafficPathClasses.asset || pathClass === TrafficPathClasses.robots || pathClass === TrafficPathClasses.sitemap || name === 'feed'
+    ? MissingPathKinds.siteFile
+    : MissingPathKinds.page
+}
+
 export function emptyCrawlerSegments(): TrafficCrawlerSegments {
   return { content: 0, sitemap: 0, robots: 0, asset: 0, other: 0 }
 }

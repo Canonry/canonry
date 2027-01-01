@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { TrafficEventKinds, TrafficPathClasses, VerificationStatuses, type TrafficEventEntry } from '@canonry/canonry-contracts'
+import { TrafficEventKinds, TrafficPathClasses, VerificationStatuses, WEB_BOT_AUTH_MANIFEST_PREFIX, type TrafficEventEntry } from '@canonry/canonry-contracts'
 
 import {
   bucketForChartClick,
@@ -8,6 +8,7 @@ import {
   filterTrafficEvents,
   identityOf,
   pathOf,
+  verificationLabel,
   verificationOf,
   type TrafficEventFilters,
 } from '../src/lib/traffic-event-filter.js'
@@ -23,10 +24,12 @@ const crawler = {
 const robots = {
   ...crawler, tsHour: '2026-05-07T22:00:00.000Z', operator: 'Anthropic', botId: 'ClaudeBot',
   pathNormalized: '/robots.txt', pathClass: TrafficPathClasses.robots, status: 404, verificationStatus: VerificationStatuses.verified,
+  verificationManifests: [{ manifestId: 'anthropic-crawler-ips', manifest: null, hits: 1 }],
 }
 const userFetch = {
   ...base, kind: TrafficEventKinds['ai-user-fetch'], botId: 'ChatGPT-User',
   pathNormalized: '/blog/post', status: 204, verificationStatus: VerificationStatuses.verified,
+  verificationManifests: [{ manifestId: `${WEB_BOT_AUTH_MANIFEST_PREFIX}https://example.com:key`, manifest: null, hits: 1 }],
 }
 const ai = {
   ...referral, kind: TrafficEventKinds['ai-referral'], product: 'ChatGPT', tsHour: midnight,
@@ -44,12 +47,12 @@ const defaults: TrafficEventFilters = {
 describe('filterTrafficEvents', () => {
   test('an unfiltered list shows each source identity and path, with claims only for bot traffic', () => {
     const rows = filterTrafficEvents(events, defaults, 'hour')
-    expect(rows.map(event => [identityOf(event), pathOf(event), verificationOf(event)])).toEqual([
-      ['GPTBot', '/sitemap.xml', VerificationStatuses.claimed_unverified],
-      ['ClaudeBot', '/robots.txt', VerificationStatuses.verified],
-      ['ChatGPT-User', '/blog/post', VerificationStatuses.verified],
-      ['ChatGPT', '/blog/post', null],
-      ['Instagram', '/sitemap.xml', null],
+    expect(rows.map(event => [identityOf(event), pathOf(event), verificationOf(event), verificationLabel(event)])).toEqual([
+      ['GPTBot', '/sitemap.xml', VerificationStatuses.claimed_unverified, 'Not proven'],
+      ['ClaudeBot', '/robots.txt', VerificationStatuses.verified, 'Yes'],
+      ['ChatGPT-User', '/blog/post', VerificationStatuses.verified, 'Yes, signed'],
+      ['ChatGPT', '/blog/post', null, ''],
+      ['Instagram', '/sitemap.xml', null, ''],
     ])
   })
 

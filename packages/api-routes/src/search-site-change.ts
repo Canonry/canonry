@@ -4,8 +4,8 @@ import { operationInProgress, RunKinds, RunStatuses } from '@canonry/canonry-con
 import {
   bingCoverageSnapshots, bingCrawlStats, bingInboundLinks, bingLinkedPages, bingLinkSyncs, bingKeywordStats, bingPageStats, bingQueryStats,
   bingSiteSnapshots, bingSitemaps, bingTrafficDaily, bingUrlInspections,
-  gscAiPageMonths, gscAiPageReads, gscSurfaceCoverage, gscSurfaceDailyTotals, gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals,
-  gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs, storedSearchSites,
+  gscAiPageMonths, gscAiPageReads, gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals, gscReportBreakdowns,
+  gscSearchData, gscSitemaps, gscSurfaceCoverage, gscSurfaceDailyTotals, gscUrlInspections, projects, runs, sitemapListSyncs, storedSearchSites,
 } from '@canonry/canonry-db'
 import { moveConnectionHistory } from './connection-history.js'
 import { writeAuditLog } from './helpers.js'
@@ -16,7 +16,7 @@ type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]
 const searchSites = {
   google: {
     connection: 'gsc',
-    tables: [gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks, gscSurfaceDailyTotals, gscSurfaceCoverage, gscAiPageMonths, gscAiPageReads, gscUrlInspections, gscCoverageSnapshots, gscSitemaps],
+    tables: [gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks, gscSurfaceDailyTotals, gscSurfaceCoverage, gscReportBreakdowns, gscAiPageMonths, gscAiPageReads, gscUrlInspections, gscCoverageSnapshots, gscSitemaps],
     runs: [RunKinds['gsc-sync'], RunKinds['inspect-sitemap']],
   },
   bing: {

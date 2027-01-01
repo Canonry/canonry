@@ -670,7 +670,8 @@ for (const { label, saved, expectedPages } of [
     expect(db.select().from(siteCrawlRunRequests).where(eq(siteCrawlRunRequests.runId, calls[0]!.runId)).get()).toMatchObject({
       projectId: 'proj_site_audit',
       effectiveOptions: {
-        schemaVersion: 4,
+        schemaVersion: 5,
+        mainDomain: 'example.com',
         sitemapUrl: null,
         maxPages: expectedPages,
         // Unattended crawls set no edge budget; the engine derives it.

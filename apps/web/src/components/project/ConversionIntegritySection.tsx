@@ -424,28 +424,28 @@ function runtimeSummary(contract: ConversionTrackingContract): string {
 }
 
 const FINDING_LABELS: Record<ConversionTrackingFindingCode, string> = {
-  'ads-connection-missing': 'Google Ads connection is available',
-  'ads-conversion-action-missing': 'Google Ads conversion action exists and is enabled',
-  'ads-goal-missing': 'Google Ads goal includes the conversion action',
-  'ads-goal-not-biddable': 'Google Ads goal is available for bidding',
-  'ads-action-not-primary': 'Google Ads action is primary',
-  'gtm-connection-missing': 'Tag Manager connection is available',
-  'gtm-live-graph-missing': 'Tag Manager configuration is available',
-  'gtm-tag-missing': 'Required Tag Manager tag exists',
-  'gtm-tag-unrecognized': 'Tag Manager tag type is supported',
-  'gtm-tag-paused': 'Tag Manager tag is active',
-  'gtm-trigger-missing': 'Required Tag Manager trigger is linked',
-  'gtm-variable-missing': 'Required Tag Manager variable is linked',
-  'gtm-event-mismatch': 'Tag Manager event matches the declaration',
-  'gtm-hostname-mismatch': 'Tag Manager host matches the production site',
-  'gtm-value-mapping-missing': 'Conversion value mapping is present',
-  'gtm-transaction-id-mapping-missing': 'Transaction ID mapping is present',
-  'gtm-currency-mapping-missing': 'Currency mapping is present',
-  'gtm-conversion-id-mismatch': 'Google conversion ID matches',
-  'gtm-conversion-label-mismatch': 'Google conversion label matches',
-  'runtime-event-not-observed': 'Website event was observed',
-  'runtime-gtm-not-observed': 'Tag Manager firing was observed',
-  'runtime-ads-not-observed': 'Google Ads conversion was observed',
+  'ads-connection-missing': 'Google Ads connection',
+  'ads-conversion-action-missing': 'Google Ads conversion action availability',
+  'ads-goal-missing': 'Conversion action in Google Ads goal',
+  'ads-goal-not-biddable': 'Google Ads goal eligibility for bidding',
+  'ads-action-not-primary': 'Primary action setting in Google Ads',
+  'gtm-connection-missing': 'Tag Manager connection',
+  'gtm-live-graph-missing': 'Live Tag Manager configuration',
+  'gtm-tag-missing': 'Required Tag Manager tag',
+  'gtm-tag-unrecognized': 'Tag Manager tag type support',
+  'gtm-tag-paused': 'Tag Manager tag activation',
+  'gtm-trigger-missing': 'Tag Manager trigger link',
+  'gtm-variable-missing': 'Tag Manager variable link',
+  'gtm-event-mismatch': 'Tag Manager event match',
+  'gtm-hostname-mismatch': 'Tag Manager production host match',
+  'gtm-value-mapping-missing': 'Conversion value mapping',
+  'gtm-transaction-id-mapping-missing': 'Transaction ID mapping',
+  'gtm-currency-mapping-missing': 'Currency mapping',
+  'gtm-conversion-id-mismatch': 'Google conversion ID match',
+  'gtm-conversion-label-mismatch': 'Google conversion label match',
+  'runtime-event-not-observed': 'Website event',
+  'runtime-gtm-not-observed': 'Tag Manager firing',
+  'runtime-ads-not-observed': 'Google Ads conversion',
 }
 
 function findingPresentation(finding: ConversionTrackingIntegrityFindingDto): { label: string; tone: MetricTone; outcome: string } {
@@ -836,7 +836,7 @@ export function ConversionIntegritySection({
         ) : null}
         {workspace.contract ? (
           <>
-            <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2 xl:grid-cols-4">
+            <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2 wide:grid-cols-4">
               <div>
                 <dt className="text-label-12-strong normal-case text-muted">Website event</dt>
                 <dd className="mt-1 text-label-14-strong text-heading">{workspace.contract.eventName}</dd>
@@ -901,7 +901,7 @@ export function ConversionIntegritySection({
                       <td><ToneBadge tone={item.tone}>{item.outcome}</ToneBadge></td>
                       <td>
                         <details>
-                          <summary className="cursor-pointer text-label-13 text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+                          <summary className="cursor-pointer py-2 text-label-13 text-secondary hover:text-heading focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
                             Diagnostic details<span className="sr-only"> for {item.label}</span>
                           </summary>
                           <p className="mt-2 break-words text-copy-14 text-secondary">Related item: {finding.subject}</p>

@@ -1,5 +1,11 @@
 import { z } from 'zod'
-import { brandKeyFromText, compileBrandAliases, matcherMatchesText, type BrandAliasMatcher } from './brand-matching.js'
+import {
+  brandKeyFromText,
+  compileBrandAliases,
+  matcherMatchesText,
+  prepareQueryMatchText,
+  type BrandAliasMatcher,
+} from './brand-matching.js'
 import { normalizeQueryText } from './query-normalize.js'
 
 /**
@@ -33,7 +39,11 @@ export type QueryClassFilter = z.infer<typeof queryClassFilterSchema>
 
 export interface QueryClassifier {
   readonly matcher: BrandAliasMatcher
-  /** `branded` when an approved brand alias appears in the query as complete adjacent words. */
+  /**
+   * `branded` when an approved brand alias appears in the query as complete
+   * adjacent words. Read case-free (`prepareQueryMatchText`), as the query's
+   * identity is, so every spelling of one query gets one class.
+   */
   classify(queryText: string | null | undefined): QueryClass
 }
 
@@ -58,7 +68,7 @@ export function compileQueryClassifier(brandNames: readonly string[]): QueryClas
   return {
     matcher,
     classify(queryText) {
-      return matcherMatchesText(matcher, queryText) ? 'branded' : 'non-brand'
+      return matcherMatchesText(matcher, prepareQueryMatchText(queryText)) ? 'branded' : 'non-brand'
     },
   }
 }

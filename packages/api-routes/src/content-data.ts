@@ -720,6 +720,8 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
   const ourCitedRate = citationBase === 0 ? 0 : citedCount / citationBase
   const recentMissRate = citationBase === 0 ? 0 : 1 - ourCitedRate
   return {
+    ...(citationBase > 0 ? { citationAnswers: { checked: citationBase, citing: citedCount } } : {}),
+    ...mostCitedCompetitor(opts.competitorSet, competitorTally),
     query: opts.query,
     gscPage: opts.gsc?.page ?? null,
     gscPosition: opts.gsc ? opts.gsc.position : null,
@@ -738,6 +740,16 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
     citedSurfaceDomains: Array.from(citedSurfaceTally.entries()).map(([domain, citationCount]) => ({ domain, citationCount })),
     runsOfHistory: sweeps.size,
   }
+}
+
+/** The competitor cited in the most answers. A tie goes to the first in the stored order, which is by domain. */
+function mostCitedCompetitor(competitors: ReadonlySet<string>, answersByDomain: ReadonlyMap<string, number>): Pick<CandidateQuery, 'mostCitedCompetitor'> {
+  let most: { domain: string; answers: number } | undefined
+  for (const domain of competitors) {
+    const answers = answersByDomain.get(domain) ?? 0
+    if (answers > (most?.answers ?? 0)) most = { domain, answers }
+  }
+  return most ? { mostCitedCompetitor: most } : {}
 }
 
 function findMatchingDomain(candidate: string, domains: ReadonlySet<string>): string | undefined {

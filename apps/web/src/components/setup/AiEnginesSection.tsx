@@ -8,15 +8,17 @@ import { CDP_PROVIDER_NAME, normalizeProviderName } from '../../lib/ai-visibilit
 import { asyncHandler } from '../../lib/async-handler.js'
 import { engineAgentPrompt } from '../../lib/engine-agent-prompt.js'
 import { asksAiApps, connectionRoutes, isAnswerService, isConnected, isOpenRouterConnection, setupEngineOrder } from '../../lib/setup-engines.js'
+import { cn } from '../../lib/utils.js'
 import type { ProviderStatusVm } from '../../view-models.js'
 import { ProjectEngineSettingsSection } from '../project/ProjectEngineSettingsSection.js'
 import { ProviderConfigForm } from '../settings/ProviderConfigForm.js'
 import { PROVIDER_CONNECTION_TEST_COPY, ProviderConnectionTestLine } from '../settings/ProviderConnectionTest.js'
 import { CopyPrompt } from '../shared/CopyPrompt.js'
-import { DisclosureRow } from '../shared/DisclosureRow.js'
 import { EngineMark } from '../shared/EngineMark.js'
+import { Fold } from '../shared/Fold.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { OpenRouterModelPicker } from '../shared/OpenRouterModelPicker.js'
+import { TickBox } from '../shared/SettingRows.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { Button } from '../ui/button.js'
 import type { AiEngineSetup } from './use-ai-engine-setup.js'
@@ -62,8 +64,8 @@ export function AiEnginesSection({ engines, headingLevel, separated = false }: {
   separated?: boolean
 }) {
   const Heading = headingLevel
-  const headingClassName = headingLevel === 'h3' ? 'text-heading-16 text-heading' : 'text-heading-20 text-heading'
-  const rule = separated ? ' border-b border-default pb-6 mb-6' : ''
+  const headingClassName = headingLevel === 'h3' ? 'text-heading-16 text-primary' : 'text-heading-18 text-primary'
+  const rule = separated ? ' border-b border-(--line-row) pb-6 mb-6' : ''
   const {
     providerReadiness,
     providerReadinessFailed,
@@ -72,7 +74,7 @@ export function AiEnginesSection({ engines, headingLevel, separated = false }: {
 
   if (!engines.isAdmin) {
     return (
-      <section aria-labelledby="setup-provider-heading" className={`space-y-2${rule}`}>
+      <section aria-labelledby="setup-provider-heading" className={`space-y-3${rule}`}>
         <div className="flex flex-wrap items-center gap-3">
           <Heading id="setup-provider-heading" className={headingClassName}>AI engines</Heading>
           {providerReadinessFailed ? null : (
@@ -93,9 +95,8 @@ export function AiEnginesSection({ engines, headingLevel, separated = false }: {
         ) : null}
         <Button
           type="button"
-          variant="ghost"
-          size="sm"
-          className={SETUP_TOUCH_TARGET}
+          variant="outline"
+          size="lg"
           disabled={engines.projectReadinessFetching}
           onClick={engines.refreshProjectReadiness}
         >
@@ -108,7 +109,7 @@ export function AiEnginesSection({ engines, headingLevel, separated = false }: {
   return <EngineChoices engines={engines} Heading={Heading} headingClassName={headingClassName} rule={rule} />
 }
 
-const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
+const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)'
 
 /**
  * Every engine to pick from, and one form for the picked one. Gemini is open
@@ -129,13 +130,13 @@ function EngineChoices({ engines, Heading, headingClassName, rule }: { engines: 
     <section aria-labelledby="setup-provider-heading" className={`space-y-5${rule}`}>
       <div>
         <Heading id="setup-provider-heading" className={headingClassName}>Connect an AI engine</Heading>
-        <p className="mt-1 text-copy-14 text-secondary">{providerReadiness === true ? 'Add more here at any time.' : 'One is enough to start.'}</p>
+        <p className="mt-1 text-copy-15 text-secondary">{providerReadiness === true ? 'Add more here at any time.' : 'One is enough to start.'}</p>
       </div>
       {connections.length === 0 ? (
-        <div className="space-y-2">
-          <p className="max-w-prose text-copy-14 text-secondary">AI engines could not be listed here. Open Settings to connect one, then check again.</p>
+        <div className="space-y-3">
+          <p className="max-w-prose text-copy-15 text-secondary">AI engines could not be listed here. Open Settings to connect one, then check again.</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" size="sm" asChild><Link to="/settings" target="_blank" rel="noopener noreferrer">Open provider settings</Link></Button>
+            <Button type="button" variant="outline" size="lg" asChild><Link to="/settings" target="_blank" rel="noopener noreferrer">Open provider settings</Link></Button>
             <RefreshConnections engines={engines} />
           </div>
         </div>
@@ -148,9 +149,9 @@ function EngineChoices({ engines, Heading, headingClassName, rule }: { engines: 
           {openProvider ? <ConnectionPanel key={openProvider.name} engines={engines} provider={openProvider} /> : null}
           {choosingChrome ? engines.chromeUnused ? <UseHere engines={engines} label={CHROME_LABEL} name={CDP_PROVIDER_NAME} /> : (
             <div className="space-y-3">
-              <p className="max-w-prose text-copy-14 text-secondary">Asks ChatGPT in a Chrome window on the computer that runs Canonry. No API key needed. Turn it on in Settings, then come back.</p>
+              <p className="max-w-prose text-copy-15 text-secondary">Asks ChatGPT in a Chrome window on the computer that runs Canonry. No API key needed. Turn it on in Settings, then come back.</p>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" size="sm" asChild><Link to="/settings" target="_blank" rel="noopener noreferrer">Open provider settings</Link></Button>
+                <Button type="button" variant="outline" size="lg" asChild><Link to="/settings" target="_blank" rel="noopener noreferrer">Open provider settings</Link></Button>
                 <RefreshConnections engines={engines} />
               </div>
             </div>
@@ -159,8 +160,8 @@ function EngineChoices({ engines, Heading, headingClassName, rule }: { engines: 
       )}
       <EngineStatus engines={engines} />
       {providerReadiness !== true && connections.length > 0 && shouldShowDashboardLocalAgentSetup() && engines.engineProject ? (
-        <DisclosureRow summary="Set up with your AI agent">
-          <div className="space-y-2">
+        <Fold summary="Set up with your AI agent">
+          <div className="space-y-3">
             <CopyPrompt
               compact
               title="Connect an engine with your agent"
@@ -173,14 +174,14 @@ function EngineChoices({ engines, Heading, headingClassName, rule }: { engines: 
             />
             <RefreshConnections engines={engines} />
           </div>
-        </DisclosureRow>
+        </Fold>
       ) : null}
     </section>
   )
 }
 
 function RefreshConnections({ engines }: { engines: AiEngineSetup }) {
-  return <Button type="button" variant="ghost" size="sm" className={SETUP_TOUCH_TARGET} onClick={engines.refreshConnections}>Refresh connections</Button>
+  return <Button type="button" variant="ghost" size="lg" onClick={engines.refreshConnections}>Refresh connections</Button>
 }
 
 function EngineTile({ label, inUse, open, focusRef, onToggle }: { label: string; inUse: boolean; open: boolean; focusRef?: React.Ref<HTMLButtonElement>; onToggle: () => void }) {
@@ -190,7 +191,7 @@ function EngineTile({ label, inUse, open, focusRef, onToggle }: { label: string;
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className={`inline-flex h-10 items-center gap-2 rounded-md border px-3 text-label-14 text-heading transition-colors hover:bg-surface-hover ${SETUP_TOUCH_TARGET} ${FOCUS_RING} ${open ? 'border-mono-400 bg-surface-hover' : 'border-default'}`}
+      className={cn('inline-flex h-10 items-center gap-2 rounded-lg border px-3.5 text-copy-15 text-primary transition-colors hover:bg-(--picked)', SETUP_TOUCH_TARGET, FOCUS_RING, open ? 'border-secondary bg-(--picked)' : 'border-(--line-control)')}
     >
       <EngineMark name={label} />
       <span>{label}{inUse ? <span className="sr-only">, connected</span> : null}</span>
@@ -258,7 +259,7 @@ function ConnectionPanel({ engines, provider }: { engines: AiEngineSetup; provid
     return (
       <div className="space-y-3">
         {ENGINE_GUIDANCE[name] ? (
-          <p className="max-w-prose text-copy-14 text-secondary">{ENGINE_GUIDANCE[name]}</p>
+          <p className="max-w-prose text-copy-15 text-secondary">{ENGINE_GUIDANCE[name]}</p>
         ) : null}
         {form}
         {alert}
@@ -267,23 +268,23 @@ function ConnectionPanel({ engines, provider }: { engines: AiEngineSetup; provid
   }
 
   const detail = service
-    ? name === 'dataforseo' ? "This login is for AI answers. SEO data keeps its own." : asksAiApps(provider) ? 'The answers people see in these apps, with one key.' : null
+    ? asksAiApps(provider) ? 'The answers people see in these apps, with one key.' : null
     : connected ? null : 'Models from OpenAI, Google, Anthropic and more, with one key. You choose the models next.'
   const choices = service ? (
     <ProfileChoices label={label} provider={provider} routes={routes} disabled={saving} onChange={setRoutes} />
   ) : connected ? <OpenRouterModels engines={engines} /> : null
   return (
     <div className="space-y-4">
-      {detail ? <p className="max-w-prose text-copy-14 text-secondary">{detail}</p> : null}
+      {detail ? <p className="max-w-prose text-copy-15 text-secondary">{detail}</p> : null}
       {connected ? null : form}
       {choices}
       {alert}
       {connected && service ? (
-        <Button type="button" size="sm" disabled={saving || !changed || (routes.length === 0 && engines.projectProviders.length <= savedRoutes.length)} onClick={asyncHandler(() => save({ add: routes, remove: savedRoutes }))}>
+        <Button type="button" size="lg" disabled={saving || !changed || (routes.length === 0 && engines.projectProviders.length <= savedRoutes.length)} onClick={asyncHandler(() => save({ add: routes, remove: savedRoutes }))}>
           {saving ? 'Saving…' : 'Save engines'}
         </Button>
       ) : null}
-      {connected ? <DisclosureRow summary="Change key">{form}</DisclosureRow> : null}
+      {connected ? <Fold summary="Change key">{form}</Fold> : null}
     </div>
   )
 }
@@ -305,9 +306,9 @@ function UseHere({ engines, label, name }: { engines: AiEngineSetup; label: stri
   }
   return (
     <div className="space-y-3">
-      <p className="max-w-prose text-copy-14 text-secondary">{label} is connected, but this project does not use it yet.</p>
+      <p className="max-w-prose text-copy-15 text-secondary">{label} is connected, but this project does not use it yet.</p>
       {error ? <p role="alert" className="text-copy-14 text-negative">{error}</p> : null}
-      <Button type="button" size="sm" disabled={saving} onClick={asyncHandler(add)}>{saving ? 'Saving…' : `Use ${label} here`}</Button>
+      <Button type="button" size="lg" disabled={saving} onClick={asyncHandler(add)}>{saving ? 'Saving…' : `Use ${label} here`}</Button>
     </div>
   )
 }
@@ -315,30 +316,36 @@ function UseHere({ engines, label, name }: { engines: AiEngineSetup; label: stri
 function ProfileChoices({ label, provider, routes, disabled, onChange }: { label: string; provider: ProviderStatusVm; routes: readonly string[]; disabled: boolean; onChange: (routes: readonly string[]) => void }) {
   return (
     <fieldset disabled={disabled}>
-      <legend className="mb-2 text-label-14 text-secondary">Check with this key</legend>
+      <legend className="mb-2 text-copy-15-strong text-primary">Check with this key</legend>
       <div className="flex flex-wrap gap-2">
         {(provider.profiles ?? []).map(profile => (
-          <label key={profile.route} title={profile.description} className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-default px-3 text-label-14 text-heading hover:bg-surface-hover ${SETUP_TOUCH_TARGET}`}>
-            <input type="checkbox" checked={routes.includes(profile.route)} onChange={event => onChange(event.target.checked ? [...routes, profile.route] : routes.filter(route => route !== profile.route))} />
+          <label key={profile.route} title={profile.description} className={cn('inline-flex h-10 cursor-pointer items-center gap-2.5 rounded-lg border border-(--line-control) px-3.5 text-copy-15 text-primary transition-colors hover:bg-(--picked)', SETUP_TOUCH_TARGET)}>
+            <TickBox checked={routes.includes(profile.route)} onChange={checked => onChange(checked ? [...routes, profile.route] : routes.filter(route => route !== profile.route))} />
             {asksAiApps(provider) ? <EngineMark name={profile.displayName} className="size-4" /> : null}
             {profile.displayName}
           </label>
         ))}
       </div>
-      <p className="mt-2 text-copy-13 text-secondary">{label} bills you for each answer: one for each query and choice.</p>
+      <p className="mt-2 text-copy-14 text-secondary">{label} bills you for each answer: one for each query and choice.</p>
     </fieldset>
   )
 }
 
 function OpenRouterModels({ engines }: { engines: AiEngineSetup }) {
   if (engines.openRouterCatalog) {
-    return <OpenRouterModelPicker inline catalog={engines.openRouterCatalog} selected={engines.projectProviders} onAdd={routes => engines.chooseEngines({ add: routes })} />
+    const waiting = engines.waitingEngineNames
+    return (
+      <div className="space-y-3">
+        {waiting.length > 0 ? <p className="text-copy-14 text-secondary">{waiting.join(', ')} will resume when reconnected. Their saved settings stay in place.</p> : null}
+        <OpenRouterModelPicker inline catalog={engines.openRouterCatalog} selected={engines.projectProviders} onRetry={engines.retryOpenRouterCatalog} onAdd={routes => engines.chooseEngines({ add: routes })} />
+      </div>
+    )
   }
   if (engines.openRouterCatalogPending) return <p role="status" className="text-copy-14 text-secondary">Loading OpenRouter models…</p>
   return (
     <div className="flex flex-wrap items-center gap-2">
       <p role="alert" className="text-copy-14 text-negative">Couldn't load OpenRouter's model list.</p>
-      <Button type="button" variant="outline" size="sm" onClick={engines.retryOpenRouterCatalog}>Retry</Button>
+      <Button type="button" variant="outline" size="lg" onClick={engines.retryOpenRouterCatalog}>Retry</Button>
     </div>
   )
 }
@@ -349,33 +356,33 @@ function EngineStatus({ engines }: { engines: AiEngineSetup }) {
   if (providerReadiness === undefined) return <p role="status" className="text-copy-14 text-secondary">Checking connected AI engines…</p>
   if (providerReadiness === false) return null
   return (
-    <div className="space-y-2 border-t border-default pt-4">
+    <div className="space-y-2 border-t border-(--line-row) pt-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <ToneBadge tone={connectionStatus.tone}>{connectionStatus.label}</ToneBadge>
-        <ul aria-label="Saved AI engines" className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-label-14">
+        <ul aria-label="Saved AI engines" className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-copy-15">
           {runnableApiProviders.map(provider => {
             const routed = isOpenRouterRoute(provider.name)
             const [engine, account] = (provider.displayName ?? provider.name).split(' via ')
             return (
               <li key={provider.name} className="flex min-w-0 gap-1.5" title={routed ? openRouterRouteModel(provider.name) : undefined}>
-                <span className="truncate text-heading">{engine}</span>
+                <span className="truncate text-primary">{engine}</span>
                 <span className="shrink-0 text-secondary">{account ?? engines.projectModel(provider.name) ?? provider.model ?? ''}</span>
               </li>
             )
           })}
-          {runnableApiProviders.length === 0 ? <li className="text-heading">{CHROME_LABEL}</li> : null}
+          {runnableApiProviders.length === 0 ? <li className="text-primary">{CHROME_LABEL}</li> : null}
         </ul>
         {runnableApiProviders.length === 0 ? <InfoTooltip text="ChatGPT in Chrome runs AI Visibility checks. Query Research needs an API provider." /> : null}
         {/* A test uses the saved connection, so it waits while one is being edited. */}
         {providerReadiness === true && connectionNames.length > 0 && !engines.providerFormVisible ? (
-          <Button type="button" variant="outline" size="sm" className={`ml-auto ${SETUP_TOUCH_TARGET}`} disabled={connectionTests.testing} aria-describedby={engines.connectionTestNotice ? engines.connectionTestNoticeId : undefined} onClick={connectionTests.test}>
+          <Button type="button" variant="outline" size="lg" className="ml-auto max-sm:ml-0" disabled={connectionTests.testing} aria-describedby={engines.connectionTestNotice ? engines.connectionTestNoticeId : undefined} onClick={connectionTests.test}>
             {connectionTests.testing
               ? PROVIDER_CONNECTION_TEST_COPY.testing
               : connectionNames.length > 1 ? PROVIDER_CONNECTION_TEST_COPY.testMany : PROVIDER_CONNECTION_TEST_COPY.testOne}
           </Button>
         ) : null}
       </div>
-      {engines.connectionTestNotice && !engines.providerFormVisible ? <p id={engines.connectionTestNoticeId} className="text-copy-13 text-secondary">{engines.connectionTestNotice}</p> : null}
+      {engines.connectionTestNotice && !engines.providerFormVisible ? <p id={engines.connectionTestNoticeId} className="text-copy-14 text-secondary">{engines.connectionTestNotice}</p> : null}
       <div role="status">
         {connectionTests.records.some(record => record !== undefined) ? (
           <ul aria-label={PROVIDER_CONNECTION_TEST_COPY.results} className="space-y-1">
@@ -394,9 +401,8 @@ function EngineStatus({ engines }: { engines: AiEngineSetup }) {
 export function ChangeEngines({ engines }: { engines: AiEngineSetup }) {
   if (!engines.canChangeEngines || !engines.engineProject) return null
   return (
-    <details className="mb-4">
-      <summary className="cursor-pointer py-2 text-label-14 text-link">Change engines</summary>
+    <Fold summary="Change engines" className="mb-4">
       <ProjectEngineSettingsSection project={engines.engineProject} onSave={engines.saveEngines} />
-    </details>
+    </Fold>
   )
 }

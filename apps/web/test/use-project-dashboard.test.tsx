@@ -139,30 +139,44 @@ describe('useProjectDashboard', () => {
     expect(paths.filter(path => /\/(?:queries|timeline)(?:\?|$)/.test(path)).length).toBe(evidenceReads)
   })
 
-  test('rotates evidence to the latest completed sibling group and excludes probes', async () => {
+  test('rotates evidence to the latest whole check, with every location and the history back to the check before', async () => {
+    const day = (month: number, date: number) => new Date(Date.UTC(2026, month - 1, date)).toISOString()
+    const asked = (id: string, createdAt: string) => ({ ...run(id, 'alpha', createdAt), queries: ['roof repair'] })
+    const generations = [
+      [run('old', 'alpha', day(1, 1)), run('probe', 'alpha', day(2, 1), 'probe')],
+      [run('new-a', 'alpha', day(3, 1)), run('new-b', 'alpha', day(3, 1)), run('probe', 'alpha', day(4, 1), 'probe')],
+      // Setup ran chosen queries before the first check. More sit between the checks and after the last one.
+      [asked('setup', '2025-12-30T00:00:00.000Z'), run('old-a', 'alpha', day(1, 1)), run('old-b', 'alpha', day(1, 1)), ...Array.from({ length: 20 }, (_, index) => asked(`asked-${index}`, day(2, index + 1))),
+        run('new-a', 'alpha', day(3, 1)), run('new-b', 'alpha', day(3, 1)), asked('asked-since', day(3, 5)),
+        { ...run('part-of-the-plan', 'alpha', day(3, 6)), measurementScope: { groupKeys: ['lake'] } }],
+      // Seven checks of three places are 21 runs.
+      Array.from({ length: 21 }, (_, index) => run(`place-${index}`, 'alpha', day(5, 1 + Math.floor(index / 3) * 2))),
+      // York was in the first two checks only. Leeds has been checked 24 times since.
+      [['York', 1], ['Leeds', 1], ['York', 3], ['Leeds', 3], ...Array.from({ length: 24 }, (_, index) => ['Leeds', 5 + index] as const)]
+        .map(([place, date]) => ({ ...run(`${place}-${date}`, 'alpha', day(7, date as number)), location: place })),
+    ]
+    // Then York is asked again, and its check is the project's newest too.
+    generations.push([...generations[4]!, { ...run('York-29', 'alpha', day(7, 29)), location: 'York' }])
+    // The site moved to an Advanced plan in June. Its checks are never compared with the ones from before.
+    const planned = (id: string, createdAt: string) => ({ ...run(id, 'alpha', createdAt), measurementPlanVersionId: 'plan-1' })
+    generations.push([run('simple', 'alpha', day(5, 1)), planned('advanced-1', day(6, 1)), planned('advanced-2', day(8, 1))])
     let generation = 0
     const paths: string[] = []
     const restoreFetch = installFetch(path => {
       paths.push(path)
-      if (/^\/api\/v1\/projects\/alpha\/runs/.test(path)) {
-        return jsonResponse(generation === 0
-          ? [
-              run('old', 'alpha', '2026-01-01T00:00:00.000Z'),
-              run('probe', 'alpha', '2026-02-01T00:00:00.000Z', 'probe'),
-            ]
-          : [
-              run('new-a', 'alpha', '2026-03-01T00:00:00.000Z'),
-              run('new-b', 'alpha', '2026-03-01T00:00:00.000Z'),
-              run('probe', 'alpha', '2026-04-01T00:00:00.000Z', 'probe'),
-            ])
-      }
+      if (/^\/api\/v1\/projects\/alpha\/runs/.test(path)) return jsonResponse(generations[generation])
       return standardResponse(path)
     })
     onTestFinished(restoreFetch)
     const { Wrapper, client } = makeWrapper()
     onTestFinished(() => client.clear())
-    const { result } = renderHook(() => useProjectDashboard('alpha', { evidence: true }), { wrapper: Wrapper })
+    const { result, rerender } = renderHook(
+      ({ place }: { place?: string }) => useProjectDashboard('alpha', { evidence: true, place }),
+      { initialProps: {}, wrapper: Wrapper },
+    )
 
+    // Nothing says there was no check until the runs are read.
+    expect(result.current.newestCheckAt).toBeUndefined()
     await waitForState(() => expect(result.current.latestVisibilityRevision).toBe('2026-01-01T00:00:00.000Z:old'))
     await waitForState(() => expect(paths.some(path => /\/runs\/old(?:\?|$)/.test(path))).toBe(true))
     generation = 1
@@ -174,6 +188,33 @@ describe('useProjectDashboard', () => {
       expect(paths.some(path => /\/runs\/new-b(?:\?|$)/.test(path))).toBe(true)
     })
     expect(paths.some(path => /\/runs\/probe(?:\?|$)/.test(path))).toBe(false)
+
+    const readsOf = async (next: number, revision: string, place?: string) => {
+      generation = next
+      paths.length = 0
+      rerender({ place })
+      await act(async () => { await result.current.refetch() })
+      await waitForState(() => expect(result.current.latestVisibilityRevision).toBe(revision))
+      await waitForState(() => expect(result.current.evidenceLoading).toBe(false))
+      const evidence = paths.slice(paths.findLastIndex(path => /\/timeline/.test(path)))
+      return { history: evidence[0]!.split('?')[1], answers: evidence.flatMap(path => path.match(/^\/api\/v1\/runs\/([^?]+)/)?.[1] ?? []) }
+    }
+    expect(await readsOf(2, `${day(3, 6)}:asked-since,new-a,new-b,part-of-the-plan`)).toEqual({ history: 'limit=26', answers: ['new-a', 'new-b', 'asked-since'] })
+    expect(result.current.firstCheckAt).toBe(day(1, 1))
+    expect(await readsOf(3, `${day(5, 13)}:place-18,place-19,place-20`)).toEqual({ history: 'limit=21', answers: ['place-18', 'place-19', 'place-20'] })
+    // One place reads its own newest check, however old, and the history back to the check it had before.
+    expect(await readsOf(4, `${day(7, 28)}:Leeds-28`)).toEqual({ history: 'limit=20', answers: ['Leeds-28'] })
+    expect(result.current.newestCheckAt).toBe(day(7, 28))
+    expect(await readsOf(4, `${day(7, 3)}:York-3`, 'york')).toEqual({ history: 'limit=28', answers: ['York-3'] })
+    expect(result.current.newestCheckAt).toBe(day(7, 3))
+    // Both read the same newest check. York's needs more history, so picking York reads again.
+    expect(await readsOf(5, `${day(7, 29)}:York-29`)).toEqual({ history: 'limit=20', answers: ['York-29'] })
+    paths.length = 0
+    rerender({ place: 'york' })
+    await waitForState(() => expect(paths.filter(path => /\/timeline/.test(path)).map(path => path.split('?')[1])).toEqual(['limit=27']))
+
+    await readsOf(6, `${day(8, 1)}:advanced-2`)
+    expect(result.current.firstCheckAt).toBe(day(6, 1))
   })
 
   test('refetching core state does not activate disabled optional queries', async () => {
@@ -256,7 +297,7 @@ describe('useProjectDashboard', () => {
     await act(async () => { await result.current.refetch() })
 
     expect(client.getQueryState(['project-dashboard-full', 'alpha-id', 'run-1', 'overview'])?.status).toBe('error')
-    expect(client.getQueryState(['project-dashboard-full', 'alpha-id', 'run-1', 'evidence'])?.status).toBe('error')
+    expect(client.getQueryState(['project-dashboard-full', 'alpha-id', 'run-1', null, 'evidence'])?.status).toBe('error')
     expect(result.current.overviewError).toBe(false)
     expect(result.current.evidenceError).toBe(false)
     expect(result.current.commandCenter?.project.name).toBe('alpha')

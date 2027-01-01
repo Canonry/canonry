@@ -1,5 +1,6 @@
-import { and, desc, eq, gte, inArray, or, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, lte, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
+import { ZodError } from 'zod'
 import {
   auditLog,
   competitors,
@@ -13,7 +14,7 @@ import {
 } from '@canonry/canonry-db'
 import {
   brandKeyFromText,
-  brandLabelFromDomain,
+  canonicalSimpleMeasurementDefinitionJson,
   CitedUrlCaptureStatuses,
   compareText as compareStoredIds,
   competitorIdentityAliases,
@@ -21,11 +22,18 @@ import {
   COMPETITOR_LANDSCAPE_COUNT_UNITS,
   COMPETITOR_LANDSCAPE_MODEL_GROUP_LIMIT,
   COMPETITOR_LANDSCAPE_OBSERVED_NAME_LIMIT,
+  COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT,
   hostOf,
+  isCitationStateMeasured,
   LATEST_RUN_ID,
+  notFound,
+  parseRunIdFilter,
+  parseInclusiveEndMs,
   parseStoredMeasurementPlanAnyVersion,
   parseWindow,
+  percentOf,
   POOLED_RUN_ID_LIMIT,
+  readCitationState,
   registrableDomain,
   RunKinds,
   RunStatuses,
@@ -40,14 +48,16 @@ import {
   type CompetitorIdentityInput,
   type CompetitorLandscapeModelComparison,
   type CompetitorLandscapeResponse,
+  type StoredCitationObservation,
 } from '@canonry/canonry-contracts'
 import {
   buildCompetitorLandscapeHistory,
+  storedDirectCompetitorDomains,
   type CompetitorLandscapeIdentity,
   type CompetitorLandscapeSurfaceClass,
   type ObservedShareFrame,
 } from '@canonry/canonry-intelligence'
-import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
+import { isScopedRun, notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { buildMentionShareInputs, observedCompetitorNames, projectQueryClassifier } from './mention-share-inputs.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
 import { draftRow, parseStoredAuthoring } from './measurement-draft-repo.js'
@@ -56,12 +66,18 @@ import { measurementRunCompleteness } from './measurement-run-completeness.js'
 import { classifyModelEvidence } from './model-evidence.js'
 import { createTargetMentionReader } from './measurement-report.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
+import { readCompetitorNames } from './competitor-names.js'
 import { readMarketCompetitorNames } from './market-competitor-names.js'
 import { marketPinsFromGroups, storedPlanPinGroups } from './plan-competitors.js'
 import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
+import { frozenSimpleDefinitions } from './simple-measurement-definitions.js'
+import { simpleSweeps } from './visibility-report.js'
+import { locationMatches } from './visibility-report-reader.js'
 
 type RawQuery = {
   window?: string
+  from?: string
+  to?: string
   groupKey?: string
   scope?: string
   provider?: string
@@ -71,6 +87,7 @@ type RawQuery = {
   location?: string
   runId?: string
   answers?: string
+  namedInstead?: string
 }
 
 export interface LandscapePin extends CompetitorLandscapeIdentity {
@@ -124,16 +141,33 @@ export function selectLandscapePopulation(
   selection?: LandscapePopulationSelection,
 ) {
   const project = resolveProject(app.db, projectName)
-  const cutoff = windowCutoff(parseWindow(filters.window))
+  const lowerBound = filters.from !== undefined
+    ? `${filters.from}T00:00:00.000Z`
+    : windowCutoff(parseWindow(filters.window))
+  const upperBoundMs = filters.to !== undefined ? parseInclusiveEndMs(filters.to) : null
+  if (filters.to !== undefined && upperBoundMs === null) {
+    throw validationError('Invalid "to" date. Expected a calendar date as YYYY-MM-DD.')
+  }
+  const upperBound = upperBoundMs !== null ? new Date(upperBoundMs).toISOString() : null
   const latestRunIds = filters.runId === LATEST_RUN_ID
     ? latestSweepRuns(app.db, project.id).map(run => run.id)
     : null
+  const namedRunIds = filters.runId === undefined || latestRunIds ? [] : parseRunIdFilter(filters.runId)
+  if (namedRunIds.length) {
+    // A check with one of its runs missing would read as a smaller check. Name the run instead, as the source list does.
+    const stored = new Set(app.db.select({ id: runs.id }).from(runs).where(and(
+      eq(runs.projectId, project.id), eq(runs.kind, RunKinds['answer-visibility']), inArray(runs.id, namedRunIds),
+    )).all().map(run => run.id))
+    const missing = namedRunIds.find(id => !stored.has(id))
+    if (missing !== undefined) throw notFound('Answer-visibility run', missing)
+  }
   const candidateRuns = app.db.select().from(runs).where(and(
     eq(runs.projectId, project.id),
     eq(runs.kind, RunKinds['answer-visibility']),
     selection?.runIds ? inArray(runs.id, [...selection.runIds]) : undefined,
-    latestRunIds ? inArray(runs.id, latestRunIds) : filters.runId ? eq(runs.id, filters.runId) : undefined,
-    cutoff ? gte(runs.createdAt, cutoff) : undefined,
+    latestRunIds ? inArray(runs.id, latestRunIds) : namedRunIds.length ? inArray(runs.id, namedRunIds) : undefined,
+    lowerBound ? gte(runs.createdAt, lowerBound) : undefined,
+    upperBound ? lte(runs.createdAt, upperBound) : undefined,
   )).all()
   const advanced = filters.groupKey || filters.scope === 'all-markets'
     ? resolveAdvancedScope(app, project.id, filters.groupKey ? 'group' : 'all-markets', filters.groupKey, candidateRuns)
@@ -163,6 +197,8 @@ export function selectLandscapePopulation(
         ? querySnapshots.answerText
         : sql<string | null>`null`,
       recommendedCompetitors: querySnapshots.recommendedCompetitors,
+      citationState: querySnapshots.citationState,
+      retrievalStatus: querySnapshots.retrievalStatus,
       citedDomains: querySnapshots.citedDomains,
       citedUrls: querySnapshots.citedUrls,
       captureStatus: querySnapshots.captureStatus,
@@ -170,6 +206,7 @@ export function selectLandscapePopulation(
         ? sql<string | null>`case when ${querySnapshots.citedUrls} is null then ${querySnapshots.rawResponse} else null end`
         : sql<string | null>`null`,
       location: querySnapshots.location,
+      requestedContext: querySnapshots.requestedContext,
       measurementExecutionId: querySnapshots.measurementExecutionId,
       createdAt: querySnapshots.createdAt,
     }).from(querySnapshots).where(inArray(querySnapshots.runId, candidateRuns.map(run => run.id))).all()
@@ -255,8 +292,18 @@ export function selectLandscapePopulation(
   }
 }
 
-/** Pins are always complete; ranked historical discovery/source lists are bounded. */
-export const COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT = 100
+export { COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT }
+
+/**
+ * Whether an answer belongs in a cited rate: its engine returns sources, even
+ * if this answer listed none. The visibility report divides by the same answers,
+ * except that on an Advanced plan it leaves out one whose sources were only
+ * partly saved. Here that answer stays, with the links it did save, and
+ * `incompleteSourceResults` counts it.
+ */
+function citationMeasured(snapshot: StoredCitationObservation): boolean {
+  return isCitationStateMeasured(readCitationState(snapshot))
+}
 
 /**
  * Read-time competitor landscape over persisted snapshots only. This route does
@@ -465,14 +512,37 @@ export function readCompetitorSetChangedAt(db: Pick<DatabaseClient, 'select'>, p
   return row?.at ?? null
 }
 
+type DatedRun = Pick<typeof runs.$inferSelect, 'id' | 'createdAt'>
+
+function newestFirst(left: DatedRun, right: DatedRun): number {
+  return left.createdAt === right.createdAt ? compareStoredIds(right.id, left.id) : compareStoredIds(right.createdAt, left.createdAt)
+}
+
 /** Run ids newest first (id DESC within one timestamp), capped for the response. */
-export function pooledRunIds(pooled: ReadonlyArray<Pick<typeof runs.$inferSelect, 'id' | 'createdAt'>>): string[] {
-  return [...pooled]
-    .sort((left, right) => (
-      left.createdAt === right.createdAt ? compareStoredIds(right.id, left.id) : compareStoredIds(right.createdAt, left.createdAt)
-    ))
-    .slice(0, POOLED_RUN_ID_LIMIT)
-    .map(run => run.id)
+export function pooledRunIds(pooled: readonly DatedRun[]): string[] {
+  return [...pooled].sort(newestFirst).slice(0, POOLED_RUN_ID_LIMIT).map(run => run.id)
+}
+
+function trendSweeps(counted: readonly (typeof runs.$inferSelect)[], advanced: AdvancedScope | null) {
+  const whole = counted.filter(run => !isScopedRun(run)).sort(newestFirst)
+  // A project-scope override can classify plan assignments by text. Preserve
+  // its summary but never chart it as a frozen assignment.
+  if (!whole.length || (!advanced && whole.some(run => run.measurementPlanVersionId))) return
+  const sweeps = advanced ? whole.map(run => [run]) : simpleSweeps(whole)
+  const checks = sweeps.slice(0, POOLED_RUN_ID_LIMIT).reverse()
+  return {
+    checks,
+    runIds: new Set(checks.flatMap(check => check.map(run => run.id))),
+    truncated: checks.length < sweeps.length || checks.some(check => check.length > POOLED_RUN_ID_LIMIT),
+  }
+}
+
+/** The newest check among the counted runs, as all the runs it is made of. */
+function latestCheck(counted: readonly (typeof runs.$inferSelect)[], advanced: AdvancedScope | null): CompetitorLandscapeResponse['latestCheck'] {
+  const whole = counted.filter(run => !isScopedRun(run))
+  const ordered = [...(whole.length ? whole : counted)].sort(newestFirst)
+  const check = advanced ? ordered.slice(0, 1) : simpleSweeps(ordered)[0] ?? []
+  return check.length ? { createdAt: check[0]!.createdAt, runIds: check.map(run => run.id) } : undefined
 }
 
 /** Internal readers may pin a run/answer population without changing scope rules. */
@@ -538,7 +608,9 @@ function landscapeContext(
     }
 
     // Curated and auto-detected aliases reinterpret stored history at read
-    // time, like the pin itself; the generated domain label stays the display label.
+    // time, like the pin itself. The names a page shows (`competitorNames`) are never matched.
+    // An Advanced read lists the draft's competitors too, so it takes their names from there.
+    const competitorNames = readCompetitorNames(app.db, project.id, advanced?.pendingPins)
     const projectPinInputs = identity?.projectCompetitors ?? app.db.select(competitorIdentityColumns)
       .from(competitors)
       .where(eq(competitors.projectId, project.id))
@@ -546,7 +618,7 @@ function landscapeContext(
       .all()
     const projectPins = projectPinInputs.map(row => ({
         domain: row.domain,
-        label: brandLabelFromDomain(row.domain) || row.domain,
+        label: row.domain,
         labelSource: 'domain' as const,
         aliases: competitorIdentityAliases(row),
       }))
@@ -557,41 +629,95 @@ function landscapeContext(
       ? identity?.marketNames ?? readMarketCompetitorNames(app.db, project.id)
       : new Map<string, string[]>()
     const pinned = selectLandscapePinnedIdentities(advanced, projectPins, marketNames)
-    const buildHistory = (selectedSnapshots: typeof snapshots, observedFrame?: ObservedShareFrame) => {
+    const projectIdentity = {
+      domain: project.canonicalDomain,
+      label: project.displayName,
+      domains: [project.canonicalDomain, ...(project.ownedDomains ?? [])],
+      ownedUrlPrefixes: project.ownedUrlPrefixes,
+    }
+    const mapHistorySnapshots = (
+      selectedSnapshots: typeof snapshots,
+      projectMentionedAt: (index: number) => boolean,
+      trendRunIds?: ReadonlySet<string>,
+    ) => selectedSnapshots.map((snapshot, i) => ({
+      id: snapshot.id,
+      ...(trendRunIds?.has(snapshot.runId) ? { trendRunId: snapshot.runId } : {}),
+      createdAt: snapshot.createdAt,
+      answerText: snapshot.answerText,
+      projectMentioned: projectMentionedAt(i),
+      // An engine that returns no sources cites nobody, whatever its row stored.
+      citedDomains: citationMeasured(snapshot) ? snapshot.citedDomains : [],
+      citedUrls: citationMeasured(snapshot) ? snapshot.sourceUrls : null,
+      ...(advanced ? { frozenCompetitors: advanced.runScopes.get(snapshot.runId)?.competitors ?? [] } : {}),
+    }))
+    const buildHistory = (selectedSnapshots: typeof snapshots, observedFrame?: ObservedShareFrame, trendRunIds?: ReadonlySet<string>) => {
       const inputs = buildMentionShareInputs({ project, competitors: [], snapshots: selectedSnapshots, queryTextById })
       // Sorted by answer count, so the cap keeps the most-named. On a large
       // portfolio the full list runs to thousands of names.
       const allObservedNames = observedCompetitorNames(selectedSnapshots)
+      const history = buildCompetitorLandscapeHistory({
+        project: projectIdentity,
+        pinned,
+        classifications,
+        // Share of voice needs one query class behind it. `all` pools branded
+        // and non-brand, so withhold the ratio and publish the counts instead.
+        shareOfVoiceEligible: filters.queryClass !== undefined && filters.queryClass !== 'all',
+        ...(filters.answers === 'not-mentioned' ? { shareOfVoiceUnavailableReason: 'answer-selection' as const } : {}),
+        ...(observedFrame ? { observedFrame } : {}),
+        snapshots: mapHistorySnapshots(selectedSnapshots, i => inputs.snapshots[i]!.projectMentioned, trendRunIds),
+      })
       return {
         observedNames: allObservedNames.slice(0, COMPETITOR_LANDSCAPE_OBSERVED_NAME_LIMIT),
         observedNamesTotal: allObservedNames.length,
-        ...buildCompetitorLandscapeHistory({
-          project: {
-            domain: project.canonicalDomain,
-            label: project.displayName,
-            domains: [project.canonicalDomain, ...(project.ownedDomains ?? [])],
-            ownedUrlPrefixes: project.ownedUrlPrefixes,
-          },
-          pinned,
-          classifications,
-          // Share of voice needs one query class behind it. `all` pools branded
-          // and non-brand, so withhold the ratio and publish the counts instead.
-          shareOfVoiceEligible: filters.queryClass !== undefined && filters.queryClass !== 'all',
-          ...(filters.answers === 'not-mentioned' ? { shareOfVoiceUnavailableReason: 'answer-selection' as const } : {}),
-          ...(observedFrame ? { observedFrame } : {}),
-          snapshots: selectedSnapshots.map((snapshot, i) => ({
-            id: snapshot.id,
-            createdAt: snapshot.createdAt,
-            answerText: snapshot.answerText,
-            projectMentioned: inputs.snapshots[i]!.projectMentioned,
-            citedDomains: snapshot.citedDomains,
-            citedUrls: snapshot.sourceUrls,
-            ...(advanced ? { frozenCompetitors: advanced.runScopes.get(snapshot.runId)?.competitors ?? [] } : {}),
-          })),
-        }),
+        ...history,
+        pinned: history.pinned.map(row => ({ ...row, label: competitorNames.of(row.domain) })),
+        observed: history.observed.map(row => ({ ...row, label: competitorNames.of(row.domain) })),
       }
     }
-    return { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory }
+    const countTrendCheck = (checkSnapshots: typeof snapshots) => buildCompetitorLandscapeHistory({
+      project: projectIdentity,
+      pinned,
+      classifications,
+      // Independent per-check evidence counts (answeredResults, sourceResults, citationCount).
+      // Mention counts and shareOfVoice come from mentionsByRun and the window's frame.
+      shareOfVoiceEligible: false,
+      sampleUrlLimit: 0,
+      snapshots: mapHistorySnapshots(checkSnapshots, () => false),
+    })
+    /** Every query with an answer that named this competitor and not the project, by the same matches as the counts. */
+    const namedInstead = (competitor: string): NonNullable<CompetitorLandscapeResponse['namedInstead']> => {
+      const domain = normalizedDomain(competitor) ?? competitor
+      // These are the names it looks for. An empty list for any other would say no answer named it.
+      const competitorDomains = [
+        ...pinned.map(pin => pin.domain),
+        ...storedDirectCompetitorDomains(classifications),
+        ...[...(advanced?.runScopes.values() ?? [])].flatMap(scope => scope.competitors.map(pin => pin.domain)),
+      ]
+      if (!competitorDomains.some(known => normalizedDomain(known) === domain)) throw notFound('Competitor', domain)
+      const inputs = buildMentionShareInputs({ project, competitors: [], snapshots, queryTextById })
+      const history = buildCompetitorLandscapeHistory({
+        project: projectIdentity,
+        pinned,
+        classifications,
+        shareOfVoiceEligible: false,
+        sampleUrlLimit: 0,
+        // It keeps names by run. Here each answer is its own run.
+        snapshots: mapHistorySnapshots(snapshots, i => inputs.snapshots[i]!.projectMentioned).map(answer => ({ ...answer, trendRunId: answer.id })),
+      })
+      const byQuery = new Map<string, Set<string>>()
+      for (const snapshot of snapshots) {
+        const names = history.mentionsByRun?.get(snapshot.id)
+        const query = ((snapshot.queryId ? queryTextById.get(snapshot.queryId) : undefined) ?? snapshot.queryText)?.trim()
+        if (!query || !names?.has(domain) || names.has(history.project.domain)) continue
+        byQuery.set(query, (byQuery.get(query) ?? new Set()).add(snapshot.provider))
+      }
+      return {
+        domain,
+        queries: [...byQuery].map(([query, providers]) => ({ query, providers: [...providers].sort(compareStoredIds) }))
+          .sort((left, right) => right.providers.length - left.providers.length || compareStoredIds(left.query, right.query)),
+      }
+    }
+    return { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory, countTrendCheck, namedInstead }
 }
 
 /** The scope a landscape read answered for, from its Advanced selection if any. */
@@ -610,7 +736,7 @@ export function readCompetitorLandscape(
   selection?: { runIds: readonly string[]; snapshotIds?: readonly string[]; autoAdvanced?: boolean },
   identity?: { projectCompetitors?: readonly CompetitorIdentityInput[]; marketNames?: ReadonlyMap<string, string[]> },
 ): CompetitorLandscapeResponse {
-    const { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory } = landscapeContext(app, projectName, query, selection, identity)
+    const { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory, countTrendCheck, namedInstead } = landscapeContext(app, projectName, query, selection, identity)
     const {
       candidateRuns,
       advanced,
@@ -625,9 +751,15 @@ export function readCompetitorLandscape(
     // run with no answer in scope pools nothing.
     const countedRunIds = new Set(snapshots.map(snapshot => snapshot.runId))
     const countedRuns = candidateRuns.filter(run => countedRunIds.has(run.id))
-    const history = buildHistory(snapshots)
+    const runIds = pooledRunIds(countedRuns)
+    const newestCheck = latestCheck(countedRuns, advanced)
+    const trend = !selection && !identity && !filters.runId && filters.answers !== 'not-mentioned'
+      && filters.queryClass && filters.queryClass !== 'all'
+      ? trendSweeps(countedRuns, advanced) : undefined
+    const { mentionsByRun, ...history } = buildHistory(snapshots, undefined, trend?.runIds)
     const countIncompleteSources = (selectedSnapshots: typeof snapshots) => selectedSnapshots.filter(snapshot => (
-      (snapshot.citedDomains.length > 0 || (snapshot.sourceUrls?.length ?? 0) > 0)
+      citationMeasured(snapshot)
+      && (snapshot.citedDomains.length > 0 || (snapshot.sourceUrls?.length ?? 0) > 0)
       && snapshot.captureStatus !== CitedUrlCaptureStatuses.complete
     )).length
     const incompleteSourceResults = countIncompleteSources(snapshots)
@@ -682,6 +814,7 @@ export function readCompetitorLandscape(
           otherSources: groupOtherSources,
           evidence: {
             ...groupHistory.evidence,
+            citationMeasuredResults: group.snapshots.filter(citationMeasured).length,
             incompleteSourceResults: countIncompleteSources(group.snapshots),
             excludedProbeResults: excluded?.probes ?? 0,
             excludedNonCompletedResults: excluded?.nonCompleted ?? 0,
@@ -716,6 +849,7 @@ export function readCompetitorLandscape(
       otherSources,
       evidence: {
         ...history.evidence,
+        citationMeasuredResults: snapshots.filter(citationMeasured).length,
         incompleteSourceResults,
         excludedProbeResults,
         excludedNonCompletedResults,
@@ -729,6 +863,8 @@ export function readCompetitorLandscape(
         provider: filters.provider ?? null,
         ...(filters.model !== undefined ? { model: filters.model } : {}),
         ...(filters.groupBy !== undefined ? { groupBy: filters.groupBy } : {}),
+        ...(filters.from !== undefined ? { from: filters.from } : {}),
+        ...(filters.to !== undefined ? { to: filters.to } : {}),
         queryClass: filters.queryClass ?? 'all',
         location: filters.location ?? null,
         runId: filters.runId ?? null,
@@ -736,7 +872,8 @@ export function readCompetitorLandscape(
       },
       truncated,
       runCount: countedRuns.length,
-      runIds: pooledRunIds(countedRuns),
+      runIds,
+      ...(newestCheck ? { latestCheck: newestCheck } : {}),
       countUnits: COMPETITOR_LANDSCAPE_COUNT_UNITS,
       competitorIdentityChangedAt,
       competitorSetChangedAt,
@@ -745,8 +882,115 @@ export function readCompetitorLandscape(
         answerSelection: { answers: filters.answers, populationSize: eligibleSnapshots.length, answerCount: snapshots.length, unknownMentionAnswers },
       }),
       ...(modelComparison ? { modelComparison } : {}),
+      ...(filters.namedInstead === undefined ? {} : { namedInstead: namedInstead(filters.namedInstead) }),
+    }
+    if (trend && history.availability === 'measured') {
+      response.trend = landscapeTrend(app.db, population, snapshots, trend, mentionsByRun, countTrendCheck, response)
     }
     return response
+}
+
+/** Keep the window's comparison set, including rivals below the display cap.
+ * A per-run observed floor or a per-run re-match would change what was counted. */
+function landscapeTrend(
+  db: DatabaseClient,
+  population: ReturnType<typeof selectLandscapePopulation>,
+  snapshots: ReturnType<typeof selectLandscapePopulation>['eligibleSnapshots'],
+  retained: NonNullable<ReturnType<typeof trendSweeps>>,
+  mentionsByRun: ReadonlyMap<string, ReadonlyMap<string, number>> | undefined,
+  countCheck: (checkSnapshots: typeof snapshots) => ReturnType<typeof buildCompetitorLandscapeHistory>,
+  response: CompetitorLandscapeResponse,
+): NonNullable<CompetitorLandscapeResponse['trend']> {
+  const frame = new Set([response.project.domain, ...(response.comparison ?? []).map(row => row.domain)])
+  const rivals = response.basis === 'tracked' ? response.pinned : response.observed.filter(row => frame.has(row.domain))
+  const domains = [response.project.domain, ...rivals.slice(0, COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT).map(row => row.domain)]
+  const definitions = population.advanced ? null : frozenSimpleDefinitions(db, population.project.id, [...retained.runIds])
+  const snapshotsByRun = new Map<string, typeof snapshots>()
+  for (const snapshot of snapshots) {
+    const list = snapshotsByRun.get(snapshot.runId)
+    if (list) list.push(snapshot)
+    else snapshotsByRun.set(snapshot.runId, [snapshot])
+  }
+
+  // A revision alone cannot detect partial coverage or a served model change.
+  // Compare the actual slots of this selection, retaining duplicate observations.
+  const slots = new Map<string, string[]>()
+  const incomplete = new Set<string>()
+  for (const snapshot of population.eligibleSnapshots) {
+    if (!retained.runIds.has(snapshot.runId)) continue
+    const model = requestedModel(snapshot.model)
+    const served = snapshot.servedModel?.trim() || null
+    if (!snapshot.answerText?.trim() || (!model && !served)) incomplete.add(snapshot.runId)
+    const rows = slots.get(snapshot.runId) ?? []
+    rows.push(JSON.stringify([
+      snapshot.measurementExecutionId, snapshot.queryId, snapshot.queryText,
+      snapshot.provider, model, served, snapshot.location,
+    ]))
+    slots.set(snapshot.runId, rows)
+  }
+
+  function memberKey(run: typeof runs.$inferSelect): string | null {
+    if (incomplete.has(run.id) || run.status !== RunStatuses.completed) return null
+    const coverage = [run.queryBasketRevision, run.location, slots.get(run.id)?.sort()]
+    if (population.advanced) {
+      if (!run.measurementPlanVersionId || !run.measurementExecutionIdentity?.checksum) return null
+      return JSON.stringify([run.measurementPlanVersionId, run.measurementExecutionIdentity.checksum, coverage])
+    }
+    const definition = definitions?.get(run.id)
+    if (!definition?.competitors) return null
+    try {
+      // Ignore capture time and set ordering. Keep every alias, including competitors'.
+      const instrument = canonicalSimpleMeasurementDefinitionJson({ ...definition, capturedAt: '1970-01-01T00:00:00.000Z' })
+      return JSON.stringify([instrument, coverage])
+    } catch (error) {
+      if (error instanceof ZodError) return null
+      throw error
+    }
+  }
+
+  let previous: { key: string; at: string } | null = null
+  const points = retained.checks.map(check => {
+    const { id: runId, createdAt } = check[0]!
+    const counts = new Map<string, number>()
+    let mentionCredits = 0
+    for (const member of check) {
+      for (const [domain, count] of mentionsByRun?.get(member.id) ?? []) {
+        if (!frame.has(domain)) continue
+        mentionCredits += count
+        counts.set(domain, (counts.get(domain) ?? 0) + count)
+      }
+    }
+    const keys = check.map(memberKey)
+    const key = mentionCredits && !keys.includes(null) ? JSON.stringify(keys.sort()) : null
+    const prior = previous
+    const comparableToPrevious = prior !== null && prior.key === key && prior.at < createdAt
+      && ![response.competitorIdentityChangedAt, response.competitorSetChangedAt]
+        .some(at => at && prior.at < at && at <= createdAt)
+    previous = key === null ? null : { key, at: createdAt }
+    const checkSnapshots = check.flatMap(member => snapshotsByRun.get(member.id) ?? [])
+    const checkHistory = countCheck(checkSnapshots)
+    const citationCounts = new Map<string, number>()
+    for (const row of [checkHistory.project, ...checkHistory.pinned, ...checkHistory.observed, ...checkHistory.otherSources]) {
+      citationCounts.set(row.domain, row.citationCount)
+    }
+    const brands = domains.map(domain => {
+      const mentionCount = counts.get(domain) ?? 0
+      const citationCount = citationCounts.get(domain) ?? 0
+      return { domain, mentionCount, citationCount, shareOfVoice: percentOf(mentionCount, mentionCredits) }
+    })
+    return {
+      runId,
+      createdAt,
+      comparableToPrevious,
+      mentionCredits,
+      answeredResults: checkHistory.evidence.answeredResults,
+      sourceResults: checkHistory.evidence.sourceResults,
+      citationMeasuredResults: checkSnapshots.filter(citationMeasured).length,
+      brands,
+      ...(check.length > 1 ? { runIds: check.slice(0, POOLED_RUN_ID_LIMIT).map(run => run.id) } : {}),
+    }
+  })
+  return { truncated: retained.truncated || frame.size > domains.length, points }
 }
 
 /** What a share of voice is computed from: one count of the landscape, and the scope it answered for. */
@@ -1007,6 +1251,7 @@ export function snapshotMatchesFilters(input: {
     provider: string
     model: string | null
     location: string | null
+    requestedContext: { label: string } | null
     measurementExecutionId: string | null
   }
   filters: { provider?: string; model?: string; location?: string; queryClass?: CompetitorLandscapeQueryClass }
@@ -1017,7 +1262,9 @@ export function snapshotMatchesFilters(input: {
   const { snapshot, filters, advanced, queryTextById, queryClassifier } = input
   if (filters.provider && snapshot.provider !== filters.provider) return false
   if (filters.model !== undefined && requestedModel(snapshot.model) !== filters.model) return false
-  if (filters.location && snapshot.location !== filters.location) return false
+  // An engine that ignores the place it was asked for keeps no place of its own. Its answer still
+  // belongs to the place asked for, as in the visibility report.
+  if (filters.location && !locationMatches(snapshot.location ?? snapshot.requestedContext?.label ?? null, { kind: 'exact', value: filters.location })) return false
   if (advanced) {
     const frozen = advanced.runScopes.get((snapshot as { runId?: string }).runId ?? '')
     if (!frozen || !snapshot.measurementExecutionId || !frozen.executionNodeKeys.has(snapshot.measurementExecutionId)) return false

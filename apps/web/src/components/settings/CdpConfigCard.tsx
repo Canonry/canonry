@@ -17,7 +17,12 @@ function shortCdpError(error: string): string {
   return summary.length > 140 ? `${summary.slice(0, 137)}...` : summary
 }
 
-export function CdpConfigCard() {
+export function CdpConfigCard({ readOnly = false, onDirtyChange, onBusyChange, request }: {
+  readOnly?: boolean
+  onDirtyChange?: (dirty: boolean) => void
+  onBusyChange?: (busy: boolean) => void
+  request?: (action: () => void) => void
+} = {}) {
   const queryClient = useQueryClient()
   const [cdpStatus, setCdpStatus] = useState<ApiCdpStatus | null>(null)
   const [cdpStatusError, setCdpStatusError] = useState<string | null>(null)
@@ -26,7 +31,9 @@ export function CdpConfigCard() {
   const [cdpPort, setCdpPort] = useState('9222')
   const [cdpSaving, setCdpSaving] = useState(false)
   const [cdpDirty, setCdpDirty] = useState(false)
-  const guard = useUnsavedChanges(cdpDirty, cdpSaving)
+  const guard = useUnsavedChanges(!request && cdpDirty, !request && cdpSaving)
+  useEffect(() => { onDirtyChange?.(cdpDirty) }, [cdpDirty, onDirtyChange])
+  useEffect(() => { onBusyChange?.(cdpSaving) }, [cdpSaving, onBusyChange])
 
   useEffect(() => {
     let active = true
@@ -50,8 +57,10 @@ export function CdpConfigCard() {
       variant="outline"
       size="sm"
       disabled={cdpSaving}
-      onClick={() => guard.request(() => {
+      onClick={() => (request ?? guard.request)(() => {
         if (configuringCdp) { setConfiguringCdp(false); setCdpDirty(false); return }
+        setCdpHost('localhost')
+        setCdpPort('9222')
         if (cdpStatus?.endpoint) {
           try { const url = new URL(cdpStatus.endpoint); setCdpHost(url.hostname); setCdpPort(url.port || '9222') }
           catch { setCdpStatusError('The saved browser endpoint could not be read. Enter its host and port.') }
@@ -73,14 +82,14 @@ export function CdpConfigCard() {
           {cdpStatus?.connected ? 'Connected' : 'Not connected'}
         </ToneBadge>
       )}
-      action={configureButton}
+      action={readOnly ? null : configureButton}
     >
       {cdpStatusError ? (
         <p role="alert" className="mt-2 max-w-prose text-copy-14 text-negative">
           Could not check Chrome: {shortCdpError(cdpStatusError)}. Check that Chrome is running with remote debugging, then configure the endpoint.
         </p>
       ) : null}
-      {!cdpStatus?.connected && <details className="mt-3">
+      {!readOnly && !cdpStatus?.connected && <details className="mt-3">
         <summary className="cursor-pointer text-label-14 text-secondary hover:text-strong">How to connect Chrome</summary>
         <ol className="mt-2 ml-5 list-decimal space-y-2 text-copy-14 text-secondary">
           <li>On the machine running Canonry, launch Chrome with remote debugging on port 9222 and a separate browser profile.</li>
@@ -118,7 +127,7 @@ export function CdpConfigCard() {
           )}
         </dl>
       </details>}
-      {configuringCdp && (
+      {!readOnly && configuringCdp && (
         <form
           className="mt-3 flex flex-col gap-2"
           onSubmit={asyncHandler(async (e: React.FormEvent) => {
@@ -150,7 +159,7 @@ export function CdpConfigCard() {
         >
           <div className="flex gap-2">
             <input
-              className="flex-1 rounded border border-strong bg-bg-elevated px-2 py-1 text-label-14 text-heading placeholder-mono-400 focus:outline-none focus:ring-1 focus:ring-mono-500"
+              className="setup-input min-w-0 flex-1"
               placeholder="localhost"
               value={cdpHost}
               required
@@ -159,7 +168,7 @@ export function CdpConfigCard() {
               aria-label="CDP host"
             />
             <input
-              className="w-24 rounded border border-strong bg-bg-elevated px-2 py-1 text-label-14 text-heading placeholder-mono-400 focus:outline-none focus:ring-1 focus:ring-mono-500"
+              className="setup-input w-24"
               placeholder="9222"
               type="number"
               min="1"

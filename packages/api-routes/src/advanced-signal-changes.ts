@@ -27,6 +27,8 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   pairContinuity,
+  signalChange,
+  type SignalChange,
   type VisibilityReportObservationInput,
   type VisibilityReportPreviousRunInput,
   type VisibilityReportRunInput,
@@ -69,8 +71,6 @@ function advancedComparisonBasis(
   return { state: 'available', previous: previous.run }
 }
 
-type SignalChange = 'lost' | 'gained' | null
-
 /**
  * One Property's mention on one answer: null when it is unknown. An aliasless
  * Property has no mention to measure, and an answer whose mention check did
@@ -94,18 +94,13 @@ function citedOf(target: VisibilityReportTargetInput, answer: VisibilityReportOb
   return answer.citedTargetKeys.includes(target.id)
 }
 
-function change(before: boolean | null, now: boolean | null): SignalChange {
-  if (before === null || now === null || before === now) return null
-  return now ? 'gained' : 'lost'
-}
-
 /** How one Property's mention moved between two answers of the same slot. */
 function advancedMentionChange(
   target: VisibilityReportTargetInput,
   before: VisibilityReportObservationInput,
   now: VisibilityReportObservationInput,
 ): SignalChange {
-  return change(mentionOf(target, before), mentionOf(target, now))
+  return signalChange(mentionOf(target, before), mentionOf(target, now))
 }
 
 /** How one Property's citation moved between two answers of the same slot. */
@@ -114,7 +109,7 @@ function advancedCitationChange(
   before: VisibilityReportObservationInput,
   now: VisibilityReportObservationInput,
 ): SignalChange {
-  return change(citedOf(target, before), citedOf(target, now))
+  return signalChange(citedOf(target, before), citedOf(target, now))
 }
 
 /** One Property's answer that changed on one signal. */

@@ -3,10 +3,10 @@ import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { SeoRepository, competitors, currentSeoTaskCondition, currentSeoTasks, projects, queries, runs, seoJobs, seoProfiles, seoTasks, type DatabaseClient, type SeoJobRow, type SeoTaskRow } from '@canonry/canonry-db'
 import {
-  AppError, FeatureNames, OutcomeReasonCodes, RunKinds, RunStatuses, RunTriggers, SEO_MARKET_RANKING_MAX_SEARCHES, SEO_PROJECT_MARKET_KEY, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, SeoAdapterOutcomes, SeoAvailability, SeoCapabilities, SeoKeywordGapKinds, SeoKeywordGapModes, SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoSearchTexts, SeoTargetKinds, UserRoles, classifyOutcomeError,
-  compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, compareMarketRankingsBy, compareText, countMarketRankings, countSeoKeywordGaps, countSeoRankedKeywordBands, domainBeyond20, effectiveDomains, groupMarketRankings, integerInput, marketRankingRow, matchesMarketRankingFilter, matchesMarketRankingText, matchesMeasurementTargetUrl, matchesSeoKeywordGapText, matchesSeoRankedKeywordBand, matchesSeoRankedKeywordText, normalizeHostname, normalizeQueryText, missingDependency, notFound, queryClassSchema, registrableDomain, seoNothingToFetch, seoPlanRevisionStale, seoSearchTextForQuery, summarizeSeoRankedKeywordPages, validationError,
-  seoProfileInputSchema, seoSyncInputSchema, seoRefreshIntentInputSchema, seoEvidenceQuerySchema, seoCompetitorQuerySchema, seoKeywordGapQuerySchema, seoRankedKeywordQuerySchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoReconcileInputSchema, seoTrendsQuerySchema,
-  type MeasurementPlanV2, type OutcomeReasonCode, type SeoAdapter, type SeoAdapterRequest, type SeoCapability, type SeoCompetitorList, type SeoCompetitorQuery, type SeoContext, type SeoEvidenceQuery, type SeoKeywordGapList, type SeoKeywordGapQuery, type SeoMarketRanking, type SeoMarketRankingContext, type SeoMarketRankingList, type SeoMarketRankingQuery, type SeoMarketRankingSearchMarket, type SeoMarketRankingSummary, type SeoMarketRankingSummaryQuery, type SeoOverview, type SeoProfile, type SeoProfileInput, type SeoQuote, type SeoRankedKeyword, type SeoRankedKeywordList, type SeoRankedKeywordPreview, type SeoRankedKeywordQuery, type SeoResults, type SeoRun, type SeoRunDetail, type SeoRunStatus, type SeoScopeSelection, type SeoStatus, type SeoOperatorTask, type SeoReconcileResult,
+  AppError, FeatureNames, OutcomeReasonCodes, RunKinds, RunStatuses, RunTriggers, QueryClasses, SeoAiStandings, seoAiStanding, SEO_MARKET_RANKING_MAX_SEARCHES, SEO_PROJECT_MARKET_KEY, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, SeoAdapterOutcomes, SeoAvailability, SeoCapabilities, SeoKeywordGapKinds, SeoKeywordGapModes, SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoSearchTexts, SeoTargetKinds, UserRoles, classifyOutcomeError,
+  compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, compareMarketRankingsBy, compareText, conflict, countMarketRankings, countSeoDifficulty, countSeoKeywordGaps, countSeoRankedKeywordBands, countSeoResultsFeatures, domainBeyond20, effectiveDomains, groupMarketRankings, integerInput, marketRankingRow, matchesMarketRankingFilter, matchesMarketRankingText, matchesMeasurementTargetUrl, matchesSeoKeywordGapText, matchesSeoRankedKeywordBand, matchesSeoRankedKeywordText, normalizeHostname, normalizeQueryText, missingDependency, notFound, queryClassSchema, registrableDomain, seoNothingToFetch, seoPlanRevisionStale, seoRankMove, seoSearchTextForQuery, summarizeSeoMonthlyDemand, summarizeSeoRankedKeywordPages, validationError,
+  seoProfileWriteSchema, seoSyncInputSchema, seoRefreshIntentInputSchema, seoEvidenceQuerySchema, seoCompetitorQuerySchema, seoKeywordGapQuerySchema, seoRankedKeywordQuerySchema, seoMarketRankingQuerySchema, seoMarketRankingFilterWithLowerSchema, seoMarketRankingSummaryQuerySchema, seoReconcileInputSchema, seoTrendsQuerySchema,
+  type MeasurementPlanV2, type OutcomeReasonCode, type SeoAdapter, type SeoAiAnswerRow, type SeoAiAnswers, type SeoAiStanding, type SeoAdapterRequest, type SeoCapability, type SeoCompetitorList, type SeoCompetitorQuery, type SeoContext, type SeoEvidenceQuery, type SeoKeywordGapList, type SeoKeywordGapQuery, type SeoMarketRanking, type SeoMarketRankingContext, type SeoMarketRankingFilterWithLower, type SeoMarketRankingList, type SeoMarketRankingQuery, type SeoMarketRankingSearchMarket, type SeoMarketRankingSummary, type SeoMarketRankingSummaryQuery, type SeoOverview, type SeoOverviewCompetitor, type SeoOverviewDemand, type SeoProfile, type SeoProfileInput, type SeoQuote, type SeoRankedKeyword, type SeoRankedKeywordList, type SeoRankedKeywordMoveCounts, type SeoRankedKeywordPreview, type SeoRankedKeywordQuery, type SeoResults, type SeoRun, type SeoRunDetail, type SeoRunStatus, type SeoScopeSelection, type SeoStatus, type SeoOperatorTask, type SeoReconcileResult,
 } from '@canonry/canonry-contracts'
 import { requireAdminSession, requireScope, requireOperator } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
@@ -14,7 +14,10 @@ import { activeMeasurementPlan } from './measurement-overview.js'
 import { planScopeOptions } from './measurement-scope-options.js'
 import { createPlanPinLookup } from './plan-competitors.js'
 import { readQueryClasses } from './query-class-read.js'
-import { domainTop10, primaryDomainIntelligence, readSeoTrends } from './seo-trends.js'
+import { readQueryMentionCounts } from './visibility-report.js'
+import { checkedTraffic, domainTop10, primaryDomainIntelligence, readPreviousRanks, readSeoTrends, type PreviousRanks } from './seo-trends.js'
+import { readCompetitorNames } from './competitor-names.js'
+import { readGscQueryTotalsPage, readLatestGscDataDate, resolveGscRequestWindow } from './gsc-totals.js'
 import { withFeatureOutcome } from './feature-outcome.js'
 import { claimSeoOutcome, readSeoOutcome, seoFailureReason } from './seo-outcome.js'
 
@@ -92,14 +95,22 @@ function scopedPlanTargets(plan: MeasurementPlanV2, scope: SeoScopeSelection) {
 }
 
 /** Normalized AI Visibility tracked query texts in scope (including market-region-stripped forms), so ranked Google searches can mark overlap without changing their source population. */
-function trackedAiVisibilityQueries(db: DatabaseClient, projectId: string, scope?: SeoScopeSelection): Set<string> {
-  const result = new Set<string>()
+/** Each text a tracked query is searched as, and the tracked queries behind it. */
+function trackedAiVisibilityQueries(db: DatabaseClient, projectId: string, scope?: SeoScopeSelection): Map<string, Set<string>> {
+  const result = new Map<string, Set<string>>()
+  const put = (searched: string, query: string) => {
+    const key = normalizeQueryText(searched)
+    const held = result.get(key)
+    if (held) held.add(query)
+    else result.set(key, new Set([query]))
+  }
   const add = (text: string, marketLabels?: Iterable<string>) => {
-    result.add(normalizeQueryText(text))
+    const query = normalizeQueryText(text)
+    put(text, query)
     if (!marketLabels) return
     for (const label of marketLabels) {
       const searched = seoSearchTextForQuery(text, label, SeoSearchTexts['query-without-market-region'])
-      if (searched) result.add(normalizeQueryText(searched))
+      if (searched) put(searched, query)
     }
   }
   const active = activeMeasurementPlan(db, projectId)
@@ -159,7 +170,7 @@ function trackedAiVisibilityQueries(db: DatabaseClient, projectId: string, scope
 }
 
 const SEO_OVERVIEW_PREVIEW_LIMIT = 8
-function rankedKeywordPreview(rows: readonly SeoRankedKeyword[], tracked: ReadonlySet<string>, predicate: (row: SeoRankedKeyword) => boolean): SeoRankedKeywordPreview[] {
+function rankedKeywordPreview(rows: readonly SeoRankedKeyword[], tracked: ReadonlyMap<string, unknown>, previous: PreviousRanks | null, predicate: (row: SeoRankedKeyword) => boolean): SeoRankedKeywordPreview[] {
   return rows
     .filter(predicate)
     .sort(compareSeoRankedKeywordsBy(SeoRankedKeywordSorts.rank))
@@ -171,7 +182,145 @@ function rankedKeywordPreview(rows: readonly SeoRankedKeyword[], tracked: Readon
       searchVolume: item.searchVolume,
       estimatedTraffic: item.estimatedTraffic,
       trackedInAiVisibility: tracked.has(normalizeQueryText(item.keyword)),
+      ...previousRankOf(item, previous),
     }))
+}
+
+function previousRankOf(item: SeoRankedKeyword, previous: PreviousRanks | null): { previousRank?: number | null; rankChange?: number | null } {
+  const previousRank = previous?.of(item)
+  if (previousRank === undefined || item.rankOrganic === null) return {}
+  return { previousRank, rankChange: previousRank === null ? null : previousRank - item.rankOrganic }
+}
+
+const SEARCH_CONSOLE_WINDOW = '30d'
+
+/** Search Console's own counts by query over its last 30 published days. Null without any. */
+function searchConsoleByQuery(db: DatabaseClient, projectId: string) {
+  const latest = readLatestGscDataDate(db, projectId)
+  if (!latest) return null
+  const { startDate, endDate } = resolveGscRequestWindow(SEARCH_CONSOLE_WINDOW, latest, new Date().toISOString().slice(0, 10), undefined, undefined)
+  if (!startDate || !endDate) return null
+  const { rows } = readGscQueryTotalsPage(db, projectId, startDate, endDate, Number.MAX_SAFE_INTEGER, 0)
+  const counts = new Map(rows.map(({ query, clicks, impressions }) => [normalizeQueryText(query), { clicks, impressions }]))
+  return { window: { startDate, endDate }, counts }
+}
+
+const SEO_OVERVIEW_SHORT_LIST = 5
+
+/** The compared competitors, else the ones the source found. Search-by-search counts come from one saved comparison, so the two always belong together. */
+function overviewCompetitors(db: DatabaseClient, projectId: string, results: SeoResults, target: SeoProfileInput['targets'][number] | undefined): SeoOverviewCompetitor[] {
+  const compared = new Map<string, { sharedSearches: number; aheadOfYou: number }>()
+  for (const gap of results.keywordGaps) {
+    if (gap.target.value !== target?.value) continue
+    const row = compared.get(gap.competitor.value) ?? { sharedSearches: 0, aheadOfYou: 0 }
+    if (gap.kind !== SeoKeywordGapKinds.missing) row.sharedSearches += 1
+    if (gap.kind === SeoKeywordGapKinds.outranked) row.aheadOfYou += 1
+    compared.set(gap.competitor.value, row)
+  }
+  const rows = compared.size > 0
+    ? [...compared].map(([domain, counts]) => ({ domain, ...counts }))
+    : results.competitors.filter(row => row.target.value === target?.value).map(row => ({ domain: row.domain, sharedSearches: row.sharedKeywords, aheadOfYou: null }))
+  if (rows.length === 0) return []
+  const names = readCompetitorNames(db, projectId)
+  return rows
+    .sort((a, b) => (b.sharedSearches ?? -1) - (a.sharedSearches ?? -1) || compareText(a.domain, b.domain))
+    .slice(0, SEO_OVERVIEW_SHORT_LIST)
+    .map(row => ({ ...row, label: names.of(row.domain) }))
+}
+
+function overviewDemand(rows: SeoResults['keywordMetrics']): SeoOverviewDemand {
+  const monthly = summarizeSeoMonthlyDemand(rows)
+  return {
+    ...(monthly ? { monthly } : {}),
+    difficulty: countSeoDifficulty(rows),
+    top: [...rows]
+      .sort((a, b) => (b.searchVolume ?? -1) - (a.searchVolume ?? -1) || compareText(a.keyword, b.keyword))
+      .slice(0, SEO_OVERVIEW_SHORT_LIST)
+      .map(({ keyword, searchVolume, keywordDifficulty }) => ({ keyword, searchVolume, keywordDifficulty })),
+  }
+}
+
+interface TrackedPosition { keyword: string; rankOrganic: number | null; queries: ReadonlySet<string> }
+
+/**
+ * Positions of tracked queries: from the searches the site ranks for, else from the tracked-query
+ * check. A query checked in several markets has several positions, so it has no single one to show.
+ */
+function trackedPositions(results: SeoResults, tracked: ReadonlyMap<string, ReadonlySet<string>>): TrackedPosition[] {
+  const byKeyword = new Map<string, TrackedPosition & { rankOrganic: number }>()
+  for (const row of results.rankedKeywords) {
+    const key = normalizeQueryText(row.keyword)
+    const matched = tracked.get(key)
+    if (!matched || row.rankOrganic === null) continue
+    const held = byKeyword.get(key)
+    if (held && held.rankOrganic <= row.rankOrganic) continue
+    byKeyword.set(key, { keyword: row.keyword, rankOrganic: row.rankOrganic, queries: matched })
+  }
+  const positions: TrackedPosition[] = [...byKeyword.values()]
+  const ranked = new Set(positions.flatMap(row => [...row.queries]))
+  const checked = new Map<string, SeoMarketRanking[]>()
+  for (const row of results.marketRankings) {
+    const query = normalizeQueryText(row.queryText)
+    checked.set(query, [...(checked.get(query) ?? []), row])
+  }
+  for (const [query, rows] of checked) {
+    const [row] = rows
+    if (rows.length !== 1 || !row || ranked.has(query)) continue
+    // A search that stopped early or failed says nothing about where the site ranks.
+    if (row.rankOrganic === null && row.searchStatus !== SeoMarketRankingSearchStatuses.completed) continue
+    positions.push({ keyword: row.queryText, rankOrganic: row.rankOrganic, queries: new Set([query]) })
+  }
+  return positions
+}
+
+const SEO_AI_ANSWER_LIMIT = 50
+const STANDING_ORDER: Record<SeoAiStanding, number> = {
+  [SeoAiStandings['google-only']]: 0,
+  [SeoAiStandings['ai-only']]: 1,
+  [SeoAiStandings.both]: 2,
+  [SeoAiStandings.neither]: 3,
+}
+
+function readSeoAiAnswers(
+  db: DatabaseClient,
+  project: { id: string; displayName: string; canonicalDomain: string },
+  results: SeoResults,
+  tracked: ReadonlyMap<string, ReadonlySet<string>>,
+  scope: SeoScopeSelection | undefined,
+): SeoAiAnswers | null {
+  const positions = trackedPositions(results, tracked)
+  if (positions.length === 0) return null
+  let read: ReturnType<typeof readQueryMentionCounts>
+  try {
+    read = readQueryMentionCounts(db, project, !scope || scope.kind === SeoScopeKinds.project ? {} : { scope: scope.kind, scopeKey: scope.key })
+  } catch (error) {
+    // The profile's scope can be gone from the active plan. Rankings still stand without their AI answers.
+    if (error instanceof AppError && error.code === 'VALIDATION_ERROR') return null
+    throw error
+  }
+  const counts = new Map<string, { answerCount: number; mentionedCount: number }>()
+  for (const row of read.queries) {
+    if (row.queryClass !== QueryClasses['non-brand']) continue
+    const key = normalizeQueryText(row.query)
+    const held = counts.get(key)
+    counts.set(key, {
+      answerCount: (held?.answerCount ?? 0) + row.answerCount,
+      mentionedCount: (held?.mentionedCount ?? 0) + row.mentionedCount,
+    })
+  }
+  const items = positions.flatMap(({ keyword, rankOrganic, queries: matched }): SeoAiAnswerRow[] => {
+    let answerCount = 0
+    let mentionedCount = 0
+    for (const query of matched) {
+      answerCount += counts.get(query)?.answerCount ?? 0
+      mentionedCount += counts.get(query)?.mentionedCount ?? 0
+    }
+    if (answerCount === 0) return []
+    return [{ keyword, rankOrganic, answerCount, mentionedCount, standing: seoAiStanding(rankOrganic, mentionedCount, answerCount) }]
+  }).sort((left, right) => STANDING_ORDER[left.standing] - STANDING_ORDER[right.standing]
+    || (left.rankOrganic ?? Number.MAX_SAFE_INTEGER) - (right.rankOrganic ?? Number.MAX_SAFE_INTEGER)
+    || compareText(left.keyword, right.keyword))
+  return { checkedAt: read.checkedAt, total: items.length, items: items.slice(0, SEO_AI_ANSWER_LIMIT) }
 }
 
 function scopeCapabilities(kind: SeoScopeSelection['kind'], targets: MeasurementPlanV2['targets']): SeoCapability[] {
@@ -582,7 +731,11 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
       const capabilities = scopeCapabilities(option.kind, scopedPlanTargets(plan, { kind: option.kind, ...(option.kind === SeoScopeKinds.project ? {} : { key: option.id }) }).targets).filter(capability => current.capabilities.includes(capability))
       return { kind: option.kind, key: option.kind === SeoScopeKinds.project ? null : option.id, label: option.label, planRevision: active!.version.revision, capabilities, supported: capabilities.length > 0, reason: !capabilities.length ? current.reason ?? 'No configured connection supports this scope.' : option.kind === SeoScopeKinds.project ? null : scopeReason(capabilities) }
     }) : [{ kind: SeoScopeKinds.project, key: null, label: 'Project', capabilities: active ? [] : current.capabilities, supported: !active && current.capabilities.length > 0, reason: active ? 'Publish a current Advanced Measurement plan first.' : current.reason }]
-    return { available: current.available, reason: current.reason, connections: getRuntime()?.connections.map(connection => ({ id: connection.id, label: connection.label, provider: connection.adapter.provider, capabilities: [...connection.adapter.capabilities] })) ?? [], scopes, access: { canRun: can(request, SEO_RUN_SCOPE), canWrite: can(request, SEO_WRITE_SCOPE) } } satisfies SeoContext
+    return { available: current.available, reason: current.reason, connections: getRuntime()?.connections.map(({ id, label, adapter }) => ({
+      id, label, provider: adapter.provider, capabilities: [...adapter.capabilities],
+      ...(adapter.locations ? { locations: [...adapter.locations] } : {}),
+      ...(adapter.maxRankingDepth === undefined ? {} : { maxRankingDepth: adapter.maxRankingDepth }),
+    })) ?? [], scopes, access: { canRun: can(request, SEO_RUN_SCOPE), canWrite: can(request, SEO_WRITE_SCOPE) } } satisfies SeoContext
   })
   app.get<{ Params: Params }>('/projects/:name/seo/status', async request => status(resolveProject(app.db, request.params.name).id))
   app.get<{ Params: Params }>('/projects/:name/seo/profiles', async request => ({ profiles: profiles(resolveProject(app.db, request.params.name).id) }))
@@ -591,19 +744,27 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     requireScope(request, SEO_WRITE_SCOPE); requireAdminSession(request)
     const project = resolveProject(app.db, request.params.name)
     if (!/^[a-z0-9][\w.-]{0,99}$/i.test(request.params.id)) throw validationError('Use a stable SEO profile id of at most 100 letters, digits, dots, hyphens or underscores.')
-    const parsed = seoProfileInputSchema.safeParse(request.body)
+    const parsed = seoProfileWriteSchema.safeParse(request.body)
     if (!parsed.success) throw validationError('Invalid SEO profile.', { issues: parsed.error.issues })
-    const input = normalizeProfile(parsed.data)
-    resolveScope(app.db, project.id, input)
-    planTasks(project.id, input)
-    const now = new Date().toISOString()
-    app.db.transaction(tx => {
+    const input = normalizeProfile('profile' in parsed.data ? parsed.data.profile : parsed.data)
+    const expectedRevision = 'expectedRevision' in parsed.data ? parsed.data.expectedRevision : undefined
+    return app.db.transaction(tx => {
       const current = tx.select().from(seoProfiles).where(and(eq(seoProfiles.projectId, project.id), eq(seoProfiles.id, request.params.id))).get()
-      if (current && JSON.stringify(current.input) === JSON.stringify(input)) return
-      tx.insert(seoProfiles).values({ projectId: project.id, id: request.params.id, revision: 1, input, createdAt: now, updatedAt: now }).onConflictDoUpdate({ target: [seoProfiles.projectId, seoProfiles.id], set: { input, revision: sql`${seoProfiles.revision} + 1`, updatedAt: now } }).run()
+      const currentRevision = current?.revision ?? 0
+      const unchanged = current && JSON.stringify(current.input) === JSON.stringify(input)
+      // Replaying a committed edit after a lost response is harmless. A stale tab
+      // changing any field must reconcile before replacing the whole profile.
+      if (expectedRevision !== undefined && expectedRevision !== currentRevision && !unchanged) {
+        throw conflict('This SEO profile changed. Review the current settings before saving again.', { expectedRevision, currentRevision })
+      }
+      resolveScope(app.db, project.id, input)
+      planTasks(project.id, input)
+      if (unchanged) return profileDto(current)
+      const now = new Date().toISOString()
+      const saved = tx.insert(seoProfiles).values({ projectId: project.id, id: request.params.id, revision: 1, input, createdAt: now, updatedAt: now }).onConflictDoUpdate({ target: [seoProfiles.projectId, seoProfiles.id], set: { input, revision: sql`${seoProfiles.revision} + 1`, updatedAt: now } }).returning().get()
       writeAuditLog(tx, { projectId: project.id, actor: 'api', action: 'seo.profile.updated', entityType: 'seo-profile', entityId: request.params.id })
-    })
-    return profile(project.id, request.params.id)
+      return profileDto(saved)
+    }, { behavior: 'immediate' })
   })
   app.post<{ Params: Params; Body: unknown }>('/projects/:name/seo/refresh-intents', { config: { readSemantic: true } }, async request => {
     const project = resolveProject(app.db, request.params.name)
@@ -615,7 +776,17 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString()
     const payload = Buffer.from(JSON.stringify({ projectId: project.id, actor: actor(request), profileId: saved.id, revision: saved.revision, scopeHash: hash(JSON.stringify(scope)), intentHash: planned.intentHash, nonce: crypto.randomUUID(), expiresAt })).toString('base64url')
     const signature = crypto.createHmac('sha256', intentSecret).update(payload).digest('base64url')
-    return { token: `${payload}.${signature}`, expiresAt, profileId: saved.id, profileRevision: saved.revision, taskCount: planned.planned.length, targets: saved.targets, capabilities: saved.capabilities, availability: SeoAvailability.ready, reason: null } satisfies SeoQuote
+    // A scope can leave configured mappings unused. Show only the searches in this signed plan.
+    const locations = new Map<number, string>()
+    for (const { request: taskRequest } of planned.planned) {
+      if (taskRequest.search) locations.set(taskRequest.locationCode, taskRequest.search.locationLabel)
+    }
+    return {
+      token: `${payload}.${signature}`, expiresAt, profileId: saved.id, profileRevision: saved.revision,
+      taskCount: planned.planned.length, targets: saved.targets, capabilities: saved.capabilities,
+      ...(locations.size ? { marketLocations: Array.from(locations, ([code, label]) => ({ code, label })) } : {}),
+      availability: SeoAvailability.ready, reason: null,
+    } satisfies SeoQuote
   })
   app.post<{ Params: Params; Body: unknown }>('/projects/:name/seo/sync', { config: { paidRead: true, writeScope: SEO_RUN_SCOPE } }, async (request, reply) => withFeatureOutcome(app, { feature: FeatureNames.seo, operation: 'sync' }, async (settle) => {
     requireScope(request, SEO_RUN_SCOPE); requireAdminSession(request)
@@ -676,16 +847,25 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
   app.get<{ Params: Params; Querystring: SeoEvidenceQuery }>('/projects/:name/seo/overview', async request => {
     const project = resolveProject(app.db, request.params.name); const query = queryInput(request.query); const latest = selected(project.id, query); const row = selected(project.id, query, true); const rows = row ? tasks(row.id) : []; const results = resultRows(rows)
     const domain = primaryDomainIntelligence(results.domainIntelligence, row?.profile.targets[0])
-    const tracked = results.rankedKeywords.length > 0 ? trackedAiVisibilityQueries(app.db, project.id, row?.profile.scope) : new Set<string>()
+    const tracked = results.rankedKeywords.length > 0 || results.marketRankings.length > 0 ? trackedAiVisibilityQueries(app.db, project.id, row?.profile.scope) : new Map<string, Set<string>>()
+    const aiAnswers = readSeoAiAnswers(app.db, project, results, tracked, row?.profile.scope)
+    const previous = row && results.rankedKeywords.length > 0 ? readPreviousRanks(app.db, row) : null
+    const resultsFeatures = countSeoResultsFeatures(results.rankedKeywords)
+    const topCompetitors = overviewCompetitors(app.db, project.id, results, row?.profile.targets[0])
     return {
       status: status(project.id), profiles: profiles(project.id), latestRun: latest ? runSummary(latest) : null, evidenceRunId: row?.id ?? null, evidenceRun: row ? runDto(row, rows.map(task => ({ status: task.status, count: 1 }))) : null,
       keywordMetricsCount: results.keywordMetrics.length, domainIntelligenceCount: results.domainIntelligence.length, rankedKeywordCount: results.rankedKeywords.length, marketRankingCount: results.marketRankings.length, competitorCount: results.competitors.length, keywordGapCount: results.keywordGaps.length,
-      summary: domain ? { target: domain.target, organicKeywords: domain.organicKeywords, inTop10: domainTop10(domain), estimatedOrganicTraffic: domain.estimatedOrganicTraffic, top1: domain.top1, top2To3: domain.top2To3, top4To10: domain.top4To10, top11To20: domain.top11To20, beyond20: domainBeyond20(domain), provenance: domain.provenance } : null,
+      summary: domain ? { target: domain.target, organicKeywords: domain.organicKeywords, inTop10: domainTop10(domain), top1: domain.top1, top2To3: domain.top2To3, top4To10: domain.top4To10, top11To20: domain.top11To20, beyond20: domainBeyond20(domain), ...checkedTraffic(domain, results.rankedKeywords), provenance: domain.provenance } : null,
       rankedKeywordBands: countSeoRankedKeywordBands(results.rankedKeywords),
       keywordGapCounts: countSeoKeywordGaps(results.keywordGaps),
-      topRankedKeywords: rankedKeywordPreview(results.rankedKeywords, tracked, item => item.rankOrganic !== null && item.rankOrganic >= 1 && item.rankOrganic <= 10),
-      closeToPage1Keywords: rankedKeywordPreview(results.rankedKeywords, tracked, item => matchesSeoRankedKeywordBand(item.rankOrganic, SeoRankedKeywordBands['11-20'])),
+      topRankedKeywords: rankedKeywordPreview(results.rankedKeywords, tracked, previous, item => item.rankOrganic !== null && item.rankOrganic >= 1 && item.rankOrganic <= 10),
+      closeToPage1Keywords: rankedKeywordPreview(results.rankedKeywords, tracked, previous, item => matchesSeoRankedKeywordBand(item.rankOrganic, SeoRankedKeywordBands['11-20'])),
       marketRankingSummary: results.marketRankings.length > 0 ? { depth: row?.profile.rankings?.depth ?? null, totals: countMarketRankings(results.marketRankings.map(marketRankingRow)) } : null,
+      ...(aiAnswers ? { aiAnswers } : {}),
+      ...(previous ? { rankingsComparedWith: previous.comparedWith } : {}),
+      ...(resultsFeatures.length > 0 ? { resultsFeatures } : {}),
+      ...(topCompetitors.length > 0 ? { topCompetitors } : {}),
+      ...(results.keywordMetrics.length > 0 ? { demand: overviewDemand(results.keywordMetrics) } : {}),
     } satisfies SeoOverview
   })
   app.get<{ Params: Params; Querystring: { profileId?: string; days?: string; keyword?: string } }>('/projects/:name/seo/trends', async request => {
@@ -694,18 +874,22 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     if (!parsed.success) throw validationError('Select an SEO profile, a trend window of 30, 90 or 180 days, and an optional keyword of up to 512 characters.')
     const project = resolveProject(app.db, request.params.name)
     const saved = profile(project.id, parsed.data.profileId)
-    return readSeoTrends(app.db, project.id, saved, parsed.data, marketRankingRows)
+    return readSeoTrends(app.db, project.id, saved, parsed.data, marketRankingRows,
+      connectionId => getRuntime()?.connections.find(connection => connection.id === connectionId)?.label ?? null)
   })
   for (const [path, key] of [['keyword-metrics', 'keywordMetrics'], ['domain-intelligence', 'domainIntelligence']] as const) app.get<{ Params: Params; Querystring: SeoEvidenceQuery }>(`/projects/:name/seo/${path}`, async request => {
     const query = queryInput(request.query); const row = selected(resolveProject(app.db, request.params.name).id, query, true)
-    const items = row ? resultRows(tasks(row.id))[key] : []; const limit = query.limit ?? 50; const offset = query.offset ?? 0
-    return { runId: row?.id ?? null, items: items.slice(offset, offset + limit), total: items.length, limit, offset }
+    const results = row ? resultRows(tasks(row.id)) : null
+    const items = results?.[key] ?? []; const limit = query.limit ?? 50; const offset = query.offset ?? 0
+    const monthlyDemand = key === 'keywordMetrics' && results ? summarizeSeoMonthlyDemand(results.keywordMetrics) : null
+    return { runId: row?.id ?? null, items: items.slice(offset, offset + limit), total: items.length, limit, offset, ...(monthlyDemand ? { monthlyDemand } : {}) }
   })
   app.get<{ Params: Params; Querystring: SeoRankedKeywordQuery }>('/projects/:name/seo/ranked-keywords', async request => {
     const raw = (request.query ?? {}) as Record<string, unknown>
     const parsed = seoRankedKeywordQuerySchema.safeParse({
       ...evidenceInput(raw),
       ...(raw.includePages === undefined ? {} : { includePages: raw.includePages === true || raw.includePages === 'true' }),
+      ...(raw.includeSearchConsole === undefined ? {} : { includeSearchConsole: raw.includeSearchConsole === true || raw.includeSearchConsole === 'true' }),
     })
     if (!parsed.success) throw validationError('Invalid SEO ranked-keyword selection.')
     const query = parsed.data
@@ -714,19 +898,33 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     const all = row ? resultRows(tasks(row.id)).rankedKeywords : []
     const searchFiltered = query.q === undefined ? all : all.filter(item => matchesSeoRankedKeywordText(item, query.q!))
     const bandCounts = countSeoRankedKeywordBands(searchFiltered)
-    const filtered = query.band === undefined
+    const inBand = query.band === undefined
       ? searchFiltered
       : searchFiltered.filter(item => matchesSeoRankedKeywordBand(item.rankOrganic, query.band!))
+    const previous = row && all.length > 0 ? readPreviousRanks(app.db, row) : null
+    const moveCounts: SeoRankedKeywordMoveCounts = { up: 0, down: 0, same: 0 }
+    if (previous) {
+      for (const item of inBand) {
+        const before = previous.of(item)
+        if (before != null) moveCounts[seoRankMove(item.rankOrganic, before) ?? 'same'] += 1
+      }
+    }
+    const filtered = query.move === undefined ? inBand : inBand.filter(item => seoRankMove(item.rankOrganic, previous?.of(item)) === query.move)
     if (query.sort) filtered.sort(compareSeoRankedKeywordsBy(query.sort))
     const limit = query.limit ?? 50; const offset = query.offset ?? 0
-    const tracked = filtered.length > 0 ? trackedAiVisibilityQueries(app.db, project.id, row?.profile.scope) : new Set<string>()
+    const tracked = filtered.length > 0 ? trackedAiVisibilityQueries(app.db, project.id, row?.profile.scope) : new Map<string, Set<string>>()
+    const searchConsole = query.includeSearchConsole && filtered.length > 0 ? searchConsoleByQuery(app.db, project.id) : null
     const items = filtered.slice(offset, offset + limit).map(item => ({
       ...item,
       trackedInAiVisibility: tracked.has(normalizeQueryText(item.keyword)),
+      ...previousRankOf(item, previous),
+      ...(searchConsole ? { searchConsole: searchConsole.counts.get(normalizeQueryText(item.keyword)) ?? null } : {}),
     }))
     const pageSummary = query.includePages ? summarizeSeoRankedKeywordPages(filtered) : undefined
     return {
       runId: row?.id ?? null, items, total: filtered.length, limit, offset, bandCounts,
+      ...(previous ? { comparedWith: previous.comparedWith, moveCounts } : {}),
+      ...(searchConsole ? { searchConsoleWindow: searchConsole.window } : {}),
       ...(pageSummary ? { pages: pageSummary.pages, totalPages: pageSummary.totalPages } : {}),
     } satisfies SeoRankedKeywordList
   })
@@ -751,8 +949,11 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     const limit = query.limit ?? 50; const offset = query.offset ?? 0
     return { runId: row?.id ?? null, items: items.slice(offset, offset + limit), total: items.length, limit, offset } satisfies SeoKeywordGapList
   })
-  app.get<{ Params: Params; Querystring: SeoMarketRankingQuery }>('/projects/:name/seo/market-rankings', async request => {
-    const parsed = seoMarketRankingQuerySchema.safeParse(evidenceInput(request.query))
+  const marketRankingQueryWithLowerSchema = seoMarketRankingQuerySchema.extend({
+    outcome: seoMarketRankingFilterWithLowerSchema.optional(),
+  }).strict()
+  app.get<{ Params: Params; Querystring: Omit<SeoMarketRankingQuery, 'outcome'> & { outcome?: SeoMarketRankingFilterWithLower } }>('/projects/:name/seo/market-rankings', async request => {
+    const parsed = marketRankingQueryWithLowerSchema.safeParse(evidenceInput(request.query))
     if (!parsed.success) throw validationError('Invalid SEO evidence selection.')
     const query = parsed.data; const row = selected(resolveProject(app.db, request.params.name).id, query, true)
     const items = (row ? resultRows(tasks(row.id)).marketRankings.map(marketRankingRow) : [])

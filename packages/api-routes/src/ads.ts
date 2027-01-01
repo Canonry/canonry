@@ -113,7 +113,7 @@ import type {
   AdsStoredMetricRow,
 } from './ads-live-delivery.js'
 import { resolveProject, syncRunTrigger, writeAuditLog, auditFromRequest } from './helpers.js'
-import type { ScheduledSyncClaim } from './helpers.js'
+import type { AuditEntry, ScheduledSyncClaim } from './helpers.js'
 import { connectionRoute } from './connection-telemetry.js'
 import { startRouteOutcome, upstreamFailure } from './feature-outcome.js'
 
@@ -1586,10 +1586,10 @@ function reconciliationAuditEntry(
   context: ReconcileAuditContext,
   details: { entityId?: string | null; errorCode?: string | null },
 ) {
-  const entry = {
+  const entry: AuditEntry = {
     projectId: row.projectId,
     actor: context.actor,
-    action: `ads.${row.kind}.reconciled.${state}`,
+    action: `ads.${row.kind as AdsOperationKind}.reconciled.${state}`,
     entityType: row.entityType ?? 'ads-operation',
     entityId: details.entityId ?? row.id,
     diff: {
@@ -1726,10 +1726,10 @@ function quarantineExhaustedReconciliation(
       ]),
     )).run()
     if (result.changes > 0) {
-      const entry = {
+      const entry: AuditEntry = {
         projectId: row.projectId,
         actor: context.actor,
-        action: `ads.${row.kind}.reconciliation.quarantined`,
+        action: `ads.${row.kind as AdsOperationKind}.reconciliation.quarantined`,
         entityType: row.entityType ?? 'ads-operation',
         entityId: row.entityId ?? row.id,
         diff: {

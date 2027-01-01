@@ -5,6 +5,7 @@ import {
   SetupTrackStates,
   defaultProviderDisplayName,
   agentReadinessDiagnosticLines,
+  normalizeProjectDomain,
   providerConnectionName,
   providerFailureRemedy,
   shellQuote,
@@ -63,7 +64,7 @@ function projectSetupLines(setup: ProjectSetupDto): string[] {
 function agentReadinessLines(track: AgentReadinessSetupTrack): string[] {
   switch (track.state) {
     case SetupTrackStates.not_started:
-      return [`Reads up to ${SITE_AUDIT_ONBOARDING_PAGE_LIMIT} public pages. No AI engine needed.`]
+      return [`Quick scan · Up to ${track.quickScanPageLimit ?? SITE_AUDIT_ONBOARDING_PAGE_LIMIT} public pages · Main domain only · Dead links on`]
     case SetupTrackStates.queued:
       return ['Waiting to start']
     case SetupTrackStates.running: {
@@ -141,6 +142,14 @@ function aiVisibilityLines(track: AiVisibilitySetupTrack): string[] {
   switch (track.state) {
     case SetupTrackStates.not_started:
       if (track.blockedBy) return [blockerLine(track.blockedBy)]
+      if (track.nextCheckQueryCount !== undefined) {
+        const planned = track.nextCheckQueryCount
+        return [
+          `${planned} ${planned === 1 ? 'query' : 'queries'} in this check · ${track.engines.join(', ')}`,
+          ...(track.unassignedQueryCount ? [`${track.unassignedQueryCount} saved but unassigned`] : []),
+          trackedQueriesLine(track.queries),
+        ]
+      }
       return [track.engines.length > 0 ? `Ready to ask ${track.engines.join(', ')}` : 'Ready to check', trackedQueriesLine(track.queries)]
     case SetupTrackStates.queued:
       return ['Waiting to start', ...failureLines(track)]
@@ -176,7 +185,8 @@ function aiVisibilityLines(track: AiVisibilitySetupTrack): string[] {
 /** The CLI command for the server's next action. */
 function nextStep(setup: ProjectSetupDto): string {
   const project = shellQuote(setup.project.name)
-  const scan = `cnry agent-readiness run ${project} --max-pages ${SITE_AUDIT_ONBOARDING_PAGE_LIMIT}`
+  const limit = setup.tracks.agentReadiness.quickScanPageLimit ?? SITE_AUDIT_ONBOARDING_PAGE_LIMIT
+  const scan = `cnry agent-readiness run ${project} --max-pages ${limit} --site ${shellQuote(normalizeProjectDomain(setup.project.canonicalDomain))} --check-dead-links`
   const aiVisibility = setup.tracks.aiVisibility
   switch (setup.nextAction) {
     case ProjectSetupNextActions.run_agent_readiness:

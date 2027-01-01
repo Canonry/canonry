@@ -41,7 +41,7 @@ export function createWebflowDraftRouteContext(app: FastifyInstance, store: Webf
   return {
     db: app.db, project, projectName: project.name, client: createGuardedWebflowClient(connection), connection, assertCurrent,
     reportAcknowledgedWrite(itemId: string, operation: 'create' | 'update') {
-      recordWebflowWriteAcknowledgement(app.db, project.id, 'webflow.draft-' + operation + '-acknowledged',
+      recordWebflowWriteAcknowledgement(app.db, project.id, `webflow.draft-${operation}-acknowledged`,
         'webflow_item', redactKnownSecrets(itemId, secrets))
     },
     reportWrite(itemId: string, operation: 'created' | 'updated' | 'published' | 'unpublished') {
@@ -51,7 +51,7 @@ export function createWebflowDraftRouteContext(app: FastifyInstance, store: Webf
         ...latest, updatedAt: now, lastReadAt: now, lastWriteAt: now,
         writeScopeLastUsedAt: { ...latest.writeScopeLastUsedAt, 'cms:write': now },
       }))
-      writeAuditLog(app.db, { projectId: project.id, action: 'webflow.draft-' + operation, actor: 'api',
+      writeAuditLog(app.db, { projectId: project.id, action: `webflow.draft-${operation}`, actor: 'api',
         entityType: 'webflow_item', entityId: redactKnownSecrets(itemId, secrets),
       })
     },

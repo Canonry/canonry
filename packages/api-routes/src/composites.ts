@@ -86,6 +86,8 @@ import {
   summarizeObservedQueryCounts,
   validationError,
   type ProviderRouteFamily,
+  latestPageInspections,
+  lostIndexing,
 } from '@canonry/canonry-contracts'
 import {
   buildCompetitorPressureScore,
@@ -107,6 +109,7 @@ import {
   providerKey,
   type SuggestedQueryGscRow,
 } from '@canonry/canonry-intelligence'
+import { readCompetitorNames } from './competitor-names.js'
 import { isScopedRun, notProbeRun, resolveProject } from './helpers.js'
 import { incompleteMeasurementRuns, plannedMeasurementRun } from './measurement-run-completeness.js'
 import { compareInsightsForTriage, mapInsightRow, readLatestHealth, readInsightRows } from './intelligence.js'
@@ -473,7 +476,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       ),
       gapQueries: buildGapQueryScore(gapSignalSnapshots),
       mentionGaps: buildMentionGapScore(gapSignalSnapshots),
-      indexCoverage: buildIndexCoverageScore(app, project.id),
+      indexCoverage: buildIndexCoverageScore(app, project.id, project.canonicalDomain),
       competitorPressure: buildCompetitorPressureScore(
         trackedLatest,
         competitorRows.map(c => c.domain),
@@ -567,6 +570,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       mentionMovement,
       movementComparison,
       competitors: overviewCompetitors,
+      competitorNames: readCompetitorNames(app.db, project.id).all(),
       providerScores,
       attentionItems,
       whatChanged,
@@ -1435,7 +1439,7 @@ function buildSuggestedQueriesFromGsc(
   return buildSuggestedQueries(gscRows, { trackedQueries })
 }
 
-function buildIndexCoverageScore(app: FastifyInstance, projectId: string): ScoreSummaryDto {
+function buildIndexCoverageScore(app: FastifyInstance, projectId: string, projectDomain: string): ScoreSummaryDto {
   const tooltip = 'Percentage of inspected URLs currently indexed. Google Search Console is preferred when available, otherwise Bing Webmaster Tools is used.'
   const empty: ScoreSummaryDto = {
     label: 'Index Coverage',
@@ -1470,7 +1474,7 @@ function buildIndexCoverageScore(app: FastifyInstance, projectId: string): Score
 
   // Bing has no per-URL inspection history, so deindexed only applies to Google.
   const deindexed = chosen.provider === 'Google'
-    ? countGoogleDeindexedUrls(app, projectId)
+    ? countGoogleDeindexedUrls(app, projectId, projectDomain)
     : 0
 
   const percentage = (chosen.indexed / total) * 100
@@ -1500,12 +1504,11 @@ function buildIndexCoverageScore(app: FastifyInstance, projectId: string): Score
 }
 
 /**
- * Walk this project's GSC URL inspection history and count URLs whose latest
- * inspection flipped to non-indexed after a previous indexed reading. Mirrors
- * the deindexed computation in `GET /projects/:name/google/gsc/coverage` so
+ * Count this project's pages whose latest GSC inspection flipped to non-indexed
+ * after a previous indexed reading, by the same rule as `GET /projects/:name/google/gsc/coverage` so
  * the two surfaces report the same number.
  */
-function countGoogleDeindexedUrls(app: FastifyInstance, projectId: string): number {
+function countGoogleDeindexedUrls(app: FastifyInstance, projectId: string, projectDomain: string): number {
   const rows = app.db
     .select({
       url: gscUrlInspections.url,
@@ -1517,31 +1520,7 @@ function countGoogleDeindexedUrls(app: FastifyInstance, projectId: string): numb
     .orderBy(desc(gscUrlInspections.inspectedAt))
     .all()
 
-  if (rows.length === 0) return 0
-
-  // Collapse http:// / https:// duplicates per coverage endpoint's logic.
-  const canonicalUrl = (url: string) => url.replace(/^http:\/\//, 'https://')
-  const historyByUrl = new Map<string, typeof rows>()
-  for (const row of rows) {
-    const key = canonicalUrl(row.url)
-    const list = historyByUrl.get(key)
-    if (list) list.push(row)
-    else historyByUrl.set(key, [row])
-  }
-
-  let deindexed = 0
-  for (const history of historyByUrl.values()) {
-    if (history.length < 2) continue
-    const latest = history[0]!
-    const previous = history[1]!
-    if (
-      previous.indexingState === 'INDEXING_ALLOWED' &&
-      latest.indexingState !== 'INDEXING_ALLOWED'
-    ) {
-      deindexed++
-    }
-  }
-  return deindexed
+  return [...latestPageInspections(rows, projectDomain).values()].filter(lostIndexing).length
 }
 
 function pickIndexCoverageRow(

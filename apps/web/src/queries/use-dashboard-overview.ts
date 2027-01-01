@@ -67,7 +67,7 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
   const { isAdmin } = useAccount()
   const queryClient = useQueryClient()
   const setup = options.setup
-  const loadActivity = !effectiveInitial && includeOverviews && !setup && options.includeActivity !== false && !isEmbed()
+  const loadActivity = !effectiveInitial && !setup && (options.includeActivity ?? includeOverviews) && !isEmbed()
 
   // Scope to answer-visibility so integration syncs don't fill the 500-row
   // server cap and starve the dashboard of sweep runs (see PR #590).
@@ -77,7 +77,7 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
     staleTime: RUNS_STALE_MS,
     refetchInterval: (query) => {
       const runs = query.state.data
-      const hasActive = runs?.some(r => r.status === RunStatuses.running || r.status === RunStatuses.queued)
+      const hasActive = Array.isArray(runs) && runs.some(r => r.status === RunStatuses.running || r.status === RunStatuses.queued)
       return hasActive ? 3000 : RUNS_STALE_MS
     },
   })
@@ -90,6 +90,8 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
   const activityQuery = useQuery({
     ...getApiV1RunsAttentionOptions({ client: heyClient }),
     enabled: loadActivity,
+    // Runs can start while the queue is closed, even inside the idle poll window.
+    refetchOnMount: 'always',
     staleTime: RUNS_STALE_MS,
     // An answer without `items` reads as nothing running, as the list below
     // reads it; throwing here crashed the hook's effect instead.
@@ -125,7 +127,8 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
   const projects = projectsQuery.data ?? []
   const runsByProject = useMemo(() => {
     const groups = new Map<string, ProjectData['runs']>()
-    for (const run of runsQuery.data ?? []) {
+    const runs = Array.isArray(runsQuery.data) ? runsQuery.data : []
+    for (const run of runs) {
       const group = groups.get(run.projectId)
       if (group) group.push(run)
       else groups.set(run.projectId, [run])
@@ -187,7 +190,6 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
     if (effectiveInitial) return effectiveInitial
     if (!projectsQuery.data || !runsQuery.data) return null
     if (waitingForSetup) return null
-    const projectsById = new Map(projects.map(project => [project.id, project]))
 
     // Always use current metadata for links and the polled run list for badges.
     const projectDataList = projects.map((project, index) => {
@@ -202,8 +204,8 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
 
     const built = buildDashboard(projectDataList, settingsQuery.data ?? null)
     if (loadActivity) {
+      // The authorized feed supplies project names even before the next project poll.
       built.portfolioOverview.recentRuns = (activityQuery.data?.items ?? [])
-        .filter(({ project }) => projectsById.has(project.id))
         .map(({ project, run }) => toRunListItem(run, project.displayName || project.name))
       built.portfolioOverview.activitySince = activityQuery.data?.since
     }
@@ -240,9 +242,15 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
     isLoading,
     isError,
     pendingProjectIds,
+    // A completed sibling in the same sweep can change a report without
+    // changing the first run ID. Follow the compact summary's exact refresh.
+    overviewRevisions: new Map(projects.map((project, index) => [project.id, projectOverviewQueries[index]!.dataUpdatedAt])),
     setupFailed,
     settingsError: settingsQuery.isError,
-    activityLoading: loadActivity && activityQuery.isPending,
+    // Reopening the queue must confirm a cached all-clear. Keep settled
+    // results visible during subsequent background polls.
+    activityLoading: loadActivity && (activityQuery.isPending ||
+      (activityQuery.isFetching && !activityQuery.isFetchedAfterMount)),
     activityError: loadActivity && activityQuery.isError,
     refetch,
   }

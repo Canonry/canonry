@@ -21,7 +21,7 @@
 <h3 align="center"><a href="https://custom-demo.canonry.ai/projects/summit-roofing"><ins>Try the live demo</ins></a> &nbsp;·&nbsp; <a href="#quick-start"><ins>Quick start</ins></a> &nbsp;·&nbsp; <a href="https://docs.canonry.ai"><ins>Docs</ins></a></h3>
 
 <p align="center">
-  <a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero.png" alt="Canonry dashboard: AI answers over time, with the share of non-brand answers that mention the brand for Claude, Gemini, and OpenAI, with sample data" width="100%" /></picture></a>
+  <a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero.png" alt="Across six checks of non-brand queries, Summit Roofing’s mention and citation rates rose. In the latest check, 14 of 24 answers mention the brand and 10 cite its site. Summit Roofing accounts for 41.2% of tracked brand mentions." width="100%" /></picture></a>
 </p>
 
 <a id="explore-the-evidence"></a>
@@ -41,9 +41,9 @@ Canonry started with a CLI. Today the dashboard, CLI, and MCP use the same REST 
 
 ### AI Visibility
 
-See if your brand appears in AI answers and which sites get cited. Compare competitors by query, engine, and market, then open the actual answers. [Docs →](docs/query-visibility.md) · [JSON and CSV →](docs/guides/ai-visibility-json.md#fields-in-each-record)
+See if your brand appears in AI answers and which sites get cited. Compare your share of voice with competitors over time, by query, engine, and market, then open the actual answers. [Docs →](docs/query-visibility.md) · [JSON and CSV →](docs/guides/ai-visibility-json.md#fields-in-each-record)
 
-<a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility.png" alt="Where competitors are winning: mention share against two competitors, mention and citation gaps, and mentioned and cited counts by engine, with sample data" width="100%" /></picture></a>
+<a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility.png" alt="Over 30 days, Summit Roofing earned 32.7% of tracked brand mentions for non-brand queries. Of 120 answers, 53 mention Summit Roofing and 37 cite its site." width="100%" /></picture></a>
 
 ### Google AI Performance
 
@@ -54,7 +54,7 @@ See clicks, impressions, and CTR from Google’s AI features in Search and Disco
 Separate **3 traffic signals**: crawler requests, user-requested AI fetches, and AI referral visits. Compare them with citations by page using live server traffic or nginx and Apache logs. [Docs →](skills/canonry/references/server-side-traffic.md) · [CLI example →](docs/guides/crawlers-citations-referrals.md)
 
 
-<a href="skills/canonry/references/server-side-traffic.md"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/traffic-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/traffic.png" alt="Server traffic for the last 24 hours: 105 AI crawler visits, 35 AI user fetches, and 46 AI referral sessions, with an hourly chart, with sample data" width="100%" /></picture></a>
+<a href="skills/canonry/references/server-side-traffic.md"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/traffic-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/traffic.png" alt="Hourly traffic on a sample site over 24 hours, split into content crawls, AI user fetches and AI referral sessions." width="100%" /></picture></a>
 
 <a id="site-health"></a>
 
@@ -62,7 +62,7 @@ Separate **3 traffic signals**: crawler requests, user-requested AI fetches, and
 
 Find pages agents can’t reach or read. Audit crawler access, structured data, `llms.txt`, and extractable content, then see the affected pages and internal links. [Docs →](skills/canonry/references/canonry-cli.md#agent-readiness) · [Audit engine →](https://github.com/Canonry/agent-readiness)
 
-<a href="skills/canonry/references/canonry-cli.md#agent-readiness"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/site-health-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/site-health.png" alt="Site map of 205 crawled pages and the links between them, beside a list of site sections, with sample data" width="100%" /></picture></a>
+<a href="skills/canonry/references/canonry-cli.md#agent-readiness"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/site-health-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/site-health.png" alt="Agent Readiness map of 205 sample pages, highlighting internal links for the guides section." width="100%" /></picture></a>
 
 <a id="seo-data"></a>
 
@@ -70,13 +70,13 @@ Find pages agents can’t reach or read. Audit crawler access, structured data, 
 
 Keyword volume, difficulty, organic rankings, and search gaps against competitors, powered by DataForSEO Labs. [Docs →](docs/seo-data.md)
 
-<a href="docs/seo-data.md"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/seo-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/seo.png" alt="SEO page with ranked searches, top-10 count, estimated organic traffic, and a table of positions, volume, and difficulty, with sample data" width="100%" /></picture></a>
+<a href="docs/seo-data.md"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/seo-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/seo.png" alt="The demo site ranks for 486 Google searches, including 176 in the top 10. The chart tracks that top-10 count over time." width="100%" /></picture></a>
 
 ### Ads
 
 Manage ChatGPT Ads with approval before activation. Track Google Ads spend and check conversion setup against Tag Manager. Paid results stay separate from organic visibility. [ChatGPT Ads →](skills/canonry/references/canonry-cli.md#openai-ads-chatgpt-ads) · [Google Ads →](docs/google-marketing.md)
 
-<a href="docs/google-marketing.md"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ads-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ads.png" alt="Google Ads performance: spend, conversions, cost per conversion, a daily chart, and campaign results, with sample data" width="100%" /></picture></a>
+<a href="docs/google-marketing.md"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ads-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ads.png" alt="Google Ads spend and conversions by day for a sample campaign, with cost per conversion and conversion rate for the week." width="100%" /></picture></a>
 
 <a id="compare-competitors-and-measure-complex-portfolios"></a>
 <a id="act-on-the-evidence"></a>

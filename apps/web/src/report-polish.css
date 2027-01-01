@@ -1,0 +1,25 @@
+@layer components {
+  /* Keep the result area in place when a filter or date range returns no rows. */
+  .report-empty {
+    @apply mt-3 flex min-h-24 flex-col items-center justify-center border-y border-subtle px-4 py-6 text-center text-copy-14 text-secondary;
+  }
+
+  /* Report tables sit on the canvas. Keep the inset heading and one closing rule. */
+  .report-table-wrap {
+    @apply overflow-x-auto border-b border-subtle tabular-nums;
+  }
+
+  .report-table-wrap.evidence-table-wrap {
+    @apply rounded-none shadow-none;
+  }
+
+  .report-table-wrap + .report-empty {
+    @apply mt-0 border-t-0;
+  }
+
+  @container (width >= 56rem) {
+    .report-table-wrap > table > tbody > tr {
+      @apply h-11;
+    }
+  }
+}

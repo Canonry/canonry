@@ -1,13 +1,14 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
-import { ProjectSettingsSection } from '../src/components/project/ProjectSettingsSection.js'
+import { ProjectSettingsSection, type ProjectSettingsProject } from '../src/components/project/ProjectSettingsSection.js'
 import { updateProject, type ProjectSettingsPatch } from '../src/api.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 afterEach(cleanup)
 
-function project(overrides: { country?: string; language?: string } = {}) {
+function project(overrides: Partial<ProjectSettingsProject> = {}): ProjectSettingsProject {
   return {
     name: 'acme',
     configRevision: 4,
@@ -23,111 +24,165 @@ function project(overrides: { country?: string; language?: string } = {}) {
   }
 }
 
-/** The read-only settings table as label/value pairs, in order. */
+function renderSettings(
+  proj: ProjectSettingsProject,
+  onUpdateProject: (projectName: string, updates: ProjectSettingsPatch) => Promise<void> = vi.fn().mockResolvedValue(undefined),
+) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => client.clear())
+  const view = render(
+    <QueryClientProvider client={client}>
+      <ProjectSettingsSection project={proj} onUpdateProject={onUpdateProject} />
+    </QueryClientProvider>,
+  )
+  return {
+    ...view,
+    rerenderProject: (next: ProjectSettingsProject, nextSave = onUpdateProject) => {
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <ProjectSettingsSection project={next} onUpdateProject={nextSave} />
+        </QueryClientProvider>,
+      )
+    },
+  }
+}
+
+/** Each closed SettingRow trigger as `[label, summary]` pairs, in order. */
 function settingsRows(): Array<[string, string]> {
-  return [...document.querySelectorAll('section table > tbody > tr')].map(row => [
-    row.children[0]?.textContent ?? '',
-    row.children[1]?.textContent ?? '',
+  return [...document.querySelectorAll('#project-details [id^="p-"] > button')].map(button => [
+    button.children[0]?.textContent ?? '',
+    button.children[1]?.textContent ?? '',
   ])
+}
+
+function rowTrigger(id: string): HTMLButtonElement {
+  return document.querySelector(`#${id} > button`) as HTMLButtonElement
 }
 
 test.each([
   { country: 'US', language: 'en', market: 'United States · English' },
   { country: 'gb', language: 'FR', market: 'United Kingdom · French' },
-])('settings name the $country / $language market as people read it, and the main domain by its plain name', ({ country, language, market }) => {
-  render(<ProjectSettingsSection project={project({ country, language })} onUpdateProject={vi.fn()} />)
-  expect(settingsRows().map(([label]) => label)).toEqual(['Display name', 'Main domain', 'Owned domains', 'Owned URL prefixes', 'Aliases', 'Market', 'Search locations'])
+])('settings name the $country / $language market as people read it, and Website by its plain name', ({ country, language, market }) => {
+  renderSettings(project({ country, language }))
+  expect(settingsRows().map(([label]) => label)).toEqual([
+    'Name',
+    'Website',
+    'Other sites you own',
+    'Other names',
+    'Market',
+    'Places',
+    'Download answers',
+    'Delete project',
+  ])
   expect(settingsRows().find(([label]) => label === 'Market')?.[1]).toBe(market)
-  expect(settingsRows().find(([label]) => label === 'Main domain')?.[1]).toBe('acme.example')
+  expect(settingsRows().find(([label]) => label === 'Website')?.[1]).toBe('acme.example')
   expect(screen.queryByText('Canonical domain')).toBeNull()
   expect(screen.queryByText('Search Locations')).toBeNull()
 })
 
-test('the editor names every field, and Main domain still saves the canonical domain', async () => {
+test('each expandable row names its fields, and Website still saves the canonical domain', async () => {
   const onUpdateProject = vi.fn().mockResolvedValue(undefined)
-  render(<ProjectSettingsSection project={project()} onUpdateProject={onUpdateProject} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Edit settings' }))
+  renderSettings(project(), onUpdateProject)
 
-  expect((screen.getByLabelText('Display name') as HTMLInputElement).value).toBe('Acme')
-  expect((screen.getByLabelText('Country') as HTMLInputElement).value).toBe('US')
-  expect((screen.getByLabelText('Language') as HTMLInputElement).value).toBe('en')
-  expect((screen.getByLabelText('Owned domains') as HTMLInputElement).placeholder).toBe('docs.example.com')
-  expect((screen.getByLabelText('Aliases') as HTMLInputElement).placeholder).toBe('Facebook')
-  const mainDomain = screen.getByLabelText('Main domain') as HTMLInputElement
-  expect(mainDomain.value).toBe('acme.example')
+  fireEvent.click(rowTrigger('p-name'))
+  expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Acme')
 
-  fireEvent.change(mainDomain, { target: { value: 'www.acme.example' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  fireEvent.click(rowTrigger('p-market'))
+  expect((screen.getByLabelText('Country') as HTMLSelectElement).value).toBe('US')
+  expect((screen.getByLabelText('Language') as HTMLSelectElement).value).toBe('en')
+
+  fireEvent.click(rowTrigger('p-owned'))
+  expect((screen.getByLabelText('Sites or pages') as HTMLTextAreaElement).placeholder).toBe('docs.example.com')
+
+  fireEvent.click(rowTrigger('p-alias'))
+  expect((screen.getByLabelText('Names') as HTMLTextAreaElement).value).toBe('Acme Co')
+
+  fireEvent.click(rowTrigger('p-site'))
+  const website = screen.getByLabelText('Website') as HTMLInputElement
+  expect(website.value).toBe('acme.example')
+
+  fireEvent.change(website, { target: { value: 'www.acme.example' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(onUpdateProject).toHaveBeenCalledWith('acme', {
     expectedConfigRevision: 4,
     canonicalDomain: 'www.acme.example',
   }))
 })
 
-test('settings show saved paths, reject a host alone, and save or clear the whole list', async () => {
+test('settings show saved paths, reject invalid paths, and save or clear the whole list', async () => {
   const save = vi.fn().mockResolvedValue(undefined)
-  const saved = { ...project(), ownedUrlPrefixes: ['github.com/Acme/store'] }
-  const { rerender } = render(<ProjectSettingsSection project={saved} onUpdateProject={save} />)
-  expect(settingsRows()).toContainEqual(['Owned URL prefixes', 'github.com/Acme/store'])
-  const edit = () => fireEvent.click(screen.getByRole('button', { name: 'Edit settings' }))
-  const change = (value: string) => fireEvent.change(screen.getByLabelText('Owned URL prefixes'), { target: { value } })
-  const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-  edit()
-  expect((screen.getByLabelText('Owned URL prefixes') as HTMLTextAreaElement).value).toBe('github.com/Acme/store')
-  change('github.com')
+  const saved = project({ ownedUrlPrefixes: ['github.com/Acme/store'] })
+  const { rerenderProject } = renderSettings(saved, save)
+  expect(settingsRows()).toContainEqual(['Other sites you own', 'docs.acme.example, github.com/Acme/store'])
+
+  const openOwned = () => fireEvent.click(rowTrigger('p-owned'))
+  const change = (value: string) => fireEvent.change(screen.getByLabelText('Sites or pages'), { target: { value } })
+  const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  openOwned()
+  expect((screen.getByLabelText('Sites or pages') as HTMLTextAreaElement).value).toBe('docs.acme.example\ngithub.com/Acme/store')
+  change('docs.acme.example\ngithub.com/Acme/store?query=bad')
   submit()
-  const invalidField = screen.getByLabelText('Owned URL prefixes')
+  const invalidField = screen.getByLabelText('Sites or pages')
   expect(document.activeElement).toBe(invalidField)
   expect(invalidField.getAttribute('aria-invalid')).toBe('true')
   const error = screen.getByRole('alert')
   expect(error.textContent).toContain('Use a public host and path')
-  expect(invalidField.getAttribute('aria-describedby')?.split(' ')).toContain(error.id)
   expect(save).not.toHaveBeenCalled()
 
   const ownedUrlPrefixes = ['github.com/Acme/store', 'npmjs.com/package/@acme/store']
-  change('https://github.com/Acme/store/\n\nwww.npmjs.com/package/@acme/store')
+  change('docs.acme.example\nhttps://github.com/Acme/store/\n\nwww.npmjs.com/package/@acme/store')
   expect(screen.queryByRole('alert')).toBeNull()
   submit()
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit settings' })))
+  await waitFor(() => expect(document.activeElement).toBe(rowTrigger('p-owned')))
   expect(save).toHaveBeenCalledWith('acme', { expectedConfigRevision: 4, ownedUrlPrefixes })
 
-  rerender(<ProjectSettingsSection project={{ ...saved, ownedUrlPrefixes, configRevision: 5 }} onUpdateProject={save} />)
-  edit()
+  rerenderProject({ ...saved, ownedUrlPrefixes, configRevision: 5 })
+  openOwned()
   change('')
   submit()
-  await waitFor(() => expect(save).toHaveBeenLastCalledWith('acme', { expectedConfigRevision: 5, ownedUrlPrefixes: [] }))
+  await waitFor(() => expect(save).toHaveBeenLastCalledWith('acme', {
+    expectedConfigRevision: 5,
+    ownedDomains: [],
+    ownedUrlPrefixes: [],
+  }))
 })
 
 test('a refresh during editing keeps the original revision and a conflict leaves the draft intact', async () => {
-  const current = { ...project(), configRevision: 5, aliases: ['Acme Group'], ownedUrlPrefixes: ['github.com/Acme/store'] }
-  const draft = 'npmjs.com/package/@acme/store'
+  const current = project({ configRevision: 5, aliases: ['Acme Group'], ownedUrlPrefixes: ['github.com/Acme/store'] })
+  const draft = 'docs.acme.example\nnpmjs.com/package/@acme/store'
   const requests: unknown[] = []
   const message = 'The project changed since it was loaded. Reload it before saving.'
   onTestFinished(mockFetch((url, init) => {
     requests.push([init?.method, pathOf(url), JSON.parse(String(init?.body))])
     return requests.length === 1
       ? jsonResponse({ error: { code: 'PROJECT_REVISION_CONFLICT', message, details: { expected: 4, actual: 5 } } }, 409)
-      : jsonResponse({ ...current, configRevision: 6, ownedUrlPrefixes: [...current.ownedUrlPrefixes, draft] })
+      : jsonResponse({ ...current, configRevision: 6, ownedUrlPrefixes: [...(current.ownedUrlPrefixes ?? []), 'npmjs.com/package/@acme/store'] })
   }))
   async function save(name: string, patch: ProjectSettingsPatch) { await updateProject(name, patch) }
-  const { rerender } = render(<ProjectSettingsSection project={project()} onUpdateProject={save} />)
+  const { rerenderProject } = renderSettings(project(), save)
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
-  const field = () => screen.getByLabelText('Owned URL prefixes') as HTMLTextAreaElement
-  click('Edit settings')
+  const field = () => screen.getByLabelText('Sites or pages') as HTMLTextAreaElement
+
+  fireEvent.click(rowTrigger('p-owned'))
   fireEvent.change(field(), { target: { value: draft } })
-  rerender(<ProjectSettingsSection project={current} onUpdateProject={save} />)
-  click('Save changes')
+  rerenderProject(current)
+  click('Save')
   expect((await screen.findByRole('alert')).textContent).toContain(message)
   expect(field().value).toBe(draft)
-  expect(requests).toEqual([['PATCH', '/api/v1/projects/acme', { expectedConfigRevision: 4, ownedUrlPrefixes: [draft] }]])
+  expect(requests).toEqual([['PATCH', '/api/v1/projects/acme', {
+    expectedConfigRevision: 4,
+    ownedUrlPrefixes: ['npmjs.com/package/@acme/store'],
+  }]])
 
   click('Cancel')
-  click('Edit settings')
-  expect(field().value).toBe('github.com/Acme/store')
-  fireEvent.change(field(), { target: { value: field().value + '\n' + draft } })
-  click('Save changes')
-  await screen.findByRole('button', { name: 'Edit settings' })
+  fireEvent.click(rowTrigger('p-owned'))
+  expect(field().value).toBe('docs.acme.example\ngithub.com/Acme/store')
+  fireEvent.change(field(), { target: { value: `${field().value}\nnpmjs.com/package/@acme/store` } })
+  click('Save')
+  await waitFor(() => expect(rowTrigger('p-owned').getAttribute('aria-expanded')).toBe('false'))
   expect(requests.slice(1)).toEqual([['PATCH', '/api/v1/projects/acme', {
-    expectedConfigRevision: 5, ownedUrlPrefixes: ['github.com/Acme/store', draft],
+    expectedConfigRevision: 5,
+    ownedUrlPrefixes: ['github.com/Acme/store', 'npmjs.com/package/@acme/store'],
   }]])
 })

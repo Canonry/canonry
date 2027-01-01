@@ -52,6 +52,7 @@ describe('measurement service contracts', () => {
       },
     }
     expect(measurementDiscoveryRequestSchema.parse(input)).toEqual(input)
+    expect(measurementDiscoveryRequestSchema.parse({ sitemapUrl: input.sitemapUrl })).toEqual({ sitemapUrl: input.sitemapUrl })
     const invalid = measurementDiscoveryRequestSchema.safeParse({ ...input, sitemapUrl: 'ftp://northstar.example/sitemap.xml' })
     expect(invalid.success).toBe(false)
     expect(invalid.error?.issues.map(issue => issue.path)).toEqual([['sitemapUrl']])
@@ -114,7 +115,7 @@ describe('measurement service contracts', () => {
     expect(measurementRateSchema.safeParse({ numerator: 3, denominator: 9, rate: 3 / 9, unattributed: 1, unchecked: 1 }).success).toBe(false)
     expect(measurementAttributionClassSchema.safeParse('unmapped').success).toBe(false)
     expect(measurementDiscoveryResponseSchema.safeParse({
-      proposed: [], aliases: [], shared: [], unmatched: [], excluded: [{
+      folders: [], proposed: [], aliases: [], shared: [], unmatched: [], excluded: [{
         url: 'https://northstar.example/other', canonicalUrl: 'https://northstar.example/other',
         classification: 'unknown', reason: 'excluded-slug',
       }], diagnostics: [],

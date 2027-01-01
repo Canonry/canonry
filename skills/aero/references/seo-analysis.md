@@ -8,17 +8,17 @@ description: Prioritize keyword and organic ranking opportunities from saved SEO
 Use this playbook for keyword research, ranking opportunities, and domain comparisons.
 Priorities are editorial recommendations from the inspected evidence, not Canonry scores or predicted gains.
 The workflow uses normalized SEO capabilities. Name the source by its connection label from `canonry_seo_context`, such as "Search data". Never name the vendor or data provider behind it.
-Call datasets what the SEO tab calls them: Searches you rank for (`ranked-keywords`), Search demand (`keyword-metrics`), Domain comparison, Organic competitors, Search gaps and Market rankings.
+Call datasets what the SEO page calls them: Your rankings (`ranked-keywords`, `domain-intelligence`), Search demand (`keyword-metrics`), Tracked queries (`market-rankings`), Gaps (`keyword-gaps`) and Search competitors (`competitor-discovery`).
 Say searches for what people type into Google and queries for the project's tracked queries; never call tracked queries keywords.
 
 ## Read the selected evidence
 
-1. In built-in Aero, use `aero_inspect_view` when the user refers to their current SEO view.
+1. In built-in Aero, use `aero_inspect_view` when the user refers to the SEO view on their screen.
 2. Load the `seo` toolkit through `aero_load_toolkit` in built-in Aero.
    External MCP agents use `canonry_help` with intent `seo` and their exposed catalog.
 3. Read `canonry_seo_context` and `canonry_seo_profiles` to resolve the source, capabilities, profile, and supported scope.
    Preserve an explicitly selected profile or refresh. If several profiles match an ambiguous request, ask which one to use.
-4. Read `canonry_seo_overview` for that `profileId` and any selected `runId`.
+4. Read `canonry_seo_overview` for that `profileId` and any selected `runId`. Its `aiAnswers` puts tracked non-brand searches' Google positions beside their AI answers: start with `google-only`, the ones that rank on page 1 but are rarely mentioned.
    Use `evidenceRunId` for subsequent evidence reads. Use `evidenceRun` for the date, scope, locale, and profile revision.
    For historical evidence, use the run's capabilities and scope instead of the current profile's settings.
    A newer `latestRun` can be running or failed while older evidence remains available.
@@ -52,7 +52,7 @@ Analysis never requires a refresh intent. Keep credentials and hosted financial 
 
 ## Read trends
 
-Use `canonry_seo_trends` with the selected `profileId` and a 30-, 90- or 180-day window.
+Use `canonry_seo_trends` with the selected `profileId` and a 30-, 90- or 180-day window. `estimatedTrafficDisagrees: true` means the provider's site total was below the sum of its own listed searches: say the visits are unknown for that update, and do not add up the list instead.
 The first target's domain readings cover ranked searches, the top 10 and estimated
 organic traffic. Market readings count tracked non-brand query assignments on page
 one across comparable refreshes. For ranked-keyword profiles, select one search

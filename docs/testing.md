@@ -81,9 +81,11 @@ instrumented run, rounded up to hundredths of a second per project.
 
 File time includes setup and collection. A new file over 2 seconds or a
 listed file growing by more than 50% triggers a warning. Only a file over
-30 seconds fails with `TEST_FILE_TOO_SLOW`. It was 20 until
-`apps/web/test/portfolio-route.test.tsx` alone took 18 to 25 seconds depending
-on the runner. Lower it again once that file is split.
+30 seconds fails with `TEST_FILE_TOO_SLOW`. The saved times come from a
+faster machine than GitHub's, where the slowest file normally takes 17
+seconds. The ceiling allows 50% growth above that, rounded up to the next
+ten, because one file can take twice as long from one GitHub machine to the
+next.
 
 ## Invariants and proofs
 
@@ -426,13 +428,16 @@ queries, keep branded, non-brand and unclassified populations separate, and
 check both denominators. A query's classification must stay fixed for a read.
 The [timeline](../scripts/proofs/location-history.dfy) and
 [model history](../scripts/proofs/model-history.dfy) proofs compare each
-point with a backwards scan of the same location. Missing models interrupt
-comparison. The literal model name `unknown` is an ordinary name.
+point with a backwards scan of the same location. In the timeline an answer
+saved without a location counts at its run's location, if the run has one.
+Missing models interrupt comparison. The literal model name `unknown` is an
+ordinary name.
 [Streaks](../scripts/proofs/streak.dfy) count the maximal matching suffix
 of the selected series. [Sweep ordering](../scripts/proofs/sweep-order.mjs)
 checks both window queries and the comparator that places late fills back
 in their original sweep, and binds their filter to this project's non-probe
-visibility runs. It assumes canonical UTC stamps and standard SQLite
+visibility runs. It also binds the timeline's run times and locations to those
+runs. It assumes canonical UTC stamps and standard SQLite
 ordering. Keep route and dashboard coverage for selection, merging and the
 displayed precision.
 

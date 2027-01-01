@@ -10,6 +10,14 @@ import {
   getApiV1TelemetryQueryKey,
   putApiV1TelemetryMutation,
 } from '@canonry/canonry-api-client/react-query'
+import {
+  ONBOARDING_FLOW_VERSION,
+  SetupTrackStates,
+  formatLocaleLabel,
+  normalizeProjectName,
+  suggestedBrandName,
+  type LocationContext,
+} from '@canonry/canonry-contracts'
 
 import {
   ApiError,
@@ -17,32 +25,27 @@ import {
   getOnboardingMode,
   hasExplicitBrowserApiKey,
   heyClient,
+  type ApiApplyResult,
 } from '../api.js'
-import {
-  ONBOARDING_FLOW_VERSION,
-  SetupTrackStates,
-  formatLocaleLabel,
-  normalizeProjectName,
-  suggestedBrandName,
-} from '@canonry/canonry-contracts'
-import { clearOnboardingDraft, readOnboardingDraft, writeOnboardingDraft } from '../lib/onboarding-draft.js'
-import { asyncHandler } from '../lib/async-handler.js'
-import { onboardingErrorReason } from '../lib/onboarding-telemetry.js'
-import { useOnboardingTelemetry } from '../hooks/use-onboarding-telemetry.js'
-import { AdminOnly } from '../components/shared/AccessControls.js'
-import { ToneBadge } from '../components/shared/ToneBadge.js'
+import { YamlApplyPanel } from '../components/project/YamlApplyPanel.js'
 import { SetupTrackBadge, SetupTrackerList, SetupTrackerRow } from '../components/setup/SetupTracker.js'
+import { AdminOnly } from '../components/shared/AccessControls.js'
+import { Field, Fields } from '../components/shared/SettingRows.js'
+import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { Button } from '../components/ui/button.js'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '../components/ui/sheet.js'
+import { useOnboardingTelemetry } from '../hooks/use-onboarding-telemetry.js'
+import { asyncHandler } from '../lib/async-handler.js'
+import { clearOnboardingDraft, readOnboardingDraft, writeOnboardingDraft } from '../lib/onboarding-draft.js'
+import { onboardingErrorReason } from '../lib/onboarding-telemetry.js'
 import { ProjectSetupTracker, SetupPage } from '../router/sections.js'
 import type { SetupTrackName } from './ProjectSetupTracker.js'
-
-/** Compact for a mouse on a desktop; 44px tall for touch and narrow screens. */
-const TOUCH_TARGET = 'pointer-coarse:min-h-11 max-md:min-h-11'
-/**
- * Every website field, inputs and selects alike: the shared input style at
- * 40px, with 16px text on narrow screens so a phone does not zoom on focus.
- */
-const LAUNCHPAD_FIELD = `setup-input h-10 w-full max-md:text-label-16 ${TOUCH_TARGET}`
 
 export interface LaunchpadIdentity {
   canonicalDomain: string
@@ -145,16 +148,42 @@ function onboardingError(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
 }
 
+function parseLines(text: string): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of text.split('\n')) {
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(trimmed)
+  }
+  return result
+}
+
+function parseServiceArea(text: string, country: string): LocationContext | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  const parts = trimmed.split(',').map(part => part.trim()).filter(Boolean)
+  const city = parts[0] ?? trimmed
+  const region = parts[1] ?? city
+  return {
+    label: trimmed,
+    city,
+    region,
+    country,
+  }
+}
+
 function SetupLoading() {
   return (
-    <div className="page-container max-w-3xl" aria-busy="true" aria-live="polite">
-      <div className="page-header">
-        <div className="page-header-left">
-          <h1 className="page-title">Preparing setup</h1>
-          <p className="page-subtitle">Checking the projects already on this install.</p>
-        </div>
+    <div className="page-room setup-room" aria-busy="true" aria-live="polite">
+      <div className="mb-10">
+        <h1 className="text-heading-30 text-primary">Preparing setup</h1>
+        <p className="mt-1.5 text-copy-15 text-secondary">Checking the projects already on this install.</p>
       </div>
-      <div className="flex items-center gap-3 material-base p-4 text-label-14 text-secondary" role="status">
+      <div className="flex max-w-[760px] items-center gap-3 rounded-lg border border-(--line-control) bg-(--card) p-4 text-copy-14 text-secondary" role="status">
         <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" />
         Loading projects…
       </div>
@@ -164,15 +193,13 @@ function SetupLoading() {
 
 function SetupRetry({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="page-container max-w-3xl">
-      <div className="page-header">
-        <div className="page-header-left">
-          <h1 className="page-title">Can’t load projects</h1>
-          <p className="page-subtitle">Canonry could not confirm whether this install already has a project.</p>
-        </div>
+    <div className="page-room setup-room">
+      <div className="mb-10">
+        <h1 className="text-heading-30 text-primary">Can’t load projects</h1>
+        <p className="mt-1.5 text-copy-15 text-secondary">Canonry could not confirm whether this install already has a project.</p>
       </div>
-      <div className="rounded-md border border-negative bg-negative-soft p-4" role="alert" tabIndex={-1}>
-        <p className="text-copy-14-strong text-heading">Setup is paused to protect existing projects.</p>
+      <div className="max-w-[760px] rounded-lg border border-negative p-4" role="alert" tabIndex={-1}>
+        <p className="text-copy-15-strong text-primary">Setup is paused to protect existing projects.</p>
         <p className="mt-1 text-copy-14 text-secondary">Check the connection or sign in again, then retry.</p>
         <Button type="button" className="mt-4" variant="secondary" onClick={onRetry}>
           Retry project check
@@ -270,7 +297,7 @@ function SetupEntry({ addProject }: { addProject: boolean }) {
 
 function NewProjectSetup({ firstRun }: { firstRun: boolean }) {
   return (
-    <AdminOnly title={firstRun ? 'Set up your first project' : 'Add a project'}>
+    <AdminOnly title={firstRun ? 'Setup' : 'Adding a project'}>
       <NewProjectSetupBody firstRun={firstRun} />
     </AdminOnly>
   )
@@ -296,11 +323,14 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
   })
   const telemetryMutation = useMutation(putApiV1TelemetryMutation())
   const [draft] = useState(() => readOnboardingDraft('platform'))
+  const [importOpen, setImportOpen] = useState(false)
   const [domain, setDomain] = useState(draft.domain ?? '')
   const [projectName, setProjectName] = useState(draft.projectName ?? '')
   const [displayName, setDisplayName] = useState(draft.displayName ?? '')
+  const [aliasesText, setAliasesText] = useState('')
   const [country, setCountry] = useState(draft.country ?? 'US')
   const [language, setLanguage] = useState(draft.language ?? 'en')
+  const [serviceArea, setServiceArea] = useState('')
   const [creating, setCreating] = useState(false)
   /** Whether to say the website is invalid: only once the field is left or the form submitted, never mid-typing. */
   const [domainChecked, setDomainChecked] = useState(false)
@@ -350,8 +380,10 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
     setDomain('')
     setProjectName('')
     setDisplayName('')
+    setAliasesText('')
     setCountry('US')
     setLanguage('en')
+    setServiceArea('')
     setCreateError(null)
     setConflictName(null)
   }
@@ -366,7 +398,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
   const localeLabel = formatLocaleLabel(country, language)
   const { countryValid, languageValid } = validateLaunchpadLocale(country, language)
   const localeValid = countryValid && languageValid
-  const dirty = Boolean(domain || projectName || displayName || country !== 'US' || language !== 'en')
+  const dirty = Boolean(domain || projectName || displayName || aliasesText || serviceArea || country !== 'US' || language !== 'en')
   const domainInvalid = Boolean(domain && !identity && domainChecked)
 
   useEffect(() => {
@@ -389,6 +421,8 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
     setCreating(true)
     setCreateError(null)
     setConflictName(null)
+    const aliases = parseLines(aliasesText)
+    const location = parseServiceArea(serviceArea, country)
     try {
       const project = await createOnboardingProject({
         name: resolvedProjectName,
@@ -396,6 +430,8 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
         canonicalDomain: identity.canonicalDomain,
         country,
         language,
+        ...(aliases.length > 0 ? { aliases } : {}),
+        ...(location ? { locations: [location], defaultLocation: location.label } : {}),
       })
       clearOnboardingDraft('platform')
       emit({
@@ -435,6 +471,25 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
     }
   }
 
+  const handleImported = async (applied?: ApiApplyResult[]) => {
+    setImportOpen(false)
+    clearOnboardingDraft('platform')
+    await queryClient.invalidateQueries({
+      queryKey: getApiV1ProjectsQueryKey({ client: heyClient }),
+    })
+    if (applied && applied.length === 1) {
+      await navigate({
+        to: '/projects/$projectName',
+        params: { projectName: applied[0]!.name },
+        replace: true,
+      })
+      return
+    }
+    if (applied && applied.length > 1) {
+      await navigate({ to: '/projects', replace: true })
+    }
+  }
+
   const updateTelemetry = async (enabled: boolean) => {
     setTelemetryError(null)
     try {
@@ -452,18 +507,18 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
   }
 
   return (
-    <div className="page-container max-w-3xl">
-      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-        <div className="min-w-0">
-          <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up your first project' : 'Add a project'}</h1>
+    <div className="page-room setup-room">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 grow basis-80">
+          <h1 className="text-heading-30 text-primary">{firstRun ? 'Set up your first project' : 'Add a project'}</h1>
           {firstRun ? (
-            <p className="mt-1 max-w-prose text-copy-14 text-secondary">
+            <p className="mt-1.5 max-w-prose text-copy-15 text-secondary">
               Add your first website to get its Agent Readiness score and first AI Visibility result.
             </p>
           ) : null}
         </div>
         {firstRun ? (
-          <Button asChild variant="ghost" className="shrink-0">
+          <Button asChild variant="outline" size="lg" className="shrink-0">
             <Link to="/agent-setup">
               <Bot className="size-4" aria-hidden="true" />
               Set up with an agent
@@ -479,114 +534,120 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
           mark="idle"
           trailing={<ToneBadge tone="neutral" className="shrink-0">Required</ToneBadge>}
         >
-          <form aria-label="Website" className="space-y-5" onSubmit={asyncHandler(submit)} noValidate>
-            <div className="grid gap-2">
-              <label className="text-label-14-strong text-heading" htmlFor="launchpad-domain">Website URL</label>
-              <input
-                id="launchpad-domain"
-                className={LAUNCHPAD_FIELD}
-                type="text"
-                inputMode="url"
-                autoComplete="url"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                aria-invalid={domainInvalid}
-                aria-describedby={domainInvalid ? 'launchpad-domain-error' : undefined}
-                placeholder="https://example.com"
-                value={domain}
-                onBlur={() => setDomainChecked(true)}
-                onChange={(event) => {
-                  setDomain(event.target.value)
-                  setCreateError(null)
-                  setConflictName(null)
-                }}
-              />
-              {domainInvalid ? <p id="launchpad-domain-error" className="text-copy-14 text-negative" role="alert">Enter a public domain, such as example.com.</p> : null}
-            </div>
+          <form aria-label="Website" className="grid gap-6" onSubmit={asyncHandler(submit)} noValidate>
+            <Fields one>
+              <Field
+                label="Website URL"
+                htmlFor="launchpad-domain"
+                error={domainInvalid ? <span id="launchpad-domain-error">Enter a public domain, such as example.com.</span> : undefined}
+              >
+                <input
+                  id="launchpad-domain"
+                  type="text"
+                  inputMode="url"
+                  autoComplete="url"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  aria-invalid={domainInvalid}
+                  aria-describedby={domainInvalid ? 'launchpad-domain-error' : undefined}
+                  placeholder="https://example.com"
+                  value={domain}
+                  onBlur={() => setDomainChecked(true)}
+                  onChange={(event) => {
+                    setDomain(event.target.value)
+                    setCreateError(null)
+                    setConflictName(null)
+                  }}
+                />
+              </Field>
+              <Field
+                label="Brand name"
+                htmlFor="launchpad-display-name"
+                help={<span id="launchpad-display-name-hint">Answers that name this brand count as mentions.</span>}
+              >
+                <input
+                  id="launchpad-display-name"
+                  type="text"
+                  autoComplete="organization"
+                  aria-describedby="launchpad-display-name-hint"
+                  placeholder={identity?.displayName ?? 'Your brand'}
+                  value={displayName}
+                  onChange={event => setDisplayName(event.target.value)}
+                />
+              </Field>
+            </Fields>
 
-            <div className="grid gap-2">
-              <label className="text-label-14-strong text-heading" htmlFor="launchpad-display-name">Brand name</label>
-              <input
-                id="launchpad-display-name"
-                className={LAUNCHPAD_FIELD}
-                type="text"
-                autoComplete="organization"
-                aria-describedby="launchpad-display-name-hint"
-                placeholder={identity?.displayName ?? 'Your brand'}
-                value={displayName}
-                onChange={event => setDisplayName(event.target.value)}
-              />
-              <p id="launchpad-display-name-hint" className="text-copy-13 text-secondary">Answers that name this brand count as mentions.</p>
-            </div>
-
-            <details ref={projectDetailsRef} className="group border-t border-default">
-              <summary className={`flex min-h-9 cursor-pointer list-none items-center justify-between gap-4 py-2 text-label-14 [&::-webkit-details-marker]:hidden ${TOUCH_TARGET}`}>
-                <span className="text-label-14-strong text-heading">Project details</span>
-                <span className="flex items-center gap-2 text-secondary">
+            <details ref={projectDetailsRef} className="group border-y border-(--line-row)">
+              <summary className="flex min-h-15 cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) [&::-webkit-details-marker]:hidden">
+                <span className="text-copy-15-strong text-primary">Project details</span>
+                <span className="flex items-center gap-2 text-copy-14 text-secondary">
                   {localeLabel}
                   <ChevronDown className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
                 </span>
               </summary>
-              <div className="space-y-5 pb-4 pt-2">
-                {identity ? (
-                  <div className="grid gap-2 sm:max-w-[50%]">
-                    <label className="text-label-14 text-secondary" htmlFor="launchpad-project-name">Project name</label>
-                    <input
-                      ref={projectNameRef}
-                      id="launchpad-project-name"
-                      className={LAUNCHPAD_FIELD}
-                      type="text"
-                      placeholder={identity.projectName}
-                      aria-invalid={conflictName !== null}
-                      aria-describedby={conflictName !== null ? 'launchpad-create-error' : undefined}
-                      value={projectName}
-                      onChange={(event) => {
-                        setProjectName(event.target.value)
-                        // The collision was with the old name; a new one gets its own answer on submit.
-                        if (conflictName !== null) {
-                          setConflictName(null)
-                          setCreateError(null)
-                        }
-                      }}
+              <div className="pt-1 pb-6">
+                <Fields>
+                  {identity ? (
+                    <Field label="Project name" htmlFor="launchpad-project-name" wide>
+                      <input
+                        ref={projectNameRef}
+                        id="launchpad-project-name"
+                        type="text"
+                        placeholder={identity.projectName}
+                        aria-invalid={conflictName !== null}
+                        aria-describedby={conflictName !== null ? 'launchpad-create-error' : undefined}
+                        value={projectName}
+                        onChange={(event) => {
+                          setProjectName(event.target.value)
+                          // The collision was with the old name; a new one gets its own answer on submit.
+                          if (conflictName !== null) {
+                            setConflictName(null)
+                            setCreateError(null)
+                          }
+                        }}
+                      />
+                    </Field>
+                  ) : null}
+                  <Field label="Country" htmlFor="launchpad-country">
+                    <select id="launchpad-country" value={country} onChange={event => setCountry(event.target.value)}>
+                      {LAUNCHPAD_COUNTRIES.map(option => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Language" htmlFor="launchpad-language">
+                    <select id="launchpad-language" value={language} onChange={event => setLanguage(event.target.value)}>
+                      {LAUNCHPAD_LANGUAGES.map(option => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Other names" htmlFor="launchpad-aliases" help="Short names, old names, the owner’s name">
+                    <textarea
+                      id="launchpad-aliases"
+                      rows={2}
+                      placeholder="One on each line"
+                      value={aliasesText}
+                      onChange={event => setAliasesText(event.target.value)}
                     />
-                  </div>
-                ) : null}
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="grid gap-2">
-                    <label className="text-label-14 text-secondary" htmlFor="launchpad-country">Country</label>
-                    <select
-                      id="launchpad-country"
-                      className={LAUNCHPAD_FIELD}
-                      value={country}
-                      onChange={(event) => setCountry(event.target.value)}
-                    >
-                      {LAUNCHPAD_COUNTRIES.map((option) => (
-                        <option key={option.value} value={option.value}>{option.label}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="grid gap-2">
-                    <label className="text-label-14 text-secondary" htmlFor="launchpad-language">Language</label>
-                    <select
-                      id="launchpad-language"
-                      className={LAUNCHPAD_FIELD}
-                      value={language}
-                      onChange={(event) => setLanguage(event.target.value)}
-                    >
-                      {LAUNCHPAD_LANGUAGES.map((option) => (
-                        <option key={option.value} value={option.value}>{option.label}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+                  </Field>
+                  <Field label="Service area" htmlFor="launchpad-service-area" help="Only for a local business">
+                    <input
+                      id="launchpad-service-area"
+                      type="text"
+                      placeholder="Austin, TX"
+                      value={serviceArea}
+                      onChange={event => setServiceArea(event.target.value)}
+                    />
+                  </Field>
+                </Fields>
               </div>
             </details>
 
             {createError ? (
-              <div ref={errorRef} className="rounded-md border border-negative bg-negative-soft p-3" role="alert" tabIndex={-1}>
-                <p id="launchpad-create-error" className="text-copy-14-strong text-heading">{createError}</p>
+              <div ref={errorRef} className="rounded-lg border border-negative p-3" role="alert" tabIndex={-1}>
+                <p id="launchpad-create-error" className="text-copy-14 text-negative">{createError}</p>
                 {existingProjectName !== null ? (
                   <Button asChild variant="secondary" size="sm" className="mt-3">
                     <Link to="/projects/$projectName" params={{ projectName: existingProjectName }}>Open {existingProjectName}</Link>
@@ -595,17 +656,27 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
               </div>
             ) : null}
 
-            <div className="flex flex-wrap items-center justify-end gap-2 max-sm:[&>*]:w-full">
-              {dirty ? <Button type="button" variant="ghost" disabled={creating} onClick={resetDraft}>Reset unsaved fields</Button> : null}
-              {/* Adding a project can be abandoned; the first setup has nowhere else to go. Cancel drops the draft. */}
-              {firstRun ? null : (
-                <Button asChild variant="ghost" className={TOUCH_TARGET}>
-                  <Link to="/projects" onClick={() => clearOnboardingDraft('platform')}>Cancel</Link>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                className="text-copy-14 text-link hover:underline max-sm:min-h-11"
+                title="The project file that cnry export makes, or one written by hand"
+                onClick={() => setImportOpen(true)}
+              >
+                Import a project file
+              </button>
+              <div className="flex flex-wrap items-center justify-end gap-3 max-sm:w-full max-sm:[&>*]:w-full">
+                {dirty ? <Button type="button" variant="ghost" size="lg" disabled={creating} onClick={resetDraft}>Reset unsaved fields</Button> : null}
+                {/* Adding a project can be abandoned; the first setup has nowhere else to go. Cancel drops the draft. */}
+                {firstRun ? null : (
+                  <Button asChild variant="outline" size="lg">
+                    <Link to="/projects" onClick={() => clearOnboardingDraft('platform')}>Cancel</Link>
+                  </Button>
+                )}
+                <Button type="submit" size="lg" disabled={!identity || !localeValid || creating}>
+                  {creating ? <><LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" /> Creating project…</> : 'Continue'}
                 </Button>
-              )}
-              <Button className={TOUCH_TARGET} type="submit" disabled={!identity || !localeValid || creating}>
-                {creating ? <><LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" /> Creating project…</> : 'Continue'}
-              </Button>
+              </div>
             </div>
           </form>
         </SetupTrackerRow>
@@ -626,10 +697,10 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
       </SetupTrackerList>
 
       {telemetryEnabled !== null ? (
-        <section className="mt-6 border-t border-default pt-5" aria-labelledby="telemetry-title">
+        <section className="mt-8" aria-labelledby="telemetry-title">
           <label className={`flex min-h-11 items-start gap-3 py-2 ${telemetryMutation.isPending ? 'cursor-wait' : 'cursor-pointer'}`}>
             <input
-              className="mt-0.5 size-4 shrink-0 rounded border-strong bg-bg accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mono-500 disabled:cursor-wait"
+              className="mt-0.5 size-4 shrink-0 rounded border-(--line-control) bg-bg accent-(--you) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:cursor-wait"
               type="checkbox"
               checked={telemetryChecked ?? false}
               disabled={telemetryMutation.isPending}
@@ -637,8 +708,8 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
               aria-describedby="telemetry-detail"
             />
             <span className="grid gap-0.5">
-              <span id="telemetry-title" className="text-label-14 text-heading">Share anonymous product telemetry</span>
-              <span id="telemetry-detail" className="max-w-[70ch] text-label-14 text-secondary">
+              <span id="telemetry-title" className="text-copy-15 text-primary">Share anonymous product telemetry</span>
+              <span id="telemetry-detail" className="max-w-[70ch] text-copy-14 text-secondary">
                 Helps prioritize improvements. Canonry does not send raw domains, URLs, queries, answer content, or credentials.
               </span>
             </span>
@@ -647,6 +718,24 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
           {telemetryError ? <p className="mt-1 text-copy-14 text-negative" role="alert">{telemetryError}</p> : null}
         </section>
       ) : null}
+
+      <Sheet open={importOpen} onOpenChange={setImportOpen}>
+        <SheetContent>
+          <SheetHeader className="border-b border-(--line-row) pb-4">
+            <SheetTitle>Import a project file</SheetTitle>
+            <SheetDescription>
+              The project file that cnry export makes, or one written by hand
+            </SheetDescription>
+          </SheetHeader>
+          <div className="mt-6 overflow-y-auto pr-1">
+            <YamlApplyPanel
+              mode="import"
+              onCancel={() => setImportOpen(false)}
+              onApplied={(applied) => { void handleImported(applied) }}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
     </div>
   )
 }

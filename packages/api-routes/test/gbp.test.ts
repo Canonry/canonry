@@ -1132,7 +1132,7 @@ describe('GBP routes (Phase 1)', () => {
       // 30 quiet days read as quiet, not as the busy days stored before them.
       ctx.db.update(gbpDailyMetrics).set({ value: 0 }).where(gte(gbpDailyMetrics.date, '2026-05-02')).run()
       const quiet = await summary()
-      expect(quiet.performance).toEqual({ totals: { WEBSITE_CLICKS: 0 }, recent7d: {}, prior7d: {}, deltaPct: {} })
+      expect(quiet.performance).toEqual({ totals: { WEBSITE_CLICKS: 0 }, recent7d: {}, prior7d: {}, deltaPct: {}, window28: null })
       expect(quiet.freshness).toEqual({ dataThroughDate: null, latestStoredDate: '2026-05-31', pendingDays: 0 })
     })
 

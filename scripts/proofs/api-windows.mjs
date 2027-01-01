@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import * as ts from 'typescript/ast'
+import { readGscReportBreakdown } from '../../packages/api-routes/src/gsc-ai-performance.ts'
 import {
-  readGscDailyTotals, readGscQueryDailyRows, readGscQueryDailyFallbackRows, readGscQueryTotalsPage,
+  readGscDailyTotals, readGscQueryDailyRows, readGscQueryDailyFallbackRows, readGscQueryTotalsPage, readGscReportDays,
 } from '../../packages/api-routes/src/gsc-totals.ts'
-import { gscDailyTotals, gscQueryDailyTotals, gscSearchData } from '../../packages/db/src/schema.ts'
+import { gscDailyTotals, gscQueryDailyTotals, gscReportBreakdowns, gscSearchData, gscSurfaceDailyTotals } from '../../packages/db/src/schema.ts'
 import { getTableConfig } from './query.mjs'
 import { proofSources } from './sources.mjs'
 import { call, declaration, method, name } from './syntax.mjs'
@@ -32,18 +33,21 @@ function statements(read, from = '@from', to = '@to') {
   return trace
 }
 
-function schema(table, expectedName, key) {
-  const { name, indexes } = getTableConfig(table)
+const columnNames = { projectId: 'project_id' }
+
+function schema(table, expectedName, key, extra = ['position', 'query']) {
+  const { name, indexes, primaryKeys } = getTableConfig(table)
   assert.equal(name, expectedName)
-  for (const field of ['projectId', 'date', 'clicks', 'impressions', 'position', ...(table === gscDailyTotals ? [] : ['query'])]) {
+  for (const field of ['projectId', 'date', 'clicks', 'impressions', ...extra]) {
     const column = table[field]
-    assert.equal(column.name, field === 'projectId' ? 'project_id' : field)
+    assert.equal(column.name, columnNames[field] ?? field)
     assert.ok(column.notNull)
     assert.equal(column.columnType, field === 'clicks' || field === 'impressions' ? 'SQLiteInteger' : 'SQLiteText')
   }
   if (key) {
-    assert.ok(indexes.some(({ config }) => config.unique && !config.where
-      && config.columns.length === key.length && config.columns.every((c, i) => c === table[key[i]])))
+    const unique = indexes.filter(({ config }) => config.unique && !config.where).map(({ config }) => config)
+    assert.ok([...unique, ...primaryKeys].some(({ columns }) =>
+      columns.length === key.length && columns.every((c, i) => c === table[key[i]])))
   }
 }
 
@@ -72,13 +76,22 @@ const scope = {
 const inWindow = '(and (= project owner) (not (or (< day startDay) (> day endDay))))'
 const eligible = `(and ${inWindow} (distinct term "") (>= impressions 1))`
 const columns = { project_id: 'owner', date: 'day', query: 'term', impressions: 'impressions' }
+// One table holds every saved report, so a read must also name the report it wants.
+const reportScope = { ...scope, wantedScope: 'String', savedScope: 'String', wantedType: 'String', savedType: 'String' }
+const breakdownScope = { ...reportScope, wantedDimension: 'String', savedDimension: 'String' }
+const reportColumns = { ...columns, scope: 'savedScope', type: 'savedType', dimension: 'savedDimension' }
+const ofReport = `(and ${inWindow} (= wantedScope savedScope) (= wantedType savedType))`
+const placeholders = {
+  '@from': 'startDay', '@to': 'endDay', '@project': 'project',
+  '@scope': 'wantedScope', '@type': 'wantedType', '@dimension': 'wantedDimension',
+}
 const operators = { '=': '=', '<>': 'distinct', '>': '>', '<': '<', '>=': '>=', '<=': '<=' }
 
 function predicate(sql, prefix, params, fields = columns) {
   const terms = sql.split(/ (?:and|AND) /).map(part => {
     assert.ok(part.startsWith(prefix), part)
-    const [key, op, value] = match(/^(project_id|date|query|impressions) (<>|>=|<=|[=><]) (\?|''|0|l\.date|l\.query)$/, part.slice(prefix.length))
-    const rhs = value === '?' ? { '@from': 'startDay', '@to': 'endDay', '@project': 'project' }[params.shift()]
+    const [key, op, value] = match(/^([a-z_]+) (<>|>=|<=|[=><]) (\?|''|0|l\.date|l\.query)$/, part.slice(prefix.length))
+    const rhs = value === '?' ? placeholders[params.shift()]
       : { "''": '""', '0': '0', 'l.date': 'day', 'l.query': 'term' }[value]
     assert.ok(rhs && fields[key], part)
     return `(${operators[op]} ${fields[key]} ${rhs})`
@@ -88,7 +101,7 @@ function predicate(sql, prefix, params, fields = columns) {
 
 // Check the unpaged readers too. Their fallback folds page rows into
 // (date,query) before merging. The paged path drops shadowed rows first.
-function daily(read, table, projection, tail, expected) {
+function daily(read, table, projection, tail, expected, variables = scope, fields = columns) {
   const trace = statements(read)
   assert.equal(trace.length, 1)
   const [{ sql, params }] = trace
@@ -97,9 +110,25 @@ function daily(read, table, projection, tail, expected) {
   assert.equal(selection, projection)
   assert.equal(suffix, tail)
   const clause = where.replace(/"([a-z_]+)"\."([a-z_]+)"/g, '$1.$2')
-  const actual = predicate(clause, table + '.', params)
+  const actual = predicate(clause, table + '.', params, fields)
   assert.equal(params.length, 0)
-  return claim(table + ' daily window', scope, actual, expected)
+  return claim(table + ' daily window', variables, actual, expected)
+}
+
+// A page of rows and the count of all of them must select the same source rows.
+function breakdown() {
+  const table = 'gsc_report_breakdowns'
+  const trace = statements((db, project, from, to, limit, offset) =>
+    readGscReportBreakdown(db, project, { scope: '@scope', type: '@type', limit, offset }, '@dimension', from, to))
+  assert.equal(trace.length, 2)
+  const [rows, count] = trace.map(({ sql, params }) => ({ sql: sql.replace(/"([a-z_]+)"\."([a-z_]+)"/g, '$1.$2'), params }))
+  const [where, group] = match(/^select "value", .+ from "gsc_report_breakdowns" where \(([^()]+)\) group by ([a-z_.]+) order by .+ limit \? offset \?$/, rows.sql)
+  assert.equal(group, table + '.value')
+  assert.equal(count.sql, `select COUNT(DISTINCT "value") from "${table}" where (${where})`)
+  assert.deepEqual(rows.params, [...count.params, 17, 43])
+  const actual = predicate(where, table + '.', count.params, reportColumns)
+  assert.equal(count.params.length, 0)
+  return claim(table + ' rows', breakdownScope, actual, `(and ${ofReport} (= wantedDimension savedDimension))`)
 }
 
 function pageSql() {
@@ -284,11 +313,17 @@ function result(claims, flags, position, source, order) {
 }
 
 export function apiWindowClaims() {
-  schema(gscDailyTotals, 'gsc_daily_totals', ['projectId', 'date'])
+  schema(gscDailyTotals, 'gsc_daily_totals', ['projectId', 'date'], ['position'])
+  schema(gscSurfaceDailyTotals, 'gsc_surface_daily_totals', ['projectId', 'scope', 'type', 'date'], ['scope', 'type'])
+  schema(gscReportBreakdowns, 'gsc_report_breakdowns', ['projectId', 'scope', 'type', 'dimension', 'date', 'value'], ['scope', 'type', 'dimension', 'value'])
   schema(gscQueryDailyTotals, 'gsc_query_daily_totals', ['projectId', 'date', 'query'])
   schema(gscSearchData, 'gsc_search_data')
   const claims = [
     daily(readGscDailyTotals, 'gsc_daily_totals', '"date", "clicks", "impressions", "position"', ' order by "gsc_daily_totals"."date" asc', inWindow),
+    daily((db, project, from, to) => readGscReportDays(db, project, { scope: '@scope', type: '@type' }, from, to), 'gsc_surface_daily_totals',
+      '"date", "clicks", "impressions", "position", "aggregation"',
+      ' order by "gsc_surface_daily_totals"."date" asc', ofReport, reportScope, reportColumns),
+    breakdown(),
     daily(readGscQueryDailyRows, 'gsc_query_daily_totals', '"date", "query", "clicks", "impressions", "position"', '', inWindow),
     daily(readGscQueryDailyFallbackRows, 'gsc_search_data',
       '"date", "query", COALESCE(SUM("clicks"), 0), COALESCE(SUM("impressions"), 0), COALESCE(SUM(CAST("position" AS REAL) * "impressions") * 1.0 / NULLIF(SUM("impressions"), 0), 0)',

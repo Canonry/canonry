@@ -20,6 +20,13 @@ export function useTooltipPosition(placement: 'top' | 'bottom', width: string) {
   }, [clearClose, hide])
 
   useEffect(() => clearClose, [clearClose])
+  // Pointer help can be open while keyboard focus stays in a different field.
+  useEffect(() => {
+    if (!open) return
+    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') hide() }
+    document.addEventListener('keydown', dismiss)
+    return () => document.removeEventListener('keydown', dismiss)
+  }, [hide, open])
   useLayoutEffect(() => {
     if (!open) return
     const positionBubble = () => {

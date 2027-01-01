@@ -1,6 +1,7 @@
 import { changedModels, CitationStates, ComputedTransitions, formatModelName } from '@canonry/canonry-contracts'
 import type { CitationInsightVm, CitationState, RunHistoryPoint } from '../../view-models.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
+import { formatSweepDay } from '../../lib/format-helpers.js'
 
 export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }: {
   history: RunHistoryPoint[]
@@ -34,8 +35,8 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
 
   const changes = changedModels(history).slice(-maxDots)
   const lastIndex = dots.length - 1
-  const firstDate = new Date(dots[0].createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  const lastDate = new Date(dots[lastIndex].createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  const firstDate = formatSweepDay(dots[0].createdAt)
+  const lastDate = formatSweepDay(dots[lastIndex].createdAt)
   const runCountLabel = `${dots.length} ${dots.length === 1 ? 'run' : 'runs'}`
   const modelName = (id: string) => id.includes('/') ? formatModelName(id) : id
   const modelLabels = dots.map(({ model }, i) => {
@@ -44,7 +45,7 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
     return prior ? `model changed from ${modelName(prior)} to ${modelName(model)}` : `model ${modelName(model)}`
   })
   const timelineLabel = dots.map((dot, i) => {
-    const date = new Date(dot.createdAt).toLocaleDateString()
+    const date = formatSweepDay(dot.createdAt)
     const prefix = i === lastIndex ? 'Latest run, ' : ''
     return `${prefix}${date}: ${stateLabels[dot.citationState] ?? dot.citationState}${modelLabels[i] ? ', ' + modelLabels[i] : ''}`
   }).join('; ')
@@ -69,7 +70,7 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
               } ${isLatest ? 'outline outline-1 outline-offset-2 outline-mono-400' : ''}`}
               title={[
                 stateLabels[d.citationState] ?? d.citationState,
-                new Date(d.createdAt).toLocaleDateString(),
+                formatSweepDay(d.createdAt),
                 modelLabels[i],
                 isLatest ? 'latest run' : null,
               ].filter(Boolean).join(' · ')}

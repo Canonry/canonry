@@ -14,15 +14,23 @@ Use a write-capable MCP connection and an instance administrator key. At localho
    access with Google. Read `canonry_ga_status` to confirm the effective
    property. A project with a service account uses that account first.
 
+Before changing or disconnecting a shared property, read `revision` from `canonry_ga_status` or `cnry ga status <project> --format json`. Pass it as `expectedRevision` to `canonry_ga_connect` or `canonry_ga_disconnect`, or as `--expected-revision` to `cnry ga connect` or `cnry ga disconnect`. The dashboard sends it automatically. If the connection or the affected projects change, refresh status and review them again.
+
 ## Connect in the dashboard
 
-1. In project setup or Settings, find **Google Search Console and Analytics**. With several projects, Settings asks which one.
-2. Beside Google Analytics, choose **Sign in with Google** and consent to read-only access. If another website here is already connected, you can choose **Use the same Google account** instead.
-3. Your properties load after you sign in. Check the suggested property, then choose **Connect and sync**. For an existing connection, choose **Sync now**.
+1. Open **Project settings → Connections** and expand **Google Analytics**. Project setup, **Activity** and **Settings → Data sources** have the same sign-in. With several projects, Settings asks which one.
+2. Choose **Sign in with Google** and consent to read-only access. If another website here is already connected, you can choose **Use the same Google account** instead. Only an instance administrator can sign in.
+3. Your properties load after you sign in. Check the suggested property, then choose **Connect and sync**. Projects on the same domain share this Google connection. A project service account takes precedence.
+
+Later updates follow the **Data updates** schedule in **Project settings → Schedule and alerts**. To update at once, choose **Sync now** in Settings.
+
+The connected row has **Events that count as leads**, **Change property** and **Disconnect**.
+
+Saved reports belong to their property. They are kept when you change the property or disconnect, and return when you connect that property again. Disconnecting removes this project’s service account and, when this project made it, the domain’s shared GA4 sign-in. That disconnects every other project on the domain, so check them before confirming.
 
 The broker at `connect.canonry.ai` exchanges and refreshes the tokens without storing them. The tokens and Google reports are stored on your Canonry install; reports go directly from Google. See [privacy](https://canonry.ai/privacy). You can still configure your own app, or connect a service account as below. Plain HTTP on a remote host requires an own OAuth app.
 
-The steps below cover service-account setup in the web dashboard and CLI.
+The steps below cover the service account option in the dashboard and the CLI.
 
 ---
 
@@ -90,12 +98,12 @@ The service account needs **Viewer** (or higher) access to your GA4 property.
 
 ### Web UI
 
-1. In project setup, **Settings** or your project's **Activity** tab, find Google Analytics, open **Use your AI agent or your own Google Cloud project** and choose **Add key file**
+1. In **Project settings → Connections**, expand **Google Analytics**, open **Use your own Google Cloud project** and choose **Add key file**. Project setup, **Activity** and **Settings → Data sources** have the same form.
 2. Enter your **Analytics property ID** (the numeric ID from Step 4)
 3. Click **Upload .json key file** and select the service account key file you downloaded in Step 2
 4. Click **Connect Analytics**
 
-Canonry verifies the credentials by making a test API call. On success, the page refreshes to show your traffic data.
+Canonry verifies access and starts the first sync. The reports are in **Activity**. If you have several analytics sources, pick Google Analytics 4 there.
 
 ### CLI
 
@@ -119,14 +127,14 @@ GA4 connected for project "ainyc" (property 527609434).
 
 ### Web UI
 
-The **Traffic** tab on each project page provides:
+Open **Activity** in your project to see the following reports.
 
-- **Connection status** — shows the connected property ID and service account email
-- **Site traffic**: GA4 totals and daily charts for 7, 30, 90 or 180 days, compared with the previous period of the same length. Select a range and click Sync to refresh its traffic details.
-- **Top landing pages table** — sortable by sessions, organic sessions, users, and organic percentage
-- **Google organic search traffic**: GA4's "Google organic search traffic: Landing page + query string" report (clicks, impressions, CTR, average position and active users per landing page, with GA4's own Total row) for the last 7, 28, 90 or 180 days. Needs the property's Search Console link; see [Search Console landing pages](#search-console-landing-pages).
-- **Sync** — pull the latest traffic data from GA4
-- **Disconnect** — remove the GA4 connection. The property's stored data is kept and returns when you connect that property again
+- **Visitors**: visits, visits from search and from AI assistants, engaged visits and key events for 7, 30, 90 or 180 days, compared with the previous period of the same length. Pick a figure to chart it by day. Below it: channels, AI assistants and the pages AI visitors land on.
+- **Google organic search traffic**: open **Organic search** under Channels. This is GA4’s "Google organic search traffic: Landing page + query string" report (clicks, impressions, CTR, average position and active users per landing page, with GA4’s own Total row) for the last 7, 28, 90 or 180 days. Needs the property’s Search Console link; see [Search Console landing pages](#search-console-landing-pages).
+- **Pages**: page views, average time and pages per visit, then every page with its own figures.
+- **Social**: visits by platform, from ads or not, with conversions where they are measured.
+
+The property, the events that count as leads and **Disconnect** are in **Project settings → Connections**. Disconnect keeps the property’s stored data, and it returns when you connect that property again.
 
 ### CLI
 
@@ -236,7 +244,7 @@ You uploaded the wrong type of credential file. Make sure you downloaded a **ser
 
 You haven't connected GA4 to this project yet.
 
-**UI:** Navigate to the **Traffic** tab and use the connect form.
+**UI:** Open **Project settings → Connections**, expand **Google Analytics** and choose a connection method.
 
 **CLI:** Run `canonry ga connect` with your property ID and key file.
 

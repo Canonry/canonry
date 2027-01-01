@@ -8,6 +8,7 @@ const root = path.resolve(import.meta.dirname, '../apps/web')
 // A later module mock still takes priority over this list.
 const nodeCandidates = [
   'test/advanced-measurement-mode.test.ts',
+  'test/advanced-measurement-setup-model.test.ts',
   'test/advanced-measurement-v1-adapter.test.ts',
   'test/aero-stream.test.ts',
   'test/aero-view.test.ts',
@@ -16,6 +17,7 @@ const nodeCandidates = [
   'test/build-dashboard.test.ts',
   'test/design-tokens.test.ts',
   'test/embed.test.ts',
+  'test/embed-evidence-narrow-layout.test.ts',
   'test/evidence-detail-signals.test.ts',
   'test/evidence-table-signals.test.ts',
   'test/extract-error-message.test.ts',

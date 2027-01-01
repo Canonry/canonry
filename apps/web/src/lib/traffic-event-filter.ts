@@ -1,4 +1,4 @@
-import { TrafficEventKinds, VerificationStatuses, type TrafficEventEntry, type VerificationStatus } from '@canonry/canonry-contracts'
+import { TrafficEventKinds, VerificationStatuses, WEB_BOT_AUTH_MANIFEST_PREFIX, type TrafficEventEntry, type VerificationStatus } from '@canonry/canonry-contracts'
 
 export type EventGranularity = 'hour' | 'day'
 
@@ -35,12 +35,68 @@ export const VERIFICATION_OPTIONS: ReadonlyArray<{ value: VerificationFilter; la
 ]
 
 export interface TrafficEventFilters {
-  selectedBucket: string | null
-  identity: string
-  operator: string
-  pathQuery: string
-  statusClass: StatusClassFilter
-  verification: VerificationFilter
+  selectedBucket?: string | null
+  identity?: string
+  operator?: string
+  pathQuery?: string
+  /** Free-text search over page path, identity (who), operator, kind (what), and result. */
+  query?: string
+  statusClass?: StatusClassFilter
+  verification?: VerificationFilter
+}
+
+/** Human-readable action label for a traffic event row (`What` column). */
+export function eventKindLabel(kind: TrafficEventEntry['kind']): string {
+  switch (kind) {
+    case TrafficEventKinds.crawler:
+      return 'Crawler read'
+    case TrafficEventKinds['ai-user-fetch']:
+      return 'Opened for an answer'
+    case TrafficEventKinds['ai-referral']:
+      return 'Arrival'
+    case TrafficEventKinds['social-referral']:
+      return 'Social arrival'
+  }
+}
+
+/** Plain-language HTTP result label for a traffic event row (`Result` column). */
+export function trafficResultLabel(status: number): { label: string; quiet: boolean } {
+  if (status === 0) return { label: 'Not recorded', quiet: true }
+  if (status === 304 || Math.floor(status / 100) === 2) return { label: 'Loaded', quiet: true }
+  if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
+    return { label: 'Redirected', quiet: false }
+  }
+  if (status === 404 || status === 410) return { label: 'Missing page', quiet: false }
+  if (status === 401 || status === 403 || status === 429) return { label: 'Blocked', quiet: false }
+  if (Math.floor(status / 100) === 5) return { label: 'Server error', quiet: false }
+  return { label: `HTTP ${status}`, quiet: false }
+}
+
+const STATUS_WORDS: Readonly<Record<number, string>> = {
+  0: 'Not recorded', 200: 'OK', 206: 'Part of a file', 301: 'Moved', 302: 'Moved for now', 304: 'Not changed', 307: 'Moved for now', 308: 'Moved',
+  400: 'Bad request', 401: 'Needs a login', 403: 'Blocked', 404: 'Not found', 405: 'Not allowed', 410: 'Removed', 429: 'Too many requests',
+  500: 'Server error', 502: 'Bad gateway', 503: 'Unavailable', 504: 'Too slow',
+}
+
+/** The code the server answered with, and what it means: "404 Not found". */
+export function statusCodeLabel(status: number): string {
+  const words = STATUS_WORDS[status] ?? (Math.floor(status / 100) === 5 ? 'Server error' : undefined)
+  if (status === 0) return STATUS_WORDS[0]!
+  return words ? `${status} ${words}` : String(status)
+}
+
+/** Whether the bot's own signature (Web Bot Auth) proved any request in the row. */
+export function isSigned(event: TrafficEventEntry): boolean {
+  return 'verificationManifests' in event
+    && Boolean(event.verificationManifests?.some(({ manifestId }) => manifestId.startsWith(WEB_BOT_AUTH_MANIFEST_PREFIX)))
+}
+
+/** Whether a bot is who it says: it signed the request, its address is on its company's list, or only its name says so. */
+export function verificationLabel(event: TrafficEventEntry): string {
+  const verification = verificationOf(event)
+  if (!verification) return ''
+  if (verification !== VerificationStatuses.verified) return 'Not proven'
+  return isSigned(event) ? 'Yes, signed' : 'Yes'
 }
 
 /**
@@ -115,15 +171,23 @@ export function filterTrafficEvents(
   filters: TrafficEventFilters,
   granularity: EventGranularity,
 ): TrafficEventEntry[] {
-  const needle = filters.pathQuery.trim().toLowerCase()
-  const statusDigit = statusClassDigit(filters.statusClass)
+  const pathNeedle = (filters.pathQuery ?? '').trim().toLowerCase()
+  const queryTokens = (filters.query ?? '').trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+  const statusDigit = statusClassDigit(filters.statusClass ?? 'all')
+  const verification = filters.verification ?? 'all'
   return events.filter((event) => {
     if (filters.selectedBucket && bucketKeyFor(event.tsHour, granularity) !== filters.selectedBucket) return false
     if (filters.identity && identityOf(event) !== filters.identity) return false
     if (filters.operator && event.operator !== filters.operator) return false
-    if (needle && !pathOf(event).toLowerCase().includes(needle)) return false
+    const path = pathOf(event)
+    if (pathNeedle && !path.toLowerCase().includes(pathNeedle)) return false
+    if (queryTokens.length > 0) {
+      const displayPath = path === '(not set)' ? 'Page not recorded' : path
+      const haystack = `${path} ${displayPath} ${identityOf(event)} ${event.operator} ${eventKindLabel(event.kind)} ${trafficResultLabel(event.status).label}`.toLocaleLowerCase()
+      if (!queryTokens.every((token) => haystack.includes(token))) return false
+    }
     if (statusDigit !== null && Math.floor(event.status / 100) !== statusDigit) return false
-    if (filters.verification !== 'all' && verificationOf(event) !== filters.verification) return false
+    if (verification !== 'all' && verificationOf(event) !== verification) return false
     return true
   })
 }

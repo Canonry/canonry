@@ -16,6 +16,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
+  competitors,
   measurementPlans,
   measurementPlanVersions,
   projects,
@@ -505,6 +506,19 @@ describe('measurement overview', () => {
     // A group read with no class is the non-brand basket, so it carries the share.
     const omitted = await overview('scope=group&groupKey=regional')
     expect(omitted.body.namedShareOfVoice).toEqual(group.body.namedShareOfVoice)
+  })
+
+  it('names a market\'s competitors in Named Share of Voice as every other page does', async () => {
+    // Setup made this name from the website. The run was measured with it.
+    plan.groups[0]!.competitors = [{ stableKey: 'challenger', label: 'challenger', domain: 'challenger.example', aliases: [] }]
+    const versionId = seedVersion(1)
+    activate(versionId)
+    seedMeasuredRun(versionId)
+    const label = async () => (await overview('scope=group&groupKey=regional')).body.namedShareOfVoice?.entries[1]?.label
+    expect(await label()).toBe('challenger.example')
+
+    db.insert(competitors).values({ id: 'challenger', projectId, domain: 'challenger.example', aliases: ['Challenger Homes'], provenance: 'manual', createdAt: NOW }).run()
+    expect(await label()).toBe('Challenger Homes')
   })
 
   it('places every Property row in its metro, from the groups that hold it', async () => {

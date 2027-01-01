@@ -237,6 +237,8 @@ export const queryTrackingWorkspaceResponseSchema = z.object({
    * Properties. Optional so a client tolerates a server that predates it.
    */
   scopeOptions: z.array(visibilityReportScopeOptionSchema).optional(),
+  /** Next scheduled `answer-visibility` check timestamp when enabled; null when none is scheduled. */
+  nextCheckAt: z.string().nullable().optional(),
   tracked: z.array(queryTrackingTrackedRowSchema),
   savedSources: z.object({
     research: z.array(queryTrackingResearchCandidateSchema),

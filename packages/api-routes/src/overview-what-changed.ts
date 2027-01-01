@@ -7,13 +7,15 @@
  * Each portfolio path has its own rule for what an answer is compared with:
  *
  * - Simple compares each answer of the latest sweep with the previous check
- *   of the same tracked query, engine and location: the most recent earlier
- *   answer for that slot, from any non-probe sweep, whatever its status. A
- *   mention is resolved as the evidence rows resolve it, through
- *   `snapshotMentionObserver`, which the change webhooks use too: an answer
- *   never checked for a mention (no answer text, no stored verdict) neither
- *   loses nor gains one. A citation is read through `readCitationState`: an
- *   answer without sources neither loses nor gains one.
+ *   of the same tracked query, engine and place: the most recent earlier
+ *   answer for that slot, from any non-probe sweep, whatever its status. The
+ *   place is the location the answer used, else the one it was asked from
+ *   (`answerPlace`), so an engine that ignores its location is never compared
+ *   across locations. A mention is resolved as the evidence rows resolve it,
+ *   through `snapshotMentionObserver`, which the change webhooks use too: an
+ *   answer never checked for a mention (no answer text, no stored verdict)
+ *   neither loses nor gains one. A citation is read through
+ *   `readCitationState`: an answer without sources neither loses nor gains one.
  * - Advanced compares each Property's answer in the sweep the coverage
  *   headline reads with the same slot of the eligible sweep before it, under
  *   the visibility report's continuity rule (same plan definition chain, same
@@ -27,7 +29,7 @@
  * The caller passes runs that already leave probes out.
  */
 
-import { asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import {
   CitationStates,
   compareText,
@@ -46,7 +48,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { queries, querySnapshots, runs, type DatabaseClient, type projects } from '@canonry/canonry-db'
 import { advancedSignalTransitions, type AdvancedSignalTransition } from './advanced-signal-changes.js'
-import { snapshotMentionObserver } from './helpers.js'
+import { answerPlace, snapshotMentionObserver } from './helpers.js'
 import { readQueryClasses } from './query-class-read.js'
 import { locationMatches } from './visibility-report-reader.js'
 import type { OverviewAdvancedSweeps } from './visibility-report.js'
@@ -182,8 +184,8 @@ const SNAPSHOT_SIGNAL_COLUMNS = {
   mentionIdentity: querySnapshots.mentionIdentity,
 }
 
-function slotKey(queryId: string, provider: string, location: string | null): string {
-  return `${queryId}\u0000${provider}\u0000${location ?? ''}`
+function slotKey(queryId: string, provider: string, place: string | null): string {
+  return `${queryId}\u0000${provider}\u0000${place ?? ''}`
 }
 
 /** An earlier answer, with what picks the newest one per slot. */
@@ -194,27 +196,28 @@ interface EarlierAnswer {
   queryText: string | null
   provider: string
   location: string | null
+  place: string | null
   createdAt: string
 }
 
 /**
  * The newest answer in these runs for each stored slot identity: the query
- * id (its text when the id is gone), the engine and the location. One query
+ * id (its text when the id is gone), the engine and the place. One query
  * however many runs or slots there are, ranked as `compareRecency` ranks.
  */
 function newestEarlierAnswers(db: DatabaseClient, runIds: readonly string[]): EarlierAnswer[] {
   if (runIds.length === 0) return []
   return db.all<EarlierAnswer>(sql`
-    SELECT "id", "runId", "queryId", "queryText", "provider", "location", "createdAt" FROM (
+    SELECT "id", "runId", "queryId", "queryText", "provider", "location", "place", "createdAt" FROM (
       SELECT ${querySnapshots.id} AS "id", ${querySnapshots.runId} AS "runId", ${querySnapshots.queryId} AS "queryId",
         ${querySnapshots.queryText} AS "queryText", ${querySnapshots.provider} AS "provider",
-        ${querySnapshots.location} AS "location", ${querySnapshots.createdAt} AS "createdAt",
+        ${querySnapshots.location} AS "location", ${answerPlace} AS "place", ${querySnapshots.createdAt} AS "createdAt",
         ROW_NUMBER() OVER (
           PARTITION BY
             CASE WHEN ${querySnapshots.queryId} IS NULL THEN 'text:' || COALESCE(${querySnapshots.queryText}, '') ELSE 'id:' || ${querySnapshots.queryId} END,
             ${querySnapshots.provider},
-            COALESCE(${querySnapshots.location}, '')
-          ORDER BY ${runs.createdAt} DESC, ${runs.id} DESC, ${querySnapshots.createdAt} DESC, ${querySnapshots.id} ASC
+            COALESCE(${answerPlace}, '')
+          ORDER BY ${runs.createdAt} DESC, ${runs.id} DESC, ${querySnapshots.location} IS NULL, ${querySnapshots.createdAt} DESC, ${querySnapshots.id} ASC
         ) AS "slotRank"
       FROM ${querySnapshots}
       INNER JOIN ${runs} ON ${runs.id} = ${querySnapshots.runId}
@@ -223,9 +226,13 @@ function newestEarlierAnswers(db: DatabaseClient, runIds: readonly string[]): Ea
     WHERE "slotRank" = 1`)
 }
 
-/** Negative when `left` is the more recent answer: the newer run, then the newer answer, then the lower id. */
+/**
+ * Negative when `left` stands for the slot: the newer run, then the answer
+ * that used its location, then the newer answer, then the lower id.
+ */
 function compareRecency(left: EarlierAnswer, right: EarlierAnswer, runOrder: ReadonlyMap<string, number>): number {
   return (runOrder.get(left.runId) ?? 0) - (runOrder.get(right.runId) ?? 0)
+    || Number(left.location === null) - Number(right.location === null)
     || compareText(right.createdAt, left.createdAt)
     || compareText(left.id, right.id)
 }
@@ -253,17 +260,19 @@ function simpleSignalChanges(
     return byId ?? (snapshot.queryText ? trackedByText.get(normalizeQueryText(snapshot.queryText)) : undefined)
   }
 
-  // A slot answered twice in one sweep (a retried request) is its newest
-  // answer, as on the previous side, so which one counts never depends on
-  // the order rows come back in.
+  // A slot answered twice in one sweep (a retried request, or two merged
+  // spellings) is the answer that used its location, then the newest, as on
+  // the previous side, so which one counts never depends on the order rows
+  // come back in.
   const current = new Map<string, { query: typeof tracked[number]; snapshot: SignalRow }>()
-  for (const snapshot of db.select(SNAPSHOT_SIGNAL_COLUMNS).from(querySnapshots)
+  for (const snapshot of db.select({ ...SNAPSHOT_SIGNAL_COLUMNS, place: answerPlace }).from(querySnapshots)
+    .innerJoin(runs, eq(runs.id, querySnapshots.runId))
     .where(inArray(querySnapshots.runId, latestCheck.runIds))
-    .orderBy(desc(querySnapshots.createdAt), asc(querySnapshots.id))
+    .orderBy(isNull(querySnapshots.location), desc(querySnapshots.createdAt), asc(querySnapshots.id))
     .all()) {
     const query = trackedQuery(snapshot)
     if (query === undefined) continue
-    const key = slotKey(query.id, snapshot.provider, snapshot.location)
+    const key = slotKey(query.id, snapshot.provider, snapshot.place)
     if (!current.has(key)) current.set(key, { query, snapshot })
   }
 
@@ -279,7 +288,7 @@ function simpleSignalChanges(
   for (const answer of newestEarlierAnswers(db, earlier.map(run => run.id))) {
     const query = trackedQuery(answer)
     if (query === undefined) continue
-    const key = slotKey(query.id, answer.provider, answer.location)
+    const key = slotKey(query.id, answer.provider, answer.place)
     if (!current.has(key)) continue
     // A query's answers can be stored under its id and, from before a
     // re-add, under its text alone: the newer of the two is its previous check.

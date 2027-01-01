@@ -5,6 +5,7 @@ import {
   measurementDraftApplySitemapSelectionRequestSchema,
   measurementDraftClassifyAssignmentsRequestSchema,
   measurementDraftClearAssignmentsRequestSchema,
+  measurementDraftConfirmTargetNamesRequestSchema,
   measurementDraftCreateRequestSchema,
   measurementDraftExcludeTargetRequestSchema,
   measurementDraftImportSitemapRequestSchema,
@@ -55,6 +56,7 @@ export const measurementDraftOperationSchema = z.discriminatedUnion('action', [
   mutationOperationSchema('apply-sitemap-selection', measurementDraftApplySitemapSelectionRequestSchema),
   mutationOperationSchema('upsert-target', measurementDraftUpsertTargetRequestSchema),
   mutationOperationSchema('rename-target', measurementDraftRenameTargetRequestSchema),
+  mutationOperationSchema('confirm-target-names', measurementDraftConfirmTargetNamesRequestSchema),
   mutationOperationSchema('merge-targets', measurementDraftMergeTargetsRequestSchema),
   mutationOperationSchema('exclude-target', measurementDraftExcludeTargetRequestSchema),
   mutationOperationSchema('rebind-target', measurementDraftRebindTargetRequestSchema),
@@ -116,6 +118,8 @@ export function runMeasurementDraftAction(
       return client.upsertMeasurementDraftTarget(project, actionInput.request, actionInput.idempotencyKey, actionInput.etag)
     case 'rename-target':
       return client.renameMeasurementDraftTarget(project, actionInput.request, actionInput.idempotencyKey, actionInput.etag)
+    case 'confirm-target-names':
+      return client.confirmMeasurementDraftTargetNames(project, actionInput.request, actionInput.idempotencyKey, actionInput.etag)
     case 'merge-targets':
       return client.mergeMeasurementDraftTargets(project, actionInput.request, actionInput.idempotencyKey, actionInput.etag)
     case 'exclude-target':

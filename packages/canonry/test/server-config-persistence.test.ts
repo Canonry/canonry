@@ -761,12 +761,12 @@ describe('createServer config persistence', () => {
     fs.renameSync(configPath, configPath + '.saved')
     fs.mkdirSync(configPath)
     expect((await save(client)).statusCode).toBe(500)
-    expect(await settings()).toEqual({ configured: false, oauth: { configured: false, redirectUri, oneClick: 'ready' } })
+    expect(await settings()).toEqual({ configured: false, sharedKey: false, oauth: { configured: false, redirectUri, oneClick: 'ready' } })
     fs.rmdirSync(configPath)
     fs.renameSync(configPath + '.saved', configPath)
-    expect((await save(client)).json()).toEqual({ configured: false, oauth: { configured: true, redirectUri, oneClick: 'ready' } })
-    expect((await save({ apiKey: 'fixture' })).json()).toEqual({ configured: true, oauth: { configured: true, redirectUri, oneClick: 'ready' } })
-    expect(await settings()).toEqual({ configured: true, oauth: { configured: true, redirectUri, oneClick: 'ready' } })
+    expect((await save(client)).json()).toEqual({ configured: false, sharedKey: false, oauth: { configured: true, redirectUri, oneClick: 'ready' } })
+    expect((await save({ apiKey: 'fixture' })).json()).toEqual({ configured: true, sharedKey: true, oauth: { configured: true, redirectUri, oneClick: 'ready' } })
+    expect(await settings()).toEqual({ configured: true, sharedKey: true, oauth: { configured: true, redirectUri, oneClick: 'ready' } })
     expect(loadConfig(configPath).bing).toEqual({ ...client, apiKey: 'fixture' })
 
     // Every token is due for renewal at once. The person takes the access back when a job reads the first data.

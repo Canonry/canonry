@@ -234,21 +234,18 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['measurement-plan', 'discover'],
-    usage: 'canonry measurement-plan discover <project> --sitemap-url <url> --rule <yaml|json|-> [--max-urls N] [--format json]',
+    usage: 'canonry measurement-plan discover <project> --sitemap-url <url> [--rule <yaml|json|->] [--max-urls N] [--format json] (without --rule: only list the sitemap folders to choose one from)',
     options: { 'sitemap-url': stringOption(), rule: stringOption(), 'max-urls': stringOption() },
     run: input => {
-      const usage = 'canonry measurement-plan discover <project> --sitemap-url <url> --rule <yaml|json|-> [--max-urls N]'
+      const usage = 'canonry measurement-plan discover <project> --sitemap-url <url> [--rule <yaml|json|->] [--max-urls N]'
       const project = requireProject(input, 'measurement-plan.discover', usage)
       const sitemapUrl = requireStringOption(input, 'sitemap-url', {
         command: 'measurement-plan.discover', usage, message: '--sitemap-url is required',
       })
-      const rule = requireStringOption(input, 'rule', {
-        command: 'measurement-plan.discover', usage, message: '--rule is required',
-      })
       const maxUrlsValue = getString(input.values, 'max-urls')
       const maxUrls = maxUrlsValue === undefined ? undefined
         : positiveIntegerFlag(maxUrlsValue, '--max-urls must be an integer from 1 to 10000', 10_000)
-      return discoverMeasurementTargets(project, sitemapUrl, rule, maxUrls)
+      return discoverMeasurementTargets(project, sitemapUrl, getString(input.values, 'rule'), maxUrls)
     },
   },
   {

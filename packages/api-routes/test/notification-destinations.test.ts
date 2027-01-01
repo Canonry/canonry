@@ -591,7 +591,7 @@ test('a sentiment alert names each answer that turned, its class and Property, a
     project: { name: 'northstar', canonicalDomain: 'northstar.example' },
     run: { id: 'run_2', status: 'completed', finishedAt: '2026-11-10T12:00:00.000Z' },
     answers: [
-      { ...answer, query: 'homes near harbor', queryClass: 'non-brand', property: { key: 'harbor', label: 'Harbor Homes' }, markets: [], conclusion: ['Harbor Homes is overpriced.'] },
+      { ...answer, query: 'homes near harbor', queryClass: 'non-brand', property: { key: 'harbor', label: 'Harbor Homes' }, markets: [], conclusion: ['**Harbor Homes is overpriced.'] },
       { ...answer, query: 'northstar reviews', queryClass: 'branded', provider: 'gemini', previousOutcome: 'mixed', property: { key: 'harbor', label: 'Harbor Homes' }, markets: [], conclusion: [] },
     ],
     dashboardUrl: 'https://canonry.test/projects/northstar',

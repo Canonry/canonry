@@ -21,7 +21,7 @@ test('a project-wide paid sweep requires explicit confirmation and cancel starts
   const close = vi.fn()
   render(<ProjectSweepConfirmation open projectLabel="Northstar Demo" onOpenChange={close} onConfirm={confirm} disabled={false} preview={preview} />)
   expect(screen.getByRole('dialog').textContent).toContain('View filters do not limit the check.')
-  expect(screen.getByRole('dialog').textContent).toContain('Provider charges apply.')
+  expect(screen.getByRole('dialog').textContent).toContain('Provider charges may apply.')
   expect(screen.getByRole('dialog').textContent).toContain('Published plan · revision 7. Unpublished changes are not included.')
   expect(screen.getByRole('dialog').textContent).toContain('6 Property assignments')
   expect(screen.getByRole('dialog').textContent).toContain('2 non-brand queries · 1 branded query')
@@ -31,6 +31,13 @@ test('a project-wide paid sweep requires explicit confirmation and cancel starts
   expect(confirm).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Run project-wide check' }))
   expect(confirm).toHaveBeenCalledOnce()
+})
+
+test('a Local-only check avoids a provider charge warning', () => {
+  const local = { ...preview, engines: [{ ...preview.engines[0]!, provider: 'local', models: ['llama3'] }] }
+  render(<ProjectSweepConfirmation open projectLabel="Northstar Demo" onOpenChange={vi.fn()} onConfirm={vi.fn()} disabled={false} preview={local} />)
+  expect(screen.getByRole('dialog').textContent).toContain('llama3')
+  expect(screen.getByRole('dialog').textContent).not.toContain('Provider charges')
 })
 
 test('a viewer or unavailable readiness cannot confirm a sweep', () => {
@@ -49,7 +56,7 @@ test('explains a held engine and its retry time while allowing the remaining req
     ...preview,
     requestCount: 3,
     engines: [
-      { provider: 'gemini', models: ['gemini-test'], requestCount: 3, expectedRequestCount: 3, available: true },
+      { provider: 'local', models: ['llama3'], requestCount: 3, expectedRequestCount: 3, available: true },
       { provider: 'openai', models: ['openai-test'], requestCount: 0, expectedRequestCount: 3, available: true },
     ],
     locations: [{ location: 'Dallas', requestCount: 3 }],
@@ -62,7 +69,8 @@ test('explains a held engine and its retry time while allowing the remaining req
   expect(held.textContent).toContain('Skipped: key rejected or access denied. On hold until')
   expect(held.querySelector('time')?.getAttribute('datetime')).toBe(retryAfter)
   expect(within(held).getByRole('cell', { name: '0', exact: true })).toBeTruthy()
-  const available = within(details).getByRole('row', { name: /Gemini/ })
+  expect(screen.getByRole('dialog').textContent).toContain('Provider charges may apply.')
+  const available = within(details).getByRole('row', { name: /Local/ })
   expect(available.textContent).not.toContain('Skipped')
   expect(within(available).getByRole('cell', { name: '3', exact: true })).toBeTruthy()
   expect(within(details).getByText('3 of 6 planned answers can run.')).toBeTruthy()

@@ -3,26 +3,39 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { VISIBILITY_DISPLAY_COPY, visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import type { VisibilityReportComparison, VisibilityReportPopulationClass, VisibilityReportRate, VisibilityReportResponse } from '@canonry/canonry-contracts'
+import { CHART_SERIES_COLORS, CHART_TONE } from '../src/components/shared/ChartPrimitives.js'
 import { REPORT_TREND_UNCHECKED_NOTE, REPORT_CHANGE_COPY, REPORT_CLASS_NOUN, REPORT_HEADLINE_HELP, VisibilityReportView } from '../src/components/project/VisibilityTrendSection.js'
+import { formatSweepDay } from '../src/lib/format-helpers.js'
 
-// jsdom has no SVG layout. Record series identity and non-color cues for each rendered segment.
+// jsdom has no chart layout. Supply the plotted rows to the real dot renderer
+// and expose line and fill identities so a hidden signal cannot leak through.
 vi.mock('recharts', async importOriginal => {
   const actual = await importOriginal<Record<string, unknown>>()
+  const { createContext, useContext } = await import('react')
+  type Row = Record<string, number | null>
+  const Rows = createContext<Row[]>([])
   const passthrough = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const nul = () => null
   return {
     ...actual,
     ResponsiveContainer: passthrough,
     // The plotted rows ride on an attribute, so a test reads which rates are drawn.
-    ComposedChart: ({ children, data }: { children?: ReactNode; data?: unknown[] }) => <div data-points={JSON.stringify(data ?? [])}>{children}</div>,
+    ComposedChart: ({ children, data = [] }: { children?: ReactNode; data?: Row[] }) => <Rows.Provider value={data}><svg data-points={JSON.stringify(data)}>{children}</svg></Rows.Provider>,
     CartesianGrid: nul,
     XAxis: nul,
     YAxis: nul,
     Tooltip: nul,
-    Line: ({ dataKey, stroke, strokeDasharray, dot }: {
-      dataKey: string; stroke: string; strokeDasharray?: string; dot?: { fill?: string; strokeDasharray?: string }
-    }) => <span data-line={dataKey} data-stroke={stroke} data-dash={strokeDasharray ?? ''}
-      data-fill={dot?.fill} data-dot-dash={dot?.strokeDasharray ?? ''} />,
+    ReferenceLine: ({ x }: { x: number }) => <line data-break={x} />,
+    Area: ({ dataKey }: { dataKey: string }) => <path data-fill={dataKey} />,
+    Line: function Line({ dataKey, stroke, strokeDasharray, dot }: {
+      dataKey: string; stroke: string; strokeDasharray?: string
+      dot: (props: { cx: number; cy?: number; index: number; points: { y: number | null }[] }) => ReactNode
+    }) {
+      const points = useContext(Rows).map(row => ({ y: row[dataKey] ?? null }))
+      return <g data-line={dataKey} data-stroke={stroke} data-dasharray={strokeDasharray ?? ''}>
+        {points.map(({ y }, index) => <g key={index}>{dot({ index, cx: index, cy: y ?? undefined, points })}</g>)}
+      </g>
+    },
   }
 })
 
@@ -36,6 +49,12 @@ const PREVIOUS_DATE = 'Sep 6'
 const EARLIER_YEAR_RUN = { id: 'run-0', createdAt: '2025-12-28T12:00:00.000Z', completedAt: '2025-12-28T12:30:00.000Z' }
 const EARLIER_YEAR_DATE = 'Dec 28, 2025'
 const CLASS_LABEL = { 'non-brand': 'Non-brand queries', branded: 'Branded queries', unknown: 'Unclassified queries' } as const
+
+const VALUE_CLASS = 'text-heading-32 tabular-nums text-heading'
+const DETAIL_CLASS = 'text-label-14 tabular-nums text-secondary'
+// The left-out answers flag, pulled back so its icon lines up with the count above.
+const FLAG_CLASS = '-ml-2 flex'
+const REASON_CLASS = 'text-label-18 text-secondary'
 
 function rate(numerator: number, denominator: number): VisibilityReportRate {
   return { numerator, denominator, rate: numerator / denominator }
@@ -119,14 +138,15 @@ function tile(label: string, queryClass: VisibilityReportPopulationClass = 'non-
   return within(strip(queryClass)).getByText(label, { selector: 'dt span' }).closest('div')!
 }
 
-function cell(label: string, queryClass: VisibilityReportPopulationClass = 'non-brand') {
-  return [...tile(label, queryClass).querySelectorAll('dd')].map(definition => definition.textContent)
+/** Every `dd` in that tile, as [text, exact class list]. */
+function cell(label: string, queryClass: VisibilityReportPopulationClass = 'non-brand'): Array<[string, string]> {
+  return [...tile(label, queryClass).querySelectorAll('dd')].map(definition => [definition.textContent ?? '', definition.className])
 }
 
 /** The value row's own spans: the rate, its screen-reader class suffix, then any change. */
-function valueRow(label: string, queryClass: VisibilityReportPopulationClass = 'non-brand') {
+function valueRow(label: string, queryClass: VisibilityReportPopulationClass = 'non-brand'): Array<[string, string]> {
   const value = tile(label, queryClass).querySelector('dd')!
-  return [...value.children].map(part => part.textContent)
+  return [...value.children].map(part => [part.textContent ?? '', part.className])
 }
 
 /** What a sighted reader sees: the same text with every screen-reader-only span removed. */
@@ -144,8 +164,8 @@ function caption(queryClass: VisibilityReportPopulationClass = 'non-brand'): str
   return section(queryClass).querySelector('.report-headline-caption')!.textContent ?? ''
 }
 
-const MENTION_LABEL = 'Answers mentioning a property'
-const CITATION_LABEL = 'Answers citing a property'
+const MENTION_LABEL = 'Mentioned answers'
+const CITATION_LABEL = 'Cited answers'
 const REACH_LABEL = 'Properties mentioned'
 const SR_CLASS_SUFFIX = ` · ${REPORT_CLASS_NOUN['non-brand']}`
 const FIGURES = {
@@ -155,24 +175,55 @@ const FIGURES = {
 } satisfies Record<string, [string, string]>
 
 /** The two `dd`s of a tile with no change beside its value. */
-function figure(label: keyof typeof FIGURES, queryClass: VisibilityReportPopulationClass = 'non-brand') {
+function figure(label: keyof typeof FIGURES, queryClass: VisibilityReportPopulationClass = 'non-brand'): Array<[string, string]> {
   const [value, detail] = FIGURES[label]
-  return [`${value} · ${REPORT_CLASS_NOUN[queryClass]}`, detail]
+  return [[`${value} · ${REPORT_CLASS_NOUN[queryClass]}`, 'report-headline-value'], [detail, DETAIL_CLASS]]
 }
 
 describe('headline strip', () => {
+  it('pins the change words, class nouns and tile help', () => {
+    expect(REPORT_CLASS_NOUN).toEqual({ 'non-brand': 'non-brand queries', branded: 'branded queries', unknown: 'unclassified queries' })
+    expect(REPORT_CHANGE_COPY.up('8.3')).toBe('Up 8.3 pts')
+    expect(REPORT_CHANGE_COPY.down('8.3')).toBe('Down 8.3 pts')
+    expect(REPORT_CHANGE_COPY.none).toBe('No change')
+    expect(REPORT_CHANGE_COPY.previousUnavailable).toBe('No earlier value')
+    expect(REPORT_CHANGE_COPY.comparedWith(PREVIOUS_DATE)).toBe('vs Sep 6 check')
+    expect(REPORT_CHANGE_COPY.noPreviousRun).toBe('No earlier check to compare')
+    expect(REPORT_CHANGE_COPY.definitionChanged(PREVIOUS_DATE)).toBe('Not compared: setup changed since Sep 6')
+    expect(REPORT_CHANGE_COPY.definitionChanged(null)).toBe('Not compared: setup changed')
+    expect(REPORT_CHANGE_COPY.modelChanged(PREVIOUS_DATE)).toBe('Not compared with Sep 6. Engines or models changed or could not be verified.')
+    expect(REPORT_CHANGE_COPY.modelChanged(null)).toBe('Not compared. Engines or models changed or could not be verified.')
+    expect(REPORT_CHANGE_COPY.legacyUnknown).toBe('Not compared: older check lacks comparison details')
+    expect(REPORT_CHANGE_COPY.partialRun).toBe('Not compared: a check was incomplete')
+    expect(REPORT_CHANGE_COPY.scopedRun).toBe('Not compared: this check covered part of the project')
+    expect(REPORT_CHANGE_COPY.explanation).toBe('Change compares this check with the check before it when both completed and used the same setup, engines and models.')
+    // Mention reads the answer text and Cited reads the source links, in both modes.
+    expect(REPORT_HEADLINE_HELP.simpleMention).toBe('Mentioned counts answers naming your brand in the answer text, not in the source links.')
+    expect(REPORT_HEADLINE_HELP.simpleCitation).toBe('Cited counts answers linking to your site in the sources behind the answer, not in the answer text.')
+    expect(REPORT_HEADLINE_HELP.advancedMention).toBe('An answer counts when it mentions any assigned property. This does not mean every property was mentioned. An answer that could not be tied to one property by name is left out of the rate, never counted as not mentioned.')
+    expect(REPORT_HEADLINE_HELP.advancedCitation).toBe('An answer counts when it cites a matching URL for any assigned property. This does not mean every property was cited. An answer whose sources could not be checked is left out of the rate, as neither cited nor not cited, and counted on its own line. So is an answer from an engine that returns no sources.')
+    // Server truth: eligible = the property has a name to match (`mentionEligible`),
+    // reach counts a property once across its answers, and one unknown property
+    // makes the whole rate unavailable rather than partial.
+    expect(REPORT_HEADLINE_HELP.propertyReach).toBe('Selected properties named in at least one measured answer, out of the selected properties that have a name to match on. It counts properties, not answers, and shows no rate while any of those properties is unmeasured.')
+  })
 
-  it('shows each independent change beside its scoped value and the comparison date once', () => {
+  it('groups the headline with the plot and shows the change beside each value', () => {
     render(<VisibilityReportView report={headlineReport({ comparison: MOVED })} onSelectionChange={() => {}} />)
-    expect(caption()).toBe(`12 measured queries · 36 answers · vs ${PREVIOUS_DATE} check`)
-    expect(within(section()).getByRole('button', { name: REPORT_CHANGE_COPY.explanation })).toBeTruthy()
+    expect(strip().tagName).toBe('DL')
+    expect(strip().children).toHaveLength(3)
+    expect(strip().dataset.columns).toBe('3')
+    expect(strip().closest('.report-frame')?.querySelector('[role="img"]')).toBeTruthy()
     for (const label of [MENTION_LABEL, CITATION_LABEL, REACH_LABEL] as const) {
-      expect(visibleText(tile(label))).not.toContain('vs ')
+      expect(tile(label).className).toBe('report-headline-tile')
     }
-    expect(valueRow(MENTION_LABEL)).toEqual(['66.7%', SR_CLASS_SUFFIX, 'Down 8.3 pts'])
-    expect(valueRow(CITATION_LABEL)).toEqual(['66.7%', SR_CLASS_SUFFIX, 'Up 16.7 pts'])
-    expect(valueRow(REACH_LABEL)).toEqual(['100%', SR_CLASS_SUFFIX, 'No change'])
-    expect(cell(REACH_LABEL).at(-1)).toEqual('12 of 12 properties')
+    expect(valueRow(MENTION_LABEL)).toEqual([['66.7%', VALUE_CLASS], [SR_CLASS_SUFFIX, 'sr-only'], ['Down 8.3 pts', 'text-label-14 text-negative']])
+    expect(valueRow(CITATION_LABEL)).toEqual([['66.7%', VALUE_CLASS], [SR_CLASS_SUFFIX, 'sr-only'], ['Up 16.7 pts', 'text-label-14 text-positive']])
+    expect(valueRow(REACH_LABEL)).toEqual([['100%', VALUE_CLASS], [SR_CLASS_SUFFIX, 'sr-only'], ['No change', 'text-label-14 text-secondary']])
+    // One supporting line under the value, and nothing else.
+    expect(cell(REACH_LABEL).map(([, className]) => className)).toEqual(['report-headline-value', DETAIL_CLASS])
+    expect(cell(REACH_LABEL).at(-1)).toEqual(['12 of 12 properties', DETAIL_CLASS])
+    expect(screen.queryByText('Queries measured')).toBeNull()
   })
 
   it('reads a change under 0.05 points as <0.1 in its own direction', () => {
@@ -182,8 +233,8 @@ describe('headline strip', () => {
       citationCoverage: change(CURRENT.citationCoverage, rate(2401, 3600)),
     }
     render(<VisibilityReportView report={headlineReport({ comparison })} onSelectionChange={() => {}} />)
-    expect(valueRow(MENTION_LABEL).at(-1)).toEqual('Up <0.1 pts')
-    expect(valueRow(CITATION_LABEL).at(-1)).toEqual('Down <0.1 pts')
+    expect(valueRow(MENTION_LABEL).at(-1)).toEqual(['Up <0.1 pts', 'text-label-14 text-positive'])
+    expect(valueRow(CITATION_LABEL).at(-1)).toEqual(['Down <0.1 pts', 'text-label-14 text-negative'])
   })
 
   it('prints a line only for a missing previous value, not for an unavailable or inapplicable current value', () => {
@@ -195,9 +246,18 @@ describe('headline strip', () => {
       propertyReach: { state: 'unavailable', reason: 'not-applicable' },
     }
     render(<VisibilityReportView report={headlineReport({ comparison })} onSelectionChange={() => {}} />)
-    expect(valueRow(MENTION_LABEL).at(-1)).toEqual(REPORT_CHANGE_COPY.previousUnavailable)
+    expect(valueRow(MENTION_LABEL).at(-1)).toEqual([REPORT_CHANGE_COPY.previousUnavailable, 'text-label-14 text-secondary'])
     expect(cell(CITATION_LABEL)).toEqual(figure(CITATION_LABEL))
     expect(cell(REACH_LABEL)).toEqual(figure(REACH_LABEL))
+  })
+
+  it('names the comparison once in the caption and never in a tile', () => {
+    render(<VisibilityReportView report={headlineReport({ comparison: MOVED })} onSelectionChange={() => {}} />)
+    expect(caption()).toBe(`12 measured queries · 36 answers · vs ${PREVIOUS_DATE} check`)
+    expect(within(section()).getByRole('button', { name: REPORT_CHANGE_COPY.explanation })).toBeTruthy()
+    for (const label of [MENTION_LABEL, CITATION_LABEL, REACH_LABEL] as const) {
+      expect(visibleText(tile(label))).not.toContain('vs ')
+    }
   })
 
   it('keeps the year on a previous sweep from another year', () => {
@@ -227,12 +287,18 @@ describe('headline strip', () => {
     for (const label of [MENTION_LABEL, CITATION_LABEL, REACH_LABEL] as const) expect(cell(label)).toEqual(figure(label))
   })
 
+  it('captions no comparison when the server omits it', () => {
+    render(<VisibilityReportView report={headlineReport()} onSelectionChange={() => {}} />)
+    expect(caption()).toBe('12 measured queries · 36 answers')
+    for (const label of [MENTION_LABEL, CITATION_LABEL, REACH_LABEL] as const) expect(cell(label)).toEqual(figure(label))
+  })
+
   it('shows the reason for a null rate and never a change beside it', () => {
     // A null current rate has no available change, so the server marks that metric unavailable.
     const comparison: VisibilityReportComparison = { ...MOVED, mentionCoverage: { state: 'unavailable', reason: 'current-unavailable' } }
     render(<VisibilityReportView report={headlineReport({ summary: { mentionCoverage: NOT_MEASURED }, comparison })} onSelectionChange={() => {}} />)
-    expect(cell(MENTION_LABEL)).toEqual([`Not measured · ${REPORT_CLASS_NOUN['non-brand']}`])
-    expect(valueRow(CITATION_LABEL).at(-1)).toEqual('Up 16.7 pts')
+    expect(cell(MENTION_LABEL)).toEqual([[`Not measured · ${REPORT_CLASS_NOUN['non-brand']}`, REASON_CLASS]])
+    expect(valueRow(CITATION_LABEL).at(-1)).toEqual(['Up 16.7 pts', 'text-label-14 text-positive'])
   })
 
   it('shows the server rate over attributable answers and, under it, the answers it left out', () => {
@@ -241,11 +307,11 @@ describe('headline strip', () => {
     const partial: VisibilityReportRate = { numerator: 1055, denominator: 1140, rate: 1055 / 1140, unattributed: 12 }
     render(<VisibilityReportView report={headlineReport({ queryClass: 'branded', answerCount: 1152, summary: { mentionCoverage: partial } })} onSelectionChange={() => {}} />)
     expect(cell(MENTION_LABEL, 'branded')).toEqual([
-      `92.5% · ${REPORT_CLASS_NOUN.branded}`,
-      '1055 of 1140 answers',
-      '12 unattributed',
+      [`92.5% · ${REPORT_CLASS_NOUN.branded}`, 'report-headline-value'],
+      ['1055 of 1140 answers', DETAIL_CLASS],
+      ['12 unattributed', FLAG_CLASS],
     ])
-    expect(within(tile(MENTION_LABEL, 'branded')).getByRole('button', { name: '12 unattributed. 12 of 1152 answers could not be tied to one property, so this rate leaves them out.' })).toBeTruthy()
+    expect(within(tile(MENTION_LABEL, 'branded')).getByRole('button', { name: '12 unattributed. 12 of 1152 answers could not be tied to one property by name, so this rate leaves them out.' })).toBeTruthy()
     expect(visibleText(tile(MENTION_LABEL, 'branded'))).not.toContain(VISIBILITY_DISPLAY_COPY.ambiguous)
     // Cited is a separate signal with its own denominator and no such line.
     expect(cell(CITATION_LABEL, 'branded')).toEqual(figure(CITATION_LABEL, 'branded'))
@@ -257,15 +323,15 @@ describe('headline strip', () => {
     const checked: VisibilityReportRate = { numerator: 1397, denominator: 2794, rate: 0.5, unchecked: 2 }
     render(<VisibilityReportView report={headlineReport({ answerCount: 2796, summary: { mentionCoverage: rate(1398, 2796), citationCoverage: checked } })} onSelectionChange={() => {}} />)
     expect(cell(CITATION_LABEL)).toEqual([
-      `50.0% · ${REPORT_CLASS_NOUN['non-brand']}`,
-      '1397 of 2794 answers',
-      '2 unchecked',
+      [`50.0% · ${REPORT_CLASS_NOUN['non-brand']}`, 'report-headline-value'],
+      ['1397 of 2794 answers', DETAIL_CLASS],
+      ['2 unchecked', FLAG_CLASS],
     ])
     expect(within(tile(CITATION_LABEL)).getByRole('button', { name: '2 unchecked. 2 of 2796 answers had sources that could not be checked, so this rate leaves them out.' })).toBeTruthy()
     // Mention reads the answer text, so its tile carries no source-check line.
     expect(cell(MENTION_LABEL)).toEqual([
-      `50.0% · ${REPORT_CLASS_NOUN['non-brand']}`,
-      '1398 of 2796 answers',
+      [`50.0% · ${REPORT_CLASS_NOUN['non-brand']}`, 'report-headline-value'],
+      ['1398 of 2796 answers', DETAIL_CLASS],
     ])
   })
 
@@ -283,16 +349,14 @@ describe('headline strip', () => {
     // Simple citation state comes from stored cited domains, so the server never
     // leaves a Simple answer unchecked and the tile keeps its two lines.
     render(<VisibilityReportView report={headlineReport({ mode: 'simple' })} onSelectionChange={() => {}} />)
-    expect(cell('Cited answers')).toEqual([`66.7% · ${REPORT_CLASS_NOUN['non-brand']}`, '24 of 36 answers'])
+    expect(cell('Cited answers')).toEqual([[`66.7% · ${REPORT_CLASS_NOUN['non-brand']}`, 'report-headline-value'], ['24 of 36 answers', DETAIL_CLASS]])
     expect(within(tile('Cited answers')).getByRole('button', { name: REPORT_HEADLINE_HELP.simpleCitation })).toBeTruthy()
-    expect(within(tile('Mentioned answers')).getByRole('button', { name: REPORT_HEADLINE_HELP.simpleMention })).toBeTruthy()
-    expect(strip().children).toHaveLength(2)
   })
 
   it('keeps an all-unattributable rate unavailable with its reason and no count line', () => {
     const ambiguous: VisibilityReportRate = { numerator: null, denominator: null, rate: null, reason: 'identity-ambiguous' }
     render(<VisibilityReportView report={headlineReport({ queryClass: 'branded', summary: { mentionCoverage: ambiguous } })} onSelectionChange={() => {}} />)
-    expect(cell(MENTION_LABEL, 'branded')).toEqual([`${VISIBILITY_DISPLAY_COPY.ambiguous} · ${REPORT_CLASS_NOUN.branded}`])
+    expect(cell(MENTION_LABEL, 'branded')).toEqual([[`${VISIBILITY_DISPLAY_COPY.ambiguous} · ${REPORT_CLASS_NOUN.branded}`, REASON_CLASS]])
   })
 
   it.each([
@@ -300,15 +364,16 @@ describe('headline strip', () => {
     [1, 1, 'branded', '1 measured query · 1 answer'],
     [1, 2, 'unknown', '1 measured query · 2 answers'],
     [2, 1, 'unknown', '2 measured queries · 1 answer'],
-  ] as const)('scopes every tile to its %s queries and %s answers (%s)', (queryCount, answerCount, queryClass, expected) => {
+  ] as const)('captions %i queries and %i answers for the %s class without naming the class', (queryCount, answerCount, queryClass, expected) => {
     render(<VisibilityReportView report={headlineReport({ queryClass, queryCount, answerCount })} onSelectionChange={() => {}} />)
     expect(caption(queryClass)).toBe(expected)
-    expect(strip(queryClass).children).toHaveLength(3)
-    expect(within(tile(MENTION_LABEL, queryClass)).getByRole('button', { name: REPORT_HEADLINE_HELP.advancedMention })).toBeTruthy()
-    expect(within(tile(CITATION_LABEL, queryClass)).getByRole('button', { name: REPORT_HEADLINE_HELP.advancedCitation })).toBeTruthy()
-    expect(within(tile(REACH_LABEL, queryClass)).getByRole('button', { name: REPORT_HEADLINE_HELP.propertyReach })).toBeTruthy()
-    const noun = CLASS_LABEL[queryClass].toLowerCase()
+  })
+
+  it.each(['non-brand', 'branded', 'unknown'] as const)('shows the %s class in the heading and keeps it in each tile for screen readers', queryClass => {
+    render(<VisibilityReportView report={headlineReport({ queryClass, comparison: MOVED })} onSelectionChange={() => {}} />)
+    const noun = REPORT_CLASS_NOUN[queryClass]
     expect(within(section(queryClass)).getByRole('heading', { level: 2, name: CLASS_LABEL[queryClass] })).toBeTruthy()
+    expect(caption(queryClass)).not.toContain(noun.split(' ')[0])
     for (const label of [MENTION_LABEL, CITATION_LABEL, REACH_LABEL] as const) {
       const cellTile = tile(label, queryClass)
       expect([...cellTile.querySelectorAll('.sr-only')].map(node => node.textContent)).toEqual([` · ${noun}`])
@@ -317,16 +382,29 @@ describe('headline strip', () => {
     }
   })
 
+  it.each([
+    ['advanced aggregate', { mode: 'advanced', scope: 'project' } as const, [[MENTION_LABEL, 'advancedMention'], [CITATION_LABEL, 'advancedCitation'], [REACH_LABEL, 'propertyReach']] as const],
+    ['advanced property', { mode: 'advanced', scope: 'property' } as const, [['Mentioned answers', 'advancedMention'], ['Cited answers', 'advancedCitation']] as const],
+    ['simple', { mode: 'simple', scope: 'project' } as const, [['Mentioned answers', 'simpleMention'], ['Cited answers', 'simpleCitation']] as const],
+  ])('gives every %s tile label its own help button', (_name, options, expected) => {
+    const comparison: VisibilityReportComparison = { ...MOVED, propertyReach: { state: 'unavailable', reason: 'not-applicable' } }
+    render(<VisibilityReportView report={headlineReport({ ...options, comparison: options.scope === 'property' || options.mode === 'simple' ? comparison : MOVED })} onSelectionChange={() => {}} />)
+    expect(strip().children).toHaveLength(expected.length)
+    expect(strip().dataset.columns).toBe(String(expected.length))
+    for (const [label, help] of expected) {
+      expect(within(tile(label)).getByRole('button', { name: REPORT_HEADLINE_HELP[help] })).toBeTruthy()
+    }
+  })
+
   it('renders exactly two tiles for a Property scope', () => {
     // A Property scope has no Property reach, so the server marks that change not applicable.
     const comparison: VisibilityReportComparison = { ...MOVED, propertyReach: { state: 'unavailable', reason: 'not-applicable' } }
     render(<VisibilityReportView report={headlineReport({ scope: 'property', comparison })} onSelectionChange={() => {}} />)
     expect(strip().children).toHaveLength(2)
-    expect(within(tile('Mentioned answers')).getByRole('button', { name: REPORT_HEADLINE_HELP.advancedMention })).toBeTruthy()
-    expect(within(tile('Cited answers')).getByRole('button', { name: REPORT_HEADLINE_HELP.advancedCitation })).toBeTruthy()
+    expect(strip().dataset.columns).toBe('2')
     expect(within(strip()).getAllByText(/answers$/, { selector: 'dt span' }).map(term => term.textContent)).toEqual(['Mentioned answers', 'Cited answers'])
     expect(within(strip()).queryByText(REACH_LABEL)).toBeNull()
-    expect(valueRow('Mentioned answers').at(-1)).toEqual('Down 8.3 pts')
+    expect(valueRow('Mentioned answers').at(-1)).toEqual(['Down 8.3 pts', 'text-label-14 text-negative'])
   })
 
   it('keeps a first measurement compact while its exact rates remain reachable', () => {
@@ -346,30 +424,33 @@ describe('headline strip', () => {
     fireEvent.click(screen.getByText('Measurement details'))
     const table = screen.getByRole('table', { name: 'Non-brand queries trend data' })
     expect(within(table).getAllByRole('row')).toHaveLength(2)
-    expect(within(table).getByText(new Date(report.populations[0]!.trend[0]!.createdAt).toLocaleDateString())).toBeTruthy()
+    expect(within(table).getByText(formatSweepDay(report.populations[0]!.trend[0]!.createdAt))).toBeTruthy()
   })
 
-  it('keeps at least one trend series selected and applies the selection to every segment', () => {
-    const report = headlineReport({ comparison: MOVED })
-    // A model change between the two sweeps splits the trend into two segments.
-    report.populations[0]!.trend[1]!.continuity = { state: 'model-changed', comparedRunId: 'run-1' }
-    render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
-    const chart = screen.getByRole('img', { name: 'Non-brand queries mention and citation trend' })
-    const lines = () => [...chart.querySelectorAll<HTMLElement>('[data-line]')].map(line => line.dataset.line)
-    expect(lines()).toEqual(['mentioned-0', 'cited-0', 'mentioned-1', 'cited-1'])
+  it('explains coincident trend lines only while both are visible and every point matches', () => {
+    const report = headlineReport()
+    const first = report.populations[0]!.trend[0]!
+    first.citationCoverage = first.mentionCoverage
+    const view = () => <VisibilityReportView report={report} onSelectionChange={() => {}} />
+    const { rerender } = render(view())
+    const note = () => screen.queryByText('Mention and citation rates match at every point.')
+    expect(note()).toBeTruthy()
+    const cited = screen.getByRole('checkbox', { name: 'Cited' })
+    fireEvent.click(cited)
+    expect(note()).toBeNull()
+    fireEvent.click(cited)
+    expect(note()).toBeTruthy()
+    first.citationCoverage = NOT_MEASURED
+    rerender(view())
+    expect(note()).toBeNull()
+  })
 
-    for (const segment of [0, 1]) {
-      const named = chart.querySelector<HTMLElement>(`[data-line="mentioned-${segment}"]`)!.dataset
-      const sourced = chart.querySelector<HTMLElement>(`[data-line="cited-${segment}"]`)!.dataset
-      expect(named.dash).toBe('')
-      expect(named.fill).toBe(named.stroke)
-      expect(sourced.dash).toMatch(/^\d+ \d+$/)
-      expect(sourced.fill).toBe('var(--chart-tooltip-bg)')
-      expect(sourced.dotDash).toBe('none')
-    }
+  it('toggles trend series from the checkbox legend without ever emptying the chart', () => {
+    render(<VisibilityReportView report={headlineReport({ comparison: MOVED })} onSelectionChange={() => {}} />)
     const legend = screen.getByRole('group', { name: 'Trend legend' })
     const mentioned = within(legend).getByRole('checkbox', { name: 'Mentioned' }) as HTMLInputElement
     const cited = within(legend).getByRole('checkbox', { name: 'Cited' }) as HTMLInputElement
+    const chart = screen.getByRole('img', { name: 'Non-brand queries mention and citation trend' })
     expect(within(legend).getAllByRole('checkbox')).toHaveLength(2)
     expect([mentioned.checked, mentioned.disabled, cited.checked, cited.disabled]).toEqual([true, false, true, false])
     expect(chart.getAttribute('data-visible-series')).toBe('mentioned cited')
@@ -377,56 +458,111 @@ describe('headline strip', () => {
     fireEvent.click(cited)
     expect(chart.getAttribute('data-visible-series')).toBe('mentioned')
     expect([mentioned.checked, mentioned.disabled, cited.checked, cited.disabled]).toEqual([true, true, false, false])
-    expect(lines()).toEqual(['mentioned-0', 'mentioned-1'])
 
     fireEvent.click(cited)
     expect(chart.getAttribute('data-visible-series')).toBe('mentioned cited')
     fireEvent.click(mentioned)
     expect(chart.getAttribute('data-visible-series')).toBe('cited')
     expect([mentioned.checked, mentioned.disabled, cited.checked, cited.disabled]).toEqual([false, false, true, true])
-    expect(lines()).toEqual(['cited-0', 'cited-1'])
+  })
+
+  it('keeps each signal one unbroken line across a model change, omits an unchecked series and draws Cited dashed with hollow dots', () => {
+    const report = headlineReport({ comparison: MOVED })
+    // A model change between the two sweeps is marked on the chart, never a break in its lines.
+    report.populations[0]!.trend[1]!.continuity = { state: 'model-changed', comparedRunId: 'run-1' }
+    render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
+    const chart = screen.getByRole('img', { name: 'Non-brand queries mention and citation trend' })
+    const lines = () => [...chart.querySelectorAll<SVGGElement>('[data-line]')].map(line => {
+      const dot = line.querySelector('circle')!
+      return { ...line.dataset, dotFill: dot.getAttribute('fill'), dotDasharray: dot.getAttribute('stroke-dasharray') }
+    })
+    const fills = () => [...chart.querySelectorAll('[data-fill]')].map(area => area.getAttribute('data-fill'))
+    const mentioned = { line: 'mentioned', stroke: CHART_SERIES_COLORS[1], dasharray: '', dotFill: CHART_SERIES_COLORS[1], dotDasharray: 'none' }
+    const cited = { line: 'cited', stroke: CHART_TONE.positive, dasharray: '6 4', dotFill: 'var(--chart-tooltip-bg)', dotDasharray: 'none' }
+    expect(lines()).toEqual([mentioned, cited])
+    expect(fills()).toEqual(['mentioned'])
+    expect(chart.querySelector('[data-break]')?.getAttribute('data-break')).toBe(String(Date.parse('2026-09-10T00:00:00Z')))
+
+    const legend = screen.getByRole('group', { name: 'Trend legend' })
+    fireEvent.click(within(legend).getByRole('checkbox', { name: 'Cited' }))
+    expect(lines()).toEqual([mentioned])
+
+    fireEvent.click(within(legend).getByRole('checkbox', { name: 'Cited' }))
+    fireEvent.click(within(legend).getByRole('checkbox', { name: 'Mentioned' }))
+    expect(lines()).toEqual([cited])
+    expect(fills()).toEqual(['cited'])
   })
 
   it('draws breakdown bars at the server rate and omits them for a null rate', () => {
     render(<VisibilityReportView report={headlineReport()} onSelectionChange={() => {}} />)
-    expect(caption()).toBe('12 measured queries · 36 answers')
-    for (const label of [MENTION_LABEL, CITATION_LABEL, REACH_LABEL] as const) expect(cell(label)).toEqual(figure(label))
     const breakdown = screen.getByRole('region', { name: 'Scope breakdown' })
     const cells = (name: string) => [...within(breakdown).getByRole('button', { name }).closest('tr')!.querySelectorAll('td')]
-    const width = (td: HTMLElement) => td.querySelector<HTMLElement>('.report-rate-bar-fill')?.style.width
+    const bar = (td: HTMLElement) => {
+      const track = td.querySelector<HTMLElement>('.report-rate-bar')
+      const fill = track?.querySelector<HTMLElement>('.report-rate-bar-fill')
+      return track ? { track: track.className, fill: fill?.className, width: fill?.style.width } : null
+    }
 
     const [, , groupMentioned, groupCited] = cells('Coastal Maine')
-    expect(width(groupMentioned!)).toBe('66.7%')
+    expect(bar(groupMentioned!)).toEqual({ track: 'report-rate-bar', fill: 'report-rate-bar-fill', width: '66.7%' })
     expect(groupCited!.textContent).toBe('Not measured')
-    expect(width(groupCited!)).toBeUndefined()
+    expect(bar(groupCited!)).toBeNull()
 
-    fireEvent.click(within(breakdown).getByRole('button', { name: 'Properties' }))
+    fireEvent.click(within(breakdown).getByRole('radio', { name: 'Properties' }))
     const [, , propertyMentioned, propertyCited] = cells('Harbor House')
-    expect(width(propertyMentioned!)).toBe('75%')
-    expect(width(propertyCited!)).toBe('50%')
+    expect(bar(propertyMentioned!)?.width).toBe('75%')
+    expect(bar(propertyCited!)?.width).toBe('50%')
   })
 
-  it('states the answers a breakdown row left out beneath its rate', () => {
+  it('ranks a breakdown by mentions, strongest first, and sorts it by any column', () => {
+    const report = headlineReport()
+    const row = (label: string, queryCount: number, mentionCoverage: VisibilityReportRate, citationCoverage: VisibilityReportRate) => ({ id: label, label, queryCount, mentionCoverage, citationCoverage })
+    report.populations[0]!.breakdown.properties = [
+      row('Birch 2', 3, rate(1, 4), rate(1, 4)), row('Birch 10', 9, rate(1, 4), rate(3, 4)),
+      row('Cedar', 1, NOT_MEASURED, rate(4, 4)), row('Dune', 5, rate(4, 4), NOT_MEASURED),
+    ]
+    render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
+    const breakdown = within(screen.getByRole('region', { name: 'Scope breakdown' }))
+    fireEvent.click(breakdown.getByRole('radio', { name: 'Properties' }))
+    const names = () => [...breakdown.getByRole('table').querySelectorAll('tbody tr')].map(line => line.querySelector('button')!.textContent)
+    const sorted = () => breakdown.getAllByRole('columnheader').filter(header => header.hasAttribute('aria-sort')).map(header => [header.textContent, header.getAttribute('aria-sort')])
+
+    // Two Properties tie on mentions, so the one cited more comes first. Nobody measured Cedar, which is not a zero.
+    expect(names()).toEqual(['Dune', 'Birch 10', 'Birch 2', 'Cedar'])
+    expect(sorted()).toEqual([['Mentioned', 'descending']])
+    fireEvent.click(breakdown.getByRole('button', { name: 'Mentioned' }))
+    expect(names()).toEqual(['Birch 10', 'Birch 2', 'Dune', 'Cedar'])
+    expect(sorted()).toEqual([['Mentioned', 'ascending']])
+    fireEvent.click(breakdown.getByRole('button', { name: 'Cited' }))
+    expect(names()).toEqual(['Cedar', 'Birch 10', 'Birch 2', 'Dune'])
+    fireEvent.click(breakdown.getByRole('button', { name: 'Queries' }))
+    expect(names()).toEqual(['Birch 10', 'Dune', 'Birch 2', 'Cedar'])
+    fireEvent.click(breakdown.getByRole('button', { name: 'Property' }))
+    expect(names()).toEqual(['Birch 2', 'Birch 10', 'Cedar', 'Dune'])
+    expect(sorted()).toEqual([['Property', 'ascending']])
+  })
+
+  it('states the answers a breakdown row left out alongside its rate', () => {
     const report = headlineReport()
     report.populations[0]!.breakdown.properties[0]!.mentionCoverage = { numerator: 3, denominator: 4, rate: 0.75, unattributed: 1 }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const breakdown = screen.getByRole('region', { name: 'Scope breakdown' })
-    fireEvent.click(within(breakdown).getByRole('button', { name: 'Properties' }))
+    fireEvent.click(within(breakdown).getByRole('radio', { name: 'Properties' }))
     const [, , mentioned, cited] = [...within(breakdown).getByRole('button', { name: 'Harbor House' }).closest('tr')!.querySelectorAll('td')]
-    expect(mentioned!.textContent).toBe('75.0%3 of 41 unattributed')
-    expect(within(mentioned!).getByRole('button', { name: '1 unattributed. 1 of 5 answers could not be tied to one property, so this rate leaves it out.' })).toBeTruthy()
-    expect(cited!.textContent).toBe('50.0%2 of 4')
+    expect(mentioned!.textContent).toBe('75.0% 3 of 41 unattributed')
+    expect(within(mentioned!).getByRole('button', { name: '1 unattributed. 1 of 5 answers could not be tied to one property by name, so this rate leaves it out.' })).toBeTruthy()
+    expect(cited!.textContent).toBe('50.0% 2 of 4')
   })
 
-  it('states the answers whose sources could not be checked beneath a breakdown row\'s citation rate', () => {
+  it('states the answers whose sources could not be checked alongside a breakdown row\'s citation rate', () => {
     const report = headlineReport()
     report.populations[0]!.breakdown.properties[0]!.citationCoverage = { numerator: 2, denominator: 3, rate: 2 / 3, unchecked: 1 }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const breakdown = screen.getByRole('region', { name: 'Scope breakdown' })
-    fireEvent.click(within(breakdown).getByRole('button', { name: 'Properties' }))
+    fireEvent.click(within(breakdown).getByRole('radio', { name: 'Properties' }))
     const [, , mentioned, cited] = [...within(breakdown).getByRole('button', { name: 'Harbor House' }).closest('tr')!.querySelectorAll('td')]
-    expect(mentioned!.textContent).toBe('75.0%3 of 4')
-    expect(cited!.textContent).toBe('66.7%2 of 31 unchecked')
+    expect(mentioned!.textContent).toBe('75.0% 3 of 4')
+    expect(cited!.textContent).toBe('66.7% 2 of 31 unchecked')
     expect(within(cited!).getByRole('button', { name: '1 unchecked. 1 of 4 answers had sources that could not be checked, so this rate leaves it out.' })).toBeTruthy()
   })
 
@@ -440,8 +576,8 @@ describe('headline strip', () => {
     const chart = screen.getByRole('img', { name: 'Non-brand queries mention and citation trend' })
     // Before the rule, the displayed sweep's citation rate was withheld and drew no point.
     expect(JSON.parse(chart.querySelector<HTMLElement>('[data-points]')!.dataset.points!)).toEqual([
-      { createdAt: Date.parse(PREVIOUS_RUN.createdAt), 'mentioned-0': 0.75, 'cited-0': earlierPlotted },
-      { createdAt: Date.parse(DISPLAYED_RUN_AT), 'mentioned-0': 0.5, 'cited-0': 0.5 },
+      { createdAt: Date.parse(PREVIOUS_RUN.createdAt), mentioned: 0.75, cited: earlierPlotted },
+      { createdAt: Date.parse(DISPLAYED_RUN_AT), mentioned: 0.5, cited: 0.5 },
     ])
     const note = 'Missing citation results mean the saved evidence is incomplete.'
     const describedBy = chart.getAttribute('aria-describedby')
@@ -455,4 +591,17 @@ describe('headline strip', () => {
     expect(within(citedCell!).getByRole('button', { name: '2 unchecked. 2 of 2796 answers had sources that could not be checked, so this rate leaves them out.' })).toBeTruthy()
   })
 
+  it('orders the strip, trend chart, breakdown, Property outcomes, and query results', () => {
+    render(<VisibilityReportView report={headlineReport({ comparison: MOVED })} onSelectionChange={() => {}} />)
+    const ordered = [
+      strip(),
+      screen.getByRole('img', { name: 'Non-brand queries mention and citation trend' }),
+      screen.getByRole('region', { name: 'Scope breakdown' }),
+      screen.getByText('Property outcomes', { selector: 'summary > span' }).closest('details')!,
+      document.querySelector<HTMLElement>('details[data-query-results="non-brand"]')!,
+    ]
+    for (const [index, element] of ordered.slice(1).entries()) {
+      expect(ordered[index]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    }
+  })
 })

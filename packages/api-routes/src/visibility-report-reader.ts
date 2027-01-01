@@ -18,9 +18,12 @@ import {
   type VisibilityReportComparison,
   type VisibilityReportComparisonUnavailableReason,
   type VisibilityReportLocationSelection,
+  type VisibilityReportMatchedChange,
   type VisibilityReportCompetitorAvailability,
+  type VisibilityReportEvidenceRow,
   type VisibilityReportPopulationClass,
   type VisibilityReportProvenance,
+  type VisibilityReportQueryChange,
   type VisibilityReportQueryRow,
   type VisibilityReportRate,
   type VisibilityReportRateChange,
@@ -31,14 +34,18 @@ import {
   type VisibilityReportScopeOption,
   compareText,
   normalizeIdentityText as normalizeText,
+  onePerDay,
   sortedUnique,
 } from '@canonry/canonry-contracts'
+import { mentionOutcome } from './mention-outcome.js'
 
 export interface VisibilityReportTargetInput {
   id: string
   label: string
   /** Aliasless Properties are not a 0% mention result. */
   mentionEligible: boolean
+  /** The revision marks its Properties without names, so their answers leave a mention rate instead of withholding it. */
+  nameUnconfirmed?: true
 }
 
 export interface VisibilityReportGroupInput {
@@ -79,6 +86,8 @@ export interface VisibilityReportObservationInput {
   answerId: string
   /** Provider-disclosed served model; null is evidence missing, not a default. */
   model: string | null
+  /** The model Canonry asked for. `model` is the one the engine says answered. */
+  requestedModel?: string | null
   answerText: string | null
   /** A persisted legacy mention boolean can be complete even where answer text was not retained. */
   mentionComplete?: boolean
@@ -150,8 +159,9 @@ export interface VisibilityReportReaderSelection {
   runId?: string
   queryKey?: string
   queryId?: string
-  /** Query-list-only refinement. */
+  /** Query-list-only refinements. */
   search?: string
+  change?: VisibilityReportQueryChange
   cursor?: string
   limit: number
 }
@@ -189,6 +199,12 @@ export interface VisibilityReportReaderInput {
    * predecessor to compare.
    */
   previous?: VisibilityReportPreviousRunInput | null
+  /**
+   * The newest eligible sweep of an earlier day than the selected run's, for
+   * `matchedChange`: often `previous`, unless that ran on the same day. Read
+   * like it, and for Simple projects only.
+   */
+  previousDay?: VisibilityReportPreviousRunInput | null
 }
 
 export class VisibilityReportCursorError extends Error {
@@ -242,7 +258,7 @@ function selectedClasses(value: VisibilityReportReaderSelection['queryClass']): 
   return value === 'all' ? ALL_CLASSES : [value]
 }
 
-function unavailable(reason: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured'): VisibilityReportRate {
+function unavailable(reason: NonNullable<VisibilityReportRate['reason']>): VisibilityReportRate {
   return { numerator: null, denominator: null, rate: null, reason }
 }
 
@@ -398,7 +414,7 @@ function targetValues(
 ): {
   mention: boolean | null
   citation: boolean | null
-  mentionUnavailableReason?: 'identity-ambiguous'
+  mentionUnavailableReason?: VisibilityReportEvidenceRow['mentionUnavailableReason']
 } {
   const observation = candidate.observation
   if (!observation) return { mention: null, citation: null }
@@ -406,23 +422,32 @@ function targetValues(
   // checks, so a duplicate cannot alter the result or the denominator.
   let cited = false
   let eligible = false
+  let nameless = false
   let mentioned = false
   let ambiguous = false
   const count = targetKey === undefined ? candidate.edges.length : 1
   for (let i = 0; i < count; i++) {
     const key = targetKey ?? candidate.edges[i]!.targetKey
     cited ||= observation.citedTargetKeys.includes(key)
-    if (!targets.get(key)?.mentionEligible) continue
+    const target = targets.get(key)
+    if (!target?.mentionEligible) {
+      nameless ||= target?.nameUnconfirmed !== true
+      continue
+    }
     eligible = true
     mentioned ||= observation.mentionedTargetKeys.includes(key)
     ambiguous ||= observation.unknownMentionTargetKeys?.includes(key) === true
   }
   const citation = observation.citationMeasured === false ? null
     : cited ? true : observation.citationComplete && count > 0 ? false : null
-  if (!eligible || !(observation.mentionComplete ?? observation.answerText !== null)) return { mention: null, citation }
-  if (mentioned) return { mention: true, citation }
-  if (ambiguous) return { mention: null, citation, mentionUnavailableReason: 'identity-ambiguous' }
-  return { mention: false, citation }
+  const complete = observation.mentionComplete ?? observation.answerText !== null
+  switch (mentionOutcome({ asked: count > 0, measurable: eligible, nameless, complete, mentioned, ambiguous })) {
+    case 'mentioned': return { mention: true, citation }
+    case 'not-mentioned': return { mention: false, citation }
+    case 'ambiguous': return { mention: null, citation, mentionUnavailableReason: 'identity-ambiguous' }
+    case 'name-unconfirmed': return { mention: null, citation, mentionUnavailableReason: 'name-unconfirmed' }
+    case 'unmeasured': return { mention: null, citation }
+  }
 }
 
 /**
@@ -433,6 +458,19 @@ function targetValues(
  */
 function citationForCoverage(candidate: Candidate, targets: ReadonlyMap<string, VisibilityReportTargetInput>): boolean | null {
   return candidate.observation?.citationComplete ? targetValues(candidate, targets).citation : null
+}
+
+/** One answer's two signals as the rates count them, so its change is the rates' change. */
+function answerSignals(candidate: Candidate, targets: ReadonlyMap<string, VisibilityReportTargetInput>) {
+  return { mention: targetValues(candidate, targets).mention, citation: citationForCoverage(candidate, targets) }
+}
+
+export type SignalChange = VisibilityReportQueryChange | null
+
+/** A signal that either sweep does not know moves neither way. */
+export function signalChange(before: boolean | null, now: boolean | null): SignalChange {
+  if (before === null || now === null || before === now) return null
+  return now ? 'gained' : 'lost'
 }
 
 /**
@@ -484,24 +522,29 @@ function targetCitationRate(
 /**
  * Mention coverage over the answers whose identity could be resolved.
  *
- * An unattributable answer (`mentionUnavailableReason: 'identity-ambiguous'`)
- * leaves BOTH the numerator and the denominator and is counted in
- * `unattributed`; it is never read as not mentioned. Any other missing mention
- * signal still withholds the rate, and a population with no attributable
- * answer at all stays unavailable as `identity-ambiguous`.
+ * An unattributable answer (`mentionUnavailableReason: 'identity-ambiguous'`),
+ * and one asked only for Properties without a name that counts
+ * (`'name-unconfirmed'`), leaves BOTH the numerator and the denominator and is
+ * counted in `unattributed`; it is never read as not mentioned. Any other
+ * missing mention signal still withholds the rate. With no answer left the rate
+ * is unavailable: `name-unconfirmed` when all of them wait for a name, otherwise
+ * `identity-ambiguous`.
  */
 function mentionRate(candidates: readonly Candidate[], targets: ReadonlyMap<string, VisibilityReportTargetInput>, targetKey?: string): VisibilityReportRate {
   if (candidates.length === 0) return unavailable('no-population')
   let numerator = 0
   let unattributed = 0
+  let unconfirmed = 0
   for (const candidate of candidates) {
     const value = targetValues(candidate, targets, targetKey)
     if (value.mention === true) numerator++
     else if (value.mention === null) {
-      if (value.mentionUnavailableReason !== 'identity-ambiguous') return unavailable('evidence-incomplete')
+      if (value.mentionUnavailableReason === undefined) return unavailable('evidence-incomplete')
+      if (value.mentionUnavailableReason === 'name-unconfirmed') unconfirmed++
       unattributed++
     }
   }
+  if (unconfirmed === candidates.length) return unavailable('name-unconfirmed')
   return rateOverChecked(numerator, candidates.length, unattributed, 'unattributed') ?? unavailable('identity-ambiguous')
 }
 
@@ -653,6 +696,7 @@ function summary(
   )
   const notMeasuredUnchecked = targetRows.filter(row => row.uncheckedOnly).length
   const notMeasuredNoSources = targetRows.filter(row => row.noSourcesOnly).length
+  const notMeasuredUnconfirmed = targetRows.filter(row => targets.get(row.targetKey)?.nameUnconfirmed === true).length
   return {
     queryCount: base.queryCount,
     answerCount: base.answerCount,
@@ -662,6 +706,52 @@ function summary(
     outcomes: outcomeCounts(targetRows),
     ...(notMeasuredUnchecked > 0 ? { notMeasuredUnchecked } : {}),
     ...(notMeasuredNoSources > 0 ? { notMeasuredNoSources } : {}),
+    ...(notMeasuredUnconfirmed > 0 ? { notMeasuredUnconfirmed } : {}),
+  }
+}
+
+/** The compared sweep's part of one population: its figures, and each answer's signals by slot. A slot keeps its id in every comparable sweep. */
+interface PreviousPopulation {
+  summary: ReturnType<typeof summary>
+  signals: ReadonlyMap<string, ReturnType<typeof answerSignals>>
+}
+
+/** The answers that moved since the compared sweep, by slot, and the queries they belong to. */
+interface PopulationChanges {
+  answers: ReadonlyMap<string, { mention: SignalChange; citation: SignalChange }>
+  queries: Readonly<Record<VisibilityReportQueryChange, ReadonlySet<string>>>
+}
+
+function populationChanges(
+  candidates: readonly Candidate[],
+  definition: VisibilityReportDefinitionInput,
+  previous: PreviousPopulation,
+): PopulationChanges {
+  const targets = targetMap(definition)
+  const answers = new Map<string, { mention: SignalChange; citation: SignalChange }>()
+  const queries = { lost: new Set<string>(), gained: new Set<string>() }
+  for (const candidate of candidates) {
+    const before = previous.signals.get(candidate.slot.id)
+    if (before === undefined) continue
+    const now = answerSignals(candidate, targets)
+    const change = { mention: signalChange(before.mention, now.mention), citation: signalChange(before.citation, now.citation) }
+    if (change.mention === null && change.citation === null) continue
+    answers.set(candidate.slot.id, change)
+    for (const moved of [change.mention, change.citation]) {
+      if (moved !== null) queries[moved].add(candidate.slot.queryKey)
+    }
+  }
+  return { answers, queries }
+}
+
+function rowChanges(rows: readonly Candidate[], changes: PopulationChanges | null): VisibilityReportQueryRow['changes'] {
+  const moved = rows.flatMap(row => changes?.answers.get(row.slot.id) ?? [])
+  if (moved.length === 0) return undefined
+  return {
+    mentionsLost: moved.filter(({ mention }) => mention === 'lost').length,
+    mentionsGained: moved.filter(({ mention }) => mention === 'gained').length,
+    citationsLost: moved.filter(({ citation }) => citation === 'lost').length,
+    citationsGained: moved.filter(({ citation }) => citation === 'gained').length,
   }
 }
 
@@ -670,6 +760,7 @@ function queryPage(
   input: VisibilityReportReaderInput,
   run: VisibilityReportRunInput,
   queryClass: VisibilityReportPopulationClass,
+  changes: PopulationChanges | null,
 ) {
   const { selection } = input
   const { definition } = run
@@ -681,6 +772,7 @@ function queryPage(
     if (selection.queryKey !== undefined && slot.queryKey !== selection.queryKey) continue
     if (selection.queryId !== undefined && slot.queryId !== selection.queryId) continue
     if (search !== undefined && !normalizeText(slot.query).includes(search)) continue
+    if (selection.change !== undefined && !changes?.queries[selection.change].has(slot.queryKey)) continue
     const key = [slot.queryKey, slot.provider, candidate.observation?.model ?? '', slot.location ?? ''].join('\u0000')
     const rows = groups.get(key)
     if (rows) rows.push(candidate)
@@ -708,6 +800,7 @@ function queryPage(
     const marketKeys = markets(rows)
     const value = coverageSummary(rows, definition, targets)
     const uncheckedSources = uncheckedSourceEvidence(rows)
+    const moved = rowChanges(rows, changes)
     return {
       sourceSnapshotIds: sortedUnique(rows.flatMap(row => row.observation ? [row.observation.answerId] : [])),
       queryKey: first.slot.queryKey,
@@ -722,6 +815,7 @@ function queryPage(
       mentionCoverage: value.mentionCoverage,
       citationCoverage: value.citationCoverage,
       ...(uncheckedSources === undefined ? {} : { uncheckedSources }),
+      ...(moved === undefined ? {} : { changes: moved }),
     }
   })
   return { ...result, items }
@@ -929,6 +1023,7 @@ function page<Row>(
     queryKey: input.selection.queryKey ?? null,
     queryId: input.selection.queryId ?? null,
     search: input.selection.search ?? null,
+    change: input.selection.change ?? null,
     evidence: rows.map(keyOf),
   })
   const cursor = parseCursor(input.selection.cursor)
@@ -1023,7 +1118,7 @@ type ComparisonBasis =
     state: 'available'
     previous: VisibilityReportRunInput
     /** Per query class; `null` where the older definition lacks the selected scope. */
-    summaries: ReadonlyMap<VisibilityReportPopulationClass, ReturnType<typeof summary> | null>
+    populations: ReadonlyMap<VisibilityReportPopulationClass, PreviousPopulation | null>
   }
 
 function comparedRun(run: VisibilityReportRunInput): VisibilityReportComparedRun {
@@ -1038,23 +1133,27 @@ function comparedRun(run: VisibilityReportRunInput): VisibilityReportComparedRun
  * runs already passed these reads in the trend, which fails closed, so only a
  * sweep from outside the loaded window can fail here.
  */
-function previousSummaries(
+function previousPopulations(
   run: VisibilityReportRunInput,
   selection: VisibilityReportReaderSelection,
   classes: readonly VisibilityReportPopulationClass[],
-): ReadonlyMap<VisibilityReportPopulationClass, ReturnType<typeof summary> | null> | undefined {
-  const summaries = new Map<VisibilityReportPopulationClass, ReturnType<typeof summary> | null>()
+): ReadonlyMap<VisibilityReportPopulationClass, PreviousPopulation | null> | undefined {
+  const populations = new Map<VisibilityReportPopulationClass, PreviousPopulation | null>()
   try {
     const resolution = scopeResolution(run.definition, selection)
     const keys = scopeTargetKeys(run.definition, selection, resolution)
+    const targets = targetMap(run.definition)
     for (const [queryClass, candidates] of candidatesFor(run, selection, classes, resolution)) {
-      summaries.set(queryClass, summary(candidates, run.definition, keys))
+      populations.set(queryClass, {
+        summary: summary(candidates, run.definition, keys),
+        signals: new Map(candidates.map(candidate => [candidate.slot.id, answerSignals(candidate, targets)])),
+      })
     }
   } catch (error) {
     if (!(error instanceof VisibilityReportScopeError)) return undefined
-    for (const queryClass of classes) summaries.set(queryClass, null)
+    for (const queryClass of classes) populations.set(queryClass, null)
   }
-  return summaries
+  return populations
 }
 
 /**
@@ -1079,8 +1178,8 @@ function comparisonBasis(
   if (selectedRun.state === 'partial' || previous.run.state === 'partial') {
     return { state: 'unavailable', reason: 'partial-run', previousRun: comparedRun(previous.run) }
   }
-  const summaries = previousSummaries(previous.run, selection, classes)
-  return summaries === undefined ? undefined : { state: 'available', previous: previous.run, summaries }
+  const populations = previousPopulations(previous.run, selection, classes)
+  return populations === undefined ? undefined : { state: 'available', previous: previous.run, populations }
 }
 
 function rateChange(current: VisibilityReportRate, previous: VisibilityReportRate | null): VisibilityReportRateChange {
@@ -1096,9 +1195,10 @@ function populationComparison(
   current: ReturnType<typeof summary>,
   selection: VisibilityReportReaderSelection,
   queryClass: VisibilityReportPopulationClass,
+  changes: PopulationChanges | null,
 ): VisibilityReportComparison {
   if (basis.state === 'unavailable') return { state: 'unavailable', reason: basis.reason, previousRun: basis.previousRun }
-  const previous = basis.summaries.get(queryClass) ?? null
+  const previous = basis.populations.get(queryClass)?.summary ?? null
   // A single selected Property's reach is its own mention signal, not a count
   // of Properties named, so Properties mentioned has no change to report.
   const currentReach = selection.scope === 'property' ? unavailable('not-applicable') : current.propertyReach
@@ -1108,7 +1208,85 @@ function populationComparison(
     mentionCoverage: rateChange(current.mentionCoverage, previous?.mentionCoverage ?? null),
     citationCoverage: rateChange(current.citationCoverage, previous?.citationCoverage ?? null),
     propertyReach: rateChange(currentReach, previous?.propertyReach ?? null),
+    ...(changes === null ? {} : { queriesLost: changes.queries.lost.size, queriesGained: changes.queries.gained.size }),
   }
+}
+
+/** Which answer this is from check to check. A query that was removed and added again has a new id, so its text counts. */
+function answerKey({ query, provider, location }: VisibilityReportSlotInput): string {
+  return JSON.stringify([normalizeText(query), normalizeText(provider), location === null ? null : normalizeText(location)])
+}
+
+function matchedAnswer(candidate: Candidate, targets: ReadonlyMap<string, VisibilityReportTargetInput>) {
+  const { mention, citation } = targetValues(candidate, targets)
+  return { mention, citation, model: candidate.observation?.requestedModel ?? null }
+}
+
+/**
+ * The checks a Simple project's newest one can be compared with, newest first
+ * and one a day, each with its answers read only when asked for. A query can
+ * have changed class since, so an earlier check's answers are of every class.
+ * `undefined` when the last sweep of an earlier day could not be read.
+ */
+function earlierChecks(input: VisibilityReportReaderInput, runs: readonly VisibilityReportRunInput[], selectedRun: VisibilityReportRunInput) {
+  const { previousDay, selection } = input
+  if (input.mode !== 'simple' || previousDay === undefined || selectedRun.scoped || (previousDay !== null && 'unreadable' in previousDay)) return undefined
+  const inReport = runs.filter(run => !run.scoped)
+  const before = previousDay !== null && 'run' in previousDay && !inReport.some(run => run.id === previousDay.run.id) ? [previousDay.run] : []
+  const checks = onePerDay([...before, ...inReport]).map(({ last }) => last)
+  return checks.slice(0, checks.indexOf(selectedRun)).reverse().map(run => {
+    let answers: ReturnType<typeof answersByKey> | null = null
+    return { run, answers: () => answers === null ? answers = answersByKey(run, selection) : answers }
+  })
+}
+
+/** Undefined when the check cannot be read. The trend already read the report's own, so only the sweep before them can fail here. */
+function answersByKey(run: VisibilityReportRunInput, selection: VisibilityReportReaderSelection): ReadonlyMap<string, ReturnType<typeof matchedAnswer>> | undefined {
+  try {
+    const targets = targetMap(run.definition)
+    return new Map([...candidatesFor(run, selection, ALL_CLASSES).values()].flat()
+      .filter(answered).map(candidate => [answerKey(candidate.slot), matchedAnswer(candidate, targets)]))
+  } catch {
+    return undefined
+  }
+}
+
+/** This class's change since the newest earlier check that asked any of its answers, on the answers both have. Undefined when that needs a check that cannot be read. */
+function matchedChange(
+  current: readonly Candidate[],
+  definition: VisibilityReportDefinitionInput,
+  earlier: NonNullable<ReturnType<typeof earlierChecks>>,
+): VisibilityReportMatchedChange | undefined {
+  const targets = targetMap(definition)
+  const answers = current.filter(answered)
+  for (const check of earlier) {
+    const earlierAnswers = check.answers()
+    if (!earlierAnswers) return undefined
+    const pairs = answers.flatMap(candidate => {
+      const before = earlierAnswers.get(answerKey(candidate.slot))
+      return before ? [{ before, now: matchedAnswer(candidate, targets) }] : []
+    })
+    if (pairs.length === 0) continue
+    const counts = (signal: 'mention' | 'citation') => {
+      const measured = pairs.filter(({ before, now }) => before[signal] !== null && now[signal] !== null)
+      return measured.length === 0 ? null : {
+        previous: measured.filter(({ before }) => before[signal]).length,
+        current: measured.filter(({ now }) => now[signal]).length,
+        total: measured.length,
+      }
+    }
+    return {
+      state: 'available',
+      previousRun: comparedRun(check.run),
+      sameModels: pairs.every(({ before, now }) => before.model === null || now.model === null || before.model === now.model),
+      mentionCoverage: counts('mention'),
+      citationCoverage: counts('citation'),
+    }
+  }
+  const newest = earlier.at(0)
+  return newest
+    ? { state: 'unavailable', reason: 'no-shared-answers', previousRun: comparedRun(newest.run) }
+    : { state: 'unavailable', reason: 'no-previous-check', previousRun: null }
 }
 
 function inTime(run: VisibilityReportRunInput, selection: VisibilityReportReaderSelection): boolean {
@@ -1188,24 +1366,29 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
 
   // Every class population gets its own comparison.
   const basis = input.previous === undefined ? undefined : comparisonBasis(selectedRun, input.previous, input.selection, classes)
+  const earlier = selectedRun && earlierChecks(input, runs, selectedRun)
   const populations = classes.map(queryClass => {
     if (!selectedRun) {
       const empty = emptyPopulation(queryClass, definition, input, populationTargetKeys)
       return basis === undefined
         ? empty
-        : { ...empty, comparison: populationComparison(basis, empty.summary, input.selection, queryClass) }
+        : { ...empty, comparison: populationComparison(basis, empty.summary, input.selection, queryClass, null) }
     }
     const selected = selectedByClass.get(queryClass) ?? []
     const trend = trends.get(queryClass)!
-    const queries = queryPage(selected, input, selectedRun, queryClass)
+    const previous = basis?.state === 'available' ? basis.populations.get(queryClass) : null
+    const changes = previous ? populationChanges(selected, definition, previous) : null
+    const queries = queryPage(selected, input, selectedRun, queryClass, changes)
     const byTarget = candidatesByTarget(selected)
     const evidence = evidenceRows(selected, definition, input.selection)
     const selectedSummary = summary(selected, definition, populationTargetKeys, byTarget)
+    const change = earlier && matchedChange(selected, definition, earlier)
     return {
       queryClass,
       summary: selectedSummary,
       trend,
-      ...(basis === undefined ? {} : { comparison: populationComparison(basis, selectedSummary, input.selection, queryClass) }),
+      ...(basis === undefined ? {} : { comparison: populationComparison(basis, selectedSummary, input.selection, queryClass, changes) }),
+      ...(change === undefined ? {} : { matchedChange: change }),
       queries,
       evidence: page(evidence, row => [row.answerId, row.runId].join('\u0000'), 'evidence', queryClass, input, selectedRun),
       competitorAvailability: definition.competitorAvailability,

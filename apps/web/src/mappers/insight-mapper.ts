@@ -59,7 +59,7 @@ const SITE_CITATION_MAP: Record<InsightDto['type'], boolean> = {
   'gbp-keyword-drop': false,
 }
 
-const ACTION_LABEL_FALLBACK: Record<InsightDto['type'], string> = {
+const SIGNAL_LABEL: Record<InsightDto['type'], string> = {
   regression: 'Regression',
   gain: 'Gain',
   opportunity: 'Opportunity',
@@ -82,7 +82,8 @@ export function mapInsightDtoToVm(dto: InsightDto): ProjectInsightVm {
     tone: TONE_MAP[dto.type],
     title: dto.title,
     detail: dto.cause?.details ?? dto.cause?.cause ?? '',
-    actionLabel: dto.recommendation?.action ?? ACTION_LABEL_FALLBACK[dto.type],
+    actionLabel: SIGNAL_LABEL[dto.type],
+    nextStep: dto.recommendation?.action,
     actionGroup: insightActionGroupByType[dto.type],
     affectedPhrases: [{
       query: dto.query,

@@ -15,6 +15,7 @@ import {
   PROVIDER_ACCOUNT_RETRY_HOURS,
   SOURCE_BREAKDOWN_MAX_LAST_SWEEPS,
   googleMarketingSnapshotPageQuerySchema,
+  gscAiPerformanceParamsSchema,
   gscReportParamsSchema,
   gaSearchLandingWindowSchema,
   gaSyncOnlySchema,
@@ -25,7 +26,7 @@ import {
   seoKeywordGapKindSchema,
   seoKeywordGapSortSchema,
   seoCompetitorSortSchema,
-  seoRankedKeywordBandSchema,
+  seoRankedKeywordBandSchema, seoRankedKeywordMoveSchema,
   seoRankedKeywordSortSchema,
   seoMarketRankingFilterSchema,
   seoMarketRankingSortSchema,
@@ -583,6 +584,27 @@ const competitorLandscapeGroupByParameter: OpenApiParameter = {
   schema: { type: 'string', enum: ['model'] },
 }
 
+const competitorLandscapeFromParameter: OpenApiParameter = {
+  name: 'from',
+  in: 'query',
+  description: 'Inclusive UTC lower bound (YYYY-MM-DD) on run creation time. Overrides window when supplied.',
+  schema: { type: 'string', format: 'date' },
+}
+
+const competitorLandscapeToParameter: OpenApiParameter = {
+  name: 'to',
+  in: 'query',
+  description: 'Inclusive UTC upper bound (YYYY-MM-DD) on run creation time. Includes the whole UTC day.',
+  schema: { type: 'string', format: 'date' },
+}
+
+const projectRunsIncludeProbeQueryParameter: OpenApiParameter = {
+  name: 'includeProbe',
+  in: 'query',
+  description: 'Set to "0" or "false" to exclude probe runs before the limit. Set to "1" or "true" to include them. Omitted preserves existing behavior (includes probes).',
+  schema: stringSchema,
+}
+
 const competitorLandscapeQueryClassParameter: OpenApiParameter = {
   name: 'queryClass',
   in: 'query',
@@ -593,21 +615,28 @@ const competitorLandscapeQueryClassParameter: OpenApiParameter = {
 const competitorLandscapeLocationParameter: OpenApiParameter = {
   name: 'location',
   in: 'query',
-  description: 'Restrict evidence to one stored location label.',
+  description: 'Restrict evidence to one stored location label, ignoring case. An answer belongs to the location it was asked for, including from an engine that ignored it.',
+  schema: stringSchema,
+}
+
+const competitorLandscapeNamedInsteadParameter: OpenApiParameter = {
+  name: 'namedInstead',
+  in: 'query',
+  description: 'A competitor\'s domain. Adds namedInstead: every query with a counted answer that named this competitor and not the project, with the engines that did. It changes no count. A domain that is no competitor in the scope read is a 404, because the answers were not searched for it.',
   schema: stringSchema,
 }
 
 const competitorLandscapeRunIdParameter: OpenApiParameter = {
   name: 'runId',
   in: 'query',
-  description: 'Restrict evidence to one stored answer-visibility run, or pass latest for the latest sweep (same rule as analytics/sources).',
+  description: 'Restrict evidence to one stored answer-visibility run, or to several separated by commas (a check of several locations is one run each: latestCheck and each trend point list them). Pass latest for the latest sweep (same rule as analytics/sources). An unknown run is refused with 404.',
   schema: stringSchema,
 }
 
 const sourcesRunIdParameter: OpenApiParameter = {
   name: 'runId',
   in: 'query',
-  description: 'Read one stored answer-visibility run instead of pooling every run in the window. An unknown id is 404; a probe, unfinished, partially measured, or out-of-window run is 400. Pass latest to read the latest sweep: with an active measurement plan, the run the measurement reads display; otherwise the newest completed or partial sweep, every location included. A latest sweep older than the window is 400.',
+  description: 'Read one stored answer-visibility run, or several separated by commas (a check of several locations is one run each), instead of pooling every run in the window. An unknown id is 404; a probe, unfinished, partially measured, or out-of-window run is 400. Pass latest to read the latest sweep: with an active measurement plan, the run the measurement reads display; otherwise the newest completed or partial sweep, every location included. A latest sweep older than the window is 400.',
   schema: stringSchema,
 }
 
@@ -1093,7 +1122,7 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get', path: '/api/v1/projects/{name}/seo/keyword-metrics',
     summary: 'Read stored keyword metrics', tags: ['seo'],
-    description: "Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.",
+    description: "Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope. `monthlyDemand` adds up the monthly volume of every saved search that has a figure for each charted month, over the whole update and not only this page. It is absent when the source supplied no comparable months.",
     parameters: [nameParameter, ...seoEvidenceParameters],
     responses: {
       200: jsonResponse('SEO response.', 'SeoKeywordMetricsList'),
@@ -1119,13 +1148,15 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get', path: '/api/v1/projects/{name}/seo/ranked-keywords',
     summary: 'Read stored ranked keywords', tags: ['seo'],
-    description: "Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). Supports filtering by search text (`q`) and organic rank band (`band`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).",
+    description: "Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). `previousRank` is the position in the `comparedWith` update, the one before from the same source with the same settings. It is null when that update did not hold the search. Supports filtering by search text (`q`), organic rank band (`band`) and move (`move`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).",
     parameters: [
       nameParameter, ...seoEvidenceParameters,
       { name: 'q', in: 'query', description: 'Only rows whose search term or ranking URL contains this text, ignoring case.', schema: { type: 'string', minLength: 1, maxLength: 200 } },
       { name: 'band', in: 'query', description: 'Only rows in this organic position band.', schema: { type: 'string', enum: [...seoRankedKeywordBandSchema.options] } },
+      { name: 'move', in: 'query', description: 'Only searches whose position moved this way since the update before, from the same source with the same settings. Empty when no earlier update compares.', schema: { type: 'string', enum: [...seoRankedKeywordMoveSchema.options] } },
       { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, rank, volume, traffic or difficulty. Prefix with - for descending. Missing values stay last in either direction. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoRankedKeywordSortSchema.options] } },
       { name: 'includePages', in: 'query', description: 'Include server-aggregated per-URL roll-up (`pages`, `totalPages`) over matching rows.', schema: { type: 'boolean' } },
+      { name: 'includeSearchConsole', in: 'query', description: 'Add `searchConsole` to each row: the clicks and impressions Google Search Console counted for that exact query over its last 30 published days, named by `searchConsoleWindow`. Null when it reported none.', schema: { type: 'boolean' } },
     ],
     responses: {
       200: jsonResponse('SEO response.', 'SeoRankedKeywordList'),
@@ -1167,7 +1198,7 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter, ...seoEvidenceParameters,
       { name: 'marketKey', in: 'query', description: 'Only rows for this market (an Advanced market key or a Simple location label).', schema: stringSchema },
       { name: 'regionKey', in: 'query', description: "Only rows whose market sits under this top-level group.", schema: stringSchema },
-      { name: 'outcome', in: 'query', description: 'Only rows with this outcome. `partly-checked` is a partial search that did not reach the site, so ranks past its depth are unknown; `needs-work` is ranks 11 and deeper, not ranked or partly checked; `rival-ahead` is rows where a tracked competitor ranks above the site.', schema: { type: 'string', enum: [...seoMarketRankingFilterSchema.options] } },
+      { name: 'outcome', in: 'query', description: 'Only rows with this outcome. `lower` is ranks 11 and deeper (`ranks-11-20` or `ranks-21-plus`); `partly-checked` is a partial search that did not reach the site, so ranks past its depth are unknown; `needs-work` is ranks 11 and deeper, not ranked or partly checked; `rival-ahead` is rows where a tracked competitor ranks above the site.', schema: { type: 'string', enum: [...seoMarketRankingFilterSchema.options] } },
       { name: 'q', in: 'query', description: 'Only rows whose query, searched text or market label contains this text, ignoring case.', schema: { type: 'string', minLength: 1, maxLength: 200 } },
       { name: 'sort', in: 'query', description: '`market` (default): region, market, search text. `rank`: best rank first, then partly checked rows, then rows not in the results with the strongest rival first, then searches with no result. `-rank`: rows not in the results first, then partly checked rows, then the worst rank. `query` / `-query`: by query text.', schema: { type: 'string', enum: [...seoMarketRankingSortSchema.options], default: 'market' } },
     ],
@@ -1201,9 +1232,20 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'put', path: '/api/v1/projects/{name}/seo/profiles/{id}',
     summary: 'Save an SEO profile', tags: ['seo'],
-    description: "Requires seo.write and an administrator session. Saving never starts provider work. Scope, locale, targets, comparison competitors, capabilities, keywords and row limit are identity parameters. Keyword gaps requires one to five explicit competitor root domains; shared and missing datasets are reserved separately for each target/competitor pair. Competitor discovery and keyword gaps support project scope with whole-domain targets only, including Advanced projects.",
+    description: "Requires seo.write and an administrator session. Send profile and expectedRevision to check a save against the last read (0 for creation). A bare profile is an unconditional replacement. Saving never starts provider work. Scope, locale, targets, comparison competitors, capabilities, keywords and row limit are identity parameters. Keyword gaps requires one to five explicit competitor root domains; shared and missing datasets are reserved separately for each target/competitor pair. Competitor discovery and keyword gaps support project scope with whole-domain targets only, including Advanced projects.",
     parameters: [nameParameter, { name: 'id', in: 'path', required: true, description: 'Exact project-scoped identifier.', schema: stringSchema }],
-    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/SeoProfileInput' } } } },
+    requestBody: { required: true, content: { 'application/json': { schema: {
+      oneOf: [
+        { $ref: '#/components/schemas/SeoProfileInput' },
+        {
+          type: 'object', additionalProperties: false, required: ['profile', 'expectedRevision'],
+          properties: {
+            profile: { $ref: '#/components/schemas/SeoProfileInput' },
+            expectedRevision: { type: 'integer', minimum: 0, description: 'Last read profile revision. Zero creates only. A stale edit returns CONFLICT unless identical.' },
+          },
+        },
+      ],
+    } } } },
     responses: {
       200: jsonResponse('SEO response.', 'SeoProfile'),
       400: errorResponse('Invalid scope or input.'),
@@ -1360,7 +1402,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/measurement-discovery',
     summary: 'Discover measurement Targets from a sitemap',
-    description: 'Fetches a public sitemap under bounded network policy and applies the supplied deterministic route rule to project-owned URLs. Every accepted URL is classified as proposed, alias, shared, unmatched, or excluded; no plan is published.',
+    description: 'Fetches a public sitemap under bounded network policy, lists its folders of project-owned pages, and applies the supplied deterministic route rule. With a rule, every accepted URL is classified as proposed, alias, shared, unmatched, or excluded. Without one, only the folders are listed, so a rule can be chosen from them. No plan is published.',
     tags: ['measurement-plans'],
     parameters: [nameParameter],
     requestBody: {
@@ -1576,7 +1618,7 @@ const routeCatalog: OpenApiOperation[] = [
   measurementDraftAction({
     action: 'import-sitemap',
     summary: 'Import a sitemap into the draft',
-    description: 'Fetches an operator-supplied sitemap under strict egress policy and records the deterministic discovery inputs on the draft. It proposes Targets for review; it never publishes a plan or starts a run.',
+    description: 'Fetches an operator-supplied sitemap under strict egress policy and records the deterministic discovery inputs on the draft. It proposes Targets for review; it never publishes a plan or starts a run. A page name that includes a project brand name counts as a mention. Any other page name does not, and comes back as a `target-name-without-brand` warning: confirm it with `confirm-target-names`, or give the Target other names.',
     request: 'MeasurementDraftImportSitemapRequest',
   }),
   measurementDraftAction({
@@ -1593,8 +1635,14 @@ const routeCatalog: OpenApiOperation[] = [
   measurementDraftAction({
     action: 'rename-target',
     summary: 'Rename a draft Target',
-    description: 'Changes the label only. The stable key, its assignments and its group membership are untouched.',
+    description: 'Changes the label. A Target without mention names also gets the new label as its first one when that includes a project brand name. The stable key, its assignments and its group membership are untouched.',
     request: 'MeasurementDraftRenameTargetRequest',
+  }),
+  measurementDraftAction({
+    action: 'confirm-target-names',
+    summary: 'Count draft Target names as mentions',
+    description: 'Adds each Target\'s own name to the names that count as a mention. Sitemap import leaves a name without the brand out, because an answer about another business can use it too. A name under the length floor stays out and comes back as a warning. The first name of an imported Target also makes queries with that name branded for it; a class an operator chose stays.',
+    request: 'MeasurementDraftConfirmTargetNamesRequest',
   }),
   measurementDraftAction({
     action: 'merge-targets',
@@ -1720,7 +1768,7 @@ const routeCatalog: OpenApiOperation[] = [
   measurementDraftAction({
     action: 'pin-competitor',
     summary: 'Pin an observed Advanced Measurement competitor',
-    description: 'Atomically upserts one competitor into a pending market draft and returns the recomputed draft state. It is guarded by the active published revision, leaves that frozen revision unchanged, and is safe to retry with the same idempotency key. A pin is counted next to the tracked competitors, so one that answers to a tracked competitor\'s curated alias (reason `claimed-by-alias`), or whose label or alias overlaps a tracked competitor\'s own domain label or host (reason `other-competitor`), is rejected (400, `rejectedAliases`); upsert-competitor, upsert-group and publish refuse the same new pins and new pin names.',
+    description: 'Atomically upserts one competitor into a pending market draft and returns the recomputed draft state. It is guarded by the active published revision, leaves that frozen revision unchanged, and is safe to retry with the same idempotency key. `aliases` replaces the names saved for the competitor; `addAliases` adds to them. A pin is counted next to the tracked competitors, so one that answers to a tracked competitor\'s curated alias (reason `claimed-by-alias`), or whose label or alias overlaps a tracked competitor\'s own domain label or host (reason `other-competitor`), is rejected (400, `rejectedAliases`); upsert-competitor, upsert-group and publish refuse the same new pins and new pin names.',
     request: 'MeasurementDraftPinCompetitorRequest',
     response: 'MeasurementDraftPinCompetitorResponse',
     responseDescription: 'Pending draft competitor pinned; the active published revision is unchanged.',
@@ -1875,8 +1923,10 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'mode', in: 'query', description: 'Auto selects the current project measurement mode.', schema: { type: 'string', enum: ['auto', 'simple', 'advanced'], default: 'auto' } },
       { name: 'scope', in: 'query', description: 'A project, property collection, frozen market edge set, or property.', schema: { type: 'string', enum: ['project', 'group', 'market', 'property'], default: 'project' } },
       { name: 'scopeKey', in: 'query', description: 'Stable scope key. Required for non-project scopes.', schema: stringSchema },
+      { name: 'marketKey', in: 'query', description: 'Limit project, group, or property results to the exact frozen market edges. Omit when scope is market.', schema: stringSchema },
       { name: 'queryClass', in: 'query', description: 'All returns separate populations and, for a selected Simple sweep, engine totals across all queries.', schema: { type: 'string', enum: ['non-brand', 'branded', 'unknown', 'all'], default: 'non-brand' } },
       ...Object.entries({ provider: 'Exact answer engine.', model: 'Exact observed model.', location: 'Exact location label, or none for no location.', from: 'Inclusive ISO start time.', to: 'Inclusive ISO end time.', runId: 'Exact official measured run, independent of browser drawer state.', queryKey: 'Exact query-context key for answer detail.', queryId: 'Tracked query identity for answer detail; mutually exclusive with queryKey.', cursor: 'Opaque page cursor. Reuse with the identical selection.', search: 'Query list search only. Does not change summary or trend denominators.' }).map(([name, description]) => ({ name, in: 'query' as const, description, schema: stringSchema })),
+      { name: 'change', in: 'query', description: 'Query list only: the queries with an answer that lost, or gained, a mention or a citation since the sweep in comparison. Empty when that comparison is unavailable.', schema: { type: 'string', enum: ['lost', 'gained'] } },
       { name: 'revision', in: 'query', description: 'Exact frozen measurement revision.', schema: { type: 'integer', minimum: 1 } },
       { name: 'limit', in: 'query', description: 'Maximum query or answer rows per page.', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
     ],
@@ -1916,7 +1966,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/measurement-portfolio-summary',
     summary: 'Get the weakest measured Properties',
-    description: 'Returns a compact, revision-pinned portfolio ranking from stored results, plus a worst-first market roll-up. It defaults to non-brand queries, ranks measured mention coverage before citation coverage, and keeps unavailable rows separate from measured weakness. Every Property row carries its metro, submarkets and query count; weakest rows also carry namedInsteadInAnswerText (names written in the answer text of answers that neither named nor cited the Property, counted by answer) and citedDomains (domains cited by the Property\'s answers, counted by answer, every engine included). tiedAtWeakest reports Properties sharing the weakest rates; over the whole tie, not just the returned rows, byMetro counts the tied Properties per metro label (a Property in two metros counts in both) and namedInstead ranks the names written in the answer text of the tie\'s answers that neither named nor cited the Property (distinct answers, never citations). weakestAnswerSources ranks the domains cited across the weakest and tied Properties, each answer once. markets holds one level by default (top-level markets, or direct children of the selected group), worst-first; raw reads return all markets and compact reads return bounded summaries or list=markets pages. includeNestedMarkets selects every level. propertiesNeverMentioned counts zero mentions even if a Property was cited. tiedAtWeakest requires both zero mentions and zero citations. Compact nextCursor advances only pageList, default weakest-properties. Other default first-page lists are bounded summaries and later pages omit their row bodies. list selects one complete ranking, market or evidence list without repeating sibling rows; totals stay complete. List, filters, revision, run and evidence are bound to the cursor; limit may change. Every market is scoped to the displayed run, so a market row matches that market read with groupKey; markets may share Properties and never sum to the portfolio totals. It never starts provider work.',
+    description: 'Returns a compact, revision-pinned portfolio ranking from stored results, plus a worst-first market roll-up. It defaults to non-brand queries, ranks measured mention coverage before citation coverage, and keeps unavailable rows separate from measured weakness. Every Property row carries its metro, submarkets and query count; weakest rows also carry namedInsteadInAnswerText (names written in the answer text of answers that neither named nor cited the Property, counted by answer, a tracked competitor once under the name the dashboard gives it) and citedDomains (domains cited by the Property\'s answers, counted by answer, every engine included). tiedAtWeakest reports Properties sharing the weakest rates; over the whole tie, not just the returned rows, byMetro counts the tied Properties per metro label (a Property in two metros counts in both) and namedInstead ranks the names written in the answer text of the tie\'s answers that neither named nor cited the Property (distinct answers, never citations). weakestAnswerSources ranks the domains cited across the weakest and tied Properties, each answer once. markets holds one level by default (top-level markets, or direct children of the selected group), worst-first; raw reads return all markets and compact reads return bounded summaries or list=markets pages. includeNestedMarkets selects every level. propertiesNeverMentioned counts zero mentions even if a Property was cited. tiedAtWeakest requires both zero mentions and zero citations. Compact nextCursor advances only pageList, default weakest-properties. Other default first-page lists are bounded summaries and later pages omit their row bodies. list selects one complete ranking, market or evidence list without repeating sibling rows; totals stay complete. List, filters, revision, run and evidence are bound to the cursor; limit may change. Every market is scoped to the displayed run, so a market row matches that market read with groupKey; markets may share Properties and never sum to the portfolio totals. It never starts provider work.',
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
@@ -1984,7 +2034,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/measurement-property-competitors',
     summary: 'Get repeated replacements for one Property',
-    description: 'Counts stored recommended names only for answered slots where the Property was neither mentioned nor assigned a complete citation. citedDomains, citedDomainsTotal and citedDomainsAnswers are the domains cited by the Property\'s own measured answers in the requested run, class and filters, counted by answer; they are sources, never names written instead, and are left out when nothing was measured. It never reparses an answer or starts provider work.',
+    description: 'Counts stored recommended names only for answered slots where the Property was neither mentioned nor assigned a complete citation. A tracked competitor has one row, under the name the dashboard gives it, however answers write it. citedDomains, citedDomainsTotal and citedDomainsAnswers are the domains cited by the Property\'s own measured answers in the requested run, class and filters, counted by answer; they are sources, never names written instead, and are left out when nothing was measured. It never reparses an answer or starts provider work.',
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
@@ -2384,6 +2434,12 @@ const routeCatalog: OpenApiOperation[] = [
         description: 'Include operator/agent probe runs. Defaults to `false`.',
         schema: booleanSchema,
       },
+      {
+        name: 'queryClass',
+        in: 'query',
+        description: 'Restrict exported observations to branded or non-brand queries (default unfiltered / all). Active v2 measurement plans use frozen assignment classes; Simple projects use compileQueryClassifier over project brand names.',
+        schema: { type: 'string', enum: ['all', 'branded', 'non-brand'] },
+      },
     ],
     responses: {
       200: {
@@ -2422,6 +2478,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/queries',
     summary: 'Replace queries',
+    description: 'Send queries for an unconditional replacement. For a checked save, send replacement and expectedQueries. Saved texts must match exactly in any order. An empty expected list requires an empty saved list.',
     tags: ['queries'],
     parameters: [nameParameter],
     requestBody: {
@@ -2429,17 +2486,21 @@ const routeCatalog: OpenApiOperation[] = [
       content: {
         'application/json': {
           schema: {
-            type: 'object',
-            required: ['queries'],
-            properties: {
-              queries: stringArraySchema,
-            },
+            oneOf: [
+              { type: 'object', required: ['queries'], properties: { queries: stringArraySchema } },
+              {
+                type: 'object',
+                required: ['replacement', 'expectedQueries'],
+                properties: { replacement: stringArraySchema, expectedQueries: stringArraySchema },
+              },
+            ],
           },
         },
       },
     },
     responses: {
       200: jsonArrayResponse('Queries replaced.', 'QueryDto'),
+      409: errorResponse('The saved query list changed or a tracked assignment prevents replacement.'),
     },
   },
   {
@@ -2758,7 +2819,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/competitors',
     summary: 'Replace competitors',
-    description: 'Replaces the tracked competitor domain set. A domain that stays keeps its row and its curated aliases; use PUT /projects/{name}/competitors/{domain}/aliases to change aliases. A new domain whose name overlaps another competitor\'s curated alias (one brand key contains the other, so the alias "Tune" claims `tunespoke.example`), or the label or a curated alias of a competitor an Advanced market pins (active revision, pending draft, or a superseded revision the project\'s runs were measured under; the rejection carries `markets` and, for a superseded revision, `supersededRevision`), is rejected (400, reason `claimed-by-alias`) until that name is removed, and a new domain that is the project\'s own site, a subdomain of it or a parent of an owned domain is rejected (400).',
+    description: 'Replaces the tracked competitor domain set. A domain that stays keeps its row and its curated aliases; use PUT /projects/{name}/competitors/{domain}/aliases to change aliases. A new domain whose name overlaps another competitor\'s curated alias (one brand key contains the other, so the alias "Tune" claims `tunespoke.example`; a label shorter than 4 letters or digits is claimed only by an alias whose written words spell it, so "COS Partners" claims `cos.example` and "Costa Coffee" does not), or the label or a curated alias of a competitor an Advanced market pins (active revision, pending draft, or a superseded revision the project\'s runs were measured under; the rejection carries `markets` and, for a superseded revision, `supersededRevision`), is rejected (400, reason `claimed-by-alias`) until that name is removed, and a new domain that is the project\'s own site, a subdomain of it or a parent of an owned domain is rejected (400).',
     tags: ['competitors'],
     parameters: [nameParameter],
     requestBody: {
@@ -2784,7 +2845,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/competitors',
     summary: 'Append competitors',
-    description: 'Adds competitors not already tracked. Each entry is a domain or `{ domain, aliases }`; stated aliases are added to that competitor\'s curated alias list (also for an already-tracked domain) and must pass the alias rules (at most 10 per competitor, 80 characters each, at least 3 letters or digits, and no brand key that contains, or sits inside, one of the project\'s own names or hosts or another competitor\'s name, because answers may split or join the words: "Tune" cannot belong to one competitor while another answers to "Tune Spoke", "TuneSpoke" or `tunespoke.example`). A competitor an Advanced market pins (active revision, pending draft, or a superseded revision the project\'s runs were measured under, named in `supersededRevision`) counts as another competitor: an alias overlapping its label, aliases, domain label or host is rejected with reason `market-competitor` and the pinning group keys in `markets`, and a stored alias that already overlaps one is dropped and audited. A bare domain leaves stored aliases unchanged. A new domain whose name overlaps another competitor\'s curated alias, or a pin\'s label or curated alias, that way is rejected (400, reason `claimed-by-alias`) until that name is removed, and a new domain that is the project\'s own site, a subdomain of it or a parent of an owned domain is rejected (400).',
+    description: 'Adds competitors not already tracked. Each entry is a domain or `{ domain, aliases }`; stated aliases are added to that competitor\'s curated alias list (also for an already-tracked domain) and must pass the alias rules (at most 10 per competitor, 80 characters each, at least 3 letters or digits, and no brand key that contains, or sits inside, one of the project\'s own names or hosts or another competitor\'s name, because answers may split or join the words: "Tune" cannot belong to one competitor while another answers to "Tune Spoke", "TuneSpoke" or `tunespoke.example`; a domain label shorter than 4 letters or digits, or a project name shorter than 3, conflicts only where the alias\'s whole written words (split at spaces and punctuation) spell it however an answer joins them, so `cos.example` refuses "COS Partners" and `att.example` refuses "AT & T Fiber", while "Costa Coffee" passes and so does one written word such as "COSPartners"). A competitor an Advanced market pins (active revision, pending draft, or a superseded revision the project\'s runs were measured under, named in `supersededRevision`) counts as another competitor: an alias overlapping its label, aliases, domain label or host is rejected with reason `market-competitor` and the pinning group keys in `markets`, and a stored alias that already overlaps one is dropped and audited. A bare domain leaves stored aliases unchanged. A new domain whose name overlaps another competitor\'s curated alias, or a pin\'s label or curated alias, that way is rejected (400, reason `claimed-by-alias`) until that name is removed, and a new domain that is the project\'s own site, a subdomain of it or a parent of an owned domain is rejected (400).',
     tags: ['competitors'],
     parameters: [nameParameter],
     requestBody: {
@@ -2804,7 +2865,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/competitors/{domain}/aliases',
     summary: 'Set competitor aliases',
-    description: 'Sets one tracked competitor\'s operator-curated aliases exactly (`[]` clears): the names it goes by in answer text when they differ from its domain. Every competitor mention matcher (mention share, competitor landscape, mention gaps, run and history signals) layers them onto the domain label at read time; stored per-snapshot competitor columns are recomputed (after the response on local serve, inside the request on Cloud), and frozen Simple run definitions and Advanced plan revisions keep the identity they were measured with. Names detected automatically from the project\'s stored answers (`autoAliases`) are matched the same way; a curated alias always wins, so an auto name the new list overlaps is dropped, never the write. Aliases are trimmed and deduplicated case-insensitively; at most 10, each 80 characters or fewer with at least 3 letters or digits, and no brand key (letters and digits, case and punctuation folded) that contains, or sits inside, one of the project\'s own names or hosts or a name another tracked competitor answers to (its aliases, domain label or written host), because answers may split or join the words: "Tune" cannot belong to one competitor while another answers to "Tune Spoke", "TuneSpoke" or `tunespoke.example`, and joined-word lookalikes ("Tune" and "Tuner") are refused too. A competitor an Advanced market pins (active revision, pending draft, or a superseded revision the project\'s runs were measured under, named in `supersededRevision`, since those runs are still scored with it) counts as another competitor: an overlap with its label, aliases, domain label or host is rejected with reason `market-competitor` and the pinning group keys in `markets`, and another competitor\'s stored alias that already overlaps one is dropped and audited. Idempotent: an unchanged list writes nothing.',
+    description: 'Sets one tracked competitor\'s operator-curated aliases exactly (`[]` clears): the names it goes by in answer text when they differ from its domain. Every competitor mention matcher (mention share, competitor landscape, mention gaps, run and history signals) layers them onto the domain label at read time; stored per-snapshot competitor columns are recomputed (after the response on local serve, inside the request on Cloud), and frozen Simple run definitions and Advanced plan revisions keep the identity they were measured with. Names detected automatically from the project\'s stored answers (`autoAliases`) are matched the same way; a curated alias always wins, so an auto name the new list overlaps is dropped, never the write. Aliases are trimmed and deduplicated case-insensitively; at most 10, each 80 characters or fewer with at least 3 letters or digits, and no brand key (letters and digits, case and punctuation folded) that contains, or sits inside, one of the project\'s own names or hosts or a name another tracked competitor answers to (its aliases, domain label or written host), because answers may split or join the words: "Tune" cannot belong to one competitor while another answers to "Tune Spoke", "TuneSpoke" or `tunespoke.example`, and joined-word lookalikes ("Tune" and "Tuner") are refused too. The exception: a domain label shorter than 4 letters or digits, or a project name shorter than 3, conflicts only where the alias\'s whole written words (split at spaces and punctuation) spell it however an answer joins them, so `cos.example` refuses "COS Partners" and `att.example` refuses "AT & T Fiber", while "Costa Coffee" passes and so does one written word such as "COSPartners". A competitor an Advanced market pins (active revision, pending draft, or a superseded revision the project\'s runs were measured under, named in `supersededRevision`, since those runs are still scored with it) counts as another competitor: an overlap with its label, aliases, domain label or host is rejected with reason `market-competitor` and the pinning group keys in `markets`, and another competitor\'s stored alias that already overlaps one is dropped and audited. Idempotent: an unchanged list writes nothing.',
     tags: ['competitors'],
     parameters: [nameParameter, competitorDomainParameter],
     requestBody: {
@@ -2849,7 +2910,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/competitors/{domain}/aliases/block',
     summary: 'Block competitor auto-aliases',
-    description: 'Blocks names from answer-derived auto-detection for one competitor: a tracked competitor, else a competitor the active Advanced plan pins without tracking it, else a domain with stored `market_competitor_names` (names learned for a pin a later revision dropped, or the blocked names a removed competitor left). A blocked name is never auto-applied again until unblocked, and a stored auto name among them is removed now (the stored competitor columns are then recomputed in the background). Blocks survive removing the competitor: a later add of the same domain, or promotion of a market-only pin, starts with them. Names compare by brand key, so case, spacing and punctuation variants are one name. A curated alias cannot be blocked (400); remove it with `PUT /projects/{name}/competitors/{domain}/aliases`. A name the measurement plan\'s own pin of that competitor carries (active revision or pending draft) cannot be blocked either (400, details `{ domain, pinned, marketKeys }`): the pin keeps counting it, so change the pin\'s names in a measurement draft. At most 50 blocked names per competitor. Idempotent.',
+    description: 'Blocks names from answer-derived auto-detection for one competitor: a tracked competitor, else a competitor the active Advanced plan pins without tracking it, else a domain with stored `market_competitor_names` (names learned for a pin a later revision dropped, or the blocked names a removed competitor left). A blocked name is never auto-applied again until unblocked, and a stored auto name among them is removed now (the stored competitor columns are then recomputed in the background). Blocks survive removing the competitor: a later add of the same domain, or promotion of a market-only pin, starts with them. Names compare by brand key, so case, spacing and punctuation variants are one name. A curated alias cannot be blocked (400); remove it with `PUT /projects/{name}/competitors/{domain}/aliases`. Nor can the competitor\'s own domain name, its domain label at 3 or more letters or digits or its written host (400, details `{ domain, domainNames }`): an answer that writes it still names the competitor, because blocking only stops auto-detection. A name the measurement plan\'s own pin of that competitor carries (active revision or pending draft) cannot be blocked either (400, details `{ domain, pinned, marketKeys }`): the pin keeps counting it, so change the pin\'s names in a measurement draft. At most 50 blocked names per competitor. Idempotent.',
     tags: ['competitors'],
     parameters: [nameParameter, competitorDomainParameter],
     requestBody: {
@@ -2862,7 +2923,7 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse('Competitor with its updated blocked and auto-detected names returned.', 'CompetitorDto'),
-      400: errorResponse('Invalid names, more than 50 blocked names, or a name is a curated alias or a name of the plan\'s own pin of this competitor.'),
+      400: errorResponse('Invalid names, more than 50 blocked names, or a name is a curated alias, the competitor\'s own domain name, or a name of the plan\'s own pin of this competitor.'),
       404: errorResponse('Project not found, or the domain is not a tracked competitor, an active market pin, or a domain with stored market competitor names.'),
     },
   },
@@ -2928,12 +2989,14 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/analytics/competitors',
     summary: 'Get the stored competitor landscape',
-    description: 'Returns project pins first, then stored-discovery direct competitors and non-competitive cited sources. Mention share uses answer text only; citations remain a separate source-list signal. This is a stored-evidence read: it never calls a provider or classifier. Probe and non-terminal observations are excluded and counted explicitly. A groupKey scopes an Advanced Measurement market to its frozen v2 execution nodes and usage edges. Optional model filtering and groupBy=model apply to project, selected-market, and all-markets scopes; frozen competitor identities stay bound to their historical runs. The default response remains the combined landscape. runCount and runIds name the runs whose answers are counted; countUnits marks observedNamesTotal as distinct names, not answers.',
+    description: 'Returns project pins first, then stored-discovery direct competitors and non-competitive cited sources. Mention share uses answer text only; citations remain a separate source-list signal. This is a stored-evidence read: it never calls a provider or classifier. Probe and non-terminal observations are excluded and counted explicitly. A groupKey scopes an Advanced Measurement market to its frozen v2 execution nodes and usage edges. Optional model filtering and groupBy=model apply to project, selected-market, and all-markets scopes; frozen competitor identities stay bound to their historical runs. The default response remains the combined landscape. runCount and runIds name the runs whose answers are counted, and latestCheck names the newest check among them; countUnits marks observedNamesTotal as distinct names, not answers.',
     tags: ['analytics', 'competitors'],
     parameters: [
       nameParameter,
       { name: 'answers', in: 'query', description: 'not-mentioned selects only answers where none of their targeted subjects was named. all or omitted keeps the full population; answerSelection reports population and selected counts.', schema: { type: 'string', enum: ['all', 'not-mentioned'] } },
       analyticsWindowParameter,
+      competitorLandscapeFromParameter,
+      competitorLandscapeToParameter,
       competitorLandscapeGroupKeyParameter,
       competitorLandscapeScopeParameter,
       competitorLandscapeProviderParameter,
@@ -2942,11 +3005,12 @@ const routeCatalog: OpenApiOperation[] = [
       competitorLandscapeQueryClassParameter,
       competitorLandscapeLocationParameter,
       competitorLandscapeRunIdParameter,
+      competitorLandscapeNamedInsteadParameter,
     ],
     responses: {
       200: jsonResponse('Stored competitor landscape returned.', 'CompetitorLandscapeResponse'),
       400: errorResponse('The landscape filters or Advanced Measurement group are invalid.'),
-      404: errorResponse('Project not found.'),
+      404: errorResponse('Project, run or named competitor not found.'),
     },
   },
   {
@@ -3039,6 +3103,7 @@ const routeCatalog: OpenApiOperation[] = [
                 },
               },
               location: stringSchema,
+              previewToken: { ...stringSchema, description: 'For a default manual check only. Send the token returned by run-preview to reject a changed workload before queueing.' },
               allLocations: booleanSchema,
               noLocation: booleanSchema,
               dispatchMode: dispatchModeRequestSchema,
@@ -3071,7 +3136,7 @@ const routeCatalog: OpenApiOperation[] = [
         + 'Saving a new key, model or endpoint in a provider\'s settings lets the next run through at once, a probe is never '
         + 'refused, and `force: true` overrides. When only some providers keep failing, the run is queued without them instead.',
       ),
-      409: errorResponse('Run already in progress.'),
+      409: errorResponse('Run already in progress or the reviewed workload changed.'),
       503: errorResponse('No runnable answer provider is configured.'),
     },
   },
@@ -3080,7 +3145,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/runs',
     summary: 'List project runs',
     tags: ['runs'],
-    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter, projectRunsUntilQueryParameter],
+    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter, projectRunsUntilQueryParameter, projectRunsIncludeProbeQueryParameter],
     responses: {
       200: jsonArrayResponse('Runs returned.', 'RunDto'),
     },
@@ -3336,6 +3401,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'action', in: 'query', description: 'Exact audit action filter.', schema: stringSchema },
       { name: 'actor', in: 'query', description: 'Exact actor, or api for legacy API, API-key, and user actors.', schema: stringSchema },
       { name: 'entityType', in: 'query', description: 'Exact entity type filter.', schema: stringSchema },
+      { name: 'actorClass', in: 'query', description: 'Filter audit entries by origin class: person, automatic, or all (default).', schema: { type: 'string', enum: ['person', 'automatic', 'all'] } },
     ],
     responses: {
       200: jsonArrayResponse('Audit history returned.', 'AuditLogEntry'),
@@ -3357,9 +3423,125 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'action', in: 'query', description: 'Exact audit action filter.', schema: stringSchema },
       { name: 'actor', in: 'query', description: 'Exact actor, or api for legacy API, API-key, and user actors.', schema: stringSchema },
       { name: 'entityType', in: 'query', description: 'Exact entity type filter.', schema: stringSchema },
+      { name: 'actorClass', in: 'query', description: 'Filter audit entries by origin class: person, automatic, or all (default).', schema: { type: 'string', enum: ['person', 'automatic', 'all'] } },
     ],
     responses: {
       200: jsonArrayResponse('Audit history returned.', 'AuditLogEntry'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/history/summary',
+    summary: 'Summarize project audit history and team notes',
+    tags: ['history'],
+    parameters: [
+      nameParameter,
+      { name: 'since', in: 'query', description: 'Inclusive ISO 8601 lower bound.', schema: stringSchema },
+      { name: 'until', in: 'query', description: 'Inclusive ISO 8601 upper bound.', schema: stringSchema },
+      { name: 'actionPrefix', in: 'query', description: 'Literal audit action prefix.', schema: stringSchema },
+      { name: 'entityId', in: 'query', description: 'Exact entity identity filter.', schema: stringSchema },
+      { name: 'excludeEntityTypes', in: 'query', description: 'Exclude entity types; repeated or comma-separated.', style: 'form', explode: true, schema: { type: 'array', items: stringSchema } },
+      { name: 'action', in: 'query', description: 'Exact audit action filter.', schema: stringSchema },
+      { name: 'actor', in: 'query', description: 'Exact actor, or api for legacy API, API-key, and user actors.', schema: stringSchema },
+      { name: 'entityType', in: 'query', description: 'Exact entity type filter.', schema: stringSchema },
+      { name: 'tz', in: 'query', description: 'IANA time zone for per-day automatic grouping (default UTC).', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Project history summary returned.', 'ProjectHistorySummaryDto'),
+      400: errorResponse('Invalid filters or time zone.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/history/summary',
+    summary: 'Summarize global audit history',
+    tags: ['history'],
+    parameters: [
+      { name: 'since', in: 'query', description: 'Inclusive ISO 8601 lower bound.', schema: stringSchema },
+      { name: 'until', in: 'query', description: 'Inclusive ISO 8601 upper bound.', schema: stringSchema },
+      { name: 'actionPrefix', in: 'query', description: 'Literal audit action prefix.', schema: stringSchema },
+      { name: 'entityId', in: 'query', description: 'Exact entity identity filter.', schema: stringSchema },
+      { name: 'excludeEntityTypes', in: 'query', description: 'Exclude entity types; repeated or comma-separated.', style: 'form', explode: true, schema: { type: 'array', items: stringSchema } },
+      { name: 'action', in: 'query', description: 'Exact audit action filter.', schema: stringSchema },
+      { name: 'actor', in: 'query', description: 'Exact actor, or api for legacy API, API-key, and user actors.', schema: stringSchema },
+      { name: 'entityType', in: 'query', description: 'Exact entity type filter.', schema: stringSchema },
+      { name: 'tz', in: 'query', description: 'IANA time zone for per-day automatic grouping (default UTC).', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Workspace history summary returned.', 'HistorySummaryDto'),
+      400: errorResponse('Invalid filters or time zone.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/notes',
+    summary: 'List project notes',
+    tags: ['history'],
+    parameters: [
+      nameParameter,
+      { name: 'from', in: 'query', description: 'Inclusive YYYY-MM-DD lower bound on occurredOn.', schema: stringSchema },
+      { name: 'to', in: 'query', description: 'Inclusive YYYY-MM-DD upper bound on occurredOn.', schema: stringSchema },
+      { name: 'since', in: 'query', description: 'Alias for from (inclusive YYYY-MM-DD lower bound).', schema: stringSchema },
+      { name: 'until', in: 'query', description: 'Alias for to (inclusive YYYY-MM-DD upper bound).', schema: stringSchema },
+      { name: 'clientVisible', in: 'query', description: 'Filter by client visibility (ignored on embed surfaces, which always force true).', schema: { type: 'string', enum: ['true', 'false'] } },
+    ],
+    responses: {
+      200: jsonResponse('Project notes returned.', 'ProjectNotesResponse'),
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/notes',
+    summary: 'Create a project note',
+    tags: ['history'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/ProjectNoteCreateRequest' } } },
+    },
+    responses: {
+      201: jsonResponse('Project note created.', 'ProjectNoteDto'),
+      400: errorResponse('Invalid note payload.'),
+      403: errorResponse('Requires admin session and projects.write scope.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/projects/{name}/notes/{noteId}',
+    summary: 'Update a project note',
+    tags: ['history'],
+    parameters: [
+      nameParameter,
+      { name: 'noteId', in: 'path', required: true, description: 'Project note ID.', schema: stringSchema },
+    ],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/ProjectNoteUpdateRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Project note updated.', 'ProjectNoteDto'),
+      400: errorResponse('Invalid note update payload.'),
+      403: errorResponse('Requires admin session and projects.write scope.'),
+      404: errorResponse('Project or note not found.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/notes/{noteId}',
+    summary: 'Delete a project note',
+    tags: ['history'],
+    parameters: [
+      nameParameter,
+      { name: 'noteId', in: 'path', required: true, description: 'Project note ID.', schema: stringSchema },
+    ],
+    responses: {
+      204: { description: 'Project note deleted.' },
+      403: errorResponse('Requires admin session and projects.write scope.'),
+      404: errorResponse('Project or note not found.'),
     },
   },
   {
@@ -3619,6 +3801,34 @@ const routeCatalog: OpenApiOperation[] = [
       403: errorResponse('Install administrator authority and settings.write are required.'),
       409: errorResponse('A test of this connection is already running (error.details.reason provider-test-in-progress).'),
       501: errorResponse('Provider connection tests are not supported.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/settings/seo',
+    summary: 'Read SEO accounts and spending limits',
+    description: 'Requires install administrator authority. Returns the accounts SEO data can be read from, what each supplies, how many projects use it, the spending limits, and the vendors an account can be added for with the fields each one needs. Credentials are never returned; savedFields only names the ones that are saved. A stored-only read. A hosted install shows its accounts and limits only to an operator key or an account its host listed; for anyone else editable is false and both are left out.',
+    tags: ['settings'],
+    responses: {
+      200: jsonResponse('SEO accounts and limits returned.', 'SeoSettingsDto'),
+      400: errorResponse('The host could not read its saved configuration (error.details.reason config-unreadable).'),
+      403: errorResponse('Install administrator authority is required.'),
+      501: errorResponse('SEO accounts are not managed in this deployment.'),
+    },
+  },
+  {
+    method: 'put',
+    path: '/api/v1/settings/seo',
+    summary: 'Change SEO accounts and spending limits',
+    description: 'Requires settings.write and install administrator authority. Saves one change to the host\'s own configuration, whole or not at all; what the request leaves out stays. The four limits must be set before the first account, in the same request or an earlier one. An account without credentials of its own runs on the key saved for AI answers from the same vendor. aiAnswers lets AI answers run on the account\'s own credentials, and that spending is outside the limits. No provider call is made and no update starts. Removing an account keeps its saved results. A credential change, a disabled account or a removal is refused while an update of that account is queued or running. expectedRevision is an optional concurrency precondition from the read, not execution tuning.',
+    tags: ['settings'],
+    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/SeoSettingsUpdate' } } } },
+    responses: {
+      200: jsonResponse('SEO accounts and limits saved.', 'SeoSettingsDto'),
+      400: errorResponse('Invalid account, field or limit.'),
+      403: errorResponse('Install administrator authority and settings.write are required. A hosted install also requires an operator key or an account its host listed.'),
+      409: errorResponse('The settings changed, an update of the account is active, or outstanding batches need the current registration.'),
+      501: errorResponse('SEO accounts are not managed in this deployment.'),
     },
   },
   {
@@ -4979,7 +5189,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/google/gsc/report',
     summary: 'Read live Search Console performance for a website or platform profile',
-    description: 'Requires an instance administrator or full-instance wildcard key. Uses finalized Google data. Overall includes generative AI. AI reports have no query breakdown or average position. Set view=dashboard to include full-window totals, daily readings and AI shares using up to four Google queries. No data is saved.',
+    description: 'Requires an instance administrator or full-instance wildcard key. Uses finalized Google data. Overall includes generative AI. AI reports have no query breakdown or average position. Set view=dashboard to include full-window totals, daily readings and AI shares using up to four Google queries. No data is saved. For the connected website, read GET /google/gsc/ai-performance first: every sync saves the same figures there.',
     tags: ['google'],
     parameters: [nameParameter, ...schemaQueryParameters(gscReportParamsSchema, 'Search Console')],
     responses: {
@@ -4989,6 +5199,19 @@ const routeCatalog: OpenApiOperation[] = [
       404: errorResponse('Project or Google connection not found.'),
       409: errorResponse('The Google connection changed during token refresh.'),
       502: errorResponse('Google could not return the report.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/google/gsc/ai-performance',
+    summary: 'Get how the website does in Google\'s AI features',
+    description: 'Clicks, impressions and CTR from AI Overviews and AI Mode (type web), multimodal Search or Discover, as every Search Console sync saves them day by day since May 18, 2026 (no call to Google). Rows are the pages, countries or devices of the window, most clicks first, or its days, oldest first; `dashboard` has the totals, every day and the share of all traffic. scope=overall returns all traffic of the same type, which already includes the AI part, so never add the two. startDate and endDate are the days this answer really covers. saved is null until a sync has read the report. Queries exist only for overall web traffic: Google never says which searches led to its AI features. Social and video accounts and other search types are only in GET /google/gsc/report.',
+    tags: ['google'],
+    parameters: [nameParameter, ...schemaQueryParameters(gscAiPerformanceParamsSchema, 'Search Console')],
+    responses: {
+      200: jsonResponse('One page of the saved report.', 'GscAiPerformanceDto'),
+      400: errorResponse('Invalid window, dates, search type or breakdown.'),
+      404: errorResponse('Project not found.'),
     },
   },
   {
@@ -5127,6 +5350,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/google/gsc/performance/daily',
     summary: 'Get GSC performance aggregated by day with window totals',
+    description: 'Read from stored sync data (no call to Google). `generativeAi` holds the part of `totals` and `daily` that came from Google\'s generative AI features (AI Overviews and AI Mode in web search, from May 18, 2026), so never add the two. It has a row for every day read, zeros included, and is null when the window has none. A day without a row is not a zero: no sync has read it, or it is from before the project\'s first stored search day.',
     tags: ['google'],
     parameters: [
       nameParameter,
@@ -5211,6 +5435,29 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Per-query Search Console totals for the window.', 'GscQueryTotalsDto'),
       400: errorResponse('Invalid date, range or window.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/google/gsc/query-pages',
+    summary: 'Get GSC totals per query and page for a date window',
+    description: 'One row per query and page over the window, read from stored sync data (no call to Google): which page Google showed for which search, with clicks, impressions, CTR, impression-weighted average position and the number of days it appeared. Ordered by clicks desc, impressions desc, then query and page, and paged with `limit` / `offset`. A search that showed two pages is in both rows, and Google leaves rare queries out, so never add the rows up: read `/google/gsc/query-totals` for a query and `/google/gsc/performance/daily` for the property.',
+    tags: ['google'],
+    parameters: [
+      nameParameter,
+      { name: 'startDate', in: 'query', description: 'Inclusive start date (YYYY-MM-DD). Replaces the window\'s lower bound.', schema: stringSchema },
+      { name: 'endDate', in: 'query', description: 'Inclusive end date (YYYY-MM-DD). With a window and no startDate, the window\'s span ends on this date.', schema: stringSchema },
+      { name: 'query', in: 'query', description: 'Only queries containing this text.', schema: stringSchema },
+      { name: 'page', in: 'query', description: 'Only page addresses containing this text.', schema: stringSchema },
+      { name: 'position', in: 'query', description: 'Only pairs whose average position is up to 3, up to 10, or past 10.', schema: { type: 'string', enum: ['top-3', 'top-10', 'beyond-10'] } },
+      limitQueryParameter,
+      offsetQueryParameter,
+      analyticsWindowParameter,
+    ],
+    responses: {
+      200: jsonResponse('Search Console totals per query and page for the window.', 'GscQueryPagesDto'),
+      400: errorResponse('Invalid date, range, window or position.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7944,6 +8191,7 @@ const routeCatalog: OpenApiOperation[] = [
               // connection (canonry google connect --type ga4). Required only
               // for service-account auth.
               keyJson: stringSchema,
+              expectedRevision: { type: 'string', minLength: 1, description: 'Opaque revision from GA4 status, including a disconnected state.' },
             },
           },
         },
@@ -7955,6 +8203,7 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid GA4 connection request. details.reason is ga4-reconnect when the Google sign-in ended or Google refuses the Google app.'),
       403: errorResponse('Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time. If the Google Analytics Data API is off, it is ga4-api-disabled and details.enableUrl opens the page that enables it.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The reviewed GA4 connection changed.'),
     },
   },
   {
@@ -7963,12 +8212,13 @@ const routeCatalog: OpenApiOperation[] = [
     summary: 'Disconnect Google Analytics 4',
     description: 'Removes the service account of the project and the Google sign-in of its domain. A sign-in that another project with the same domain made stays: disconnect it from that project. A sign-in that the caller may not remove stays too. GET /api/v1/projects/{name}/ga/status shows the property that the project still reads, if any.',
     tags: ['ga4'],
-    parameters: [nameParameter],
+    parameters: [nameParameter, { name: 'expectedRevision', in: 'query', description: 'Revision returned by GA4 status.', schema: { type: 'string', minLength: 1 } }],
     responses: {
       204: { description: 'Everything that the caller may remove is gone. A shared Google sign-in can stay.' },
       400: errorResponse('The project has no connection of its own. Another project with the same domain made the Google sign-in.'),
       403: errorResponse('Only a Google sign-in is left, and another project uses it or a deleted or moved project left it. Removing it requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
+      409: errorResponse('The reviewed GA4 connection changed.'),
     },
   },
   {
@@ -8091,6 +8341,25 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('GA4 Search Console landing pages returned.', 'GaSearchLandingPagesResponse'),
       400: errorResponse('Invalid window, limit or offset.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/ga/pages',
+    summary: 'Get stored GA4 per-page metrics for an overview window',
+    tags: ['ga4'],
+    parameters: [
+      nameParameter,
+      { name: 'days', in: 'query', description: 'Window days: 7, 30, 90, or 180.', schema: { type: 'string', enum: ['7', '30', '90', '180'], default: '30' } },
+      { name: 'window', in: 'query', description: 'Window key: 7d, 30d, 90d, or 180d.', schema: { type: 'string', enum: ['7d', '30d', '90d', '180d'], default: '30d' } },
+      { name: 'targetKey', in: 'query', description: 'Optional target key (echoed in scope; GA4 page metrics are project-only).', schema: stringSchema },
+      { name: 'sort', in: 'query', description: 'Sort column.', schema: { type: 'string', enum: ['views', 'sessions', 'activeUsers', 'averageEngagementSeconds', 'pagesPerSession', 'pagePath'], default: 'views' } },
+      { name: 'q', in: 'query', description: 'Case-insensitive page path substring filter.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Stored GA4 per-page metrics returned.', 'GaPagesResponse'),
+      400: errorResponse('Invalid query parameters.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -8266,6 +8535,7 @@ const routeCatalog: OpenApiOperation[] = [
             additionalProperties: false,
             properties: {
               provider: { type: 'string', description: 'Provider id from GET /web-analytics/providers.' },
+              expectedRevision: { type: 'string', minLength: 1, description: 'Revision from web analytics status, or "absent" to require a new connection. Checked before and after verification.' },
               targetKey: { type: 'string', description: 'Stable key of the Property this connection belongs to. Omit for the project-wide connection.' },
               credentials: { type: 'object', additionalProperties: stringSchema, description: 'Secret fields by the provider\'s credential keys.' },
               settings: { type: 'object', additionalProperties: stringSchema, description: 'Non-secret fields by the provider\'s setting keys.' },
@@ -8278,6 +8548,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Connected; credentials verified with the provider.', 'WebAnalyticsConnectResponse'),
       400: errorResponse('Invalid request, unknown provider or Property, missing credential, refused credentials, a data source already connected under another targetKey, or credential storage unavailable.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The connection or its sync state changed. Refresh status and review the connection again.'),
       429: errorResponse('The provider rate limit held through every retry.'),
       502: errorResponse('The provider could not be reached or answered with an error.'),
     },
@@ -8292,10 +8563,13 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter,
       { name: 'provider', in: 'path', required: true, description: 'Provider id.', schema: stringSchema },
       { name: 'targetKey', in: 'query', description: 'Stable key of the Property whose connection to remove. Omit for the project-wide connection.', schema: stringSchema },
+      { name: 'expectedRevision', in: 'query', description: 'Revision from web analytics status, or "absent" to require no connection.', schema: { type: 'string', minLength: 1 } },
     ],
     responses: {
       200: jsonResponse('Disconnected.', 'WebAnalyticsDisconnectResponse'),
+      400: errorResponse('Invalid Property key or revision.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The connection or its sync state changed. Refresh status and review the connection again.'),
     },
   },
   {
@@ -8304,10 +8578,14 @@ const routeCatalog: OpenApiOperation[] = [
     summary: 'Web analytics connections, settings, last sync and stored date span',
     description: 'One entry per connection: per provider, and per Property for connections bound to one (targetKey). Secrets are never returned. Stored data only.',
     tags: ['web-analytics'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      { name: 'includeConflicts', in: 'query', schema: { type: 'boolean' }, description: 'Return changed sources for recovery with reconnectRequired and no saved data or sync details.' },
+    ],
     responses: {
       200: jsonResponse('Connections returned.', 'WebAnalyticsStatusResponse'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The source changed or the host must reload configuration.'),
     },
   },
   {
@@ -9005,7 +9283,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/overview',
     summary: 'Get a composite overview of project health',
     description:
-      'Bundles project info, latest run, top undismissed insights, health, independent mention and citation coverage, query-basket comparability, and separate mention/citation movement over the shared query cohort. queryClassScope labels queryCounts, scores (except mentionShare), transitions and the movement fields as pooling branded and non-brand. Answers from an engine that returns no sources (a local model) are not measured for citation: every cited figure leaves them out of numerator and denominator and reports them in `citationNotMeasured` / `citationNotMeasuredQueries`, and a cited rate with nothing measured is null. whatChanged is the dashboard\'s "What changed": the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart; a query can lose on one engine and gain on another), the AI Visibility runs in progress (probes excluded), and the rows the dashboard lists. Simple projects compare each engine\'s answer with its previous check of the same query and location; Advanced projects compare each Property\'s answer with the comparable previous sweep. Designed for the "how is project X doing?" question so agents can answer in one call.',
+      'Bundles project info, latest run, top undismissed insights, health, independent mention and citation coverage, query-basket comparability, and separate mention/citation movement over the shared query cohort. queryClassScope labels queryCounts, scores (except mentionShare), transitions and the movement fields as pooling branded and non-brand. Answers from an engine that returns no sources (a local model) are not measured for citation: every cited figure leaves them out of numerator and denominator and reports them in `citationNotMeasured` / `citationNotMeasuredQueries`, and a cited rate with nothing measured is null. whatChanged is the dashboard\'s "What changed": the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart; a query can lose on one engine and gain on another), the AI Visibility runs in progress (probes excluded), and the rows the dashboard lists. Simple projects compare each engine\'s answer with its previous check of the same query and location; Advanced projects compare each Property\'s answer with the comparable previous sweep. competitorNames is what every dashboard page calls each competitor: the name someone saved, else the one AI answers use, else its full address. Designed for the "how is project X doing?" question so agents can answer in one call.',
     tags: ['intelligence'],
     parameters: [
       nameParameter,
@@ -9316,6 +9594,8 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'limit', in: 'query', description: 'Max results (1-500).', schema: stringSchema },
       { name: 'offset', in: 'query', description: 'Pagination offset.', schema: stringSchema },
       { name: 'source', in: 'query', description: 'Stored source. Common Crawl is active; bing-webmaster is historical-only.', schema: stringSchema },
+      { name: 'q', in: 'query', description: 'Case-insensitive substring filter on linkingDomain.', schema: stringSchema },
+      { name: 'change', in: 'query', description: 'Diff against the previous release of the same source (returns empty when no previous release exists).', schema: { type: 'string', enum: ['all', 'new', 'gone'] } },
     ],
     responses: {
       200: jsonResponse('Domain list returned.', 'BacklinkListResponse'),
@@ -9814,7 +10094,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/traffic/events',
     summary: 'List rolled-up crawler hits, AI user-fetch hits, AI-referral sessions, and social-referral sessions within a window',
     description:
-      'Returns full-window hourly or daily chart series plus newest-first detail rows from `crawler_events_hourly`, `ai_user_fetch_events_hourly`, `ai_referral_events_hourly`, and `social_referral_events_hourly`. Defaults to the last 24h. Totals and `series.points` reflect the full window; only the `events` array is capped by `limit` (default 500, max 5000). `eventRows` reports the true row count, and `eventRows.nextCursor` reads the next page. `path` and `agent` narrow totals, series, rows and groups alike. `groupBy` adds totals per agent, path, status or source over the whole filtered window, so one call can answer which bots or platforms read a page.',
+      'Returns full-window hourly or daily chart series plus newest-first detail rows from `crawler_events_hourly`, `ai_user_fetch_events_hourly`, `ai_referral_events_hourly`, and `social_referral_events_hourly`. Defaults to the last 24h. Totals and `series.points` reflect the full window; only the `events` array is capped by `limit` (default 500, max 5000). `eventRows` reports the true row count, and `eventRows.nextCursor` reads the next page. `path` and `agent` narrow totals, series, rows and groups alike. `groupBy` adds totals per agent, operator, path, status, source or verification over the whole filtered window, so one call can answer which bots or platforms read a page.',
     tags: ['traffic'],
     parameters: [
       nameParameter,
@@ -9826,8 +10106,12 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'granularity', in: 'query', description: 'Full-window series bucket size: "hour" (default), "day" or "month" (UTC calendar months).', schema: { type: 'string', enum: ['hour', 'day', 'month'] } },
       { name: 'path', in: 'query', description: 'A page and the pages under it: `/faq` matches `/faq` and `/faq/x`, never `/faqs`; case counts. The fetched path, or the landing path on AI-referral and social-referral rows. Totals, series, rows and groups all honor it.', schema: stringSchema },
       { name: 'agent', in: 'query', description: 'Exact bot ID (for example openai-searchbot), AI product on AI-referral rows, or social platform ID on social-referral rows. Totals, series, rows and groups all honor it.', schema: stringSchema },
-      { name: 'cursor', in: 'query', description: 'The previous page\'s `eventRows.nextCursor`. Repeat the first page\'s kind, sourceId, path and agent; the cursor keeps the first page\'s window.', schema: stringSchema },
-      { name: 'groupBy', in: 'query', description: 'Comma-separated totals over the whole filtered window: agent, path, status, source. Groups are always split by kind, sorted most hits first and capped by `limit`.', schema: stringSchema },
+      { name: 'pathClass', in: 'query', description: '`all` or a comma-separated list of path classes: content, sitemap, robots, asset, other. Totals, series, rows and groups all honor it.', schema: stringSchema },
+      { name: 'status', in: 'query', description: 'Comma-separated HTTP status codes (integers 0-599, where 0 is unobserved), for example `404,410`. Totals, series, rows and groups all honor it.', schema: stringSchema },
+      { name: 'operator', in: 'query', description: 'Exact company name as the rows carry it (for example OpenAI), or the social platform label on social-referral rows. Totals, series, rows and groups all honor it.', schema: stringSchema },
+      { name: 'verification', in: 'query', description: 'Comma-separated verification states: verified (its signature is valid, or its address is on the list the company publishes), claimed_unverified (only the user agent says so), unknown_ai_like. Referral rows carry no state, so any value leaves them out. Totals, series, rows and groups all honor it.', schema: stringSchema },
+      { name: 'cursor', in: 'query', description: 'The previous page\'s `eventRows.nextCursor`. Repeat the first page\'s kind, sourceId, path, agent, pathClass (other than `all`), status, operator and verification; the cursor keeps the first page\'s window.', schema: stringSchema },
+      { name: 'groupBy', in: 'query', description: 'Comma-separated totals over the whole filtered window: agent, operator, path, status, source, verification. Groups are always split by kind, sorted most hits first and capped by `limit`. `ai-referral` and `social-referral` groups also carry `landedHits` and `redirectedHits`.', schema: stringSchema },
     ],
     responses: {
       200: jsonResponse('Events returned with windowed totals.', 'TrafficEventsResponse'),
@@ -10407,6 +10691,7 @@ const routeCatalog: OpenApiOperation[] = [
           schema: {
             type: 'object',
             properties: {
+              expectedMainDomain: { ...stringSchema, description: 'Require the exact reviewed canonicalDomain. The resolved main domain is part of scan identity, even when this check is omitted.' },
               sitemapUrl: { ...stringSchema, description: 'Deprecated compatibility alias for the sitemap override.' },
               limit: { ...integerSchema, minimum: 1, maximum: 2_000, description: 'Deprecated compatibility alias for maxPages. Max 2000.' },
               maxPages: { ...integerSchema, minimum: 1, maximum: 50_000, description: 'Crawl page budget. When omitted, the project\'s saved budget (siteAuditMaxPages) applies, else the full site; max 50000.' },
@@ -10429,7 +10714,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Site-audit run queued (or the in-flight run returned).', 'SiteAuditRunResponseDto'),
       400: errorResponse('Invalid site-audit request, or a site that is not one of the project\'s owned domains.'),
-      409: errorResponse('A crawl with different effective options is already queued or running.'),
+      409: errorResponse('The main domain changed or a crawl with different effective options is already queued or running.'),
       422: errorResponse('The site-audit executor is unavailable on this deployment.'),
       404: errorResponse('Project not found.'),
     },

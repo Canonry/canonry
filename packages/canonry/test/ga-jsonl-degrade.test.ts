@@ -181,7 +181,7 @@ describe('ga jsonl degrades to json for object/composite reads', () => {
         /^Removed the GA4 service account of project "p"\.\nThe project still reads property 123 through the Google sign-in/],
     ] as const) {
       gaStatusMock.mockReset().mockImplementation(async () => {
-        expect(gaDisconnectMock).toHaveBeenLastCalledWith('p')
+        expect(gaDisconnectMock).toHaveBeenLastCalledWith('p', undefined)
         return status
       })
       for (const format of ['json', 'jsonl']) expect(JSON.parse(await run(() => gaDisconnect('p', format)))).toEqual(result)

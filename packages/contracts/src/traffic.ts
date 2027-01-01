@@ -255,6 +255,7 @@ export const trafficSourceDtoSchema = z.object({
   sourceType: trafficSourceTypeSchema,
   displayName: z.string(),
   status: trafficSourceStatusSchema,
+  /** On a Worker that pushes, when its newest batch arrived: null until the first one. */
   lastSyncedAt: z.string().nullable(),
   lastCursor: z.string().nullable(),
   lastError: z.string().nullable(),
@@ -331,6 +332,17 @@ export type TrafficConnectVercelRequest = z.infer<typeof trafficConnectVercelReq
 export const cloudflareTrafficDeliveryModeSchema = z.enum(['direct-push', 'queue-pull'])
 export type CloudflareTrafficDeliveryMode = z.infer<typeof cloudflareTrafficDeliveryModeSchema>
 export const CloudflareTrafficDeliveryModes = cloudflareTrafficDeliveryModeSchema.enum
+
+/**
+ * Whether a Cloudflare Worker pushes a source's requests to Canonry, so nothing
+ * pulls them and no watermark says how far its traffic is complete. A missing
+ * mode is the legacy direct-push shape. Queue pull, and any future mode, is a
+ * pull source with a watermark like the others.
+ */
+export function isDirectPushSource(sourceType: string, deliveryMode: string | undefined): boolean {
+  return sourceType === TrafficSourceTypes.cloudflare
+    && (deliveryMode === undefined || deliveryMode === CloudflareTrafficDeliveryModes['direct-push'])
+}
 
 /** Cloudflare Queue names are 1-63 alphanumeric/dash characters with alphanumeric ends. */
 export const cloudflareQueueNameSchema = z.string().regex(
@@ -917,8 +929,9 @@ export function parseTrafficEventKindFilter(value: string): TrafficEventKind[] |
  * `kind` too, because the three kinds count different things. `agent` is the
  * bot ID on crawler and AI user-fetch rows and the AI product on AI-referral
  * rows; `path` is the fetched path, or the landing path on AI-referral rows.
+ * `verification` splits crawler and AI user-fetch rows; referrals carry none.
  */
-export const trafficEventGroupFieldSchema = z.enum(['agent', 'path', 'status', 'source'])
+export const trafficEventGroupFieldSchema = z.enum(['agent', 'operator', 'path', 'status', 'source', 'verification'])
 export type TrafficEventGroupField = z.infer<typeof trafficEventGroupFieldSchema>
 export const TrafficEventGroupFields = trafficEventGroupFieldSchema.enum
 
@@ -940,19 +953,78 @@ export function parseTrafficEventGroupBy(value: string): TrafficEventGroupField[
   return fields.length > 0 ? fields : null
 }
 
+/** What the events and pages reads' `status` filter accepts, for error messages. */
+export const TRAFFIC_EVENT_STATUS_FILTER_HINT = 'one or more (comma-separated) HTTP status codes (integers 0-599, where 0 is unobserved)'
+
+const HTTP_STATUS_TOKEN = /^(?:0|[1-9]\d{0,2})$/
+
+/**
+ * Reads a comma-separated list of HTTP status codes (0-599, where 0 means the
+ * source did not report a status). Returns each code once, in the order given,
+ * or null when the list is empty, has an empty member, or names a value outside
+ * 0-599. Routes, CLI and MCP tools share it.
+ */
+export function parseTrafficEventStatusFilter(value: string): number[] | null {
+  const statuses: number[] = []
+  const parts = value.split(',').map((part) => part.trim())
+  if (parts.length === 0 || parts.some((part) => part.length === 0)) return null
+  for (const part of parts) {
+    if (!HTTP_STATUS_TOKEN.test(part)) return null
+    const code = Number(part)
+    if (!Number.isInteger(code) || code < 0 || code > 599) return null
+    if (!statuses.includes(code)) statuses.push(code)
+  }
+  return statuses.length > 0 ? statuses : null
+}
+
+/** What the events read's `verification` filter accepts, for error messages. */
+export const TRAFFIC_EVENT_VERIFICATION_FILTER_HINT = `one or more (comma-separated) of: ${verificationStatusSchema.options.join(', ')}`
+
+/**
+ * Reads the events read's `verification` filter: a comma-separated list of
+ * verification states. Returns each once, in the order given, or null when the
+ * list is empty or a member is not a state. Routes, CLI and MCP tools share it.
+ */
+export function parseTrafficEventVerificationFilter(value: string): VerificationStatus[] | null {
+  const states: VerificationStatus[] = []
+  for (const member of value.split(',').map((part) => part.trim()).filter(Boolean)) {
+    const parsed = verificationStatusSchema.safeParse(member)
+    if (!parsed.success) return null
+    if (!states.includes(parsed.data)) states.push(parsed.data)
+  }
+  return states.length > 0 ? states : null
+}
+
 /** One total from the events read's `groupBy`, over the whole filtered window. */
 export const trafficEventGroupSchema = z.object({
   kind: trafficEventKindSchema,
   /** Present when grouped by agent: bot ID, or the AI product on AI-referral rows. */
   agent: z.string().optional(),
+  /** Present when grouped by operator: operator/company name, or social platform label on social-referral rows. */
+  operator: z.string().optional(),
   /** Present when grouped by path: fetched path, or the landing path on AI-referral rows. */
   path: z.string().optional(),
   /** Present when grouped by status. */
   status: z.number().int().optional(),
   /** Present when grouped by source. */
   sourceId: z.string().optional(),
+  /** Present on crawler and AI user-fetch groups when grouped by verification. Referral visits are people, so they carry none. */
+  verification: verificationStatusSchema.optional(),
   /** Sum of `hits` over the group's rows, the same count the detail rows carry. */
   hits: z.number().int().nonnegative(),
+  /**
+   * Countable landed arrivals for `ai-referral` and `social-referral` groups:
+   * excludes proven Location redirect hops and static subresource fetches,
+   * matching `totals.aiReferralLandedHits` and `totals.socialReferralLandedHits`.
+   * Present on referral groups only; `landedHits + redirectedHits <= hits`.
+   */
+  landedHits: z.number().int().nonnegative().optional(),
+  /**
+   * Referral hits answered with a Location redirect (hops, not arrivals),
+   * matching `totals.aiReferralRedirectedHits` and `totals.socialReferralRedirectedHits`.
+   * Present on referral groups only.
+   */
+  redirectedHits: z.number().int().nonnegative().optional(),
   /** Hourly detail rows in the group. */
   rows: z.number().int().nonnegative(),
   firstHour: z.string(),
@@ -1178,6 +1250,15 @@ export const trafficEventsResponseSchema = z.object({
     crawlerSegments: trafficCrawlerSegmentsSchema,
     aiUserFetchHits: z.number().int().nonnegative(),
     /**
+     * Requests in the window that claimed a user-triggered AI agent but were
+     * judged likely fake (secret or admin paths, or a user agent unlike the
+     * operator's published string). Read from `ai_user_fetch_likely_fake_hourly`;
+     * never included in `aiUserFetchHits`. Omitted when `path`, `pathClass` or
+     * `status` filters are active because the rollup stores no path or status
+     * column, and optional so a newer client reads an older API.
+     */
+    aiUserFetchLikelyFakeHits: z.number().int().nonnegative().optional(),
+    /**
      * Every AI-referral request in the window, whatever the server answered.
      * NOT a session count: use `aiReferralLandedHits` for anything presented
      * as sessions or visits. The three class buckets sum to the LANDED figure,
@@ -1222,6 +1303,14 @@ export const trafficEventsResponseSchema = z.object({
     path: z.string().nullable(),
     /** Bot ID, or AI product on AI-referral rows. */
     agent: z.string().nullable(),
+    /** Path classes kept when `pathClass` was passed (empty for `all`). Omitted when `pathClass` was not passed. */
+    pathClasses: z.array(trafficPathClassSchema).optional(),
+    /** HTTP status codes kept when `status` was passed. Omitted when `status` was not passed. */
+    statuses: z.array(z.number().int().min(0).max(599)).optional(),
+    /** Company kept when `operator` was passed. Omitted when it was not. */
+    operator: z.string().optional(),
+    /** Verification states kept when `verification` was passed. Omitted when it was not. */
+    verifications: z.array(verificationStatusSchema).optional(),
   }).optional(),
   eventRows: z.object({
     /** Total detail rows matching every filter, across all pages. */

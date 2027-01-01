@@ -9,7 +9,7 @@ it('carries Advanced report scope, market, provider, class, dates, revision and 
     measurementRevision: '3', measurementRunId: 'run-3',
   })).toEqual({ view: 'visibility', selection: {
     mode: 'auto', scope: 'property', scopeKey: 'hotel', marketKey: 'london', queryClass: 'non-brand', provider: 'openai',
-    model: 'model', location: 'none', from: '2026-09-01T00:00:00.000Z', to: '2026-09-20T00:00:00.000Z', revision: 3, runId: 'run-3', limit: 25,
+    model: 'model', location: 'none', from: '2026-09-01T00:00:00.000Z', to: '2026-09-20T00:00:00.000Z', revision: 3, runId: 'run-3', limit: 12,
   } })
 })
 
@@ -23,7 +23,7 @@ it('does not apply carried measurement filters to Property details or Agent Read
 })
 
 it('keeps Simple context project-wide and does not treat the run drawer as a measurement filter', () => {
-  expect(aeroViewFromLocation('/projects/demo', { runId: 'drawer-run' })).toEqual({ view: 'visibility', selection: { mode: 'auto', scope: 'project', queryClass: 'all', limit: 25 } })
+  expect(aeroViewFromLocation('/projects/demo', { runId: 'drawer-run' })).toEqual({ view: 'visibility', selection: { mode: 'auto', scope: 'project', queryClass: 'all', limit: 12 } })
 })
 
 
@@ -37,7 +37,11 @@ it('does not claim a research workspace displays carried measurement evidence', 
 
 
 it('uses only applied assignment filters for tracked queries', () => {
-  expect(aeroViewFromLocation('/projects/demo/queries', { measurementScope: 'property', measurementScopeKey: 'hotel', measurementMarketKey: 'london', measurementRunId: 'old-run', measurementProvider: 'openai', queryClass: 'branded' })).toEqual({ view: 'queries', selection: { mode: 'auto', scope: 'property', scopeKey: 'hotel', queryClass: 'branded', limit: 25 } })
+  const tracked = { view: 'queries', selection: { mode: 'auto', scope: 'property', scopeKey: 'hotel', queryClass: 'branded', limit: 12 } }
+  const property = { measurementScope: 'property', measurementScopeKey: 'hotel', queryClass: 'branded' }
+  expect(aeroViewFromLocation('/projects/demo/discovery', { ...property, queryWorkspace: 'tracked' })).toEqual(tracked)
+  expect(aeroViewFromLocation('/projects/demo/queries', { ...property, queryWorkspace: 'research' }, false)).toEqual(tracked)
+  expect(aeroViewFromLocation('/projects/demo/queries', { measurementScope: 'property', measurementScopeKey: 'hotel', measurementMarketKey: 'london', measurementRunId: 'old-run', measurementProvider: 'openai', queryClass: 'branded' })).toEqual(tracked)
 })
 
 it('carries the SEO profile, historical refresh and market-rankings drill-in independently of measurement filters', () => {

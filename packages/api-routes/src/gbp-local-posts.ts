@@ -345,7 +345,7 @@ export async function gbpLocalPostsRoutes(
       const settle = (diff: Pick<GbpReviewReplyReceipt, 'status' | 'updateTime'> | { status: 'rejected' }) => {
         try {
           if (claimAuditLog(app.db, key + ':result', {
-            ...audit, action: 'gbp.review-reply-' + diff.status, diff,
+            ...audit, action: `gbp.review-reply-${diff.status}`, diff,
           })) return
         } catch {
           // The provider call might have succeeded even if its receipt could not be saved.

@@ -63,6 +63,7 @@ import { queryTrackingRoutes } from './query-tracking.js'
 import { applyRoutes } from './apply.js'
 import type { ApplyRoutesOptions } from './apply.js'
 import { historyRoutes } from './history.js'
+import { projectNotesRoutes } from './project-notes.js'
 import { analyticsRoutes } from './analytics.js'
 import { intelligenceRoutes } from './intelligence.js'
 import { trafficAnalyticsRoutes } from './traffic-analytics.js'
@@ -300,6 +301,8 @@ export interface ApiRoutesOptions {
   getProviderConnections?: SettingsRoutesOptions['getProviderConnections']
   onProviderSettingsUpdate?: SettingsRoutesOptions['onProviderSettingsUpdate']
   onProviderDisconnect?: SettingsRoutesOptions['onProviderDisconnect']
+  getSeoSettings?: SettingsRoutesOptions['getSeoSettings']
+  onSeoSettingsUpdate?: SettingsRoutesOptions['onSeoSettingsUpdate']
   /** Reload the execution host's provider configuration without restarting it. */
   onProviderReload?: SettingsRoutesOptions['onProviderReload']
   /** Run a saved provider connection's healthcheck now (a live provider call). Absent: tests answer NOT_IMPLEMENTED. */
@@ -830,6 +833,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       googleConnectionStore: opts.googleConnectionStore,
     } satisfies ApplyRoutesOptions)
     await api.register(historyRoutes)
+    await api.register(projectNotesRoutes)
     await api.register(analyticsRoutes)
     await api.register(intelligenceRoutes)
     await api.register(trafficAnalyticsRoutes)
@@ -860,6 +864,8 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       getProviderConnections: opts.getProviderConnections,
       onProviderSettingsUpdate: opts.onProviderSettingsUpdate,
       onProviderDisconnect: opts.onProviderDisconnect,
+      getSeoSettings: opts.getSeoSettings,
+      onSeoSettingsUpdate: opts.onSeoSettingsUpdate,
       onProviderReload: opts.onProviderReload,
       onProviderTest: opts.onProviderTest,
       providerTestTimeoutMs: opts.providerTestTimeoutMs,
@@ -974,6 +980,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       routePrefix: opts.routePrefix,
     } satisfies CDPRoutesOptions)
     await api.register(ga4Routes, {
+      googleStateSecret: opts.googleStateSecret,
       ga4CredentialStore: opts.ga4CredentialStore,
       googleConnectionStore: opts.googleConnectionStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
@@ -1143,6 +1150,7 @@ export { registerResponseCompression } from './compression.js'
 export { anyUsersExist, cookieIsSecure, createCredentialChecker, createUserSession, hashSessionToken, LoginAttemptLimiter, parseCookieHeader, resolveUserSession, serializeUserSessionCookie, USER_SESSION_COOKIE_NAME, USER_SESSION_TTL_MS } from './user-session.js'
 export type { UserSessionCookieOptions } from './user-session.js'
 export { narrowKeyRefused, requireAdminSession, requireBroadInstanceKey, requireInstanceAdministrator, isInstanceAdministrator, requirePaidReadScope, requireResearchGrant } from './auth.js'
+export type { HostTrust } from './auth.js'
 export { assertSameOriginWrite, assertCookieWriteOrigin, FOREIGN_ORIGIN_MESSAGE } from './same-origin.js'
 // How a host decides which proxy hops may be believed about who is calling.
 export { resolveTrustProxy, resolveCallerKey, hasForwardedHeaders, hasProxyHeaders } from './trust-proxy.js'
@@ -1150,6 +1158,7 @@ export { resolveTrustProxy, resolveCallerKey, hasForwardedHeaders, hasProxyHeade
 // reimplementing the derivation that `auth` verifies against.
 export { hashUserPassword, verifyUserPassword } from './user-password.js'
 export type { AuthPrincipal } from './auth.js'
+export { providerConnectionSettings } from './provider-settings-usage.js'
 export { hasActiveMeasurementPlan, queueRunIfProjectIdle } from './run-queue.js'
 export { evaluateRunFill, formatRunFill, newerFullSweep, queueRunFill, readRunCompleteness } from './run-fill.js'
 export { formatProviderBatchSummary, hasOutstandingProviderBatch, readRunProviderBatches, runHadProviderBatch } from './provider-batches.js'
@@ -1202,8 +1211,8 @@ export { auditFromRequest, notProbeRun, writeAuditLog } from './helpers.js'
 export { reconnectProject } from './helpers.js'
 // A spot check (a list of queries, or a slice of a plan) is never a whole sweep.
 export { isScopedRun, notScopedRun } from './run-scope.js'
-// The read-time mention of stored answers, null when never checked; the notifier compares two.
-export { snapshotMentionObserver } from './helpers.js'
+// The read-time mention of stored answers, null when never checked, and the place each counts at; the notifier compares two.
+export { answerPlace, snapshotMentionObserver } from './helpers.js'
 // Per-Property mention and citation changes of one Advanced sweep, read through the overview's rule.
 export { readAdvancedSignalTransitions, type AdvancedSignalTransition, type AdvancedSignalTransitions } from './advanced-signal-changes.js'
 // The class of each tracked query, as query lists report it.

@@ -235,6 +235,7 @@ test('copies each client’s plugin commands exactly as the README lists them', 
   fireEvent.click(screen.getByText('Local plugins and other MCP clients'))
   expect(screen.queryByRole('combobox', { name: 'Your client' })).toBeNull()
   for (const [index, button] of ['Copy Claude Code commands', 'Copy Codex commands', 'Copy MCP command'].entries()) {
+    fireEvent.click(screen.getByRole('tab', { name: ['Claude Code', 'Codex', 'Other MCP clients'][index]! }))
     fireEvent.click(screen.getByRole('button', { name: button }))
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(index + 1))
   }
@@ -437,5 +438,6 @@ test.each([
   await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
   expect(writeText.mock.calls[0]![0]).toContain(`existing Canonry instance: ${window.location.origin}\n`)
   expect(writeText.mock.calls[0]![0]).not.toContain('Help me set up Canonry')
+  fireEvent.click(screen.getByRole('tab', { name: 'Codex' }))
   expect(screen.getByRole('button', { name: 'Copy Codex commands' })).toBeTruthy()
 })

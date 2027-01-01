@@ -71,6 +71,10 @@ export interface CandidateQuery {
   /** Snapshots where a tracked competitor's brand was in the ANSWER TEXT. Never summed with the above. */
   competitorMentionCount: number
   recentMissRate: number
+  /** The answers behind both rates: those whose sources were checked, and those that cite us. Left out with none checked. */
+  citationAnswers?: { checked: number; citing: number }
+  /** The tracked competitor cited in the most answers, each answer counted once. Left out when none was. */
+  mostCitedCompetitor?: { domain: string; answers: number }
   ourGroundingUrls: GroundingUrlEvidence[]
   competitorGroundingUrls: GroundingUrlEvidence[]
   /**
@@ -228,6 +232,8 @@ export function buildContentTargetRows(input: OrchestratorInput): ContentTargetR
       existingAction: input.inProgressActions.get(targetRef) ?? null,
       winnabilityClass,
       winnability,
+      ...(cq.citationAnswers ? { citationAnswers: cq.citationAnswers } : {}),
+      ...(cq.mostCitedCompetitor ? { mostCitedCompetitor: cq.mostCitedCompetitor } : {}),
     })
   }
 
@@ -402,7 +408,7 @@ function pickTopCompetitor(
   }
 }
 
-function computeTargetRef(input: {
+export function computeTargetRef(input: {
   projectId: string
   query: string
   action: string

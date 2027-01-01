@@ -8,8 +8,13 @@ import type { VisibilityReportResponse } from '@canonry/canonry-contracts'
 import { parseVisibilitySelection, patchVisibilitySelection } from '../src/lib/measurement-view-url.js'
 import { VisibilityOverview, VisibilityResultsToolbar } from '../src/components/project/VisibilityTrendSection.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
+import { pinClockIn2026 } from './date-display.js'
+import { formatSweepInstant } from '../src/lib/format-helpers.js'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  delete window.__CANONRY_CONFIG__
+})
 
 const TOOLBAR = '.visibility-results-toolbar'
 const RATE = { numerator: 3, denominator: 4, rate: 0.75 }
@@ -121,6 +126,7 @@ it.each(['simple', 'advanced'] as const)('preserves concrete OpenRouter model id
 
 /** The page's composition with a URL held in state, exactly as ProjectPage patches it. */
 function renderOverview(initialSearch: Record<string, unknown>, extra: { fallback?: ReactNode; showUnmeasuredFallback?: boolean; trackingChangedAt?: string; nextSweepDate?: string } = {}) {
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true, renderToken: 'embed-token' } }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   function Harness() {
@@ -275,9 +281,29 @@ describe('URL-bound toolbar controls', () => {
     expect(tokenLabels()).toEqual(['Engine: Gemini'])
   })
 
+  it('shows a linked revision as saved until the operator removes it', async () => {
+    onTestFinished(mockFetch(url => {
+      const pinned = new URL(url).searchParams.get('revision') === '2'
+      const report = toolbarReport({ awaitingSweep: pinned })
+      report.populations[0]!.competitors = [{ domain: 'rival.example', answerCount: 4, mentionCoverage: RATE, citationCoverage: RATE }]
+      if (!pinned) {
+        report.selection.revision = 3
+        report.selection.measurement = { ...report.selection.measurement, measuredRevision: 3, activeRevision: 3 }
+      }
+      return jsonResponse(report)
+    }))
+    renderOverview({ queryClass: 'non-brand', measurementRevision: '2' })
+    expect(await screen.findByRole('heading', { name: 'Saved check' })).toBeTruthy()
+    expect(within(document.querySelector<HTMLElement>(TOOLBAR)!).getByText(/^Saved check ·/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Revision 2' }))
+    expect(await screen.findByRole('heading', { name: 'Latest check' })).toBeTruthy()
+    expect(filterTokens()).toEqual([])
+  })
+
   it('maps each visible token to exactly its own URL keys and returns focus to Filters', () => {
+    pinClockIn2026()
     const { onSelectionChange } = renderToolbar(FILTERED)
-    const labels = ['Engine: Gemini', 'Model: gpt-5', 'Requested search location: Portland, ME', 'Sep 1 to Sep 8, 2026 (UTC)', 'Results from: Sep 6, 2026']
+    const labels = ['Engine: Gemini', 'Model: gpt-5', 'Requested search location: Portland, ME', 'Sep 1 to Sep 8 (UTC)', 'Results from: Sep 6']
     const tokens = filterTokens()
     const button = filtersButton()
     expect(tokens.map(token => token.textContent)).toEqual(labels)
@@ -302,26 +328,28 @@ describe('URL-bound toolbar controls', () => {
 
   it.each([
     { filters: { measurementLocation: 'none' }, labels: ['No location requested'] },
-    { filters: { measurementFrom: '2026-09-01T00:00:00.000Z' }, labels: ['From Sep 1, 2026 (UTC)'] },
-    { filters: { measurementTo: '2026-09-08T23:59:59.999Z' }, labels: ['Through Sep 8, 2026 (UTC)'] },
-    { filters: { measurementFrom: '2025-12-28T00:00:00.000Z', measurementTo: '2026-01-04T23:59:59.999Z' }, labels: ['Dec 28, 2025 to Jan 4, 2026 (UTC)'] },
+    { filters: { measurementFrom: '2026-09-01T00:00:00.000Z' }, labels: ['From Sep 1 (UTC)'] },
+    { filters: { measurementTo: '2026-09-08T23:59:59.999Z' }, labels: ['Through Sep 8 (UTC)'] },
+    { filters: { measurementFrom: '2025-12-28T00:00:00.000Z', measurementTo: '2026-01-04T23:59:59.999Z' }, labels: ['Dec 28, 2025 to Jan 4 (UTC)'] },
   ])('labels $filters as $labels', ({ filters, labels }) => {
+    pinClockIn2026()
     renderToolbar({ queryClass: 'non-brand', ...filters })
     expect(tokenLabels()).toEqual(labels)
     expect(filtersButton().textContent).toBe('Filters · 1')
   })
 
   it('names a pinned sweep by its trend date once the displayed report includes it', () => {
+    pinClockIn2026()
     const selection = parseVisibilitySelection({ queryClass: 'non-brand', measurementRunId: 'run-1' })
     const { rerender } = render(<VisibilityResultsToolbar report={toolbarReport({ trendRuns: ['run-2'] })} selection={selection} onSelectionChange={() => {}} />)
     expect(tokenLabels()).toEqual(['Results from: selected check'])
     expect(filtersButton().textContent).toBe('Filters · 1')
     rerender(<VisibilityResultsToolbar report={toolbarReport({ trendRuns: ['run-1'] })} selection={selection} onSelectionChange={() => {}} />)
-    expect(tokenLabels()).toEqual(['Results from: Sep 6, 2026'])
+    expect(tokenLabels()).toEqual(['Results from: Sep 6'])
   })
 
   it('Clear filters removes every filter but keeps scope, market, class, the queries workspace and the drawer run', () => {
-    const initial = { ...FILTERED, measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'branded', queryWorkspace: 'tracked', runId: 'drawer-run', tab: 'overview' }
+    const initial = { ...FILTERED, measurementRevision: '2', measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'branded', queryWorkspace: 'tracked', runId: 'drawer-run', tab: 'overview' }
     const patches: Array<Record<string, unknown>> = []
     let current: Record<string, unknown> = initial
     function Harness() {
@@ -337,7 +365,7 @@ describe('URL-bound toolbar controls', () => {
     expect(clear.disabled).toBe(false)
     fireEvent.click(clear)
 
-    expect(patches).toStrictEqual([{ measurementProvider: undefined, measurementModel: undefined, measurementLocation: undefined, measurementFrom: undefined, measurementTo: undefined, measurementRunId: undefined }])
+    expect(patches).toStrictEqual([{ measurementProvider: undefined, measurementModel: undefined, measurementLocation: undefined, measurementFrom: undefined, measurementTo: undefined, measurementRunId: undefined, measurementRevision: undefined }])
     expect(patches.some(patch => 'runId' in patch)).toBe(false)
     expect(Object.fromEntries(Object.entries(current).filter(([, value]) => value !== undefined))).toStrictEqual({
       measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'branded', queryWorkspace: 'tracked', runId: 'drawer-run', tab: 'overview',
@@ -395,19 +423,19 @@ describe('URL-bound toolbar controls', () => {
     ['partial', 'Partial'],
     ['not-measured', 'Not measured'],
   ] as const)('shows Query type from the URL and the %s run state from the displayed report', (measurement, badge) => {
+    pinClockIn2026()
     const { onSelectionChange } = renderToolbar({ queryClass: 'branded' }, toolbarReport({ measurement }))
     const toolbar = document.querySelector<HTMLElement>(TOOLBAR)!
-    const queryType = within(toolbar).getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement
-    expect(within(toolbar).getByText('Query type', { selector: 'span' })).toBeTruthy()
-    expect([...queryType.options].map(option => [option.value, option.text])).toEqual([['non-brand', 'Non-brand'], ['branded', 'Branded'], ['unknown', 'Unclassified']])
+    const queryType = within(within(toolbar).getByRole('radiogroup', { name: 'Query type' }))
+    expect(queryType.getAllByRole('radio').map(option => option.textContent)).toEqual(['Non-brand', 'Branded', 'Unclassified'])
     // The displayed report is non-brand; the URL still decides the control.
-    expect(queryType.value).toBe('branded')
+    expect(queryType.getByRole('radio', { checked: true }).textContent).toBe('Branded')
     expect(within(toolbar).getByText(badge)).toBeTruthy()
     if (measurement === 'not-measured') expect(toolbar.textContent).not.toContain('2026')
-    else expect(within(toolbar).getByText('Sep 13, 2026')).toBeTruthy()
+    else expect(within(toolbar).getByText('Sep 13')).toBeTruthy()
     expect(toolbar.textContent).not.toMatch(/\d{1,2}:\d{2}/)
 
-    fireEvent.change(queryType, { target: { value: 'unknown' } })
+    fireEvent.click(queryType.getByRole('radio', { name: 'Unclassified' }))
     expect(onSelectionChange.mock.calls).toStrictEqual([[{ queryClass: 'unknown', measurementQueryKey: undefined }]])
   })
 
@@ -417,8 +445,16 @@ describe('URL-bound toolbar controls', () => {
       population.summary.queryCount = 0
       population.trend = population.trend.map(point => ({ ...point, queryCount: 0 }))
     }
-    renderToolbar({}, report)
-    expect((screen.getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement).value).toBe('unknown')
+    const { onSelectionChange } = renderToolbar({ measurementQueryKey: 'saved-query' }, report)
+    const types = within(screen.getByRole('radiogroup', { name: 'Query type' }))
+    const current = types.getByRole('radio', { checked: true })
+    expect(current.textContent).toBe('Unclassified')
+    // A redundant URL patch would discard the open answer.
+    fireEvent.click(current)
+    fireEvent.keyDown(current, { key: 'End' })
+    expect(onSelectionChange).not.toHaveBeenCalled()
+    fireEvent.click(types.getByRole('radio', { name: 'Non-brand' }))
+    expect(onSelectionChange.mock.calls).toStrictEqual([[{ queryClass: 'non-brand', measurementQueryKey: undefined }]])
   })
 
   it('keeps each URL value selectable when the displayed report does not list it', () => {
@@ -434,7 +470,7 @@ describe('URL-bound toolbar controls', () => {
     expect(control('AI model')).toEqual({ value: 'claude-sonnet', options: [['', 'All models'], ['claude-sonnet', 'claude-sonnet']] })
     expect(control('Results from')).toEqual({
       value: 'run-9',
-      options: [['', 'Latest saved check'], ...[...TREND_RUNS].reverse().map(point => [point.runId, new Date(point.createdAt).toLocaleString()]), ['run-9', 'Selected check']],
+      options: [['', 'Latest saved check'], ...[...TREND_RUNS].reverse().map(point => [point.runId, formatSweepInstant(point.createdAt)]), ['run-9', 'Selected check']],
     })
   })
 

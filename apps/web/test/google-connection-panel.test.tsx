@@ -19,6 +19,7 @@ afterEach(() => { cleanup(); restore(); vi.restoreAllMocks(); vi.unstubAllGlobal
 /** A saved install whose Google sign-in finishes when the test says so. */
 function install(google: { configured: boolean; builtInSources?: string[] }, signIns: Array<{ project: string; websites: string[] }> = []) {
   const state = { signedIn: false, property: null as string | null }
+  const revision = () => `${state.signedIn} ${state.property}`
   const requests: string[] = []
   restore = mockFetch((url, init) => {
     const path = new URL(url, 'http://localhost').pathname
@@ -32,15 +33,20 @@ function install(google: { configured: boolean; builtInSources?: string[] }, sig
         state.signedIn = true
         return jsonResponse({ id: 'ga', domain: 'test.example', connectionType: 'ga4', propertyId: null, scopes: [], createdAt: '2026-12-31', updatedAt: '2026-12-31' })
       case 'GET projects/test/google/connections': return jsonResponse(state.signedIn ? [{ id: 'ga', domain: 'test.example', connectionType: 'ga4', propertyId: state.property, scopes: [], googleApp: 'canonry', createdAt: '2026-12-30', updatedAt: '2026-12-30' }] : [])
-      case 'GET projects/test/ga/status': return jsonResponse({ connected: state.property !== null, propertyId: state.property, clientEmail: null, lastSyncedAt: null })
+      case 'GET projects/test/ga/status': return jsonResponse({ connected: state.property !== null, propertyId: state.property, clientEmail: null, lastSyncedAt: null, revision: revision() })
       case 'POST projects/test/google/connect': return jsonResponse({ authUrl: 'https://connect.canonry.ai/google/start?source=ga4', redirectUri: `${window.location.origin}/api/v1/google/callback` })
       case 'GET projects/test/ga/properties': return jsonResponse({ properties: [
         { propertyId: '9', displayName: 'Another site', accountName: 'Example' },
         { propertyId: '1234', displayName: 'www.test.example', accountName: 'Example' },
       ] })
-      case 'POST projects/test/ga/connect':
-        state.property = (JSON.parse(String(init?.body)) as { propertyId: string }).propertyId
+      case 'POST projects/test/ga/connect': {
+        const { propertyId, expectedRevision } = JSON.parse(String(init?.body)) as { propertyId: string; expectedRevision?: string }
+        if (expectedRevision !== undefined && expectedRevision !== revision()) {
+          return jsonResponse({ error: { code: 'CONFLICT', message: 'The GA4 connection changed.', details: { reason: 'ga4-connection-changed' } } }, 409)
+        }
+        state.property = propertyId
         return jsonResponse({ connected: true, propertyId: state.property, authMethod: 'oauth' })
+      }
       case 'GET projects/test/runs': return jsonResponse([])
       case 'POST projects/test/ga/sync': return jsonResponse({ id: 'queued' })
       default: throw new Error('Unexpected fetch: ' + request)
@@ -98,6 +104,32 @@ test('the Google account of another website leads straight to the property, with
   expect(screen.queryByRole('combobox', { name: 'Already connected' })).toBeNull()
   expect(window.open).not.toHaveBeenCalled()
   expect(requests.filter(request => request.startsWith('POST '))).toEqual(['POST projects/test/google/connections/ga4/reuse'])
+})
+
+test('a property someone else connected meanwhile is shown, never replaced or synced', async () => {
+  const { state, requests } = install({ configured: true })
+  renderPanel()
+  await screen.findByRole('button', { name: 'Sign in with Google for Google Analytics' })
+  fireEvent.click(screen.getByText(/your own Google Cloud project/, { selector: 'summary' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Add key file' }))
+  fireEvent.change(screen.getByLabelText('Analytics property ID'), { target: { value: '1234' } })
+  const key = new File([JSON.stringify({ client_email: 'reader@example.com', private_key: 'made-up' })], 'key.json', { type: 'application/json' })
+  fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [key] } })
+  await screen.findByText('key.json')
+  // Someone signs in elsewhere. This page has not read it yet.
+  state.signedIn = true
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect Analytics' }).disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Connect Analytics' }))
+  // The refusal brings the saved state, so the same page offers the sign-in's own next step.
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose property' }))
+  await waitFor(() => expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Google Analytics property' }).value).toBe('1234'))
+  state.property = '555'
+  fireEvent.click(screen.getByRole('button', { name: 'Connect and sync' }))
+
+  expect(await screen.findByText(/Property 555/)).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toBe('The GA4 connection changed.')
+  expect(state.property).toBe('555')
+  expect(requests.filter(request => request.startsWith('POST '))).toEqual(['POST projects/test/ga/connect', 'POST projects/test/ga/connect'])
 })
 
 test('without the one-click sign-in, the ways to set it up yourself are open', async () => {

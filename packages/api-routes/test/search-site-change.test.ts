@@ -196,7 +196,7 @@ describe('stored evidence after selecting a search property', () => {
     const sqlite = db.$client
     const act = operator(app)
     const engines = {
-      google: ['gsc_search_data', 'gsc_daily_totals', 'gsc_query_daily_totals', 'gsc_url_inspections', 'gsc_coverage_snapshots', 'gsc_sitemaps', 'gsc_data_watermarks', 'gsc_surface_daily_totals', 'gsc_surface_coverage', 'gsc_ai_page_months', 'gsc_ai_page_reads'],
+      google: ['gsc_search_data', 'gsc_daily_totals', 'gsc_report_breakdowns', 'gsc_query_daily_totals', 'gsc_url_inspections', 'gsc_coverage_snapshots', 'gsc_sitemaps', 'gsc_data_watermarks', 'gsc_surface_daily_totals', 'gsc_surface_coverage', 'gsc_ai_page_months', 'gsc_ai_page_reads'],
       bing: ['bing_url_inspections', 'bing_traffic_daily', 'bing_keyword_stats', 'bing_query_stats', 'bing_page_stats', 'bing_crawl_stats', 'bing_coverage_snapshots', 'bing_site_snapshots', 'bing_sitemaps', 'bing_link_syncs', 'bing_linked_pages', 'bing_inbound_links'],
     }
     // Fill every column by type, so a column or table that does not survive the trip shows up here.
