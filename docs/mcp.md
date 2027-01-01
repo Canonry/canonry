@@ -817,11 +817,14 @@ Any credential that can read the project can use it.
 `saved` with a null `startDate` means that the days you asked for are outside the saved ones.
 `canonry_gsc_performance_daily` carries the web part of these figures as `generativeAi`, beside the site's own.
 
+To compare months, call `canonry_gsc_surfaces`, which also covers Google News, News, image and video search,
+or `canonry_gsc_ai_pages` for each page, the ones that lost the most first with `sort: "lost"`.
+
 ### Live and platform Search Console reports
 
 Call `canonry_gsc_report` with `project`, `startDate` and `endDate` (inclusive Pacific dates).
 It reads finalized data directly from Google, by date for web generative AI by default.
-Use it for a social or video profile, for search types that a sync does not save, and before the first sync.
+Use it for a social or video profile, for the pages of News, image and video search, and before the first sync.
 For a profile, pass the exact `sc-creator-profile:` value in `siteUrl`
 from `canonry_gsc_properties`. The connected website and saved history stay unchanged.
 Both tools require full-instance administrator access.

@@ -6535,41 +6535,39 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
   },
   {
     version: 253,
-    name: 'gsc-report-days',
+    name: 'gsc-report-details',
+    // No backfill: the next sync reads what Google still keeps.
     statements: [
-      `CREATE TABLE IF NOT EXISTS gsc_report_days (
-        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-        scope TEXT NOT NULL,
-        search_type TEXT NOT NULL,
-        date TEXT NOT NULL,
-        clicks INTEGER NOT NULL,
-        impressions INTEGER NOT NULL,
-        position REAL,
-        aggregation TEXT,
-        created_at TEXT NOT NULL,
-        PRIMARY KEY (project_id, scope, search_type, date)
-      ) WITHOUT ROWID`,
       `CREATE TABLE IF NOT EXISTS gsc_report_breakdowns (
         project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         scope TEXT NOT NULL,
-        search_type TEXT NOT NULL,
+        type TEXT NOT NULL,
         dimension TEXT NOT NULL,
         date TEXT NOT NULL,
         value TEXT NOT NULL,
         clicks INTEGER NOT NULL,
         impressions INTEGER NOT NULL,
         position REAL,
-        PRIMARY KEY (project_id, scope, search_type, dimension, date, value)
+        PRIMARY KEY (project_id, scope, type, dimension, date, value)
       ) WITHOUT ROWID`,
     ],
+    run: (db) => {
+      // A database that opened an earlier v8 preview can be past v249 without its tables.
+      // v255 then makes them and runs this again.
+      if (!tableExists(db, 'gsc_surface_coverage')) return
+      runStatements(db, [
+        'ALTER TABLE gsc_surface_daily_totals ADD COLUMN position REAL',
+        'ALTER TABLE gsc_surface_daily_totals ADD COLUMN aggregation TEXT',
+        'ALTER TABLE gsc_surface_coverage ADD COLUMN detailed_from TEXT',
+        'ALTER TABLE gsc_surface_coverage ADD COLUMN detailed_through TEXT',
+      ])
+    },
   },
   {
     version: 254,
-    name: 'drop-gsc-ai-daily-totals',
-    // An earlier table for v253's report, which only v8 previews had. Its days are not
-    // copied: a saved day stands for its pages, countries and devices too, so the next
-    // sync reads them all.
-    statements: [`DROP TABLE IF EXISTS gsc_ai_daily_totals`],
+    name: 'v8-preview-report-days',
+    statements: [],
+    run: moveV8PreviewReportDays,
   },
   {
     version: 255,
@@ -7547,6 +7545,36 @@ export interface LegacyGa4ConnectionRow {
 export interface LegacyCredentialRows {
   google: LegacyGoogleConnectionRow[]
   ga4: LegacyGa4ConnectionRow[]
+}
+
+/**
+ * Only v8 previews had `gsc_report_days`, with a row for every day read, zeros too, and before it
+ * `gsc_ai_daily_totals`. The days move to v249's tables, so nothing has to be read from Google
+ * again. Days before the site's first web search impression stay out, because it may not have been
+ * in Search Console yet, and so does a report with a day missing: the next sync reads it whole.
+ */
+function moveV8PreviewReportDays(db: MigrationDb): void {
+  if (columnExists(db, 'gsc_report_breakdowns', 'search_type')) {
+    runStatements(db, [
+      'ALTER TABLE gsc_report_breakdowns RENAME COLUMN search_type TO type',
+      // Rows put away for another site name their columns.
+      `UPDATE archived_connection_history SET columns = REPLACE(columns, '"search_type"', '"type"') WHERE table_name = 'gsc_report_breakdowns'`,
+    ])
+  }
+  if (tableExists(db, 'gsc_report_days') && columnExists(db, 'gsc_surface_coverage', 'detailed_from')) {
+    runStatements(db, [
+      `INSERT OR IGNORE INTO gsc_surface_daily_totals (project_id, scope, type, date, clicks, impressions, position, aggregation)
+        SELECT project_id, scope, search_type, date, clicks, impressions, position, aggregation FROM gsc_report_days WHERE impressions > 0`,
+      `INSERT OR IGNORE INTO gsc_surface_coverage (project_id, scope, type, covered_from, covered_through, synced_at, detailed_from, detailed_through)
+        SELECT project_id, scope, search_type, MIN(date), MAX(date), MAX(created_at), MIN(date), MAX(date)
+        FROM gsc_report_days AS day
+        WHERE date >= (SELECT MIN(date) FROM gsc_report_days WHERE project_id = day.project_id AND scope = 'overall' AND search_type = 'web' AND impressions > 0)
+        GROUP BY project_id, scope, search_type
+        HAVING COUNT(*) = julianday(MAX(date)) - julianday(MIN(date)) + 1`,
+      'DROP TABLE gsc_report_days',
+    ])
+  }
+  runStatements(db, ['DROP TABLE IF EXISTS gsc_ai_daily_totals'])
 }
 
 function columnExists(db: MigrationDb, table: string, column: string): boolean {

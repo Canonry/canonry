@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, createClient, gscDailyTotals, gscQueryDailyTotals, gscReportBreakdowns, gscReportDays, gscSearchData, gscSitemaps, projects, runs,
+  apiKeys, createClient, gscDailyTotals, gscQueryDailyTotals, gscReportBreakdowns, gscSearchData, gscSitemaps, gscSurfaceCoverage, projects, runs,
 } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey, type ApiRoutesOptions } from '@canonry/canonry-api-routes'
 import type { GscSearchAnalyticsRow, GscSitemap } from '@canonry/canonry-integration-google'
@@ -148,10 +148,6 @@ async function callSync(args: Record<string, unknown>) {
 }
 
 describe('canonry_gsc_sync through the real API route', () => {
-  /** What a sync says of the AI performance reports: all 194 days since May 18, or null for the one Google did not give. */
-  const aiPerformance = (missing?: string) => ['web', 'webMultimodal', 'discover'].flatMap(type =>
-    ['generativeAi', 'overall'].map(scope => ({ scope, type, days: `${scope} ${type}` === missing ? null : 194 })))
-
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(NOW))
@@ -186,7 +182,7 @@ describe('canonry_gsc_sync through the real API route', () => {
 
     expect(isError).toBe(false)
     // 7 days plus Google's 3-day reporting lag, ending today on its calendar.
-    const summary = { type: 'gsc', days: 7, startDate: '2026-11-20', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, aiPerformance: aiPerformance(), sitemaps: 2, surfaceDays: 2, dataThroughDate: '2026-11-27' }
+    const summary = { type: 'gsc', days: 7, startDate: '2026-11-20', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, sitemaps: 2, surfaceDays: 10, dataThroughDate: '2026-11-27' }
     expect(body).toEqual({
       id: expect.any(String), projectId: 'proj-harborline', kind: 'gsc-sync', status: 'completed', trigger: 'manual',
       createdAt: NOW, startedAt: NOW, finishedAt: NOW, syncSummary: summary,
@@ -204,20 +200,18 @@ describe('canonry_gsc_sync through the real API route', () => {
     expect(db.select().from(runs).where(eq(runs.id, runId)).get()?.syncSummary).toEqual(summary)
     expect(db.select().from(gscSearchData).where(eq(gscSearchData.syncRunId, runId)).all()).toHaveLength(3)
     expect(db.select().from(gscDailyTotals).all()).toHaveLength(2)
-    // The AI figures and all traffic of three search types. Discover has no devices.
-    expect(db.select().from(gscReportDays).all()).toHaveLength(6 * 194)
+    // One day of each report, and the parts of the AI figures and of all traffic of three search types. Discover has no devices.
     expect(db.select().from(gscReportBreakdowns).all()).toHaveLength(2 * (3 + 3 + 2))
+    expect(db.select().from(gscSurfaceCoverage).all().map(row => [row.coveredThrough, row.detailedThrough]).sort())
+      .toEqual([...Array(4).fill(['2026-11-27', null]), ...Array(6).fill(['2026-11-27', '2026-11-27'])].sort())
     expect(db.select().from(gscQueryDailyTotals).where(eq(gscQueryDailyTotals.syncRunId, runId)).all()).toHaveLength(2)
     expect(db.select().from(gscSitemaps).where(eq(gscSitemaps.syncRunId, runId)).all()).toHaveLength(2)
   })
 
-  it('reports an unreadable sitemap list and an unreadable AI performance report as null and keeps the sync completed', async () => {
+  it('reports unreadable Google reports and an unreadable sitemap list as null and keeps the sync completed', async () => {
     await start(true)
     googleAnswers()
-    fetchGscReportMock.mockImplementation(async (_token, _property, { scope, type }) => {
-      if (`${scope} ${type}` === 'overall web') throw new google.GoogleApiError('Search Console returned 503', 503)
-      return {}
-    })
+    fetchGscReportMock.mockRejectedValue(new google.GoogleApiError('Search Console returned 503', 503))
     listSitemapsMock.mockRejectedValue(new Error('Search Console sitemaps.list returned 503'))
 
     const { isError, body } = await callSync({ full: true })
@@ -226,7 +220,7 @@ describe('canonry_gsc_sync through the real API route', () => {
     // A full sync asks for the 480 days Search Console keeps.
     expect(body).toMatchObject({
       status: 'completed',
-      syncSummary: { type: 'gsc', days: 480, startDate: '2025-08-04', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, aiPerformance: aiPerformance('overall web'), sitemaps: null, surfaceDays: 2, dataThroughDate: '2026-11-27' },
+      syncSummary: { type: 'gsc', days: 480, startDate: '2025-08-04', endDate: '2026-11-30', searchRows: 3, dailyTotals: 2, queryTotals: 2, sitemaps: null, surfaceDays: null, dataThroughDate: '2026-11-27' },
     })
   })
 

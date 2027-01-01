@@ -6425,11 +6425,6 @@ export type ProjectOverviews = Array<{
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
-                aiPerformance?: Array<{
-                    scope: 'generativeAi' | 'overall';
-                    type: 'web' | 'webMultimodal' | 'discover';
-                    days: number | null;
-                }>;
                 sitemaps: number | null;
                 surfaceDays?: number | null;
                 dataThroughDate: string | null;
@@ -13373,11 +13368,6 @@ export type LatestProjectRunDto = {
             searchRows: number;
             dailyTotals: number;
             queryTotals: number;
-            aiPerformance?: Array<{
-                scope: 'generativeAi' | 'overall';
-                type: 'web' | 'webMultimodal' | 'discover';
-                days: number | null;
-            }>;
             sitemaps: number | null;
             surfaceDays?: number | null;
             dataThroughDate: string | null;
@@ -13758,11 +13748,6 @@ export type TriggerAllRunsResponse = Array<{
         searchRows: number;
         dailyTotals: number;
         queryTotals: number;
-        aiPerformance?: Array<{
-            scope: 'generativeAi' | 'overall';
-            type: 'web' | 'webMultimodal' | 'discover';
-            days: number | null;
-        }>;
         sitemaps: number | null;
         surfaceDays?: number | null;
         dataThroughDate: string | null;
@@ -18915,11 +18900,6 @@ export type ProjectOverviewDto = {
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
-                aiPerformance?: Array<{
-                    scope: 'generativeAi' | 'overall';
-                    type: 'web' | 'webMultimodal' | 'discover';
-                    days: number | null;
-                }>;
                 sitemaps: number | null;
                 surfaceDays?: number | null;
                 dataThroughDate: string | null;
@@ -21051,11 +21031,6 @@ export type RunDetailDto = {
         searchRows: number;
         dailyTotals: number;
         queryTotals: number;
-        aiPerformance?: Array<{
-            scope: 'generativeAi' | 'overall';
-            type: 'web' | 'webMultimodal' | 'discover';
-            days: number | null;
-        }>;
         sitemaps: number | null;
         surfaceDays?: number | null;
         dataThroughDate: string | null;
@@ -21447,11 +21422,6 @@ export type RunDto = {
         searchRows: number;
         dailyTotals: number;
         queryTotals: number;
-        aiPerformance?: Array<{
-            scope: 'generativeAi' | 'overall';
-            type: 'web' | 'webMultimodal' | 'discover';
-            days: number | null;
-        }>;
         sitemaps: number | null;
         surfaceDays?: number | null;
         dataThroughDate: string | null;
@@ -21571,11 +21541,6 @@ export type RunsAttentionDto = {
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
-                aiPerformance?: Array<{
-                    scope: 'generativeAi' | 'overall';
-                    type: 'web' | 'webMultimodal' | 'discover';
-                    days: number | null;
-                }>;
                 sitemaps: number | null;
                 surfaceDays?: number | null;
                 dataThroughDate: string | null;
@@ -24693,11 +24658,6 @@ export type TrafficSourceDetailDto = {
             searchRows: number;
             dailyTotals: number;
             queryTotals: number;
-            aiPerformance?: Array<{
-                scope: 'generativeAi' | 'overall';
-                type: 'web' | 'webMultimodal' | 'discover';
-                days: number | null;
-            }>;
             sitemaps: number | null;
             surfaceDays?: number | null;
             dataThroughDate: string | null;
@@ -24892,11 +24852,6 @@ export type TrafficStatusResponse = {
                 searchRows: number;
                 dailyTotals: number;
                 queryTotals: number;
-                aiPerformance?: Array<{
-                    scope: 'generativeAi' | 'overall';
-                    type: 'web' | 'webMultimodal' | 'discover';
-                    days: number | null;
-                }>;
                 sitemaps: number | null;
                 surfaceDays?: number | null;
                 dataThroughDate: string | null;

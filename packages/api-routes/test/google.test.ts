@@ -7,7 +7,7 @@ import Fastify from 'fastify'
 import { and, eq, lt } from 'drizzle-orm'
 import { enablePage, googleApiOff, INDEXING_API, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { createClient, apiKeys, projects, users, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscReportDays, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
+import { createClient, apiKeys, projects, users, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscSearchData, gscDailyTotals, gscDataWatermarks, gscSurfaceCoverage, gscSurfaceDailyTotals } from '@canonry/canonry-db'
 import { AppError, formatPercent, googleOAuthStartResponseSchema, gscCoverageSummaryDtoSchema, gscSubmitSitemapsResponseDtoSchema, indexingRequestResponseDtoSchema, RatioUnits, type GscCoverageSummaryDto, type GscPerformanceDailyDto } from '@canonry/canonry-contracts'
 import * as googleIntegration from '@canonry/canonry-integration-google'
 import { googleOAuthSuccessHtml, googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
@@ -2326,9 +2326,15 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance/daily', () =>
     const day = (d: number) => `2026-07-${String(d).padStart(2, '0')}`
     const all = (d: number) => context.db.insert(gscDailyTotals)
       .values({ id: crypto.randomUUID(), projectId, date: day(d), clicks: 10, impressions: 100, position: '5', createdAt: now }).run()
-    const report = (d: number, clicks: number, impressions: number, key: Partial<typeof gscReportDays.$inferInsert> = {}) => context.db.insert(gscReportDays)
-      .values({ projectId, scope: 'generativeAi', searchType: 'web', date: day(d), clicks, impressions, createdAt: now, ...key }).run()
-    const ai = (d: number, clicks: number, impressions: number) => report(d, clicks, impressions)
+    type Key = Partial<Pick<typeof gscSurfaceCoverage.$inferInsert, 'projectId' | 'scope' | 'type'>>
+    const report = (d: number, clicks: number, impressions: number, key: Key = {}) => context.db.insert(gscSurfaceDailyTotals)
+      .values({ projectId, scope: 'generativeAi', type: 'web', date: day(d), clicks, impressions, ...key }).run()
+    /** The days of a report that syncs have read. */
+    const covers = (from: number, through: number, key: Key = {}) => {
+      const range = { coveredFrom: day(from), coveredThrough: day(through), syncedAt: now }
+      context.db.insert(gscSurfaceCoverage).values({ projectId, scope: 'generativeAi', type: 'web', ...key, ...range })
+        .onConflictDoUpdate({ target: [gscSurfaceCoverage.projectId, gscSurfaceCoverage.scope, gscSurfaceCoverage.type], set: range }).run()
+    }
     const performance = async (query: string) =>
       (await context.app.inject({ url: `/projects/perf/google/gsc/performance/daily?${query}` })).json<GscPerformanceDailyDto>()
     const read = (startDate: string, endDate: string) => performance(`startDate=${startDate}&endDate=${endDate}`)
@@ -2340,14 +2346,16 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance/daily', () =>
     }).run()
     for (let d = 1; d <= 9; d++) all(d)
     // Another project's figures, this one's from Discover, and all of its web traffic are not its AI features in web search.
-    for (const key of [{ projectId: 'other' }, { searchType: 'discover' }, { scope: 'overall' }] as const) {
+    for (const key of [{ projectId: 'other' }, { type: 'discover' }, { scope: 'overall' }] as const) {
       for (let d = 1; d <= 9; d++) report(d, 50, 900, key)
+      covers(1, 9, key)
     }
     // Nothing has read the AI features of this project. That is not a zero.
     expect((await read(day(5), day(8))).generativeAi).toBeNull()
 
-    // Google left out the 6th, so the sync stored a zero. It has not published the 9th.
-    for (const [d, clicks, impressions] of [[3, 0, 10], [4, 1, 10], [5, 1, 10], [6, 0, 0], [7, 2, 20], [8, 1, 20]] as const) ai(d, clicks, impressions)
+    // Google left out the 6th, which a sync has read, so that is a zero. It has not published the 9th.
+    for (const [d, clicks, impressions] of [[3, 0, 10], [4, 1, 10], [5, 1, 10], [7, 2, 20], [8, 1, 20]] as const) report(d, clicks, impressions)
+    covers(3, 8)
     const body = await read(day(7), day(9))
     // The site's own figures already include the AI features and do not change.
     expect(body.totals).toMatchObject({ clicks: 30, impressions: 300, days: 3 })
@@ -2366,12 +2374,7 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance/daily', () =>
     // Four days would need the four before them, and the first two of those were never read.
     expect((await read(day(5), day(8))).generativeAi).toMatchObject({ totals: { impressions: 50, days: 4 }, periodComparison: null })
 
-    // Google answers with nothing for days before a site was added to it. They count as zeros here,
-    // but a comparison waits until the site is known to have had data.
-    for (const d of [1, 2]) ai(d, 0, 0)
-    forgetBefore(3)
-    expect((await read(day(5), day(8))).generativeAi?.periodComparison).toBeNull()
-    all(1)
+    covers(1, 8)
     expect((await read(day(5), day(8))).generativeAi?.periodComparison).toMatchObject({ prior: { startDate: day(1), impressions: 20 }, change: { impressions: 1.5 } })
 
     // A first sync reads every AI day, but only a month of the site's own figures. The part never covers more days than they do.

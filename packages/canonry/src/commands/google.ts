@@ -661,7 +661,7 @@ export async function googleAiPages(project: string, opts: { params: Record<stri
 }
 
 const SURFACE_NAMES: Record<GscSurfacesDto['surfaces'][number]['type'], string> = {
-  web: 'Web', webMultimodal: 'Image and voice search', discover: 'Discover', googleNews: 'Google News', news: 'News tab', image: 'Images', video: 'Videos',
+  web: 'Web', webMultimodal: 'Multimodal search', discover: 'Discover', googleNews: 'Google News', news: 'News tab', image: 'Images', video: 'Videos',
 }
 
 function surfaceName({ scope, type }: Pick<GscSurfacesDto['surfaces'][number], 'scope' | 'type'>): string {

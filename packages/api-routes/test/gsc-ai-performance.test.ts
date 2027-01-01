@@ -1,8 +1,8 @@
-import { and, eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import Fastify from 'fastify'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  apiKeys, gscDataWatermarks, gscQueryDailyTotals, gscReportBreakdowns, gscReportDays, projects, runs, storedSearchSites, users,
+  apiKeys, gscDataWatermarks, gscQueryDailyTotals, gscReportBreakdowns, gscSurfaceCoverage, gscSurfaceDailyTotals, projects, runs, storedSearchSites, users,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 import {
@@ -19,10 +19,22 @@ let db: DatabaseClient
 let viewer: string
 const app = Fastify()
 
-type Day = Partial<typeof gscReportDays.$inferInsert> & { date: string; clicks: number; impressions: number }
+type Day = Partial<typeof gscSurfaceDailyTotals.$inferInsert> & { date: string; clicks: number; impressions: number }
 type Part = Partial<typeof gscReportBreakdowns.$inferInsert> & { date: string; value: string; clicks: number; impressions: number }
-const report = { projectId: 'owner', scope: 'generativeAi', searchType: 'web' } as const
-const saveDays = (...days: Day[]) => db.insert(gscReportDays).values(days.map(day => ({ ...report, aggregation: 'byProperty', createdAt: now, ...day }))).run()
+const report = { projectId: 'owner', scope: 'generativeAi', type: 'web' } as const
+/** The days as a sync saves them, each read with its pages, countries and devices. One without an impression has no row. */
+const saveDays = (...days: Day[]) => {
+  for (const day of days) {
+    if (day.impressions > 0) db.insert(gscSurfaceDailyTotals).values({ ...report, aggregation: 'byProperty', ...day }).run()
+    const { projectId, scope, type, date } = { ...report, ...day }
+    const [from, through] = [sql`MIN(${gscSurfaceCoverage.coveredFrom}, ${date})`, sql`MAX(${gscSurfaceCoverage.coveredThrough}, ${date})`]
+    db.insert(gscSurfaceCoverage).values({ projectId, scope, type, coveredFrom: date, coveredThrough: date, detailedFrom: date, detailedThrough: date, syncedAt: now })
+      .onConflictDoUpdate({
+        target: [gscSurfaceCoverage.projectId, gscSurfaceCoverage.scope, gscSurfaceCoverage.type],
+        set: { coveredFrom: from, coveredThrough: through, detailedFrom: from, detailedThrough: through },
+      }).run()
+  }
+}
 const saveParts = (...parts: Part[]) => db.insert(gscReportBreakdowns).values(parts.map(part => ({ ...report, dimension: 'page' as const, ...part }))).run()
 
 function get(query: Record<string, string> = {}, headers: Record<string, string> = key('reader')) {
@@ -89,7 +101,7 @@ describe('the saved report on Google AI features', () => {
       { scope: 'overall', date: '2026-11-30', clicks: 5, impressions: 50, position: 8 },
       // None of these belong to it.
       { projectId: 'other', date: '2026-11-30', clicks: 90, impressions: 900 },
-      { searchType: 'discover', date: '2026-11-30', clicks: 90, impressions: 900 },
+      { type: 'discover', date: '2026-11-30', clicks: 90, impressions: 900 },
     )
     const body = await read()
     expect(body).toMatchObject({
@@ -115,32 +127,15 @@ describe('the saved report on Google AI features', () => {
     })
   })
 
-  it('compares only the days that were read, when a sync could not fill a gap', async () => {
-    saveDays(
-      { date: '2026-10-01', clicks: 1, impressions: 10 }, { date: '2026-11-30', clicks: 1, impressions: 10 },
-      ...calendarDateRange('2026-10-01', '2026-11-30').map((date): Day => ({ scope: 'overall', date, clicks: 1, impressions: 20, position: 3 })),
-    )
-    expect((await read()).dashboard).toMatchObject({
-      daily: [{ date: '2026-10-01' }, { date: '2026-11-30' }],
-      overall: { clicks: 2, impressions: 40 }, clickShare: 1, impressionShare: 0.5,
+  it('ends where the pages, countries and devices end, when a sync stopped before the last of them', async () => {
+    const dates = calendarDateRange('2026-11-20', '2026-11-30')
+    saveDays(...dates.map(date => ({ date, clicks: 1, impressions: 10 })), ...dates.map((date): Day => ({ scope: 'overall', date, clicks: 2, impressions: 20 })))
+    db.update(gscSurfaceCoverage).set({ detailedFrom: '2026-11-22', detailedThrough: '2026-11-28' }).where(eq(gscSurfaceCoverage.scope, 'generativeAi')).run()
+    expect(await read()).toMatchObject({
+      saved: { startDate: '2026-11-22', endDate: '2026-11-28' }, startDate: '2026-11-22', endDate: '2026-11-28',
+      // All traffic beside them needs no pages of its own, only the same days.
+      dashboard: { totals: { impressions: 70 }, overall: { impressions: 140 }, impressionShare: 0.5 },
     })
-  })
-
-  it('starts on the first day Google showed the site, since it may not have been in Search Console before', async () => {
-    const all = calendarDateRange('2026-11-20', '2026-11-30')
-    const zero = (scope: 'overall' | 'generativeAi') => all.map((date): Day => ({ scope, date, clicks: 0, impressions: 0 }))
-    saveDays(...zero('generativeAi'), ...zero('overall'))
-    // Google has never shown it: every day was read, and every day is zero.
-    expect(await read()).toMatchObject({ startDate: '2026-11-20', dashboard: { totals: { impressions: 0 } } })
-
-    db.update(gscReportDays).set({ impressions: 5 }).where(and(eq(gscReportDays.scope, 'overall'), eq(gscReportDays.date, '2026-11-25'))).run()
-    for (const scope of ['generativeAi', 'overall']) {
-      expect(await read({ scope })).toMatchObject({
-        startDate: '2026-11-25', endDate: '2026-11-30', saved: { startDate: '2026-11-25', endDate: '2026-11-30' },
-      })
-      expect((await read({ scope, startDate: '2026-11-22' })).dashboard.daily.map(day => day.date)).toEqual(all.slice(5))
-    }
-    expect(await read({ startDate: '2026-11-20', endDate: '2026-11-24' })).toMatchObject({ startDate: null, saved: { startDate: '2026-11-25' }, dashboard: { totals: null, daily: [] } })
   })
 
   it('gives no share when all traffic lacks a day, was counted another way, or is less than the part', async () => {
@@ -155,7 +150,7 @@ describe('the saved report on Google AI features', () => {
     expect(await shares()).toEqual({ overall: null, clickShare: null, impressionShare: null })
     saveDays({ scope: 'overall', date: '2026-11-30', clicks: 0, impressions: 100, position: 3, aggregation: 'byPage' })
     expect(await shares()).toEqual({ overall: 200, clickShare: null, impressionShare: null })
-    db.update(gscReportDays).set({ aggregation: 'byProperty' }).run()
+    db.update(gscSurfaceDailyTotals).set({ aggregation: 'byProperty' }).run()
     expect(await shares()).toEqual({ overall: 200, clickShare: null, impressionShare: 0.2 })
   })
 
@@ -168,7 +163,7 @@ describe('the saved report on Google AI features', () => {
       // Before the first saved day it belongs to no period, and the rest to another report.
       { date: '2026-11-28', value: '/a', clicks: 7, impressions: 70 },
       { date: '2026-11-30', value: '/a', clicks: 70, impressions: 700, scope: 'overall', position: 2 },
-      { date: '2026-11-30', value: '/a', clicks: 70, impressions: 700, searchType: 'webMultimodal' },
+      { date: '2026-11-30', value: '/a', clicks: 70, impressions: 700, type: 'webMultimodal' },
       { date: '2026-11-30', value: '/a', clicks: 70, impressions: 700, projectId: 'other' },
       { date: '2026-11-30', value: 'usa', clicks: 4, impressions: 80, dimension: 'country' },
       { date: '2026-11-30', value: 'MOBILE', clicks: 6, impressions: 60, dimension: 'device' },

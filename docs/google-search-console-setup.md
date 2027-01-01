@@ -289,8 +289,8 @@ An administrator can also read a report from Google at that moment. The page the
 Use it for what an update does not save:
 
 - A verified YouTube, Instagram, TikTok or X profile, from the property menu.
-- All traffic of the News tab, Google News, image and video search.
-- Overall traffic before May 18, 2026.
+- The pages, countries and devices of the News tab, Google News, image and video search.
+- The pages, countries and devices of any traffic before May 18, 2026.
 
 If your connected website and a verified platform profile are available, open **Compare properties** below the chart.
 Choose **Compare** beside the connected website or a profile.
@@ -358,6 +358,7 @@ canonry google top-pages <project> --start 2026-06-01 --end 2026-06-30 --limit 2
 # Each sync stores them. The first one reads back 16 months (AI: to May 18, 2026,
 # when Google's AI data starts), and Canonry keeps the days after Google drops them.
 # IMPR/DAY and CHANGE compare months of different length and partly read months.
+# For countries, devices and the share of all traffic, use ai-performance above.
 canonry google surfaces <project>
 canonry google surfaces <project> --start 2026-11-01 --daily
 

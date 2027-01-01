@@ -7,7 +7,6 @@ import {
   describeGoogleFailure,
   fetchSearchAnalytics,
   listSitemaps,
-  GoogleApiError,
   GSC_DATA_LAG_DAYS,
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
@@ -18,7 +17,6 @@ import {
 } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
-import { GSC_SAVED_REPORTS, syncGscReport } from './gsc-report-sync.js'
 import { syncGscSurfaces } from './gsc-surface-sync.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
 import { connectionGoogleClient, getGoogleConnection } from './google-config.js'
@@ -417,39 +415,17 @@ export async function executeGscSync(
     // The rest rides along with the sync, so nothing has to ask Google live to show
     // it. A failure keeps what an earlier sync stored and does not fail this one: the
     // search data above is already saved.
-    const aiPerformance = GSC_SAVED_REPORTS.map(report => ({ ...report, days: null as number | null }))
-    for (const report of aiPerformance) {
-      const { scope, type } = report
-      try {
-        report.days = await syncGscReport(db, {
-          projectId, runId, accessToken, propertyId, report: { scope, type }, full: opts.full ?? false,
-          oldest: shiftIsoCalendarDate(endDate, -MAX_SYNC_DAYS), today: endDate, searchThrough: dataThroughDate,
-        })
-        log.info('report.complete', { runId, projectId, scope, type, rowCount: report.days })
-      } catch (err) {
-        if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
-        log.warn('report.failed', { runId, projectId, scope, type, error: describeError(err) })
-        // Google refused this report, and may give the next. When it did not answer at all, each
-        // of the others would take minutes to fail too, longer than anyone waits for a sync.
-        if (!(err instanceof GoogleApiError)) break
-      }
-    }
-
-    // Google's AI impressions ride along too, so months can be compared later. A
-    // failure keeps the stored days and does not fail the sync.
     let surfaceDays: number | null
     try {
       surfaceDays = await syncGscSurfaces(db, projectId, runId, accessToken, propertyId, {
         syncStart: startDate, oldestKept: shiftIsoCalendarDate(endDate, -(MAX_SYNC_DAYS + lagOffset)), today: endDate,
+        searchThrough: dataThroughDate, full: opts.full ?? false,
       })
     } catch (err) {
       if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
       throw err
     }
 
-    // The sitemap list rides along with the sync so nothing has to ask Google
-    // live to show it. A failure here keeps the last stored list and does not
-    // fail the sync: the search data above is already saved.
     let sitemapsStored: number | null = null
     try {
       const stored = await syncGscSitemaps(db, projectId, runId, accessToken, propertyId)
@@ -491,7 +467,6 @@ export async function executeGscSync(
       searchRows,
       dailyTotals,
       queryTotals,
-      aiPerformance,
       sitemaps: sitemapsStored,
       surfaceDays,
       dataThroughDate,

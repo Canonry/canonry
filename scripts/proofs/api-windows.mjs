@@ -7,7 +7,7 @@ import { readGscReportBreakdown } from '../../packages/api-routes/src/gsc-ai-per
 import {
   readGscDailyTotals, readGscQueryDailyRows, readGscQueryDailyFallbackRows, readGscQueryTotalsPage, readGscReportDays,
 } from '../../packages/api-routes/src/gsc-totals.ts'
-import { gscDailyTotals, gscQueryDailyTotals, gscReportBreakdowns, gscReportDays, gscSearchData } from '../../packages/db/src/schema.ts'
+import { gscDailyTotals, gscQueryDailyTotals, gscReportBreakdowns, gscSearchData, gscSurfaceDailyTotals } from '../../packages/db/src/schema.ts'
 import { getTableConfig } from './query.mjs'
 import { proofSources } from './sources.mjs'
 import { call, declaration, method, name } from './syntax.mjs'
@@ -33,7 +33,7 @@ function statements(read, from = '@from', to = '@to') {
   return trace
 }
 
-const columnNames = { projectId: 'project_id', searchType: 'search_type' }
+const columnNames = { projectId: 'project_id' }
 
 function schema(table, expectedName, key, extra = ['position', 'query']) {
   const { name, indexes, primaryKeys } = getTableConfig(table)
@@ -79,7 +79,7 @@ const columns = { project_id: 'owner', date: 'day', query: 'term', impressions: 
 // One table holds every saved report, so a read must also name the report it wants.
 const reportScope = { ...scope, wantedScope: 'String', savedScope: 'String', wantedType: 'String', savedType: 'String' }
 const breakdownScope = { ...reportScope, wantedDimension: 'String', savedDimension: 'String' }
-const reportColumns = { ...columns, scope: 'savedScope', search_type: 'savedType', dimension: 'savedDimension' }
+const reportColumns = { ...columns, scope: 'savedScope', type: 'savedType', dimension: 'savedDimension' }
 const ofReport = `(and ${inWindow} (= wantedScope savedScope) (= wantedType savedType))`
 const placeholders = {
   '@from': 'startDay', '@to': 'endDay', '@project': 'project',
@@ -314,15 +314,15 @@ function result(claims, flags, position, source, order) {
 
 export function apiWindowClaims() {
   schema(gscDailyTotals, 'gsc_daily_totals', ['projectId', 'date'], ['position'])
-  schema(gscReportDays, 'gsc_report_days', ['projectId', 'scope', 'searchType', 'date'], ['scope', 'searchType'])
-  schema(gscReportBreakdowns, 'gsc_report_breakdowns', ['projectId', 'scope', 'searchType', 'dimension', 'date', 'value'], ['scope', 'searchType', 'dimension', 'value'])
+  schema(gscSurfaceDailyTotals, 'gsc_surface_daily_totals', ['projectId', 'scope', 'type', 'date'], ['scope', 'type'])
+  schema(gscReportBreakdowns, 'gsc_report_breakdowns', ['projectId', 'scope', 'type', 'dimension', 'date', 'value'], ['scope', 'type', 'dimension', 'value'])
   schema(gscQueryDailyTotals, 'gsc_query_daily_totals', ['projectId', 'date', 'query'])
   schema(gscSearchData, 'gsc_search_data')
   const claims = [
     daily(readGscDailyTotals, 'gsc_daily_totals', '"date", "clicks", "impressions", "position"', ' order by "gsc_daily_totals"."date" asc', inWindow),
-    daily((db, project, from, to) => readGscReportDays(db, project, { scope: '@scope', type: '@type' }, from, to), 'gsc_report_days',
-      '"project_id", "scope", "search_type", "date", "clicks", "impressions", "position", "aggregation", "created_at"',
-      ' order by "gsc_report_days"."date" asc', ofReport, reportScope, reportColumns),
+    daily((db, project, from, to) => readGscReportDays(db, project, { scope: '@scope', type: '@type' }, from, to), 'gsc_surface_daily_totals',
+      '"date", "clicks", "impressions", "position", "aggregation"',
+      ' order by "gsc_surface_daily_totals"."date" asc', ofReport, reportScope, reportColumns),
     breakdown(),
     daily(readGscQueryDailyRows, 'gsc_query_daily_totals', '"date", "query", "clicks", "impressions", "position"', '', inWindow),
     daily(readGscQueryDailyFallbackRows, 'gsc_search_data',

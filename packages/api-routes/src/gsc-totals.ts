@@ -1,7 +1,7 @@
 import { and, asc, eq, sql, max, min } from 'drizzle-orm'
-import { gscDailyTotals, gscQueryDailyTotals, gscReportDays, gscSearchData, gscDataWatermarks } from '@canonry/canonry-db'
+import { gscDailyTotals, gscQueryDailyTotals, gscSearchData, gscSurfaceCoverage, gscSurfaceDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { shiftIsoCalendarDate, type GscAiPerformanceDto, type MetricsWindow } from '@canonry/canonry-contracts'
+import { calendarDateRange, shiftIsoCalendarDate, type GscAiPerformanceDto, type MetricsWindow } from '@canonry/canonry-contracts'
 
 export interface GscDailyTotal {
   date: string
@@ -305,34 +305,53 @@ export function readGscDailyTotals(
   })
 }
 
-export type GscReportDay = typeof gscReportDays.$inferSelect
+type GscReport = Pick<GscAiPerformanceDto, 'scope' | 'type'>
+export type GscReportDay = Pick<typeof gscSurfaceDailyTotals.$inferSelect, 'date' | 'clicks' | 'impressions' | 'position' | 'aggregation'>
 
-/**
- * Read the saved days of one report over an inclusive window, ordered by date:
- * Google's generative AI features, or all traffic, in one search type. A day
- * without an impression has a row with zeros; a day without a row was not read.
- */
+/** The days a sync has read of one report: Google's generative AI features, or all traffic, in one search type. */
+export function readGscReportCoverage(db: DatabaseClient, projectId: string, { scope, type }: GscReport) {
+  return db
+    .select()
+    .from(gscSurfaceCoverage)
+    .where(and(eq(gscSurfaceCoverage.projectId, projectId), eq(gscSurfaceCoverage.scope, scope), eq(gscSurfaceCoverage.type, type)))
+    .get()
+}
+
+/** Read the saved days of one report over an inclusive window, ordered by date. Only days with an impression have a row. */
 export function readGscReportDays(
   db: DatabaseClient,
   projectId: string,
-  { scope, type }: Pick<GscAiPerformanceDto, 'scope' | 'type'>,
+  { scope, type }: GscReport,
   startDate: string,
   endDate: string,
 ): GscReportDay[] {
   return db
-    .select()
-    .from(gscReportDays)
+    .select({
+      date: gscSurfaceDailyTotals.date,
+      clicks: gscSurfaceDailyTotals.clicks,
+      impressions: gscSurfaceDailyTotals.impressions,
+      position: gscSurfaceDailyTotals.position,
+      aggregation: gscSurfaceDailyTotals.aggregation,
+    })
+    .from(gscSurfaceDailyTotals)
     .where(
       and(
-        eq(gscReportDays.projectId, projectId),
-        eq(gscReportDays.scope, scope),
-        eq(gscReportDays.searchType, type),
-        sql`${gscReportDays.date} >= ${startDate}`,
-        sql`${gscReportDays.date} <= ${endDate}`,
+        eq(gscSurfaceDailyTotals.projectId, projectId),
+        eq(gscSurfaceDailyTotals.scope, scope),
+        eq(gscSurfaceDailyTotals.type, type),
+        sql`${gscSurfaceDailyTotals.date} >= ${startDate}`,
+        sql`${gscSurfaceDailyTotals.date} <= ${endDate}`,
       ),
     )
-    .orderBy(asc(gscReportDays.date))
+    .orderBy(asc(gscSurfaceDailyTotals.date))
     .all()
+}
+
+/** Every day from `startDate` to `endDate`, which the report's coverage must hold: a day without a row is then a zero. */
+export function readGscReportPeriod(db: DatabaseClient, projectId: string, report: GscReport, startDate: string, endDate: string): GscReportDay[] {
+  const saved = new Map(readGscReportDays(db, projectId, report, startDate, endDate).map(day => [day.date, day]))
+  return calendarDateRange(startDate, endDate, Infinity)
+    .map(date => saved.get(date) ?? { date, clicks: 0, impressions: 0, position: null, aggregation: null })
 }
 
 export function mergeGscDailyTotalsWithFallback(

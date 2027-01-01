@@ -796,21 +796,17 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Property-level daily GSC totals (no query/page dims). Backing store for the report `gsc` headline/trend + the gsc performance/daily response; not exposed as a direct row DTO.',
   },
-  gscReportDays: {
-    kind: 'internal-only',
-    reason: 'Daily totals of each saved Search Console report: Google\'s generative AI features and all traffic beside them, per search type. Served added up on GET /google/gsc/ai-performance as dashboard and as rows by date, and as the `generativeAi` block of the gsc performance/daily response; not exposed as a direct row DTO.',
-  },
   gscReportBreakdowns: {
     kind: 'internal-only',
-    reason: 'The pages, countries and devices behind each day of gscReportDays. Served added up over the period as the rows of GET /google/gsc/ai-performance; not exposed as a direct row DTO.',
+    reason: 'The pages, countries and devices behind the days of gscSurfaceDailyTotals that have AI figures. Served added up over the period as the rows of GET /google/gsc/ai-performance; not exposed as a direct row DTO.',
   },
   gscSurfaceDailyTotals: {
     kind: 'internal-only',
-    reason: 'Daily impressions per Search Console report. Read through /google/gsc/surfaces as daily rows and months (GscSurfacesDto), never as raw rows.',
+    reason: 'Daily figures per Search Console report. Read through /google/gsc/surfaces as daily rows and months (GscSurfacesDto), through /google/gsc/ai-performance as its dashboard and its rows by date, and as the `generativeAi` block of the gsc performance/daily response, never as raw rows.',
   },
   gscSurfaceCoverage: {
     kind: 'internal-only',
-    reason: 'The range of days read into gscSurfaceDailyTotals, surfaced as `coverage` on /google/gsc/surfaces.',
+    reason: 'The range of days read into gscSurfaceDailyTotals, surfaced as `coverage` on /google/gsc/surfaces, and the part of it with pages, countries and devices, surfaced as `saved` on /google/gsc/ai-performance.',
   },
   gscAiPageMonths: {
     kind: 'internal-only',

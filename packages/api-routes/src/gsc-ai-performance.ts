@@ -1,11 +1,13 @@
-import { and, asc, eq, gt, gte, lte, max, min, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, lte, sql } from 'drizzle-orm'
 import {
-  GscReportDimensions, gscReportBreakdownSchema, GscReportScopes, GscReportTypes,
+  GscReportDimensions, gscReportBreakdownSchema, GscReportScopes,
   type GscAiPerformanceDto, type GscAiReportType, type GscReportBreakdown, type GscReportDimension, type GscReportScope,
 } from '@canonry/canonry-contracts'
-import { gscReportBreakdowns, gscReportDays, storedSearchSites, type DatabaseClient } from '@canonry/canonry-db'
+import { gscReportBreakdowns, storedSearchSites, type DatabaseClient } from '@canonry/canonry-db'
 import { clickRate, gscAiShare } from './gsc-generative-ai.js'
-import { readEarliestGscQueryDataDate, readGscQueryTotalsPage, readGscReportDays, type GscReportDay, type GscWindowRange } from './gsc-totals.js'
+import {
+  readEarliestGscQueryDataDate, readGscQueryTotalsPage, readGscReportCoverage, readGscReportPeriod, type GscReportDay, type GscWindowRange,
+} from './gsc-totals.js'
 
 interface GscAiPerformanceQuery {
   scope: GscReportScope
@@ -48,7 +50,7 @@ export function readGscReportBreakdown(
 ): RowsPage {
   const table = gscReportBreakdowns
   const matching = and(
-    eq(table.projectId, projectId), eq(table.scope, scope), eq(table.searchType, type),
+    eq(table.projectId, projectId), eq(table.scope, scope), eq(table.type, type),
     eq(table.dimension, dimension), gte(table.date, startDate), lte(table.date, endDate),
   )
   const clicks = sql<number>`SUM(${table.clicks})`
@@ -79,21 +81,10 @@ function readQueries(
 }
 
 /**
- * The first day Google showed the site in web search. It may not have been in Search Console
- * before, and Google leaves those days out like quiet ones, so the zeros saved for them say nothing.
- */
-function firstDayInSearch(db: DatabaseClient, projectId: string): string | null {
-  return db.select({ date: min(gscReportDays.date) }).from(gscReportDays).where(and(
-    eq(gscReportDays.projectId, projectId), eq(gscReportDays.scope, GscReportScopes.overall),
-    eq(gscReportDays.searchType, GscReportTypes.web), gt(gscReportDays.impressions, 0),
-  )).get()!.date
-}
-
-/**
  * The report on Google's AI features as the Search Console syncs saved it, for the days
- * of `range` they have read. All traffic of the same search type stands beside the AI
- * figures only when it has every one of those days, and counts no other day, so a share
- * never compares two periods.
+ * of `range` whose pages, countries and devices they have read too. All traffic of the
+ * same search type stands beside the AI figures only when every one of those days was
+ * read, so a share never compares two periods.
  */
 export function readGscAiPerformance(
   db: DatabaseClient, projectId: string, range: Pick<GscWindowRange, 'startDate' | 'endDate'>, query: GscAiPerformanceQuery,
@@ -102,31 +93,27 @@ export function readGscAiPerformance(
   const ai = scope === GscReportScopes.generativeAi
   const site = db.select().from(storedSearchSites)
     .where(and(eq(storedSearchSites.projectId, projectId), eq(storedSearchSites.engine, 'google'))).get()?.site ?? null
-  const since = firstDayInSearch(db, projectId) ?? ''
-  const { first, last } = db.select({ first: min(gscReportDays.date), last: max(gscReportDays.date) }).from(gscReportDays)
-    .where(and(eq(gscReportDays.projectId, projectId), eq(gscReportDays.scope, scope), eq(gscReportDays.searchType, type), gte(gscReportDays.date, since))).get()!
-  const days = readGscReportDays(db, projectId, query, [since, range.startDate ?? ''].sort().at(-1)!, range.endDate ?? '9999-12-31')
-  const daily = days.map(day => ({ date: day.date, ...metrics(day) }))
-  const [startDate, endDate] = [daily[0]?.date ?? null, daily.at(-1)?.date ?? null]
-  const answer = {
-    siteUrl: site, saved: first !== null && last !== null ? { startDate: first, endDate: last } : null,
-    scope, type, dimension, limit, offset, startDate, endDate,
-  }
-  if (startDate === null || endDate === null) {
+  const { detailedFrom = null, detailedThrough = null } = readGscReportCoverage(db, projectId, query) ?? {}
+  const saved = detailedFrom !== null && detailedThrough !== null ? { startDate: detailedFrom, endDate: detailedThrough } : null
+  const startDate = saved && [saved.startDate, range.startDate ?? ''].sort()[1]!
+  const endDate = saved && [saved.endDate, range.endDate ?? saved.endDate].sort()[0]!
+  const answer = { siteUrl: site, saved, scope, type, dimension, limit, offset }
+  if (startDate === null || endDate === null || startDate > endDate) {
     return {
-      ...answer, rows: [], totalRows: 0, rowsFrom: null, nextOffset: null,
-      dashboard: { totals: null, daily, overall: null, clickShare: null, impressionShare: null },
+      ...answer, startDate: null, endDate: null, rows: [], totalRows: 0, rowsFrom: null, nextOffset: null,
+      dashboard: { totals: null, daily: [], overall: null, clickShare: null, impressionShare: null },
     }
   }
 
+  const days = readGscReportPeriod(db, projectId, query, startDate, endDate)
+  const daily = days.map(day => ({ date: day.date, ...metrics(day) }))
   const totals = sumDays(days)
-  const allByDate = new Map((ai ? readGscReportDays(db, projectId, { scope: GscReportScopes.overall, type }, startDate, endDate) : days)
-    .map(day => [day.date, day]))
-  const beside = days.flatMap(day => allByDate.get(day.date) ?? [])
-  const overall = beside.length === days.length ? sumDays(beside) : null
+  const all = { scope: GscReportScopes.overall, type }
+  const read = ai ? readGscReportCoverage(db, projectId, all) : undefined
+  const beside = read && read.coveredFrom <= startDate && endDate <= read.coveredThrough ? readGscReportPeriod(db, projectId, all, startDate, endDate) : []
+  const overall = ai ? (beside.length > 0 ? sumDays(beside) : null) : totals
   // A day without an impression is zero whichever way Google counts.
-  const countedAlike = days.every(day => day.impressions === 0
-    || (day.aggregation !== null && day.aggregation === allByDate.get(day.date)?.aggregation))
+  const countedAlike = days.every((day, i) => day.impressions === 0 || (day.aggregation !== null && day.aggregation === beside[i]?.aggregation))
 
   function readRows(from: string, to: string): RowsPage {
     const split = gscReportBreakdownSchema.safeParse(dimension)
@@ -140,7 +127,7 @@ export function readGscAiPerformance(
   const { rows, totalRows, from } = readRows(startDate, endDate)
   const next = offset + rows.length
   return {
-    ...answer, rows, totalRows, rowsFrom: from, nextOffset: rows.length > 0 && next < totalRows ? next : null,
+    ...answer, startDate, endDate, rows, totalRows, rowsFrom: from, nextOffset: rows.length > 0 && next < totalRows ? next : null,
     dashboard: {
       totals, daily, overall,
       clickShare: ai && overall ? gscAiShare(totals.clicks, overall.clicks, countedAlike) : null,

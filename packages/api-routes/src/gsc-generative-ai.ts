@@ -3,7 +3,7 @@ import {
 } from '@canonry/canonry-contracts'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { computeGscPeriodComparison } from './gsc-period-comparison.js'
-import { readGscReportDays } from './gsc-totals.js'
+import { readGscReportCoverage, readGscReportPeriod } from './gsc-totals.js'
 
 /**
  * How often Google showed the site in its generative AI features in web search
@@ -21,39 +21,33 @@ export function readGscGenerativeAi(
   endDate: string,
   earliestDataDate: string | null,
 ): GscGenerativeAiPerformance | null {
-  const read = readGscReportDays(db, projectId, { scope: GscReportScopes.generativeAi, type: GscReportTypes.web }, '', endDate)
-  const from = earliestDataDate !== null && earliestDataDate > startDate ? earliestDataDate : startDate
-  const daily = read.filter(day => day.date >= from)
-  const [first] = daily
-  if (!first) return null
-  const window = { startDate: first.date, endDate: daily.at(-1)!.date }
+  const report = { scope: GscReportScopes.generativeAi, type: GscReportTypes.web }
+  const read = readGscReportCoverage(db, projectId, report)
+  if (!read) return null
+  const window = {
+    startDate: [startDate, earliestDataDate ?? '', read.coveredFrom].sort().at(-1)!,
+    endDate: [endDate, read.coveredThrough].sort()[0]!,
+  }
+  if (window.startDate > window.endDate) return null
+
+  // A change needs every day of both periods. A day nobody read is not a zero.
+  const priorStart = shiftIsoCalendarDate(window.startDate, -inclusiveDayCount(window.startDate, window.endDate)!)
+  const comparable = read.coveredFrom <= priorStart
+  const days = readGscReportPeriod(db, projectId, report, comparable ? priorStart : window.startDate, window.endDate)
+  const daily = days.filter(day => day.date >= window.startDate)
   const clicks = daily.reduce((sum, day) => sum + day.clicks, 0)
   const impressions = daily.reduce((sum, day) => sum + day.impressions, 0)
-
-  const span = inclusiveDayCount(window.startDate, window.endDate)!
-  const priorStart = shiftIsoCalendarDate(window.startDate, -span)
-  const bothPeriods = read.filter(day => day.date >= priorStart)
-  const firstWithImpressions = read.find(day => day.impressions > 0)?.date
-  const hadData = [earliestDataDate, firstWithImpressions].some(date => date != null && date <= priorStart)
   return {
     window,
     totals: { clicks, impressions, ctr: clickRate(clicks, impressions), days: daily.length },
     daily: daily.map(({ date, clicks, impressions }) => ({ date, clicks, impressions, ctr: clickRate(clicks, impressions) })),
-    periodComparison: comparesAiPeriods(span * 2 - bothPeriods.length, hadData)
+    periodComparison: comparable
       ? computeGscPeriodComparison(
-          bothPeriods.map(day => ({ ...day, position: null, fromPropertyTotals: true })),
+          days.map(day => ({ ...day, position: null, fromPropertyTotals: true })),
           { startDate: priorStart, endDate: window.endDate, basis: 'prior-window' },
         )
       : null,
   }
-}
-
-/**
- * A change needs every day of both periods, and data by the first of them: for the
- * days before a property existed, Google answers as if it had no impression.
- */
-function comparesAiPeriods(unreadDays: number, hadData: boolean): boolean {
-  return unreadDays === 0 && hadData
 }
 
 /** The part of all traffic that came from AI features. Null when the two cannot be compared. */

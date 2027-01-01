@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { eq } from 'drizzle-orm'
+import { and, eq, isNotNull } from 'drizzle-orm'
 import Fastify from 'fastify'
 import { RunKinds, runKindSchema } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -17,10 +17,12 @@ import {
   gaWindowMetrics,
   gbpDailyMetrics,
   gbpLocations,
+  gscAiPageMonths,
   gscDailyTotals,
   gscQueryDailyTotals,
   gscReportBreakdowns,
-  gscReportDays,
+  gscSurfaceCoverage,
+  gscSurfaceDailyTotals,
   insights,
   projects,
   runs,
@@ -85,24 +87,31 @@ describe('seedDemoSignals', () => {
       const where = eq(gscDailyTotals.projectId, project.id)
       const searchDays = new Map(db.select().from(gscDailyTotals).where(where).all().map(total => [total.date, total]))
       expect(searchDays.size).toBe(14)
-      const reportDays = db.select().from(gscReportDays).where(eq(gscReportDays.projectId, project.id)).all()
-      const allTraffic = new Map(reportDays.filter(row => row.scope === 'overall').map(row => [`${row.searchType} ${row.date}`, row]))
+      // The days with their pages, countries and devices: the AI figures and all traffic beside them.
+      const detailed = db.select().from(gscSurfaceCoverage).where(and(eq(gscSurfaceCoverage.projectId, project.id), isNotNull(gscSurfaceCoverage.detailedFrom))).all()
+      expect(detailed.map(row => [row.detailedFrom, row.detailedThrough])).toEqual(Array(6).fill([[...searchDays.keys()][0], [...searchDays.keys()].at(-1)]))
+      const reportDays = db.select().from(gscSurfaceDailyTotals).where(eq(gscSurfaceDailyTotals.projectId, project.id)).all()
+        .filter(row => detailed.some(({ scope, type }) => row.scope === scope && row.type === type))
+      const allTraffic = new Map(reportDays.filter(row => row.scope === 'overall').map(row => [`${row.type} ${row.date}`, row]))
       // All web traffic of the report on AI features is the site's search traffic, day by day.
       expect([...searchDays.values()].map(({ date, clicks, impressions }) => ({ ...allTraffic.get(`web ${date}`), date, clicks, impressions })))
         .toEqual([...searchDays.keys()].map(date => allTraffic.get(`web ${date}`)))
       // Google's AI features are a part of each day of each search type, never more than it.
       const aiDays = reportDays.filter(row => row.scope === 'generativeAi')
       expect(aiDays).toHaveLength(3 * 14)
-      expect(aiDays.filter(ai => ai.impressions >= allTraffic.get(`${ai.searchType} ${ai.date}`)!.impressions || ai.clicks >= allTraffic.get(`${ai.searchType} ${ai.date}`)!.clicks)).toEqual([])
+      expect(aiDays.filter(ai => ai.impressions >= allTraffic.get(`${ai.type} ${ai.date}`)!.impressions || ai.clicks >= allTraffic.get(`${ai.type} ${ai.date}`)!.clicks)).toEqual([])
       // The pages, countries and devices behind a day add up to it. Discover has no devices.
       const parts: Record<string, { clicks: number; impressions: number }> = {}
       for (const row of db.select().from(gscReportBreakdowns).where(eq(gscReportBreakdowns.projectId, project.id)).all()) {
-        const sum = parts[`${row.scope} ${row.searchType} ${row.date} ${row.dimension}`] ??= { clicks: 0, impressions: 0 }
+        const sum = parts[`${row.scope} ${row.type} ${row.date} ${row.dimension}`] ??= { clicks: 0, impressions: 0 }
         sum.clicks += row.clicks
         sum.impressions += row.impressions
       }
-      expect(parts).toEqual(Object.fromEntries(reportDays.flatMap(({ scope, searchType, date, clicks, impressions }) =>
-        ['page', 'country', ...(searchType === 'discover' ? [] : ['device'])].map(dimension => [`${scope} ${searchType} ${date} ${dimension}`, { clicks, impressions }]))))
+      expect(parts).toEqual(Object.fromEntries(reportDays.flatMap(({ scope, type, date, clicks, impressions }) =>
+        ['page', 'country', ...(type === 'discover' ? [] : ['device'])].map(dimension => [`${scope} ${type} ${date} ${dimension}`, { clicks, impressions }]))))
+      // The AI pages of the months are the same figures again.
+      const sumOf = (rows: Array<{ impressions: number }>) => rows.reduce((sum, row) => sum + row.impressions, 0)
+      expect(sumOf(db.select().from(gscAiPageMonths).where(eq(gscAiPageMonths.projectId, project.id)).all())).toBe(sumOf(aiDays))
       expect(db.select().from(bingCoverageSnapshots).where(eq(bingCoverageSnapshots.projectId, project.id)).all().length).toBeGreaterThan(1)
       // Every daily total a sync keeps, so each overview window has its previous period.
       expect(db.select().from(gaDailyTotals).where(eq(gaDailyTotals.projectId, project.id)).all()).toHaveLength(GA_OVERVIEW_HISTORY_DAYS)

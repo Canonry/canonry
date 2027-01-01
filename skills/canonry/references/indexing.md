@@ -53,6 +53,7 @@ cnry google ai-performance <project> --type discover --dimension country    # an
 For MCP, call `canonry_gsc_ai_performance`. Use the period totals and daily results in `dashboard`. Only the breakdown in `rows` uses pagination.
 Overall includes AI. Use `clickShare` and `impressionShare` for the AI fractions of overall traffic. Leave unavailable shares blank.
 `saved: null` means that no sync has read the report, not zero. Run `cnry google sync <project> --wait`.
+To compare months, use `cnry google surfaces <project>` (`canonry_gsc_surfaces`), and for the pages that lost the most, `cnry google ai-pages <project> --sort lost` (`canonry_gsc_ai_pages`).
 
 For what a sync does not save, an administrator can ask Google live: `cnry google report <project> --start 2026-11-01 --end 2026-11-30 --dashboard --dimension page`, or `canonry_gsc_report` with `view: "dashboard"`.
 For a social or video profile, pass the exact `sc-creator-profile:` ID from `cnry google properties` as `--site-url`.

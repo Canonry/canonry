@@ -102,12 +102,6 @@ export const rules = [
     'trailing !== null && prior !== null ? (outcome > 0) === (trailing > prior) : true',
     'trailing !== null && prior !== null ? (outcome === 0) === (trailing === prior) : true',
   ], { id: 'gscPeriodDifference', output: 'number | null' }),
-  // A day nobody read is not a zero, and Google answers for the days before a property existed as if they were.
-  rule(routes + 'gsc-generative-ai.ts', 'comparesAiPeriods(unreadDays, hadData)', [
-    'unreadDays !== 0 ==> !outcome',
-    '!hadData ==> !outcome',
-    'unreadDays === 0 && hadData ==> outcome',
-  ]),
   // Google counts a site once per search, or each of its pages. A share across the two would be made up.
   rule(routes + 'gsc-generative-ai.ts', 'isPartOfTraffic(ai, overall, countedAlike)', [
     '!countedAlike ==> !outcome',

@@ -8,7 +8,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { RunStatuses, serializeRunError } from '@canonry/canonry-contracts'
 import { enablePage, googleApiOff, GOOGLE_SIGN_IN_ENDED, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals, gscReportDays, gscSearchData, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
+import { gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals, gscReportBreakdowns, gscSearchData, gscSurfaceDailyTotals, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from '../src/config.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
@@ -32,7 +32,7 @@ vi.mock('../src/telemetry.js', async (importOriginal) => ({
 vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@canonry/canonry-integration-google')>()),
   fetchSearchAnalytics: fetchSearchAnalyticsMock,
-  // The sync also stores the report on AI features and the sitemap list; these tests are about its outcome.
+  // The sync also stores the days of Google's other reports and the sitemap list; these tests are about its outcome.
   fetchGscReport: fetchGscReportMock,
   fetchGscReportBreakdown: fetchGscReportBreakdownMock,
   listSitemaps: listSitemapsMock,
@@ -318,7 +318,7 @@ describe('search_console sync outcome', () => {
     const forReport = request !== 'sitemap list'
     const failures: string[] = []
     const removeListener = addLogListener(({ action }) => {
-      if (action.endsWith('.failed')) failures.push(action)
+      if (action.endsWith('failed')) failures.push(action)
     })
     onTestFinished(() => {
       removeListener()
@@ -334,11 +334,12 @@ describe('search_console sync outcome', () => {
       }[request]
     })
     await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
-    expect(fetchGscReportMock).toHaveBeenCalledTimes(forReport ? 1 : 6)
+    if (forReport) expect(fetchGscReportMock).toHaveBeenCalledOnce()
     expect(listSitemapsMock).toHaveBeenCalledTimes(forReport ? 0 : 1)
-    expect(db.select().from(gscReportDays).all().length > 0).toBe(!forReport)
+    expect(db.select().from(gscSurfaceDailyTotals).all().length > 0).toBe(request !== 'AI numbers')
+    expect(db.select().from(gscReportBreakdowns).all()).toEqual([])
     // Finding the cancel is not a failure of the request.
-    expect(failures).toEqual(answer === 'answers' ? [] : [forReport ? 'report.failed' : 'sitemaps.failed'])
+    expect(failures).toEqual(answer === 'answers' ? [] : [forReport ? 'failed' : 'sitemaps.failed'])
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: null })
     expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
     expect(featureCompleted()).toEqual([

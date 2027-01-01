@@ -1473,6 +1473,11 @@ export const gscDailyTotals = sqliteTable('gsc_daily_totals', {
  * scope) and Discover, News, images and video (`overall`). Google leaves out days
  * without impressions: `gsc_surface_coverage` says whether an absent day was read.
  * Never pruned, so it outlives the 16 months Google keeps.
+ *
+ * All web traffic is here too, for as long as Google keeps it: `gsc_daily_totals`
+ * starts with the first sync's month. Overall includes AI, so the two are never added.
+ * Google gives no position for AI features and Discover, and a share compares only
+ * days it counted the same way (`aggregation`).
  */
 export const gscSurfaceDailyTotals = sqliteTable('gsc_surface_daily_totals', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -1481,11 +1486,17 @@ export const gscSurfaceDailyTotals = sqliteTable('gsc_surface_daily_totals', {
   date: text('date').notNull(),
   clicks: integer('clicks').notNull(),
   impressions: integer('impressions').notNull(),
+  position: real('position'),
+  aggregation: text('aggregation'),
 }, (table) => [
   primaryKey({ columns: [table.projectId, table.scope, table.type, table.date] }),
 ])
 
-/** The unbroken range of days read from Google into `gsc_surface_daily_totals`, one row per report. */
+/**
+ * The unbroken range of days read from Google into `gsc_surface_daily_totals`, one row per report.
+ * `detailedFrom` to `detailedThrough` is the part of it whose pages, countries and devices are in
+ * `gsc_report_breakdowns` too. Both are null until a day is.
+ */
 export const gscSurfaceCoverage = sqliteTable('gsc_surface_coverage', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   scope: text('scope').$type<GscReportScope>().notNull(),
@@ -1493,6 +1504,8 @@ export const gscSurfaceCoverage = sqliteTable('gsc_surface_coverage', {
   coveredFrom: text('covered_from').notNull(),
   coveredThrough: text('covered_through').notNull(),
   syncedAt: text('synced_at').notNull(),
+  detailedFrom: text('detailed_from'),
+  detailedThrough: text('detailed_through'),
 }, (table) => [
   primaryKey({ columns: [table.projectId, table.scope, table.type] }),
 ])
@@ -1522,42 +1535,17 @@ export const gscAiPageReads = sqliteTable('gsc_ai_page_reads', {
 ])
 
 /**
- * Google's Search performance day by day, for the search types with figures from its generative AI
- * features: web (AI Overviews and AI Mode), multimodal search and Discover. Saved from 2026-05-18,
- * when Google's AI figures start.
+ * The pages, countries and devices behind the days of Google's AI figures, and of all traffic of the
+ * same search types, from 2026-05-18, when Google's AI figures start. `value` is Google's own: an
+ * address, a three-letter country code or a device. Pages can add up to more than the day: when Google
+ * shows two of a site's pages at once, each counts, and the site counts once.
  *
- * `scope` is `generativeAi`, or `overall` for all traffic of the same type. Overall already includes
- * the AI figures, so the two are never added.
- *
- * Google leaves out a day without an impression. Here it is a row with zeros, so a missing row means
- * that no sync read the day. Google gives no position for AI features and Discover. Shares compare
- * only figures that Google counted the same way (`aggregation`).
- */
-export const gscReportDays = sqliteTable('gsc_report_days', {
-  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
-  scope: text('scope').$type<GscReportScope>().notNull(),
-  searchType: text('search_type').$type<GscAiReportType>().notNull(),
-  date: text('date').notNull(),
-  clicks: integer('clicks').notNull(),
-  impressions: integer('impressions').notNull(),
-  position: real('position'),
-  aggregation: text('aggregation'),
-  createdAt: text('created_at').notNull(),
-}, (table) => [
-  primaryKey({ columns: [table.projectId, table.scope, table.searchType, table.date] }),
-])
-
-/**
- * The pages, countries and devices behind each `gsc_report_days` row, written with it. `value` is
- * Google's own: an address, a three-letter country code or a device. Pages can add up to more than
- * the day: when Google shows two of a site's pages at once, each counts, and the site counts once.
- *
- * Both tables are WITHOUT ROWID: the key is most of the row, and an index would store it twice.
+ * WITHOUT ROWID: the key is most of the row, and an index would store it twice.
  */
 export const gscReportBreakdowns = sqliteTable('gsc_report_breakdowns', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   scope: text('scope').$type<GscReportScope>().notNull(),
-  searchType: text('search_type').$type<GscAiReportType>().notNull(),
+  type: text('type').$type<GscAiReportType>().notNull(),
   dimension: text('dimension').$type<GscReportBreakdown>().notNull(),
   date: text('date').notNull(),
   value: text('value').notNull(),
@@ -1565,7 +1553,7 @@ export const gscReportBreakdowns = sqliteTable('gsc_report_breakdowns', {
   impressions: integer('impressions').notNull(),
   position: real('position'),
 }, (table) => [
-  primaryKey({ columns: [table.projectId, table.scope, table.searchType, table.dimension, table.date, table.value] }),
+  primaryKey({ columns: [table.projectId, table.scope, table.type, table.dimension, table.date, table.value] }),
 ])
 
 /**
