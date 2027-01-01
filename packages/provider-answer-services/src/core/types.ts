@@ -98,6 +98,11 @@ export interface AnswerServiceDefinition {
   /** Why a key check answered with HTTP 200 still refused the account, for a vendor that reports refusals that way. */
   keyCheckProblem?: (body: unknown) => string | null
   /**
+   * Whether an HTTP error status means that the engine refused the query, not
+   * that the service failed. The call then throws `PromptRefusedError`.
+   */
+  isPromptRefusal?: (status: number) => boolean
+  /**
    * Job-based profiles (submit, then poll). Typed now so a job service fits
    * without redesign; the shared factory refuses `execution: 'job'` until the
    * vendor-neutral job executor (submit at most once, resume from the stored

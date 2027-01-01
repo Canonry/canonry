@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest'
 import { HEALTH_NO_LONGER_URGENT } from '@canonry/canonry-contracts'
-import type { HealthWebhookPayload, RatingWebhookPayload, ReviewWebhookPayload, SentimentWebhookPayload, SiteHealthIssueWebhookPayload, UnrecognizedAgentWebhookPayload, WebhookPayload } from '@canonry/canonry-contracts'
+import type { HealthWebhookPayload, RatingWebhookPayload, ReviewWebhookPayload, SearchConsoleIssueWebhookPayload, SentimentWebhookPayload, SiteHealthIssueWebhookPayload, UnrecognizedAgentWebhookPayload, WebhookPayload } from '@canonry/canonry-contracts'
 import { AlertSeverities, AlertFieldLabels, CANONRY_ALERT_CATEGORY, toAlertView } from '../src/notifications/alert.js'
 import {
   DESTINATION_ADAPTERS,
@@ -579,6 +579,29 @@ test('a Site Health alert names each new problem, how many pages it newly reache
   const single = toAlertView({ ...payload, scanComplete: true, issues: [payload.issues[1]!] })
   expect(single.title).toBe('harborline: Multiple H1 tags on 1 page')
   expect(single.body).toBe('A site audit found problems that were not reported before.\nMultiple H1 tags: 1 page new, 9 in all, e.g. https://harborline.test/homes/')
+})
+
+test('a Search Console alert names each new problem, the pages it reached and the read that lists them', () => {
+  const issue = { key: 'k', richResultType: '', message: 'Invalid datetime value for "dateModified"', severity: 'WARNING' as const, affectedPages: 4, newPages: 1, examples: ['https://harborline.test/about'] }
+  const payload: SearchConsoleIssueWebhookPayload = {
+    source: 'canonry',
+    event: 'search-console.issue.new',
+    project: { name: 'harborline', canonicalDomain: 'harborline.test' },
+    run: { id: 'run_sweep', status: 'completed', finishedAt: '2026-11-01T06:48:33.154Z' },
+    issues: [{ ...issue, richResultType: 'FAQ', message: 'Missing field "name"', severity: 'ERROR', affectedPages: 2, newPages: 2 }, issue],
+    dashboardUrl: 'https://canonry.test/projects/harborline/search-console',
+  }
+  expect(toAlertView(payload)).toMatchObject({
+    severity: AlertSeverities.critical,
+    title: 'harborline: 2 new structured data problems',
+    body: 'Google named problems that were not known before.\n'
+      + '• Missing field "name" (FAQ): 2 pages new, e.g. https://harborline.test/about\n'
+      + '• Invalid datetime value for "dateModified": 1 page new, 4 in all, e.g. https://harborline.test/about',
+    fields: [{ label: AlertFieldLabels.next, value: 'cnry google rich-result-issues harborline' }],
+  })
+  const hostile = toAlertView({ ...payload, issues: [{ ...issue, message: '<!channel> [login](https://evil.test)' }] })
+  expect(hostile.body).toContain('‹!channel› [login] (https://evil.test)')
+  expect(toAlertView({ ...payload, issues: [issue] })).toMatchObject({ severity: AlertSeverities.warning, title: 'harborline: new structured data problem' })
 })
 
 test('a sentiment alert names each answer that turned, its class and Property, and the evidence read for each class', () => {

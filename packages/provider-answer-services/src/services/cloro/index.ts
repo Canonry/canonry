@@ -9,4 +9,9 @@ export const cloroMonitorService: AnswerServiceDefinition = {
   buildRequest: buildCloroMonitorRequest,
   parseResponse: parseCloroMonitorResponse,
   errorMessage: cloroErrorMessage,
+  // A 422 is `PROMPT_REFUSED`: the engine refused the prompt. cloro stops at
+  // the first attempt and charges no credits. Meta AI refuses most English
+  // "best X" prompts from a logged-out visitor. ChatGPT and Bing AI Mode
+  // refuse some prompts.
+  isPromptRefusal: status => status === 422,
 }

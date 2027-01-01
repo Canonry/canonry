@@ -319,7 +319,7 @@ Sentiment JSON columns use native Drizzle JSON mode. Provider calls run outside 
 | Table | Purpose |
 |-------|---------|
 | **insights** | Per-run analysis insights (regressions, gains). FK: projectId → projects, runId → runs |
-| **health_snapshots** | Per-run mention and citation health. Mention rates use all pairs. Citation rates exclude pairs whose sources the adapter cannot measure. FK: projectId → projects, runId → runs |
+| **health_snapshots** | Per-run mention and citation health. Both rates exclude answers written without a web search. Citation rates also exclude pairs whose sources the adapter cannot measure. FK: projectId → projects, runId → runs |
 
 ### System
 
@@ -340,6 +340,7 @@ Delegated keys retain the originating user and grant for authorization and resea
 | **doctor_health_state** | Last scheduled check, failures and accepted alerts per project. `pendingSignature` keeps undelivered breaches across restarts. Delivery or recovery clears pending breaches. The notifier compares check IDs to identify new or worse failures. |
 | **site_health_notify_state** | Critical page problems that a webhook accepted for each project. `reportedKeys` pairs the defect ID with a URL hash. A complete scan clears resolved problems so a recurrence can trigger another alert. A partial scan only adds problems. |
 | **runtime_logs** | Sanitized runtime messages and allowlisted metadata, queried with indexed identity/time filters and opaque keyset cursors. Default retention: 100,000 events/seven days. Separate from business audit history; logs contain no raw HTTP bodies, headers, or provider payloads. |
+| **gsc_issue_notify_state** | What the `search-console.issue.new` webhook knows for each project (migration 253). `pages` maps a page's URL hash to the crawl last applied and the ids of its known rich result problems. The first sitemap inspection fills it without sending. It is kept while no webhook lists the event. |
 | **runtime_log_metadata** | Store identity, sequence, and eviction accounting for restart-safe pagination and honest retention/loss reporting. Runtime diagnostic data is bounded; audit history is not pruned by this policy. |
 | **oauth_clients** | OAuth 2.1 clients for the remote MCP surface. `registration` records how one came to exist: `operator` (created deliberately) or `dynamic` (registered itself over the open RFC 7591 endpoint and chose its own display name, so the consent screen marks that name unverified). `secretHash` is NULL for a public client authenticating by PKCE alone. `redirectUris` is an exact-match allowlist, except that RFC 8252 s7.3 lets the PORT float for loopback redirects so a native app can bind an ephemeral one. Revoking a client also revokes its outstanding tokens |
 | **oauth_authorization_codes** | Single-use authorization codes, 60s TTL, bound to their PKCE challenge and RFC 8707 resource. Key is the SHA-256 of the code. Burned on first redemption even when that attempt fails, so a wrong verifier cannot be retried. FK: clientId → oauth_clients, userId → users |
@@ -428,7 +429,7 @@ The table uses Drizzle field names.
 | `query_snapshots.wrongSubjectTargetKeys` | `string[]` or null (Advanced Properties sentiment judged `wrong-subject` for the answer) |
 | `insights.recommendation` | `{ action: string; detail?: string }` |
 | `insights.cause` | `{ category: string; detail?: string }` |
-| `health_snapshots.providerBreakdown` | `Record<string, { citedRate: number \| null; mentionRate: number; cited: number; mentioned: number; total: number; citationNotMeasured?: number }>`. `citedRate` is `cited / (total - citationNotMeasured)`, null when none of the engine's pairs carried sources. Older snapshots lack the mention fields and `citationNotMeasured`; Canonry reads them as 0. |
+| `health_snapshots.providerBreakdown` | `Record<string, { citedRate: number \| null; mentionRate: number \| null; cited: number; mentioned: number; total: number; citationNotMeasured?: number; excludedNoRetrieval?: number }>`. `excludedNoRetrieval` counts answers written without a web search. `mentionRate` is `mentioned / (total - excludedNoRetrieval)` and `citedRate` is `cited / (total - citationNotMeasured - excludedNoRetrieval)`; each is null when no pair is left. Older snapshots lack the mention fields and both counts; Canonry reads them as 0. |
 | `discovery_sessions.competitorMap` | `Array<{ domain: string; hits: number; competitorType: DiscoveryCompetitorType }>` |
 | `discovery_probes.citedDomains` | `string[]` |
 | `discovery_probes.competitorCandidates` | Cited hosts eligible for competitor promotion after excluding owned pages. Null uses the complete cited host list. |

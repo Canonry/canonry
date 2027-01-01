@@ -186,6 +186,20 @@ describe('buildCompetitorSuggestions', () => {
     expect(result.competitorMentions).toBe(4)
   })
 
+  it('never credits a name that would begin on a footnote mark', async () => {
+    const result = await buildCompetitorSuggestions({
+      project, minAnswers: 1, mentionRanking: { ownNames: [project.label], limit: 10 },
+      classifications: new Map(), claimedCompetitorAdds: new Set(), tracked: [],
+      answers: [
+        answer('a1', 'run-1', 'I recommend **1Password** for families.', []),
+        // The footnote's `1` and "password" are not 1Password.
+        answer('a2', 'run-1', 'Keeper¹ password managers sync on every device.', []),
+        answer('a3', 'run-2', 'Teams that share vaults pick 1Password.', []),
+      ],
+    })
+    expect(result.mostMentioned.map(row => [row.name, row.answerCount])).toEqual([['1Password', 2]])
+  })
+
   it('counts products under their independently named brand once per answer', async () => {
     const result = await buildCompetitorSuggestions({
       project, minAnswers: 1, mentionRanking: { ownNames: [project.label], limit: 10 },

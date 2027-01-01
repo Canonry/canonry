@@ -282,6 +282,28 @@ canonry google report <project> --site-url 'sc-creator-profile:tiktok.com/user/x
 
 See Google's [Search Analytics reference](https://developers.google.com/webmaster-tools/v1/searchanalytics/query) and [platform property guide](https://developers.google.com/search/blog/2026/12/search-console-api-ai-platforms).
 
+### Structured data problems
+
+Google checks the structured data on each page it inspects and names what is wrong, such as a missing field or an invalid date. A sitemap inspection stores those problems. List them with the pages they affect:
+
+```bash
+canonry google inspect-sitemap <project> --wait
+canonry google rich-result-issues <project>
+```
+
+- The read uses stored inspections and makes no request to Google. The API is `GET /api/v1/projects/{name}/google/gsc/rich-result-issues`. The MCP tool is `canonry_gsc_rich_result_issues`.
+- An `ERROR` keeps the page out of that rich result. A `WARNING` does not.
+- `pagesUnknown` counts pages whose latest inspection does not say. Such a page is not clean: it keeps the problems it last had.
+- After a fix, the problem stays listed until Google crawls the page again and a later inspection reads that crawl.
+
+To hear about new problems, add a webhook that lists `search-console.issue.new`:
+
+```bash
+canonry notify add <project> --webhook <url> --events search-console.issue.new
+```
+
+A finished sitemap inspection sends at most one message per webhook. The project's first inspection sends nothing. A problem that stays is sent once, and again only if it returns after a newer Google crawl without it. [Webhook rules and payload](../skills/canonry/references/canonry-cli.md#notifications).
+
 ### Web UI
 
 The **Search Console** tab on each project page provides:

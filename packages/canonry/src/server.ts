@@ -1166,10 +1166,17 @@ export async function createServer(opts: {
   const ownsDefaultConfig = persistedConfigPath !== undefined
     && runtimeConfigIdentity === runtimePathIdentity(getConfigPath());
   // The index-coverage refresh that follows a sync can refresh the GSC token too.
-  const coverageRefreshDeps: CoverageRefreshDeps = {
-    executeInspectSitemap: (db, runId, projectId, inspectOpts) =>
-      executeInspectSitemap(db, runId, projectId, { ...inspectOpts, saveConfigPatch: persistConfigPatch }),
+  const inspectSitemap: CoverageRefreshDeps["executeInspectSitemap"] = async (db, runId, projectId, inspectOpts) => {
+    const finished = await executeInspectSitemap(db, runId, projectId, { ...inspectOpts, saveConfigPatch: persistConfigPatch });
+    // The inspection is saved by now, so a failed alert must not fail it.
+    if (finished) {
+      await notifier.onSitemapInspected(runId, projectId).catch((err: unknown) => {
+        app.log.error({ runId, err }, "Search Console issue alert failed");
+      });
+    }
+    return finished;
   };
+  const coverageRefreshDeps: CoverageRefreshDeps = { executeInspectSitemap: inspectSitemap };
   const runtimeDatabasePath = opts.config.database;
   const runtimeDatabaseIdentity = runtimePathIdentity(runtimeDatabasePath);
   const embed = resolveEmbedConfig(process.env, opts.config);
@@ -3776,11 +3783,7 @@ export async function createServer(opts: {
         reportUnstartedRun(opts.db, runId, projectId, RunKinds["inspect-sitemap"], FeatureNames.search_console, "inspect", OutcomeReasonCodes.NOT_CONNECTED, message);
         return;
       }
-      executeInspectSitemap(opts.db, runId, projectId, {
-        ...inspectOpts,
-        config: opts.config,
-        saveConfigPatch: persistConfigPatch,
-      }).catch((err: unknown) => {
+      inspectSitemap(opts.db, runId, projectId, { ...inspectOpts, config: opts.config }).catch((err: unknown) => {
         app.log.error({ runId, err }, "Inspect sitemap failed");
       });
     },

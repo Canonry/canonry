@@ -96,17 +96,19 @@ export function ProjectHistorySection({ projectName }: { projectName: string }) 
                     <th className="text-right">Mention coverage</th>
                     <th className="text-right">Cited</th>
                     <th className="text-right">Citation coverage</th>
+                    <th className="text-right">Skipped search</th>
                   </tr>
                 </thead>
                 <tbody>
                   {healthRows.map((snapshot) => (
                     <tr key={snapshot.id}>
                       <td className="whitespace-nowrap tabular-nums text-secondary">{new Date(snapshot.createdAt).toLocaleString()}</td>
-                      <td className="text-right tabular-nums text-secondary">{snapshot.mentionedPairs}/{snapshot.totalPairs}</td>
-                      <td className="text-right tabular-nums text-strong">{formatPercent(snapshot.overallMentionRate)}</td>
+                      <td className="text-right tabular-nums text-secondary">{snapshot.mentionedPairs}/{snapshot.totalPairs - snapshot.excludedNoRetrievalPairs}</td>
+                      <td className="text-right tabular-nums text-strong">{snapshot.overallMentionRate === null ? <span className="text-secondary">{CITATION_NOT_MEASURED.label}</span> : formatPercent(snapshot.overallMentionRate)}</td>
                       {/* Cited is out of the pairs whose sources were checked; an engine that returns no sources is not measured. */}
-                      <td className="text-right tabular-nums text-secondary">{snapshot.citedPairs}/{snapshot.totalPairs - snapshot.citationNotMeasuredPairs}</td>
+                      <td className="text-right tabular-nums text-secondary">{snapshot.citedPairs}/{snapshot.totalPairs - snapshot.excludedNoRetrievalPairs - snapshot.citationNotMeasuredPairs}</td>
                       <td className="text-right tabular-nums text-strong">{snapshot.overallCitedRate === null ? <span className="text-secondary">{CITATION_NOT_MEASURED.label}</span> : formatPercent(snapshot.overallCitedRate)}</td>
+                      <td className="text-right tabular-nums text-secondary">{snapshot.excludedNoRetrievalPairs}</td>
                     </tr>
                   ))}
                 </tbody>

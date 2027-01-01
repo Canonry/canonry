@@ -1,5 +1,7 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
+  aliasOccurrencesAsWritten,
   brandKeyFromText,
   brandWords,
   compileBrandAliases,
@@ -216,5 +218,97 @@ describe('accent folding', () => {
     // The accent blocks are what this change touches, and only those.
     expect(brandKeyFromText('Ω')).toBe('ω')
     expect(brandKeyFromText('Ώ')).toBe(brandKeyFromText('Ω'))
+  })
+})
+
+describe('a raised mark after a name', () => {
+  // Trademark and service marks, footnotes and raised letters, as answers
+  // write them after a name. NFKC writes each on the line (`UPS™` is
+  // `UPSTM`), which hid the name before it.
+  const MARKS = ['™', '℠', '¹', '²', '³', '⁷', '¹²', '⁽¹⁾', '™️', 'ᵀᴹ', 'ᴾᴿᴼ'] as const
+  const NAMES = ['UPS', 'Kia', 'Acme', 'Vexlo', 'Harbor Point', 'Northstar Living', 'Café Lumen'] as const
+  // What follows the mark: the end, a space, punctuation, a possessive, kana.
+  const AFTER = ['', ' is open.', '.', ', then', "'s plan", 'の'] as const
+
+  it('is a word of its own, so the name before it matches, while a name written with its mark keeps it', () => {
+    fc.assert(fc.property(
+      fc.constantFrom(...NAMES), fc.constantFrom(...MARKS), fc.constantFrom(...AFTER), fc.constantFrom('', 'We recommend '),
+      (name, mark, after, before) => {
+        const text = `${before}${name}${mark}${after}`
+        const matcher = compileBrandAliases([name])
+        const key = brandKeyFromText(name)
+        expect(matcherMatchesText(matcher, text)).toBe(true)
+        expect([...matchedAliasKeys(matcher, text)]).toEqual([key])
+        // The as-written reader finds the same one occurrence.
+        expect(aliasOccurrencesAsWritten(matcher, text).get(key)).toHaveLength(1)
+      },
+    ), {
+      seed: 2122, numRuns: 60,
+      examples: [['UPS', '™', '', ''], ['Kia', '¹', '.', ''], ['Acme', '™️', "'s plan", ''], ['Vexlo', 'ᴾᴿᴼ', 'の', 'We recommend ']],
+    })
+
+    // The key of a name written with its mark keeps every letter, so that
+    // name still needs the mark.
+    expect(brandKeyFromText('Steady™')).toBe('steadytm')
+    expect(brandKeyFromText('Vexlo²')).toBe('vexlo2')
+    expect(textContainsBrandAlias('Try Steady™ today.', 'Steady™')).toBe(true)
+    expect(textContainsBrandAlias('Try Steady today.', 'Steady™')).toBe(false)
+    // A raised run inside its word stays there: one that runs on into the
+    // next letter, and a number's raised suffix.
+    expect(brandWords('Hab²itat and MᶜDonald')).toEqual(['hab2itat', 'and', 'mcdonald'])
+    expect(brandWords('the 100ᵗʰ and 1ˢᵗ')).toEqual(['the', '100th', 'and', '1st'])
+    expect(textContainsBrandAlias('Our 100ᵗʰ year.', '100')).toBe(false)
+    // A sign after a number is still apart from it.
+    expect(textContainsBrandAlias('Spray WD-40™ on the hinges.', 'WD-40')).toBe(true)
+    // A match that runs across a mark writes it on its word, so a casing
+    // check reads `Vexlopro`, never a lowercase `pro`.
+    expect(aliasOccurrencesAsWritten(compileBrandAliases(['Vexlo Pro', 'Steady™']), 'Vexloᵖʳᵒ and Steady™ ship today.'))
+      .toEqual(new Map([['vexlopro', [['Vexlopro']]], ['steadytm', [['SteadyTM']]]]))
+    // A capital sigma before a raised letter lowercases as it does with the mark
+    // glued on, in every reader, and before a raised digit it still ends the word.
+    expect(brandKeyFromText('ΟΔΟΣ™')).toBe(brandKeyFromText('ΟΔΟΣTM'))
+    expect(brandKeyFromText('ΟΔΟΣ²')).toBe(brandKeyFromText('ΟΔΟΣ2'))
+    expect(aliasOccurrencesAsWritten(compileBrandAliases(['ΟΔΟΣTM']), 'Try ΟΔΟΣ™ today.')).toEqual(new Map([['οδοσtm', [['ΟΔΟΣTM']]]]))
+    // A character case mapping passes over is never the letter after the sigma, even one
+    // with case (`ˀ`), so a mark elsewhere in the text changes no other word.
+    expect(textContainsBrandAlias('ΟΔΟΣˀ is popular. Studio³ too.', 'ΟΔΟΣˀ')).toBe(true)
+    // Word by word, the marks between a word and its raised word count as the whole text counts them.
+    expect(aliasOccurrencesAsWritten(compileBrandAliases(['ΟΔΟΣ']), 'Try ΟΔΟΣ\u0903™ now.')).toEqual(new Map([['οδος', [['ΟΔΟΣ']]]]))
+  })
+
+  it('reads a run that carries many marks in one pass', () => {
+    // Looking back over the marks before each raised character took 12 s
+    // for one sign carrying 50,000 marks; one pass takes milliseconds.
+    const text = `Acme™${'\u0301'.repeat(20_000)} is open.`
+    const started = performance.now()
+    expect(textContainsBrandAlias(text, 'Acme')).toBe(true)
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
+  it('never begins a name, so a footnote is not the first word of the next one', () => {
+    const LEADS = ['Keeper', 'Kia', 'Northstar'] as const
+    // `™⁽¹⁾` is one raised run of two words: each is set apart, the last as much as the first.
+    const RAISED = [['¹', '1'], ['²', '2'], ['™', 'TM'], ['ᴾᴿᴼ', 'PRO'], ['⁽¹⁾', '1'], ['™⁽¹⁾', '1']] as const
+    const TAILS = ['Password', 'Roofing', 'Cloud'] as const
+    fc.assert(fc.property(
+      fc.constantFrom(...LEADS), fc.constantFrom(...RAISED), fc.constantFrom(...TAILS), fc.boolean(),
+      (lead, [mark, written], tail, lowercase) => {
+        // The brand `1Password`, against `Keeper¹ password managers`.
+        const matcher = compileBrandAliases([`${written}${tail}`])
+        const text = `${lead}${mark} ${lowercase ? tail.toLowerCase() : tail} managers sync.`
+        expect(matcherMatchesText(matcher, text)).toBe(false)
+        expect(matchedAliasKeys(matcher, text).size).toBe(0)
+        expect(aliasOccurrencesAsWritten(matcher, text).size).toBe(0)
+        // Control: the brand written as a word of its own matches.
+        expect(matcherMatchesText(matcher, `${lead} and ${written}${tail} managers sync.`)).toBe(true)
+      },
+    ), { seed: 1977, numRuns: 40, examples: [['Keeper', ['¹', '1'], 'Password', true], ['Kia', ['⁽¹⁾', '1'], 'Roofing', false], ['Kia', ['™⁽¹⁾', '1'], 'Roofing', false]] })
+
+    // Only a raised run after a letter or digit is set apart. One that
+    // stands alone reads as NFKC writes it, and a U+FDD0 the text holds
+    // itself marks nothing, so the name after either still matches.
+    expect(textContainsBrandAlias('Rooms at ⁵⁵ Harbor are open.', '55 Harbor')).toBe(true)
+    expect(textContainsBrandAlias('Rooms at (⁵⁵ Harbor) are open.', '55 Harbor')).toBe(true)
+    expect(textContainsBrandAlias('Try \uFDD01Password today.', '1Password')).toBe(true)
   })
 })

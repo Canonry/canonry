@@ -101,6 +101,9 @@ function loop(node, source, keyed = true) {
 
 function expr(node) {
   if (ts.isParenthesizedExpression(node)) return expr(node.expression)
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+    return `SourceSweep(${expr(node.left)}, ${expr(node.right)})`
+  }
   if (ts.isBinaryExpression(node)) return binary(node, expr)
   if (ts.isPrefixUnaryExpression(node)) {
     assert.equal(node.operator, ts.SyntaxKind.ExclamationToken)
@@ -125,12 +128,12 @@ function expr(node) {
       return fn + '(' + call(node, fn, fn === 'sameRunLocation' ? 2 : 6).map(expr).join(', ') + ')'
     }
     const map = name(node.expression.expression)
-    assert.ok(['queries', 'pairs', 'urls'].includes(map))
+    assert.ok(['queries', 'pairs', 'urls', 'sweeps'].includes(map))
     const [key] = method(node, map, 'get', 1)
-    return (map === 'urls' ? 'PreviousUrl' : 'EvidenceAt') + '(base.' + map + ', ' + expr(key) + ')'
+    return (map === 'urls' || map === 'sweeps' ? 'PreviousValue' : 'EvidenceAt') + '(base.' + map + ', ' + expr(key) + ')'
   }
   const v = ref(node)
-  assert.ok(['key', 'pair', 'snap.query', 'snap.provider', 'snap.cited', 'snap.citationUrl', 'snap.snippet',
+  assert.ok(['key', 'pair', 'snap.runId', 'snap.query', 'snap.provider', 'snap.cited', 'snap.citationUrl', 'snap.snippet',
     'currentRun.runId', 'previousRun.runId', 'currentRun.location', 'previousRun.location',
     'change.first', 'change.pickup', 'change.gain', 'change.loss'].includes(v), v)
   return v
@@ -162,16 +165,18 @@ function baseline(node) {
   })
   const when = guard(steps[2])
   const writes = steps[2].thenStatement.statements
-  assert.equal(writes.length, 3)
+  assert.equal(writes.length, 4)
   assert.ok(writes.every(ts.isExpressionStatement))
   const [key, url] = method(writes[0].expression, 'urls', 'set', 2)
-  const [q] = method(writes[1].expression, 'citedQueries', 'add', 1)
-  const [pair] = method(writes[2].expression, 'citedPairs', 'add', 1)
+  const [sweepKey, sweep] = method(writes[1].expression, 'sweeps', 'set', 2)
+  const [q] = method(writes[2].expression, 'citedQueries', 'add', 1)
+  const [pair] = method(writes[3].expression, 'citedPairs', 'add', 1)
   return `
 function AddBaseline(base: Baseline, snap: AnswerRow): Baseline {
   var key := snapshotKey(snap);
   Baseline(${coverage.join(',\n    ')},
     if ${when} then base.urls[${expr(key)} := ${expr(url)}] else base.urls,
+    if ${when} then base.sweeps[${expr(sweepKey)} := ${expr(sweep)}] else base.sweeps,
     if ${when} then base.citedQueries + {${expr(q)}} else base.citedQueries,
     if ${when} then base.citedPairs + {${expr(pair)}} else base.citedPairs)
 }
@@ -266,8 +271,8 @@ function detectors(tree) {
     assert.deepEqual(call(value.expression, 'detectCitationChanges', 2).map(name), runs)
   }
   const statements = body(tree, 'detectCitationChanges', runs)
-  assert.equal(statements.length, 14)
-  const [start, check, queries, pairs, urls, hitQueries, hitPairs, prior, hits, collect, changed, seen, scan, end] = statements
+  assert.equal(statements.length, 15)
+  const [start, check, queries, pairs, urls, sweeps, hitQueries, hitPairs, prior, hits, collect, changed, seen, scan, end] = statements
   const initial = entries(init(start, 'result'))
   assert.deepEqual(new Set(initial.keys()), new Set(Object.values(outputs)))
   for (const array of initial.values()) assert.ok(ts.isArrayLiteralExpression(array) && !array.elements.length)
@@ -276,6 +281,7 @@ function detectors(tree) {
   init(queries, 'queries', 'Map')
   init(pairs, 'pairs', 'Map')
   init(urls, 'urls', 'Map')
+  init(sweeps, 'sweeps', 'Map')
   init(hitQueries, 'citedQueries', 'Set')
   init(hitPairs, 'citedPairs', 'Set')
   init(hits, 'stillCited', 'Set')

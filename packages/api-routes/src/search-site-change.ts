@@ -5,7 +5,7 @@ import {
   bingCoverageSnapshots, bingCrawlStats, bingInboundLinks, bingLinkedPages, bingLinkSyncs, bingKeywordStats, bingPageStats, bingQueryStats,
   bingSiteSnapshots, bingSitemaps, bingTrafficDaily, bingUrlInspections,
   gscAiPageMonths, gscAiPageReads, gscSurfaceCoverage, gscSurfaceDailyTotals, gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals,
-  gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs, storedSearchSites,
+  gscSearchData, gscSitemaps, gscIssueNotifyState, gscUrlInspections, projects, runs, sitemapListSyncs, storedSearchSites,
 } from '@canonry/canonry-db'
 import { moveConnectionHistory } from './connection-history.js'
 import { writeAuditLog } from './helpers.js'
@@ -96,6 +96,8 @@ function moveHistory(
   // Which sitemaps an engine holds is a current fact, read again by the next sync.
   if (previous !== next) {
     tx.delete(sitemapListSyncs).where(and(eq(sitemapListSyncs.projectId, projectId), eq(sitemapListSyncs.engine, engine))).run()
+    // The next site's first inspection is a silent baseline again, not news against this site's.
+    if (engine === 'google') tx.delete(gscIssueNotifyState).where(eq(gscIssueNotifyState.projectId, projectId)).run()
   }
   const moved = moveConnectionHistory(tx, searchSites[engine], projectId, previous, next)
   tx.delete(storedSearchSites).where(siteRecord(engine, projectId)).run()

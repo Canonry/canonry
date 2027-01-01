@@ -14,6 +14,7 @@ import { measurementPlanV2Fixture, publishPlanV2 } from '../../api-routes/test/m
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 import type { CanonryConfig } from '../src/config.js'
 import * as adsSync from '../src/ads-sync.js'
+import { Notifier } from '../src/notifier.js'
 import * as bingInspect from '../src/bing-inspect-sitemap.js'
 import * as bingSync from '../src/bing-sync.js'
 import * as gbpSync from '../src/gbp-sync.js'
@@ -202,7 +203,7 @@ it.each([
 it.each([RunKinds['gsc-sync'], RunKinds['bing-inspect-sitemap']] as const)(
   'frees the queue slot when %s finishes, while its GSC coverage sweep runs',
   async (kind) => {
-    const coverage = Promise.withResolvers<void>()
+    const coverage = Promise.withResolvers<boolean>()
     const held = Promise.withResolvers<void>()
     let gate = Promise.resolve()
     const finish = (db: Parameters<typeof gscSync.executeGscSync>[0], runId: string) => {
@@ -213,6 +214,7 @@ it.each([RunKinds['gsc-sync'], RunKinds['bing-inspect-sitemap']] as const)(
     vi.spyOn(bingInspect, 'executeBingInspectSitemap').mockImplementation(async (db, runId) => finish(db, runId))
     vi.spyOn(bingSync, 'executeBingSync').mockImplementation(async (db, runId) => finish(db, runId))
     const sweep = vi.spyOn(gscInspect, 'executeInspectSitemap').mockImplementation(() => coverage.promise)
+    const alert = vi.spyOn(Notifier.prototype, 'onSitemapInspected').mockResolvedValue(null)
     const { db, fireTwice, responses } = await host([{ kind, minute: 16 }, bundle], {
       clientId: 'synthetic-client', clientSecret: 'synthetic-secret',
       connections: [{ domain: 'example.test', connectionType: 'gsc', propertyId: 'sc-domain:example.test',
@@ -234,9 +236,13 @@ it.each([RunKinds['gsc-sync'], RunKinds['bing-inspect-sitemap']] as const)(
       await waitForDispatch(() => expect(receipts().filter(row => !row.finishedAt)).toEqual([]))
       expect(responses).toHaveLength(10)
       expect(sweep).toHaveBeenCalledOnce()
+      // Webhooks hear about its problems once it is done.
+      expect(alert).not.toHaveBeenCalled()
+      coverage.resolve(true)
+      await waitForDispatch(() => expect(alert.mock.calls).toEqual([[sweep.mock.calls[0]![1], 'project']]))
     } finally {
       held.resolve()
-      coverage.resolve()
+      coverage.resolve(false)
     }
   },
 )

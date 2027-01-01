@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { GbpReviewOrigin } from './gbp.js'
+import type { GscRichResultSeverity } from './gsc-rich-results.js'
 import type { QueryClass } from './query-class.js'
 
 export const REDACTED_NOTIFICATION_URL_PROTOCOL = 'redacted:'
@@ -103,6 +104,17 @@ export const notificationEventSchema = z.enum([
    */
   'site-health.issue.new',
   /**
+   * A Search Console sitemap inspection found a rich result (structured data)
+   * problem on a page where it was not known before. Sent only to webhooks that
+   * list it, at most once per sweep. A project's first sweep, and the first
+   * readable answer about a page inspected before it, are a baseline and send
+   * nothing. What is known is kept even while no webhook lists the event, so a
+   * new subscriber hears only about what appears next. Only a newer crawl
+   * without the problem clears it; it is then reported again if it comes back.
+   * An answer that does not say changes nothing.
+   */
+  'search-console.issue.new',
+  /**
    * Sentiment found an answer newly unfavorable about the brand (or, on a
    * custom portfolio, a Property): rated `unfavorable` now, where the same
    * query, engine, location and subject had a known verdict that was not
@@ -143,6 +155,7 @@ export const NOTIFICATION_EVENT_DESCRIPTIONS: Readonly<Record<NotificationEvent,
   'traffic.agent.discovered': 'A bot or agent no Canonry rule recognizes showed up in server-side traffic (first seen in the last 7 days, at least 3 hits, after the first week of recorded traffic), once per name',
   'sentiment.unfavorable': "Sentiment rated an answer about the brand (or a Property) unfavorable where the previous rated sweep's matching answer was not; an answer that stays unfavorable is reported once",
   'site-health.issue.new': 'An Agent Readiness audit scan found a critical page problem (no H1, several H1s, no title, a page naming another property) on pages where it was not reported before; a problem that stays unfixed is reported once',
+  'search-console.issue.new': 'A Google sitemap inspection found a rich result (structured data) problem on pages where it was not known before; problems already there at the first inspection are not sent, and one that stays unfixed is reported once',
 }
 
 export const notificationDtoSchema = z.object({
@@ -369,6 +382,33 @@ export interface SiteHealthIssueWebhookPayload {
   /** Whether the scan reached every page it found. A partial scan can miss pages. */
   scanComplete: boolean
   issues: SiteHealthIssueAlert[]
+  dashboardUrl: string
+}
+
+/** One rich result problem in a `search-console.issue.new` payload. The type and message are Google's text. */
+export interface SearchConsoleIssueAlert {
+  /** The problem's id in the rich result issues read, stable across inspections. */
+  key: string
+  /** Empty when Google does not name the type. */
+  richResultType: string
+  message: string
+  /** The worst severity any page in this sweep has. */
+  severity: GscRichResultSeverity | null
+  /** Pages this sweep read with the problem. */
+  affectedPages: number
+  /** Of those, the pages where it was not known before. */
+  newPages: number
+  /** Up to five of the new pages, by URL. */
+  examples: string[]
+}
+
+/** New rich result problems from one Search Console sitemap inspection. Carries that sweep's `run`. */
+export interface SearchConsoleIssueWebhookPayload {
+  source: 'canonry'
+  event: 'search-console.issue.new'
+  project: { name: string; canonicalDomain: string }
+  run: { id: string; status: string; finishedAt: string | null }
+  issues: SearchConsoleIssueAlert[]
   dashboardUrl: string
 }
 

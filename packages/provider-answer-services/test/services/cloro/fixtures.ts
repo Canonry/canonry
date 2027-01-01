@@ -128,6 +128,32 @@ export function bingAimodeBody(result: Record<string, unknown> = {}): Record<str
   }
 }
 
+/**
+ * Meta AI (`/v1/monitor/meta-ai`): `text`, `sources` and `citationPills`
+ * only, from the `monitor-meta-ai`, `meta-ai/sources` and
+ * `meta-ai/citation-pills` pages. Sources have no `description`. Pills have
+ * no `description`, share `citationPillId` within one chip, and `position`
+ * indexes `sources`. Summit is a source that no chip links.
+ */
+export function metaAiBody(result: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    success: true,
+    result: {
+      text: CLORO_ANSWER_TEXT,
+      sources: [
+        { position: 1, label: 'Roof repair and replacement services', url: ACME_URL },
+        { position: 2, label: 'Best roofers in Springfield', url: REVIEWS_URL },
+        { position: 3, label: 'Summit Roof Co. projects', url: SUMMIT_URL },
+      ],
+      citationPills: [
+        { position: 2, label: 'Best roofers in Springfield', url: REVIEWS_URL, domain: 'roofing-reviews.example', citationPillId: 1 },
+        { position: 1, label: 'Roof repair and replacement services', url: ACME_URL, domain: 'acme-roofing.example', citationPillId: 1 },
+      ],
+      ...result,
+    },
+  }
+}
+
 export function aimodeBody(result: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     success: true,

@@ -249,6 +249,20 @@ describe('createAutoAliasAccumulator', () => {
     })
   })
 
+  it('never begins a longer name on a raised mark\'s word, so the name after a footnote is written on its own', () => {
+    // `Rider¹ Spoke` names Spoke: the footnote's `1` is no first word of
+    // `1spoke`, the competitor's domain label, so it hides nothing.
+    const oneSpoke = [{ domain: '1spoke.example' }]
+    const named = (text: string) => [
+      ...['run-1', 'run-2', 'run-3'].map(run => paired(run, 'Spoke', '1spoke.example')),
+      answer('run-2', text, ['1spoke.example']),
+      ...background(6),
+    ]
+    expect(evidence(score(named('Rider¹ Spoke trued my wheel.'), oneSpoke), '1spoke.example', 'Spoke')).toMatchObject({ namingAnswers: 4 })
+    // Control: written inside the longer name, the answer names 1Spoke, not Spoke.
+    expect(evidence(score(named('Rider 1Spoke trued my wheel.'), oneSpoke), '1spoke.example', 'Spoke')).toMatchObject({ namingAnswers: 3 })
+  })
+
   describe('a name with accented or non-Latin letters', () => {
     it('learns an accented name from provider anchors exactly as its unaccented spelling', () => {
       const accented = [...['run-1', 'run-2', 'run-3'].map(run => paired(run, 'TuneSpóke', 'spoketuneworks.example')), ...background(6)]

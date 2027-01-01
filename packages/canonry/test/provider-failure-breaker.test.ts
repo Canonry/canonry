@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { PromptRefusedError } from '@canonry/canonry-contracts'
 import { ProviderFailureBreaker } from '../src/provider-failure-breaker.js'
 
 describe('ProviderFailureBreaker', () => {
@@ -49,6 +50,19 @@ describe('ProviderFailureBreaker', () => {
         gemini: { message: 'HTTP 503', failedQueries: 1, stopped: false },
       },
     ])
+  })
+
+  it('does not count a refused prompt: no streak, no summary, and the error still reaches the caller', async () => {
+    const breaker = new ProviderFailureBreaker()
+    const refused = () => breaker.track('cloro:meta-ai', async () => { throw new PromptRefusedError('cloro request failed (HTTP 422): refused (PROMPT_REFUSED)') })
+    for (let i = 0; i < 5; i++) await expect(refused()).rejects.toThrow(PromptRefusedError)
+    expect(breaker.stoppedBy('cloro:meta-ai')).toBeUndefined()
+    expect(breaker.summary()).toEqual({})
+    // A refusal between two failures neither resets nor adds to their streak.
+    breaker.failed('cloro:meta-ai', 'down')
+    await expect(refused()).rejects.toThrow(PromptRefusedError)
+    breaker.failed('cloro:meta-ai', 'down')
+    expect(breaker.summary()).toEqual({ 'cloro:meta-ai': { message: 'down', failedQueries: 2, stopped: true } })
   })
 
   it('tracks each provider apart', () => {
