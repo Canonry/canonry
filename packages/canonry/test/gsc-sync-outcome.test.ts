@@ -220,7 +220,7 @@ describe('search_console sync outcome', () => {
       requested.resolve(opts.endDate)
       return pending.promise
     })
-    const work = executeGscSync(db, 'run_1', 'proj_gsc', { config: settings })
+    const work = executeGscSync(db, 'run_1', 'proj_gsc', { config: settings, days: 30 })
     const date = await Promise.race([requested.promise, work.then(() => { throw new Error('The expected Search Console request did not start') })])
     const finishedAt = new Date().toISOString()
     db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, 'run_1')).run()
@@ -233,7 +233,7 @@ describe('search_console sync outcome', () => {
     replacement.keys[4] = date
     fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
       opts.dimensions ? [] : [replacement])
-    await expect(executeGscSync(db, 'run_2', 'proj_gsc', { config: settings })).resolves.toBe(true)
+    await expect(executeGscSync(db, 'run_2', 'proj_gsc', { config: settings, days: 30 })).resolves.toBe(true)
     const calls = fetchSearchAnalyticsMock.mock.calls.length
 
     pending.resolve([old])
@@ -256,7 +256,7 @@ describe('search_console sync outcome', () => {
     fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
       opts.dimensions ? [] : [searchRow('https://harborline.example.com/'), searchRow('https://harborline.example.com/'), searchRow('https://harborline.example.com/decks')])
 
-    await executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })
+    await executeGscSync(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })
 
     expect(featureCompleted()).toEqual([
       {
@@ -272,14 +272,14 @@ describe('search_console sync outcome', () => {
     db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
     fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
       opts.dimensions ? [] : [searchRow('https://harborline.example.com/')])
-    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(false)
     expect(fetchSearchAnalyticsMock).not.toHaveBeenCalled()
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, startedAt: null, finishedAt: NOW })
     expect(trackEvent.mock.calls.filter((call) => call[0] === 'feature.completed')).toEqual([])
 
     // The same sync, queued and not cancelled, reports its one outcome.
     db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind: 'gsc-sync', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
-    await expect(executeGscSync(db, 'run_2', 'proj_gsc', { config: config() })).resolves.toBe(true)
+    await expect(executeGscSync(db, 'run_2', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(true)
     expect(featureCompleted()).toEqual([expect.objectContaining({ status: 'succeeded' }), undefined])
   })
 
@@ -289,7 +289,7 @@ describe('search_console sync outcome', () => {
       db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
       throw new GoogleApiError('GSC API error (403): no access', 403)
     })
-    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(false)
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: null })
     expect(featureCompleted()).toEqual([
       expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' },
@@ -307,7 +307,7 @@ describe('search_console sync outcome', () => {
       if (answer === 'fails') throw new GoogleApiError('GSC API error (500): backend error', 500)
       return [{ path: 'https://harborline.example.com/sitemap.xml' }]
     })
-    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(false)
     expect(listSitemapsMock).toHaveBeenCalledOnce()
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: null })
     expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
@@ -336,7 +336,7 @@ describe('search_console sync outcome', () => {
       const row = searchRow('https://harborline.example.com/')
       return [opts.dimensions ? { ...row, keys: opts.dimensions.map(name => name === 'date' ? row.keys[4]! : row.keys[0]!) } : row]
     })
-    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(false)
     expect([gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks].map(table => db.select().from(table).all().length))
       .toEqual([0, 1, 2, 2].map(report => report < cancelAt ? 1 : 0))
     expect(nextPage).toBeInstanceOf(SyncRunStopped)
@@ -351,7 +351,7 @@ describe('search_console sync outcome', () => {
     const db = setup({ trigger: 'scheduled' })
     fetchSearchAnalyticsMock.mockResolvedValue([])
 
-    await executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })
+    await executeGscSync(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })
 
     expect(featureCompleted()).toEqual([
       {
@@ -407,7 +407,7 @@ describe('search_console inspect outcome', () => {
     fetchAndParseSitemapMock.mockResolvedValue(urls(3))
     inspectUrlMock.mockResolvedValue(indexed)
 
-    await executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })
+    await executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })
 
     expect(featureCompleted()).toEqual([
       {
@@ -435,7 +435,7 @@ describe('search_console inspect outcome', () => {
     })
     onTestFinished(() => { fetchSiteUrlMock.mockImplementation(async () => new Response('', { status: 404 })) })
 
-    await executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })
+    await executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })
 
     const rows = db.select({ run: gscUrlInspections.syncRunId, url: gscUrlInspections.url, blocked: gscUrlInspections.localBlocked, reason: gscUrlInspections.localBlockReason, issues: gscUrlInspections.richResultIssues })
       .from(gscUrlInspections).orderBy(gscUrlInspections.url, gscUrlInspections.inspectedAt).all()
@@ -455,7 +455,7 @@ describe('search_console inspect outcome', () => {
       db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: '2026-01-01T00:00:00.000Z' }).run()
       return new Response('', { status: 404 })
     })
-    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(false)
     expect(db.select().from(runs).get()).toMatchObject({ status: RunStatuses.cancelled, error: null })
     expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
   })
@@ -468,7 +468,7 @@ describe('search_console inspect outcome', () => {
       return indexed
     })
 
-    await executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })
+    await executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })
 
     expect(featureCompleted()).toEqual([
       {
@@ -482,7 +482,7 @@ describe('search_console inspect outcome', () => {
     // Three pages are too few to trip the breaker, so the run itself has to say why.
     const refused = setup({ kind: 'inspect-sitemap' })
     inspectUrlMock.mockRejectedValue(new GoogleApiError('GSC API error (400): invalid url', 400))
-    await executeInspectSitemap(refused, 'run_1', 'proj_gsc', { config: config() })
+    await executeInspectSitemap(refused, 'run_1', 'proj_gsc', { config: config(), days: 30 })
     expect(refused.select().from(runs).get()).toMatchObject({ status: 'failed', error: 'GSC API error (400): invalid url' })
   })
 
@@ -498,7 +498,7 @@ describe('search_console inspect outcome', () => {
     fetchAndParseSitemapMock.mockResolvedValue(urls(6))
     inspectUrlMock.mockResolvedValue(indexed)
 
-    await executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })
+    await executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })
 
     expect(featureCompleted()).toEqual([
       {
@@ -513,7 +513,7 @@ describe('search_console inspect outcome', () => {
     trackEvent.mockReset()
     const refused = setup({ kind: 'inspect-sitemap' })
     inspectUrlMock.mockRejectedValue(new GoogleApiError('Access token expired or revoked', 401))
-    await executeInspectSitemap(refused, 'run_1', 'proj_gsc', { config: config() })
+    await executeInspectSitemap(refused, 'run_1', 'proj_gsc', { config: config(), days: 30 })
     expect(refused.select().from(runs).get()).toMatchObject({ status: 'failed', error: 'Access token expired or revoked' })
     expect(featureCompleted()[0]).toMatchObject({ status: 'failed', reasonCode: 'INVALID_CREDENTIALS', counts: { urls: 0, failures: 5, skipped: 1 } })
   })
@@ -532,7 +532,7 @@ describe('search_console inspect outcome', () => {
     fetchAndParseSitemapMock.mockResolvedValue(urls(5))
     inspectUrlMock.mockRejectedValue(refusal())
 
-    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).rejects.toThrow()
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })).rejects.toThrow()
 
     expect(inspectUrlMock.mock.calls.length === 1).toBe(stopsAtFirst)
     expect(db.select().from(runs).get()).toMatchObject({ status: 'failed', error: stored })
@@ -549,7 +549,7 @@ describe('search_console inspect outcome', () => {
     const db = setup({ kind: 'inspect-sitemap' })
     fetchAndParseSitemapMock.mockResolvedValue([])
 
-    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).rejects.toThrow(/No URLs/)
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })).rejects.toThrow(/No URLs/)
 
     expect(featureCompleted()).toEqual([
       {
@@ -634,7 +634,7 @@ describe('search_console inspect outcome', () => {
     fetchAndParseSitemapMock.mockResolvedValue(urls(5))
     inspectUrlMock.mockResolvedValue(indexed)
 
-    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(false)
     await settle()
     expect(cancelled).toBe(1)
     // Every sweep of the property queues behind one rate gate, so a stopped sweep takes no slot on it.
@@ -646,7 +646,7 @@ describe('search_console inspect outcome', () => {
     // The next sweep of the property waits for its own five requests and nothing else.
     trackEvent.mockReset()
     db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind: 'inspect-sitemap', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
-    await expect(executeInspectSitemap(db, 'run_2', 'proj_gsc', { config: config() })).resolves.toBe(true)
+    await expect(executeInspectSitemap(db, 'run_2', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(true)
     expect(paced.waits).toEqual(Array.from({ length: 5 }, () => INSPECT_BASE_DELAY_MS))
     expect(featureCompleted()).toEqual([expect.objectContaining({ status: 'succeeded', counts: { urls: 5, failures: 0, skipped: 0 } }), undefined])
   })
@@ -709,7 +709,7 @@ describe('search_console inspect outcome', () => {
       removeListener()
     })
 
-    const work = executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })
+    const work = executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })
     // The other workers stop at their next request. The sweep waits for the one in flight.
     await expect(Promise.race([work, settle().then(() => 'still running')])).resolves.toBe('still running')
     expect(cancelled).toBe(1)
@@ -717,7 +717,7 @@ describe('search_console inspect outcome', () => {
 
     // The next inspection runs while the cancelled one's response is still out.
     db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind: 'inspect-sitemap', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
-    await expect(executeInspectSitemap(db, 'run_2', 'proj_gsc', { config: config() })).resolves.toBe(true)
+    await expect(executeInspectSitemap(db, 'run_2', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(true)
     // The response lands late. The cancelled sweep then stops, and saves nothing of it.
     inFlight.resolve(indexed)
     await expect(work).resolves.toBe(false)
@@ -758,7 +758,7 @@ describe('search_console inspect outcome', () => {
       removeListener()
     })
 
-    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(false)
     await settle()
     expect(cancelled).toBe(1)
     // The worker stops at the failure: no backoff, no slot and no request for the
@@ -788,7 +788,7 @@ describe('search_console inspect outcome', () => {
       removeListener()
     })
 
-    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config(), days: 30 })).resolves.toBe(false)
     expect(cancelled).toBe(1)
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
     // Every page was saved before the cancel and stays saved; the run's coverage snapshot is never written.

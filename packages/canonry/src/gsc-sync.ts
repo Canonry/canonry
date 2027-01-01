@@ -35,8 +35,8 @@ const log = createLogger('GscSync')
 export const GSC_SITEMAP_INDEX_MAX_PER_SYNC = 20
 
 const DEFAULT_SYNC_DAYS = 30
-/** About the 16 months Search Console keeps. */
-const MAX_SYNC_DAYS = 480
+/** The 16 months Search Console keeps, and the extra days it still answers for: 500 measured on 2027-01-01. */
+const MAX_SYNC_DAYS = 500
 
 function countOrNull(value: string | undefined): number | null {
   if (value === undefined || value === '') return null
@@ -200,13 +200,15 @@ export async function executeGscSync(
     // Without a watermark no sync has stored all three reports, so start over from the first stored
     // day. A site whose queries Google withholds has it in the daily totals only.
     const firstStoredDay = (table: typeof gscSearchData | typeof gscDailyTotals) =>
-      db.select({ date: min(table.date) }).from(table).where(eq(table.projectId, projectId)).get()?.date ?? endDate
+      db.select({ date: min(table.date) }).from(table).where(eq(table.projectId, projectId)).get()?.date
     const collectedThrough = last
       ? collectedBy(last)
-      : [firstStoredDay(gscSearchData), firstStoredDay(gscDailyTotals)].sort()[0]!
-    const daysSinceCollected = inclusiveDayCount(collectedThrough, endDate) ?? 0
+      : [firstStoredDay(gscSearchData), firstStoredDay(gscDailyTotals)].filter(d => d != null).sort()[0]
+    // Google drops its oldest day every day, so a first sync reads all it still has.
+    const firstSync = collectedThrough === undefined && opts.days === undefined
+    const daysSinceCollected = inclusiveDayCount(collectedThrough ?? endDate, endDate) ?? 0
     const requestedDays = opts.days && opts.days > 0 ? Math.trunc(opts.days) : DEFAULT_SYNC_DAYS
-    const days = opts.full ? MAX_SYNC_DAYS : Math.min(MAX_SYNC_DAYS, Math.max(requestedDays, daysSinceCollected))
+    const days = opts.full || firstSync ? MAX_SYNC_DAYS : Math.min(MAX_SYNC_DAYS, Math.max(requestedDays, daysSinceCollected))
     const startDate = shiftIsoCalendarDate(endDate, -(days + lagOffset))
     // A report over the row limit fails whole. Collect a longer range in slices no
     // longer than a usual sync, or than the shorter one asked for, so a site that
@@ -215,7 +217,7 @@ export async function executeGscSync(
     const sliceEnds = Array.from({ length: Math.ceil((days + lagOffset + 1) / sliceDays) }, (_, index) => shiftIsoCalendarDate(endDate, -index * sliceDays))
     // Go on from the last day collected to today, then back from it. Wherever a sync
     // stops, the stored days have no hole, which would read as days without traffic.
-    const forward = sliceEnds.filter(to => to >= collectedThrough).reverse()
+    const forward = sliceEnds.filter(to => to >= (collectedThrough ?? endDate)).reverse()
     // One timestamp for every slice's daily totals and the watermark: readers tell
     // by it which days a single sync covered.
     const syncedAt = new Date().toISOString()
