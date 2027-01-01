@@ -17,11 +17,11 @@ it('serializes every provider and formats rates with separate mention and citati
     { query: 'k3', provider: 'local', cited: null },
   ]))
   expect(JSON.parse(JSON.stringify(health))).toEqual({
-    citedPairs: 1, citationNotMeasuredPairs: 3, totalPairs: 6, mentionedPairs: 3,
+    citedPairs: 1, citationNotMeasuredPairs: 3, excludedNoRetrievalPairs: 0, totalPairs: 6, mentionedPairs: 3,
     overallCitedRate: 1 / 3, overallMentionRate: 0.5,
     providerBreakdown: {
-      local: { citedRate: null, mentionRate: 2 / 3, cited: 0, mentioned: 2, total: 3, citationNotMeasured: 3 },
-      ['__proto__']: { citedRate: 1 / 3, mentionRate: 1 / 3, cited: 1, mentioned: 1, total: 3, citationNotMeasured: 0 },
+      local: { citedRate: null, mentionRate: 2 / 3, cited: 0, mentioned: 2, total: 3, citationNotMeasured: 3, excludedNoRetrieval: 0 },
+      ['__proto__']: { citedRate: 1 / 3, mentionRate: 1 / 3, cited: 1, mentioned: 1, total: 3, citationNotMeasured: 0, excludedNoRetrieval: 0 },
     },
   })
   expect([formatPercent(health.overallCitedRate), formatPercent(health.overallMentionRate)]).toEqual(['33.3%', '50.0%'])

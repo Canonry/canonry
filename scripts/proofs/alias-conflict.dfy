@@ -49,31 +49,32 @@ lemma AliasReadPrefix(ws: seq<AliasKey>, cur: AliasKey, keys: set<AliasKey>, cap
   }
 }
 
-// This direction is independent of prefilter false negatives and the cap.
-lemma AliasReadHit(ws: seq<AliasKey>, keys: set<AliasKey>, cap: nat)
-  ensures AliasReads(ws, keys, cap) ==>
+// This direction is independent of prefilter false negatives, the cap and
+// which starts the raised words skip.
+lemma AliasReadHit(ws: seq<AliasKey>, raised: set<int>, at: int, keys: set<AliasKey>, cap: nat)
+  ensures AliasReadsFrom(ws, raised, at, keys, cap) ==>
     exists key :: key in keys && AliasContains(key, AliasJoin(ws))
 {
-  if |ws| > 0 && AliasReads(ws, keys, cap) {
-    if AliasReadAt(ws, [], keys, cap) {
-      AliasReadPrefix(ws, [], keys, cap);
-      assert [] + AliasJoin(ws) == AliasJoin(ws);
-    } else {
-      AliasReadHit(ws[1..], keys, cap);
+  if |ws| > 0 && AliasReadsFrom(ws, raised, at, keys, cap) {
+    if AliasReadsFrom(ws[1..], raised, at + 1, keys, cap) {
+      AliasReadHit(ws[1..], raised, at + 1, keys, cap);
       var key :| key in keys && AliasContains(key, AliasJoin(ws[1..]));
       AliasPrefix(key, AliasJoin(ws[1..]), ws[0]);
+    } else {
+      AliasReadPrefix(ws, [], keys, cap);
+      assert [] + AliasJoin(ws) == AliasJoin(ws);
     }
   }
 }
 
 // For arbitrary word breaks, crediting a second key of length >=3 forces
 // rejection in both directions. This includes every split of a joined name.
-lemma AliasSpelling(ws: seq<AliasKey>, keys: set<AliasKey>, cap: nat, ab: bool, ba: bool)
-  ensures (forall k :: k in keys ==> |k| >= 3) && AliasReads(ws, keys, cap) ==>
+lemma AliasSpelling(ws: seq<AliasKey>, raised: set<int>, keys: set<AliasKey>, cap: nat, ab: bool, ba: bool)
+  ensures (forall k :: k in keys ==> |k| >= 3) && AliasReads(ws, raised, keys, cap) ==>
     exists k :: k in keys && AliasOverlap(k, AliasJoin(ws), ab, ba) && AliasOverlap(AliasJoin(ws), k, ba, ab)
 {
-  if (forall k :: k in keys ==> |k| >= 3) && AliasReads(ws, keys, cap) {
-    AliasReadHit(ws, keys, cap);
+  if (forall k :: k in keys ==> |k| >= 3) && AliasReads(ws, raised, keys, cap) {
+    AliasReadHit(ws, raised, 0, keys, cap);
     var k :| k in keys && AliasContains(k, AliasJoin(ws));
     assert AliasFound(k, AliasJoin(ws), ab);
   }
@@ -171,19 +172,19 @@ lemma AliasAutoPair(x: AliasFresh, y: AliasFresh, xs: seq<AliasFresh>)
 // Short exceptions stay with the stored-spelling rule in AliasShort.
 lemma AliasIsolation(a: AliasKey, b: AliasName, idx: int, owner: AliasKey, explicit: bool,
                      rows: seq<AliasRow>, pins: seq<AliasPin>, project: seq<AliasName>,
-                     ws: seq<AliasKey>, cap: nat)
+                     ws: seq<AliasKey>, raised: set<int>, cap: nat)
   ensures (|a| >= 3 && |b.key| >= 3 &&
     AliasDecision(a, idx, owner, explicit, rows, pins, project) == AliasKeep &&
     (b in project ||
      (exists p :: p in pins && p.owner != owner && b in p.names) ||
      (exists r :: r in rows && r.idx != idx && r.owner != owner &&
                   (b in r.domains || ((explicit || !r.stated) && b in r.curated))))) ==>
-    (AliasJoin(ws) == a ==> !AliasReads(ws, {b.key}, cap)) &&
-    (AliasJoin(ws) == b.key ==> !AliasReads(ws, {a}, cap))
+    (AliasJoin(ws) == a ==> !AliasReads(ws, raised, {b.key}, cap)) &&
+    (AliasJoin(ws) == b.key ==> !AliasReads(ws, raised, {a}, cap))
 {
   AliasManual(a, idx, owner, explicit, rows, pins, project);
-  AliasSpelling(ws, {a}, cap, b.ab, b.ba);
-  AliasSpelling(ws, {b.key}, cap, b.ba, b.ab);
+  AliasSpelling(ws, raised, {a}, cap, b.ab, b.ba);
+  AliasSpelling(ws, raised, {b.key}, cap, b.ba, b.ab);
   if |a| >= 3 && AliasDecision(a, idx, owner, explicit, rows, pins, project) == AliasKeep {
     if b in project {
       AliasSelection(a, project);

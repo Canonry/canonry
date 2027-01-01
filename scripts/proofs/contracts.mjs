@@ -60,6 +60,9 @@ export const contractsRules = [
     `(outcome === "not-used") === (!${used} && ${observable})`,
     `(outcome === "unknown") === (!${used} && !${observable})`,
   ], { strings: ['RetrievalObservability', 'CompletionStatus'] }),
+  contract('citation-measurement.ts', 'searchWasSkipped(status)', [
+    'outcome === (status === "not-used")',
+  ], { strings: ['RetrievalStatus'] }),
   contract('citation-measurement.ts', 'engineReturnsSources(provider)', [
     '!outcome === (provider === "local")',
   ]),

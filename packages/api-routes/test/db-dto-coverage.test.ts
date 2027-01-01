@@ -713,6 +713,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Which critical page problems the site-health.issue.new webhook already reported, per project, so an unfixed problem is reported once. Alerting bookkeeping in the sense doctorHealthState is, not a measurement: the problems themselves are served live by GET /projects/:name/technical-aeo/issues from the stored crawl.',
   },
+  gscIssueNotifyState: {
+    kind: 'internal-only',
+    reason: 'Which rich result problems the search-console.issue.new webhook already knows on each page, per project, so a problem is reported once. Alerting bookkeeping in the sense siteHealthNotifyState is, not a measurement: the problems themselves are served by GET /projects/:name/google/gsc/rich-result-issues from the stored inspections.',
+  },
   doctorHealthState: {
     kind: 'internal-only',
     reason: 'Last observed doctor outcome per project, kept only so health alerting can fire on transitions rather than on every scheduled pass. It is alerting bookkeeping, not a measurement: the report itself is served live by GET /projects/:name/doctor, and exposing a cached copy would invite readers to trust a stale health verdict.',

@@ -7,13 +7,14 @@ import { auditLog, doctorHealthState, siteLivenessState, gbpLocations, gbpReview
 import type { CitationState, GbpReviewAlertState, MentionState, HealthAlertCopy, NotificationEvent, WebhookPayload, InsightWebhookPayload, HealthWebhookPayload, RatingWebhookPayload, ReviewAlertLocation, ReviewWebhookPayload, UnrecognizedAgentWebhookPayload } from '@canonry/canonry-contracts'
 import { CitationStates, HEALTH_NO_LONGER_URGENT, MentionStates, businessProfileReviewsCover, isCitationStateMeasured, isNegativeReviewRating, readCitationState, resolveNegativeReviewMaxStars } from '@canonry/canonry-contracts'
 import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
-import type { RunCompletionOrigin, SentimentUnfavorableAnswer, SentimentWebhookPayload, SiteHealthIssueWebhookPayload } from '@canonry/canonry-contracts'
+import type { RunCompletionOrigin, SentimentUnfavorableAnswer, SearchConsoleIssueWebhookPayload, SentimentWebhookPayload, SiteHealthIssueWebhookPayload } from '@canonry/canonry-contracts'
 import type { AnalysisResult, Insight } from '@canonry/canonry-intelligence'
 import crypto from 'node:crypto'
 import { createLogger } from './logger.js'
 import { isWithinAlertWindow } from './gbp-reviews.js'
 import { projectsWithRecentUnrecognizedAgents, recordUnrecognizedAgentDecisions, undecidedUnrecognizedAgents, UnrecognizedAgentNotifyStates } from './unrecognized-agent-alerts.js'
 import { recordSentimentAlertRuns, SentimentAlertStates, settledSentimentRuns, undecidedSentimentRuns } from './sentiment-alerts.js'
+import { applyGscIssueSweep, readSweepInspections, rememberGscIssues } from './gsc-issue-alerts.js'
 import { newSiteHealthIssues, readSiteHealthNotifyState, readSiteHealthScan, settledSiteHealthKeys, writeSiteHealthNotifyState } from './site-health-alerts.js'
 import { CHECK_RUNTIME_ERROR_SUFFIX, CheckNotificationPolicies, CheckStatuses, compareText, describeError, hasOwnCause, notificationEventSchema, readCheckScheduleOff, statusClassOf, type CheckNotificationPolicy, type OutcomeReasonCode, type StatusClass } from '@canonry/canonry-contracts'
 import { createOutcomeSampler, outcomeFailure, startOutcomeTimer, trackFeatureCompleted } from './outcome-telemetry.js'
@@ -296,7 +297,7 @@ function livenessEvent(status: string, confirmed: boolean, paged: boolean): Gene
 /** One answer whose citation or mention changed since the previous sweep. */
 type SignalTransition = WebhookPayload['transitions'][number] & { location: string | null }
 
-type AnyWebhookPayload = WebhookPayload | InsightWebhookPayload | HealthWebhookPayload | ReviewWebhookPayload | RatingWebhookPayload | UnrecognizedAgentWebhookPayload | SiteHealthIssueWebhookPayload | SentimentWebhookPayload
+type AnyWebhookPayload = WebhookPayload | InsightWebhookPayload | HealthWebhookPayload | ReviewWebhookPayload | RatingWebhookPayload | UnrecognizedAgentWebhookPayload | SiteHealthIssueWebhookPayload | SearchConsoleIssueWebhookPayload | SentimentWebhookPayload
 
 export class Notifier {
   private db: DatabaseClient
@@ -312,6 +313,8 @@ export class Notifier {
   private unrecognizedAgentDispatchInFlight = false
   /** The sentiment install's readiness; without it no sentiment alert is read. */
   private sentimentInstall: (() => SentimentInstallState) | null
+  /** The Search Console alert each project is working on. */
+  private readonly sitemapAlerts = new Map<string, Promise<unknown>>()
   /** Set while a {@link dispatchSentimentAlerts} pass runs, so passes never overlap. */
   private sentimentDispatchInFlight = false
   /**
@@ -1847,6 +1850,70 @@ export class Notifier {
       projectId, runId, reportedKeys: settledSiteHealthKeys(scan, reported), updatedAt: now, notifiedAt: now,
     })
     return 'site-health.issue.new'
+  }
+
+  /**
+   * After a Search Console sitemap inspection, send `search-console.issue.new`
+   * to the webhooks that list it when a page has a rich result problem that was
+   * not known there. The rules are on `applyGscIssueSweep`.
+   *
+   * Every sweep updates what is known, subscribed or not. A new problem is
+   * remembered once a webhook accepts it, so a refused alert is owed again after
+   * the next sweep that still finds it, or at once when no webhook lists the event.
+   *
+   * Returns the event sent, or null when nothing was sent.
+   */
+  async onSitemapInspected(runId: string, projectId: string): Promise<'search-console.issue.new' | null> {
+    // One sweep of a project at a time: the next must see what this one's webhooks accepted.
+    const earlier = this.sitemapAlerts.get(projectId)
+    const alert = (async () => {
+      await earlier?.catch(() => undefined)
+      return this.alertSitemapIssues(runId, projectId)
+    })()
+    this.sitemapAlerts.set(projectId, alert)
+    try {
+      return await alert
+    } finally {
+      if (this.sitemapAlerts.get(projectId) === alert) this.sitemapAlerts.delete(projectId)
+    }
+  }
+
+  private async alertSitemapIssues(runId: string, projectId: string): Promise<'search-console.issue.new' | null> {
+    const run = this.db.select().from(runs).where(eq(runs.id, runId)).get()
+    if (!run || run.kind !== RunKinds['inspect-sitemap']) return null
+    if (run.status !== RunStatuses.completed && run.status !== RunStatuses.partial) return null
+    const project = this.db.select().from(projects).where(eq(projects.id, projectId)).get()
+    if (!project) return null
+    const inspections = readSweepInspections(this.db, projectId, runId)
+    // A sweep with no readable answer is no baseline.
+    if (inspections.length === 0) return null
+    const { issues, owed } = applyGscIssueSweep(this.db, { projectId, runId, inspections, now: new Date().toISOString() })
+    if (issues.length === 0) return null
+
+    const subscribed = this.db.select().from(notifications).where(eq(notifications.projectId, projectId)).all()
+      .filter(n => n.enabled && n.config.url && (n.config.events as string[]).includes('search-console.issue.new'))
+    if (subscribed.length === 0) {
+      rememberGscIssues(this.db, projectId, owed, null)
+      return null
+    }
+    const payload: SearchConsoleIssueWebhookPayload = {
+      source: 'canonry',
+      event: 'search-console.issue.new',
+      project: { name: project.name, canonicalDomain: project.canonicalDomain },
+      run: { id: run.id, status: run.status, finishedAt: run.finishedAt },
+      issues,
+      dashboardUrl: `${this.serverUrl}/projects/${project.name}/search-console`,
+    }
+    let accepted = false
+    for (const notif of subscribed) {
+      if (await this.sendWebhook(notif.config.url!, payload, notif.id, projectId, notif.webhookSecret ?? null)) accepted = true
+    }
+    if (!accepted) {
+      log.info('search-console.alert-owed', { runId, projectId, issues: issues.length })
+      return null
+    }
+    rememberGscIssues(this.db, projectId, owed, new Date().toISOString())
+    return 'search-console.issue.new'
   }
 
   private async sendWebhook(url: string, payload: AnyWebhookPayload, notificationId: string, projectId: string, webhookSecret: string | null): Promise<boolean> {

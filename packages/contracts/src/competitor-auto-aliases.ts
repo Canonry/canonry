@@ -6,9 +6,10 @@ import {
   aliasOccurrencesAsWritten,
   brandKeyFromText,
   brandKeyLength,
-  brandWords,
+  brandWordList,
   compileBrandAliases,
   matchedAliasKeys,
+  type BrandWordList,
 } from './brand-matching.js'
 import {
   cleanBusinessNameCandidate,
@@ -655,17 +656,19 @@ interface PairStats {
   lastSeen: string
 }
 
-/** A match's first and last word, as indexes into `brandWords` of the text. */
+/** A match's first and last word, as indexes into `brandWordList` of the text. */
 type WordSpan = readonly [number, number]
 
 /**
  * Where each of `keys` is written as complete adjacent words: the walk
- * `matchedAliasKeys` makes over the same words (`brandWords`), keeping each
- * match's position so a match inside a longer one can be told apart.
+ * `matchedAliasKeys` makes over the same words (`brandWordList`, never
+ * beginning on a raised mark's word), keeping each match's position so a
+ * match inside a longer one can be told apart.
  */
-function keySpans(words: readonly string[], keys: ReadonlySet<string>, longest: number): Map<string, WordSpan[]> {
+function keySpans({ words, raised }: BrandWordList, keys: ReadonlySet<string>, longest: number): Map<string, WordSpan[]> {
   const spans = new Map<string, WordSpan[]>()
   for (let start = 0; start < words.length; start++) {
+    if (raised.has(start)) continue
     let candidate = ''
     for (let end = start; end < words.length; end++) {
       candidate += words[end]
@@ -868,7 +871,7 @@ export function createAutoAliasAccumulator(input: {
           for (const index of pairs.get(key)!.keys()) {
             const longer = longerIdentity.get(key)?.get(index)
             if (longer) {
-              spans ??= keySpans(brandWords(answer.prose), spanKeys, spanLongest)
+              spans ??= keySpans(brandWordList(answer.prose), spanKeys, spanLongest)
               const own = spans.get(key) ?? []
               const outer = longer.flatMap(identity => spans!.get(identity) ?? [])
               const standalone = own.flatMap(([start, end], position) =>

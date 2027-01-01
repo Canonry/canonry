@@ -1,4 +1,4 @@
-import { brandKeyFromText, compileBrandAliases, matcherMatchesText, prepareBrandMatchText } from './brand-matching.js'
+import { brandKeyFromText, compileBrandAliases, matcherMatchesText, prepareBrandMatchText, withoutTrailingRaisedRun } from './brand-matching.js'
 import { extractLaidOutBusinessNames } from './business-name-candidates.js'
 import type { NormalizedQueryResult } from './provider.js'
 import { isListingMarketplace } from './source-categories.js'
@@ -113,11 +113,16 @@ export function extractRecommendedCompetitors(
   const knownMatcher = compileBrandAliases([...knownCompetitorAliases])
   const seen = new Map<string, string>()
   for (const candidate of extractLaidOutBusinessNames(answerText)) {
-    const candidateKey = brandKeyFromText(candidate)
     const prepared = prepareBrandMatchText(candidate)
     if (matcherMatchesText(ownMatcher, prepared)) continue
     if (!matcherMatchesText(knownMatcher, prepared)) continue
-    if (!seen.has(candidateKey)) seen.set(candidateKey, candidate)
+    // A footnote or mark after the name is not part of it (`Shipwell¹`): when
+    // the name alone still matches, store it alone, so it is stored and
+    // counted like the same name written plainly.
+    const bare = withoutTrailingRaisedRun(candidate)
+    const name = bare !== candidate && matcherMatchesText(knownMatcher, bare) ? bare : candidate
+    const key = brandKeyFromText(name)
+    if (!seen.has(key)) seen.set(key, name)
   }
 
   return [...seen.values()].slice(0, 10)

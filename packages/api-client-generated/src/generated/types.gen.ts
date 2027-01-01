@@ -35,7 +35,7 @@ export type SeoContext = {
     connections: Array<{
         id: string;
         label: string;
-        provider: 'dataforseo';
+        provider: 'dataforseo' | 'cloro';
         capabilities: Array<'keyword-metrics' | 'domain-intelligence' | 'ranked-keywords' | 'market-rankings' | 'competitor-discovery' | 'keyword-gaps'>;
     }>;
     scopes: Array<{
@@ -290,7 +290,7 @@ export type SeoRunDetail = {
             }>;
             coreKeyword: string | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -314,7 +314,7 @@ export type SeoRunDetail = {
             top4To10: number | null;
             top11To20: number | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -343,7 +343,7 @@ export type SeoRunDetail = {
             keywordDifficulty: number | null;
             serpFeatures: Array<string>;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -378,7 +378,7 @@ export type SeoRunDetail = {
                 rankOrganic: number;
             }>;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -400,7 +400,7 @@ export type SeoRunDetail = {
             organicKeywords: number | null;
             estimatedOrganicTraffic: number | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -435,7 +435,7 @@ export type SeoRunDetail = {
             kind: 'shared' | 'missing' | 'outranked';
             rankGap: number | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -593,7 +593,7 @@ export type SeoOverview = {
         top11To20?: number | null;
         beyond20?: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -765,7 +765,7 @@ export type SeoKeywordMetricsList = {
         }>;
         coreKeyword: string | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -794,7 +794,7 @@ export type SeoCompetitorList = {
         organicKeywords: number | null;
         estimatedOrganicTraffic: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -836,7 +836,7 @@ export type SeoKeywordGapList = {
         kind: 'shared' | 'missing' | 'outranked';
         rankGap: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -867,7 +867,7 @@ export type SeoDomainIntelligenceList = {
         top4To10: number | null;
         top11To20: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -903,7 +903,7 @@ export type SeoRankedKeywordList = {
         keywordDifficulty: number | null;
         serpFeatures: Array<string>;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -963,7 +963,7 @@ export type SeoMarketRankingList = {
             rankOrganic: number;
         }>;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -6494,19 +6494,21 @@ export type ProjectOverviews = Array<{
         projectId: string;
         runId: string | null;
         overallCitedRate: number | null;
-        overallMentionRate: number;
+        overallMentionRate: number | null;
         totalPairs: number;
         citedPairs: number;
         citationNotMeasuredPairs: number;
+        excludedNoRetrievalPairs: number;
         mentionedPairs: number;
         providerBreakdown: {
             [key: string]: {
                 citedRate: number | null;
-                mentionRate: number;
+                mentionRate: number | null;
                 cited: number;
                 mentioned: number;
                 total: number;
                 citationNotMeasured: number;
+                excludedNoRetrieval: number;
             };
         };
         createdAt: string;
@@ -12410,19 +12412,21 @@ export type HealthSnapshotDto = {
     projectId: string;
     runId: string | null;
     overallCitedRate: number | null;
-    overallMentionRate: number;
+    overallMentionRate: number | null;
     totalPairs: number;
     citedPairs: number;
     citationNotMeasuredPairs: number;
+    excludedNoRetrievalPairs: number;
     mentionedPairs: number;
     providerBreakdown: {
         [key: string]: {
             citedRate: number | null;
-            mentionRate: number;
+            mentionRate: number | null;
             cited: number;
             mentioned: number;
             total: number;
             citationNotMeasured: number;
+            excludedNoRetrieval: number;
         };
     };
     createdAt: string;
@@ -16924,7 +16928,7 @@ export type NotificationDto = {
     url: string;
     urlDisplay: string;
     urlHost: string;
-    events: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'sentiment.unfavorable'>;
+    events: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'search-console.issue.new' | 'sentiment.unfavorable'>;
     enabled: boolean;
     source?: string;
     webhookSecret?: string;
@@ -16933,9 +16937,9 @@ export type NotificationDto = {
 };
 
 export type NotificationUpdateRequest = {
-    events?: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'sentiment.unfavorable'>;
-    addEvents?: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'sentiment.unfavorable'>;
-    removeEvents?: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'sentiment.unfavorable'>;
+    events?: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'search-console.issue.new' | 'sentiment.unfavorable'>;
+    addEvents?: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'search-console.issue.new' | 'sentiment.unfavorable'>;
+    removeEvents?: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'search-console.issue.new' | 'sentiment.unfavorable'>;
     enabled?: boolean;
 };
 
@@ -17648,7 +17652,7 @@ export type ProjectConfig = {
             id?: string;
             channel: 'webhook';
             url: string;
-            events: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'sentiment.unfavorable'>;
+            events: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'search-console.issue.new' | 'sentiment.unfavorable'>;
         }>;
         google?: {
             gsc?: {
@@ -17742,7 +17746,7 @@ export type ProjectConfigExport = {
             id?: string;
             channel: 'webhook';
             url: string;
-            events: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'sentiment.unfavorable'>;
+            events: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'search-console.issue.new' | 'sentiment.unfavorable'>;
         }>;
         google?: {
             gsc?: {
@@ -18535,19 +18539,21 @@ export type ProjectOverviewDto = {
         projectId: string;
         runId: string | null;
         overallCitedRate: number | null;
-        overallMentionRate: number;
+        overallMentionRate: number | null;
         totalPairs: number;
         citedPairs: number;
         citationNotMeasuredPairs: number;
+        excludedNoRetrievalPairs: number;
         mentionedPairs: number;
         providerBreakdown: {
             [key: string]: {
                 citedRate: number | null;
-                mentionRate: number;
+                mentionRate: number | null;
                 cited: number;
                 mentioned: number;
                 total: number;
                 citationNotMeasured: number;
+                excludedNoRetrieval: number;
             };
         };
         createdAt: string;
@@ -26541,7 +26547,7 @@ export type WebflowSeoContextDto = {
                         keywordDifficulty: number | null;
                         serpFeatures: Array<string>;
                         provenance: {
-                            provider: 'dataforseo';
+                            provider: 'dataforseo' | 'cloro';
                             dataset: string;
                             engine: 'google';
                             locationCode: number;
@@ -26583,7 +26589,7 @@ export type WebflowSeoContextDto = {
                             rankOrganic: number;
                         }>;
                         provenance: {
-                            provider: 'dataforseo';
+                            provider: 'dataforseo' | 'cloro';
                             dataset: string;
                             engine: 'google';
                             locationCode: number;
@@ -50235,7 +50241,7 @@ export type GetApiV1ProjectsByNameTrafficPagesData = {
          */
         sort?: 'cited' | 'arrivals' | 'user-fetches' | 'crawls';
         /**
-         * Both halves narrowed to one answer engine. Traffic counts the rows of its operator, the company the traffic rules name for each bot and referrer (OpenAI for chatgpt), each in the figure it is in without `engine` (Googlebot stays a search-engine crawler under gemini); a figure the operator runs nothing of is null, never 0. Cited answers count the answers of its sweep providers (chatgpt: openai, cdp:chatgpt, cloro:chatgpt and dataforseo:chatgpt; gemini: gemini, cloro:gemini and dataforseo:gemini; perplexity and claude: the provider of that name; meta-ai: muse), in the sweeps that hold one. An engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com) has no sweep in scope, and every `citedAnswers` is null. `scope.engine` names the operator and providers. Part of the cursor: a cursor pages only reads with the same engine.
+         * Both halves narrowed to one answer engine. Traffic counts the rows of its operator, the company the traffic rules name for each bot and referrer (OpenAI for chatgpt), each in the figure it is in without `engine` (Googlebot stays a search-engine crawler under gemini); a figure the operator runs nothing of is null, never 0. Cited answers count the answers of its sweep providers (chatgpt: openai, cdp:chatgpt, cloro:chatgpt and dataforseo:chatgpt; gemini: gemini, cloro:gemini and dataforseo:gemini; perplexity and claude: the provider of that name; meta-ai: muse and cloro:meta-ai), in the sweeps that hold one. An engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com) has no sweep in scope, and every `citedAnswers` is null. `scope.engine` names the operator and providers. Part of the cursor: a cursor pages only reads with the same engine.
          */
         engine?: 'chatgpt' | 'perplexity' | 'gemini' | 'claude' | 'copilot' | 'grok' | 'deepseek' | 'meta-ai' | 'phind' | 'you-com';
         /**

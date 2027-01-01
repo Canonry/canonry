@@ -81,9 +81,10 @@ instrumented run, rounded up to hundredths of a second per project.
 
 File time includes setup and collection. A new file over 2 seconds or a
 listed file growing by more than 50% triggers a warning. Only a file over
-30 seconds fails with `TEST_FILE_TOO_SLOW`. It was 20 until
-`apps/web/test/portfolio-route.test.tsx` alone took 18 to 25 seconds depending
-on the runner. Lower it again once that file is split.
+30 seconds fails with `TEST_FILE_TOO_SLOW`. The slowest
+file on GitHub's Node 22 runner takes 27 seconds
+(`packages/canonry/test/session-setup-authority.test.ts`). Split a file that
+reaches the limit, as `portfolio-route` was, before raising it.
 
 ## Invariants and proofs
 

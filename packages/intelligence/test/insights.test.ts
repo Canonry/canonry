@@ -51,7 +51,7 @@ describe('generateInsights', () => {
     expect(ins.provider).toBe('chatgpt')
     expect(ins.recommendation?.action).toBe('audit')
     expect(ins.recommendation?.target).toBe('example.com')
-    expect(ins.recommendation?.reason).toBe('chatgpt cited example.com for "roof repair" in the previous run but not in this one. Run agent-readiness to check for content or schema issues.')
+    expect(ins.recommendation?.reason).toBe('chatgpt cited example.com for "roof repair" in its last searched run but not in this one. Run agent-readiness to check for content or schema issues.')
     expect(ins.id).toMatch(/^ins_/)
   })
 
@@ -72,7 +72,7 @@ describe('generateInsights', () => {
     expect(ins.type).toBe('gain')
     expect(ins.severity).toBe('low')
     expect(ins.recommendation?.action).toBe('monitor')
-    expect(ins.recommendation?.reason).toBe('gemini now cites example.com for "roof coating"; the previous run did not. Monitor to confirm the citation persists.')
+    expect(ins.recommendation?.reason).toBe('gemini now cites example.com for "roof coating"; its last searched run did not. Monitor to confirm the citation persists.')
   })
 
   // Cited through a grounding source only: no project domain is in the
@@ -83,8 +83,8 @@ describe('generateInsights', () => {
       gains: [{ query: 'k2', provider: 'gemini', runId: 'r2' }],
     }))
     expect(insights.map(ins => ins.recommendation?.reason)).toEqual([
-      'chatgpt cited your domain for "k1" in the previous run but not in this one. Run agent-readiness to check for content or schema issues.',
-      'gemini now cites your domain for "k2"; the previous run did not. Monitor to confirm the citation persists.',
+      'chatgpt cited your domain for "k1" in its last searched run but not in this one. Run agent-readiness to check for content or schema issues.',
+      'gemini now cites your domain for "k2"; its last searched run did not. Monitor to confirm the citation persists.',
     ])
   })
 

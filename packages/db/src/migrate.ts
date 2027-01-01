@@ -6592,6 +6592,22 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `ALTER TABLE site_crawl_snapshots ADD COLUMN links_removed_at TEXT`,
     ],
   },
+  {
+    version: 253,
+    name: 'gsc-issue-notify-state',
+    // What the search-console.issue.new webhook knows, one row per project. No
+    // backfill: a project's next sitemap inspection is its silent baseline.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS gsc_issue_notify_state (
+        project_id   TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        pages        TEXT NOT NULL DEFAULT '{}',
+        baseline_at  TEXT NOT NULL,
+        run_id       TEXT NOT NULL,
+        updated_at   TEXT NOT NULL,
+        notified_at  TEXT
+      )`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {
