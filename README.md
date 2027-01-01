@@ -14,7 +14,7 @@
 <p align="center">
   <strong>Open-source AI visibility for you and your agents.</strong><br/>
   An alternative to Profound and Peec AI. Track brand mentions, connect real traffic and run your entire AEO operation with AI agents.<br/>
-  <strong>553 CLI commands · 467 MCP tools · 566 REST API operations · <a href="https://docs.canonry.ai/skills/">20+ agent playbooks &amp; guides</a></strong><br/>
+  <strong>564 CLI commands · 494 MCP tools · 579 REST API operations · <a href="https://docs.canonry.ai/skills/">20+ agent playbooks &amp; guides</a></strong><br/>
   <sub>MIT licensed · Self-hosted · Bring your own keys</sub>
 </p>
 
