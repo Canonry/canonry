@@ -1208,7 +1208,7 @@ cnry google sync <project> --days 30 --full --wait     # full sync with wait
 # of a finished one holds its startedAt, finishedAt, error and syncSummary.
 # `inspect-sitemap` and `discover-sitemaps` do the same, and a partial
 # inspection says why some pages failed.
-# `--full` re-fetches 480 days (GSC's 16-month retention ceiling) and is also the
+# `--full` re-fetches 500 days (GSC's 16-month retention ceiling) and is also the
 # BACKFILL path: it repopulates the accurate per-query totals (`dimensions:
 # ['date','query']`, no `page` fan-out) and the property daily totals for the
 # whole retained window, not just recent days. Run it once per project after
@@ -2414,7 +2414,7 @@ returns `{entries,nextCursor,truncated,dropped,retention,retentionPolicy,capture
 with an instance-wide `logs.read` grant (or wildcard). Only allowlisted
 diagnostic metadata and sanitized messages are exposed, including application
 and HTTP failures. File-backed hosts retain logs across restarts, capped at
-10,000 events and seven days; in-memory hosts report process retention. Raw
+100,000 events and seven days; in-memory hosts report process retention. Raw
 request/response bodies, headers, cookies, provider payloads, and stacks are
 excluded. Cursors bind the store and filters; expired or mismatched cursors
 return a validation error. Inspect retention/loss counters before assuming

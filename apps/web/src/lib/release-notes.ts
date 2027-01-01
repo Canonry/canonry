@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.217.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Start with all the history Google still has',
+      text: 'The first Search Console sync now saves about 16 months, and the first Google Business Profile sync about 18. If you connected earlier, run a full sync once to fill in older Search Console days before Google drops them.',
+      command: 'canonry google sync <project> --full',
+    }] : [],
+  },
+  {
     version: '7.215.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Compare Google AI impressions month by month',

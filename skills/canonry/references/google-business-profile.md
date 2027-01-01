@@ -198,7 +198,7 @@ For a shared connection, an instance administrator must confirm the affected pro
 
 ### Daily history
 
-Each sync updates the days Google sent and never deletes a stored day, so daily history builds up. After a pause, a sync starts a week before the newest stored day, at most 540 days back, so only a longer pause leaves a gap. To load more at once, run `canonry gbp sync <project> --days N` (at most 540). To read it, use `canonry gbp metrics <project> --days N` (API and MCP `days`). Without `--days`, that read covers the 30 days up to the newest stored day.
+Each sync updates the days Google sent and never deletes a stored day, so daily history builds up. A location's first sync reads the 540 days Google serves. After a pause, a sync starts a week before the newest stored day, at most 540 days back, so only a longer pause leaves a gap. To load older days again, run `canonry gbp sync <project> --days N` (at most 540). To read it, use `canonry gbp metrics <project> --days N` (API and MCP `days`). Without `--days`, that read covers the 30 days up to the newest stored day.
 
 Deselecting a location, switching accounts or disconnecting deletes the stored history.
 
