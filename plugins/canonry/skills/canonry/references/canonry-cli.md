@@ -1873,6 +1873,23 @@ cnry web-analytics disconnect <project> --provider amplitude [--target-key <prop
 
 Amplitude counts page-view events: on a single-page app later route changes keep the AI referrer, so one visit can count several page views. Compare its trend with GA4 or server-side traffic, never its totals.
 
+## Social post stats (Facebook Pages)
+
+How a project's own social posts did (`docs/social-stats.md`). Canonry only reads; it never publishes. Platforms report totals since a post went out and keep no history, so each sync stores one reading per post and UTC day, and a day nobody synced is lost: keep the daily `data-refresh` or a `social-stats-sync` schedule on. Growth between two days is the difference between their readings. `null` (printed as a dash) means the platform gave no number, never zero. Connect and disconnect are CLI/API only.
+
+```bash
+cnry social-stats connect <project> --platform facebook --account-id <page id> [--target-key <property>] --credentials-file page.json
+                                                  # {"accessToken": "...", "appSecret": "..."}; appSecret is optional;
+                                                  # the key needs read_insights and pages_read_engagement;
+                                                  # checked with the platform, stored in config.yaml
+cnry social-stats status <project>            # MCP: canonry_social_stats_status; last sync, last read, posts stored; never secrets
+cnry social-stats sync <project> [--platform facebook] [--account-id <id>] [--days 30]   # MCP: canonry_social_stats_sync
+                                                  # one run per account; first sync reads 365 days of posts, later ones 90
+cnry social-stats posts <project> [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--limit 100] [--history]   # MCP: canonry_social_stats_posts
+                                                  # newest first; --history adds every daily reading
+cnry social-stats disconnect <project> --platform facebook --account-id <id>   # removes the key, keeps the posts
+```
+
 ## Google Business Profile (Local AEO)
 
 GBP integration tracks how AI engines see a business's local presence — search-keyword impressions, daily performance metrics, hotel lodging attributes, and booking CTAs. It reuses the **Google OAuth client** (same `google.clientId`/`clientSecret` as GSC; the connection is stored under the `gbp` connection type). **Hard prerequisite:** the Google Cloud project must be approved through Google's Business Profile API Basic Access form, or every call returns HTTP 403 at 0 QPM. See `references/google-business-profile.md` for the full GCP-setup + access-request playbook, the reviews/Q&A gating, and real-world data-shape quirks.
