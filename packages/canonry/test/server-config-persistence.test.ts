@@ -457,6 +457,56 @@ describe('createServer config persistence', () => {
     expect(loadConfig(file).indexnow?.keys).toEqual([])
   })
 
+  it('reads social accounts from the file, keeps them through unrelated saves and removes them with their project', async () => {
+    const file = path.join(root, 'social', 'config.yaml')
+    const { authorization } = await startDashboard({ loadFrom: file })
+    const headers = { authorization }
+    const url = '/api/v1/projects/site'
+    const created = await app!.inject({ method: 'PUT', url, headers, payload: {
+      displayName: 'Site', canonicalDomain: 'site.example', country: 'US', language: 'en',
+    } })
+    const original = parse(fs.readFileSync(file, 'utf8')) as CanonryConfig
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ id: '111', name: 'Site Page' })))
+    const connected = await app!.inject({
+      method: 'POST', url: url + '/social-stats/connect', headers,
+      payload: { platform: 'facebook', accountId: '111', credentials: { accessToken: 'synthetic-key' } },
+    })
+    expect(connected.statusCode).toBe(200)
+    const [page] = loadConfig(file).socialStats!.connections!
+    expect(page).toMatchObject({ projectId: created.json<{ id: string }>().id, accountId: '111', credentials: { accessToken: 'synthetic-key' } })
+
+    // An operator adds another project's account by hand, then an older snapshot is saved.
+    const byHand = { ...page!, projectId: 'other-project', accountId: '222' }
+    fs.writeFileSync(file, stringify({ ...loadConfig(file), socialStats: { connections: [page, byHand] } }))
+    saveConfigPatch(original, { configPath: file })
+    saveConfig(original, file)
+    saveConfig({ ...original, socialStats: { connections: [] } }, file)
+    expect(loadConfig(file).socialStats?.connections).toEqual([page, byHand])
+
+    const valid = fs.readFileSync(file, 'utf8')
+    const broken = stringify({ ...loadConfig(file), socialStats: { connections: 'invalid' } })
+    fs.writeFileSync(file, broken)
+    const removeProject = () => app!.inject({ method: 'DELETE', url, headers })
+    for (const refused of [await app!.inject({ method: 'GET', url: url + '/social-stats/status', headers }), await removeProject()]) {
+      expect(refused.json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason: 'social-stats-config-invalid' } } })
+    }
+    expect(fs.readFileSync(file, 'utf8')).toBe(broken)
+    fs.writeFileSync(file, 'socialStats: [')
+    const stale = { ...original, socialStats: { connections: [page!] } }
+    const invalid = expect.objectContaining({ details: expect.objectContaining({ reason: 'social-stats-config-invalid' }) })
+    expect(() => saveConfig(stale, file)).toThrow(invalid)
+    expect(() => saveConfigPatch(stale, { configPath: file })).toThrow(invalid)
+
+    fs.writeFileSync(file, valid)
+    db!.$client.exec(`CREATE TRIGGER reject_social_delete BEFORE DELETE ON projects
+      BEGIN SELECT RAISE(ABORT, 'failed delete'); END;`)
+    expect((await removeProject()).statusCode).toBe(500)
+    expect(loadConfig(file).socialStats?.connections).toEqual(expect.arrayContaining([page, byHand]))
+    db!.$client.exec('DROP TRIGGER reject_social_delete')
+    expect((await removeProject()).statusCode).toBe(204)
+    expect(loadConfig(file).socialStats?.connections).toEqual([byHand])
+  })
+
   it.each(['disconnect', 'project delete', 'startup'] as const)(
     'removes Webflow credentials durably during %s and preserves the other project',
     async operation => {

@@ -159,7 +159,7 @@ describe('schedule per-kind invariants', () => {
 
   it('shows independent timers only to clients that opt in to the expanded schedule list', async () => {
     const url = '/api/v1/projects/site-a/schedule'
-    for (const kind of ['gbp-sync', 'ads-sync', 'ga-sync', 'gsc-sync']) {
+    for (const kind of ['gbp-sync', 'ads-sync', 'ga-sync', 'gsc-sync', 'social-stats-sync']) {
       const saved = await harness.app.inject({
         method: 'PUT', url, payload: { kind, preset: 'daily', enabled: kind !== SchedulableRunKinds['ga-sync'] },
       })
@@ -188,6 +188,9 @@ describe('schedule per-kind invariants', () => {
       expect((await list({ ...headers, 'x-canonry-integration-schedules': 'true' })).json()).toMatchObject(all)
     }
     expect((await list({ 'x-canonry-integration-schedules': 'false' })).json()).toMatchObject(supported)
+    // An adapter from 7.200.0 on opts in without knowing kinds added later.
+    expect((await list({ 'x-canonry-integration-schedules': 'true', 'x-canonry-schedule-kinds': 'ga-sync,social-stats-sync' })).json())
+      .toMatchObject([...all, { kind: 'social-stats-sync' }])
   })
 
   it('round-trips a dedicated timer while keeping older schedulers from picking it up', async () => {

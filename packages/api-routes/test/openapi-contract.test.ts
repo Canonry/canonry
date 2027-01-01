@@ -332,7 +332,7 @@ describe('openapi contract', () => {
     const KIND_REF = '#/components/schemas/SchedulableRunKind'
     expect(body.components?.schemas?.SchedulableRunKind?.enum).toEqual(
       ['answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync',
-        'gsc-sync', 'bing-inspect-sitemap', 'bing-sync', 'ga-sync', 'google-ads-sync', 'gtm-sync', 'web-analytics-sync'],
+        'gsc-sync', 'bing-inspect-sitemap', 'bing-sync', 'ga-sync', 'google-ads-sync', 'gtm-sync', 'web-analytics-sync', 'social-stats-sync'],
     )
 
     const schedulePath = body.paths['/api/v1/projects/{name}/schedule']!

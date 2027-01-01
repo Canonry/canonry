@@ -84,6 +84,9 @@ export function invalidateQueriesForRunKind(
     case RunKinds['web-analytics-sync']:
       void invalidateProjectQueryDomain(queryClient, 'webAnalytics', { projectName })
       return
+    case RunKinds['social-stats-sync']:
+      // The dashboard has no social post reads yet; the runs refresh above covers it.
+      return
     case RunKinds['seo-sync']:
       void invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
       return

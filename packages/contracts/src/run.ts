@@ -35,6 +35,7 @@ export const runKindSchema = z.enum([
   'seo-sync',
   'social-monitor',
   'web-analytics-sync',
+  'social-stats-sync',
 ])
 export type RunKind = z.infer<typeof runKindSchema>
 export const RunKinds = runKindSchema.enum

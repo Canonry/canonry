@@ -21,5 +21,6 @@ export function formatTrackedRunKind(kind: RunKind): string {
     case RunKinds['seo-sync']: return 'SEO data refresh'
     case RunKinds['social-monitor']: return 'Social monitoring'
     case RunKinds['web-analytics-sync']: return 'Web analytics sync'
+    case RunKinds['social-stats-sync']: return 'Social stats sync'
   }
 }

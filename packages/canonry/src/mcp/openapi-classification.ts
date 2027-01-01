@@ -513,6 +513,13 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/web-analytics/status': 'included',
   'POST /api/v1/projects/{name}/web-analytics/sync': 'included',
   'GET /api/v1/projects/{name}/web-analytics/ai-referrals': 'included',
+  // Social stats connect carries a platform key, so it stays off the MCP/agent
+  // surface with disconnect. The reads and sync get their tools with the CLI.
+  'POST /api/v1/projects/{name}/social-stats/connect': 'deferred',
+  'DELETE /api/v1/projects/{name}/social-stats/connections/{platform}/{accountId}': 'deferred',
+  'GET /api/v1/projects/{name}/social-stats/status': 'deferred',
+  'POST /api/v1/projects/{name}/social-stats/sync': 'deferred',
+  'GET /api/v1/projects/{name}/social-stats/posts': 'deferred',
   'DELETE /api/v1/projects/{name}/ga/disconnect': 'included',
   'GET /api/v1/projects/{name}/ga/properties': 'included',
   'GET /api/v1/projects/{name}/ga/status': 'included',

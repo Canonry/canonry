@@ -6351,6 +6351,40 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
   },
   {
     version: 248,
+    name: 'social-stats-tables',
+    // New tables only: there is nothing to backfill, because platforms keep no
+    // history of a post's totals.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS social_posts (
+        id           TEXT PRIMARY KEY,
+        project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        platform     TEXT NOT NULL,
+        account_id   TEXT NOT NULL,
+        post_id      TEXT NOT NULL,
+        published_at TEXT NOT NULL,
+        url          TEXT,
+        text         TEXT,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_social_posts_unique ON social_posts(project_id, platform, account_id, post_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_social_posts_published ON social_posts(project_id, published_at)`,
+      `CREATE TABLE IF NOT EXISTS social_post_readings (
+        social_post_id TEXT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,
+        date           TEXT NOT NULL,
+        read_at        TEXT NOT NULL,
+        views          INTEGER,
+        viewers        INTEGER,
+        clicks         INTEGER,
+        reactions      INTEGER,
+        comments       INTEGER,
+        shares         INTEGER,
+        PRIMARY KEY (social_post_id, date)
+      )`,
+    ],
+  },
+  {
+    version: 249,
     name: 'create-project-notes',
     statements: [
       `CREATE TABLE IF NOT EXISTS project_notes (
@@ -6369,7 +6403,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 249,
+    version: 250,
     name: 'ga-page-metrics',
     statements: [
       `CREATE TABLE IF NOT EXISTS ga_page_windows (
@@ -6416,7 +6450,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 250,
+    version: 251,
     name: 'add-backlink-domain-ranks',
     statements: [
       `CREATE TABLE IF NOT EXISTS backlink_domain_ranks (
@@ -6433,7 +6467,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 251,
+    version: 252,
     name: 'gsc-report-days',
     statements: [
       `CREATE TABLE IF NOT EXISTS gsc_report_days (
@@ -6463,25 +6497,25 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 252,
+    version: 253,
     name: 'drop-gsc-ai-daily-totals',
-    // An earlier table for v251's report, which only v8 previews had. Its days are not
+    // An earlier table for v252's report, which only v8 previews had. Its days are not
     // copied: a saved day stands for its pages, countries and devices too, so the next
     // sync reads them all.
     statements: [`DROP TABLE IF EXISTS gsc_ai_daily_totals`],
   },
   {
-    version: 253,
+    version: 254,
     name: 'v8-preview-repair',
-    // v242 to v252 again. v8's own migrations took their numbers from 242 up,
+    // v242 to v253 again. v8's own migrations took their numbers from 242 up,
     // and each release on main that used one of those numbers moved them on, so
-    // v8 previews reached 251 under several numberings. Only versions above the
+    // v8 previews reached 253 under several numberings. Only versions above the
     // highest applied one run, so a database that opened a v8 preview skipped
     // some of main's, and one that ran main first skipped some of v8's.
     // Everywhere else their tables, columns and indexes exist: a no-op.
     statements: [],
     run: (db) => {
-      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 253)) {
+      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 254)) {
         runStatements(db, skipped.statements)
         skipped.run?.(db)
       }

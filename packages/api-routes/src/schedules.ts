@@ -7,6 +7,7 @@ import {
   GOOGLE_MARKETING_LIVE_READ_SCOPE,
   GOOGLE_MARKETING_WRITE_SCOPE,
   INTEGRATION_SCHEDULES_HEADER,
+  SCHEDULE_KINDS_HEADER,
   ProviderWorkflows,
   SEO_RUN_SCOPE,
   type ScheduleDto,
@@ -348,10 +349,12 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
       .orderBy(asc(allSchedules.kind))
       .all()
 
-    reply.header('vary', INTEGRATION_SCHEDULES_HEADER)
-    const listed = request.headers[INTEGRATION_SCHEDULES_HEADER] === 'true'
-      ? rows
-      : rows.filter(row => !isIndependentRefreshKind(row.kind))
+    reply.header('vary', `${INTEGRATION_SCHEDULES_HEADER}, ${SCHEDULE_KINDS_HEADER}`)
+    const known = String(request.headers[SCHEDULE_KINDS_HEADER] ?? '').split(',')
+    const optedIn = request.headers[INTEGRATION_SCHEDULES_HEADER] === 'true'
+    const listed = rows.filter(row => !isIndependentRefreshKind(row.kind)
+      || known.includes(row.kind)
+      || (optedIn && row.kind !== SchedulableRunKinds['social-stats-sync']))
     return reply.send(listed.map(formatSchedule))
   })
 

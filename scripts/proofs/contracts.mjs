@@ -172,7 +172,7 @@ export const contractsRules = [
     'outcome === (kind !== undefined && kind in ["gbp-sync", "ads-sync", "data-refresh"])',
   ]),
   contract('schedule.ts', 'isRefreshKind(kind)', [
-    'outcome === (kind in ["gsc-sync", "bing-sync", "bing-inspect-sitemap", "ga-sync", "gbp-sync", "ads-sync", "google-ads-sync", "gtm-sync", "web-analytics-sync"])',
+    'outcome === (kind in ["gsc-sync", "bing-sync", "bing-inspect-sitemap", "ga-sync", "gbp-sync", "ads-sync", "google-ads-sync", "gtm-sync", "web-analytics-sync", "social-stats-sync"])',
   ], { output: 'boolean' }),
   contract('schedule.ts', 'isIndependentRefreshKind(kind)', [
     'outcome === (isRefreshKind(kind) && !(kind in ["gbp-sync", "ads-sync"]))',
