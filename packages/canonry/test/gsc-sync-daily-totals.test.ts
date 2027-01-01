@@ -229,6 +229,33 @@ describe('executeGscSync — days since the last sync', () => {
     expect(asked.sort()[0]).toBe(dayBefore(33))
   })
 
+  test('starts a first sync over until it finishes, but not for a month Google always refuses', async () => {
+    const all = calendarDateRange(dayBefore(503), today)
+    for (const report of [2, 4, 20]) {
+      db = createTestDatabase()
+      seedProject(db)
+      const now = Date.now()
+      googleAnswers(34, () => fetchSearchAnalyticsMock.mock.calls.length >= report)
+      await expect(sync('run_first')).rejects.toThrow('refused')
+      expect(db.select().from(gscDataWatermarks).get()).toBeUndefined()
+      googleAnswers(34)
+      await sync('run_next')
+      expect(storedDays(), `stopped at report ${report}`).toEqual([all, all, all])
+      vi.setSystemTime(now)
+      db.$client.close()
+    }
+    db = createTestDatabase()
+    seedProject(db)
+    const unreadable = dayBefore(200)
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      googleAnswers(34, report => report.startDate <= unreadable && report.endDate >= unreadable)
+      await expect(sync(`run_${attempt}`)).rejects.toThrow('refused')
+      expect(db.select().from(gscDataWatermarks).get()?.dataThroughDate).toBe(attempt > 5 ? today : undefined)
+    }
+    googleAnswers(34, report => report.startDate <= unreadable && report.endDate >= unreadable)
+    await sync('run_daily')
+  })
+
   test('leaves no hole in the stored days wherever a long sync stops', async () => {
     // A usual sync, and this many days later one that is longer because of the time away, the days asked for, or both.
     for (const [later, days] of [[1, 90], [80, undefined], [80, 200]] as const) {
@@ -266,7 +293,7 @@ describe('executeGscSync — days since the last sync', () => {
       await expect(sync('run_first', 30)).rejects.toThrow('refused')
       vi.setSystemTime(now)
       googleAnswers(500, undefined, withheld)
-      await sync('run_next')
+      await sync('run_next', 30)
       const every = calendarDateRange(dayBefore(82), today)
       expect(storedDays(), `first sync stopped after ${answered} reports${withheld ? ', queries withheld' : ''}`).toEqual(withheld ? [[], every, []] : [every, every, every])
       vi.setSystemTime(now)

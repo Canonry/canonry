@@ -99,6 +99,14 @@ const REVIEWED_DATA_STATEMENTS: ReadonlyMap<number, readonly RegExp[]> = new Map
   [241, [
     /^CREATE TRIGGER IF NOT EXISTS site_crawl_requests_require_run_(insert|update) BEFORE \1 ON site_crawl_run_requests WHEN NEW\.run_id IS NULL BEGIN SELECT RAISE\(ABORT, 'Site crawl request requires a run'\); END$/i,
   ]],
+  // v250 clears only the copies its new table now holds. An older binary reads
+  // null there as a manifest without source and version, and keeps every hit
+  // count. The dropped indexes change no result.
+  [250, [
+    /^INSERT OR IGNORE INTO traffic_verification_manifests \(id, manifest_json\) SELECT manifest_id, manifest_json FROM (crawler|ai_user_fetch)_verification_manifests_hourly WHERE manifest_json IS NOT NULL AND manifest_json <> 'null' GROUP BY manifest_id$/i,
+    /^UPDATE (crawler|ai_user_fetch)_verification_manifests_hourly SET manifest_json = NULL WHERE manifest_json = \(SELECT m\.manifest_json FROM traffic_verification_manifests m WHERE m\.id = manifest_id\)$/i,
+    /^DROP INDEX IF EXISTS idx_[a-z_]+$/i,
+  ]],
 ])
 
 test(`every migration after v${DOWNGRADE_BASELINE} has additive schema or reviewed data changes (downgrade-safe)`, () => {

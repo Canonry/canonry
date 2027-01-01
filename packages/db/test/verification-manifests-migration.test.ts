@@ -4,7 +4,7 @@ import { insertLegacyProject } from './legacy-rows.js'
 
 const NOW = '2026-12-01T00:00:00.000Z'
 
-test('v250 stores each manifest once, keeps a differing copy and drops only covered indexes', () => {
+test('v250 stores each manifest once, keeps a differing copy and drops only redundant indexes', () => {
   const db = createClient(':memory:')
   onTestFinished(() => { db.$client.close() })
   migrate(db, MIGRATION_VERSIONS.filter(mv => mv.version < 250))
@@ -35,8 +35,11 @@ test('v250 stores each manifest once, keeps a differing copy and drops only cove
   }
   const after = indexes()
   const dropped = [...before.values()].filter(row => !after.has(row.name))
-  expect(dropped).toHaveLength(8)
-  for (const gone of dropped) {
+  // No read uses these two: each leads with text and not the project.
+  const unused = ['idx_ga_traffic_page', 'idx_gsc_search_query']
+  expect(dropped.map(row => row.name)).toEqual(expect.arrayContaining(unused))
+  expect(dropped).toHaveLength(10)
+  for (const gone of dropped.filter(row => !unused.includes(row.name))) {
     expect([...after.values()].some(row => row.tbl === gone.tbl && row.cols.startsWith(gone.cols)), gone.name).toBe(true)
   }
 })

@@ -1130,7 +1130,7 @@ function verificationSelectedRowsJson(
 
 /** Rows written before migration 250, or by an older version since, can carry their own copy. */
 function withStoredManifest<T extends Pick<VerificationManifestRow, 'manifest'>>({ rowManifest, ...row }: T & { rowManifest: T['manifest'] }) {
-  return { ...row, manifest: row.manifest ?? rowManifest }
+  return { ...row, manifest: rowManifest ?? row.manifest }
 }
 
 function buildVerificationProvenance(
