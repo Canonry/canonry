@@ -119,6 +119,12 @@ export function webAnalyticsConnection(ctx: DoctorContext, project: ProjectInfo)
   return ctx.webAnalyticsCredentialStore.hasConnection(project.id) ? CONNECTED : { state: 'not-connected' }
 }
 
+/** Social stats: any account the project connected. */
+export function socialStatsConnection(ctx: DoctorContext, project: ProjectInfo): Connection {
+  if (!ctx.socialStatsCredentialStore) return { state: 'store-unavailable' }
+  return ctx.socialStatsCredentialStore.hasConnection(project.id) ? CONNECTED : { state: 'not-connected' }
+}
+
 /** Bing needs a selected site before a sync has anything to read. */
 export function bingConnection(ctx: DoctorContext, project: ProjectInfo): Connection {
   if (!ctx.bingConnectionStore) return { state: 'store-unavailable' }

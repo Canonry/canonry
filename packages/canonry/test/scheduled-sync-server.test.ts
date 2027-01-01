@@ -116,7 +116,7 @@ it('stores one host refresh per slot and manual CLI syncs, including after a ref
   const { db, config, responses, fireTwice } = await host([bundle], { connections: [connection] })
   const gscRuns = () => db.select().from(runs).where(eq(runs.kind, RunKinds['gsc-sync'])).all()
   fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
-  await waitForDispatch(() => expect(responses).toHaveLength(9), { timeout: 10_000 })
+  await waitForDispatch(() => expect(responses).toHaveLength(10), { timeout: 10_000 })
   expect(gscRuns()).toEqual([expect.objectContaining({
     trigger: RunTriggers.scheduled, status: RunStatuses.failed,
     finishedAt: expect.any(String), error: expect.stringContaining('Google OAuth credentials are not configured'),
@@ -127,7 +127,7 @@ it('stores one host refresh per slot and manual CLI syncs, including after a ref
 
   config.google!.connections = []
   fireTwice(bundle.kind, '2026-12-01T06:17:00.000Z')
-  await waitForDispatch(() => expect(responses).toHaveLength(18), { timeout: 10_000 })
+  await waitForDispatch(() => expect(responses).toHaveLength(20), { timeout: 10_000 })
   expect(gscRuns()).toHaveLength(2)
   config.google!.connections = [connection]
   const afterRefusal = await invokeCli(['google', 'sync', 'example', '--format', 'json'])
@@ -147,9 +147,9 @@ it('keeps a scheduler-supported nearest-weekday cron firing exactly once per occ
   const slot = '2027-05-14T09:00:00.000Z'
   expect(saved.json().nextRunAt).toBe(slot)
   fireTwice(bundle.kind, slot)
-  await waitForDispatch(() => expect(responses).toHaveLength(9))
+  await waitForDispatch(() => expect(responses).toHaveLength(10))
   expect(db.select().from(schedules).where(eq(schedules.id, bundle.kind)).get()?.nextRunAt).toBe('2027-06-15T09:00:00.000Z')
-  expect(db.select().from(scheduledRefreshes).all().map(row => row.dueAt)).toEqual(Array(9).fill(slot))
+  expect(db.select().from(scheduledRefreshes).all().map(row => row.dueAt)).toEqual(Array(10).fill(slot))
 })
 
 it('keeps queued GBP work across a legacy edit and switches to dedicated runs on recreation', async () => {
@@ -167,18 +167,18 @@ it('keeps queued GBP work across a legacy edit and switches to dedicated runs on
     expect(receipt()).toMatchObject({ dueAt: slot, startedAt: null, finishedAt: null })
     expect((await save()).statusCode).toBe(200)
   } finally { blocked.resolve() }
-  await waitForDispatch(() => expect(responses).toHaveLength(9))
+  await waitForDispatch(() => expect(responses).toHaveLength(10))
   expect(receipt()).toMatchObject({ dueAt: slot, startedAt: expect.any(String) })
   expect((await app.inject({ method: 'DELETE', url: `${url}?kind=${kind}`, headers })).statusCode).toBe(204)
   expect((await save()).statusCode).toBe(201)
   fireTwice(bundle.kind, '2026-12-01T06:17:00.000Z')
-  await waitForDispatch(() => expect(responses).toHaveLength(17))
+  await waitForDispatch(() => expect(responses).toHaveLength(19))
   expect(receipt()?.dueAt).toBe(slot)
 })
 
 it.each([
-  ['an unchanged save', { cron: '17 */6 * * *' }, 9],
-  ['a cadence change', { preset: 'weekly' }, 9],
+  ['an unchanged save', { cron: '17 */6 * * *' }, 10],
+  ['a cadence change', { preset: 'weekly' }, 10],
   ['a pause', { cron: '17 */6 * * *', enabled: false }, 3],
 ] as const)('keeps the refreshes a fired bundle queued across %s only while it stays enabled', async (_, change, sent) => {
   const blocked = Promise.withResolvers<void>()
@@ -186,7 +186,7 @@ it.each([
   const receipts = () => db.select().from(scheduledRefreshes).all()
   try {
     fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
-    // Three dispatches hold every queue slot; six refreshes wait behind them.
+    // Three dispatches hold every queue slot; seven refreshes wait behind them.
     await waitForDispatch(() => expect(receipts().filter(row => row.startedAt)).toHaveLength(3))
     const saved = await app.inject({
       method: 'PUT', url: '/api/v1/projects/example/schedule', headers: { authorization: `Bearer ${apiKey}` },
@@ -232,7 +232,7 @@ it.each([RunKinds['gsc-sync'], RunKinds['bing-inspect-sitemap']] as const)(
       held.resolve()
       // Every refresh finishes while the first sweep still runs, and none starts another.
       await waitForDispatch(() => expect(receipts().filter(row => !row.finishedAt)).toEqual([]))
-      expect(responses).toHaveLength(9)
+      expect(responses).toHaveLength(10)
       expect(sweep).toHaveBeenCalledOnce()
     } finally {
       held.resolve()
@@ -246,7 +246,7 @@ it('boots and dispatches scheduled refreshes when the saved apiUrl is not a URL'
   // never leave the process, so they need only the base path.
   const { fireTwice, responses } = await host([bundle], undefined, undefined, undefined, { apiUrl: 'localhost:4100', basePath: 'canonry' })
   fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
-  await waitForDispatch(() => expect(responses).toHaveLength(9))
+  await waitForDispatch(() => expect(responses).toHaveLength(10))
   expect(responses.map(row => row.url).filter(url => !url.startsWith('/canonry/api/v1/projects/example/'))).toEqual([])
   expect(responses.map(row => row.status).filter(status => status === 404)).toEqual([])
 })
@@ -338,14 +338,14 @@ it('does not revive pending bundled work when a dedicated timer takes over and i
     blocked.resolve()
   }
   const finished = () => db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)
-  await waitForDispatch(() => expect(finished()).toHaveLength(9))
+  await waitForDispatch(() => expect(finished()).toHaveLength(10))
   expect(receipt()).toMatchObject({ dueAt: slot, startedAt: null, finishedAt: expect.any(String) })
-  expect(responses).toHaveLength(8)
+  expect(responses).toHaveLength(9)
   const next = '2026-12-01T06:17:00.000Z'
   fireTwice(bundle.kind, next)
-  await waitForDispatch(() => expect(finished()).toHaveLength(9))
+  await waitForDispatch(() => expect(finished()).toHaveLength(10))
   expect(receipt()).toMatchObject({ dueAt: next, startedAt: expect.any(String) })
-  expect(responses).toHaveLength(17)
+  expect(responses).toHaveLength(19)
 })
 
 it('a missed cron tick cannot dispatch again through the bundle after a same-slot handoff', async () => {
@@ -362,7 +362,7 @@ it('a missed cron tick cannot dispatch again through the bundle after a same-slo
   const slot = '2026-12-01T00:17:00.000Z'
   fireTwice(kind, slot, '2026-12-01T00:16:00.000Z')
   const settled = () => db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)
-  await waitForDispatch(() => expect(settled()).toHaveLength(9))
+  await waitForDispatch(() => expect(settled()).toHaveLength(10))
   const gscRuns = () => db.select().from(runs).where(eq(runs.kind, kind)).all()
   const first = gscRuns()
   expect(first).toEqual([expect.objectContaining({ trigger: RunTriggers.scheduled, status: RunStatuses.failed })])
@@ -402,25 +402,25 @@ it('keeps dedicated GA4 and Web Analytics out of the bundle and answers each tim
   await connectAmplitudeProperties(app, db)
 
   fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
-  await waitForDispatch(() => expect(responses).toHaveLength(7), { timeout: 10_000 })
+  await waitForDispatch(() => expect(responses).toHaveLength(8), { timeout: 10_000 })
   expect(responses.map(row => row.url)).not.toContain('/api/v1/projects/example/ga/sync')
   expect(responses.map(row => row.url)).not.toContain('/api/v1/projects/example/web-analytics/sync')
 
   fireTwice(RunKinds['ga-sync'], '2026-12-01T00:18:00.000Z')
-  await waitForDispatch(() => expect(responses).toHaveLength(8), { timeout: 10_000 })
-  expect(responses[7]).toMatchObject({ status: 200, body: { synced: true, rowCount: 0, days: 31, clamped: false } })
+  await waitForDispatch(() => expect(responses).toHaveLength(9), { timeout: 10_000 })
+  expect(responses[8]).toMatchObject({ status: 200, body: { synced: true, rowCount: 0, days: 31, clamped: false } })
   expect(db.select().from(runs).where(eq(runs.kind, RunKinds['ga-sync'])).all()).toEqual([
     expect.objectContaining({ trigger: RunTriggers.scheduled, status: RunStatuses.completed }),
   ])
 
   fireTwice(RunKinds['web-analytics-sync'], '2026-12-01T00:19:00.000Z')
-  await waitForDispatch(() => expect(responses).toHaveLength(9), { timeout: 10_000 })
+  await waitForDispatch(() => expect(responses).toHaveLength(10), { timeout: 10_000 })
   const rows = db.select().from(runs).where(eq(runs.kind, RunKinds['web-analytics-sync'])).orderBy(runs.sourceId).all()
   expect(rows.map(row => [row.sourceId, row.trigger, row.status])).toEqual([
     ['amplitude:bayside', RunTriggers.scheduled, RunStatuses.completed],
     ['amplitude:harbor', RunTriggers.scheduled, RunStatuses.completed],
   ])
-  expect(responses[8]).toMatchObject({ status: 200, body: { syncs: [
+  expect(responses[9]).toMatchObject({ status: 200, body: { syncs: [
     { targetKey: 'bayside', runId: rows[0]!.id, aiReferralCount: 45 },
     { targetKey: 'harbor', runId: rows[1]!.id, aiReferralCount: 45 },
   ] } })

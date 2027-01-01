@@ -292,6 +292,14 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Each synced day\'s web analytics site total; it marks the day measured and is the AI share denominator in the /web-analytics/ai-referrals response, never a raw row DTO.',
   },
+  socialPosts: {
+    kind: 'internal-only',
+    reason: 'The project\'s own social posts; read through the /social-stats/posts response, joined with their readings, never as raw rows.',
+  },
+  socialPostReadings: {
+    kind: 'internal-only',
+    reason: 'One reading of a post\'s totals per UTC day; returned as the post\'s latest reading and history by /social-stats/posts, never as raw rows.',
+  },
   runtimeLogMetadata: {
     kind: 'internal-only',
     reason: 'Private cursor namespace and sequence accounting; only explicit retention/loss metadata is returned by the log store.',

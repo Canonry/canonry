@@ -36,7 +36,7 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.213.0',
+    version: '7.214.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Compare Google AI impressions month by month',
       text: 'Canonry now saves your Google AI impressions, per day and per page, and your Discover, News, image and video numbers. It starts with the past months Google still has. It also remembers new and lost Bing links.',

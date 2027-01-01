@@ -945,6 +945,7 @@ Date windows and headers:
 - Connect and disconnect carry secrets and stay off MCP (`deferred` in `openapi-classification.ts`), as `ads connect` does. Never print a credentials file's contents in an error.
 - `ai-referrals` prints the server's figures only: the AI share, engine and page shares come from the API, and unmeasured days print as "Not synced", never as zero. `--format jsonl` streams the day series; `--format json` is the API response unchanged.
 - `sync` warns on stderr when a provider clamped `--days`.
+- `src/social-stats-config.ts` holds the `socialStats.connections` credential store (one entry per project id, platform and account id). config.yaml is the authority: every call reads the file, only this store may change the section (`editsSocialStats`), and `server.ts` removes a deleted project's accounts.
 - `src/web-analytics-config.ts` holds the `webAnalytics.connections` config edits (keyed by project id, provider and `targetKey`) and the credential store, which saves each change before the running config sees it; `server.ts` wires it into the routes and removes a deleted project's connections.
 
 ### Google Business Profile

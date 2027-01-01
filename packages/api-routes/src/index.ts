@@ -119,6 +119,8 @@ import type { GA4RoutesOptions, Ga4CredentialStore } from './ga.js'
 import { gaMeasurementAnalysisRoutes } from './ga-measurement-analysis.js'
 import { gaAcquisitionRoutes } from './ga-acquisition.js'
 import { gaSearchLandingPagesRoutes } from './ga-search-landing-pages.js'
+import { socialStatsRoutes } from './social-stats.js'
+import type { SocialStatsCredentialStore, SocialStatsRoutesOptions } from './social-stats.js'
 import { webAnalyticsRoutes } from './web-analytics.js'
 import type { WebAnalyticsCredentialStore, WebAnalyticsRoutesOptions } from './web-analytics.js'
 import type { GaSearchLandingRoutesOptions } from './ga-search-landing-pages.js'
@@ -176,6 +178,7 @@ export { registerOAuthRoutes, registerOAuthAdminRoutes, resolveOAuthAccessToken 
 export { hashApiKey, MCP_DELEGATED_KEY_MAX_AGE_MS } from './auth.js'
 export { syncRunClaimKey, syncRunTrigger } from './helpers.js'
 export type { ScheduledSyncClaim } from './helpers.js'
+export type { SocialStatsCredentialStore, SocialStatsStoredConnection } from './social-stats.js'
 export type { WebAnalyticsCredentialStore, WebAnalyticsRoutesOptions, WebAnalyticsStoredConnection } from './web-analytics.js'
 export {
   mergeGscQueryTotalsWithFallback,
@@ -206,7 +209,7 @@ export interface ApiRoutesOptions {
   getMcpHealth?: StatusRoutesOptions['getMcpHealth']
   /** Consumes a host-owned scheduler claim at a sync run insert. */
   claimScheduledSync?: ScheduledSyncClaim
-  canContinueScheduledWebAnalyticsSync?: WebAnalyticsRoutesOptions['canContinueScheduledSync']
+  canContinueScheduledSync?: WebAnalyticsRoutesOptions['canContinueScheduledSync']
   /** Host-approved direct bearer IDs, never inferred from customer roles or scopes. */
   operatorApiKeyIds?: readonly string[]
   /**
@@ -457,6 +460,10 @@ export interface ApiRoutesOptions {
   /** Override the web analytics providers or their HTTP (tests) — see `WebAnalyticsRoutesOptions` */
   webAnalyticsProviders?: WebAnalyticsRoutesOptions['webAnalyticsProviders']
   webAnalyticsTransport?: WebAnalyticsRoutesOptions['webAnalyticsTransport']
+  /** Accounts whose own social posts are read: secrets in config, not DB */
+  socialStatsCredentialStore?: SocialStatsCredentialStore
+  /** Override the platforms' HTTP (tests) */
+  socialStatsTransport?: SocialStatsRoutesOptions['socialStatsTransport']
   /** Cloud Run credential store — stores SA keys / OAuth tokens in config, not DB */
   cloudRunCredentialStore?: CloudRunCredentialStore
   /** Override Cloud Run pull (tests) — see `TrafficRoutesOptions` */
@@ -983,8 +990,14 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       webAnalyticsProviders: opts.webAnalyticsProviders,
       webAnalyticsTransport: opts.webAnalyticsTransport,
       claimScheduledSync: opts.claimScheduledSync,
-      canContinueScheduledSync: opts.canContinueScheduledWebAnalyticsSync,
+      canContinueScheduledSync: opts.canContinueScheduledSync,
     } satisfies WebAnalyticsRoutesOptions)
+    await api.register(socialStatsRoutes, {
+      socialStatsCredentialStore: opts.socialStatsCredentialStore,
+      socialStatsTransport: opts.socialStatsTransport,
+      claimScheduledSync: opts.claimScheduledSync,
+      canContinueScheduledSync: opts.canContinueScheduledSync,
+    } satisfies SocialStatsRoutesOptions)
     await api.register(trafficRoutes, {
       dashboardPath: opts.dashboardPath,
       publicUrl: opts.publicUrl,
@@ -1064,6 +1077,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       ga4CredentialStore: opts.ga4CredentialStore,
       adsCredentialStore: opts.adsCredentialStore,
       webAnalyticsCredentialStore: opts.webAnalyticsCredentialStore,
+      socialStatsCredentialStore: opts.socialStatsCredentialStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
       googleSignInService: opts.googleSignInService,
       getPlacesConfig: opts.getPlacesConfig,

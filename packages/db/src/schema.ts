@@ -4997,6 +4997,48 @@ export const socialConnections = sqliteTable('social_connections', {
   index('idx_social_connections_project').on(table.projectId),
 ])
 
+/**
+ * The project's own social posts (`packages/integration-social-stats`), one row
+ * per account and post. Credentials live in config.yaml (`socialStats`), never
+ * here. Rows name their account, so another account never takes them over, and
+ * a disconnect keeps them: the platform gives no past numbers back.
+ */
+export const socialPosts = sqliteTable('social_posts', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  platform: text('platform').$type<SocialPlatform>().notNull(),
+  /** The platform's id for the account that published the post. */
+  accountId: text('account_id').notNull(),
+  /** The platform's id for the post. */
+  postId: text('post_id').notNull(),
+  publishedAt: text('published_at').notNull(),
+  url: text('url'),
+  text: text('text'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_social_posts_unique').on(table.projectId, table.platform, table.accountId, table.postId),
+  index('idx_social_posts_published').on(table.projectId, table.publishedAt),
+])
+
+/**
+ * A post's totals since it went out, as last read on one UTC day. A null count
+ * is one the platform did not give, never zero.
+ */
+export const socialPostReadings = sqliteTable('social_post_readings', {
+  socialPostId: text('social_post_id').notNull().references(() => socialPosts.id, { onDelete: 'cascade' }),
+  date: text('date').notNull(),
+  readAt: text('read_at').notNull(),
+  views: integer('views'),
+  viewers: integer('viewers'),
+  clicks: integer('clicks'),
+  reactions: integer('reactions'),
+  comments: integer('comments'),
+  shares: integer('shares'),
+}, (table) => [
+  primaryKey({ columns: [table.socialPostId, table.date] }),
+])
+
 // Runs keep their public provider/Property source ID across reconnects.
 // This private identity binds each attempt to the source that initiated it.
 export const webAnalyticsSyncRevisions = sqliteTable('web_analytics_sync_revisions', {

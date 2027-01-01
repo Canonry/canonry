@@ -33,6 +33,7 @@ function makeClient(overrides: Partial<DataRefreshClient> = {}): DataRefreshClie
     triggerGoogleAdsSync: vi.fn(async () => ({ id: 'google-ads-run', status: 'queued' })),
     triggerGtmSync: vi.fn(async () => ({ id: 'gtm-run', status: 'queued' })),
     webAnalyticsSync: vi.fn(async () => ({ syncs: [] })),
+    socialStatsSync: vi.fn(async () => ({ syncs: [] })),
     failedRun: vi.fn(async () => null),
     ...overrides,
   }
@@ -135,7 +136,7 @@ describe('scheduled integration requests', () => {
     expect(boom).toHaveBeenCalledTimes(9)
   })
 
-  test('logs refreshed only for the synchronous GA and web analytics syncs and queued, with the run id, for the rest', async () => {
+  test('logs refreshed only for the synchronous GA, web analytics and social stats syncs and queued, with the run id, for the rest', async () => {
     const entries: LogEntry[] = []
     const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
     const client = makeClient({
@@ -161,8 +162,8 @@ describe('scheduled integration requests', () => {
     expect(byIntegration.gtm).toMatchObject({ action: 'integration.queued', runId: 'gtm-run', runStatus: 'queued' })
     expect(byIntegration['bing-sync']).toMatchObject({ action: 'integration.queued', runId: 'bing-sync-run', runStatus: 'queued' })
     expect(byIntegration['web-analytics']).toMatchObject({ action: 'integration.refreshed', projectName: 'proj' })
-    expect(entries.filter(entry => entry.action === 'integration.refreshed').map(entry => entry.integration)).toEqual(['ga', 'web-analytics'])
-    expect(entries).toHaveLength(9)
+    expect(entries.filter(entry => entry.action === 'integration.refreshed').map(entry => entry.integration)).toEqual(['ga', 'web-analytics', 'social-stats'])
+    expect(entries).toHaveLength(10)
   })
 
   test('logs integration.skipped at info for integrations that were never connected, and no refresh-failed', async () => {
@@ -189,7 +190,7 @@ describe('scheduled integration requests', () => {
       expect(entry).toMatchObject({ projectName: 'proj', reason: 'not-connected' })
     }
     expect(entries.filter(entry => entry.action === 'integration.refresh-failed')).toHaveLength(0)
-    expect(entries).toHaveLength(9)
+    expect(entries).toHaveLength(10)
   })
 
   test('names only the GA failure saved by its response despite competing runs', async () => {

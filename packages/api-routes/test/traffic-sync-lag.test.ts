@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -14,6 +14,10 @@ import {
   VERCEL_MAX_SYNC_WINDOW_MS,
 } from '../src/traffic-limits.js'
 import type { DoctorContext } from '../src/doctor/types.js'
+
+// Alert text leaves out the year only while it is the current one.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-10T12:00:00.000Z') }) })
+afterEach(() => { vi.useRealTimers() })
 
 // Both Vercel traffic sources silently fell ~24h behind: every sync completed,
 // `status` stayed `connected`, `lastError` stayed empty, and once the watermark
