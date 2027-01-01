@@ -6450,6 +6450,39 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       )`,
     ],
   },
+  {
+    version: 250,
+    name: 'verification-manifests-once-and-covered-indexes',
+    // Hundreds of thousands of hourly rows repeated a few dozen manifests. An older
+    // version still reads and fills manifest_json, so the columns stay.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS traffic_verification_manifests (
+        id            TEXT PRIMARY KEY,
+        manifest_json TEXT NOT NULL
+      )`,
+      ...['crawler_verification_manifests_hourly', 'ai_user_fetch_verification_manifests_hourly'].flatMap(table => [
+        `INSERT OR IGNORE INTO traffic_verification_manifests (id, manifest_json)
+         SELECT manifest_id, manifest_json FROM ${table}
+         WHERE manifest_json IS NOT NULL AND manifest_json <> 'null'
+         GROUP BY manifest_id`,
+        // A row whose copy differs keeps it: the id promises the content, but nothing enforced it.
+        `UPDATE ${table} SET manifest_json = NULL
+         WHERE manifest_json = (SELECT m.manifest_json FROM traffic_verification_manifests m WHERE m.id = manifest_id)`,
+      ]),
+      // Each is the leading part of another index on the same table.
+      `DROP INDEX IF EXISTS idx_ga_acquisition_daily_project_channel`,
+      `DROP INDEX IF EXISTS idx_ga_acquisition_daily_project_date`,
+      `DROP INDEX IF EXISTS idx_ga_traffic_project_date`,
+      `DROP INDEX IF EXISTS idx_site_crawl_graph_edges_read`,
+      `DROP INDEX IF EXISTS idx_site_crawl_graph_nodes_read`,
+      `DROP INDEX IF EXISTS idx_gsc_query_daily_totals_project_date`,
+      `DROP INDEX IF EXISTS idx_ga_lead_events_daily_project_event`,
+      `DROP INDEX IF EXISTS idx_ga_lead_events_daily_project_date`,
+      // No read finds rows by these without the project first.
+      `DROP INDEX IF EXISTS idx_ga_traffic_page`,
+      `DROP INDEX IF EXISTS idx_gsc_search_query`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

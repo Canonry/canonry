@@ -15,6 +15,7 @@ import {
   aiUserFetchEventsHourly,
   aiUserFetchLikelyFakeHourly,
   aiUserFetchVerificationManifestsHourly,
+  trafficVerificationManifests,
   aiReferralEventsHourly,
   socialReferralVisitors,
   socialReferralEventsHourly,
@@ -4362,8 +4363,9 @@ describe('POST /traffic/sources/:id/backfill', () => {
       expect(h.db.select().from(aiReferralEventsHourly).all().filter(row => row.sourceId === sourceId && row.tsHour >= '2026-10-04T12:00:00.000Z').map(row => ({ path: row.landingPathNormalized, hits: row.sessionsOrHits, paid: row.paidSessionsOrHits, organic: row.organicSessionsOrHits }))).toEqual([{ path: '/new-referral', hits: 1, paid: 0, organic: 1 }])
       expect(stableOnly(evidenceSnapshot(h.db))).toEqual(stableOnly(stableBefore))
       expect(h.db.select().from(rawEventSamples).all().filter(row => row.sourceId === sourceId && row.ts >= '2026-10-04T12:00:00.000Z').map(row => row.pathNormalized).sort()).toEqual(['/blog/foo', '/blog/foo', '/new-referral', '/new-user'])
-      expect(h.db.select().from(crawlerVerificationManifestsHourly).all().filter(row => row.sourceId === sourceId && row.tsHour >= '2026-10-04T12:00:00.000Z').map(row => ({ id: row.manifestId, manifest: row.manifestJson, hits: row.hits }))).toEqual([{ id: GPTBOT_MANIFEST.id, manifest: GPTBOT_MANIFEST, hits: 2 }])
-      expect(h.db.select().from(aiUserFetchVerificationManifestsHourly).all().filter(row => row.sourceId === sourceId && row.tsHour >= '2026-10-04T12:00:00.000Z').map(row => ({ id: row.manifestId, manifest: row.manifestJson, hits: row.hits }))).toEqual([{ id: USER_FETCH_MANIFEST.id, manifest: USER_FETCH_MANIFEST, hits: 1 }])
+      expect(h.db.select().from(crawlerVerificationManifestsHourly).all().filter(row => row.sourceId === sourceId && row.tsHour >= '2026-10-04T12:00:00.000Z').map(row => ({ id: row.manifestId, hits: row.hits }))).toEqual([{ id: GPTBOT_MANIFEST.id, hits: 2 }])
+      expect(h.db.select().from(aiUserFetchVerificationManifestsHourly).all().filter(row => row.sourceId === sourceId && row.tsHour >= '2026-10-04T12:00:00.000Z').map(row => ({ id: row.manifestId, hits: row.hits }))).toEqual([{ id: USER_FETCH_MANIFEST.id, hits: 1 }])
+      expect(h.db.select().from(trafficVerificationManifests).all().map(row => row.manifestJson)).toEqual(expect.arrayContaining([GPTBOT_MANIFEST, USER_FETCH_MANIFEST]))
       expect(h.db.select().from(trafficSources).where(eq(trafficSources.id, peerId)).get()!.status).toBe(TrafficSourceStatuses.paused)
       const read = await h.app.inject({ method: 'GET', url: `/api/v1/projects/test-project/traffic/events?sourceId=${sourceId}` })
       expect(read.statusCode).toBe(200)
