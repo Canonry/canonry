@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.216.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See which pages ChatGPT read but did not cite',
+      text: 'From your next run, Canonry also saves every page OpenAI lists for an answer. Find them under retrievedSources in the run details. Pages for older answers cannot be recovered.',
+      command: 'canonry run show <run-id> --format json',
+    }] : [],
+  },
+  {
     version: '7.215.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Compare Google AI impressions month by month',

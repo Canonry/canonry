@@ -182,7 +182,7 @@ export async function executeTrackedQuery(input: GeminiTrackedQueryInput): Promi
 /**
  * The second half of `executeTrackedQuery`: read one generateContent response
  * into a result. `body` is the SDK's response, the raw JSON, or a record this
- * function already stored (trimming is idempotent); `model` is the model the
+ * function already stored; `model` is the model the
  * request asked for.
  */
 export function parseTrackedQueryResponse(body: object, model: string): GeminiRawResult {
@@ -430,26 +430,17 @@ export async function generateText(prompt: string, config: GeminiConfig): Promis
   return result.text ?? ''
 }
 
+/**
+ * The whole response as plain JSON, the shape stored as `apiResponse`. `body` is the
+ * SDK's response object, the raw JSON, or a record stored by this function.
+ */
 function responseToRecord(body: object): Record<string, unknown> {
-  // The SDK's response object, the raw JSON, and a record stored by this
-  // function all carry these fields under the same names.
-  const response = body as Partial<GenerateContentResponse>
   try {
-    const candidates = response.candidates?.map(c => ({
-      content: c.content,
-      finishReason: c.finishReason,
-      groundingMetadata: c.groundingMetadata ? {
-        webSearchQueries: c.groundingMetadata.webSearchQueries,
-        groundingChunks: c.groundingMetadata.groundingChunks,
-        // Preserve support-to-chunk mappings so stored snapshots can be reparsed using
-        // Google's documented citation model.
-        // Docs: https://ai.google.dev/gemini-api/docs/google-search
-        groundingSupports: c.groundingMetadata.groundingSupports,
-      } : undefined,
-    }))
-
+    // The SDK adds its HTTP headers, which are not part of the answer.
+    const { sdkHttpResponse: _http, ...response } = JSON.parse(JSON.stringify(body)) as Record<string, unknown>
     return {
-      candidates: candidates ?? [],
+      ...response,
+      candidates: response.candidates ?? [],
       usageMetadata: response.usageMetadata ?? null,
       // Gemini reports the identity it actually served here — the only place it
       // appears. Preserved so `servedModel` can be read back off a stored snapshot.

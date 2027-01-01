@@ -34,7 +34,7 @@ test("createClient preserves the baseUrl path prefix when building request URLs"
     )
     expect(sent, row.name).toEqual([{
       url: row.url, method: 'POST', authorization: 'Bearer tenant-virtual-key',
-      body: { model: 'gpt-5.4', tools: [{ type: 'web_search' }], tool_choice: 'required', input: 'ping' },
+      body: { model: 'gpt-5.4', tools: [{ type: 'web_search' }], tool_choice: 'required', include: ['web_search_call.action.sources'], input: 'ping' },
     }])
     expect(result, row.name).toEqual({
       provider: 'openai', model: 'gpt-5.4', servedModel: 'gpt-5.4-2026-03-05',

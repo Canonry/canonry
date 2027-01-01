@@ -46,7 +46,7 @@ test('normalization keeps distinct cited pages in order and counts each valid ho
     })
     expect(result).toEqual({
       provider: 'openai', answerText: 'Read these guides.', groundingSources: sources,
-      citedDomains: domains, searchQueries: ['guides'], retrievalStatus: 'used',
+      citedDomains: domains, searchQueries: ['guides'], retrievedSources: null, retrievalStatus: 'used',
     })
   }), { seed: 4317, numRuns: 10, examples: [[[9, 2]]] })
 })
