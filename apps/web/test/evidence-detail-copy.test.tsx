@@ -1,4 +1,4 @@
-import { afterEach, expect, onTestFinished, test } from 'vitest'
+import { afterAll, afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { VisibilityStates } from '@canonry/canonry-contracts'
@@ -10,14 +10,17 @@ import { jsonResponse, mockFetch } from './mock-fetch.js'
 
 process.env.TZ = 'America/New_York'
 
+// Labels drop the year only for the current one, and the day daylight saving ends moves each year.
+beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-09T17:00:00Z') }) })
+afterAll(() => { vi.useRealTimers() })
 afterEach(cleanup)
 
 // Some ICU builds put a narrow no-break space before AM/PM.
 const plain = (text: string | null | undefined) => (text ?? '').replace(/\u202f/g, ' ')
 
-/** A local wall-clock instant this year. */
+/** A local wall-clock instant in the pinned year. */
 const at = (month: number, day: number, hour: number, minute: number) =>
-  new Date(new Date().getFullYear(), month - 1, day, hour, minute).toISOString()
+  new Date(2026, month - 1, day, hour, minute).toISOString()
 
 const NO_SOURCES = { citedDomains: [], citedCompetitorDomains: [], groundingSources: [], evidenceUrls: [], runHistory: [] }
 
