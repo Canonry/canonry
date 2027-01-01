@@ -567,7 +567,7 @@ export const retrievedSourceSchema = z.object({
   title: z.string(),
   /** `search-result`: listed by one of the engine's searches. `page-read`: opened by the engine. */
   kind: z.enum(['search-result', 'page-read']),
-  /** The search that listed it; null for a page read. */
+  /** The search that listed it; null for a page read, or when one call ran several searches. */
   query: z.string().nullable(),
 })
 

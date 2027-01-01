@@ -67,6 +67,8 @@ const searchCall = {
   },
 }
 
+const SEARCHED_PAGES = [{ uri: 'https://roofingcontractor.example/guide', title: '', kind: 'search-result', query: 'commercial roof restoration' }]
+
 function message(annotations: unknown[]): Record<string, unknown> {
   return {
     id: 'msg_0e7d62cd783fd44a006a5d830bb0c48193bf0a2f41f7b8d1c2',
@@ -156,15 +158,32 @@ test("a stored apiResponse reparses to the same retrieval status the live call r
     { name: 'searched and cited', output: SEARCHED_AND_CITED,
       expected: { provider: 'openai', answerText: 'Restoration coats an existing roof.', citedDomains: ['roofingcontractor.example'],
         groundingSources: [{ uri: 'https://roofingcontractor.example/guide?utm_source=openai', title: 'Guide' }],
-        searchQueries: ['commercial roof restoration'], retrievalStatus: 'used' } },
+        searchQueries: ['commercial roof restoration'], retrievedSources: SEARCHED_PAGES, retrievalStatus: 'used' } },
     { name: 'searched without citations', output: SEARCHED_AND_UNCITED,
       expected: { provider: 'openai', answerText: 'Restoration coats an existing roof.', citedDomains: [], groundingSources: [],
-        searchQueries: ['commercial roof restoration'], retrievalStatus: 'used' } },
+        searchQueries: ['commercial roof restoration'], retrievedSources: SEARCHED_PAGES, retrievalStatus: 'used' } },
+    { name: 'pages read are kept apart from pages cited', output: [
+      { type: 'web_search_call', status: 'completed', action: { type: 'search', query: 'roof coating', queries: ['roof coating'],
+        sources: [{ type: 'url', url: 'https://a.example/' }, { type: 'url', url: 'https://b.example/' }] } },
+      { type: 'web_search_call', status: 'completed', action: { type: 'search', query: 'roof cost', queries: ['roof cost', 'roof price'],
+        sources: [{ type: 'url', url: 'https://b.example/' }, { type: 'url', url: 'https://c.example/' }] } },
+      { type: 'web_search_call', status: 'completed', action: { type: 'open_page', url: 'https://b.example/' } },
+      { type: 'web_search_call', status: 'completed', action: { type: 'open_page', url: null } },
+      { type: 'web_search_call', status: 'failed', action: { type: 'search', query: 'roof coating' } },
+      { type: 'message', content: [{ type: 'output_text', text: 'Coat it.', annotations: [{ type: 'url_citation', url: 'https://a.example/', title: 'A' }] }] },
+    ],
+      expected: { provider: 'openai', answerText: 'Coat it.', citedDomains: ['a.example'], groundingSources: [{ uri: 'https://a.example/', title: 'A' }],
+        searchQueries: ['roof coating', 'roof cost', 'roof price'], retrievedSources: [
+          { uri: 'https://a.example/', title: '', kind: 'search-result', query: 'roof coating' },
+          { uri: 'https://b.example/', title: '', kind: 'search-result', query: 'roof coating' },
+          { uri: 'https://c.example/', title: '', kind: 'search-result', query: null },
+          { uri: 'https://b.example/', title: '', kind: 'page-read', query: null },
+        ], retrievalStatus: 'used' } },
     { name: 'completed without retrieval', output: UNSEARCHED,
       expected: { provider: 'openai', answerText: 'Restoration coats an existing roof.', citedDomains: [], groundingSources: [],
-        searchQueries: [], retrievalStatus: 'not-used' } },
+        searchQueries: [], retrievedSources: [], retrievalStatus: 'not-used' } },
     { name: 'empty output is unobserved', output: [],
-      expected: { provider: 'openai', answerText: '', citedDomains: [], groundingSources: [], searchQueries: [], retrievalStatus: 'unknown' } },
+      expected: { provider: 'openai', answerText: '', citedDomains: [], groundingSources: [], searchQueries: [], retrievedSources: null, retrievalStatus: 'unknown' } },
   ]
   for (const row of rows) {
     captureRequest(response(row.output))
