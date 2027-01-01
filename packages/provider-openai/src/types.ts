@@ -5,9 +5,10 @@ import type {
   LocationContext,
   RetrievalContract,
   RetrievalStatus,
+  RetrievedSource,
 } from '@canonry/canonry-contracts'
 
-export type { GroundingSource, RetrievalContract, RetrievalStatus }
+export type { GroundingSource, RetrievalContract, RetrievalStatus, RetrievedSource }
 
 export interface OpenAIConfig {
   apiKey: string
@@ -59,6 +60,8 @@ export interface OpenAINormalizedResult {
   citedDomains: string[]
   groundingSources: GroundingSource[]
   searchQueries: string[]
+  /** Pages the searches listed or the model opened, never counted as cited. Null when OpenAI did not report them. */
+  retrievedSources: RetrievedSource[] | null
   /** See {@link RetrievalStatus}. */
   retrievalStatus: RetrievalStatus
 }
