@@ -6,6 +6,8 @@ import {
   bingFetchedUrlsResponseDtoSchema,
   bingIndexingRequestResponseDtoSchema,
   bingLinksResponseDtoSchema,
+  bingLinkHistoryDtoSchema,
+  bingLinkStatusSchema,
   bingUrlChildrenResponseDtoSchema,
   bingUrlInspectionDtoSchema,
   conversionTrackingContractSchema,
@@ -21,7 +23,7 @@ import {
   indexingRequestResponseDtoSchema,
   searchSiteUrlSchema,
 } from '@canonry/canonry-contracts'
-import { projectInputSchema } from './schema.js'
+import { compactStringParams, projectInputSchema } from './schema.js'
 import { defineTool, readAnnotations, writeAnnotations } from './tool-definition.js'
 
 const page = z.number().int().min(0).max(65535).optional().describe('Zero-based Bing page. Omit for the first page.')
@@ -63,6 +65,17 @@ export const marketingTools = [
     inputSchema: projectInputSchema.extend({ url: url.optional(), page }).strict(), outputSchema: bingLinksResponseDtoSchema,
     openApiOperations: ['GET /api/v1/projects/{name}/bing/links'],
     handler: (client, input) => client.bingLinks(input.project, { url: input.url, page: input.page?.toString() }),
+  }),
+  defineTool({
+    name: 'canonry_bing_link_history', title: 'Get new and lost Bing links',
+    description: 'Get stored links from other sites with when each appeared and when it was lost, and gains and losses per month (no call to Bing). Bing itself shows only today\'s list, and only a sample: check the linking page before acting on a lost link. A null firstSeenAt was already there on the first read. A null syncedAt means the list was never read, not that there are no links.',
+    tier: 'bing', access: 'read', annotations: readAnnotations(),
+    inputSchema: projectInputSchema.extend({
+      status: bingLinkStatusSchema.optional(), since: z.string().optional().describe('Only links that appeared or were lost on or after this day, YYYY-MM-DD.'),
+      url: url.optional(), limit: z.number().int().min(1).optional(), offset: z.number().int().min(0).optional(),
+    }).strict(), outputSchema: bingLinkHistoryDtoSchema,
+    openApiOperations: ['GET /api/v1/projects/{name}/bing/link-history'],
+    handler: (client, input) => client.bingLinkHistory(input.project, compactStringParams(input, ['status', 'since', 'url', 'limit', 'offset'])),
   }),
   defineTool({
     name: 'canonry_bing_fetched_urls', title: 'Read Fetch as Bingbot history',

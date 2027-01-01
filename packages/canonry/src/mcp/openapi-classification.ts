@@ -268,6 +268,8 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'POST /api/v1/projects/{name}/google/gsc/sync': 'included',
   'GET /api/v1/projects/{name}/google/gsc/report': 'included',
   'GET /api/v1/projects/{name}/google/gsc/performance': 'included',
+  'GET /api/v1/projects/{name}/google/gsc/surfaces': 'included',
+  'GET /api/v1/projects/{name}/google/gsc/ai-pages': 'included',
   'GET /api/v1/projects/{name}/google/gsc/performance/daily': 'included',
   'GET /api/v1/projects/{name}/google/gsc/top-pages': 'included',
   'GET /api/v1/projects/{name}/google/gsc/query-totals': 'included',
@@ -413,6 +415,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/bing/url-traffic': 'included',
   'GET /api/v1/projects/{name}/bing/url-children': 'included',
   'GET /api/v1/projects/{name}/bing/links': 'included',
+  'GET /api/v1/projects/{name}/bing/link-history': 'included',
   'GET /api/v1/projects/{name}/bing/fetched-urls': 'included',
   'GET /api/v1/projects/{name}/bing/keywords': 'included',
   // Site tokens must never enter tool arguments or a transcript.

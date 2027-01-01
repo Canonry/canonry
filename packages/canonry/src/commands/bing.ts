@@ -934,6 +934,27 @@ export async function bingLinks(project: string, opts: { url?: string; page?: nu
   }
 }
 
+export async function bingLinkHistory(project: string, opts: { params: Record<string, string>; format?: string }): Promise<void> {
+  const result = await getClient().bingLinkHistory(project, opts.params)
+  if (printFormatted(opts.format, result, result.links.map((row) => ({ project, ...row })))) return
+  if (!result.syncedAt) {
+    console.log(`No Bing links stored yet. Run "canonry bing sync ${shellQuote(project)}" first.`)
+    return
+  }
+  console.log(`${result.live} live and ${result.lost} lost links to ${result.linkedPages} pages, since ${result.firstSyncedAt!.slice(0, 10)} (read ${result.syncedAt.slice(0, 10)}).`)
+  if (result.waitingPages > 0) console.log(`The full list is still missing for ${result.waitingPages} of these pages. Later syncs try again.`)
+  if (result.live + result.lost === 0) {
+    console.log('Bing lists no links. It often returns none for smaller sites.')
+    return
+  }
+  for (const { month, gained, lost } of result.months) console.log(`  ${month}  +${gained}  -${lost}`)
+  console.log(`\nShowing ${result.links.length} of ${result.total}:\n`)
+  for (const row of result.links) {
+    const change = row.lostAt ? `lost ${row.lostAt.slice(0, 10)}` : row.firstSeenAt ? `new ${row.firstSeenAt.slice(0, 10)}` : 'from the start'
+    console.log(`  ${pad(change, 17)}${row.sourceUrl} -> ${row.url}${row.anchorText ? `  "${row.anchorText}"` : ''}`)
+  }
+}
+
 export async function bingFetchedUrls(project: string, opts: { url?: string; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingFetchedUrls(project, { url: opts.url })

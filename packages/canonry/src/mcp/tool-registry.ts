@@ -162,6 +162,10 @@ import {
   googleConnectionDtoSchema,
   googleReusableSignInListSchema,
   googleOAuthStartResponseSchema,
+  gscAiPagesDtoSchema,
+  gscAiPagesSortSchema,
+  gscAiReportTypeSchema,
+  gscSurfacesDtoSchema,
   gscReportDtoSchema,
   gscReportParamsSchema,
   gscSiteListResponseDtoSchema,
@@ -587,6 +591,21 @@ const gscPerformanceDailyInputSchema = z.object({
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   window: analyticsWindowSchema.optional(),
+})
+
+const gscAiPagesInputSchema = z.object({
+  project: projectNameSchema,
+  type: gscAiReportTypeSchema.optional().describe('Defaults to web: AI Overviews and AI Mode together.'),
+  month: z.string().optional().describe('YYYY-MM. Omit for the latest stored month.'),
+  sort: gscAiPagesSortSchema.optional().describe('impressions (default), or lost for the largest drop per day first.'),
+  limit: z.number().int().min(1).max(1000).optional().describe('Rows, default 100.'),
+  offset: z.number().int().min(0).optional(),
+})
+
+const gscSurfacesInputSchema = z.object({
+  project: projectNameSchema,
+  startDate: z.string().optional().describe('First day, YYYY-MM-DD. Omit for every stored day.'),
+  endDate: z.string().optional().describe('Last day, YYYY-MM-DD.'),
 })
 
 const gscTopPagesInputSchema = z.object({
@@ -3491,7 +3510,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_sync',
     title: 'Sync Search Console data',
-    description: 'Pass wait=false to return the run ID immediately and check it later with canonry_run_get. By default wait for Search Console sync to finish (up to 10 minutes): search rows by query, page, country and device, property daily totals, per-query daily totals and the sitemap list, stored for every GSC read. Calls Google for three reports and the sitemap list; usually seconds, longer with full. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_answerability search-console, or canonry_doctor gsc.data.recent-data). days refreshes 1 to 180 days (default 30); full re-reads the 16 months Google keeps, the backfill after connecting. A completed sync also queues the index-coverage refresh (URL Inspection over the sitemap, its own run) unless one is running or just ran. Returns the finished run with syncSummary, what it stored: days, startDate, endDate, searchRows, dailyTotals, queryTotals, sitemaps (null when the list could not be read) and dataThroughDate. syncSummary is null from a server too old to record it, which is not a sync that stored nothing. GOOGLE_SYNC_FAILED carries the run\'s reason; GOOGLE_SYNC_TIMEOUT means the run is still going, so read it with canonry_run_get instead of starting another. Without a Search Console connection it returns INTEGRATION_NOT_CONNECTED: connect with canonry_gsc_connect.',
+    description: 'Pass wait=false to return the run ID immediately and check it later with canonry_run_get. By default wait for Search Console sync to finish (up to 10 minutes): search rows by query, page, country and device, property daily totals, per-query daily totals, daily Google AI, Discover, News, image and video impressions, Google AI impressions per page and month, and the sitemap list, stored for every GSC read. Calls Google for these reports and the sitemap list; usually seconds, longer with full. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_answerability search-console, or canonry_doctor gsc.data.recent-data). days refreshes 1 to 180 days (default 30); full re-reads the 16 months Google keeps, the backfill after connecting. A completed sync also queues the index-coverage refresh (URL Inspection over the sitemap, its own run) unless one is running or just ran. Returns the finished run with syncSummary, what it stored: days, startDate, endDate, searchRows, dailyTotals, queryTotals, sitemaps (null when the list could not be read), surfaceDays (days of Google AI, Discover, News, image and video impressions, null when they could not be read) and dataThroughDate. syncSummary is null from a server too old to record it, which is not a sync that stored nothing. GOOGLE_SYNC_FAILED carries the run\'s reason; GOOGLE_SYNC_TIMEOUT means the run is still going, so read it with canonry_run_get instead of starting another. Without a Search Console connection it returns INTEGRATION_NOT_CONNECTED: connect with canonry_gsc_connect.',
     access: 'write',
     tier: 'gsc',
     inputSchema: gscSyncInputSchema,
@@ -3533,6 +3552,30 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/google/gsc/performance/daily'],
     handler: (client, input) => client.gscPerformanceDaily(input.project, compactStringParams(input, ['startDate', 'endDate', 'window'])),
+  }),
+  defineTool({
+    name: 'canonry_gsc_ai_pages',
+    title: 'Get stored Google AI impressions per page',
+    description: 'Get each page\'s Google AI (AI Overviews and AI Mode) impressions and clicks in one month beside the month before, as the Search Console sync stored them (no call to Google). Use sort=lost to find the pages losing the most AI impressions per day. month and previousMonth say which days are added up: when either is incomplete compare impressionsPerDay or its change, not the totals. A null range was not read, never zero. Google names no queries for AI results.',
+    access: 'read',
+    tier: 'gsc',
+    inputSchema: gscAiPagesInputSchema,
+    outputSchema: gscAiPagesDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/google/gsc/ai-pages'],
+    handler: (client, input) => client.gscAiPages(input.project, compactStringParams(input, ['type', 'month', 'sort', 'limit', 'offset'])),
+  }),
+  defineTool({
+    name: 'canonry_gsc_surfaces',
+    title: 'Get stored Google AI, Discover, News, image and video impressions by month',
+    description: 'Get the impressions and clicks the Search Console sync stored for reports beside web results (no call to Google). Scope generativeAi is Google AI: web (AI Overviews and AI Mode together), webMultimodal and discover. Scope overall is all of webMultimodal, discover, googleNews, news, image and video, AI included. Use months to compare month against month: compare totals only where complete is true, otherwise impressionsPerDay or its change from the month before. A day inside coverage without a row had no impressions; days outside coverage, and a null coverage, are unknown, never zero. For AI impressions per page use canonry_gsc_ai_pages. For overall web results use canonry_gsc_performance_daily.',
+    access: 'read',
+    tier: 'gsc',
+    inputSchema: gscSurfacesInputSchema,
+    outputSchema: gscSurfacesDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/google/gsc/surfaces'],
+    handler: (client, input) => client.gscSurfaces(input.project, compactStringParams(input, ['startDate', 'endDate'])),
   }),
   defineTool({
     name: 'canonry_gsc_top_pages',

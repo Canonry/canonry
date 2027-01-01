@@ -30,6 +30,7 @@ vi.mock('../src/telemetry.js', async (importOriginal) => ({
 vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@canonry/canonry-integration-google')>()),
   fetchSearchAnalytics: fetchSearchAnalyticsMock,
+  fetchGscReport: async () => ({}),
   // The sync also stores the sitemap list; these tests are about its outcome.
   listSitemaps: listSitemapsMock,
   inspectUrl: inspectUrlMock,

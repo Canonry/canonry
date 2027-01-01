@@ -119,6 +119,8 @@ const expectedToolNames = new Set([
   'canonry_gsc_set_property',
   'canonry_gsc_report',
   'canonry_gsc_top_pages',
+  'canonry_gsc_surfaces',
+  'canonry_gsc_ai_pages',
   'canonry_bing_status',
   'canonry_bing_connect',
   'canonry_bing_sign_in',
