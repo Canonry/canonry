@@ -15,6 +15,7 @@ import { metricsWindowSchema, trendSurfaceSchema } from '@canonry/canonry-contra
 import { PROVIDER_ACCOUNT_FAILURE_STREAK, PROVIDER_ACCOUNT_RETRY_HOURS, WINDOW_SETS } from '@canonry/canonry-contracts'
 import { insightSeveritySchema } from '@canonry/canonry-contracts'
 import { gaSyncOnlySchema } from '@canonry/canonry-contracts'
+import { SOCIAL_STATS_MAX_POST_LIMIT, SOCIAL_STATS_MAX_SYNC_DAYS, socialPlatformSchema, socialStatsPostsResponseSchema, socialStatsStatusResponseSchema, socialStatsSyncResponseSchema } from '@canonry/canonry-contracts'
 import { WEB_ANALYTICS_WINDOWS, webAnalyticsAiReferralsResponseSchema, webAnalyticsProvidersResponseSchema, webAnalyticsStatusResponseSchema, webAnalyticsSyncResponseSchema } from '@canonry/canonry-contracts'
 import { aiReferralEngineSchema, parseTrafficPagesPathClasses, TRAFFIC_PAGES_MAX_LIMIT, TRAFFIC_PAGES_PATH_CLASS_HINT, trafficPagesSortSchema } from '@canonry/canonry-contracts'
 import { RunStatuses, type RunDetailDto, type RunDto, type RunStatus } from '@canonry/canonry-contracts'
@@ -839,6 +840,25 @@ const webAnalyticsAiReferralsInputSchema = z.object({
   startDate: z.string().optional().describe('Inclusive YYYY-MM-DD.'),
   endDate: z.string().optional().describe('Inclusive YYYY-MM-DD. Defaults to today (UTC).'),
   limit: z.number().int().min(1).max(1000).optional().describe('Landing pages returned, default 50.'),
+})
+
+const socialStatsSyncInputSchema = z.object({
+  project: projectNameSchema,
+  platform: socialPlatformSchema.optional().describe('Sync only this platform\'s accounts. Facebook is the only one Canonry reads today.'),
+  accountId: z.string().min(1).optional().describe('Sync one account (from canonry_social_stats_status). Omit for every connected account.'),
+  days: z.number().int().positive().max(SOCIAL_STATS_MAX_SYNC_DAYS).optional()
+    .describe('Read posts published in the last N days. Defaults to 365 on an account\'s first sync and 90 after it.'),
+})
+
+const socialStatsPostsInputSchema = z.object({
+  project: projectNameSchema,
+  platform: socialPlatformSchema.optional(),
+  accountId: z.string().min(1).optional().describe('One account (from canonry_social_stats_status).'),
+  targetKey: z.string().min(1).optional().describe('Only the accounts connected for this Property (stable key).'),
+  startDate: z.string().optional().describe('Published on or after this UTC date, YYYY-MM-DD.'),
+  endDate: z.string().optional().describe('Published on or before this UTC date, YYYY-MM-DD.'),
+  limit: z.number().int().min(1).max(SOCIAL_STATS_MAX_POST_LIMIT).optional().describe('Posts returned, newest first. Default 100.'),
+  history: z.boolean().optional().describe('Return every stored daily reading of each post, to see growth between days. Default false: the latest only.'),
 })
 
 const gbpSyncInputSchema = z.object({
@@ -3964,6 +3984,46 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/web-analytics/ai-referrals'],
     handler: (client, input) => client.webAnalyticsAiReferrals(input.project, compactStringParams(input, ['provider', 'targetKey', 'window', 'startDate', 'endDate', 'limit'])),
+  }),
+  defineTool({
+    name: 'canonry_social_stats_status',
+    title: 'Get connected social accounts',
+    description: 'Read a project\'s connected social accounts (Facebook Pages first): name, Property (targetKey), last sync run with its error, when posts were last read and how many are stored. Secrets are never returned. Stored data only. To connect an account, run `canonry social-stats connect --help`.',
+    access: 'read',
+    tier: 'social-stats',
+    inputSchema: projectInputSchema,
+    outputSchema: socialStatsStatusResponseSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/social-stats/status'],
+    handler: (client, input) => client.socialStatsStatus(input.project),
+  }),
+  defineTool({
+    name: 'canonry_social_stats_sync',
+    title: 'Sync social post stats',
+    description: 'Read the posts of a project\'s connected social accounts from the platform, store today\'s numbers for each, and wait for it. It also runs in the daily data refresh, so trigger it when stored numbers are missing or stale (canonry_social_stats_status lastReadAt). It never publishes, edits or deletes a post. Returns one result per account with the run id and the posts read. Not connected returns INTEGRATION_NOT_CONNECTED.',
+    access: 'write',
+    tier: 'social-stats',
+    inputSchema: socialStatsSyncInputSchema,
+    outputSchema: socialStatsSyncResponseSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/social-stats/sync'],
+    handler: (client, input) => client.socialStatsSync(input.project, {
+      ...(input.platform ? { platform: input.platform } : {}),
+      ...(input.accountId ? { accountId: input.accountId } : {}),
+      ...(input.days !== undefined ? { days: input.days } : {}),
+    }),
+  }),
+  defineTool({
+    name: 'canonry_social_stats_posts',
+    title: 'Read social post stats',
+    description: 'Read a project\'s own social posts, newest first, each with its text, link and latest numbers: views, viewers, clicks, reactions, comments and shares. Numbers are totals since the post went out, so growth between two days is the difference between their readings (history=true). Null means the platform gave no number, never zero. An old latest.readAt means later syncs no longer read that post. Stored data only.',
+    access: 'read',
+    tier: 'social-stats',
+    inputSchema: socialStatsPostsInputSchema,
+    outputSchema: socialStatsPostsResponseSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/social-stats/posts'],
+    handler: (client, input) => client.socialStatsPosts(input.project, compactStringParams(input, ['platform', 'accountId', 'targetKey', 'startDate', 'endDate', 'limit', 'history'])),
   }),
   defineTool({
     name: 'canonry_ga_status',

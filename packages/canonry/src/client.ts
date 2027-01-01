@@ -21,8 +21,8 @@ import type { CdpScreenshotResultDto, CdpStatusDto, CitationState, ComputedTrans
 import { getApiV1McpProfile } from '@canonry/canonry-api-client'
 import type { IndexNowKeyRemoveResponseDto, IndexNowKeySetRequest, IndexNowStatusDto, IndexNowSubmissionsResponseDto, IndexNowSubmitRequest, IndexNowSubmitResponseDto } from '@canonry/canonry-contracts'
 import { deleteApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnowSubmissions, postApiV1ProjectsByNameIndexnowSubmit, putApiV1ProjectsByNameIndexnow } from '@canonry/canonry-api-client'
-import type { WebAnalyticsAiReferralsResponse, WebAnalyticsConnectRequest, WebAnalyticsConnectResponse, WebAnalyticsDisconnectResponse, WebAnalyticsProvidersResponse, WebAnalyticsStatusResponse, WebAnalyticsSyncRequest, SocialStatsSyncRequest, SocialStatsSyncResponse, WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
-import { deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider, getApiV1ProjectsByNameWebAnalyticsAiReferrals, getApiV1ProjectsByNameWebAnalyticsStatus, getApiV1WebAnalyticsProviders, postApiV1ProjectsByNameSocialStatsSync, postApiV1ProjectsByNameWebAnalyticsConnect, postApiV1ProjectsByNameWebAnalyticsSync } from '@canonry/canonry-api-client'
+import type { WebAnalyticsAiReferralsResponse, WebAnalyticsConnectRequest, WebAnalyticsConnectResponse, WebAnalyticsDisconnectResponse, WebAnalyticsProvidersResponse, WebAnalyticsStatusResponse, WebAnalyticsSyncRequest, SocialStatsConnectRequest, SocialStatsConnectResponse, SocialStatsDisconnectResponse, SocialStatsPostsResponse, SocialStatsStatusResponse, SocialStatsSyncRequest, SocialStatsSyncResponse, WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
+import { deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider, getApiV1ProjectsByNameWebAnalyticsAiReferrals, getApiV1ProjectsByNameWebAnalyticsStatus, getApiV1WebAnalyticsProviders, deleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountId, getApiV1ProjectsByNameSocialStatsPosts, getApiV1ProjectsByNameSocialStatsStatus, postApiV1ProjectsByNameSocialStatsConnect, postApiV1ProjectsByNameSocialStatsSync, postApiV1ProjectsByNameWebAnalyticsConnect, postApiV1ProjectsByNameWebAnalyticsSync } from '@canonry/canonry-api-client'
 import type { MetricsWindow, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameTrends } from '@canonry/canonry-api-client'
 import type { AgentJourneyDetailResponse, AgentJourneysQuery, AgentJourneysResponse, JourneyDetailQuery, JourneyDetailResponse, JourneySummaryQuery, JourneySummaryResponse, JourneysQuery, JourneysResponse } from '@canonry/canonry-contracts'
@@ -4697,6 +4697,35 @@ export class ApiClient {
   async webAnalyticsSync(project: string, body: WebAnalyticsSyncRequest = {}): Promise<WebAnalyticsSyncResponse> {
     return this.invoke<WebAnalyticsSyncResponse>(() =>
       postApiV1ProjectsByNameWebAnalyticsSync({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async socialStatsConnect(project: string, body: SocialStatsConnectRequest): Promise<SocialStatsConnectResponse> {
+    return this.invoke<SocialStatsConnectResponse>(() =>
+      postApiV1ProjectsByNameSocialStatsConnect({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async socialStatsDisconnect(project: string, platform: string, accountId: string): Promise<SocialStatsDisconnectResponse> {
+    return this.invoke<SocialStatsDisconnectResponse>(() =>
+      deleteApiV1ProjectsByNameSocialStatsConnectionsByPlatformByAccountId({ client: this.heyClient, path: { name: project, platform, accountId } }),
+    )
+  }
+
+  async socialStatsStatus(project: string): Promise<SocialStatsStatusResponse> {
+    return this.invoke<SocialStatsStatusResponse>(() =>
+      getApiV1ProjectsByNameSocialStatsStatus({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async socialStatsPosts(project: string, params?: Record<string, string>): Promise<SocialStatsPostsResponse> {
+    return this.invoke<SocialStatsPostsResponse>(() =>
+      getApiV1ProjectsByNameSocialStatsPosts({
+        client: this.heyClient,
+        path: { name: project },
+        // Forwarded verbatim: the server validates the platform, dates, limit and Property.
+        query: params as never,
+      }),
     )
   }
 

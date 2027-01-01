@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.214.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See how your Facebook posts did',
+      text: 'Connect a Facebook Page and Canonry keeps the views, clicks, reactions, comments and shares of each post, day by day. Your AI agent can read them too.',
+      command: 'cnry social-stats connect --help',
+    }] : [],
+  },
+  {
     version: '7.212.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Verify signed bot traffic on Cloudflare',
