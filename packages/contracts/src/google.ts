@@ -259,7 +259,7 @@ export const gscAiPerformanceDtoSchema = z.object({
   startDate: z.iso.date().nullable().describe('First day of this answer. Null when no saved day is inside the dates asked for.'),
   endDate: z.iso.date().nullable(),
   saved: z.object({ startDate: z.iso.date(), endDate: z.iso.date() }).nullable()
-    .describe('First and last day this report has, whatever dates were asked for, from the first day Google showed the site in search. Null until a sync has read it.'),
+    .describe('First and last day this report has, whatever dates were asked for, from the first day Google showed the site. Null until a sync has read that day.'),
   scope: gscReportScopeSchema,
   type: gscAiReportTypeSchema,
   dimension: gscReportDimensionSchema,

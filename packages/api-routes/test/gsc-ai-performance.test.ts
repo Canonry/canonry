@@ -150,6 +150,9 @@ describe('the saved report on Google AI features', () => {
     expect(await shares()).toEqual({ overall: null, clickShare: null, impressionShare: null })
     saveDays({ scope: 'overall', date: '2026-11-30', clicks: 0, impressions: 100, position: 3, aggregation: 'byPage' })
     expect(await shares()).toEqual({ overall: 200, clickShare: null, impressionShare: null })
+    // 7.215.0 did not save how Google counted.
+    db.update(gscSurfaceDailyTotals).set({ aggregation: null }).run()
+    expect(await shares()).toEqual({ overall: 200, clickShare: null, impressionShare: null })
     db.update(gscSurfaceDailyTotals).set({ aggregation: 'byProperty' }).run()
     expect(await shares()).toEqual({ overall: 200, clickShare: null, impressionShare: 0.2 })
   })

@@ -630,6 +630,9 @@ export async function googleTopPages(project: string, opts: {
   }
 }
 
+/** With nothing stored, either no sync has read the site or Google has yet to show it. */
+const syncFirst = (project: string) => `Run "canonry google sync ${shellQuote(project)}" first. If it has run, Google has not shown the site yet.`
+
 export async function googleAiPages(project: string, opts: { params: Record<string, string>; format?: string }): Promise<void> {
   const data: GscAiPagesDto = await getClient().gscAiPages(project, opts.params)
   if (opts.format === 'json') {
@@ -642,7 +645,7 @@ export async function googleAiPages(project: string, opts: { params: Record<stri
   if (!data.month) {
     console.log(data.months.length > 0
       ? `That month has not been read. Stored months: ${data.months.join(', ')}.`
-      : `No Google AI pages stored yet. Run "canonry google sync ${shellQuote(project)}" first.`)
+      : `No Google AI pages stored yet. ${syncFirst(project)}`)
     return
   }
   const { month, previousMonth } = data
@@ -689,7 +692,7 @@ export async function googleSurfaces(project: string, opts: {
   }
 
   if (data.surfaces.every(surface => surface.coverage === null)) {
-    console.log(`No impressions stored yet. Run "canonry google sync ${shellQuote(project)}" first.`)
+    console.log(`No impressions stored yet. ${syncFirst(project)}`)
     return
   }
   for (const { scope, type, coverage, totals, months, daily } of data.surfaces) {

@@ -133,13 +133,15 @@ test('a database that applied the v8 migrations under their earlier numbers catc
 
 test("the days of Google's AI figures that a v8 preview saved stay (v254)", () => {
   const db = tempDb(preview(249, 254))
-  insertLegacyProject(db, { id: 'project-1', createdAt: NOW })
-  const day = (scope: string, type: string, date: string, impressions: number, position: number | null = null) => insertLegacyRow(db, 'gsc_report_days', {
-    project_id: 'project-1', scope, search_type: type, date: `2026-11-${date}`, clicks: 1, impressions, position, aggregation: 'byProperty', created_at: `2026-12-${date}T00:00:00Z`,
+  for (const id of ['project-1', 'project-2']) insertLegacyProject(db, { id, createdAt: NOW })
+  const day = (scope: string, type: string, date: string, impressions: number, position: number | null = null, project = 'project-1') => insertLegacyRow(db, 'gsc_report_days', {
+    project_id: project, scope, search_type: type, date: `2026-11-${date}`, clicks: 1, impressions, position, aggregation: 'byProperty', created_at: `2026-12-${date}T00:00:00Z`,
   })
   // The preview saved a zero for each day without an impression, also for those before Google first showed the site.
   for (const [date, impressions] of [['01', 0], ['02', 100], ['03', 0], ['04', 50]] as const) day('overall', 'web', date, impressions, 4.5)
   for (const [date, impressions] of [['01', 0], ['02', 0], ['03', 10], ['04', 0]] as const) day('generativeAi', 'web', date, impressions)
+  // Google showed another site a day earlier.
+  day('overall', 'web', '01', 30, 2, 'project-2')
   // A sync broke off here and left a day unread.
   for (const date of ['02', '04']) day('overall', 'discover', date, 20)
   const part = { project_id: 'project-1', scope: 'generativeAi', search_type: 'web', dimension: 'page', date: '2026-11-03', value: 'https://example.com/a', clicks: 1, impressions: 10, position: null }
@@ -155,13 +157,41 @@ test("the days of Google's AI figures that a v8 preview saved stay (v254)", () =
     ['generativeAi', 'web', '2026-11-03', 10, null, 'byProperty'],
     ['overall', 'discover', '2026-11-02', 20, null, 'byProperty'], ['overall', 'discover', '2026-11-04', 20, null, 'byProperty'],
     ['overall', 'web', '2026-11-02', 100, 4.5, 'byProperty'], ['overall', 'web', '2026-11-04', 50, 4.5, 'byProperty'],
+    ['overall', 'web', '2026-11-01', 30, 2, 'byProperty'],
   ])
   const read = { projectId: 'project-1', coveredFrom: '2026-11-02', coveredThrough: '2026-11-04', detailedFrom: '2026-11-02', detailedThrough: '2026-11-04', syncedAt: '2026-12-04T00:00:00Z' }
-  expect(db.select().from(gscSurfaceCoverage).all()).toEqual([{ ...read, scope: 'generativeAi', type: 'web' }, { ...read, scope: 'overall', type: 'web' }])
+  const first = { coveredFrom: '2026-11-01', coveredThrough: '2026-11-01', detailedFrom: '2026-11-01', detailedThrough: '2026-11-01', syncedAt: '2026-12-01T00:00:00Z' }
+  expect(db.select().from(gscSurfaceCoverage).all()).toEqual([
+    { ...read, scope: 'generativeAi', type: 'web' }, { ...read, scope: 'overall', type: 'web' }, { projectId: 'project-2', scope: 'overall', type: 'web', ...first },
+  ])
   expect(db.select().from(gscReportBreakdowns).all()).toEqual([
     { projectId: 'project-1', scope: 'generativeAi', type: 'web', dimension: 'page', date: '2026-11-03', value: 'https://example.com/a', clicks: 1, impressions: 10, position: null },
   ])
   // What was put away for another site fits the table again too.
   expect(db.all(sql`SELECT json_extract(columns, '$[2]') AS renamed FROM archived_connection_history`)).toEqual([{ renamed: 'type' }])
   expect(db.all(sql`SELECT name FROM sqlite_master WHERE name = 'gsc_report_days'`)).toEqual([])
+})
+
+test("what main saved of Google's figures wins over what a v8 preview saved (v254)", () => {
+  const db = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version <= 249))
+  migrate(db, preview(249, 254))
+  insertLegacyProject(db, { id: 'project-1', createdAt: NOW })
+  insertLegacyRow(db, 'gsc_surface_daily_totals', { project_id: 'project-1', scope: 'overall', type: 'web', date: '2026-11-03', clicks: 2, impressions: 200 })
+  insertLegacyRow(db, 'gsc_surface_coverage', {
+    project_id: 'project-1', scope: 'overall', type: 'web', covered_from: '2026-11-01', covered_through: '2026-11-03', synced_at: NOW,
+  })
+  for (const date of ['2026-11-02', '2026-11-03']) {
+    insertLegacyRow(db, 'gsc_report_days', {
+      project_id: 'project-1', scope: 'overall', search_type: 'web', date, clicks: 1, impressions: 20, position: 3, aggregation: 'byProperty', created_at: NOW,
+    })
+  }
+
+  migrate(db)
+
+  const days = db.select().from(gscSurfaceDailyTotals).orderBy(gscSurfaceDailyTotals.date).all()
+  expect(days.map(({ date, clicks, impressions }) => [date, clicks, impressions])).toEqual([['2026-11-02', 1, 20], ['2026-11-03', 2, 200]])
+  // No day counts as read with its pages, countries and devices, so the next sync reads them all.
+  expect(db.select().from(gscSurfaceCoverage).all()).toEqual([
+    { projectId: 'project-1', scope: 'overall', type: 'web', coveredFrom: '2026-11-01', coveredThrough: '2026-11-03', detailedFrom: null, detailedThrough: null, syncedAt: NOW },
+  ])
 })
