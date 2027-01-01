@@ -104,7 +104,7 @@ Replace the example URL with the address people open. Forward the original
   checks and sign-in callbacks. Use an HTTP or HTTPS URL without credentials,
   query or fragment. Leave `CANONRY_API_URL` at its local default. On a new
   volume Fly.io and Render supply the hostname automatically. To change it,
-  set `CANONRY_PUBLIC_URL` and recreate the container. Removing the variable
+  set `CANONRY_PUBLIC_URL` and recreate the container. A blank or unset variable
   keeps the saved URL. An unexpected DNS hostname returns 403.
 - **First sign-in** — In the host's private container shell, run
   `grep '^apiKey:' /data/canonry/config.yaml` and use the key at `/setup` over

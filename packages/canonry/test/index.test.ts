@@ -300,6 +300,12 @@ describe('canonry', () => {
         publicUrl: 'https://team.example/canonry/',
         providers: {},
       })
+      // Compose can pass an empty variable when no public URL is configured.
+      vi.stubEnv('CANONRY_PUBLIC_URL', '')
+      await bootstrapCommand({ format: 'json' })
+      expect(JSON.parse(output.at(-1)!)).toMatchObject({ status: 'unchanged' })
+      expect(loadConfig().publicUrl).toBe('https://team.example/canonry/')
+
       // Refuse malformed redirects before rotating the key or writing config.
       vi.stubEnv('CANONRY_API_KEY', 'cnry_replacement')
       for (const invalid of ['file:///tmp', 'https://user:secret@team.example', 'https://team.example/?key=x', 'https://team.example/#x']) {

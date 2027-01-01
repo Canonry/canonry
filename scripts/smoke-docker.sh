@@ -52,7 +52,7 @@ request() {
 read_key() { docker exec "$container" sed -n 's/^apiKey: //p' /data/canonry/config.yaml; }
 authenticated() { request "$@" -H @- <<<"Authorization: Bearer $key"; }
 
-start_container 4808 -e "RENDER_EXTERNAL_URL=https://$host"
+start_container 4808 -e 'CANONRY_PUBLIC_URL=   ' -e "RENDER_EXTERNAL_URL=https://$host"
 key=$(read_key)
 [[ $key == cnry_?* ]] || fail "Missing generated API key"
 request 200 "$host" /
@@ -69,7 +69,7 @@ project=$(jq -er '.id' "$body")
 stop_container
 
 # The saved URL must win over a platform hint even when the assigned port changes.
-start_container 4809 -e FLY_APP_NAME=other
+start_container 4809 -e CANONRY_PUBLIC_URL= -e FLY_APP_NAME=other
 [[ $(read_key) == "$key" ]] || fail "API key changed on restart"
 authenticated 200 "$host" "$projects"
 jq -e --arg id "$project" 'map(.id) == [$id]' "$body" >/dev/null

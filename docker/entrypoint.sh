@@ -15,7 +15,7 @@ fi
 
 # Seed a new install from the platform. Never overwrite an operator's saved
 # custom domain with a platform hostname on restart.
-if [ ! -f "$CANONRY_CONFIG_DIR/config.yaml" ] && [ -z "${CANONRY_PUBLIC_URL:-}" ]; then
+if [ ! -f "$CANONRY_CONFIG_DIR/config.yaml" ] && [ -z "$(printf '%s' "${CANONRY_PUBLIC_URL:-}" | tr -d '[:space:]')" ]; then
   if [ -n "${RENDER_EXTERNAL_URL:-}" ]; then
     export CANONRY_PUBLIC_URL="$RENDER_EXTERNAL_URL"
   elif [ -n "${FLY_APP_NAME:-}" ]; then

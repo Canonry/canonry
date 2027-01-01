@@ -228,13 +228,16 @@ export interface PlatformEnv {
 
 // A reverse proxy's URL can include a base path. Never store credentials,
 // queries or fragments in the address used for browser and OAuth redirects.
+const bootstrapPublicUrl = z.url({ protocol: /^https?$/, normalize: true })
+  .pipe(z.string().refine(value => {
+    const url = new URL(value)
+    return value === url.origin + url.pathname
+  }, 'Use a public HTTP(S) URL without credentials, query or fragment'))
+
 export const bootstrapPublicUrlEnvSchema = z.object({
-  CANONRY_PUBLIC_URL: z.url({ protocol: /^https?$/, normalize: true })
-    .pipe(z.string().refine(value => {
-      const url = new URL(value)
-      return value === url.origin + url.pathname
-    }, 'Use a public HTTP(S) URL without credentials, query or fragment'))
-    .optional(),
+  CANONRY_PUBLIC_URL: z.string().optional()
+    .transform(value => value?.trim() || undefined)
+    .pipe(bootstrapPublicUrl.optional()),
 })
 
 const bootstrapEnvSchema = z.object({
