@@ -179,6 +179,8 @@ test('an import reads all new days, unless a number of days or all 16 months are
   const days = screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Days' })
   fireEvent.change(days, { target: { value: '7' } })
   expect(await queue()).toEqual(['Import7 days', { days: 7 }])
+  fireEvent.change(days, { target: { value: '0' } })
+  expect(await queue()).toEqual(['ImportAll new days', {}])
   // Everything is read then, so the number no longer counts.
   fireEvent.click(screen.getByRole('checkbox', { name: 'Read all 16 months again' }))
   expect([days.disabled, days.value]).toEqual([true, ''])

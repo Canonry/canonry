@@ -165,6 +165,8 @@ function GscWorkspace({ projectName, projectDomain, refreshNonce, onSiteChange }
   const [inspectionUrl, setInspectionUrl] = useState('')
   const [syncDays, setSyncDays] = useState('')
   const [fullSync, setFullSync] = useState(false)
+  /** 0 asks for all the days that are new. */
+  const importDays = Math.max(0, parseInt(syncDays, 10) || 0)
   const performance = useGscPerformance(projectName)
   const [inspectionFind, setInspectionFind] = useState('')
   // A whole address also asks for the inspections of that one page, which can be older than the latest of all pages.
@@ -609,7 +611,7 @@ function GscWorkspace({ projectName, projectDomain, refreshNonce, onSiteChange }
         projectName,
         projectLabel: projectName,
         opts: {
-          days: fullSync ? undefined : parseInt(syncDays, 10) || undefined,
+          days: fullSync || !importDays ? undefined : importDays,
           full: fullSync || undefined,
         },
       })
@@ -978,7 +980,7 @@ function GscWorkspace({ projectName, projectDomain, refreshNonce, onSiteChange }
                     </div>
                   </SettingRow>
                 )}
-                <SettingRow name="Import" value={fullSync ? 'All 16 months' : syncDays ? `${syncDays} ${syncDays === '1' ? 'day' : 'days'}` : 'All new days'} quiet={fullSync ? 'Replaces imported rows' : undefined}
+                <SettingRow name="Import" value={fullSync ? 'All 16 months' : importDays ? `${importDays} ${importDays === 1 ? 'day' : 'days'}` : 'All new days'} quiet={fullSync ? 'Replaces imported rows' : undefined}
                   open={openSetup === 'import'} onToggle={open => setOpenSetup(open ? 'import' : null)}>
                   <Fields>
                     <Field label="Days" third>
