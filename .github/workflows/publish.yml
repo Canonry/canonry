@@ -272,6 +272,20 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+  # Independent of Homebrew and Docker: npm has already succeeded. The
+  # reusable publisher waits for public propagation and rejects stale versions.
+  publish-mcp-registry:
+    needs: [version, publish-npm]
+    if: >-
+      !cancelled() && needs.version.result == 'success' && needs['publish-npm'].result == 'success' &&
+      github.repository == 'Canonry/canonry' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'push' && needs.version.outputs.version_changed == 'true'
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/publish-mcp-registry.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
   publish-homebrew:
     needs: [version, publish-npm]
     if: >-
