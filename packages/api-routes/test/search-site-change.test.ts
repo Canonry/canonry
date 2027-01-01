@@ -215,9 +215,9 @@ describe('stored evidence after selecting a search property', () => {
       const addRuns = () => ['kept-run', 'pruned-run'].forEach(id => db.insert(runs)
         .values({ id, projectId: 'owner', kind: RunKinds['gsc-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).onConflictDoNothing().run())
       addRuns()
-      const stored = (project = 'owner') => Object.fromEntries(tables.map(table => [table, sqlite.prepare(`SELECT * FROM ${table} WHERE project_id = ? ORDER BY 1, 2, 3`).all(project)
-        // SQLite numbers these rows again when they return.
-        .map(row => ({ ...row as object, row_id: undefined }))]))
+      const stored = (project = 'owner') => Object.fromEntries(tables.map(table => [table, sqlite.prepare(`SELECT * FROM ${table} WHERE project_id = ? ORDER BY ${table === 'gsc_search_data' ? 'query' : '1, 2, 3'}`).all(project)
+        // SQLite numbers Search Console rows again when they return.
+        .map(row => ({ ...row as Record<string, unknown>, row_id: undefined }))]))
       const empty = Object.fromEntries(tables.map(table => [table, []]))
       // More than one archive chunk in the first table.
       for (const table of tables) if (table !== 'gsc_data_watermarks') fill(table, table === tables[0] ? 1_100 : table === 'bing_link_syncs' ? 1 : 4, 'old site')
