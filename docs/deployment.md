@@ -1,6 +1,6 @@
 # Deployment Guide
 
-Canonry runs as a self-hosted server. This guide covers common deployment patterns.
+Canonry runs as a self-hosted server. Use [Docker Compose](#docker-compose) locally, or deploy to [Fly.io](#flyio) or [Render](#render). See [Vercel](#vercel) for a Vercel-managed domain.
 
 ## Tenancy model (read this first)
 
@@ -25,6 +25,144 @@ counts are rejected because they cannot authenticate the immediate proxy peer.
 Use `true` only when network access guarantees that every connection comes
 through a trusted proxy. The standalone server defaults to `false`; Cloud Run
 requires an explicit setting.
+
+## Docker
+
+The root [Dockerfile](https://github.com/Canonry/canonry/blob/main/Dockerfile)
+builds the dashboard, API, CLI, MCP and scheduler together. Run **one always-on
+container per team** and mount a writable disk at `/data/canonry`. It holds
+`config.yaml` (including secrets) and the SQLite database. Multiple replicas
+would start independent schedulers. A host that sleeps can miss jobs.
+
+### Docker Compose
+
+Install Docker with Compose and run these commands in a private terminal.
+Skip the first two lines if you have a checkout.
+
+```sh
+git clone https://github.com/Canonry/canonry.git
+cd canonry
+docker compose up --build -d --wait
+docker compose exec canonry grep '^apiKey:' /data/canonry/config.yaml
+```
+
+Open [setup](http://127.0.0.1:4100/setup) and enter the root key from the last
+command to set a dashboard password. Keep it out of chat and logs. No provider
+key is required. Check the server with `curl -fsS http://127.0.0.1:4100/health`
+or run `docker compose exec canonry cnry project list --format json`.
+
+[Compose](https://github.com/Canonry/canonry/blob/main/compose.yaml) runs as
+`node` and publishes only on loopback. To change the host port, run
+`CANONRY_HOST_PORT=4200 docker compose up -d --wait` and open port 4200.
+Keep the same Compose project name and directory so it finds the same named
+volume. `docker compose down` keeps your volume. **Adding `-v` deletes it.**
+
+### Upgrades and backups
+
+Stop the writer before copying the whole data directory. Keep backups
+private and outside the checkout. Run this from the same Compose project.
+
+```sh
+backup=$(mktemp -d "$HOME/canonry-backup.XXXXXXXX")
+docker compose stop
+docker compose cp canonry:/data/canonry/. "$backup/"
+docker compose start
+```
+
+Verify the backup, check out the desired release, then run
+`docker compose up --build -d --wait`. Check `/health` and your projects.
+To migrate a standalone Docker install, reuse its existing volume at the same
+path. A new Compose volume starts empty. Check ownership before switching an
+older root-owned volume to Compose, which needs UID 1000 to read and write it.
+For the former npm image mounted at `/root/.canonry`, keep that mount and set
+`CANONRY_CONFIG_DIR=/root/.canonry` with the standalone image so the saved
+database path still resolves.
+
+Earlier images printed the generated root key on first boot. If others could
+read those logs, rotate the key via `CANONRY_API_KEY` on the next deployment
+and update any clients that use it.
+
+### Other Docker hosts
+
+Build from the repository root with `docker build -t canonry .`. Run the
+default image without a command override so it bootstraps the volume and
+starts the server. For example, behind a local HTTPS reverse proxy:
+
+```sh
+docker run -d --name canonry --restart unless-stopped \
+  -p 127.0.0.1:4100:4100 -v canonry-data:/data/canonry \
+  -e CANONRY_PUBLIC_URL=https://canonry.example.com canonry
+```
+
+Replace the example URL with the address people open. Forward the original
+`Host` header. For a sub-path include the prefix in both the URL and
+`CANONRY_BASE_PATH`. See [reverse proxy setup](#behind-a-reverse-proxy).
+
+- **Port** — The server binds to `0.0.0.0` inside the container. `CANONRY_PORT`
+  overrides the host's `PORT`, which defaults to `4100`. Probe `GET /health`.
+- **Public URL** — Bootstrap saves `CANONRY_PUBLIC_URL` as `publicUrl` for host
+  checks and sign-in callbacks. Use an HTTP or HTTPS URL without credentials,
+  query or fragment. Leave `CANONRY_API_URL` at its local default. On a new
+  volume Fly.io and Render supply the hostname automatically. To change it,
+  set `CANONRY_PUBLIC_URL` and recreate the container. Removing the variable
+  keeps the saved URL. An unexpected DNS hostname returns 403.
+- **First sign-in** — In the host's private container shell, run
+  `grep '^apiKey:' /data/canonry/config.yaml` and use the key at `/setup` over
+  HTTPS. Alternatively, supply a strong `CANONRY_API_KEY` via the host's secret
+  manager before first boot. Changing it rotates the root key. Keep it stable
+  across deployments. Never put it in a Dockerfile, build argument or Git.
+- **Separate services** — Self-hosting needs only the default target.
+  [Connect](https://github.com/Canonry/canonry/tree/main/apps/connect)
+  and the [MCP gateway](https://github.com/Canonry/canonry/tree/main/apps/mcp-gateway)
+  have separate images, credentials and deployment instructions.
+
+### Fly.io
+
+With the Fly CLI signed in, choose a unique app name and run from the repository
+root. The [Fly configuration](https://github.com/Canonry/canonry/blob/main/fly.toml)
+requests a 1 GB volume, forces HTTPS and disables idle shutdown. The Machine and
+volume incur charges.
+
+```sh
+app=your-unique-canonry-name
+fly apps create "$app"
+fly deploy --app "$app" --ha=false
+curl -fsS "https://$app.fly.dev/health"
+fly ssh console --app "$app" -C "grep ^apiKey: /data/canonry/config.yaml"
+```
+
+Open `https://<app>.fly.dev/setup`. Use the same app and deploy command for
+upgrades. Keep a single Machine with its [volume](https://fly.io/docs/reference/configuration/#mounts).
+Back it up before upgrading and expect a brief interruption.
+
+### Render
+
+1. Choose [Deploy to Render](https://render.com/deploy?repo=https://github.com/Canonry/canonry)
+   or create a [Blueprint](https://render.com/docs/blueprint-spec) from your fork.
+   Review [render.yaml](https://github.com/Canonry/canonry/blob/main/render.yaml)
+   before accepting the paid Starter service and 1 GB [persistent disk](https://render.com/docs/disks).
+2. Wait for the health check. From **Shell**, retrieve the key as described
+   above. Open the service's `onrender.com` URL at `/setup`.
+3. Use a manual deploy for upgrades. The Blueprint disables automatic deploys.
+   Render stops the old instance before attaching its disk to the new one.
+
+For a custom domain, set `CANONRY_PUBLIC_URL` to the verified HTTPS address.
+Render uses a [verified custom domain for health checks](https://render.com/docs/health-checks)
+when present, so use one public hostname for the service.
+
+### Vercel
+
+Vercel can build the Dockerfile, but its [HTTP containers](https://vercel.com/docs/functions/runtimes/container)
+scale down when idle and lack the persistent local volume this server needs.
+[Vercel Daemons](https://vercel.com/docs/daemons) cannot serve incoming HTTP.
+Keep Canonry on a persistent host for projects and scheduled work.
+
+If Vercel manages your DNS, leave the website there. Add a dedicated subdomain
+such as `canonry.example.com` on [Fly.io](https://fly.io/docs/networking/custom-domain/)
+or [Render](https://render.com/docs/custom-domains), copy the host's verification
+and routing records into [Vercel DNS](https://vercel.com/docs/domains/managing-dns-records),
+then set `CANONRY_PUBLIC_URL=https://canonry.example.com` on the container host.
+Verify HTTPS and `/health` on the new name before signing in.
 
 ## Standalone Cloud Run API
 
@@ -545,52 +683,44 @@ Canonry will automatically:
 - Make the web app route relative to the prefix
 - Route API calls through the prefix so the reverse proxy can forward them correctly
 
-**Caddy:**
+Keep the prefix on dashboard, asset and API requests. With `/canonry/`, API
+calls use `/canonry/api/v1/`. A dedicated hostname also lets you forward the
+root OAuth discovery endpoints. On a shared hostname, route those separately
+if you use hosted MCP.
+
+**Caddy**
+
 ```caddy
 example.com {
-    # Canonry API — must be routed before the UI prefix rule
-    handle /api/v1* {
-        reverse_proxy localhost:4100
+    redir /canonry /canonry/
+    handle /canonry/* {
+        reverse_proxy 127.0.0.1:4100
     }
 
-    # Canonry UI — strip prefix before proxying
-    handle /canonry* {
-        uri strip_prefix /canonry
-        reverse_proxy localhost:4100
-    }
-
-    # Other services
     handle {
-        reverse_proxy localhost:3000
+        reverse_proxy 127.0.0.1:3000
     }
 }
 ```
 
-**nginx:**
+**nginx**
+
 ```nginx
 server {
     listen 80;
     server_name example.com;
 
-    # Canonry API
-    location /api/v1/ {
-        proxy_pass http://localhost:4100;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
+    location = /canonry { return 308 /canonry/; }
 
-    # Canonry UI
     location /canonry/ {
-        proxy_pass http://localhost:4100/;
+        proxy_pass http://127.0.0.1:4100;
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 ```
-
-> **Note:** The `/api/v1` rule must come before the catch-all. Canonry's API calls use absolute paths (`/api/v1/...`) — they need to reach port 4100 regardless of the UI prefix.
 
 ---
 
@@ -608,7 +738,7 @@ canonry stop                           # Stop daemon
 
 ## Environment variables
 
-All CLI flags have environment variable equivalents:
+Use these environment variables to configure the listener. For a separate public address, set `CANONRY_PUBLIC_URL` when running `canonry bootstrap` and restart the server.
 
 | Flag | Env var | Default |
 |------|---------|---------|
@@ -681,60 +811,6 @@ WantedBy=multi-user.target
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now canonry
-```
-
----
-
-## Docker
-
-### Repository image
-
-The repository image runs `canonry bootstrap` at startup. Its configuration and
-SQLite data live in `/data/canonry` by default.
-
-```bash
-docker build -t canonry .
-docker run -d --name canonry \
-  -p 4100:4100 \
-  -v canonry-data:/data/canonry \
-  canonry
-```
-
-### Custom image from npm
-
-Save this example as `Dockerfile.npm`. It uses the root user's default
-configuration directory, `/root/.canonry`.
-
-```dockerfile
-FROM node:26.12.1-bookworm-slim@sha256:1e96b01216cab31612cd1f9480e83413472dee8686d423cb4c1ec62bf8a26e9e
-RUN npm install -g @canonry/canonry
-# Tells update notices to upgrade by rebuilding this image.
-ENV CANONRY_INSTALL_METHOD=docker
-EXPOSE 4100
-CMD ["sh", "-c", "canonry bootstrap && exec canonry serve --host 0.0.0.0"]
-```
-
-```bash
-docker build -f Dockerfile.npm -t canonry-npm .
-docker run -d --name canonry-npm \
-  -p 4100:4100 \
-  -v canonry-npm-data:/root/.canonry \
-  canonry-npm
-```
-
-### Open the dashboard
-
-Open `http://127.0.0.1:4100` from the Docker host. For a DNS name, configure
-`publicUrl` as described in [Behind a Reverse Proxy](#behind-a-reverse-proxy).
-If you serve Canonry under `/canonry/`, add `-e CANONRY_BASE_PATH=/canonry/`
-to `docker run`. Open the dashboard at `http://127.0.0.1:4100/canonry/`.
-
-Both examples bind to `0.0.0.0`. First-run password setup requires the root API
-key. Read `apiKey` from the running container. For the custom image, replace
-`canonry` with `canonry-npm` in the command.
-
-```bash
-docker exec canonry sh -c 'grep "^apiKey:" "${CANONRY_CONFIG_DIR:-$HOME/.canonry}/config.yaml"'
 ```
 
 ---

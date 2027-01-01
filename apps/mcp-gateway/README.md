@@ -191,7 +191,7 @@ for local testing.
 Build the standalone image from the repository root:
 
 ```sh
-docker build -f apps/mcp-gateway/Dockerfile -t canonry-mcp-gateway:review .
+docker build --target mcp-gateway -t canonry-mcp-gateway:review .
 ```
 
 Run one active replica with a persistent `/data` volume owned by UID 1000,

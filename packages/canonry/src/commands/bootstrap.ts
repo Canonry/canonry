@@ -3,13 +3,13 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { eq } from 'drizzle-orm'
-import { getAnswerServiceEnv, getBootstrapEnv, withBootstrapProviderDefaults, type BootstrapProviderName } from '@canonry/canonry-config'
+import { bootstrapPublicUrlEnvSchema, getAnswerServiceEnv, getBootstrapEnv, withBootstrapProviderDefaults, type BootstrapProviderName } from '@canonry/canonry-config'
 import { answerServiceDescriptors } from '@canonry/canonry-provider-answer-services'
 import { ProviderNames, ProviderReloadErrorReasons } from '@canonry/canonry-contracts'
 import { createClient, migrate, apiKeys, dashboardSessions } from '@canonry/canonry-db'
 
 import { configExists, getConfigDir, getConfigPath, loadConfig, loadConfigRaw, saveConfig, type ProviderConfigEntry } from '../config.js'
-import { CliError, isEndpointMissing, isMachineFormat, systemError, type CliFormat } from '../cli-error.js'
+import { CliError, isEndpointMissing, isMachineFormat, parseCliInput, systemError, type CliFormat } from '../cli-error.js'
 import { createApiClient } from '../client.js'
 import { isLoopbackBindHost } from '../serve-endpoint.js'
 import { registeredProviderNames } from '../provider-registration.js'
@@ -141,6 +141,8 @@ export async function bootstrapCommand(opts?: { format?: CliFormat; ref?: string
   const existingConfig = existing ? loadConfig() : undefined
   const existingRaw = existing ? loadConfigRaw() : null
   const env = getBootstrapEnv(process.env)
+  const { CANONRY_PUBLIC_URL } = parseCliInput(bootstrapPublicUrlEnvSchema, process.env, 'Bootstrap environment')
+  const publicUrl = CANONRY_PUBLIC_URL ?? existingRaw?.publicUrl
   const databasePath = env.databasePath || existingRaw?.database || path.join(configDir, 'data.db')
 
   // Resolve API key: env var > existing config > generate new
@@ -260,6 +262,7 @@ export async function bootstrapCommand(opts?: { format?: CliFormat; ref?: string
   const nextConfig = {
     ...existingRaw,
     apiUrl,
+    publicUrl,
     database: databasePath,
     apiKey: rawApiKey,
     providers: mergedProviders,
@@ -268,6 +271,7 @@ export async function bootstrapCommand(opts?: { format?: CliFormat; ref?: string
   const providersChanged = !isDeepStrictEqual(persistedValue(existingRaw?.providers ?? {}), persistedValue(mergedProviders))
   const configChanged = !existingRaw
     || existingRaw.apiUrl !== apiUrl
+    || existingRaw.publicUrl !== publicUrl
     || existingRaw.database !== databasePath
     || existingRaw.apiKey !== rawApiKey
     || providersChanged

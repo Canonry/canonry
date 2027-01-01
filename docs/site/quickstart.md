@@ -2,6 +2,12 @@
 
 Use one Canonry instance per team. The commands below assume a fresh install on your own machine. For a throwaway example, [try the demo](/) first.
 
+## Docker Compose
+
+From the root of a [Canonry checkout](https://github.com/Canonry/canonry), run `docker compose up --build -d --wait`. Follow [first sign-in](/deployment#docker-compose) to create your password. You can skip the CLI install and server startup below. Run subsequent commands inside the container with `docker compose exec canonry cnry` in place of `cnry`.
+
+For a hosted instance, see [Fly.io](/deployment#flyio), [Render](/deployment#render) and [Vercel](/deployment#vercel).
+
 ## Install the CLI
 
 Use Node.js matching `{{engines}}`. Check it with `node --version`.

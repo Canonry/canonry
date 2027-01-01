@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.219.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Run Canonry with Docker Compose',
+      text: 'From the repository root, start the dashboard and API with a volume that keeps your settings and projects across upgrades.',
+      command: 'docker compose up --build -d --wait',
+    }] : [],
+  },
+  {
     version: '7.217.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Start with all the history Google still has',

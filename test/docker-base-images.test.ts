@@ -9,6 +9,7 @@ import { parse } from 'yaml'
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const pullScript = path.join(repoRoot, 'scripts/pull-docker-base-images.sh')
 const ecrNode = 'public.ecr.aws/docker/library/node:26.12.1-bookworm-slim@sha256:1e96b01216cab31612cd1f9480e83413472dee8686d423cb4c1ec62bf8a26e9e'
+const serviceNode = 'public.ecr.aws/docker/library/node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c'
 const hubNode = 'docker.io/library/node:26.12.1-bookworm-slim@sha256:1e96b01216cab31612cd1f9480e83413472dee8686d423cb4c1ec62bf8a26e9e'
 
 // Records every call and fails `docker pull <ref>` as many times as the state
@@ -78,11 +79,11 @@ test('every workflow image build pulls its base images first and keeps using the
   expect(builds).toBe(2)
 })
 
-test('the repository Dockerfile pulls its ECR base image once and stays unchanged', () => {
+test('the repository Dockerfile pulls each pinned ECR base image once and stays unchanged', () => {
   const dockerfile = fs.readFileSync(path.join(repoRoot, 'Dockerfile'), 'utf8')
   const result = pull(dockerfile)
   expect(result.status).toBe(0)
-  expect(result.calls).toEqual([`docker pull --quiet ${ecrNode}`])
+  expect(result.calls).toEqual([`docker pull --quiet ${ecrNode}`, `docker pull --quiet ${serviceNode}`])
   expect(result.dockerfile).toBe(dockerfile)
 })
 

@@ -39,7 +39,7 @@ Any host that runs a container behind HTTPS works. On Cloud Run, from the
 repository root, with your own project, region and image name:
 
 ```sh
-docker build --platform linux/amd64 -f apps/connect/Dockerfile -t "$IMAGE" .
+docker build --platform linux/amd64 --target connect -t "$IMAGE" .
 docker push "$IMAGE"
 gcloud iam service-accounts create canonry-connect --project "$PROJECT"
 # Repeat for the secret that holds the client secret.
