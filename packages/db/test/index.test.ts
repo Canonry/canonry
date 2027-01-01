@@ -98,6 +98,23 @@ test('migrate renames legacy keyword schema before bootstrap indexes run', () =>
       created_at  TEXT NOT NULL
     );
 
+    -- Search Console rows already exist from before v46.
+    CREATE TABLE gsc_search_data (
+    id            TEXT PRIMARY KEY,
+    project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    sync_run_id   TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    date          TEXT NOT NULL,
+    query         TEXT NOT NULL,
+    page          TEXT NOT NULL,
+    country       TEXT,
+    device        TEXT,
+    clicks        INTEGER NOT NULL DEFAULT 0,
+    impressions   INTEGER NOT NULL DEFAULT 0,
+    ctr           TEXT NOT NULL DEFAULT '0',
+    position      TEXT NOT NULL DEFAULT '0',
+    created_at    TEXT NOT NULL
+  );
+
     -- This fixture records v46; GA traffic already exists from v13, v29, v44 and v45.
     CREATE TABLE ga_traffic_snapshots (
       id                      TEXT PRIMARY KEY,

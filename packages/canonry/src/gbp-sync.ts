@@ -89,9 +89,11 @@ function daysAgo(n: number): Date {
  * the newest stored day when that is earlier. Only a pause longer than Google
  * serves leaves a gap.
  */
-function metricsStartDate(db: DatabaseClient, projectId: string, locationName: string, given: Date): Date {
+function metricsStartDate(db: DatabaseClient, projectId: string, locationName: string, asked: number | undefined): Date {
+  const given = daysAgo(asked ?? DEFAULT_DAYS_OF_METRICS)
   const newest = readGbpDailySpan(db, { projectId, locationNames: [locationName] }).to
-  if (!newest) return given
+  // Google drops its oldest day every day, so a first sync reads all it still has.
+  if (!newest) return asked === undefined ? daysAgo(MAX_DAYS_OF_METRICS) : given
   const resume = Math.max(Date.parse(shiftIsoCalendarDate(newest, -METRICS_REREAD_DAYS)), daysAgo(MAX_DAYS_OF_METRICS).getTime())
   return new Date(Math.min(resume, given.getTime()))
 }
@@ -239,7 +241,6 @@ export async function executeGbpSync(
 
     const daysOfMetrics = opts.daysOfMetrics ?? DEFAULT_DAYS_OF_METRICS
     const monthsOfKeywords = opts.monthsOfKeywords ?? DEFAULT_MONTHS_OF_KEYWORDS
-    const metricsStart = daysAgo(daysOfMetrics)
     const metricsEnd = daysAgo(1) // performance data lags ~1 day
     const keywordsStart = monthMinus(monthsOfKeywords)
     const keywordsEnd = monthMinus(0)
@@ -282,7 +283,7 @@ export async function executeGbpSync(
           const [metricRows, keywordRows, placeActionRows, lodging, attributes, monthlyKeywordResults, reviewFetch] = await Promise.all([
             fetchDailyMetrics(accessToken, loc.locationName, {
               metrics: GBP_DAILY_METRICS,
-              startDate: metricsStartDate(db, projectId, loc.locationName, metricsStart),
+              startDate: metricsStartDate(db, projectId, loc.locationName, opts.daysOfMetrics),
               endDate: metricsEnd,
             }),
             listMonthlyKeywords(accessToken, loc.locationName, {

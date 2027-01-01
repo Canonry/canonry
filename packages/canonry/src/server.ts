@@ -278,6 +278,7 @@ import { executeReleaseSync, syncLatestReleaseOnSchedule } from "./commoncrawl-s
 import { createBacklinkExtractQueue, executeBacklinkExtract } from "./backlink-extract.js";
 import { executeDiscoveryRun } from "./discovery-run.js";
 import { executeSiteAudit, type SiteAuditOptions } from "./execute-site-audit.js";
+import { removeOldCrawlLinks } from "./site-crawl-retention.js";
 import { createAnswerFieldRecomputeQueue, type AnswerFieldRecomputeRequest } from "./answer-field-recompute.js";
 import { createCompetitorAutoAliasRunner } from "./competitor-auto-alias-runner.js";
 import { extractStoredAnswerAnchors } from "./stored-answer-anchors.js";
@@ -1740,6 +1741,11 @@ export async function createServer(opts: {
         if (siteAuditAbortControllers.get(runId) === controller) {
           siteAuditAbortControllers.delete(runId);
         }
+      })
+      // After the alerts, so they never wait for it. A cleanup that stops is finished after the next scan.
+      .then(() => removeOldCrawlLinks(opts.db, projectId))
+      .catch((err: unknown) => {
+        app.log.warn({ runId, err }, "Removing old scan links failed");
       });
   };
 

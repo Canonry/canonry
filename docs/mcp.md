@@ -215,7 +215,7 @@ Native Aero excludes this operator action.
 `canonry_logs_list` requires a host-approved direct bearer key with
 instance-wide `logs.read` or wildcard authority. It returns redacted application and HTTP runtime events
 with identity/time filters, retention limits, and loss counters. File-backed
-hosts retain up to 10,000 events for seven days across restarts; in-memory hosts
+hosts retain up to 100,000 events for seven days across restarts; in-memory hosts
 report process retention. This is separate from durable audit history.
 Entries include `context.provider`, the answer engine a sweep failure came from.
 The tool asks for it with the `x-canonry-log-fields: provider` request header;

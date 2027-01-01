@@ -6450,6 +6450,148 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       )`,
     ],
   },
+  {
+    version: 250,
+    name: 'verification-manifests-once-and-covered-indexes',
+    // A row whose parent is missing is copied too, instead of stopping the upgrade.
+    disableForeignKeys: true,
+    // Hundreds of thousands of hourly rows repeated a few dozen manifests. An older
+    // version still reads and fills manifest_json, so the columns stay. The key is most
+    // of each row, so WITHOUT ROWID keeps it once, not in the table and again in its index.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS traffic_verification_manifests (
+        id            TEXT PRIMARY KEY,
+        manifest_json TEXT NOT NULL
+      )`,
+      ...['crawler_verification_manifests_hourly', 'ai_user_fetch_verification_manifests_hourly'].map(table =>
+        `INSERT OR IGNORE INTO traffic_verification_manifests (id, manifest_json)
+         SELECT manifest_id, manifest_json FROM ${table}
+         WHERE manifest_json IS NOT NULL AND manifest_json <> 'null'
+         GROUP BY manifest_id`),
+      // A row whose copy differs keeps it: the id promises the content, but nothing enforced it.
+      `DROP TABLE IF EXISTS crawler_verification_manifests_hourly_v250`,
+      `CREATE TABLE crawler_verification_manifests_hourly_v250 (
+        project_id          TEXT NOT NULL,
+        source_id           TEXT NOT NULL,
+        ts_hour             TEXT NOT NULL,
+        bot_id              TEXT NOT NULL,
+        verification_status TEXT NOT NULL,
+        path_normalized     TEXT NOT NULL,
+        status              INTEGER NOT NULL,
+        manifest_id         TEXT NOT NULL,
+        manifest_json       TEXT,
+        hits                INTEGER NOT NULL DEFAULT 0,
+        created_at          TEXT NOT NULL,
+        updated_at          TEXT NOT NULL,
+        PRIMARY KEY (
+          project_id, source_id, ts_hour, bot_id, verification_status,
+          path_normalized, status, manifest_id
+        ),
+        FOREIGN KEY (
+          project_id, source_id, ts_hour, bot_id, verification_status,
+          path_normalized, status
+        ) REFERENCES crawler_events_hourly (
+          project_id, source_id, ts_hour, bot_id, verification_status,
+          path_normalized, status
+        ) ON DELETE CASCADE
+      ) WITHOUT ROWID`,
+      `INSERT INTO crawler_verification_manifests_hourly_v250 (project_id, source_id, ts_hour, bot_id, verification_status, path_normalized, status, manifest_id, manifest_json, hits, created_at, updated_at)
+       SELECT project_id, source_id, ts_hour, bot_id, verification_status, path_normalized, status, manifest_id,
+         CASE WHEN manifest_json = (SELECT m.manifest_json FROM traffic_verification_manifests m WHERE m.id = manifest_id) THEN NULL ELSE manifest_json END,
+         hits, created_at, updated_at
+       FROM crawler_verification_manifests_hourly
+       ORDER BY project_id, source_id, ts_hour, bot_id, verification_status, path_normalized, status, manifest_id`,
+      `DROP TABLE crawler_verification_manifests_hourly`,
+      `ALTER TABLE crawler_verification_manifests_hourly_v250 RENAME TO crawler_verification_manifests_hourly`,
+      `CREATE INDEX IF NOT EXISTS idx_crawler_verification_manifests_project_ts ON crawler_verification_manifests_hourly(project_id, ts_hour)`,
+      `DROP TABLE IF EXISTS ai_user_fetch_verification_manifests_hourly_v250`,
+      `CREATE TABLE ai_user_fetch_verification_manifests_hourly_v250 (
+        project_id          TEXT NOT NULL,
+        source_id           TEXT NOT NULL,
+        ts_hour             TEXT NOT NULL,
+        bot_id              TEXT NOT NULL,
+        verification_status TEXT NOT NULL,
+        path_normalized     TEXT NOT NULL,
+        status              INTEGER NOT NULL,
+        manifest_id         TEXT NOT NULL,
+        manifest_json       TEXT,
+        hits                INTEGER NOT NULL DEFAULT 0,
+        created_at          TEXT NOT NULL,
+        updated_at          TEXT NOT NULL,
+        PRIMARY KEY (
+          project_id, source_id, ts_hour, bot_id, verification_status,
+          path_normalized, status, manifest_id
+        ),
+        FOREIGN KEY (
+          project_id, source_id, ts_hour, bot_id, verification_status,
+          path_normalized, status
+        ) REFERENCES ai_user_fetch_events_hourly (
+          project_id, source_id, ts_hour, bot_id, verification_status,
+          path_normalized, status
+        ) ON DELETE CASCADE
+      ) WITHOUT ROWID`,
+      `INSERT INTO ai_user_fetch_verification_manifests_hourly_v250 (project_id, source_id, ts_hour, bot_id, verification_status, path_normalized, status, manifest_id, manifest_json, hits, created_at, updated_at)
+       SELECT project_id, source_id, ts_hour, bot_id, verification_status, path_normalized, status, manifest_id,
+         CASE WHEN manifest_json = (SELECT m.manifest_json FROM traffic_verification_manifests m WHERE m.id = manifest_id) THEN NULL ELSE manifest_json END,
+         hits, created_at, updated_at
+       FROM ai_user_fetch_verification_manifests_hourly
+       ORDER BY project_id, source_id, ts_hour, bot_id, verification_status, path_normalized, status, manifest_id`,
+      `DROP TABLE ai_user_fetch_verification_manifests_hourly`,
+      `ALTER TABLE ai_user_fetch_verification_manifests_hourly_v250 RENAME TO ai_user_fetch_verification_manifests_hourly`,
+      `CREATE INDEX IF NOT EXISTS idx_ai_user_fetch_verification_manifests_project_ts ON ai_user_fetch_verification_manifests_hourly(project_id, ts_hour)`,
+      // Each is the leading part of another index on the same table.
+      `DROP INDEX IF EXISTS idx_ga_acquisition_daily_project_channel`,
+      `DROP INDEX IF EXISTS idx_ga_acquisition_daily_project_date`,
+      `DROP INDEX IF EXISTS idx_ga_traffic_project_date`,
+      `DROP INDEX IF EXISTS idx_site_crawl_graph_edges_read`,
+      `DROP INDEX IF EXISTS idx_site_crawl_graph_nodes_read`,
+      `DROP INDEX IF EXISTS idx_gsc_query_daily_totals_project_date`,
+      `DROP INDEX IF EXISTS idx_ga_lead_events_daily_project_event`,
+      `DROP INDEX IF EXISTS idx_ga_lead_events_daily_project_date`,
+      // No read finds rows by this without the project first.
+      `DROP INDEX IF EXISTS idx_ga_traffic_page`,
+    ],
+  },
+  {
+    version: 251,
+    name: 'gsc-search-rows-without-ids',
+    disableForeignKeys: true,
+    // Each sync replaces these rows, so nothing outside refers to one by id. The random
+    // ids and their index were a fifth of the largest table. The column stays, empty: an
+    // older version still writes it. No read finds rows by query alone, so that index goes too.
+    statements: [
+      `DROP TABLE IF EXISTS gsc_search_data_v251`,
+      `CREATE TABLE gsc_search_data_v251 (
+        row_id        INTEGER PRIMARY KEY,
+        id            TEXT,
+        project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        sync_run_id   TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        date          TEXT NOT NULL,
+        query         TEXT NOT NULL,
+        page          TEXT NOT NULL,
+        country       TEXT,
+        device        TEXT,
+        clicks        INTEGER NOT NULL DEFAULT 0,
+        impressions   INTEGER NOT NULL DEFAULT 0,
+        ctr           TEXT NOT NULL DEFAULT '0',
+        position      TEXT NOT NULL DEFAULT '0',
+        created_at    TEXT NOT NULL
+      )`,
+      `INSERT INTO gsc_search_data_v251 (project_id, sync_run_id, date, query, page, country, device, clicks, impressions, ctr, position, created_at)
+       SELECT project_id, sync_run_id, date, query, page, country, device, clicks, impressions, ctr, position, created_at FROM gsc_search_data`,
+      `DROP TABLE gsc_search_data`,
+      `ALTER TABLE gsc_search_data_v251 RENAME TO gsc_search_data`,
+      `CREATE INDEX IF NOT EXISTS idx_gsc_search_project_date ON gsc_search_data(project_id, date)`,
+      `CREATE INDEX IF NOT EXISTS idx_gsc_search_run ON gsc_search_data(sync_run_id)`,
+    ],
+  },
+  {
+    version: 252,
+    name: 'site-crawl-links-removed-at',
+    statements: [
+      `ALTER TABLE site_crawl_snapshots ADD COLUMN links_removed_at TEXT`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

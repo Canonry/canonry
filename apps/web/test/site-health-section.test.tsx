@@ -2368,6 +2368,7 @@ test('inspects a map page that is outside the loaded inventory window', async ()
   }), {
     project: projectName, hasCrawlData: true, runId: 'run_1', nodeKey: 'page_far',
     url: offWindowPage.url, inbound: [], outbound: [], inboundTruncated: false, outboundTruncated: false,
+    linksRemovedAt: '2026-12-01T00:00:00.000Z',
   })
 
   renderSection(queryClient)
@@ -2382,6 +2383,9 @@ test('inspects a map page that is outside the loaded inventory window', async ()
   ).not.toBeNull())
   expect(reads.filter(read => read.path.endsWith('/crawl/pages'))).toEqual([{ method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/crawl/pages', query: { runId: 'run_1', nodeKey: 'page_far', limit: '1' } }])
   expect(within(screen.getByRole('list', { name: 'Why this page is hidden' })).queryByText('Hidden by meta robots tag')).toBeNull()
+  // An old scan whose links were removed never reads as a page nothing links to.
+  expect(screen.getByText('Links are kept for recent scans only. Open a newer scan to see them.')).toBeTruthy()
+  expect(screen.queryByText('Nothing links to this page.')).toBeNull()
 })
 
 test('names a URL version opened from the map and says why it was not scored', async () => {

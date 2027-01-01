@@ -119,7 +119,7 @@ describe('executeGscSync — fetch window', () => {
       seedRun(db, 'run_window')
       fetchSearchAnalyticsMock.mockResolvedValue([])
 
-      await executeGscSync(db, 'run_window', 'proj_gsc', { config: testConfig() })
+      await executeGscSync(db, 'run_window', 'proj_gsc', { config: testConfig(), days: 30 })
 
       // GSC's reporting calendar is Pacific, not UTC.
       const today = new Intl.DateTimeFormat('en-CA', {
@@ -194,7 +194,7 @@ describe('executeGscSync — days since the last sync', () => {
     // Days since the last stored one, days asked for, days to collect, the longest report that fits the row limit, and
     // days since the last sync. A quiet site has no rows for days it was asked about, and does not start over for them.
     for (const [since, days, collected, longest, asked] of [
-      [3, undefined, 30, 34], [3, -5, 30, 34], [80, undefined, 81, 34], [80, 7, 81, 11], [600, undefined, 480, 34],
+      [3, undefined, 30, 34], [3, -5, 30, 34], [80, undefined, 81, 34], [80, 7, 81, 11], [600, undefined, 500, 34],
       [400, undefined, 30, 34, 1], [120, undefined, 84, 34, 80],
     ] as const) {
       away(since, asked)
@@ -209,6 +209,53 @@ describe('executeGscSync — days since the last sync', () => {
     }
   })
 
+  test('reads all Google keeps the first time, unless told how far', async () => {
+    for (const [days, collected] of [[undefined, 500], [30, 30]] as const) {
+      db = createTestDatabase()
+      seedProject(db)
+      googleAnswers(34)
+      await sync('run_first', days)
+      expect(storedDays()).toEqual(tables.map(() => calendarDateRange(dayBefore(collected + 3), today)))
+      db.$client.close()
+    }
+    // The next sync is a usual one.
+    db = createTestDatabase()
+    seedProject(db)
+    googleAnswers(34)
+    await sync('run_first')
+    googleAnswers(34)
+    await sync('run_usual')
+    const asked = fetchSearchAnalyticsMock.mock.calls.map(([, , report]) => (report as { startDate: string }).startDate)
+    expect(asked.sort()[0]).toBe(dayBefore(33))
+  })
+
+  test('starts a first sync over until it finishes, but not for a month Google always refuses', async () => {
+    const all = calendarDateRange(dayBefore(503), today)
+    for (const report of [2, 4, 20]) {
+      db = createTestDatabase()
+      seedProject(db)
+      const now = Date.now()
+      googleAnswers(34, () => fetchSearchAnalyticsMock.mock.calls.length >= report)
+      await expect(sync('run_first')).rejects.toThrow('refused')
+      expect(db.select().from(gscDataWatermarks).get()).toBeUndefined()
+      googleAnswers(34)
+      await sync('run_next')
+      expect(storedDays(), `stopped at report ${report}`).toEqual([all, all, all])
+      vi.setSystemTime(now)
+      db.$client.close()
+    }
+    db = createTestDatabase()
+    seedProject(db)
+    const unreadable = dayBefore(200)
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      googleAnswers(34, report => report.startDate <= unreadable && report.endDate >= unreadable)
+      await expect(sync(`run_${attempt}`)).rejects.toThrow('refused')
+      expect(db.select().from(gscDataWatermarks).get()?.dataThroughDate).toBe(attempt > 5 ? today : undefined)
+    }
+    googleAnswers(34, report => report.startDate <= unreadable && report.endDate >= unreadable)
+    await sync('run_daily')
+  })
+
   test('leaves no hole in the stored days wherever a long sync stops', async () => {
     // A usual sync, and this many days later one that is longer because of the time away, the days asked for, or both.
     for (const [later, days] of [[1, 90], [80, undefined], [80, 200]] as const) {
@@ -218,7 +265,7 @@ describe('executeGscSync — days since the last sync', () => {
         const now = Date.now()
         vi.setSystemTime(now - later * 86_400_000)
         googleAnswers(500)
-        await sync('run_usual')
+        await sync('run_usual', 30)
         const usual = db.select().from(gscDataWatermarks).get()!
         vi.setSystemTime(now)
         googleAnswers(500, () => fetchSearchAnalyticsMock.mock.calls.length > answered)
@@ -243,10 +290,10 @@ describe('executeGscSync — days since the last sync', () => {
       const now = Date.now()
       vi.setSystemTime(now - 45 * 86_400_000)
       googleAnswers(500, report => (report.dimensions?.length ?? 0) >= answered, withheld)
-      await expect(sync('run_first')).rejects.toThrow('refused')
+      await expect(sync('run_first', 30)).rejects.toThrow('refused')
       vi.setSystemTime(now)
       googleAnswers(500, undefined, withheld)
-      await sync('run_next')
+      await sync('run_next', 30)
       const every = calendarDateRange(dayBefore(82), today)
       expect(storedDays(), `first sync stopped after ${answered} reports${withheld ? ', queries withheld' : ''}`).toEqual(withheld ? [[], every, []] : [every, every, every])
       vi.setSystemTime(now)
@@ -328,7 +375,7 @@ describe('executeGscSync — data watermark', () => {
       seedRun(db, 'run_wm1')
       respondWithDates([daysAgo(9), daysAgo(5), daysAgo(4)])
 
-      await executeGscSync(db, 'run_wm1', 'proj_gsc', { config: testConfig() })
+      await executeGscSync(db, 'run_wm1', 'proj_gsc', { config: testConfig(), days: 30 })
 
       const row = watermark(db)
       expect(row?.dataThroughDate).toBe(daysAgo(4))
@@ -351,14 +398,14 @@ describe('executeGscSync — data watermark', () => {
 
       seedRun(db, 'run_wm2')
       respondWithDates([daysAgo(6), daysAgo(4)])
-      await executeGscSync(db, 'run_wm2', 'proj_gsc', { config: testConfig() })
+      await executeGscSync(db, 'run_wm2', 'proj_gsc', { config: testConfig(), days: 30 })
       expect(watermark(db)?.dataThroughDate).toBe(daysAgo(4))
 
       // Second sync: the property went quiet, so Google returns nothing past
       // day-8. The observed max is now OLDER than the stored frontier.
       seedRun(db, 'run_wm3')
       respondWithDates([daysAgo(8)])
-      await executeGscSync(db, 'run_wm3', 'proj_gsc', { config: testConfig() })
+      await executeGscSync(db, 'run_wm3', 'proj_gsc', { config: testConfig(), days: 30 })
 
       expect(watermark(db)?.dataThroughDate).toBe(daysAgo(4))
     } finally {
@@ -374,12 +421,12 @@ describe('executeGscSync — data watermark', () => {
 
       seedRun(db, 'run_wm4')
       respondWithDates([daysAgo(8)])
-      await executeGscSync(db, 'run_wm4', 'proj_gsc', { config: testConfig() })
+      await executeGscSync(db, 'run_wm4', 'proj_gsc', { config: testConfig(), days: 30 })
       expect(watermark(db)?.dataThroughDate).toBe(daysAgo(8))
 
       seedRun(db, 'run_wm5')
       respondWithDates([daysAgo(8), daysAgo(3)])
-      await executeGscSync(db, 'run_wm5', 'proj_gsc', { config: testConfig() })
+      await executeGscSync(db, 'run_wm5', 'proj_gsc', { config: testConfig(), days: 30 })
       expect(watermark(db)?.dataThroughDate).toBe(daysAgo(3))
     } finally {
       db.$client.close()
@@ -418,7 +465,7 @@ describe('executeGscSync — gsc_daily_totals (property total)', () => {
         },
       )
 
-      await executeGscSync(db, 'run_1', 'proj_gsc', { config: testConfig() })
+      await executeGscSync(db, 'run_1', 'proj_gsc', { config: testConfig(), days: 30 })
 
       // The dimensions:['date'] call was made.
       const dateOnlyCall = fetchSearchAnalyticsMock.mock.calls.find(
@@ -475,9 +522,9 @@ describe('executeGscSync — gsc_daily_totals (property total)', () => {
       )
 
       seedRun(db, 'run_a')
-      await executeGscSync(db, 'run_a', 'proj_gsc', { config: testConfig() })
+      await executeGscSync(db, 'run_a', 'proj_gsc', { config: testConfig(), days: 30 })
       seedRun(db, 'run_b')
-      await executeGscSync(db, 'run_b', 'proj_gsc', { config: testConfig() })
+      await executeGscSync(db, 'run_b', 'proj_gsc', { config: testConfig(), days: 30 })
 
       const totals = db.select().from(gscDailyTotals).where(eq(gscDailyTotals.projectId, 'proj_gsc')).all()
       // One date in the window → exactly one row after two syncs (replace, not append).

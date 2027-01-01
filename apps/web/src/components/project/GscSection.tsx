@@ -245,7 +245,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const [inspectionResult, setInspectionResult] = useState<ApiGscInspection | null>(null)
   const [selectedProperty, setSelectedProperty] = useState('')
   const [inspectionUrl, setInspectionUrl] = useState('')
-  const [syncDays, setSyncDays] = useState('30')
+  const [syncDays, setSyncDays] = useState('')
   const [fullSync, setFullSync] = useState(false)
   const [gscWindow, setGscWindow] = useState<MetricsWindow>('30d')
   // The custom Start/End range the chart's daily read last used, or null for the window.
@@ -2086,6 +2086,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                               type="number"
                               min="1"
                               className="mt-0.5 w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
+                              placeholder="Default"
                               value={syncDays}
                               onChange={(e) => setSyncDays(e.target.value)}
                             />

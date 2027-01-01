@@ -71,7 +71,7 @@ export type CloudflareQueueDrainSummary = z.infer<typeof cloudflareQueueDrainSum
  */
 export const gscSyncSummarySchema = z.object({
   type: z.literal('gsc'),
-  /** Days of history the sync asked for: the request's `days` (30 by default), more when the last stored day is older, or 480 for a full sync. */
+  /** Days of history the sync asked for: the request's `days` (30 by default), more when the last stored day is older, or 500 for a full or first sync. */
   days: count,
   /** First day asked of Google: `days` plus Google's 3-day reporting lag before `endDate`. */
   startDate: z.string(),

@@ -115,7 +115,7 @@ function searchReadings(db: DatabaseClient, scope: SourceScope, keys: Set<string
       inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
       gte(gscSearchData.date, scope.from), lte(gscSearchData.date, date),
       lte(gscSearchData.createdAt, scope.capturedAt), lte(runs.finishedAt, scope.capturedAt),
-    )).orderBy(desc(gscSearchData.date), asc(gscSearchData.id)).limit(SOURCE_ROW_LIMIT + 1).all()
+    )).orderBy(desc(gscSearchData.date), asc(gscSearchData.rowId)).limit(SOURCE_ROW_LIMIT + 1).all()
   const inspections = db.select({ row: gscUrlInspections }).from(gscUrlInspections)
     .leftJoin(runs, and(eq(runs.id, gscUrlInspections.syncRunId), eq(runs.projectId, gscUrlInspections.projectId)))
     .where(and(
@@ -131,7 +131,7 @@ function searchReadings(db: DatabaseClient, scope: SourceScope, keys: Set<string
 
 function pageSearch(source: ReturnType<typeof searchReadings>, key: string, scope: SourceScope): WebflowSeoSignalsDto['search'] {
   const rows = (source.byPage.get(key) ?? []).map(({ row }) => ({
-    id: row.id, date: row.date, runId: row.syncRunId, syncedAt: row.createdAt, page: key, query: row.query,
+    id: String(row.rowId), date: row.date, runId: row.syncRunId, syncedAt: row.createdAt, page: key, query: row.query,
     country: row.country, device: row.device, clicks: row.clicks, impressions: row.impressions,
     ctr: row.impressions > 0 ? row.clicks / row.impressions : null,
     position: row.impressions > 0 ? sourceTime(row.position) : null,
@@ -286,7 +286,8 @@ function crawlReadings(db: DatabaseClient, scope: SourceScope, keys: Set<string>
     incoming: groupByPage(edges.slice(0, SOURCE_ROW_LIMIT), keys, row => row.targetUrl),
     outgoing: groupByPage(edges.slice(0, SOURCE_ROW_LIMIT), keys, row => row.sourceUrl),
     deadLinks: groupByPage(deadLinks.slice(0, SOURCE_ROW_LIMIT), keys, row => row.sourceUrl),
-    capped: [pages, edges, deadLinks].some(list => list.length > SOURCE_ROW_LIMIT),
+    // Removed links must not read as none found.
+    capped: Boolean(snapshot.linksRemovedAt) || [pages, edges, deadLinks].some(list => list.length > SOURCE_ROW_LIMIT),
   }
 }
 

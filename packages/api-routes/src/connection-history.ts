@@ -16,8 +16,10 @@ const ARCHIVE_CHUNK_ROWS = 500
 /** Archives without a property are kept, but nothing brings them back. */
 const NO_PROPERTY = ''
 
+/** Every column but SQLite's own row number: another property's rows may have taken it by the time these return. */
 function columnsOf(tx: Transaction, table: string) {
-  return tx.all<{ name: string; required: number }>(sql`SELECT name, "notnull" AS required FROM pragma_table_info(${table})`)
+  return tx.all<{ name: string; required: number }>(sql`SELECT name, "notnull" AS required FROM pragma_table_info(${table})
+    WHERE NOT (pk = 1 AND upper(type) = 'INTEGER' AND (SELECT count(*) FROM pragma_table_info(${table}) WHERE pk > 0) = 1)`)
 }
 
 function holdsRows(tx: Transaction, table: string, projectId: string): boolean {

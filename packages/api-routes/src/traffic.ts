@@ -24,6 +24,7 @@ import {
   trafficSources,
   crawlerEventsHourly,
   crawlerVerificationManifestsHourly,
+  trafficVerificationManifests,
   aiUserFetchEventsHourly,
   aiUserFetchLikelyFakeHourly,
   aiUserFetchVerificationManifestsHourly,
@@ -177,6 +178,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { auditFromRequest, resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import { enforceJourneyRetention, recordJourneyBatch } from './journeys.js'
+import { saveVerificationManifest } from './verification-manifests.js'
 import { recordAgentJourneyBatch } from './agent-journey-capture.js'
 import { planScannerBursts, saveScannerBursts } from './agent-scanner-bursts.js'
 import {
@@ -1126,6 +1128,11 @@ function verificationSelectedRowsJson(
   ]))
 }
 
+/** Rows written before migration 250, or by an older version since, can carry their own copy. */
+function withStoredManifest<T extends Pick<VerificationManifestRow, 'manifest'>>({ rowManifest, ...row }: T & { rowManifest: T['manifest'] }) {
+  return { ...row, manifest: rowManifest ?? row.manifest }
+}
+
 function buildVerificationProvenance(
   events: readonly VerificationEventKey[],
   rows: readonly VerificationManifestRow[],
@@ -1169,10 +1176,12 @@ function crawlerVerificationProvenance(
       pathNormalized: crawlerVerificationManifestsHourly.pathNormalized,
       status: crawlerVerificationManifestsHourly.status,
       manifestId: crawlerVerificationManifestsHourly.manifestId,
-      manifest: crawlerVerificationManifestsHourly.manifestJson,
+      manifest: trafficVerificationManifests.manifestJson,
+      rowManifest: crawlerVerificationManifestsHourly.manifestJson,
       hits: crawlerVerificationManifestsHourly.hits,
     })
     .from(crawlerVerificationManifestsHourly)
+    .leftJoin(trafficVerificationManifests, eq(trafficVerificationManifests.id, crawlerVerificationManifestsHourly.manifestId))
     .where(sql`(
       ${crawlerVerificationManifestsHourly.projectId},
       ${crawlerVerificationManifestsHourly.sourceId},
@@ -1194,7 +1203,7 @@ function crawlerVerificationProvenance(
     )`)
     .orderBy(crawlerVerificationManifestsHourly.manifestId)
     .all()
-  return buildVerificationProvenance(events, rows)
+  return buildVerificationProvenance(events, rows.map(withStoredManifest))
 }
 
 function aiUserFetchVerificationProvenance(
@@ -1213,10 +1222,12 @@ function aiUserFetchVerificationProvenance(
       pathNormalized: aiUserFetchVerificationManifestsHourly.pathNormalized,
       status: aiUserFetchVerificationManifestsHourly.status,
       manifestId: aiUserFetchVerificationManifestsHourly.manifestId,
-      manifest: aiUserFetchVerificationManifestsHourly.manifestJson,
+      manifest: trafficVerificationManifests.manifestJson,
+      rowManifest: aiUserFetchVerificationManifestsHourly.manifestJson,
       hits: aiUserFetchVerificationManifestsHourly.hits,
     })
     .from(aiUserFetchVerificationManifestsHourly)
+    .leftJoin(trafficVerificationManifests, eq(trafficVerificationManifests.id, aiUserFetchVerificationManifestsHourly.manifestId))
     .where(sql`(
       ${aiUserFetchVerificationManifestsHourly.projectId},
       ${aiUserFetchVerificationManifestsHourly.sourceId},
@@ -1238,7 +1249,7 @@ function aiUserFetchVerificationProvenance(
     )`)
     .orderBy(aiUserFetchVerificationManifestsHourly.manifestId)
     .all()
-  return buildVerificationProvenance(events, rows)
+  return buildVerificationProvenance(events, rows.map(withStoredManifest))
 }
 
 /**
@@ -1840,6 +1851,7 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
         // verificationUnattributedHits to 0; the ABSENCE of a sidecar row is what
         // makes a read report them as unattributed.
         if (bucket.verificationManifest) {
+          saveVerificationManifest(tx, bucket.verificationManifest)
           tx
             .insert(crawlerVerificationManifestsHourly)
             .values({
@@ -1851,7 +1863,6 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
               pathNormalized: bucket.pathNormalized,
               status,
               manifestId: bucket.verificationManifest.id,
-              manifestJson: bucket.verificationManifest,
               hits: bucket.hits,
               createdAt: finishedAt,
               updatedAt: finishedAt,
@@ -1869,7 +1880,6 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
               ],
               set: {
                 hits: sql`${crawlerVerificationManifestsHourly.hits} + ${bucket.hits}`,
-                manifestJson: bucket.verificationManifest,
                 updatedAt: finishedAt,
               },
             })
@@ -1917,6 +1927,7 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
         // verificationUnattributedHits to 0; the ABSENCE of a sidecar row is what
         // makes a read report them as unattributed.
         if (bucket.verificationManifest) {
+          saveVerificationManifest(tx, bucket.verificationManifest)
           tx
             .insert(aiUserFetchVerificationManifestsHourly)
             .values({
@@ -1928,7 +1939,6 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
               pathNormalized: bucket.pathNormalized,
               status,
               manifestId: bucket.verificationManifest.id,
-              manifestJson: bucket.verificationManifest,
               hits: bucket.hits,
               createdAt: finishedAt,
               updatedAt: finishedAt,
@@ -1946,7 +1956,6 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
               ],
               set: {
                 hits: sql`${aiUserFetchVerificationManifestsHourly.hits} + ${bucket.hits}`,
-                manifestJson: bucket.verificationManifest,
                 updatedAt: finishedAt,
               },
             })
@@ -4631,6 +4640,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         // verificationUnattributedHits to 0; the ABSENCE of a sidecar row is what
         // makes a read report them as unattributed.
         if (bucket.verificationManifest) {
+          saveVerificationManifest(tx, bucket.verificationManifest)
           tx
             .insert(crawlerVerificationManifestsHourly)
             .values({
@@ -4642,7 +4652,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
               pathNormalized: bucket.pathNormalized,
               status,
               manifestId: bucket.verificationManifest.id,
-              manifestJson: bucket.verificationManifest,
               hits: bucket.hits,
               createdAt: finishedAt,
               updatedAt: finishedAt,
@@ -4660,7 +4669,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
               ],
               set: {
                 hits: sql`${crawlerVerificationManifestsHourly.hits} + ${bucket.hits}`,
-                manifestJson: bucket.verificationManifest,
                 updatedAt: finishedAt,
               },
             })
@@ -4709,6 +4717,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         // verificationUnattributedHits to 0; the ABSENCE of a sidecar row is what
         // makes a read report them as unattributed.
         if (bucket.verificationManifest) {
+          saveVerificationManifest(tx, bucket.verificationManifest)
           tx
             .insert(aiUserFetchVerificationManifestsHourly)
             .values({
@@ -4720,7 +4729,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
               pathNormalized: bucket.pathNormalized,
               status,
               manifestId: bucket.verificationManifest.id,
-              manifestJson: bucket.verificationManifest,
               hits: bucket.hits,
               createdAt: finishedAt,
               updatedAt: finishedAt,
@@ -4738,7 +4746,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
               ],
               set: {
                 hits: sql`${aiUserFetchVerificationManifestsHourly.hits} + ${bucket.hits}`,
-                manifestJson: bucket.verificationManifest,
                 updatedAt: finishedAt,
               },
             })

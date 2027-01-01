@@ -488,6 +488,23 @@ describe('executeGbpSync — keyword monthly accumulate', () => {
 })
 
 describe('executeGbpSync: daily metrics history', () => {
+  test('a location without stored days asks for all Google keeps, unless told how far', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-10T12:50:00.000Z') })
+    try {
+      for (const [daysOfMetrics, start] of [[undefined, '2024-12-17'], [30, '2026-05-11']] as const) {
+        const db = createTestDatabase()
+        seedProject(db)
+        seedRun(db, 'run_first')
+        fetchDailyMetricsMock.mockResolvedValueOnce([])
+        await executeGbpSync(db, 'run_first', 'proj_gbp', { config: testConfig(), daysOfMetrics })
+        expect(fetchDailyMetricsMock.mock.lastCall![2].startDate.toISOString().slice(0, 10)).toBe(start)
+        db.$client.close()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   /** Google answers with every requested day. `value` marks which sync a stored number came from. */
   function googleReports(value: number): void {
     fetchDailyMetricsMock.mockImplementation(async (_token: string, _location: string, range: { startDate: Date; endDate: Date }) => {

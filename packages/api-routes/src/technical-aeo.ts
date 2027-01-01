@@ -859,6 +859,11 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
       : null
   )
 
+  /** Null once an old scan's links are removed, so none kept never reads as none found. */
+  const linkScopeFor = (projectId: string, snapshot: typeof siteCrawlSnapshots.$inferSelect): CrawlDetailScope | null => (
+    snapshot.linksRemovedAt ? null : detailScopeFor(projectId, snapshot)
+  )
+
   /** SQL folds stored variants first; only the shared contract decides their primary health reason. */
   const crawlReasonGroups = (where: SQL | undefined) => {
     const canonicalOther = sql<number>`case when ${siteCrawlPages.canonicalNodeKey} is not null
@@ -934,6 +939,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
     complete: target.snapshot.complete,
     termination: target.snapshot.termination,
     runSelection: target.runSelection,
+    ...(target.snapshot.linksRemovedAt ? { linksRemovedAt: target.snapshot.linksRemovedAt } : {}),
   })
   const NO_CRAWL_COMPLETENESS = { complete: false, termination: null }
 
@@ -1298,7 +1304,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
 
     const snapshot = target.snapshot
     const templateDetection = templateDetectionOf(snapshot.templateDetection)
-    if (!snapshot.detailsAvailable || !snapshot.attemptId) {
+    if (!snapshot.detailsAvailable || !snapshot.attemptId || snapshot.linksRemovedAt) {
       return {
         project: project.name, hasCrawlData: true, runId: snapshot.runId, ...completenessOf(target), rootNodeKey: null,
         layout: { state: 'unavailable', version: null, reason: 'details-unavailable' },
@@ -1528,7 +1534,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
       return empty('no-crawl', null, false, false, null)
     }
     const snapshot = target.snapshot
-    const scope = detailScopeFor(project.id, snapshot)
+    const scope = linkScopeFor(project.id, snapshot)
     if (!scope) return empty('details-unavailable', snapshot.runId, true, snapshot.complete, snapshot.termination)
 
     const explicitFocus = Boolean(request.query.nodeKey || request.query.url)
@@ -1694,7 +1700,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
       }
     }
     const snapshot = target.snapshot
-    const scope = detailScopeFor(project.id, snapshot)
+    const scope = linkScopeFor(project.id, snapshot)
     if (!scope) {
       return {
         project: project.name, runId: snapshot.runId, state: 'details-unavailable', from: null, to: null,
@@ -1910,8 +1916,9 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
         fromRunId: beforeSnapshot.runId, toRunId: afterSnapshot.runId,
       }
     }
-    const beforeScope = detailScopeFor(project.id, beforeSnapshot)
-    const afterScope = detailScopeFor(project.id, afterSnapshot)
+    const scopeOf = scopeFilter === 'pages' ? detailScopeFor : linkScopeFor
+    const beforeScope = scopeOf(project.id, beforeSnapshot)
+    const afterScope = scopeOf(project.id, afterSnapshot)
     if (!beforeScope || !afterScope) {
       return {
         project: project.name, state: 'unavailable', reason: 'details-unavailable',
@@ -2553,7 +2560,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
     }
     const snapshot = target.snapshot
     const templateDetection = templateDetectionOf(snapshot.templateDetection)
-    if (!snapshot.detailsAvailable || !snapshot.attemptId) {
+    if (!snapshot.detailsAvailable || !snapshot.attemptId || snapshot.linksRemovedAt) {
       return {
         project: project.name, hasCrawlData: true, runId: snapshot.runId, ...completenessOf(target), total: 0, nextCursor: null,
         templateDetection, linkKind, edges: [],
@@ -2619,7 +2626,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
     }
     const snapshot = target.snapshot
     const templateDetection = templateDetectionOf(snapshot.templateDetection)
-    if (!snapshot.detailsAvailable || !snapshot.attemptId) {
+    if (!snapshot.detailsAvailable || !snapshot.attemptId || snapshot.linksRemovedAt) {
       return {
         project: project.name, hasCrawlData: true, runId: snapshot.runId, ...completenessOf(target), nodeKey: request.query.nodeKey ?? null, url: request.query.url ?? null,
         templateDetection, linkKind,

@@ -740,6 +740,19 @@ describe('GET /technical-aeo crawl reads', () => {
     })
   })
 
+  it('says an old scan no longer keeps its links instead of reporting none', async () => {
+    ctx.db.update(siteCrawlSnapshots).set({ linksRemovedAt: '2030-01-01T00:00:00.000Z' })
+      .where(eq(siteCrawlSnapshots.runId, ctx.runB)).run()
+    const read = async (path: string) => (await get<Record<string, unknown>>(`/api/v1/projects/tech-aeo/technical-aeo${path}`)).body
+    for (const path of ['/crawl', '/graph', '/internal-links', '/internal-links/neighbors?nodeKey=home', '/crawl/pages']) {
+      expect(await read(path), path).toMatchObject({ runId: ctx.runB, linksRemovedAt: '2030-01-01T00:00:00.000Z' })
+    }
+    for (const path of ['/subgraph', '/path?fromNodeKey=home&toNodeKey=guide']) {
+      expect(await read(path), path).toMatchObject({ runId: ctx.runB, state: 'details-unavailable' })
+    }
+    expect((await read('/crawl/pages')).pages).not.toEqual([])
+  })
+
   it('returns explicit page-audit availability states and enforces one selector', async () => {
     const missing = await get<SiteCrawlPageAuditDto>(
       '/api/v1/projects/tech-aeo/technical-aeo/crawl/pages/audit?nodeKey=missing',
@@ -1109,6 +1122,14 @@ describe('GET /technical-aeo crawl reads', () => {
       (change.before === null || (!('x' in change.before) && !('y' in change.before)))
       && (change.after === null || (!('x' in change.after) && !('y' in change.after))),
     )).toBe(true)
+
+    // Against a scan whose links were removed, every link would read as added. Pages still compare.
+    ctx.db.update(siteCrawlSnapshots).set({ linksRemovedAt: now }).where(eq(siteCrawlSnapshots.runId, ctx.runA)).run()
+    const compare = async (scope: string) => (await get<SiteHealthChangesResponseDto>(
+      `/api/v1/projects/tech-aeo/technical-aeo/changes?fromRunId=${ctx.runA}&toRunId=${ctx.runB}&scope=${scope}`,
+    )).body
+    for (const scope of ['all', 'links']) expect(await compare(scope)).toMatchObject({ state: 'unavailable', reason: 'details-unavailable' })
+    expect(await compare('pages')).toMatchObject({ state: 'ready' })
   })
 
   it('keyset-pages every Site Health change once across page and link records', async () => {
