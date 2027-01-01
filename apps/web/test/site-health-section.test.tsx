@@ -21,6 +21,7 @@ import { FACTOR_SHARE_NOT_RECORDED, SITES_CHANGED_HELP } from '../src/components
 import { heyClient } from '../src/api.js'
 import type { SiteAuditIssueDto, SiteCrawlPageDto, SiteCrawlSummaryDto } from '@canonry/canonry-contracts'
 import { AccountProvider } from '../src/contexts/account-context.js'
+import { pinClockIn2026 } from './date-display.js'
 
 const mutationMock = vi.hoisted(() => ({
   mutate: vi.fn(),
@@ -492,6 +493,7 @@ test('public demo hides Agent Readiness audit scan controls and skips the unavai
 })
 
 test('leads with the score view, truthful numbers row, and an explicit disabled dead-link state', async () => {
+  pinClockIn2026()
   const fetchMock = vi.fn<typeof fetch>(async () => new Response('{}', { status: 500 }))
   vi.stubGlobal('fetch', fetchMock)
   renderSection()
@@ -2161,6 +2163,7 @@ test('managed viewer retains dead-link results', async () => {
 })
 
 test('scores show band words, comparison baselines, and Sites changed without was', () => {
+  pinClockIn2026()
   const cases = [
     { aggregateScore: 84, band: 'Good', previousScore: null, previousAuditedAt: null, reason: null, base: 'out of 100, first scan' },
     { aggregateScore: 68, band: 'Needs work', previousScore: 68, previousAuditedAt: '2026-08-01T18:00:00.000Z', reason: null, base: 'out of 100, same as Aug 1' },
@@ -2190,6 +2193,7 @@ test('scores show band words, comparison baselines, and Sites changed without wa
 })
 
 test('orders unified list tabs, uses plain check names, computes Fixed by stable key, and links Checks to findings and Pages', async () => {
+  pinClockIn2026()
   const queryClient = makeClient()
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_1'), scan('run_prev')))
   queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessTrendQueryKey({

@@ -432,6 +432,7 @@ test('channels and landing pages read the same complete days the Site traffic ca
 })
 
 test('the AI figure and AI assistants list count the same complete days', async () => {
+  pinClockIn2026()
   const reads: Record<string, Record<string, string>[]> = { 'ai-referral-daily': [] }
   // GA4 is still filling Mar 31, outside the overview's complete days: 5 AI
   // sessions land there that the AI figure above, read for Mar 1 to Mar 30,
@@ -513,6 +514,7 @@ test('groups AI assistants, merges unattributed AI into Other last, and lists AI
 })
 
 test('social groups sources by platform from the API and opens the raw rows in place', async () => {
+  pinClockIn2026()
   const instagramRows = [
     { source: 'ig', medium: 'social', channelGroup: 'Organic Social', sessions: 47, share: 0.47 },
     { source: 'Instagram+Story', medium: 'social', channelGroup: 'Organic Social', sessions: 3, share: 0.03 },
@@ -1953,6 +1955,7 @@ test('AI traffic history still reports a genuinely unconnected project', async (
 })
 
 test('a hidden platform stays hidden and keeps its color when a new range reorders the platforms', () => {
+  pinClockIn2026()
   // The API ranks platforms by sessions, so the range decides which comes first.
   const ranked = (...platforms: [string, string][]) => ({
     series: platforms.map(([key, label], index) => ({ key, label, sessions: 20 - index })),
@@ -1984,6 +1987,7 @@ test('a hidden platform stays hidden and keeps its color when a new range reorde
  * decides only which figure is charted and how a change is coloured.
  */
 test('Visitors figures distinguish real gains from calm noise, missing prior data, and Engaged visits drops', async () => {
+  pinClockIn2026()
   onTestFinished(mockConnectedGa({
     '/ga/overview': () => jsonResponse(gaOverviewResponse({
       totals: overviewValues({ sessions: 4528, activeUsers: 2500, organicSessions: 3000, engagementRate: 0.55, keyEvents: 146 }),
@@ -2024,6 +2028,7 @@ test('picking a figure charts it', async () => {
 })
 
 test('a project synced before the overview existed is told the figures come with the next sync', async () => {
+  pinClockIn2026()
   let traffic = gaTrafficResponse()
   let syncedAt: string | null = null
   let state = 'healthy'

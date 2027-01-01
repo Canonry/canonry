@@ -12,6 +12,7 @@ import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { preloadShellDetails } from '../src/App.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
+import { pinClockIn2026 } from './date-display.js'
 
 beforeAll(async () => {
   await preloadShellDetails()
@@ -135,6 +136,7 @@ test('Traffic sources separates crawler types, excludes redirected referrals and
 })
 
 test('Server traffic keeps partial days within the chart window and allows measured zero but not a stalled day', async () => {
+  pinClockIn2026()
   const { dailyReads, domain } = await openTab('configured')
   const chartTable = await screen.findByRole('table', { name: 'Content crawls per day' })
   // The report's line stands under the page's one title, so the page names its site once.

@@ -8,6 +8,7 @@ import { missingPages, ServerTrafficMissingPages } from '../src/components/proje
 import { ServerTrafficRequests } from '../src/components/project/ServerTrafficRequests.js'
 import * as csv from '../src/lib/csv.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
+import { pinClockIn2026 } from './date-display.js'
 
 beforeEach(() => window.localStorage.clear())
 afterEach(cleanup)
@@ -33,6 +34,7 @@ test('one address is one row: who asked, whether each is proven, both codes and 
 })
 
 test('missing pages open simple, narrow by kind, and show who asked once someone picks those columns', () => {
+  pinClockIn2026()
   const pages = missingPages([group('/contact-us', 7), group('/.env', 2, { verification: 'claimed_unverified' })])
   const list = () => render(<ServerTrafficMissingPages project="Summit Roofing" pages={pages} truncated={false} tabs={null} />)
   const { unmount } = list()
