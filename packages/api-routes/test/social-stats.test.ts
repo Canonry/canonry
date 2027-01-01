@@ -104,6 +104,10 @@ test('checks and stores a key outside the database, and refuses a wrong one with
   }
   expect(store.list('project-1')).toEqual([])
 
+  const unknown = await connect({ accessToken: KEY }, PAGE, { platform: 'fb' })
+  expect(unknown.json().error.message).toContain('platform: Invalid option')
+  expect(unknown.body).not.toContain(KEY)
+
   const connected = await connect()
   expect(connected.json()).toEqual({ connection: {
     platform: 'facebook', accountId: PAGE, accountName: 'Harbor Page', targetKey: null, connectedAt: DAY_1, updatedAt: DAY_1, lastSync: null, lastReadAt: null, posts: 0,

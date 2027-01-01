@@ -806,7 +806,9 @@ export const OPERATIONS_GUIDE = {
         "ads",
         "gtm",
         "amplitude",
-        "web-analytics"
+        "web-analytics",
+        "social-stats",
+        "facebook"
       ],
       "next": [
         "canonry_status",
@@ -815,6 +817,7 @@ export const OPERATIONS_GUIDE = {
         "canonry_webflow_seo_context",
         "canonry_ga_status",
         "canonry_web_analytics_status",
+        "canonry_social_stats_status",
         "canonry_google_ads_status"
       ],
       "actions": [
