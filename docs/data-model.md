@@ -135,7 +135,7 @@ A change in pages or links alone cannot establish that an issue has cleared.
 | Table | Purpose |
 |-------|---------|
 | **google_connections** | Domain and connection metadata. The local configuration holds OAuth credentials. Unique `(domain, connectionType)`. |
-| **gsc_search_data** | GSC search analytics data synced per run (query × page × country × device × date). Rows have no id (migration 251); the empty `id` column stays for older versions. |
+| **gsc_search_data** | GSC search analytics data synced per run (query × page × country × device × date). `row_id` is SQLite's own row number (migration 251); the empty `id` column stays for older versions. |
 | **gsc_daily_totals** | GSC property-level daily totals (no query/page dimensions). Headline clicks/impressions/CTR/position + daily trend source. Unique: `(project_id, date)` |
 | **gsc_surface_daily_totals** | Daily clicks and impressions of the Search Console reports beside web results: Google AI (`scope` `generativeAi`, where `web` is AI Overviews and AI Mode together) and `overall` Discover, Google News, News, image, video and multimodal search. Google omits days without impressions. Kept after Google drops them. Key: `(project_id, scope, type, date)` |
 | **gsc_surface_coverage** | The unbroken range of days read into `gsc_surface_daily_totals`, one row per report. A day inside it without a row had no impressions; a day outside it is unknown |

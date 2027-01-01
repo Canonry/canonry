@@ -115,10 +115,11 @@ const REVIEWED_DATA_STATEMENTS: ReadonlyMap<number, readonly RegExp[]> = new Map
     /^DROP INDEX IF EXISTS idx_[a-z_]+$/i,
   ]],
   // v251 copies every Search Console row without its random id, which no read
-  // needs. The nullable id column stays, so an older writer still inserts.
+  // needs. The nullable id column stays, so an older writer still inserts, and
+  // row_id fills itself.
   [251, [
     /^DROP TABLE IF EXISTS gsc_search_data_v251$/i,
-    /^CREATE TABLE gsc_search_data_v251 \( id TEXT, .+\)$/i,
+    /^CREATE TABLE gsc_search_data_v251 \( row_id INTEGER PRIMARY KEY, id TEXT, .+\)$/i,
     /^INSERT INTO gsc_search_data_v251 \(([a-z_, ]+)\) SELECT \1 FROM gsc_search_data$/i,
     /^DROP TABLE gsc_search_data$/i,
     /^ALTER TABLE gsc_search_data_v251 RENAME TO gsc_search_data$/i,

@@ -6562,6 +6562,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     statements: [
       `DROP TABLE IF EXISTS gsc_search_data_v251`,
       `CREATE TABLE gsc_search_data_v251 (
+        row_id        INTEGER PRIMARY KEY,
         id            TEXT,
         project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         sync_run_id   TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,

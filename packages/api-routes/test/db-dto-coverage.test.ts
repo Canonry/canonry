@@ -782,7 +782,8 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: gscSearchDataDtoSchema,
     internal: {
-      id: 'Surrogate key.',
+      rowId: 'Surrogate key.',
+      id: 'Former surrogate key, written only by older versions.',
       projectId: 'Implied by the route scope.',
       syncRunId: 'Internal join key.',
       createdAt: 'Row creation timestamp.',

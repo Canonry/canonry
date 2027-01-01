@@ -108,14 +108,14 @@ function searchReadings(db: DatabaseClient, scope: SourceScope, keys: Set<string
   // total. Keep each selected row's search window, cohort and attempt lineage.
   const date = formatIsoDateInTimeZone(scope.capturedAt, GSC_ZONE)
   const rows = db.select({
-    rowid: sql<number>`${gscSearchData}.rowid`, row: gscSearchData,
+    row: gscSearchData,
   }).from(gscSearchData).innerJoin(runs, and(eq(runs.id, gscSearchData.syncRunId), eq(runs.projectId, gscSearchData.projectId)))
     .where(and(
       eq(gscSearchData.projectId, scope.projectId), eq(runs.kind, RunKinds['gsc-sync']), notProbeRun(),
       inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
       gte(gscSearchData.date, scope.from), lte(gscSearchData.date, date),
       lte(gscSearchData.createdAt, scope.capturedAt), lte(runs.finishedAt, scope.capturedAt),
-    )).orderBy(desc(gscSearchData.date), sql`${gscSearchData}.rowid`).limit(SOURCE_ROW_LIMIT + 1).all()
+    )).orderBy(desc(gscSearchData.date), asc(gscSearchData.rowId)).limit(SOURCE_ROW_LIMIT + 1).all()
   const inspections = db.select({ row: gscUrlInspections }).from(gscUrlInspections)
     .leftJoin(runs, and(eq(runs.id, gscUrlInspections.syncRunId), eq(runs.projectId, gscUrlInspections.projectId)))
     .where(and(
@@ -130,8 +130,8 @@ function searchReadings(db: DatabaseClient, scope: SourceScope, keys: Set<string
 }
 
 function pageSearch(source: ReturnType<typeof searchReadings>, key: string, scope: SourceScope): WebflowSeoSignalsDto['search'] {
-  const rows = (source.byPage.get(key) ?? []).map(({ rowid, row }) => ({
-    id: String(rowid), date: row.date, runId: row.syncRunId, syncedAt: row.createdAt, page: key, query: row.query,
+  const rows = (source.byPage.get(key) ?? []).map(({ row }) => ({
+    id: String(row.rowId), date: row.date, runId: row.syncRunId, syncedAt: row.createdAt, page: key, query: row.query,
     country: row.country, device: row.device, clicks: row.clicks, impressions: row.impressions,
     ctr: row.impressions > 0 ? row.clicks / row.impressions : null,
     position: row.impressions > 0 ? sourceTime(row.position) : null,
