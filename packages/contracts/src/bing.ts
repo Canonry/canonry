@@ -646,3 +646,36 @@ export const bingKeywordResearchResponseDtoSchema = z.object({
   })),
 })
 export type BingKeywordResearchResponseDto = z.infer<typeof bingKeywordResearchResponseDtoSchema>
+
+export const bingLinkStatusSchema = z.enum(['live', 'lost'])
+export type BingLinkStatus = z.infer<typeof bingLinkStatusSchema>
+
+/**
+ * `GET /projects/:name/bing/link-history`: links to the site as each sync saw them.
+ * Bing itself shows only today's list, so this is the only record of a lost link.
+ */
+export const bingLinkHistoryDtoSchema = z.object({
+  firstSyncedAt: z.string().nullable().describe('When Canonry first read the list. Null when it never did: unknown, never zero links.'),
+  syncedAt: z.string().nullable().describe('When the list of linked pages was last read.'),
+  linkedPages: z.number().int().nonnegative().describe('Pages of the site Bing lists with links now.'),
+  waitingPages: z.number().int().nonnegative().describe('Of those, pages whose full list of links Canonry does not have: not read yet, refused, or not named by Bing.'),
+  live: z.number().int().nonnegative(),
+  lost: z.number().int().nonnegative(),
+  months: z.array(z.object({
+    month: z.string(),
+    gained: z.number().int().nonnegative(),
+    lost: z.number().int().nonnegative(),
+  })).describe('Links that appeared in or left Bing\'s list per month (UTC), oldest first. Links already there on the first read are not gains.'),
+  total: z.number().int().nonnegative().describe('Links matching the filters.'),
+  limit: z.number().int(),
+  offset: z.number().int(),
+  links: z.array(z.object({
+    url: z.string().describe('Page of the site.'),
+    sourceUrl: z.string().describe('Page that links to it.'),
+    anchorText: z.string().nullable(),
+    firstSeenAt: z.string().nullable().describe('Null when the link was already there on the first read.'),
+    lastSeenAt: z.string(),
+    lostAt: z.string().nullable().describe('First read without the link. Null while Bing lists it.'),
+  })).describe('Latest change first.'),
+})
+export type BingLinkHistoryDto = z.infer<typeof bingLinkHistoryDtoSchema>

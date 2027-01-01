@@ -6349,6 +6349,73 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `ALTER TABLE traffic_sources ADD COLUMN web_bot_auth_coverage_started_at TEXT`,
     ],
   },
+  {
+    version: 248,
+    name: 'impressions-and-links-history',
+    // No backfill here: the first sync after the upgrade reads what Google still keeps. Bing keeps no past links.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS gsc_surface_daily_totals (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL,
+        type TEXT NOT NULL,
+        date TEXT NOT NULL,
+        clicks INTEGER NOT NULL,
+        impressions INTEGER NOT NULL,
+        PRIMARY KEY (project_id, scope, type, date)
+      )`,
+      `CREATE TABLE IF NOT EXISTS gsc_surface_coverage (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL,
+        type TEXT NOT NULL,
+        covered_from TEXT NOT NULL,
+        covered_through TEXT NOT NULL,
+        synced_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, scope, type)
+      )`,
+      `CREATE TABLE IF NOT EXISTS gsc_ai_page_months (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        month TEXT NOT NULL,
+        page TEXT NOT NULL,
+        clicks INTEGER NOT NULL,
+        impressions INTEGER NOT NULL,
+        PRIMARY KEY (project_id, type, month, page)
+      )`,
+      `CREATE TABLE IF NOT EXISTS gsc_ai_page_reads (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        month TEXT NOT NULL,
+        covered_from TEXT NOT NULL,
+        covered_through TEXT NOT NULL,
+        synced_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, type, month)
+      )`,
+      `CREATE TABLE IF NOT EXISTS bing_link_syncs (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        first_synced_at TEXT NOT NULL,
+        synced_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS bing_linked_pages (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        link_count INTEGER NOT NULL,
+        first_listed_at TEXT NOT NULL,
+        links_read_at TEXT,
+        links_read_count INTEGER,
+        PRIMARY KEY (project_id, url)
+      )`,
+      `CREATE TABLE IF NOT EXISTS bing_inbound_links (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        anchor_text TEXT,
+        first_seen_at TEXT,
+        last_seen_at TEXT NOT NULL,
+        lost_at TEXT,
+        PRIMARY KEY (project_id, url, source_url)
+      )`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

@@ -22,6 +22,7 @@ const refreshAccessTokenMock = vi.fn()
 
 beforeEach(() => {
   vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(fetchSearchAnalyticsMock)
+  vi.spyOn(google, 'fetchGscReport').mockResolvedValue({})
   vi.spyOn(google, 'inspectUrl').mockImplementation(inspectUrlMock)
   vi.spyOn(google, 'refreshAccessToken').mockImplementation(refreshAccessTokenMock)
   vi.spyOn(google, 'listSitemaps').mockResolvedValue([])

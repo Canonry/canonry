@@ -94,6 +94,8 @@ const DEMO_READ_ROUTES: ReadonlySet<string> = new Set(withLegacyAgentReadinessPa
   '/api/v1/projects/:name/google/gsc/inspections',
   '/api/v1/projects/:name/google/gsc/rich-result-issues',
   '/api/v1/projects/:name/google/gsc/performance',
+  '/api/v1/projects/:name/google/gsc/surfaces',
+  '/api/v1/projects/:name/google/gsc/ai-pages',
   '/api/v1/projects/:name/google/gsc/performance/daily',
   '/api/v1/projects/:name/google/gsc/top-pages',
   '/api/v1/projects/:name/gtm/snapshots',

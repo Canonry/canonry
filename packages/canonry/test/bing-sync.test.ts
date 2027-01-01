@@ -9,7 +9,10 @@ import { BING_RECONNECT_ELSEWHERE, RunKinds, RunStatuses, RunTriggers } from '@c
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   bingCrawlStats,
+  bingInboundLinks,
   bingKeywordDemand,
+  bingLinkedPages,
+  bingLinkSyncs,
   bingPageStats,
   bingQueryStats,
   bingSiteSnapshots,
@@ -24,6 +27,7 @@ import {
 import { BingApiError, __resetBingThrottleCooldownForTest } from '@canonry/canonry-integration-bing'
 import { bingCredentialFor } from '../src/bing-config.js'
 import { BING_KEYWORD_DEMAND_MAX_PER_SYNC, executeBingSync } from '../src/bing-sync.js'
+import { BING_LINK_CALLS_MAX_PER_SYNC } from '../src/bing-link-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 
 const trackEvent = captureTelemetryEvents()
@@ -106,7 +110,7 @@ describe('executeBingSync', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     __resetBingThrottleCooldownForTest()
-    for (const table of [bingTrafficDaily, bingQueryStats, bingPageStats, bingCrawlStats, bingSitemaps, sitemapListSyncs, bingSiteSnapshots, bingKeywordDemand, runs]) {
+    for (const table of [bingTrafficDaily, bingQueryStats, bingPageStats, bingCrawlStats, bingSitemaps, sitemapListSyncs, bingSiteSnapshots, bingKeywordDemand, bingLinkSyncs, bingLinkedPages, bingInboundLinks, runs]) {
       db.delete(table).run()
     }
   })
@@ -132,7 +136,7 @@ describe('executeBingSync', () => {
 
     expect(run(runId)).toMatchObject({ status: RunStatuses.completed, error: null })
     expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')).toEqual([
-      ['feature.completed', expect.objectContaining({ feature: 'bing', operation: 'sync', operationKind: 'data-refresh', status: 'succeeded', counts: { rows: 36, items: 7, attempts: 7, failures: 0, skipped: 0 }, diagnostics: { phase: 'persistence', remainingWork: 0 } }), undefined],
+      ['feature.completed', expect.objectContaining({ feature: 'bing', operation: 'sync', operationKind: 'data-refresh', status: 'succeeded', counts: { rows: 36, items: 8, attempts: 8, failures: 0, skipped: 0 }, diagnostics: { phase: 'persistence', remainingWork: 0 } }), undefined],
     ])
 
     const traffic = db.select().from(bingTrafficDaily).where(eq(bingTrafficDaily.projectId, projectId)).all()
@@ -286,7 +290,7 @@ describe('executeBingSync', () => {
     // telemetry must count them alongside the other eighteen refreshed rows.
     expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').at(-1)).toEqual([
       'feature.completed',
-      expect.objectContaining({ status: 'partial', reasonCode: 'HTTP_5XX', operationKind: 'data-refresh', counts: { rows: 30, items: 7, attempts: 6, failures: 1, skipped: 1 }, diagnostics: { phase: 'provider-request', httpStatus: 503, retryCount: 4, remainingWork: 1 } }),
+      expect.objectContaining({ status: 'partial', reasonCode: 'HTTP_5XX', operationKind: 'data-refresh', counts: { rows: 30, items: 8, attempts: 7, failures: 1, skipped: 1 }, diagnostics: { phase: 'provider-request', httpStatus: 503, retryCount: 4, remainingWork: 1 } }),
       { errorCode: 'HTTP_5XX' },
     ])
   })
@@ -327,7 +331,7 @@ describe('executeBingSync', () => {
     expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')).toEqual([
       ['feature.completed', expect.objectContaining({
         status: 'partial', reasonCode: 'UNKNOWN', errorName: 'SqliteError', operationKind: 'data-refresh',
-        counts: { rows: 35, items: 7, attempts: 7, failures: 1, skipped: 0 },
+        counts: { rows: 35, items: 8, attempts: 8, failures: 1, skipped: 0 },
         diagnostics: { phase: 'persistence', remainingWork: 1 },
       }), { errorCode: 'UNKNOWN' }],
     ])
@@ -353,7 +357,7 @@ describe('executeBingSync', () => {
     expect(run(runId).status).toBe(RunStatuses.failed)
     expect(run(runId).error).toMatch(/throttled/i)
     expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')).toEqual([
-      ['feature.completed', expect.objectContaining({ operationKind: 'data-refresh', errorName: 'BingApiError', counts: { rows: 0, items: 7, attempts: 1, failures: 1, skipped: 6 }, diagnostics: { phase: 'provider-request', httpStatus: 429, retryCount: 4, retryAfterBucket: '1m_to_5m', remainingWork: 7 } }), { errorCode: 'RATE_LIMITED' }],
+      ['feature.completed', expect.objectContaining({ operationKind: 'data-refresh', errorName: 'BingApiError', counts: { rows: 0, items: 8, attempts: 1, failures: 1, skipped: 7 }, diagnostics: { phase: 'provider-request', httpStatus: 429, retryCount: 4, retryAfterBucket: '1m_to_5m', remainingWork: 8 } }), { errorCode: 'RATE_LIMITED' }],
     ])
   })
 
@@ -477,34 +481,150 @@ describe('executeBingSync', () => {
     expect(asked).toEqual(['epoxy contractor near me'])
     expect(BING_KEYWORD_DEMAND_MAX_PER_SYNC).toBeGreaterThan(0)
 
-    // Both queries are read now, so each later sync asks Bing for the other six sections only.
+    // Both queries are read now, so each later sync asks Bing for the other seven sections only.
     // A partial run passes for a success, so it takes a section that finished with an answer.
     const invalid = { status: 400, body: '{"ErrorCode":8,"Message":"ERROR!!! InvalidParameter"}' }
     const notAuthorized = { status: 400, body: fixture('GetSiteRoles.error.json') }
     for (const { bing, answers, status, outcome, rows, failures } of [
-      { bing: 'fails every read', answers: () => invalid, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6 },
+      { bing: 'fails every read', answers: () => invalid, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 7 },
       // It refuses the owner's settings to other accounts, which is no failure. Here it refuses the whole site.
-      { bing: 'refuses the account', answers: () => notAuthorized, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 5 },
+      { bing: 'refuses the account', answers: () => notAuthorized, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6 },
       // One setting of 12 is stored, but their section failed like the others.
       {
         bing: 'answers one setting', answers: (method: string) => (method === 'GetCrawlSettings' ? undefined : invalid),
-        status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6,
+        status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 7,
       },
       // An empty list is an answer: a new site has no traffic yet.
       {
         bing: 'answers one section', answers: (method: string) => (method === 'GetRankAndTrafficStats' ? { status: 200, body: '{"d":[]}' } : invalid),
-        status: RunStatuses.partial, outcome: 'partial', rows: 12, failures: 5,
+        status: RunStatuses.partial, outcome: 'partial', rows: 12, failures: 6,
       },
       { bing: 'is back', answers: () => undefined, status: RunStatuses.completed, outcome: 'succeeded', rows: 30, failures: 0 },
     ]) {
       answer = answers
       expect(await sync(), bing).toMatchObject({ status, error: failures === 0 ? null : expect.stringContaining('sitemaps: ') })
       expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').at(-1)?.[1], bing).toMatchObject({
-        status: outcome, counts: { rows, items: 7, attempts: 6, failures, skipped: 1 },
+        status: outcome, counts: { rows, items: 8, attempts: 7, failures, skipped: 1 },
         diagnostics: { remainingWork: failures, ...(failures > 0 ? { phase: 'provider-request', httpStatus: 400 } : {}) },
       })
     }
     expect(asked).toEqual(['epoxy contractor near me'])
+  })
+
+  it('keeps lost links, tells new ones from those already there, and ignores an empty list', async () => {
+    const page = `https://${DOMAIN}/services`
+    const other = `https://${DOMAIN}/about`
+    /** What Bing lists today: the links to each page, or `count` alone when it names none. */
+    let listed: Record<string, string[] | number> = {}
+    let broken: string | undefined
+    /** The list or page whose second page comes back blank. */
+    let blank: string | undefined
+    const read: string[] = []
+    const answer = (d: unknown) => ({ status: 200, body: JSON.stringify({ d }) })
+    mockBing((method, url) => {
+      const index = Number(url.searchParams.get('page'))
+      if (method === 'GetLinkCounts') {
+        const links = Object.entries(listed).map(([Url, links]) => ({ Url, Count: typeof links === 'number' ? links : links.length }))
+        return blank === 'list' && index === 1 ? answer(null) : answer({ Links: links.slice(index, index + 1), TotalPages: links.length })
+      }
+      if (method !== 'GetUrlLinks') return undefined
+      const target = url.searchParams.get('link')!
+      if (index === 0) read.push(target)
+      if (target === blank && index === 1) return answer(null)
+      if (target === broken) return { status: 400, body: '{"ErrorCode":8,"Message":"ERROR!!! InvalidParameter"}' }
+      const links = listed[target]!
+      const sources = typeof links === 'number' ? [] : links
+      return answer({ Details: sources.slice(index, index + 1).map(Url => ({ Url, AnchorText: 'coatings' })), TotalPages: sources.length })
+    })
+    const sync = async (day: string) => {
+      read.length = 0
+      const runId = queueRun()
+      await executeBingSync(db, runId, projectId, { config: buildConfig(), sleep: instantSleep, now: () => new Date(`${day}T12:00:00Z`) })
+      return run(runId).status
+    }
+    const at = (day: string) => `${day}T12:00:00.000Z`
+    const links = () => db.select().from(bingInboundLinks).orderBy(bingInboundLinks.url, bingInboundLinks.sourceUrl).all()
+      .map(row => [row.url === page ? 'page' : 'other', row.sourceUrl, row.firstSeenAt, row.lostAt])
+
+    listed = { [page]: ['https://a.example/', 'https://b.example/'] }
+    expect(await sync('2026-11-01')).toBe(RunStatuses.completed)
+    expect(links()).toEqual([['page', 'https://a.example/', null, null], ['page', 'https://b.example/', null, null]])
+
+    // Same count the next day: nothing to read. A changed count, and a page that was not listed before, are read.
+    await sync('2026-11-02')
+    expect(read).toEqual([])
+    listed = { [page]: ['https://a.example/', 'https://c.example/', 'https://d.example/'], [other]: ['https://a.example/'] }
+    await sync('2026-11-03')
+    const third = [
+      ['other', 'https://a.example/', at('2026-11-03'), null],
+      ['page', 'https://a.example/', null, null],
+      ['page', 'https://b.example/', null, at('2026-11-03')],
+      ['page', 'https://c.example/', at('2026-11-03'), null],
+      ['page', 'https://d.example/', at('2026-11-03'), null],
+    ]
+    expect(links()).toEqual(third)
+
+    // An empty list, a count without names and a failed read say nothing about the stored links.
+    const saved = listed
+    listed = {}
+    expect(await sync('2026-11-04')).toBe(RunStatuses.completed)
+    expect(db.select().from(bingLinkSyncs).get()).toMatchObject({ firstSyncedAt: at('2026-11-01'), syncedAt: at('2026-11-03') })
+    listed = { ...saved, [page]: 2 }
+    await sync('2026-11-05')
+    broken = other
+    listed = { ...saved, [other]: ['https://e.example/', 'https://f.example/'] }
+    expect(await sync('2026-11-06')).toBe(RunStatuses.partial)
+    expect(links()).toEqual(third)
+
+    // So does an answer that breaks off halfway.
+    broken = undefined
+    listed = { ...saved, [page]: ['https://a.example/', 'https://d.example/'] }
+    blank = 'list'
+    await sync('2026-11-07')
+    expect(read).toEqual([])
+    blank = page
+    await sync('2026-11-08')
+    expect(read).toEqual([page, other])
+    expect(links()).toEqual(third)
+    blank = undefined
+
+    // A week later one link replaced another behind the same count, and the other page left the list.
+    listed = { [page]: ['https://b.example/', 'https://c.example/', 'https://d.example/'] }
+    await sync('2026-11-20')
+    expect(read).toEqual([page])
+    expect(links()).toEqual([
+      ['other', 'https://a.example/', at('2026-11-03'), at('2026-11-20')],
+      ['page', 'https://a.example/', null, at('2026-11-20')],
+      ['page', 'https://b.example/', null, null],
+      ...third.slice(3),
+    ])
+  })
+
+  it('spreads the links of a large site over syncs, and a page that left before its turn brings no new links', async () => {
+    const url = (name: string) => `https://${DOMAIN}/${name}`
+    let listed = ['huge', 'big', 'small']
+    const pages: Record<string, number> = { huge: BING_LINK_CALLS_MAX_PER_SYNC + 50, big: BING_LINK_CALLS_MAX_PER_SYNC - 1, small: 2 }
+    const read = new Map<string, number>()
+    const answer = (d: unknown) => ({ status: 200, body: JSON.stringify({ d }) })
+    mockBing((method, request) => {
+      if (method === 'GetLinkCounts') return answer({ Links: listed.map(name => ({ Url: url(name), Count: pages[name] })), TotalPages: 1 })
+      if (method !== 'GetUrlLinks') return undefined
+      const name = request.searchParams.get('link')!.split('/').pop()!
+      read.set(name, (read.get(name) ?? 0) + 1)
+      return answer({ Details: [{ Url: `https://from.example/${name}/${request.searchParams.get('page')}` }], TotalPages: pages[name] })
+    })
+    const sync = async (day: string) => {
+      read.clear()
+      await executeBingSync(db, queueRun(), projectId, { config: buildConfig(), sleep: instantSleep, now: () => new Date(`${day}T12:00:00Z`) })
+      return Object.fromEntries(read)
+    }
+    expect(await sync('2026-11-01')).toEqual({ huge: BING_LINK_CALLS_MAX_PER_SYNC })
+    listed = ['huge', 'big']
+    expect(await sync('2026-11-02')).toEqual({ big: BING_LINK_CALLS_MAX_PER_SYNC - 1 })
+    listed = ['huge', 'big', 'small']
+    expect(await sync('2026-11-03')).toEqual({ small: 2 })
+    expect(db.select().from(bingInboundLinks).all().filter(row => row.firstSeenAt !== null || row.lostAt !== null)).toEqual([])
+    expect(db.select().from(bingLinkedPages).orderBy(bingLinkedPages.url).all().map(row => row.linksReadCount)).toEqual([pages.big, null, 2])
   })
 
   it('fails the run with the setup step when no site is selected', async () => {

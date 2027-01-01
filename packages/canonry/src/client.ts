@@ -350,6 +350,9 @@ import type {
   GscPerformanceResponseDto,
   GscPerformanceDailyDto,
   GscTopPagesDto,
+  BingLinkHistoryDto,
+  GscAiPagesDto,
+  GscSurfacesDto,
   GscQueryTotalsDto,
   GscRichResultIssuesDto,
   GscUrlInspectionDto,
@@ -682,6 +685,9 @@ import {
   getApiV1ProjectsByNameGoogleGscPerformance,
   getApiV1ProjectsByNameGoogleGscPerformanceDaily,
   getApiV1ProjectsByNameGoogleGscTopPages,
+  getApiV1ProjectsByNameBingLinkHistory,
+  getApiV1ProjectsByNameGoogleGscAiPages,
+  getApiV1ProjectsByNameGoogleGscSurfaces,
   getApiV1ProjectsByNameGoogleGscQueryTotals,
   postApiV1ProjectsByNameGoogleGscInspect,
   getApiV1ProjectsByNameGoogleGscInspections,
@@ -4193,6 +4199,22 @@ export class ApiClient {
     )
   }
 
+  async gscAiPages(project: string, params?: Record<string, string>): Promise<GscAiPagesDto> {
+    return this.invoke<GscAiPagesDto>(() =>
+      getApiV1ProjectsByNameGoogleGscAiPages({ client: this.heyClient, path: { name: project }, query: params as never }),
+    )
+  }
+
+  async gscSurfaces(project: string, params?: Record<string, string>): Promise<GscSurfacesDto> {
+    return this.invoke<GscSurfacesDto>(() =>
+      getApiV1ProjectsByNameGoogleGscSurfaces({
+        client: this.heyClient,
+        path: { name: project },
+        query: params as never,
+      }),
+    )
+  }
+
   async gscTopPages(project: string, params?: Record<string, string>): Promise<GscTopPagesDto> {
     return this.invoke<GscTopPagesDto>(() =>
       getApiV1ProjectsByNameGoogleGscTopPages({
@@ -4552,6 +4574,12 @@ export class ApiClient {
   async bingLinks(project: string, query?: { url?: string; page?: string }): Promise<BingLinksResponseDto> {
     return this.invoke<BingLinksResponseDto>(() =>
       getApiV1ProjectsByNameBingLinks({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async bingLinkHistory(project: string, query?: Record<string, string>): Promise<BingLinkHistoryDto> {
+    return this.invoke<BingLinkHistoryDto>(() =>
+      getApiV1ProjectsByNameBingLinkHistory({ client: this.heyClient, path: { name: project }, query: query as never }),
     )
   }
 

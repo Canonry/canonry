@@ -4544,6 +4544,64 @@ export type BingLinksResponseDto = {
     }>;
 };
 
+export type BingLinkHistoryDto = {
+    /**
+     * When Canonry first read the list. Null when it never did: unknown, never zero links.
+     */
+    firstSyncedAt: string | null;
+    /**
+     * When the list of linked pages was last read.
+     */
+    syncedAt: string | null;
+    /**
+     * Pages of the site Bing lists with links now.
+     */
+    linkedPages: number;
+    /**
+     * Of those, pages whose full list of links Canonry does not have: not read yet, refused, or not named by Bing.
+     */
+    waitingPages: number;
+    live: number;
+    lost: number;
+    /**
+     * Links that appeared in or left Bing's list per month (UTC), oldest first. Links already there on the first read are not gains.
+     */
+    months: Array<{
+        month: string;
+        gained: number;
+        lost: number;
+    }>;
+    /**
+     * Links matching the filters.
+     */
+    total: number;
+    limit: number;
+    offset: number;
+    /**
+     * Latest change first.
+     */
+    links: Array<{
+        /**
+         * Page of the site.
+         */
+        url: string;
+        /**
+         * Page that links to it.
+         */
+        sourceUrl: string;
+        anchorText: string | null;
+        /**
+         * Null when the link was already there on the first read.
+         */
+        firstSeenAt: string | null;
+        lastSeenAt: string;
+        /**
+         * First read without the link. Null while Bing lists it.
+         */
+        lostAt: string | null;
+    }>;
+};
+
 export type BingOAuthStartResponse = {
     authUrl: string;
     redirectUri: string;
@@ -6156,6 +6214,7 @@ export type ProjectOverviews = Array<{
                 dailyTotals: number;
                 queryTotals: number;
                 sitemaps: number | null;
+                surfaceDays?: number | null;
                 dataThroughDate: string | null;
             } | {
                 type: 'web-analytics';
@@ -11052,6 +11111,133 @@ export type GscRichResultIssuesDto = {
     }>;
 };
 
+export type GscSurfacesDto = {
+    /**
+     * Dates asked for. Null is unbounded.
+     */
+    window: {
+        startDate: string | null;
+        endDate: string | null;
+    };
+    surfaces: Array<{
+        /**
+         * generativeAi is Google AI. overall is everything on that search type, AI included.
+         */
+        scope: 'generativeAi' | 'overall';
+        /**
+         * generativeAi web is AI Overviews and AI Mode together. Overall web is not here: read it from the stored web performance.
+         */
+        type: 'web' | 'webMultimodal' | 'discover' | 'googleNews' | 'news' | 'image' | 'video';
+        /**
+         * Every day read from Google so far, whatever the window. Null when none was: unknown, never zero.
+         */
+        coverage: {
+            from: string;
+            through: string;
+            syncedAt: string;
+        } | null;
+        /**
+         * Null when no day of the window was read.
+         */
+        totals: {
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            daysCovered: number;
+        } | null;
+        /**
+         * Oldest first. Months without a covered day in the window are left out.
+         */
+        months: Array<{
+            /**
+             * Calendar month in Pacific time, YYYY-MM.
+             */
+            month: string;
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            /**
+             * Days of the month Canonry has read from Google, days without impressions included.
+             */
+            daysCovered: number;
+            daysInMonth: number;
+            /**
+             * Every day of the month was read. Compare the totals of complete months only.
+             */
+            complete: boolean;
+            /**
+             * Impressions divided by daysCovered, so months of different length and partly read months compare.
+             */
+            impressionsPerDay: number;
+            /**
+             * Relative change in impressionsPerDay from the calendar month before: -0.5 is half. Null when that month was not read, had none, or either month has under 7 days read.
+             */
+            impressionsPerDayChange: number | null;
+        }>;
+        /**
+         * Days with impressions, oldest first.
+         */
+        daily: Array<{
+            date: string;
+            clicks: number;
+            impressions: number;
+            ctr: number;
+        }>;
+    }>;
+};
+
+export type GscAiPagesDto = {
+    type: 'web' | 'webMultimodal' | 'discover';
+    /**
+     * Every month stored, oldest first.
+     */
+    months: Array<string>;
+    /**
+     * Days the figures add up. Null when that month was not read: unknown, never zero.
+     */
+    month: {
+        month: string;
+        from: string;
+        through: string;
+        daysCovered: number;
+        complete: boolean;
+        syncedAt: string;
+    } | null;
+    /**
+     * The calendar month before, or null when it was not read.
+     */
+    previousMonth: {
+        month: string;
+        from: string;
+        through: string;
+        daysCovered: number;
+        complete: boolean;
+        syncedAt: string;
+    } | null;
+    /**
+     * Pages with impressions in either month.
+     */
+    total: number;
+    limit: number;
+    offset: number;
+    rows: Array<{
+        page: string;
+        clicks: number;
+        impressions: number;
+        impressionsPerDay: number;
+        previousClicks: number | null;
+        previousImpressions: number | null;
+        /**
+         * Null when the month before was not read.
+         */
+        previousImpressionsPerDay: number | null;
+        /**
+         * Relative change in impressionsPerDay from the month before. Null when that month was not read, had none, or either month has under 7 days read.
+         */
+        impressionsPerDayChange: number | null;
+    }>;
+};
+
 export type GscPerformanceDailyDto = {
     totals: {
         clicks: number;
@@ -12573,6 +12759,7 @@ export type LatestProjectRunDto = {
             dailyTotals: number;
             queryTotals: number;
             sitemaps: number | null;
+            surfaceDays?: number | null;
             dataThroughDate: string | null;
         } | {
             type: 'web-analytics';
@@ -12941,6 +13128,7 @@ export type TriggerAllRunsResponse = Array<{
         dailyTotals: number;
         queryTotals: number;
         sitemaps: number | null;
+        surfaceDays?: number | null;
         dataThroughDate: string | null;
     } | {
         type: 'web-analytics';
@@ -18046,6 +18234,7 @@ export type ProjectOverviewDto = {
                 dailyTotals: number;
                 queryTotals: number;
                 sitemaps: number | null;
+                surfaceDays?: number | null;
                 dataThroughDate: string | null;
             } | {
                 type: 'web-analytics';
@@ -20152,6 +20341,7 @@ export type RunDetailDto = {
         dailyTotals: number;
         queryTotals: number;
         sitemaps: number | null;
+        surfaceDays?: number | null;
         dataThroughDate: string | null;
     } | {
         type: 'web-analytics';
@@ -20531,6 +20721,7 @@ export type RunDto = {
         dailyTotals: number;
         queryTotals: number;
         sitemaps: number | null;
+        surfaceDays?: number | null;
         dataThroughDate: string | null;
     } | {
         type: 'web-analytics';
@@ -20637,6 +20828,7 @@ export type RunsAttentionDto = {
                 dailyTotals: number;
                 queryTotals: number;
                 sitemaps: number | null;
+                surfaceDays?: number | null;
                 dataThroughDate: string | null;
             } | {
                 type: 'web-analytics';
@@ -23601,6 +23793,7 @@ export type TrafficSourceDetailDto = {
             dailyTotals: number;
             queryTotals: number;
             sitemaps: number | null;
+            surfaceDays?: number | null;
             dataThroughDate: string | null;
         } | {
             type: 'web-analytics';
@@ -23787,6 +23980,7 @@ export type TrafficStatusResponse = {
                 dailyTotals: number;
                 queryTotals: number;
                 sitemaps: number | null;
+                surfaceDays?: number | null;
                 dataThroughDate: string | null;
             } | {
                 type: 'web-analytics';
@@ -38596,6 +38790,104 @@ export type GetApiV1ProjectsByNameGoogleGscPerformanceDailyResponses = {
 
 export type GetApiV1ProjectsByNameGoogleGscPerformanceDailyResponse = GetApiV1ProjectsByNameGoogleGscPerformanceDailyResponses[keyof GetApiV1ProjectsByNameGoogleGscPerformanceDailyResponses];
 
+export type GetApiV1ProjectsByNameGoogleGscSurfacesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Inclusive first day (YYYY-MM-DD, Pacific time). Omit for the first stored day.
+         */
+        startDate?: string;
+        /**
+         * Inclusive last day (YYYY-MM-DD, Pacific time). Omit for the last stored day.
+         */
+        endDate?: string;
+    };
+    url: '/api/v1/projects/{name}/google/gsc/surfaces';
+};
+
+export type GetApiV1ProjectsByNameGoogleGscSurfacesErrors = {
+    /**
+     * Invalid date or range.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscSurfacesError = GetApiV1ProjectsByNameGoogleGscSurfacesErrors[keyof GetApiV1ProjectsByNameGoogleGscSurfacesErrors];
+
+export type GetApiV1ProjectsByNameGoogleGscSurfacesResponses = {
+    /**
+     * Stored impressions and clicks per report.
+     */
+    200: GscSurfacesDto;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscSurfacesResponse = GetApiV1ProjectsByNameGoogleGscSurfacesResponses[keyof GetApiV1ProjectsByNameGoogleGscSurfacesResponses];
+
+export type GetApiV1ProjectsByNameGoogleGscAiPagesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * web (AI Overviews and AI Mode, the default), webMultimodal or discover.
+         */
+        type?: 'web' | 'webMultimodal' | 'discover';
+        /**
+         * YYYY-MM. Omit for the latest stored month.
+         */
+        month?: string;
+        /**
+         * impressions (default) or lost.
+         */
+        sort?: 'impressions' | 'lost';
+        /**
+         * Rows, 1 to 1000, default 100.
+         */
+        limit?: string;
+        /**
+         * Zero-based row offset.
+         */
+        offset?: string;
+    };
+    url: '/api/v1/projects/{name}/google/gsc/ai-pages';
+};
+
+export type GetApiV1ProjectsByNameGoogleGscAiPagesErrors = {
+    /**
+     * Invalid type, month, sort, limit or offset.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscAiPagesError = GetApiV1ProjectsByNameGoogleGscAiPagesErrors[keyof GetApiV1ProjectsByNameGoogleGscAiPagesErrors];
+
+export type GetApiV1ProjectsByNameGoogleGscAiPagesResponses = {
+    /**
+     * Stored AI impressions per page.
+     */
+    200: GscAiPagesDto;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscAiPagesResponse = GetApiV1ProjectsByNameGoogleGscAiPagesResponses[keyof GetApiV1ProjectsByNameGoogleGscAiPagesResponses];
+
 export type GetApiV1ProjectsByNameGoogleGscTopPagesData = {
     body?: never;
     path: {
@@ -42939,6 +43231,61 @@ export type GetApiV1ProjectsByNameBingLinksResponses = {
 };
 
 export type GetApiV1ProjectsByNameBingLinksResponse = GetApiV1ProjectsByNameBingLinksResponses[keyof GetApiV1ProjectsByNameBingLinksResponses];
+
+export type GetApiV1ProjectsByNameBingLinkHistoryData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * live or lost. Omit for both.
+         */
+        status?: 'live' | 'lost';
+        /**
+         * Only links that appeared or were lost on or after this day (YYYY-MM-DD, UTC).
+         */
+        since?: string;
+        /**
+         * Only links to this page of the site.
+         */
+        url?: string;
+        /**
+         * Rows.
+         */
+        limit?: string;
+        /**
+         * Zero-based row offset.
+         */
+        offset?: string;
+    };
+    url: '/api/v1/projects/{name}/bing/link-history';
+};
+
+export type GetApiV1ProjectsByNameBingLinkHistoryErrors = {
+    /**
+     * Invalid status, since, limit or offset.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameBingLinkHistoryError = GetApiV1ProjectsByNameBingLinkHistoryErrors[keyof GetApiV1ProjectsByNameBingLinkHistoryErrors];
+
+export type GetApiV1ProjectsByNameBingLinkHistoryResponses = {
+    /**
+     * Stored links returned.
+     */
+    200: BingLinkHistoryDto;
+};
+
+export type GetApiV1ProjectsByNameBingLinkHistoryResponse = GetApiV1ProjectsByNameBingLinkHistoryResponses[keyof GetApiV1ProjectsByNameBingLinkHistoryResponses];
 
 export type GetApiV1ProjectsByNameBingFetchedUrlsData = {
     body?: never;

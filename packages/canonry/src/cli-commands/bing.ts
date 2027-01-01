@@ -349,6 +349,20 @@ export const BING_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['bing', 'link-history'],
+    usage: 'canonry bing link-history <project> [--status live|lost] [--since <YYYY-MM-DD>] [--url <page-url>] [--limit <n>] [--offset <n>] [--format json|jsonl]',
+    options: { status: stringOption(), since: stringOption(), url: stringOption(), limit: stringOption(), offset: stringOption() },
+    run: async (input) => {
+      const { bingLinkHistory } = await import('../commands/bing.js')
+      const project = requireProject(input, 'bing.link-history', 'canonry bing link-history <project> [--status live|lost] [--since <YYYY-MM-DD>] [--url <page-url>] [--limit <n>] [--offset <n>] [--format json|jsonl]')
+      const params = Object.fromEntries(['status', 'since', 'url', 'limit', 'offset'].flatMap((name) => {
+        const value = getString(input.values, name)
+        return value === undefined ? [] : [[name, value]]
+      }))
+      await bingLinkHistory(project, { params, format: input.format })
+    },
+  },
+  {
     path: ['bing', 'fetched-urls'],
     usage: 'canonry bing fetched-urls <project> [--url <url>] [--format json|jsonl]',
     options: { url: stringOption() },
@@ -378,12 +392,12 @@ export const BING_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['bing'],
-    usage: 'canonry bing <connect|disconnect|status|sites|set-site|coverage|coverage-history|inspect|inspect-sitemap|inspections|request-indexing|performance|refresh|submit-sitemap|sync|traffic|queries|pages|crawl-stats|sitemaps|site|keyword-demand|query-pages|page-queries|query-history|url-traffic|url-children|links|fetched-urls|keywords> <project> [args]',
+    usage: 'canonry bing <connect|disconnect|status|sites|set-site|coverage|coverage-history|inspect|inspect-sitemap|inspections|request-indexing|performance|refresh|submit-sitemap|sync|traffic|queries|pages|crawl-stats|sitemaps|site|keyword-demand|query-pages|page-queries|query-history|url-traffic|url-children|links|link-history|fetched-urls|keywords> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'bing',
-        usage: 'canonry bing <connect|disconnect|status|sites|set-site|coverage|coverage-history|inspect|inspect-sitemap|inspections|request-indexing|performance|refresh|submit-sitemap|sync|traffic|queries|pages|crawl-stats|sitemaps|site|keyword-demand|query-pages|page-queries|query-history|url-traffic|url-children|links|fetched-urls|keywords> <project> [args]',
-        available: ['connect', 'disconnect', 'status', 'sites', 'set-site', 'coverage', 'coverage-history', 'inspect', 'inspect-sitemap', 'inspections', 'request-indexing', 'performance', 'refresh', 'submit-sitemap', 'sync', 'traffic', 'queries', 'pages', 'crawl-stats', 'sitemaps', 'site', 'keyword-demand', 'query-pages', 'page-queries', 'query-history', 'url-traffic', 'url-children', 'links', 'fetched-urls', 'keywords'],
+        usage: 'canonry bing <connect|disconnect|status|sites|set-site|coverage|coverage-history|inspect|inspect-sitemap|inspections|request-indexing|performance|refresh|submit-sitemap|sync|traffic|queries|pages|crawl-stats|sitemaps|site|keyword-demand|query-pages|page-queries|query-history|url-traffic|url-children|links|link-history|fetched-urls|keywords> <project> [args]',
+        available: ['connect', 'disconnect', 'status', 'sites', 'set-site', 'coverage', 'coverage-history', 'inspect', 'inspect-sitemap', 'inspections', 'request-indexing', 'performance', 'refresh', 'submit-sitemap', 'sync', 'traffic', 'queries', 'pages', 'crawl-stats', 'sitemaps', 'site', 'keyword-demand', 'query-pages', 'page-queries', 'query-history', 'url-traffic', 'url-children', 'links', 'link-history', 'fetched-urls', 'keywords'],
       })
     },
   },

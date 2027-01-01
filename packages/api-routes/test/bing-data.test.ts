@@ -6,11 +6,14 @@ import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { bingIndexingRequestResponseDtoSchema, bingConnectionChanged, bingOAuthNotConfigured, bingSignInEnded, bingSignInNotSaved, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
+import { bingLinkHistoryDtoSchema, type BingLinkHistoryDto, bingIndexingRequestResponseDtoSchema, bingConnectionChanged, bingOAuthNotConfigured, bingSignInEnded, bingSignInNotSaved, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   bingCrawlStats,
+  bingInboundLinks,
   bingKeywordDemand,
+  bingLinkedPages,
+  bingLinkSyncs,
   bingPageStats,
   bingQueryStats,
   bingSiteSnapshots,
@@ -116,7 +119,7 @@ describe('Bing data routes', () => {
     originalFetch = globalThis.fetch
     __resetBingThrottleCooldownForTest()
     onSyncRequested.mockReset()
-    for (const table of [bingTrafficDaily, bingQueryStats, bingPageStats, bingCrawlStats, bingSitemaps, bingSiteSnapshots, bingKeywordDemand, queries, runs]) {
+    for (const table of [bingTrafficDaily, bingQueryStats, bingPageStats, bingCrawlStats, bingSitemaps, bingSiteSnapshots, bingKeywordDemand, bingLinkSyncs, bingLinkedPages, bingInboundLinks, queries, runs]) {
       db.delete(table).run()
     }
     connections.clear()
@@ -509,6 +512,35 @@ describe('Bing data routes', () => {
       expect(body.history.map((w) => w.date)).toEqual([...body.history.map((w) => w.date)].sort())
       expect(body.related.map((r) => r.impressions)).toEqual([...body.related.map((r) => r.impressions)].sort((a, b) => b - a))
       expect(calls.map((c) => c.method)).toEqual(['GetKeyword', 'GetKeywordStats', 'GetRelatedKeywords'])
+    })
+
+    it('tells new, lost and unread links apart from the stored list without calling Bing', async () => {
+      const calls = mockBing({})
+      const read = async (query = '') => (await get(`/projects/test-project/bing/link-history${query}`)).json<BingLinkHistoryDto>()
+      expect(await read()).toMatchObject({ syncedAt: null, linkedPages: 0, live: 0, lost: 0, links: [] })
+      const page = 'https://example.com/a'
+      db.insert(bingLinkSyncs).values({ projectId, firstSyncedAt: '2026-09-01T00:00:00Z', syncedAt: '2026-11-20T00:00:00Z' }).run()
+      db.insert(bingLinkedPages).values([
+        { projectId, url: page, linkCount: 2, firstListedAt: '2026-09-01T00:00:00Z', linksReadAt: '2026-11-20T00:00:00Z', linksReadCount: 2 },
+        { projectId, url: 'https://example.com/b', linkCount: 5, firstListedAt: '2026-11-20T00:00:00Z' },
+        { projectId, url: 'https://example.com/c', linkCount: 0, firstListedAt: '2026-09-01T00:00:00Z', linksReadAt: '2026-10-05T00:00:00Z', linksReadCount: 0 },
+      ]).run()
+      const link = (sourceUrl: string, firstSeenAt: string | null, lostAt: string | null, url = page) => ({ projectId, url, sourceUrl, anchorText: null, firstSeenAt, lastSeenAt: '2026-11-20T00:00:00Z', lostAt })
+      db.insert(bingInboundLinks).values([
+        link('https://old.example/', null, null), link('https://new.example/', '2026-11-20T00:00:00Z', null),
+        link('https://gone.example/', null, '2026-10-05T00:00:00Z', 'https://example.com/c'),
+        link('https://brief.example/', '2026-10-05T00:00:00Z', '2026-11-13T00:00:00Z'),
+      ]).run()
+      const all = bingLinkHistoryDtoSchema.parse(await read())
+      expect(all).toMatchObject({ linkedPages: 2, waitingPages: 1, live: 2, lost: 2, total: 4, months: [{ month: '2026-10', gained: 1, lost: 1 }, { month: '2026-11', gained: 1, lost: 1 }] })
+      const sources = (body: BingLinkHistoryDto) => body.links.map(row => new URL(row.sourceUrl).hostname.split('.')[0])
+      expect(sources(all)).toEqual(['new', 'brief', 'gone', 'old'])
+      expect(sources(await read('?status=lost'))).toEqual(['brief', 'gone'])
+      expect(sources(await read('?status=live&since=2026-11-01'))).toEqual(['new'])
+      expect(await read(`?url=${encodeURIComponent('https://example.com/c')}`)).toMatchObject({ total: 1, live: 2 })
+      expect(await read('?limit=1&offset=1')).toMatchObject({ total: 4, links: [{ sourceUrl: 'https://brief.example/' }] })
+      for (const query of ['?status=new', '?since=2026-11']) expect((await get(`/projects/test-project/bing/link-history${query}`)).statusCode, query).toBe(400)
+      expect(calls).toEqual([])
     })
 
     it('reads link counts, or the links to one page', async () => {

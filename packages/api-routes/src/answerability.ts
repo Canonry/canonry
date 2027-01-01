@@ -134,7 +134,7 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
     label: 'Google Search Console',
     unit: AnswerabilityUnits.day,
     answers: 'Google organic search clicks, impressions, click-through rate and average position by query, page and day, plus page indexing and sitemaps.',
-    readWith: ['canonry_gsc_performance', 'canonry_gsc_performance_daily', 'canonry_gsc_query_totals', 'canonry_gsc_top_pages', 'canonry_gsc_coverage'],
+    readWith: ['canonry_gsc_performance', 'canonry_gsc_performance_daily', 'canonry_gsc_surfaces', 'canonry_gsc_query_totals', 'canonry_gsc_top_pages', 'canonry_gsc_coverage'],
     caveats: ['Search Console data arrives a few days late, so the newest days are not stored yet.', 'Days are Pacific time, as Google reports them.'],
   },
   'google-analytics': {
