@@ -16,33 +16,21 @@ COPY packages ./packages
 COPY scripts/check-node.mjs scripts/artifact-cache.ts scripts/web-assets.ts ./scripts/
 RUN pnpm install --offline --frozen-lockfile
 
-# The two hosted services are separate deployments. Keep their Node 24 LTS
-# runtime for oidc-provider. Neither service ships in the default image.
-FROM public.ecr.aws/docker/library/node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c AS service
-ENV NODE_ENV=production
-WORKDIR /app
-RUN rm -rf /usr/local/lib/node_modules/npm && rm -f /usr/local/bin/npm /usr/local/bin/npx
-CMD ["node", "dist/index.js"]
-
-FROM workspace AS connect-build
-RUN pnpm --filter @canonry/canonry-connect build \
- && pnpm deploy --legacy --filter @canonry/canonry-connect --prod /prod/connect
-
-FROM service AS connect
-COPY --from=connect-build --chown=node:node /prod/connect ./
-USER node
-EXPOSE 4102
-
 FROM workspace AS gateway-build
 RUN pnpm --filter @canonry/canonry-mcp-gateway build \
  && pnpm deploy --legacy --filter @canonry/canonry-mcp-gateway --prod /prod/gateway
 
-FROM service AS mcp-gateway
+# The separately deployed gateway uses Node 24 LTS for oidc-provider.
+FROM public.ecr.aws/docker/library/node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c AS mcp-gateway
+ENV NODE_ENV=production
+WORKDIR /app
+RUN rm -rf /usr/local/lib/node_modules/npm && rm -f /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=gateway-build --chown=node:node /prod/gateway ./
 RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME ["/data"]
 EXPOSE 4101
+CMD ["node", "dist/index.js"]
 
 FROM workspace AS build
 COPY skills ./skills

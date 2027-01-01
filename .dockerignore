@@ -5,6 +5,7 @@
 !pnpm-workspace.yaml
 !tsconfig.base.json
 !apps
+apps/connect
 !packages
 !scripts
 !skills

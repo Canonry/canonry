@@ -935,8 +935,8 @@ After building the default image, run `bash scripts/smoke-docker.sh <local-tag>`
 with Docker, curl and jq. CI runs the same check. It creates a temporary volume,
 checks dashboard and API access through a public hostname, then recreates the
 container and reads the same project. It checks both boots for a logged root key.
-The separate services build with `docker build --target connect .` and
-`docker build --target mcp-gateway .`.
+Connect keeps its own build command, `docker build --platform linux/amd64 -f apps/connect/Dockerfile .`.
+Build the gateway with `docker build --target mcp-gateway .`.
 
 Docker builds push commit tags and, on version changes, release tags. The queued Publish job checks
 `main`, each live version and revision, and the candidate digest before moving `latest`.
