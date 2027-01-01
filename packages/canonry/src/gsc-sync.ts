@@ -276,7 +276,6 @@ export async function executeGscSync(
             // keys order matches dimensions: query, page, country, device, date
             const [query, page, country, device, date] = row.keys
             return {
-              id: crypto.randomUUID(),
               projectId,
               syncRunId: runId,
               date: date ?? '',

@@ -99,13 +99,29 @@ const REVIEWED_DATA_STATEMENTS: ReadonlyMap<number, readonly RegExp[]> = new Map
   [241, [
     /^CREATE TRIGGER IF NOT EXISTS site_crawl_requests_require_run_(insert|update) BEFORE \1 ON site_crawl_run_requests WHEN NEW\.run_id IS NULL BEGIN SELECT RAISE\(ABORT, 'Site crawl request requires a run'\); END$/i,
   ]],
-  // v250 clears only the copies its new table now holds. An older binary reads
-  // null there as a manifest without source and version, and keeps every hit
-  // count. The dropped indexes change no result.
+  // v250 rebuilds the two manifest tables with the same columns, keys and
+  // cascades, stored once (WITHOUT ROWID). Every row is copied; a manifest is
+  // left null only where the new table now holds the same text. An older binary
+  // reads null there as a manifest without source and version, and keeps every
+  // hit count. The dropped indexes change no result.
+  // verification-manifests-migration.test.ts proves rows, writes and cascades.
   [250, [
     /^INSERT OR IGNORE INTO traffic_verification_manifests \(id, manifest_json\) SELECT manifest_id, manifest_json FROM (crawler|ai_user_fetch)_verification_manifests_hourly WHERE manifest_json IS NOT NULL AND manifest_json <> 'null' GROUP BY manifest_id$/i,
-    /^UPDATE (crawler|ai_user_fetch)_verification_manifests_hourly SET manifest_json = NULL WHERE manifest_json = \(SELECT m\.manifest_json FROM traffic_verification_manifests m WHERE m\.id = manifest_id\)$/i,
+    /^DROP TABLE IF EXISTS (crawler|ai_user_fetch)_verification_manifests_hourly_v250$/i,
+    /^CREATE TABLE (crawler|ai_user_fetch)_verification_manifests_hourly_v250 \(.+ON DELETE CASCADE \) WITHOUT ROWID$/i,
+    /^INSERT INTO (crawler|ai_user_fetch)_verification_manifests_hourly_v250 \(([a-z_, ]+), manifest_json, hits, created_at, updated_at\) SELECT \2, CASE WHEN manifest_json = \(SELECT m\.manifest_json FROM traffic_verification_manifests m WHERE m\.id = manifest_id\) THEN NULL ELSE manifest_json END, hits, created_at, updated_at FROM \1_verification_manifests_hourly ORDER BY \2$/i,
+    /^DROP TABLE (crawler|ai_user_fetch)_verification_manifests_hourly$/i,
+    /^ALTER TABLE (crawler|ai_user_fetch)_verification_manifests_hourly_v250 RENAME TO \1_verification_manifests_hourly$/i,
     /^DROP INDEX IF EXISTS idx_[a-z_]+$/i,
+  ]],
+  // v251 copies every Search Console row without its random id, which no read
+  // needs. The nullable id column stays, so an older writer still inserts.
+  [251, [
+    /^DROP TABLE IF EXISTS gsc_search_data_v251$/i,
+    /^CREATE TABLE gsc_search_data_v251 \( id TEXT, .+\)$/i,
+    /^INSERT INTO gsc_search_data_v251 \(([a-z_, ]+)\) SELECT \1 FROM gsc_search_data$/i,
+    /^DROP TABLE gsc_search_data$/i,
+    /^ALTER TABLE gsc_search_data_v251 RENAME TO gsc_search_data$/i,
   ]],
 ])
 

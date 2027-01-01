@@ -1405,7 +1405,8 @@ export const googleConnections = sqliteTable('google_connections', {
 ])
 
 export const gscSearchData = sqliteTable('gsc_search_data', {
-  id: text('id').primaryKey(),
+  /** Empty since migration 251, and not a key: only an older version fills it. Order by `rowid`. */
+  id: text('id'),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   syncRunId: text('sync_run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
   date: text('date').notNull(),
@@ -1786,6 +1787,8 @@ export const siteCrawlSnapshots = sqliteTable('site_crawl_snapshots', {
    * their sites: it covered the main domain only.
    */
   sites: text('sites', { mode: 'json' }).$type<SiteCrawlSiteDto[]>(),
+  /** When `removeOldCrawlLinks` deleted this scan's links and map. Its pages, scores and findings stay. */
+  linksRemovedAt: text('links_removed_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 }, (table) => [

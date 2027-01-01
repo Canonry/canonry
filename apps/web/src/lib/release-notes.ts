@@ -41,6 +41,9 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
       title: 'Start with all the history Google still has',
       text: 'The first Search Console sync now saves about 16 months, and the first Google Business Profile sync about 18. If you connected earlier, run a full sync once to fill in older Search Console days before Google drops them.',
       command: 'canonry google sync <project> --full',
+    }, {
+      title: 'Less space for the same history',
+      text: 'Canonry now stores Search Console and crawler records more compactly and reuses the space. After your next Agent Readiness audit scan it keeps the links and map of recent scans only. Pages, scores and findings of every scan stay.',
     }] : [],
   },
   {

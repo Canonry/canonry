@@ -810,6 +810,8 @@ Agent Readiness is the one product name for the site crawl and page audit (scan,
 - The site `sharePct` is the mean of a factor's page shares over the audited pages, 0 on a page where it did not apply, apportioned to tenths by `roundPreservingTotal` so the rollup adds up to exactly 100. If any audited page recorded no share, every site share is `null`; nothing is derived from `weight`.
 - Display it with `formatPercent(sharePct, 'percent')` (dashboard, `agent-readiness score`, `agent-readiness page-audit`); a `null` share shows a dash in a table and no share line in prose.
 
+`src/site-crawl-retention.ts`: after a scan's alerts, `server.ts` calls `removeOldCrawlLinks`, which removes the links and map of a project's older scans. The newest five scans, the newest two finished ones and the default one keep theirs. Pages, scores, link counts and findings of every scan stay. A cleaned scan carries `site_crawl_snapshots.links_removed_at`, and every read of links must check it (`linkScopeFor` in `api-routes/src/technical-aeo.ts`), so removed links never read as none found.
+
 `src/site-crawl-template-links.ts` — template-link classification:
 
 - `classifySiteCrawlTemplateLinks` marks nav, header, and footer links once per attempt, after the crawl and BEFORE graph layout (which excludes them from the physics).

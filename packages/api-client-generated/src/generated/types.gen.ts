@@ -21609,6 +21609,7 @@ export type SiteCrawlGraphResponseDto = {
         }>;
         candidatesTruncated: boolean;
     };
+    linksRemovedAt?: string;
     layout: {
         state: 'ready';
         version: string;
@@ -21675,6 +21676,7 @@ export type SiteCrawlInternalLinksResponseDto = {
         }>;
         candidatesTruncated: boolean;
     };
+    linksRemovedAt?: string;
     total: number;
     nextCursor: string | null;
     templateDetection: 'applied' | 'applied-placement' | 'applied-placement-with-ubiquity' | 'applied-placement-partial' | 'unavailable-too-few-pages' | 'unavailable-legacy-scan';
@@ -21722,6 +21724,7 @@ export type SiteCrawlNeighborsResponseDto = {
         }>;
         candidatesTruncated: boolean;
     };
+    linksRemovedAt?: string;
     nodeKey: string | null;
     url: string | null;
     templateDetection: 'applied' | 'applied-placement' | 'applied-placement-with-ubiquity' | 'applied-placement-partial' | 'unavailable-too-few-pages' | 'unavailable-legacy-scan';
@@ -21942,6 +21945,7 @@ export type SiteCrawlPagesResponseDto = {
         }>;
         candidatesTruncated: boolean;
     };
+    linksRemovedAt?: string;
     requestedDate?: string;
     availableScanDates?: {
         recentDates: Array<string>;
@@ -22019,6 +22023,7 @@ export type SiteCrawlStructureResponseDto = {
         }>;
         candidatesTruncated: boolean;
     };
+    linksRemovedAt?: string;
     site?: string | null;
     parentPath: string;
     nextCursor: string | null;
@@ -22057,6 +22062,7 @@ export type SiteCrawlSummaryDto = {
         matchingMonthDayDates: Array<string>;
         matchingMonthDayTotal: number;
     };
+    linksRemovedAt?: string;
     inventorySummary?: {
         scope: 'selected-snapshot';
         total: number;
