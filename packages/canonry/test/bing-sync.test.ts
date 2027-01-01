@@ -517,7 +517,7 @@ describe('executeBingSync', () => {
     /** What Bing lists today: the links to each page, or `count` alone when it names none. */
     let listed: Record<string, string[] | number> = {}
     let broken: string | undefined
-    /** The list or page whose second page comes back blank. */
+    /** The list or page whose second page comes back blank, or `start` for the list's first. */
     let blank: string | undefined
     const read: string[] = []
     const answer = (d: unknown) => ({ status: 200, body: JSON.stringify({ d }) })
@@ -525,6 +525,7 @@ describe('executeBingSync', () => {
       const index = Number(url.searchParams.get('page'))
       if (method === 'GetLinkCounts') {
         const links = Object.entries(listed).map(([Url, links]) => ({ Url, Count: typeof links === 'number' ? links : links.length }))
+        if (blank === 'start' && index === 0) return answer({ Links: [], TotalPages: links.length })
         return blank === 'list' && index === 1 ? answer(null) : answer({ Links: links.slice(index, index + 1), TotalPages: links.length })
       }
       if (method !== 'GetUrlLinks') return undefined
@@ -579,9 +580,10 @@ describe('executeBingSync', () => {
     // So does an answer that breaks off halfway.
     broken = undefined
     listed = { ...saved, [page]: ['https://a.example/', 'https://d.example/'] }
-    blank = 'list'
-    await sync('2026-11-07')
-    expect(read).toEqual([])
+    for (blank of ['list', 'start']) {
+      await sync('2026-11-07')
+      expect(read).toEqual([])
+    }
     blank = page
     await sync('2026-11-08')
     expect(read).toEqual([page, other])

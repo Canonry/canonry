@@ -44,6 +44,7 @@ interface BingListPage<T> { rows: T[]; pages: number }
 /** A Bing list, page by page. An empty page before the last leaves it incomplete: what is missing is not gone. */
 async function readList<T>(first: BingListPage<T>, readPage: (page: number) => Promise<BingListPage<T>>) {
   const rows = [...first.rows]
+  if (rows.length === 0 && first.pages > 1) return { rows, complete: false }
   for (let page = 1; page < first.pages; page++) {
     const answer = await readPage(page)
     if (answer.rows.length === 0) return { rows, complete: false }

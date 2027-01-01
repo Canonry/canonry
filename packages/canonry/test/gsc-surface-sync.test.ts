@@ -124,6 +124,12 @@ describe('syncGscSurfaces', () => {
     await sync('2026-08-10')
     expect(coverage('generativeAi', 'web')).toMatchObject({ coveredFrom: '2026-07-20' })
     expect(db.select().from(gscAiPageReads).all().filter(row => row.type === 'web').map(row => [row.month, row.coveredFrom])).toEqual([['2026-07', '2026-07-20'], ['2026-08', '2026-08-01']])
+
+    // Neither does a later sync, whose window starts before the site did.
+    await sync('2026-08-11')
+    await sync('2026-08-12', '2025-04-16')
+    expect(coverage('generativeAi', 'web')).toMatchObject({ coveredFrom: '2026-07-20' })
+    expect(coverage('overall', 'image')).toMatchObject({ coveredFrom: '2026-07-20' })
   })
 
   test('reads a month again until it has settled, never for fewer days than are stored', () => {

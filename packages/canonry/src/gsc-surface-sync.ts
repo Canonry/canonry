@@ -38,6 +38,7 @@ export function gscSurfaceReadStart(coverage: Coverage | undefined, syncStart: s
  *
  * Google also answers with nothing for days before the site was in Search Console.
  * So a first read counts from its first row, or without one from `recent`.
+ * A later read moves the start back only to a day Google has a row for.
  */
 export function gscSurfaceCoverageAfter(
   coverage: Coverage | undefined, read: { start: string; recent: string; published: string; firstRow?: string; lastRow?: string },
@@ -47,7 +48,7 @@ export function gscSurfaceCoverageAfter(
   if (!coverage) return { coveredFrom: firstRow ?? latest(start, read.recent), coveredThrough: through }
   // Google no longer keeps the days between an old read and this one: start over.
   if (shiftIsoCalendarDate(coverage.coveredThrough, 1) < start) return { coveredFrom: start, coveredThrough: through }
-  return { coveredFrom: earliest(coverage.coveredFrom, start), coveredThrough: latest(coverage.coveredThrough, through) }
+  return { coveredFrom: earliest(coverage.coveredFrom, firstRow ?? coverage.coveredFrom), coveredThrough: latest(coverage.coveredThrough, through) }
 }
 
 /**
