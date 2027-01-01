@@ -10,9 +10,9 @@ import { readGscReportCoverage, readGscReportPeriod } from './gsc-totals.js'
  * (AI Overviews and AI Mode), over the days of an inclusive window that a sync
  * has read. Null when it has read none.
  *
- * `earliestDataDate` is the project's first stored Search Console day. The first
- * sync reads every AI day Google has, but only a month of the search figures these
- * are a part of, so the days before that one stay out.
+ * `earliestDataDate` is the project's first stored Search Console day. A sync
+ * reads every AI day Google has. The search figures these are a part of can start
+ * later, as after a sync of only some days, so the days before that one stay out.
  */
 export function readGscGenerativeAi(
   db: DatabaseClient,
