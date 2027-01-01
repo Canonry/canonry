@@ -245,10 +245,11 @@ You can also [connect an MCP client](docs/mcp.md) to your Canonry instance. Conf
 
 [![Canonry MCP server on Glama](https://glama.ai/mcp/servers/Canonry/canonry/badges/score.svg)](https://glama.ai/mcp/servers/Canonry/canonry)
 
-If your agent already has access to `cnry` or Canonry's MCP server, you can install just the [Canonry skill](skills/canonry/SKILL.md) with the [skills CLI](https://skills.sh/). It adds instructions for tasks like comparing citations across locations. It doesn't install the server.
+If your agent already has access to `cnry` or Canonry's MCP server, choose from [14 agent skills](https://docs.canonry.ai/skills/) with the [skills CLI](https://skills.sh/). Install a specific workflow for AI visibility, server-side AI traffic, SEO, ads, content or reporting. Skills don't install the server.
 
 ```bash
-npx skills add Canonry/canonry --skill canonry
+npx skills add Canonry/canonry --list
+npx skills add Canonry/canonry --skill canonry-ai-traffic
 ```
 
 <a id="get-a-page-health-baseline"></a>
@@ -374,7 +375,7 @@ For a configured portfolio destination, select one `--market <key>` or `--proper
 - **Operate Canonry:** [CLI reference](skills/canonry/references/canonry-cli.md) · [Agent Plugin](docs/plugins.md) · [MCP](docs/mcp.md)
 - **Use built-in Aero:** [Setup and analysis workflows](skills/aero/SKILL.md)
 - **Understand the system:** [Architecture](docs/architecture.md) · [Data model](docs/data-model.md)
-- **Install standalone agent skills:** `cnry skills install` ([guide](skills/canonry/SKILL.md))
+- **Agent skills:** [Browse all 14 skills](https://docs.canonry.ai/skills/) · `npx skills add Canonry/canonry --list`
 - **Browse all guides:** [Documentation index](docs/README.md)
 
 ---
