@@ -1282,47 +1282,22 @@ With the 7.172.0 stdio adapter, pass `enabled: false` to keep a timer paused. Th
 
 ## Publishing to the MCP Registry
 
-Maintainers can prepare the [official registry entry](https://modelcontextprotocol.io/registry/quickstart)
-after an npm release. Run this from the release checkout with Bash, jq and
-`mcp-publisher`. It stops if npm lacks the ownership marker. The temporary
-directory keeps generated metadata out of the source tree.
+The [official MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Canonry%2Fcanonry/versions/latest)
+updates automatically after a successful stable npm release on `main`. The
+publisher waits for the exact public npm version and its tarball, verifies the
+package identity, MIT license and MCP executable, then uses GitHub Actions OIDC.
+It does not require a new secret or block Homebrew or Docker publication.
 
-```bash
-(
-  set -eo pipefail
-  version=$(jq -er .version packages/canonry/package.json)
-  work=$(mktemp -d)
-  cd "$work"
-  npm view "@canonry/canonry@$version" --json |
-    jq -e --arg version "$version" '
-      select(.version == $version and .mcpName == "io.github.Canonry/canonry") |
-      {
-        "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-        name: .mcpName, title: "Canonry", version: .version,
-        description: "Check which pages AI answers cite by location and which pages AI crawlers visited.",
-        repository: {url: "https://github.com/Canonry/canonry", source: "github", subfolder: "packages/canonry"},
-        packages: [{
-          registryType: "npm", identifier: "@canonry/canonry", version: .version,
-          transport: {type: "stdio"}, runtimeHint: "npx",
-          runtimeArguments: [{type: "named", name: "-y"}, {type: "named", name: "--package"}],
-          packageArguments: [{type: "positional", value: "canonry-mcp"}, {type: "named", name: "--stored-only"}]
-        }]
-      }' > server.json
-  mcp-publisher validate
-  echo "Review $work/server.json"
-)
-```
+To recover a failed Registry job (or reconcile an older Registry listing), open
+[Publish Canonry to MCP Registry](https://github.com/Canonry/canonry/actions/workflows/publish-mcp-registry.yml),
+choose `main`, and dispatch with the exact current npm latest version from
+`npm view @canonry/canonry version`. The workflow verifies the version again and
+skips an already correct listing. Never dispatch an older or unpublished version.
 
-Check the client's resolved command before publishing. It should run
+The Registry advertises the stored-only command
 `npx -y --package @canonry/canonry@<version> canonry-mcp --stored-only`.
 The package's default command launches the CLI. The explicit MCP binary
 reads saved evidence from an already configured Canonry instance.
 
 For a new local instance, run `cnry bootstrap` and `cnry start` before connecting.
 Keep the generated API key private. The adapter needs the instance's config.
-
-Publishing under [Canonry's organization namespace](https://modelcontextprotocol.io/registry/authentication#personal-vs-organization-namespaces)
-requires GitHub Actions OIDC or a Canonry owner using `mcp-publisher login github --token`
-with a token that can read organization members. Interactive GitHub login only
-grants a personal namespace. After reviewing the manifest and authenticating,
-run `mcp-publisher publish` from the printed directory.
