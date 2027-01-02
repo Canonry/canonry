@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, test, expect } from 'vitest'
 import {
   adsCtr,
@@ -120,36 +121,28 @@ const ACTIVATION_STEP_BASE = {
   updatedAt: NOW,
 }
 
-describe('adsCtr', () => {
-  test('computes clicks over impressions', () => {
-    for (const [clicks, impressions, expected] of [
-      [23, 1736, 0.013248847926267281],
-      [1, 3, 0.3333333333333333],
-      [0, 1736, 0],
-      [1736, 1736, 1],
-    ] as const) expect(adsCtr(clicks, impressions)).toBe(expected)
-  })
-
-  test('returns null when impressions is zero (no divide-by-zero)', () => {
-    expect(adsCtr(0, 0)).toBeNull()
-    expect(adsCtr(5, 0)).toBeNull()
-  })
-})
-
-describe('adsCpcMicros', () => {
-  test('computes integer micros per click', () => {
-    for (const [spendMicros, clicks, expected] of [
-      [39_280_000, 23, 1_707_826],
-      [49, 100, 0],
-      [50, 100, 1],
-      [51, 100, 1],
-      [0, 23, 0],
-    ] as const) expect(adsCpcMicros(spendMicros, clicks)).toBe(expected)
-  })
-
-  test('returns null when clicks is zero', () => {
-    expect(adsCpcMicros(39_280_000, 0)).toBeNull()
-    expect(adsCpcMicros(0, 0)).toBeNull()
+test('ad rates use their own denominators and round only spend per click, half up', () => {
+  const count = fc.nat(100_000)
+  fc.assert(fc.property(count, count, fc.nat(100_000_000), (impressions, clicks, spend) => {
+    const rate = adsCtr(clicks, impressions)
+    const cost = adsCpcMicros(spend, clicks)
+    if (!impressions) expect(rate).toBeNull()
+    else expect(rate).toBe(clicks / impressions)
+    if (!clicks) expect(cost).toBeNull()
+    else {
+      expect(Number.isInteger(cost)).toBe(true)
+      // Reconstruct spend. The nearest integer price may overcharge by
+      // exactly half a micro per click, but cannot undercharge that much.
+      const twiceError = 2 * (cost! * clicks - spend)
+      expect(twiceError).toBeGreaterThan(-clicks)
+      expect(twiceError).toBeLessThanOrEqual(clicks)
+    }
+  }), {
+    seed: 1736, numRuns: 24,
+    examples: [
+      [1736, 23, 39_280_000], [3, 1, 1], [1736, 0, 39_280_000], [1736, 1736, 0],
+      [0, 0, 0], [0, 5, 1], [200, 100, 49], [200, 100, 50], [200, 100, 51],
+    ],
   })
 })
 

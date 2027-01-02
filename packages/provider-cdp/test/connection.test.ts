@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { CDPConnectionManager, waitForStabilization } from '../src/connection.js'
+import { chatgptTarget } from '../src/targets/chatgpt.js'
 import type CDP from 'chrome-remote-interface'
 
 // Build a minimal mock CDP.Client for waitForStabilization testing
@@ -47,8 +48,8 @@ describe('CDPConnectionManager.prepareForQuery', () => {
           callOrder.push('loadEventFired')
           return new Promise<void>(() => {})
         }),
-        navigate: vi.fn(async () => {
-          callOrder.push('navigate')
+        navigate: vi.fn(async ({ url }: { url: string }) => {
+          callOrder.push(`navigate ${url}`)
           return { frameId: 'f1' }
         }),
       },
@@ -56,101 +57,68 @@ describe('CDPConnectionManager.prepareForQuery', () => {
 
     vi.spyOn(mgr, 'ensureTab').mockResolvedValue(mockClient)
 
-    const target = {
-      name: 'chatgpt',
-      url: 'https://chatgpt.com',
-      newConversationUrl: 'https://chatgpt.com/',
-    } as unknown as Parameters<CDPConnectionManager['prepareForQuery']>[0]
-
-    await expect(mgr.prepareForQuery(target, 25)).rejects.toMatchObject({
+    await expect(mgr.prepareForQuery(chatgptTarget, 25)).rejects.toMatchObject({
       code: 'CDP_TARGET_SELECTOR_FAILED',
       message: expect.stringContaining('timed out after 25ms'),
     })
-    expect(callOrder).toEqual(['loadEventFired', 'navigate'])
+    expect(callOrder).toEqual(['loadEventFired', 'navigate https://chatgpt.com/?model=auto'])
   })
 })
 
 // ─── waitForStabilization ────────────────────────────────────────────────────
 
 describe('waitForStabilization', () => {
-  it('resolves once text is non-empty and unchanged for stableMs', async () => {
-    // First call: 'loading', second+: 'done' (stable immediately with stableMs=0)
-    const client = makeMockClient(['loading', 'done', 'done'])
-    await expect(
-      waitForStabilization(client, '.response', { pollIntervalMs: 0, stableMs: 0, timeoutMs: 5000 }),
-    ).resolves.toBeUndefined()
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('waits two seconds after the final change, even if the previous text paused', async () => {
+    // Polls at 0, 500, 1000 and 1500ms, then the final answer stays put.
+    const client = makeMockClient(['Loading', 'Loading', 'Paris', 'Paris is the capital.'])
+    const start = Date.now()
+    const completed = waitForStabilization(client, '.response').then(() => Date.now() - start)
+    await vi.runAllTimersAsync()
+    await expect(completed).resolves.toBe(3500)
   })
 
-  it('resolves when text stabilizes after several changes', async () => {
-    const client = makeMockClient(['a', 'b', 'c', 'c', 'c'])
-    await expect(
-      waitForStabilization(client, '.response', { pollIntervalMs: 0, stableMs: 0, timeoutMs: 5000 }),
-    ).resolves.toBeUndefined()
+  it('times out after the default minute if the selector stays empty', async () => {
+    const start = Date.now()
+    const pending = waitForStabilization(makeMockClient(['']), '#my-selector')
+    await Promise.all([
+      expect(pending).rejects.toMatchObject({
+        code: 'CDP_RESPONSE_TIMEOUT',
+        message: expect.stringMatching(/60000ms.*#my-selector/),
+      }),
+      vi.runAllTimersAsync(),
+    ])
+    expect(Date.now() - start).toBe(60_000)
   })
 
-  it('throws CDP_RESPONSE_TIMEOUT when text never stabilizes within timeoutMs', async () => {
-    let n = 0
-    const client = {
-      Runtime: {
-        evaluate: vi.fn().mockImplementation(async () => ({ result: { value: `text-${n++}` } })),
-      },
-    } as unknown as CDP.Client
-
-    await expect(
-      waitForStabilization(client, '.response', { pollIntervalMs: 0, stableMs: 100, timeoutMs: 50 }),
-    ).rejects.toMatchObject({ code: 'CDP_RESPONSE_TIMEOUT' })
-  })
-
-  it('throws CDP_RESPONSE_TIMEOUT when the selector returns only empty strings', async () => {
-    const client = makeMockClient(['', '', ''])
-    await expect(
-      waitForStabilization(client, '.response', { pollIntervalMs: 0, stableMs: 50, timeoutMs: 30 }),
-    ).rejects.toMatchObject({ code: 'CDP_RESPONSE_TIMEOUT' })
-  })
-
-  it('throws CDP_RESPONSE_TIMEOUT when the selector returns null', async () => {
-    const client = makeMockClient([null, null, null])
-    await expect(
-      waitForStabilization(client, '.response', { pollIntervalMs: 0, stableMs: 50, timeoutMs: 30 }),
-    ).rejects.toMatchObject({ code: 'CDP_RESPONSE_TIMEOUT' })
-  })
-
-  it('includes the selector and timeout in the error message', async () => {
-    const client = makeMockClient([''])
-    try {
-      await waitForStabilization(client, '#my-selector', { pollIntervalMs: 0, stableMs: 50, timeoutMs: 30 })
-      expect.fail('should have thrown')
-    } catch (err: unknown) {
-      expect((err as Error).message).toContain('#my-selector')
-      expect((err as Error).message).toContain('30ms')
-    }
+  it.each([
+    { scenario: 'null text', values: [null] },
+    { scenario: 'changing text', values: ['Paris', 'Paris is', 'Paris is the', 'Paris is the capital.'] },
+  ])('respects the configured timeout for $scenario', async ({ values }) => {
+    const start = Date.now()
+    const pending = waitForStabilization(makeMockClient(values), '.response', {
+      pollIntervalMs: 100, stableMs: 200, timeoutMs: 400,
+    })
+    await Promise.all([
+      expect(pending).rejects.toMatchObject({
+        code: 'CDP_RESPONSE_TIMEOUT', message: expect.stringContaining('400ms'),
+      }),
+      vi.runAllTimersAsync(),
+    ])
+    expect(Date.now() - start).toBe(400)
   })
 
   it('continues polling after a DOM query error and still resolves', async () => {
-    let call = 0
-    const client = {
-      Runtime: {
-        evaluate: vi.fn().mockImplementation(async () => {
-          call++
-          if (call < 3) throw new Error('Node not found')
-          return { result: { value: 'stable text' } }
-        }),
-      },
-    } as unknown as CDP.Client
-
-    await expect(
-      waitForStabilization(client, '.response', { pollIntervalMs: 0, stableMs: 0, timeoutMs: 5000 }),
-    ).resolves.toBeUndefined()
-  })
-
-  it('uses a default timeout of 60s when none is given (verify via error message)', async () => {
-    const client = makeMockClient([''])
-    try {
-      await waitForStabilization(client, '.x', { pollIntervalMs: 0, stableMs: 50, timeoutMs: 10 })
-      expect.fail('should have thrown')
-    } catch (err: unknown) {
-      // Just verify error code — the exact message format is not contractual
-      expect((err as { code?: string }).code).toBe('CDP_RESPONSE_TIMEOUT')
-    }
+    const evaluate = vi.fn()
+      .mockRejectedValueOnce(new Error('Node not found'))
+      .mockRejectedValueOnce(new Error('Node not found'))
+      .mockResolvedValue({ result: { value: 'stable text' } })
+    const client = { Runtime: { evaluate } } as unknown as CDP.Client
+    const pending = waitForStabilization(client, '.response', { stableMs: 0 })
+    await vi.runAllTimersAsync()
+    await expect(pending).resolves.toBeUndefined()
+    expect(evaluate).toHaveBeenCalledTimes(4)
   })
 })

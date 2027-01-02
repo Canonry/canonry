@@ -1,19 +1,21 @@
-import { formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { changedModels, formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
+import { type ReactNode, useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Search, X } from 'lucide-react'
 import { brandKeyFromText, CitationStates, effectiveDomains, MentionStates, MentionTransitions, normalizeProjectDomain, VisibilityStates, type MentionIdentity, type MentionState } from '@canonry/canonry-contracts'
 
 import { findEvidenceForModal } from '../../lib/project-evidence.js'
+import { addEvidenceAnswer, type EvidenceSlot } from '../../lib/evidence-slot.js'
+import { mentionDisplayStatus, mentionDisplayTransition, type MentionDisplayStatus } from '../../lib/mention-display-status.js'
 import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
 import { Button } from '../ui/button.js'
 import { Drawer } from './Drawer.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { DIFFERENT_SUBJECT_COPY } from '../../lib/mention-identity-copy.js'
 import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
-import { SourceLink } from '../shared/SourceLink.js'
+import { MergedSources, SourceLink } from '../shared/SourceLink.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
-import { fetchRunDetail, type ApiSnapshot, type GroundingSource } from '../../api.js'
+import { fetchRunDetail, type GroundingSource } from '../../api.js'
 import type { CitationInsightVm, DashboardVm, ProjectCommandCenterVm, RunHistoryPoint } from '../../view-models.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
@@ -70,17 +72,6 @@ export function evidenceCompetitorSignals(
   }
 }
 
-type MentionDisplayStatus = MentionState | 'pending' | 'unmeasured'
-
-/** Presentation of the recorded mention signal; source-link evidence is independent. */
-function mentionDisplayStatus(value: Pick<EvidenceDisplayData, 'answerMentioned' | 'mentionState' | 'visibilityState'>): MentionDisplayStatus {
-  if (value.answerMentioned != null) return value.answerMentioned ? MentionStates.mentioned : MentionStates['not-mentioned']
-  if (value.mentionState) return value.mentionState
-  if (value.visibilityState === VisibilityStates.visible) return MentionStates.mentioned
-  if (value.visibilityState === VisibilityStates['not-visible']) return MentionStates['not-mentioned']
-  return value.visibilityState === 'pending' ? 'pending' : 'unmeasured'
-}
-
 function mentionStatusLabel(status: MentionDisplayStatus): string {
   switch (status) {
     case MentionStates.mentioned: return 'Mentioned'
@@ -133,19 +124,28 @@ function checkKey(run: RunHistoryPoint) {
 
 async function fetchAnswer(runId: string, query: string, provider: string, location: string | null) {
   const { snapshots } = await fetchRunDetail(runId)
-  return snapshots?.find(s => s.query === query && s.provider === provider && (s.location ?? null) === location) ?? null
+  let slot: EvidenceSlot | undefined
+  for (const answer of snapshots ?? []) {
+    if (answer.query === query && answer.provider === provider && (answer.location ?? null) === location) {
+      slot = addEvidenceAnswer(slot, answer)
+    }
+  }
+  return slot ?? null
 }
 
-function historicalDisplay(run: RunHistoryPoint, provider: string, snap: ApiSnapshot | null | undefined, failed: boolean): EvidenceDisplayData {
-  const signal = snap ?? run
+function historicalDisplay(run: RunHistoryPoint, provider: string, slot: EvidenceSlot | null | undefined, failed: boolean): EvidenceDisplayData {
+  const snap = slot?.answer
+  const signal = snap && mentionDisplayStatus(snap) !== 'unmeasured' ? snap : run
+  const status = mentionDisplayStatus(signal)
+  const transition = mentionDisplayTransition(status, run.mentionTransition ?? run.visibilityTransition)
   return {
-    citationState: signal.citationState,
+    citationState: slot?.citationState ?? run.citationState,
     answerMentioned: signal.answerMentioned,
     mentionState: signal.mentionState,
     visibilityState: signal.visibilityState,
-    visibilityTransition: run.visibilityTransition,
+    visibilityTransition: transition,
     provider,
-    model: signal.model ?? null,
+    model: snap?.model ?? run.model ?? null,
     answerSnippet: snap?.answerText ?? '',
     citedDomains: snap?.citedDomains ?? [],
     ...evidenceCompetitorSignals(snap ?? {}),
@@ -155,7 +155,7 @@ function historicalDisplay(run: RunHistoryPoint, provider: string, snap: ApiSnap
     groundingSources: snap?.groundingSources ?? [],
     searchQueries: snap?.searchQueries ?? [],
     evidenceUrls: snap?.citedUrls ?? [],
-    changeLabel: describeMentionChange(run.mentionTransition ?? run.visibilityTransition, mentionDisplayStatus(signal)),
+    changeLabel: describeMentionChange(transition, status),
     summary: failed ? 'Could not load this check.' : snap ? '' : 'This check saved no answer for this query.',
   }
 }
@@ -203,12 +203,13 @@ export function EvidenceDetailModal({
   const [showFullAnswer, setShowFullAnswer] = useState(false)
   const [sidebarTab, setSidebarTab] = useState<'mentions' | 'sources'>('mentions')
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
-  const [runCache, setRunCache] = useState<Partial<Record<string, ApiSnapshot | null>>>({})
+  const [runCache, setRunCache] = useState<Partial<Record<string, EvidenceSlot | null>>>({})
   const [failedKey, setFailedKey] = useState<string | null>(null)
 
   const projectDomains = effectiveDomains(project.project)
   const myDomains = new Set(projectDomains.map(normalizeProjectDomain))
   const history = evidence.runHistory
+  const changes = changedModels(history)
   // The timeline can include newer, unfinished sweeps after the displayed answer.
   const latestRun = evidence.sourceRunId
     ? history.find(run => run.runId === evidence.sourceRunId && (run.location ?? null) === evidence.location)
@@ -249,63 +250,55 @@ export function EvidenceDetailModal({
     return () => { cancelled = true }
   }, [selectedKey, cacheKey, runId, location, loadingHistory, evidence.query, evidence.provider])
 
-  // Auto-fetch answer text when the initial evidence has none (e.g. latest run
-  // was a single-provider run that didn't include this provider).
-  const [autoFetchedDisplay, setAutoFetchedDisplay] = useState<EvidenceDisplayData | null>(null)
-  const autoFetchedRef = useRef(false)
+  // A refresh may rescore a check while its missing answer is in flight.
+  // Cache only the snapshot. A saved row can supersede it on refresh.
+  const [fetched, setFetched] = useState<{ key: string; snapshot: EvidenceSlot } | null>(null)
+  const latestRunId = evidence.sourceRunId ?? latestRun?.runId
+  const latestLocation = latestRun?.location ?? evidence.location
+  const currentStatus = mentionDisplayStatus(evidence)
+  const needsAnswer = !evidence.answerSnippet || currentStatus === 'unmeasured'
+  const requestKey = needsAnswer && latestRunId
+    ? JSON.stringify([latestRunId, evidence.query, evidence.provider, latestLocation, currentStatus]) : null
+  const loadedSlot = fetched?.key === requestKey ? fetched.snapshot : undefined
+  const loaded = loadedSlot?.answer
   useEffect(() => {
-    if (autoFetchedRef.current) return
-    if (evidence.answerSnippet && (evidence.visibilityState != null || evidence.answerMentioned != null)) return
-    const latestRunId = evidence.sourceRunId ?? latestRun?.runId
-    if (!latestRunId) return
-    autoFetchedRef.current = true
-    fetchAnswer(latestRunId, evidence.query, evidence.provider, latestRun?.location ?? evidence.location).then(snap => {
-      if (snap) {
-        setAutoFetchedDisplay({
-          citationState: snap.citationState,
-          answerMentioned: snap.answerMentioned,
-          mentionState: snap.mentionState,
-          visibilityState: snap.visibilityState,
-          visibilityTransition: latestRun?.visibilityTransition,
-          provider: snap.provider,
-          model: snap.model ?? evidence.model,
-          answerSnippet: snap.answerText ?? evidence.answerSnippet,
-          citedDomains: snap.citedDomains ?? evidence.citedDomains,
-          ...evidenceCompetitorSignals(snap, evidence),
-          recommendedCompetitors: snap.recommendedCompetitors ?? evidence.recommendedCompetitors ?? [],
-          matchedTerms: snap.matchedTerms ?? evidence.matchedTerms ?? [],
-          mentionIdentity: snap.mentionIdentity ?? null,
-          groundingSources: snap.groundingSources ?? evidence.groundingSources,
-          searchQueries: snap.searchQueries,
-          evidenceUrls: snap.citedUrls ?? [],
-          changeLabel: evidence.visibilityChangeLabel ?? evidence.changeLabel,
-          summary: evidence.summary,
-        })
-      }
-    }).catch(() => { /* ignore */ })
-  }, [evidence, latestRun])
+    if (!requestKey || !latestRunId || loaded) return
+    let cancelled = false
+    fetchAnswer(latestRunId, evidence.query, evidence.provider, latestLocation).then(answer => {
+      if (!cancelled && answer) setFetched({ key: requestKey, snapshot: answer })
+    }).catch(() => { /* Keep the recorded evidence when the answer is unavailable. */ })
+    return () => { cancelled = true }
+  }, [requestKey, latestRunId, evidence.query, evidence.provider, latestLocation, loaded])
 
-  // Current display data — from historical snapshot when viewing past runs, otherwise from latest evidence
+  // When this provider missed the latest sweep, the timeline has no matched
+  // terms or identity. Its fetched answer supplies the complete assessment.
+  const historyOnly = !evidence.sourceSnapshotId && !evidence.sourceRunId
+  const current = loaded && (currentStatus === 'unmeasured' || (historyOnly && mentionDisplayStatus(loaded) !== 'unmeasured'))
+    ? loaded : evidence
+  const resolvedStatus = mentionDisplayStatus(current)
+  const latestTransition = mentionDisplayTransition(resolvedStatus, latestRun?.mentionTransition ?? latestRun?.visibilityTransition)
   const isViewingHistory = !!selectedRun
   const display: EvidenceDisplayData = selectedRun
     ? historicalDisplay(selectedRun, evidence.provider, snapshot, failed)
-    : autoFetchedDisplay ?? {
-      citationState: evidence.citationState,
-      answerMentioned: evidence.answerMentioned,
-      visibilityState: evidence.visibilityState,
-      visibilityTransition: latestRun?.visibilityTransition,
+    : {
+      citationState: loadedSlot?.citationState ?? evidence.citationState,
+      answerMentioned: current.answerMentioned,
+      mentionState: current.mentionState,
+      visibilityState: current.visibilityState,
+      visibilityTransition: latestTransition,
       provider: evidence.provider,
-      model: evidence.model,
-      answerSnippet: evidence.answerSnippet,
-      citedDomains: evidence.citedDomains,
-      ...evidenceCompetitorSignals(evidence),
-      recommendedCompetitors: evidence.recommendedCompetitors ?? [],
-      matchedTerms: evidence.matchedTerms ?? [],
-      mentionIdentity: evidence.mentionIdentity ?? null,
-      groundingSources: evidence.groundingSources,
-      searchQueries: evidence.searchQueries ?? [],
-      evidenceUrls: evidence.evidenceUrls,
-      changeLabel: evidence.visibilityChangeLabel ?? evidence.changeLabel,
+      model: loaded?.model ?? evidence.model,
+      answerSnippet: evidence.answerSnippet || loaded?.answerText || '',
+      citedDomains: loaded?.citedDomains ?? evidence.citedDomains,
+      ...evidenceCompetitorSignals(loaded ?? evidence, evidence),
+      recommendedCompetitors: loaded?.recommendedCompetitors ?? evidence.recommendedCompetitors ?? [],
+      matchedTerms: current.matchedTerms ?? [],
+      mentionIdentity: current.mentionIdentity ?? null,
+      groundingSources: loaded?.groundingSources ?? evidence.groundingSources,
+      searchQueries: loaded?.searchQueries ?? evidence.searchQueries ?? [],
+      evidenceUrls: loaded?.citedUrls ?? evidence.evidenceUrls,
+      changeLabel: resolvedStatus === currentStatus && evidence.visibilityChangeLabel
+        ? evidence.visibilityChangeLabel : describeMentionChange(latestTransition, resolvedStatus),
       summary: evidence.summary,
     }
 
@@ -317,12 +310,13 @@ export function EvidenceDetailModal({
   const hasMentionData = !isUnmeasured
     || display.mentionedCompetitorDomains.length > 0
     || display.recommendedCompetitors.length > 0
-  const hasSourceData = display.citedDomains.length > 0
+  const mergedSources = selectedRun ? snapshot?.mergedSources : loadedSlot?.mergedSources ?? evidence.mergedSources
+  const hasSourceData = !!mergedSources?.length || display.citedDomains.length > 0
     || display.citedCompetitorDomains.length > 0
     || display.groundingSources.length > 0
     || display.evidenceUrls.length > 0
   // The engine returns no sources, so the Sources tab explains why it is empty.
-  const sourcesNotMeasured = display.citationState === CitationStates['not-measured']
+  const sourcesNotMeasured = !mergedSources?.length && display.citationState === CitationStates['not-measured']
     && display.citedDomains.length === 0 && display.groundingSources.length === 0 && display.evidenceUrls.length === 0
   // A recorded answer without links has no sources; with no answer recorded,
   // nothing says whether it would have had any.
@@ -446,7 +440,7 @@ export function EvidenceDetailModal({
                     ? 'bg-positive-400' : status === MentionStates['not-mentioned'] && transition === MentionTransitions.lost
                       ? 'bg-negative-400' : 'bg-mono-600'
                   const label = !evidence.location && run.location ? `${chipLabels[i]} · ${run.location}` : chipLabels[i]!
-                  const modelChanged = Boolean(run.model && i > 0 && history[i - 1]?.model && history[i - 1]!.model !== run.model)
+                  const modelChanged = Boolean(changes[i])
                   return (
                     <button
                       key={checkKey(run)}
@@ -479,10 +473,11 @@ export function EvidenceDetailModal({
                 <div className="mt-2 flex flex-wrap gap-2">
                   {evidence.modelTransitions!.map((transition) => (
                     <span
-                      key={`${transition.runId}:${transition.toModel ?? 'unknown'}`}
+                      key={JSON.stringify([transition.runId, transition.location ?? null])}
                       className="inline-flex items-center rounded-full border border-caution-400/30 bg-caution-400/10 px-2 py-1 text-label-12 text-caution-100"
                     >
-                      {`${transition.fromModel ?? 'unknown'} -> ${transition.toModel ?? 'unknown'} on ${new Date(transition.createdAt).toLocaleDateString()}`}
+                      {`${transition.fromModel} -> ${transition.toModel} on ${new Date(transition.createdAt).toLocaleDateString()}`}
+                      {!evidence.location && transition.location ? ` · ${transition.location}` : null}
                     </span>
                   ))}
                 </div>
@@ -743,11 +738,12 @@ export function EvidenceDetailModal({
                         </div>
                       )}
 
+                      <MergedSources answers={mergedSources} />
                       {sourcesNotMeasured && (
                         <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED.sources}</p>
                       )}
 
-                      {!sourcesNotMeasured && display.citedDomains.length === 0 && display.groundingSources.length === 0 && display.evidenceUrls.length === 0 && (
+                      {!sourcesNotMeasured && !mergedSources?.length && display.citedDomains.length === 0 && display.groundingSources.length === 0 && display.evidenceUrls.length === 0 && (
                         <p className="flex items-center justify-center h-24 text-center text-copy-14 text-secondary">
                           {noSourcesCopy}
                         </p>

@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, vi } from 'vitest'
 
 const mocked = vi.hoisted(() => ({
@@ -18,9 +19,7 @@ const mocked = vi.hoisted(() => ({
   getSiteHealthChanges: vi.fn(),
 }))
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => mocked,
-}))
+mockApiClient(() => mocked)
 
 import { TECHNICAL_AEO_CLI_COMMANDS } from '../src/cli-commands/technical-aeo.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
@@ -941,6 +940,15 @@ describe('crawl reads from a scan that stopped at its budget', () => {
     const [output] = await captureConsole(() => technicalAeoLinkNeighbors('acme', { nodeKey: 'home' }))
     expect(output!.split('\n')).toContain('  (none)')
     expect(output).not.toContain('Partial crawl')
+  })
+
+  it('says an old scan no longer keeps its links', async () => {
+    const removed = { ...neighbors(true), outbound: [], linksRemovedAt: '2026-12-01T00:00:00.000Z' }
+    mocked.getTechnicalAeoInternalLinkNeighbors.mockResolvedValue(removed)
+    mocked.getTechnicalAeoInternalLinks.mockResolvedValue({ ...removed, total: 0, nextCursor: null, edges: [] })
+    const note = ['Canonry keeps links for recent scans only, and has removed them for this one. Its pages and scores are still stored.']
+    expect(await captureConsole(() => technicalAeoLinkNeighbors('acme', { nodeKey: 'home' }))).toEqual(note)
+    expect(await captureConsole(() => technicalAeoInternalLinks('acme', {}))).toEqual(note)
   })
 
   it('adds the caveat to page, structure, and link lists, empty or not', async () => {

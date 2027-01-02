@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ownValue } from './record.js'
 
 import { formatCalendarDay, formatIsoDate } from './formatting.js'
 
@@ -379,7 +380,7 @@ const ANSWER_ENGINE_NAMES: Record<string, string> = {
 
 function answerEngineName(provider: string): string {
   const key = provider.trim().toLowerCase()
-  return ANSWER_ENGINE_NAMES[key] ?? provider.charAt(0).toUpperCase() + provider.slice(1)
+  return ownValue(ANSWER_ENGINE_NAMES, key) ?? provider.charAt(0).toUpperCase() + provider.slice(1)
 }
 
 /**

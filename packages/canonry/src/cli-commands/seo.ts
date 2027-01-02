@@ -1,4 +1,4 @@
-import { seoCompetitorQuerySchema, seoEvidenceQuerySchema, seoKeywordGapQuerySchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoRankedKeywordQuerySchema, seoSyncInputSchema, seoTrendsQuerySchema } from '@canonry/canonry-contracts'
+import { parseDecimalInteger, seoCompetitorQuerySchema, seoEvidenceQuerySchema, seoKeywordGapQuerySchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoRankedKeywordQuerySchema, seoSyncInputSchema, seoTrendsQuerySchema } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, getString, requirePositional, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
@@ -12,10 +12,12 @@ import {
 const selectionOptions = { 'profile-id': stringOption(), 'run-id': stringOption(), limit: stringOption(), offset: stringOption() }
 const evidenceHelp = 'Read saved SEO evidence only. Preserve --run-id when paging. Missing values remain unavailable; traffic is a provider estimate, not analytics. Profile scope preserves the Property/market and plan revision.'
 function selection(input: CliCommandInput) {
+  const limit = getString(input.values, 'limit')
+  const offset = getString(input.values, 'offset')
   const result = seoEvidenceQuerySchema.safeParse({
     profileId: getString(input.values, 'profile-id'), runId: getString(input.values, 'run-id'),
-    limit: getString(input.values, 'limit') === undefined ? undefined : Number(getString(input.values, 'limit')),
-    offset: getString(input.values, 'offset') === undefined ? undefined : Number(getString(input.values, 'offset')),
+    limit: limit === undefined ? undefined : parseDecimalInteger(limit),
+    offset: offset === undefined ? undefined : parseDecimalInteger(offset),
   })
   if (!result.success) throw usageError(result.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; '))
   return result.data
@@ -113,7 +115,7 @@ export const SEO_CLI_COMMANDS: readonly CliCommandSpec[] = [
     help: 'Read comparable saved organic or market rankings over time. The window defaults to 180 days and ends on the latest observation. Use --keyword to select a search from a ranked-keywords profile. Each observation keeps its refresh ID and date. Missing readings remain unavailable. No provider calls.',
     run: input => {
       const days = getString(input.values, 'days')
-      const result = seoTrendsQuerySchema.safeParse({ profileId: getString(input.values, 'profile-id'), days: days === undefined ? undefined : Number(days), keyword: getString(input.values, 'keyword') })
+      const result = seoTrendsQuerySchema.safeParse({ profileId: getString(input.values, 'profile-id'), days: days === undefined ? undefined : parseDecimalInteger(days), keyword: getString(input.values, 'keyword') })
       if (!result.success) throw usageError('Provide --profile-id, an optional --days of 30, 90 or 180, and an optional non-empty --keyword of up to 512 characters.')
       return showSeoTrends(project(input), result.data, input.format)
     },

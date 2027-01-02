@@ -1,10 +1,8 @@
-import { expect, onTestFinished, test } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { expect, test } from 'vitest'
+import { createSchemaFixture } from './fixture.js'
 import { getTableName, sql } from 'drizzle-orm'
 import {
-  createClient,
+  type DatabaseClient,
   migrate,
   MIGRATION_VERSIONS,
   siteCrawlAttempts,
@@ -21,13 +19,7 @@ import {
 
 const NOW = '2026-08-08T00:00:00.000Z'
 
-function freshDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-site-crawl-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  return createClient(path.join(tmpDir, 'test.db'))
-}
-
-function seedProjectAndRun(db: ReturnType<typeof createClient>, projectId: string, runId: string) {
+function seedProjectAndRun(db: DatabaseClient, projectId: string, runId: string) {
   db.run(sql`
     INSERT INTO projects (id, name, display_name, canonical_domain, country, language, created_at, updated_at)
     VALUES (${projectId}, ${projectId}, ${projectId}, 'example.com', 'US', 'en', ${NOW}, ${NOW})
@@ -39,13 +31,10 @@ function seedProjectAndRun(db: ReturnType<typeof createClient>, projectId: strin
 }
 
 test('v126 upgrades a v125 database, is fresh-schema parity safe, and an older binary can reopen it', () => {
-  const db = freshDb()
-  const v125 = MIGRATION_VERSIONS.filter((migration) => migration.version <= 125)
-  migrate(db, v125)
+  const db = createSchemaFixture(125)
 
   expect(db.all(sql.raw("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'site_crawl_%'"))).toEqual([])
 
-  migrate(db)
   migrate(db)
 
   for (const table of [siteCrawlRunRequests, siteCrawlSnapshots, siteCrawlAttempts, siteCrawlPages, siteCrawlEdges, siteCrawlFindings, siteCrawlEventReceipts]) {
@@ -55,17 +44,15 @@ test('v126 upgrades a v125 database, is fresh-schema parity safe, and an older b
 
   // Downgrade safety: an older binary only sees a newer migration watermark and
   // must leave the additive tables untouched.
+  const v125 = MIGRATION_VERSIONS.filter(migration => migration.version <= 125)
   expect(() => migrate(db, v125)).not.toThrow()
 })
 
 test('v127 adds attempt-scoped persisted crawl graph layouts without mutating page rows', () => {
-  const db = freshDb()
-  const v126 = MIGRATION_VERSIONS.filter((migration) => migration.version <= 126)
-  migrate(db, v126)
+  const db = createSchemaFixture(126)
 
   expect(db.all(sql.raw("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'site_crawl_graph_%'"))).toEqual([])
 
-  migrate(db)
   migrate(db)
 
   for (const table of [siteCrawlGraphLayouts, siteCrawlGraphNodes, siteCrawlGraphEdges]) {
@@ -77,9 +64,7 @@ test('v127 adds attempt-scoped persisted crawl graph layouts without mutating pa
 })
 
 test('v128 adds requested root evidence and graph-edge cascade indexes additively', () => {
-  const db = freshDb()
-  const v127 = MIGRATION_VERSIONS.filter((migration) => migration.version <= 127)
-  migrate(db, v127)
+  const db = createSchemaFixture(127)
 
   const beforeColumns = db.all(sql.raw("PRAGMA table_info('site_crawl_snapshots')")) as Array<{ name: string }>
   const beforeIndexes = db.all(sql.raw("PRAGMA index_list('site_crawl_graph_edges')")) as Array<{ name: string }>
@@ -87,7 +72,6 @@ test('v128 adds requested root evidence and graph-edge cascade indexes additivel
   expect(beforeIndexes.map((index) => index.name)).not.toContain('idx_site_crawl_graph_edges_source_node')
   expect(beforeIndexes.map((index) => index.name)).not.toContain('idx_site_crawl_graph_edges_target_node')
 
-  migrate(db)
   migrate(db)
 
   const columns = db.all(sql.raw("PRAGMA table_info('site_crawl_snapshots')")) as Array<{ name: string; notnull: number }>
@@ -100,8 +84,7 @@ test('v128 adds requested root evidence and graph-edge cascade indexes additivel
 })
 
 test('crawl rows cannot mix projects, runs, or attempts', () => {
-  const db = freshDb()
-  migrate(db)
+  const db = createSchemaFixture()
   seedProjectAndRun(db, 'project-a', 'run-a')
   seedProjectAndRun(db, 'project-b', 'run-b')
 
@@ -109,6 +92,16 @@ test('crawl rows cannot mix projects, runs, or attempts', () => {
     INSERT INTO site_crawl_run_requests (run_id, project_id, identity_key, effective_options, created_at)
     VALUES ('run-a', 'project-a', '[1,null,5000,250000,null,false]', '{"schemaVersion":1}', ${NOW})
   `)
+  expect(db.$client.prepare('UPDATE site_crawl_run_requests SET run_id = run_id').run().changes).toBe(1)
+  for (const statement of [
+    'INSERT INTO site_crawl_run_requests (project_id, identity_key, effective_options, created_at) SELECT project_id, identity_key, effective_options, created_at FROM site_crawl_run_requests',
+    'UPDATE site_crawl_run_requests SET run_id = NULL',
+  ]) {
+    expect.soft(() => db.$client.exec(statement)).toThrowError(expect.objectContaining({
+      code: 'SQLITE_CONSTRAINT_TRIGGER',
+      message: 'Site crawl request requires a run',
+    }))
+  }
   expect(() => db.run(sql`
     INSERT INTO site_crawl_run_requests (run_id, project_id, identity_key, effective_options, created_at)
     VALUES ('run-b', 'project-a', 'wrong-project', '{}', ${NOW})
@@ -139,8 +132,7 @@ test('crawl rows cannot mix projects, runs, or attempts', () => {
 })
 
 test('event receipts make retries idempotent while preserving checksum mismatch evidence', () => {
-  const db = freshDb()
-  migrate(db)
+  const db = createSchemaFixture()
   seedProjectAndRun(db, 'project-a', 'run-a')
   db.run(sql`
     INSERT INTO site_crawl_attempts (id, project_id, run_id, attempt_number, state, created_at, updated_at)
@@ -162,8 +154,7 @@ test('event receipts make retries idempotent while preserving checksum mismatch 
 })
 
 test('graph layout nodes cannot cross project, run, attempt, or layout scope', () => {
-  const db = freshDb()
-  migrate(db)
+  const db = createSchemaFixture()
   seedProjectAndRun(db, 'project-a', 'run-a')
   seedProjectAndRun(db, 'project-b', 'run-b')
   db.run(sql`

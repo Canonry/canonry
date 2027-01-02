@@ -1,6 +1,6 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, RefreshCw, Unplug, Upload, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, RefreshCw, Unplug, X } from 'lucide-react'
 
 import { Link } from '@tanstack/react-router'
 import { Button } from '../ui/button.js'
@@ -12,6 +12,7 @@ import {
   urlSearchText,
   useClientTable,
 } from '../shared/DataTableControls.js'
+import { ANALYTICS_ONLY, GoogleConnectionPanel } from './GoogleConnectionPanel.js'
 import { AiTrafficHistoryPanel } from './AiTrafficHistoryPanel.js'
 import {
   DisclosureRow,
@@ -53,7 +54,6 @@ import {
   useServerTrafficStatus,
 } from '../../queries/server-traffic.js'
 import {
-  connectGa,
   triggerGaSync,
   disconnectGa,
   heyClient,
@@ -1793,138 +1793,11 @@ export function GoogleOrganicSearchPagesPanel({
 }
 
 function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onConnected: () => void }) {
-  const [propertyId, setPropertyId] = useState('')
-  const [fileName, setFileName] = useState<string | null>(null)
-  const [keyJson, setKeyJson] = useState<string | null>(null)
-  const [connecting, setConnecting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-
-  const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setError(null)
-    setFileName(file.name)
-    const reader = new FileReader()
-    reader.onload = () => {
-      const text = reader.result as string
-      try {
-        const parsed = JSON.parse(text) as { client_email?: string; private_key?: string }
-        if (!parsed.client_email || !parsed.private_key) {
-          setError('JSON file is missing required fields: client_email and private_key. Make sure you downloaded a service account key (not an OAuth client).')
-          setKeyJson(null)
-          return
-        }
-        setKeyJson(text)
-      } catch {
-        setError('File is not valid JSON. Please upload a service account key file (.json) downloaded from Google Cloud Console.')
-        setKeyJson(null)
-      }
-    }
-    reader.onerror = () => {
-      setError('Failed to read file.')
-      setKeyJson(null)
-    }
-    reader.readAsText(file)
-  }, [])
-
-  async function handleConnect() {
-    setError(null)
-    if (!propertyId.trim()) {
-      setError('Property ID is required.')
-      return
-    }
-    if (!keyJson) {
-      setError('Please upload a service account key file.')
-      return
-    }
-    setConnecting(true)
-    try {
-      await connectGa(projectName, { propertyId: propertyId.trim(), keyJson })
-      // Trigger an initial sync so the user sees data immediately
-      try {
-        await triggerGaSync(projectName)
-      } catch {
-        // Sync failure is non-fatal — the connection succeeded and user can retry
-      }
-      onConnected()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to connect GA4')
-    } finally {
-      setConnecting(false)
-    }
-  }
-
   return (
     <Card className="surface-card p-6">
-      <h3 className="text-heading-16 text-primary mb-1">Connect Google Analytics 4</h3>
-      <p className="text-copy-14 text-secondary mb-5">
-        Connect a GA4 property to see traffic data for this project. You'll need a service account key file from Google Cloud Console.
-      </p>
-
-      {error && (
-        <div className="mb-4 px-4 py-2 rounded-md bg-negative-900/20 border border-negative-800/60 text-label-14 text-negative">
-          {error}
-        </div>
-      )}
-
-      {/* Step 1 — Property ID */}
-      <div className="mb-4">
-        <label htmlFor="ga4-property-id" className="block text-label-12-strong text-secondary mb-1.5">
-          GA4 Property ID
-        </label>
-        <input
-          id="ga4-property-id"
-          type="text"
-          placeholder="e.g. 123456789"
-          value={propertyId}
-          onChange={(e) => setPropertyId(e.target.value)}
-          className="w-full rounded-md bg-bg-elevated/60 border border-default px-3 py-2 text-label-14 text-strong placeholder-mono-400 focus:outline-none focus:ring-1 focus:ring-mono-600"
-        />
-        <p className="mt-1 text-copy-13 text-muted">
-          Find this in GA4 → Admin → Property Settings. It's a numeric ID, not the Measurement ID (G-XXXXXX).
-        </p>
-      </div>
-
-      {/* Step 2 — Service account key file */}
-      <div className="mb-5">
-        <label className="block text-label-12-strong text-secondary mb-1.5">
-          Service Account Key File
-        </label>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".json,application/json"
-          onChange={handleFileSelect}
-          className="hidden"
-        />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="flex items-center gap-2 w-full rounded-md bg-bg-elevated/60 border border-default border-dashed px-4 py-3 text-button-14 text-secondary hover:border-mono-600 hover:text-neutral transition-colors cursor-pointer"
-        >
-          <Upload className="w-4 h-4 shrink-0" />
-          {fileName ? (
-            <span className="text-strong truncate">{fileName}</span>
-          ) : (
-            <span>Upload .json key file</span>
-          )}
-        </button>
-        <p className="mt-1 text-copy-13 text-muted">
-          Download from Google Cloud Console → IAM & Admin → Service Accounts → Keys → Add Key → JSON.
-          The service account must have <span className="text-secondary">Viewer</span> access on the GA4 property.
-        </p>
-      </div>
-
-      {/* Connect button */}
-      <Button
-        variant="default"
-        size="sm"
-        disabled={connecting || !propertyId.trim() || !keyJson}
-        onClick={asyncHandler(handleConnect)}
-      >
-        {connecting ? 'Connecting & syncing…' : 'Connect GA4'}
-      </Button>
+      <h3 className="text-heading-16 text-primary mb-1">Connect Google Analytics</h3>
+      <p className="text-copy-14 text-secondary mb-3">See the visits AI answers and search send to this site.</p>
+      <GoogleConnectionPanel projectName={projectName} sources={ANALYTICS_ONLY} onConnected={onConnected} />
     </Card>
   )
 }
@@ -2126,7 +1999,7 @@ function AiCrawlerLandingPagesPanel({
         <div>
           <div className="mb-2 flex items-center gap-1.5">
             <h3 className="text-heading-14 text-primary">Most crawled pages by AI bots</h3>
-            <InfoTooltip text="Top paths fetched by AI crawlers from your server traffic logs in this period. Verified hits match published operator IP ranges; unverified hits identify as an AI crawler without IP confirmation." />
+            <InfoTooltip text="Pages AI crawlers requested most often in this period. Verified hits match the operator’s published IP ranges or have a valid Web Bot Auth signature. Unverified hits rely on the crawler’s name alone." />
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[36rem] text-label-14" aria-label="Most crawled pages by AI bots">

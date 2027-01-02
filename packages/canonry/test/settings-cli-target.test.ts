@@ -1,16 +1,17 @@
-import { describe, expect, it, vi } from 'vitest'
+import * as settingsCommands from '../src/commands/settings.js'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 
 const setGoogleAuth = vi.fn()
 const setProvider = vi.fn()
 const reloadProviders = vi.fn()
 
-vi.mock('../src/commands/settings.js', () => ({
-  setGoogleAuth,
-  setProvider,
-  reloadProviders,
-  showSettings: vi.fn(),
-}))
+beforeEach(() => {
+  vi.spyOn(settingsCommands, 'setGoogleAuth').mockImplementation(setGoogleAuth)
+  vi.spyOn(settingsCommands, 'setProvider').mockImplementation(setProvider)
+  vi.spyOn(settingsCommands, 'reloadProviders').mockImplementation(reloadProviders)
+  return () => { vi.restoreAllMocks() }
+})
 
 const { SETTINGS_CLI_COMMANDS } = await import('../src/cli-commands/settings.js')
 

@@ -1,6 +1,5 @@
 import { QueryObserver, type QueryKey } from '@tanstack/react-query'
-import { afterEach, expect, onTestFinished, test } from 'vitest'
-import { waitFor } from '@testing-library/react'
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import {
   getApiV1ProjectsByNameOptions,
   getApiV1ProjectsByNameQueryTrackingOptions,
@@ -43,11 +42,18 @@ function client() {
   return value
 }
 
-async function observe<T>(queryClient: ReturnType<typeof createQueryClient>, queryKey: QueryKey, queryFn: () => Promise<T>) {
+// Install every observer for a view first. Reads can then settle
+// together, without polling the DOM between subscriptions.
+async function settleReads(queryClient: ReturnType<typeof createQueryClient>) {
+  const queries = queryClient.getQueryCache().getAll()
+  await Promise.all(queries.map(query => query.promise))
+  for (const query of queries) expect(query.state.status, query.queryHash).toBe('success')
+}
+
+function observe<T>(queryClient: ReturnType<typeof createQueryClient>, queryKey: QueryKey, queryFn: () => Promise<T>) {
   const observer = new QueryObserver(queryClient, { queryKey, queryFn, staleTime: Infinity })
   const unsubscribe = observer.subscribe(() => {})
   onTestFinished(unsubscribe)
-  await waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true))
   return observer
 }
 
@@ -81,12 +87,13 @@ test.each(['simple', 'advanced'])('%s project writes refresh generated and compo
   onTestFinished(tracking.subscribe(() => {}))
   const preview = new QueryObserver(queryClient, { ...getApiV1ProjectsByNameRunPreviewOptions({ client: heyClient, path: { name } }), staleTime: Infinity })
   onTestFinished(preview.subscribe(() => {}))
-  const composite = await observe(queryClient, ['project-dashboard-full', 'alpha-id', 'none', 'overview'], async () => ({ revision }))
+  const composite = observe(queryClient, ['project-dashboard-full', 'alpha-id', 'none', 'overview'], async () => ({ revision }))
   const otherOptions = getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: 'beta' } })
   const other = new QueryObserver(queryClient, { ...otherOptions, staleTime: Infinity })
   onTestFinished(other.subscribe(() => {}))
-  await waitFor(() => expect(project.getCurrentResult().data?.configRevision).toBe(1))
-  await waitFor(() => expect(other.getCurrentResult().data?.configRevision).toBe(9))
+  await settleReads(queryClient)
+  expect(project.getCurrentResult().data?.configRevision).toBe(1)
+  expect(other.getCurrentResult().data?.configRevision).toBe(9)
 
   if (mode === 'advanced') {
     await postApiV1ProjectsByNameQueryTrackingCommit({ client: heyClient, path: { name }, body: { previewToken: 'reviewed-change' } as never })
@@ -94,9 +101,10 @@ test.each(['simple', 'advanced'])('%s project writes refresh generated and compo
     await appendQueries(name, ['new query'])
   }
 
-  await waitFor(() => expect(project.getCurrentResult().data?.configRevision).toBe(2))
+  await settleReads(queryClient)
+  expect(project.getCurrentResult().data?.configRevision).toBe(2)
   expect(tracking.getCurrentResult().data).toEqual({ revision: 2 })
-  await waitFor(() => expect(preview.getCurrentResult().data?.requestCount).toBe(2))
+  expect(preview.getCurrentResult().data?.requestCount).toBe(2)
   expect(composite.getCurrentResult().data).toEqual({ revision: 2 })
   expect(otherReads).toBe(1)
 })
@@ -116,16 +124,18 @@ test('settings saves refresh both settings consumers', async () => {
   const queryClient = client()
   const generated = new QueryObserver(queryClient, getApiV1SettingsOptions({ client: heyClient }))
   onTestFinished(generated.subscribe(() => {}))
-  const legacy = await observe(queryClient, ['settings'], fetchSettings)
+  const legacy = observe(queryClient, ['settings'], fetchSettings)
   const preview = new QueryObserver(queryClient, getApiV1ProjectsByNameRunPreviewOptions({ client: heyClient, path: { name: 'alpha' } }))
   onTestFinished(preview.subscribe(() => {}))
-  await waitFor(() => expect(generated.getCurrentResult().data?.google.configured).toBe(false))
+  await settleReads(queryClient)
+  expect(generated.getCurrentResult().data?.google.configured).toBe(false)
 
   await updateGoogleAuthConfig({ clientId: 'test-client', clientSecret: 'test-secret' })
 
-  await waitFor(() => expect(generated.getCurrentResult().data?.google.configured).toBe(true))
+  await settleReads(queryClient)
+  expect(generated.getCurrentResult().data?.google.configured).toBe(true)
   expect(legacy.getCurrentResult().data?.google.configured).toBe(true)
-  await waitFor(() => expect(preview.getCurrentResult().data?.canStart).toBe(true))
+  expect(preview.getCurrentResult().data?.canStart).toBe(true)
 })
 
 test('YAML apply refreshes cached project views even when they are not mounted', async () => {
@@ -146,7 +156,8 @@ test('YAML apply refreshes cached project views even when they are not mounted',
 
   const observer = new QueryObserver(queryClient, options)
   onTestFinished(observer.subscribe(() => {}))
-  await waitFor(() => expect(observer.getCurrentResult().data?.configRevision).toBe(2))
+  await observer.getCurrentQuery().promise
+  expect(observer.getCurrentResult().data?.configRevision).toBe(2)
 })
 
 test('failed writes, previews and telemetry leave fresh project reads alone', async () => {
@@ -161,7 +172,8 @@ test('failed writes, previews and telemetry leave fresh project reads alone', as
   const options = getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: 'alpha' } })
   const observer = new QueryObserver(queryClient, options)
   onTestFinished(observer.subscribe(() => {}))
-  await waitFor(() => expect(observer.getCurrentResult().data?.configRevision).toBe(1))
+  await settleReads(queryClient)
+  expect(observer.getCurrentResult().data?.configRevision).toBe(1)
   await expect(appendQueries('alpha', ['new'])).rejects.toThrow('Refused')
   restore()
   const restorePreview = mockFetch((_url, init) => {
@@ -189,13 +201,17 @@ test('a successful write supersedes an unfinished initial read', async () => {
   const queryClient = client()
   const observer = new QueryObserver(queryClient, getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: 'alpha' } }))
   onTestFinished(observer.subscribe(() => {}))
-  await waitFor(() => expect(reads).toBe(1))
+  await vi.waitFor(() => expect(reads).toBe(1), { interval: 1 })
 
   await appendQueries('alpha', ['new'])
 
-  await waitFor(() => expect(observer.getCurrentResult().data?.configRevision).toBe(2))
+  await observer.getCurrentQuery().promise
+  expect(observer.getCurrentResult().data?.configRevision).toBe(2)
   releaseOldRead(jsonResponse({ id: 'alpha-id', name: 'alpha', configRevision: 1 }))
-  await waitFor(() => expect(observer.getCurrentResult().fetchStatus).toBe('idle'))
+  // The replacement query is already idle. Let the stale response drain
+  // through the SDK before checking that it could not overwrite revision 2.
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(observer.getCurrentResult().fetchStatus).toBe('idle')
   expect(observer.getCurrentResult().data?.configRevision).toBe(2)
 })
 
@@ -209,7 +225,7 @@ test('a previous account deletion cannot evict the replacement account project c
   onTestFinished(restore)
   client()
   const deletion = deleteProject('alpha')
-  await waitFor(() => expect(deleteStarted).toBe(true))
+  await vi.waitFor(() => expect(deleteStarted).toBe(true), { interval: 1 })
   const replacement = client()
   const key = getApiV1ProjectsQueryKey({ client: heyClient })
   replacement.setQueryData(key, [{ id: 'different-account-project', name: 'alpha' }])
@@ -249,11 +265,13 @@ test.each(['test', 'generate', 'audit-preview'])('editing project %s refreshes i
   const queryClient = client()
   const observer = new QueryObserver(queryClient, getApiV1ProjectsByNameOptions({ client: heyClient, path: { name } }))
   onTestFinished(observer.subscribe(() => {}))
-  await waitFor(() => expect(observer.getCurrentResult().data?.configRevision).toBe(1))
+  await settleReads(queryClient)
+  expect(observer.getCurrentResult().data?.configRevision).toBe(1)
 
   await putApiV1ProjectsByName({ client: heyClient, path: { name }, body: { canonicalDomain: 'example.com', country: 'US', language: 'en' } })
 
-  await waitFor(() => expect(observer.getCurrentResult().data?.configRevision).toBe(2))
+  await observer.getCurrentQuery().promise
+  expect(observer.getCurrentResult().data?.configRevision).toBe(2)
 })
 
 test('deleting a location named test refreshes the project', async () => {
@@ -266,9 +284,11 @@ test('deleting a location named test refreshes the project', async () => {
   const queryClient = client()
   const observer = new QueryObserver(queryClient, getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: 'alpha' } }))
   onTestFinished(observer.subscribe(() => {}))
-  await waitFor(() => expect(observer.getCurrentResult().data?.configRevision).toBe(1))
+  await settleReads(queryClient)
+  expect(observer.getCurrentResult().data?.configRevision).toBe(1)
   await removeLocation('alpha', 'test')
-  await waitFor(() => expect(observer.getCurrentResult().data?.configRevision).toBe(2))
+  await observer.getCurrentQuery().promise
+  expect(observer.getCurrentResult().data?.configRevision).toBe(2)
 })
 
 test.each(['edit', 'delete'])('%s resolves and applies local changes while the replacement read is still pending', async action => {
@@ -291,12 +311,13 @@ test.each(['edit', 'delete'])('%s resolves and applies local changes while the r
     const observer = new QueryObserver(queryClient, getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: 'alpha' } }))
     onTestFinished(observer.subscribe(() => {}))
   }
-  await waitFor(() => expect(reads).toBe(1))
+  await settleReads(queryClient)
+  expect(reads).toBe(1)
   let completed = false
   const write = (action === 'delete' ? deleteProject('alpha') : appendQueries('alpha', ['new'])).then(() => { completed = true })
-  await waitFor(() => expect(reads).toBe(2))
+  await vi.waitFor(() => expect(reads).toBe(2), { interval: 1 })
   try {
-    await waitFor(() => expect(completed).toBe(true))
+    await vi.waitFor(() => expect(completed).toBe(true), { interval: 1 })
     if (action === 'delete') expect(queryClient.getQueryData(getApiV1ProjectsQueryKey({ client: heyClient }))).toEqual([projects[1]])
   } finally {
     releaseRead(jsonResponse(action === 'delete' ? [projects[1]] : { ...projects[0], configRevision: 2 }))
@@ -348,38 +369,38 @@ test.each([
   onTestFinished(runs.subscribe(() => {}))
   const project = new QueryObserver(queryClient, getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: 'alpha' } }))
   onTestFinished(project.subscribe(() => {}))
-  await waitFor(() => expect(project.getCurrentResult().data?.id).toBe('alpha-id'))
   const scans = new QueryObserver(queryClient, getApiV1ProjectsByNameAgentReadinessRunsOptions({ client: heyClient, path: { name: 'alpha' } }))
   onTestFinished(scans.subscribe(() => {}))
-  await waitFor(() => expect(scans.getCurrentResult().isSuccess).toBe(true))
-  await observe(queryClient, ['project-dashboard-full', 'alpha-id', 'none', 'evidence'], async () => {
+  observe(queryClient, ['project-dashboard-full', 'alpha-id', 'none', 'evidence'], async () => {
     evidenceReads += 1
     if (evidenceReads > 1) await new Promise<void>(resolve => { releaseEvidence = resolve })
     return { project: { id: 'alpha-id', name: 'alpha' }, queries: [], timeline: [], latestRunDetails: [] }
   })
-  await observe(queryClient, ['analytics-metrics', 'alpha', '90d'], async () => { analyticsReads += 1; return { trend: [] } })
+  observe(queryClient, ['analytics-metrics', 'alpha', '90d'], async () => { analyticsReads += 1; return { trend: [] } })
   // The Overview page's per-project overview: it counts runs in progress from
   // the run list, so a queued job never reads it again.
-  await observe(queryClient, ['project-overview-slim', 'alpha-id', 'no-run'], async () => {
+  observe(queryClient, ['project-overview-slim', 'alpha-id', 'no-run'], async () => {
     overviewReads += 1
     return { project: { id: 'alpha-id', name: 'alpha' }, overview: null }
   })
   const google = new QueryObserver(queryClient, getApiV1ProjectsByNameGoogleGscPerformanceOptions({ client: heyClient, path: { name: 'alpha' } }))
   onTestFinished(google.subscribe(() => {}))
-  await waitFor(() => expect(google.getCurrentResult().isSuccess).toBe(true))
+  await settleReads(queryClient)
+  expect(project.getCurrentResult().data?.id).toBe('alpha-id')
   let completed = false
   const write = launch().then(() => { completed = true })
-  await waitFor(() => expect(runReads).toBe(2))
+  await vi.waitFor(() => expect(runReads).toBe(2), { interval: 1 })
   try {
     expect(evidenceReads).toBe(1)
     expect(overviewReads).toBe(1)
     expect(analyticsReads).toBe(1)
     expect(googleReads).toBe(1)
     if (scope === 'site-audit') {
-      await waitFor(() => expect(scans.getCurrentResult().data?.scans).toEqual([{ runId: 'queued-run', status: 'queued' }]))
+      await scans.getCurrentQuery().promise
+      expect(scans.getCurrentResult().data?.scans).toEqual([{ runId: 'queued-run', status: 'queued' }])
       expect(scanReads).toBe(2)
     }
-    await waitFor(() => expect(completed).toBe(true))
+    await vi.waitFor(() => expect(completed).toBe(true), { interval: 1 })
   } finally {
     releaseEvidence?.()
     releaseRuns(jsonResponse([]))
@@ -416,13 +437,14 @@ test('an Aero conversation write refreshes Aero reads without re-reading Agent R
   onTestFinished(conversations.subscribe(() => {}))
   const scans = new QueryObserver(queryClient, getApiV1ProjectsByNameAgentReadinessRunsOptions({ client: heyClient, path: { name: 'alpha' } }))
   onTestFinished(scans.subscribe(() => {}))
-  await waitFor(() => expect(conversations.getCurrentResult().isSuccess && scans.getCurrentResult().isSuccess).toBe(true))
+  await settleReads(queryClient)
   expect([conversationReads, scanReads]).toEqual([1, 1])
 
   await deleteAgentConversation('alpha', 'c1')
 
   expect(deletes).toEqual(['/api/v1/projects/alpha/agent/conversations/c1'])
-  await waitFor(() => expect(conversationReads).toBe(2))
+  await conversations.getCurrentQuery().promise
+  expect(conversationReads).toBe(2)
   expect(scanReads).toBe(1)
   expect(scans.getCurrentResult().isStale).toBe(false)
 })
@@ -443,7 +465,7 @@ test.each([
   const queryClient = client()
   const initial = load(queryClient)
     .then(data => ({ data }), error => ({ error }))
-  await waitFor(() => expect(started).toBe(true))
+  await vi.waitFor(() => expect(started).toBe(true), { interval: 1 })
   await appendQueries('alpha', ['new'])
   releaseRead(jsonResponse({ connected: true }))
   expect(await initial).toEqual({ data: { connected: true } })
@@ -485,16 +507,11 @@ test('invalidateProjectQueryDomain("project") invalidates only the project root 
   const betaProject = new QueryObserver(queryClient, getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: 'beta' } }))
   onTestFinished(betaProject.subscribe(() => {}))
 
-  await waitFor(() => expect(
-    alphaProject.getCurrentResult().isSuccess
-    && alphaGsc.getCurrentResult().isSuccess
-    && alphaBing.getCurrentResult().isSuccess
-    && betaProject.getCurrentResult().isSuccess,
-  ).toBe(true))
+  await settleReads(queryClient)
 
   await invalidateProjectQueryDomain(queryClient, 'project', { projectName: 'alpha' })
 
-  await waitFor(() => expect(alphaProjectReads).toBe(2))
+  expect(alphaProjectReads).toBe(2)
   expect(alphaGscReads).toBe(1)
   expect(alphaBingReads).toBe(1)
   expect(betaProjectReads).toBe(1)

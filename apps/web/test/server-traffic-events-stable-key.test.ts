@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
-import { cleanup, renderHook, waitFor } from '@testing-library/react'
+import { cleanup, renderHook } from '@testing-library/react'
+import { waitForState } from './wait-for-state.js'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 import type { TrafficEventsResponse } from '@canonry/canonry-api-client'
@@ -55,12 +56,15 @@ afterEach(() => {
 describe('useServerTrafficEvents', () => {
   // PR #594: a moving since timestamp used to allocate and fetch a new query
   // on every render, including the render caused by a successful response.
-  test('keeps one settled request and cache entry across same-value rerenders', async () => {
+  test('fetches only enabled windows and keys them by duration instead of render time', async () => {
     const { result, rerender } = renderHook(
-      ({ filters }) => useServerTrafficEvents('demo', filters),
-      { wrapper: Wrapper, initialProps: { filters } },
+      ({ filters, enabled }) => useServerTrafficEvents('demo', filters, { enabled }),
+      { wrapper: Wrapper, initialProps: { filters, enabled: false } },
     )
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(result.current.fetchStatus).toBe('idle')
+    expect(requests).toHaveLength(0)
+    rerender({ filters, enabled: true })
+    await waitForState(() => expect(result.current.isSuccess).toBe(true))
     expect(result.current.data).toEqual(response)
     expect(requests).toHaveLength(1)
     expect(requests[0]!.pathname).toBe('/api/v1/projects/demo/traffic/events')
@@ -70,31 +74,22 @@ describe('useServerTrafficEvents', () => {
     const firstHash = queryClient.getQueryCache().getAll()[0]!.queryHash
 
     now += 1000
-    rerender({ filters })
+    rerender({ filters, enabled: true })
     now += 1000
-    rerender({ filters: { ...filters } })
+    rerender({ filters: { ...filters }, enabled: true })
 
     expect(result.current.isSuccess).toBe(true)
     expect(result.current.isFetching).toBe(false)
     expect(queryClient.getQueryCache().getAll().map(query => query.queryHash)).toEqual([firstHash])
     expect(requests).toHaveLength(1)
-  })
-
-  test('fetches and caches a new window when sinceMinutes changes', async () => {
-    const { result, rerender } = renderHook(
-      ({ filters }) => useServerTrafficEvents('demo', filters),
-      { wrapper: Wrapper, initialProps: { filters } },
-    )
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(requests).toHaveLength(1)
 
     now += 1000
-    rerender({ filters: { ...filters, sinceMinutes: 1440 } })
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    rerender({ filters: { ...filters, sinceMinutes: 1440 }, enabled: true })
+    await waitForState(() => expect(result.current.isSuccess).toBe(true))
 
     expect(result.current.data).toEqual(response)
     expect(requests.map(request => request.searchParams.get('since'))).toEqual([
-      '2026-08-25T00:00:00.000Z', '2026-08-31T00:00:01.000Z',
+      '2026-08-25T00:00:00.000Z', '2026-08-31T00:00:03.000Z',
     ])
     expect(queryClient.getQueryCache().getAll()).toHaveLength(2)
   })
@@ -108,7 +103,7 @@ describe('useServerTrafficEvents', () => {
       ({ filters }) => useServerTrafficEvents('demo', filters),
       { wrapper: Wrapper, initialProps: { filters: { ...filters, kind: 'ai-user-fetch,ai-referral', range, limit: 5000 } } },
     )
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    await waitForState(() => expect(result.current.isSuccess).toBe(true))
     expect(Object.fromEntries(requests[0]!.searchParams)).toEqual({
       kind: 'ai-user-fetch,ai-referral', sourceId: 'abc',
       since: '2026-08-30T05:00:00.000Z', until: '2026-08-30T05:00:00.000Z',
@@ -121,12 +116,6 @@ describe('useServerTrafficEvents', () => {
     expect(result.current.isFetching).toBe(false)
     expect(requests).toHaveLength(1)
     expect(queryClient.getQueryCache().getAll()).toHaveLength(1)
-  })
-
-  test('a disabled query never fetches', async () => {
-    renderHook(() => useServerTrafficEvents('demo', filters, { enabled: false }), { wrapper: Wrapper })
-    await new Promise(resolve => setTimeout(resolve, 20))
-    expect(requests).toHaveLength(0)
   })
 
   test('keeps previous data across window changes only when callers opt in', async () => {
@@ -144,13 +133,13 @@ describe('useServerTrafficEvents', () => {
       ({ sinceMinutes }) => useServerTrafficEvents('demo', { ...filters, sinceMinutes }),
       { wrapper: Wrapper, initialProps: { sinceMinutes: 10080 } },
     )
-    await waitFor(() => expect(plain.result.current.isSuccess).toBe(true))
+    await waitForState(() => expect(plain.result.current.isSuccess).toBe(true))
     plain.rerender({ sinceMinutes: 1440 })
-    await waitFor(() => expect(releaseSecond).toBeTypeOf('function'))
+    await waitForState(() => expect(releaseSecond).toBeTypeOf('function'))
     expect(plain.result.current.isPlaceholderData).toBe(false)
     expect(plain.result.current.data).toBeUndefined()
     releaseSecond!(jsonResponse(response))
-    await waitFor(() => expect(plain.result.current.isSuccess).toBe(true))
+    await waitForState(() => expect(plain.result.current.isSuccess).toBe(true))
     plain.unmount()
 
     // Opt-in: Activity history dims previous data in place while loading the new window.
@@ -161,12 +150,12 @@ describe('useServerTrafficEvents', () => {
       ({ sinceMinutes }) => useServerTrafficEvents('demo', { ...filters, sinceMinutes }, { keepPreviousData: true }),
       { wrapper: Wrapper, initialProps: { sinceMinutes: 10080 } },
     )
-    await waitFor(() => expect(sticky.result.current.isSuccess).toBe(true))
+    await waitForState(() => expect(sticky.result.current.isSuccess).toBe(true))
     sticky.rerender({ sinceMinutes: 1440 })
-    await waitFor(() => expect(releaseSecond).toBeTypeOf('function'))
+    await waitForState(() => expect(releaseSecond).toBeTypeOf('function'))
     expect(sticky.result.current.isPlaceholderData).toBe(true)
     expect(sticky.result.current.data).toEqual(response)
     releaseSecond!(jsonResponse(response))
-    await waitFor(() => expect(sticky.result.current.isPlaceholderData).toBe(false))
+    await waitForState(() => expect(sticky.result.current.isPlaceholderData).toBe(false))
   })
 })

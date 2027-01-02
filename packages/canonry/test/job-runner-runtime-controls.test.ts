@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import type {
@@ -12,7 +9,8 @@ import type {
   RawQueryResult,
   TrackedQueryInput,
 } from '@canonry/canonry-contracts'
-import { createClient, queries, migrate, projects, querySnapshots, runs, usageCounters } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { createClient, queries, projects, querySnapshots, runs, usageCounters } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { resetSharedProviderExecutionGates } from '../src/provider-execution-gate.js'
@@ -22,15 +20,6 @@ import { getCurrentUsageDay, reserveDailyQueryQuota } from '../src/usage-quota.j
 beforeEach(() => {
   resetSharedProviderExecutionGates()
 })
-
-function createTempDb(prefix: string) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
-  return { db, tmpDir }
-}
 
 function buildAdapter(overrides?: Partial<ProviderAdapter>): ProviderAdapter {
   return {
@@ -103,7 +92,7 @@ function seedRunFixture(db: ReturnType<typeof createClient>, queryCount: number)
 }
 
 test('JobRunner ignores previous-day usage when enforcing maxRequestsPerDay', async () => {
-  const { db } = createTempDb('canonry-job-runner-quota-')
+  const db = createSchemaFixture()
   const { projectId, runId, now } = seedRunFixture(db, 1)
 
   const previousDay = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
@@ -137,7 +126,7 @@ test('JobRunner ignores previous-day usage when enforcing maxRequestsPerDay', as
 })
 
 test('JobRunner honors capacity reserved by another run in the shared quota bucket', async () => {
-  const { db } = createTempDb('canonry-job-runner-shared-quota-')
+  const db = createSchemaFixture()
   const { projectId, runId } = seedRunFixture(db, 1)
   const period = getCurrentUsageDay()
   expect(reserveDailyQueryQuota(db, { scope: `${projectId}:gemini`, period, count: 1, limit: 1 }).reserved).toBe(true)
@@ -153,7 +142,7 @@ test('JobRunner honors capacity reserved by another run in the shared quota buck
 })
 
 test('JobRunner honors per-provider maxConcurrency for API providers', async () => {
-  const { db } = createTempDb('canonry-job-runner-concurrency-')
+  const db = createSchemaFixture()
   const { projectId, runId } = seedRunFixture(db, 3)
 
   let inFlight = 0
@@ -193,7 +182,7 @@ test('JobRunner honors per-provider maxConcurrency for API providers', async () 
 })
 
 test('JobRunner stops dispatching new work after a run is cancelled', async () => {
-  const { db } = createTempDb('canonry-job-runner-cancel-')
+  const db = createSchemaFixture()
   const { projectId, runId } = seedRunFixture(db, 2)
 
   let callCount = 0
@@ -253,7 +242,7 @@ test('JobRunner stops dispatching new work after a run is cancelled', async () =
 })
 
 test('JobRunner does not insert a snapshot when cancellation lands during cited URL resolution', async () => {
-  const { db } = createTempDb('canonry-job-runner-cited-url-cancel-')
+  const db = createSchemaFixture()
   const { projectId, runId } = seedRunFixture(db, 1)
   let releaseRedirect: (() => void) | undefined
   const redirectStarted = new Promise<void>((resolve) => { releaseRedirect = resolve })

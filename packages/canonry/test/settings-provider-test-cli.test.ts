@@ -1,13 +1,11 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { Console } from 'node:console'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderConnectionTestResultDto } from '@canonry/canonry-contracts'
 
 const mockTestProvider = vi.fn<(name: string) => Promise<ProviderConnectionTestResultDto>>()
 
-vi.mock('../src/client.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/client.js')>()),
-  createApiClient: () => ({ testProvider: mockTestProvider }),
-}))
+mockApiClient(() => ({ testProvider: mockTestProvider }))
 
 const { runCli } = await import('../src/cli.js')
 

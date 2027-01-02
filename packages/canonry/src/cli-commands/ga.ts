@@ -94,9 +94,9 @@ export const GA_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async (input) => {
       const { gaSync } = await import('../commands/ga.js')
-      const project = requireProject(input, 'ga.sync', 'canonry ga sync <project> [--days 30] [--only traffic|ai|social|search-landing] [--format json]')
-      const daysStr = getString(input.values, 'days')
-      const days = daysStr ? parseInt(daysStr, 10) : undefined
+      const usage = 'canonry ga sync <project> [--days 30] [--only traffic|ai|social|search-landing] [--format json]'
+      const project = requireProject(input, 'ga.sync', usage)
+      const days = parseIntegerOption(input, 'days', { command: 'ga.sync', usage, message: '--days must be an integer' })
       const only = getString(input.values, 'only')
       await gaSync(project, {
         days,
@@ -117,13 +117,13 @@ export const GA_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async (input) => {
       const { gaMeasurementAnalysis } = await import('../commands/ga.js')
-      const project = requireProject(input, 'ga.measurement-analysis', 'canonry ga measurement-analysis <project> [--window 30d|60d|90d] [--format json]')
-      const limitValue = getString(input.values, 'limit')
+      const usage = 'canonry ga measurement-analysis <project> [--window 30d|60d|90d] [--host-scope marketing|all] [--path-prefix /path] [--limit 100] [--format json]'
+      const project = requireProject(input, 'ga.measurement-analysis', usage)
       await gaMeasurementAnalysis(project, {
         window: getString(input.values, 'window'),
         hostScope: getString(input.values, 'host-scope'),
         pathPrefix: getString(input.values, 'path-prefix'),
-        limit: limitValue ? parseInt(limitValue, 10) : undefined,
+        limit: parseIntegerOption(input, 'limit', { command: 'ga.measurement-analysis', usage, message: '--limit must be an integer' }),
         format: input.format,
       })
     },
@@ -159,9 +159,9 @@ export const GA_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async (input) => {
       const { gaTraffic } = await import('../commands/ga.js')
-      const project = requireProject(input, 'ga.traffic', `canonry ga traffic <project> [--limit 50] ${RANGE_USAGE} [--format json]`)
-      const limitStr = getString(input.values, 'limit')
-      const limit = limitStr ? parseInt(limitStr, 10) : undefined
+      const usage = `canonry ga traffic <project> [--limit 50] ${RANGE_USAGE} [--format json]`
+      const project = requireProject(input, 'ga.traffic', usage)
+      const limit = parseIntegerOption(input, 'limit', { command: 'ga.traffic', usage, message: '--limit must be an integer' })
       await gaTraffic(project, {
         limit,
         ...rangeValues(input.values),

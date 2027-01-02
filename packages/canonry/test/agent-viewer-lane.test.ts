@@ -6,7 +6,7 @@
  * none of that: their own conversation, the viewer's own authority on every
  * tool call, read tools only, and nothing that spends on a live provider read.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -14,10 +14,10 @@ import crypto from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq, like } from 'drizzle-orm'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
-import { agentSessions, apiKeys, createClient, migrate, projects, users, type DatabaseClient } from '@canonry/canonry-db'
-import { AppError, MemorySources } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentSessions, apiKeys, projects, users, type DatabaseClient } from '@canonry/canonry-db'
+import { AppError, describeError, MemorySources } from '@canonry/canonry-contracts'
 import { hashUserPassword, type AuthPrincipal } from '@canonry/canonry-api-routes'
-import { resolveAgentAllowViewers } from '../src/agent-config.js'
 import { createServer } from '../src/server.js'
 import { registerAgentRoutes } from '../src/agent/agent-routes.js'
 import { AERO_MANAGED_SWEEP_MCP_TOOLS } from '../src/agent/mcp-to-agent-tool.js'
@@ -112,28 +112,23 @@ async function reachableToolNames(tools: AgentTool[]): Promise<string[]> {
   return [...names]
 }
 
-describe('resolveAgentAllowViewers', () => {
-  it.each([
-    [{}, undefined, false],
-    [{}, true, true],
-    [{}, false, false],
-    [{ CANONRY_AGENT_ALLOW_VIEWERS: '1' }, undefined, true],
-    [{ CANONRY_AGENT_ALLOW_VIEWERS: 'true' }, false, true],
-    [{ CANONRY_AGENT_ALLOW_VIEWERS: '0' }, true, false],
-  ] as const)('env %j, config %s -> %s', (env, allowViewers, expected) => {
-    expect(resolveAgentAllowViewers(env as NodeJS.ProcessEnv, config({ agent: { allowViewers } }))).toBe(expected)
-  })
+it('trims old turns whole, never splitting a tool call from its result', () => {
+  const turn = [{ role: 'user' }, { role: 'assistant' }, { role: 'toolResult' }, { role: 'assistant' }]
+  const long = Array.from({ length: 20 }, () => turn).flat()
+  const trimmed = trimViewerTranscript(long)
+
+  expect(trimmed.length).toBeLessThanOrEqual(MAX_VIEWER_MESSAGES)
+  expect(trimmed[0]!.role).toBe('user')
+  expect(trimmed).toEqual(long.slice(long.length - trimmed.length))
+  expect(trimViewerTranscript(turn)).toBe(turn)
 })
 
 describe('ViewerAeroSessions', () => {
-  let tmpDir: string
   let db: DatabaseClient
   let project: { id: string; name: string }
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-viewer-aero-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     project = seedProject(db)
     seedViewer(db, 'viewer-a')
     seedViewer(db, 'viewer-b')
@@ -141,20 +136,44 @@ describe('ViewerAeroSessions', () => {
   })
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    vi.unstubAllEnvs()
+    db.$client.close()
   })
 
   function sessions(managedSweeps = false) {
     return new ViewerAeroSessions({ db, config: config(), selfApiUrl: ORIGIN, managedSweeps })
   }
 
-  it('runs each turn on a read-only key delegated to the viewer, deleted when the turn ends', async () => {
+  it('starts with a private prompt and bounded tools, then revokes the delegated read key', async () => {
+    vi.stubEnv('AERO_SYSTEM_PROMPT_APPEND', 'operator-only instruction')
     const lane = sessions()
     const turn = await lane.acquireForTurn(project, 'viewer-a')
     const keys = db.select().from(apiKeys).where(like(apiKeys.name, `${VIEWER_AERO_KEY_PREFIX}%`)).all()
 
     expect(keys).toHaveLength(1)
     expect(keys[0]).toMatchObject({ delegatedUserId: 'viewer-a', scopes: ['read'], revokedAt: null })
+
+    const initial = turn.agent.state.tools.map(tool => tool.name)
+
+    // Toolkits load on demand, so the first request is small.
+    expect(initial).toContain('aero_load_toolkit')
+    expect(initial.length).toBeLessThan(MAX_VISIBLE_TOOLS)
+    // This project has no plan, so the Simple shape pins the visibility report.
+    expect(initial).toContain('canonry_visibility_report')
+    expect(turn.agent.state.systemPrompt).toContain('a Simple project')
+    expect(aeroTurnStatus(turn.agent)).toMatchObject({ limits: { maxToolCalls: 30, timeoutMs: 180_000 } })
+
+    expect(turn.agent.state.systemPrompt).toContain(VIEWER_AERO_PROMPT.trim())
+    expect(turn.agent.state.systemPrompt).not.toContain(OPERATOR_SECRET)
+    // Only the leading system message that carries the prompt; no conversation turns.
+    expect(turn.agent.state.messages.filter(message => message.role !== 'system')).toEqual([])
+    expect(lane.transcript(project.name, 'viewer-a')).toEqual([])
+    expect(turn.agent.state.systemPrompt).not.toContain('operator-only instruction')
+
+    const reachable = await reachableToolNames(turn.agent.state.tools)
+    const operatorOnly = canonryMcpTools.filter(t => t.tier === 'agent' || t.requiresOperator).map(t => t.name)
+    expect(operatorOnly.length).toBeGreaterThan(0)
+    for (const name of operatorOnly) expect(reachable).not.toContain(name)
 
     turn.release()
     expect(db.select().from(apiKeys).where(eq(apiKeys.id, keys[0]!.id)).all()).toEqual([])
@@ -174,32 +193,6 @@ describe('ViewerAeroSessions', () => {
     expect(names).toContain('canonry_sentiment')
     expect(names).toContain('canonry_sentiment_evidence')
     expect(names).toContain('canonry_sentiment_compare')
-  })
-
-  it('keeps the viewer catalog under the function limit, with the project-shape tools visible from the start', async () => {
-    const turn = await sessions().acquireForTurn(project, 'viewer-a')
-    turn.release()
-    const names = turn.agent.state.tools.map(tool => tool.name)
-
-    // Toolkits load on demand, so the first request is small.
-    expect(names).toContain('aero_load_toolkit')
-    expect(names.length).toBeLessThan(MAX_VISIBLE_TOOLS)
-    // This project has no plan, so the Simple shape pins the visibility report.
-    expect(names).toContain('canonry_visibility_report')
-    expect(turn.agent.state.systemPrompt).toContain('a Simple project')
-    expect(aeroTurnStatus(turn.agent)).toMatchObject({ limits: { maxToolCalls: 30, timeoutMs: 180_000 } })
-  })
-
-  it('never puts the operator memory in the prompt', async () => {
-    const lane = sessions()
-    const turn = await lane.acquireForTurn(project, 'viewer-a')
-    turn.release()
-
-    expect(turn.agent.state.systemPrompt).toContain(VIEWER_AERO_PROMPT.trim())
-    expect(turn.agent.state.systemPrompt).not.toContain(OPERATOR_SECRET)
-    // Only the leading system message that carries the prompt; no conversation turns.
-    expect(turn.agent.state.messages.filter(message => message.role !== 'system')).toEqual([])
-    expect(lane.transcript(project.name, 'viewer-a')).toEqual([])
   })
 
   it('keeps one conversation per viewer, and a reset touches only its own', async () => {
@@ -239,31 +232,10 @@ describe('ViewerAeroSessions', () => {
     const lane = new ViewerAeroSessions({ db, config: config(), selfApiUrl: ORIGIN, now: () => clock })
     for (let i = 0; i < VIEWER_AERO_DAILY_TURN_LIMIT; i++) (await lane.acquireForTurn(project, 'viewer-a')).release()
 
-    await expect(lane.acquireForTurn(project, 'viewer-a')).rejects.toMatchObject({ statusCode: 429 })
+    await expect(lane.acquireForTurn(project, 'viewer-a')).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED', statusCode: 429 })
     ;(await lane.acquireForTurn(project, 'viewer-b')).release()
     clock = Date.parse('2026-09-24T00:00:01Z')
     ;(await lane.acquireForTurn(project, 'viewer-a')).release()
-  })
-
-  it('trims old turns whole, never splitting a tool call from its result', () => {
-    const turn = [{ role: 'user' }, { role: 'assistant' }, { role: 'toolResult' }, { role: 'assistant' }]
-    const long = Array.from({ length: 20 }, () => turn).flat()
-    const trimmed = trimViewerTranscript(long)
-
-    expect(trimmed.length).toBeLessThanOrEqual(MAX_VIEWER_MESSAGES)
-    expect(trimmed[0]!.role).toBe('user')
-    expect(trimmed).toEqual(long.slice(long.length - trimmed.length))
-    expect(trimViewerTranscript(turn)).toBe(turn)
-  })
-
-  it('drops tools that only ever answer an operator', async () => {
-    const turn = await sessions().acquireForTurn(project, 'viewer-a')
-    const names = await reachableToolNames(turn.agent.state.tools)
-    turn.release()
-
-    const operatorOnly = canonryMcpTools.filter(t => t.tier === 'agent' || t.requiresOperator).map(t => t.name)
-    expect(operatorOnly.length).toBeGreaterThan(0)
-    for (const name of operatorOnly) expect(names).not.toContain(name)
   })
 
   it('removes keys a crash left behind when it starts, and only those', () => {
@@ -290,23 +262,9 @@ describe('ViewerAeroSessions', () => {
     expect(db.select().from(apiKeys).where(eq(apiKeys.id, 'orphan')).all()).toEqual([])
     expect(db.select().from(apiKeys).where(eq(apiKeys.id, 'operator-named-alike')).all()).toHaveLength(1)
   })
-
-  it('leaves the operator\'s prompt extras out of a viewer\'s prompt', async () => {
-    const previous = process.env.AERO_SYSTEM_PROMPT_APPEND
-    process.env.AERO_SYSTEM_PROMPT_APPEND = 'operator-only instruction'
-    try {
-      const turn = await sessions().acquireForTurn(project, 'viewer-a')
-      turn.release()
-      expect(turn.agent.state.systemPrompt).not.toContain('operator-only instruction')
-    } finally {
-      if (previous === undefined) delete process.env.AERO_SYSTEM_PROMPT_APPEND
-      else process.env.AERO_SYSTEM_PROMPT_APPEND = previous
-    }
-  })
 })
 
 describe('agent routes with viewers allowed', () => {
-  let tmpDir: string
   let db: DatabaseClient
   let app: FastifyInstance
   let principal: AuthPrincipal | undefined
@@ -317,9 +275,7 @@ describe('agent routes with viewers allowed', () => {
   }
 
   beforeEach(async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-viewer-aero-routes-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     const project = seedProject(db)
     seedViewer(db, 'viewer-a')
     seedOperatorAero(db, project.id)
@@ -327,7 +283,7 @@ describe('agent routes with viewers allowed', () => {
     app = Fastify()
     app.setErrorHandler((error, _req, reply) => {
       if (error instanceof AppError) return reply.status(error.statusCode).send(error.toJSON())
-      return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: error.message } })
+      return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: describeError(error) } })
     })
     app.addHook('onRequest', async (request) => {
       request.principal = principal
@@ -335,7 +291,7 @@ describe('agent routes with viewers allowed', () => {
     registerAgentRoutes(app, {
       db,
       sessionRegistry: new SessionRegistry({ db, client: {} as unknown as ApiClient, config: config() }),
-      viewerSessions: (lane = new ViewerAeroSessions({ db, config: config(), selfApiUrl: ORIGIN })),
+      viewerSessions: (lane = new ViewerAeroSessions({ db, config: config(), selfApiUrl: ORIGIN, now: () => Date.UTC(2026, 8, 23) })),
     })
     await app.ready()
   })
@@ -343,56 +299,69 @@ describe('agent routes with viewers allowed', () => {
   afterEach(async () => {
     principal = undefined
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
-  it('gives a viewer their own empty conversation, never the operator one', async () => {
+  /** An answer with every field that names the model, its cost or the provider account. */
+  const providerAnswer = {
+    role: 'assistant', content: [{ type: 'text', text: 'Mentioned in 3 of 4 answers.' }], api: 'openai-completions', provider: 'deepinfra',
+    model: 'secret-model-id', responseId: 'resp_1', usage: { cost: { total: 0.01 } }, errorMessage: 'org org-123 rate limited', stopReason: 'stop', timestamp: 3,
+    // Fields pi-ai 0.83+ adds: the model that actually served, provider diagnostics, thinking level, raw stop reason.
+    responseModel: 'secret-served-model', diagnostics: [{ note: 'secret-diagnostic' }], providerThinkingLevel: 'secret-level', rawStopReason: 'secret-raw-stop',
+    // pi-agent-core 1.0 stamps the thinking level the loop requested on every answer.
+    thinkingLevel: 'secret-requested-reasoning',
+  }
+  const PROVENANCE = ['secret-model-id', 'deepinfra', 'openai-completions', 'resp_1', 'cost', 'org-123', 'secret-served-model', 'secret-diagnostic', 'secret-level', 'secret-raw-stop', 'secret-requested-reasoning']
+
+  it('keeps a private transcript through two turns in the same millisecond and a viewer reset', async () => {
     principal = viewer
-    const res = await app.inject({ method: 'GET', url: '/projects/acme/agent/transcript' })
+    const url = '/projects/acme/agent/transcript'
+    const read = async () => {
+      const res = await app.inject({ method: 'GET', url })
+      expect(res.statusCode).toBe(200)
+      expect(res.body).not.toContain(OPERATOR_SECRET)
+      return res
+    }
+    expect((await read()).json()).toMatchObject({ messages: [], conversationId: null, modelProvider: null, modelId: null, updatedAt: null })
 
-    expect(res.statusCode).toBe(200)
-    expect(res.json()).toMatchObject({ messages: [], conversationId: null, modelProvider: null, modelId: null, updatedAt: null })
-    expect(res.body).not.toContain(OPERATOR_SECRET)
-  })
-
-  it('hides which model answered, what it cost, and tool details from a viewer', async () => {
     const turn = await lane.acquireForTurn({ id: 'proj_acme', name: 'acme' }, 'viewer-a')
     turn.agent.state.messages = [
       { role: 'user', content: 'how are we doing?', timestamp: 1 },
       { role: 'toolResult', toolCallId: 't1', toolName: 'canonry_project_overview', content: [{ type: 'text', text: 'ok' }], details: { big: 'payload' }, isError: false, timestamp: 2 },
-      {
-        role: 'assistant', content: [{ type: 'text', text: 'Mentioned in 3 of 4 answers.' }], api: 'openai-completions', provider: 'deepinfra',
-        model: 'secret-model-id', responseId: 'resp_1', usage: { cost: { total: 0.01 } }, errorMessage: 'org org-123 rate limited', stopReason: 'stop', timestamp: 3,
-        // Fields pi-ai 0.83+ adds: the model that actually served, provider diagnostics, thinking level, raw stop reason.
-        responseModel: 'secret-served-model', diagnostics: [{ note: 'secret-diagnostic' }], providerThinkingLevel: 'secret-level', rawStopReason: 'secret-raw-stop',
-        // pi-agent-core 1.0 stamps the thinking level the loop requested on every answer.
-        thinkingLevel: 'secret-requested-reasoning',
-      },
+      providerAnswer,
     ] as never
     turn.release()
-    principal = viewer
-    const res = await app.inject({ method: 'GET', url: '/projects/acme/agent/transcript' })
-
-    expect(res.statusCode).toBe(200)
+    const res = await read()
     expect(res.body).toContain('Mentioned in 3 of 4 answers.')
-    for (const hidden of ['secret-model-id', 'deepinfra', 'openai-completions', 'resp_1', 'cost', 'org-123', 'payload', 'secret-served-model', 'secret-diagnostic', 'secret-level', 'secret-raw-stop', 'secret-requested-reasoning']) {
-      expect(res.body).not.toContain(hidden)
-    }
+    for (const hidden of [...PROVENANCE, 'payload']) expect(res.body).not.toContain(hidden)
+
+    expect(res.json().updatedAt).toBe('2026-09-23T00:00:00.000Z')
+    ;(await lane.acquireForTurn({ id: 'proj_acme', name: 'acme' }, 'viewer-a')).release()
+    expect((await read()).json().updatedAt).toBe('2026-09-23T00:00:00.001Z')
+
+    const reset = await app.inject({ method: 'DELETE', url })
+    expect(reset.statusCode).toBe(200)
+    expect(lane.transcript('acme', 'viewer-a')).toEqual([])
+    expect(db.select().from(agentSessions).get()!.messages).toContain(OPERATOR_SECRET)
   })
 
-  it('moves the viewer transcript updatedAt on every finished turn, so an overlapping tab cannot strand the bar', async () => {
+  it('streams a viewer the answer without the model, its cost or the provider account', async () => {
     principal = viewer
-    const read = async () => (await app.inject({ method: 'GET', url: '/projects/acme/agent/transcript' })).json() as { updatedAt: string | null }
-    expect((await read()).updatedAt).toBeNull()
+    const acquire = lane.acquireForTurn.bind(lane)
+    vi.spyOn(lane, 'acquireForTurn').mockImplementationOnce(async (...args) => {
+      const turn = await acquire(...args)
+      const listeners: Array<(event: never) => void> = []
+      turn.agent.subscribe = ((listener: (event: never) => void) => { listeners.push(listener); return () => {} }) as never
+      turn.agent.prompt = async () => {
+        for (const listener of listeners) listener({ type: 'message_end', message: providerAnswer } as never)
+      }
+      return turn
+    })
+    const res = await app.inject({ method: 'POST', url: '/projects/acme/agent/prompt', payload: { prompt: 'how are we doing?' } })
 
-    ;(await lane.acquireForTurn({ id: 'proj_acme', name: 'acme' }, 'viewer-a')).release()
-    const first = (await read()).updatedAt
-    ;(await lane.acquireForTurn({ id: 'proj_acme', name: 'acme' }, 'viewer-a')).release()
-    const second = (await read()).updatedAt
-
-    expect(first).not.toBeNull()
-    expect(second).not.toBeNull()
-    expect(second).not.toBe(first)
+    expect(res.headers['content-type']).toBe('text/event-stream')
+    expect(res.body).toContain('Mentioned in 3 of 4 answers.')
+    for (const hidden of PROVENANCE) expect(res.body).not.toContain(hidden)
   })
 
   it('refuses an overlong viewer question before any turn starts', async () => {
@@ -400,15 +369,7 @@ describe('agent routes with viewers allowed', () => {
     const res = await app.inject({ method: 'POST', url: '/projects/acme/agent/prompt', payload: { prompt: 'x'.repeat(4_001) } })
 
     expect(res.statusCode).toBe(400)
-  })
-
-  it('lets a viewer reset only their own conversation', async () => {
-    principal = viewer
-    const res = await app.inject({ method: 'DELETE', url: '/projects/acme/agent/transcript' })
-
-    expect(res.statusCode).toBe(200)
-    const [row] = db.select().from(agentSessions).all()
-    expect(row!.messages).toContain(OPERATOR_SECRET)
+    expect(res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: 'Keep questions under 4000 characters.' } })
   })
 
   it('validates a viewer prompt instead of refusing it', async () => {
@@ -416,6 +377,7 @@ describe('agent routes with viewers allowed', () => {
     const res = await app.inject({ method: 'POST', url: '/projects/acme/agent/prompt', payload: { prompt: '' } })
 
     expect(res.statusCode).toBe(400)
+    expect(res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
   })
 
   it.each([
@@ -428,7 +390,7 @@ describe('agent routes with viewers allowed', () => {
     const res = await app.inject({ method, url, ...(method === 'PUT' ? { payload: {} } : {}) })
 
     expect(res.statusCode).toBe(403)
-    expect((res.json() as { error: { message: string } }).error.message).toBe(ADMIN_ONLY)
+    expect(res.json()).toMatchObject({ error: { code: 'FORBIDDEN', message: ADMIN_ONLY } })
   })
 
   it('still refuses a read-only API key, which is not a viewer', async () => {
@@ -436,6 +398,7 @@ describe('agent routes with viewers allowed', () => {
     for (const [method, url] of [['GET', '/projects/acme/agent/transcript'], ['POST', '/projects/acme/agent/prompt']] as const) {
       const res = await app.inject({ method, url, ...(method === 'POST' ? { payload: { prompt: '' } } : {}) })
       expect(res.statusCode, `${method} ${url}`).toBe(403)
+      expect(res.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
     }
   })
 })
@@ -449,11 +412,13 @@ describe.each([
   let db: DatabaseClient
   let app: Awaited<ReturnType<typeof createServer>>
 
-  beforeEach(async () => {
+  beforeAll(async () => {
+    vi.stubEnv('CANONRY_AGENT_DISABLED', undefined)
+    vi.stubEnv('CANONRY_AGENT_ALLOW_VIEWERS', undefined)
+    vi.stubEnv('CANONRY_RESEARCH_ALLOW_VIEWERS', undefined)
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-viewer-aero-server-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     // A stand-in dashboard page, so the injected client config can be read.
     const assetsDir = path.join(tmpDir, 'assets')
@@ -482,8 +447,10 @@ describe.each([
     }).run()
   })
 
-  afterEach(async () => {
+  afterAll(async () => {
+    vi.unstubAllEnvs()
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
@@ -498,7 +465,7 @@ describe.each([
     return res.cookies.map(({ name, value }) => `${name}=${value}`).join('; ')
   }
 
-  it('serves the viewer lane only when the install opts in', async () => {
+  it('advertises and admits only opted-in viewers on the dashboard origin', async () => {
     const cookie = await signIn()
     const headers = { cookie, origin: ORIGIN, host: HOST }
     const transcript = await app.inject({ method: 'GET', url: '/api/v1/projects/acme/agent/transcript', headers })
@@ -507,22 +474,27 @@ describe.each([
 
     expect(transcript.statusCode).toBe(allowViewers ? 200 : 403)
     expect(prompt.statusCode).toBe(allowViewers ? 400 : 403)
+    if (!allowViewers) expect(transcript.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
+    expect(prompt.json()).toMatchObject({ error: { code: allowViewers ? 'VALIDATION_ERROR' : 'FORBIDDEN' } })
     expect(memory.statusCode).toBe(403)
-  })
+    expect(memory.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
 
-  it('refuses a viewer prompt from another site', async () => {
-    const cookie = await signIn()
-    const res = await app.inject({
+    const foreign = await app.inject({
       method: 'POST',
       url: '/api/v1/projects/acme/agent/prompt',
-      headers: { cookie, origin: 'https://attacker.example', host: HOST },
-      payload: { prompt: 'hello' },
+      headers: { ...headers, origin: 'https://attacker.example' },
+      payload: { prompt: '' },
     })
+    expect(foreign.statusCode).toBe(403)
+    expect(foreign.json()).toMatchObject({ error: { code: 'FORBIDDEN', message: 'Cross-origin request refused' } })
 
-    expect(res.statusCode).toBe(403)
-  })
+    const res = await app.inject({ method: 'GET', url: '/' })
+    const injected = res.body.match(/window\.__CANONRY_CONFIG__=(.*?)<\/script>/)?.[1] ?? ''
 
-  it('runs viewer tools with the viewer\'s authority, so the operator memory and history stay closed', async () => {
+    if (allowViewers) expect(injected).toContain('"agent":{"allowViewers":true}')
+    else expect(injected).not.toContain('allowViewers":true}')
+
+    // Even a direct call with this viewer's key cannot open the operator's history.
     const address = await app.listen({ port: 0, host: '127.0.0.1' })
     const viewerId = db.select().from(users).all().find(u => u.role === 'viewer')!.id
     const operatorProject = db.select().from(projects).all()[0]!
@@ -543,13 +515,5 @@ describe.each([
     const tools = buildViewerAeroTools(client, operatorProject.name)
     const overview = await tools.find(t => t.name === 'canonry_project_overview')!.execute('call', {})
     expect(JSON.stringify(overview.details)).toContain('acme')
-  })
-
-  it('advertises the opt-in to the dashboard only when it is on', async () => {
-    const res = await app.inject({ method: 'GET', url: '/' })
-    const injected = res.body.match(/window\.__CANONRY_CONFIG__=(.*?)<\/script>/)?.[1] ?? ''
-
-    if (allowViewers) expect(injected).toContain('"agent":{"allowViewers":true}')
-    else expect(injected).not.toContain('allowViewers":true}')
   })
 })

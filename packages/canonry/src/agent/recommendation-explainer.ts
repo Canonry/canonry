@@ -241,9 +241,9 @@ Do not invent facts beyond the supplied context. Be specific and dense.`
 /**
  * Render the brief context. Reuses the recommendation context block and appends
  * the winnabilityClass + winnability signal so the model can ground "why winnable"
- * in the deterministic gate. Exported for unit tests.
+ * in the deterministic gate.
  */
-export function buildBriefPrompt(input: {
+function buildBriefPrompt(input: {
   projectName: string
   canonicalDomain: string
   recommendation: ContentTargetRowDto

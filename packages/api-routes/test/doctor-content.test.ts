@@ -1,12 +1,8 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import crypto from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   queries,
   runs,
@@ -28,19 +24,16 @@ import type { DoctorContext, ProjectInfo } from '../src/doctor/types.js'
 const check = CONTENT_CHECK_BY_ID['content.winnability.coverage']!
 
 describe('content.winnability.coverage', () => {
-  let tmpDir: string
   let db: DatabaseClient
   let project: ProjectInfo
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-content-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     project = seedProject(db)
   })
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   it('skips without project context', async () => {

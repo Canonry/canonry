@@ -1,13 +1,11 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   queries as queriesTable,
   competitors,
@@ -26,7 +24,6 @@ import { apiRoutes } from '../src/index.js'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   queryId: string
 }
@@ -37,10 +34,11 @@ function seedRun(db: Ctx['db'], projectId: string, queryId: string, opts: {
   trigger: 'manual' | 'probe'
   mentioned: boolean
   cited: boolean
+  status?: 'completed' | 'failed'
 }) {
   const runId = crypto.randomUUID()
   db.insert(runs).values({
-    id: runId, projectId, kind: 'answer-visibility', status: 'completed',
+    id: runId, projectId, kind: 'answer-visibility', status: opts.status ?? 'completed',
     trigger: opts.trigger, createdAt: opts.createdAt, finishedAt: opts.createdAt,
   }).run()
   db.insert(querySnapshots).values({
@@ -54,10 +52,8 @@ function seedRun(db: Ctx['db'], projectId: string, queryId: string, opts: {
   }).run()
 }
 
-beforeEach(async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vis-compare-route-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
@@ -77,29 +73,27 @@ beforeEach(async () => {
   // June: one real run (mentioned) + one PROBE run (NOT mentioned) — the probe must be excluded.
   seedRun(db, projectId, queryId, { createdAt: '2026-06-10T12:00:00.000Z', trigger: 'manual', mentioned: true, cited: true })
   seedRun(db, projectId, queryId, { createdAt: '2026-06-11T12:00:00.000Z', trigger: 'probe', mentioned: false, cited: false })
+  // A failed sweep keeps the answers it saved, but it is not one of the month's sweeps.
+  seedRun(db, projectId, queryId, { createdAt: '2026-06-12T12:00:00.000Z', trigger: 'manual', mentioned: false, cited: false, status: 'failed' })
 
-  ctx = { app, db, tmpDir, projectId, queryId }
+  ctx = { app, db, projectId, queryId }
 })
 
-afterEach(async () => {
-  await ctx.app.close()
-  ctx.db.$client.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ctx)
 
 const get = (url: string) => ctx.app.inject({ method: 'GET', url })
 
 describe('GET /visibility-compare', () => {
-  it('excludes probe runs from the compared counts', async () => {
+  it('excludes probe and failed runs from the compared counts', async () => {
     const res = await get('/api/v1/projects/cmp/visibility-compare?from=2026-05&to=2026-06')
     expect(res.statusCode).toBe(200)
     const dto = JSON.parse(res.payload)
     const mentionRate = dto.metrics.find((m: { key: string }) => m.key === 'mention-rate')
-    // June has 1 real (mentioned) + 1 probe (not mentioned). If the probe leaked
-    // in, checked=2 and point=0.5. Probe excluded => checked=1, point=1.
+    // June has 1 real (mentioned) + 1 probe and 1 failed run (not mentioned). If either
+    // leaked in, checked=2 and point=0.5. Both excluded => checked=1, point=1.
     expect(mentionRate.to.denominator).toBe(1)
     expect(mentionRate.to.point).toBe(1)
-    expect(dto.to.runCount).toBe(1) // the probe run is not counted
+    expect(dto.to.runCount).toBe(1) // neither the probe nor the failed run is counted
   })
 
   it('counts a tracked shared host in Simple cited share only for a co-cited sibling', async () => {

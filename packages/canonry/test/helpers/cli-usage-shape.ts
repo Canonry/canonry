@@ -16,16 +16,7 @@ export interface UsageShape {
   oneOf: string[][]
 }
 
-/**
- * Read the positionals and required options from a usage line such as
- * `canonry x <project> --id <id> [--limit N]`: the command's own by default,
- * or another line written for the same command, such as one a refusal prints.
- * It reads one form. A usage with a form per line goes through `usageForms`:
- * read as one line, the second line's words counted as positionals and its
- * options as required in every form.
- */
-export function usageShape(spec: CliCommandSpec, usage: string = commandUsage(spec)): UsageShape {
-  if (usage.trim().includes('\n')) throw new Error(`usageShape reads one form; read each line of this usage with usageForms: ${usage}`)
+function usageShape(spec: CliCommandSpec, usage: string): UsageShape {
   const options = commandOptions(spec)
   let rest = usage.trim().replace(/^(?:canonry|cnry)\s+/, '')
   for (const segment of spec.path) rest = rest.replace(new RegExp(`^${segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*`), '')

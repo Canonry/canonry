@@ -35,6 +35,7 @@ export const runKindSchema = z.enum([
   'seo-sync',
   'social-monitor',
   'web-analytics-sync',
+  'social-stats-sync',
 ])
 export type RunKind = z.infer<typeof runKindSchema>
 export const RunKinds = runKindSchema.enum
@@ -463,7 +464,7 @@ export function parseRunError(raw: string | null | undefined): RunErrorDto | nul
     return parsed as RunErrorDto
   }
   // Legacy: { providerName: "[provider-X] msg..." }
-  const providers: Record<string, RunProviderErrorDto> = {}
+  const providers = Object.create(null) as Record<string, RunProviderErrorDto>
   for (const [name, val] of Object.entries(obj)) {
     providers[name] = parseProviderErrorMessage(typeof val === 'string' ? val : JSON.stringify(val))
   }
@@ -472,7 +473,7 @@ export function parseRunError(raw: string | null | undefined): RunErrorDto | nul
 
 /** Build a `RunErrorDto` from a map of provider → raw error message (the writer-side shape used in the job runner). */
 export function buildRunErrorFromMessages(messages: Iterable<readonly [string, string]>): RunErrorDto {
-  const providers: Record<string, RunProviderErrorDto> = {}
+  const providers = Object.create(null) as Record<string, RunProviderErrorDto>
   for (const [name, msg] of messages) {
     providers[name] = parseProviderErrorMessage(msg)
   }
@@ -487,7 +488,7 @@ export function buildRunErrorFromMessages(messages: Iterable<readonly [string, s
  * account, so the code has to be decided here rather than read back later.
  */
 export function buildProviderRunError(messages: Iterable<readonly [string, string]>): RunErrorDto {
-  const providers: Record<string, RunProviderErrorDto> = {}
+  const providers = Object.create(null) as Record<string, RunProviderErrorDto>
   for (const [name, msg] of messages) {
     providers[name] = { ...parseProviderErrorMessage(msg), code: classifyProviderErrorMessage(msg) }
   }
@@ -566,7 +567,7 @@ export const retrievedSourceSchema = z.object({
   title: z.string(),
   /** `search-result`: listed by one of the engine's searches. `page-read`: opened by the engine. */
   kind: z.enum(['search-result', 'page-read']),
-  /** The search that listed it; null for a page read. */
+  /** The search that listed it; null for a page read, or when one call ran several searches. */
   query: z.string().nullable(),
 })
 

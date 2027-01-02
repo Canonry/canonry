@@ -10,11 +10,8 @@ export function mockFetch(handler: (url: string, init?: RequestInit) => Response
   const realFetch = globalThis.fetch
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (input instanceof Request) {
-      const body = await input
-        .clone()
-        .text()
-        .then((t) => (t.length ? t : undefined))
-        .catch(() => undefined)
+      // SDK reads have no stream to clone or decode.
+      const body = input.body === null ? undefined : await input.clone().text().then(text => text || undefined).catch(() => undefined)
       const headersObj: Record<string, string> = {}
       input.headers.forEach((v, k) => {
         headersObj[k] = v

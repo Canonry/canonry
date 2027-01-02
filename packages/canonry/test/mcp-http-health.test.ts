@@ -57,29 +57,29 @@ it.each(['/', '/canonry/'])('reports hosted prerequisites and the exact instance
   expect(mcpHttpHealth(app, prefix, { ...hosted, publicUrl: 'https://tenant.example/different-prefix/' })).toEqual({
     status: 'available', hosted: { status: 'unavailable', reason: 'public-path-mismatch' },
   })
-})
-
-it.each([
-  [undefined, 'public-url-required'],
-  ['not-a-url', 'public-url-required'],
-  ['https://user:secret@tenant.example/canonry/', 'public-url-required'],
-  ['https://tenant.example/canonry/?key=secret', 'public-url-required'],
-  ['https://tenant.example/canonry/#secret', 'public-url-required'],
-  ['http://tenant.example/canonry/', 'https-required'],
-  ['https://localhost/canonry/', 'public-host-required'],
-  ['https://private.localhost/canonry/', 'public-host-required'],
-  ['https://private.local/canonry/', 'public-host-required'],
-  ['https://private/canonry/', 'public-host-required'],
-  ['https://127.0.0.1/canonry/', 'public-host-required'],
-  ['https://[::1]/canonry/', 'public-host-required'],
-  ['https://192.168.1.10/canonry/', 'public-host-required'],
-] as const)('does not advertise hosted readiness for %s', async (publicUrl, reason) => {
-  const app = Fastify()
-  onTestFinished(() => app.close())
-  mountTransport(app, '/canonry/api/v1')
-  await app.ready()
-  const actual = mcpHttpHealth(app, '/canonry/api/v1', { publicUrl, hasAccounts: true, authorizationPath: '/canonry/oauth/authorize' })
-  expect(actual).toEqual({ status: 'available', hosted: { status: 'unavailable', reason } })
+  // Only vary the URL on an otherwise ready instance. A missing OAuth route
+  // must not hide an unsafe URL, and the clean URL above is the control.
+  if (basePath === '/canonry/') {
+    for (const [publicUrl, reason] of [
+      [undefined, 'public-url-required'],
+      ['not-a-url', 'public-url-required'],
+      ['https://user:secret@tenant.example/canonry/', 'public-url-required'],
+      ['https://tenant.example/canonry/?key=secret', 'public-url-required'],
+      ['https://tenant.example/canonry/#secret', 'public-url-required'],
+      ['http://tenant.example/canonry/', 'https-required'],
+      ['https://localhost/canonry/', 'public-host-required'],
+      ['https://private.localhost/canonry/', 'public-host-required'],
+      ['https://private.local/canonry/', 'public-host-required'],
+      ['https://private/canonry/', 'public-host-required'],
+      ['https://127.0.0.1/canonry/', 'public-host-required'],
+      ['https://[::1]/canonry/', 'public-host-required'],
+      ['https://192.168.1.10/canonry/', 'public-host-required'],
+    ] as const) {
+      expect(mcpHttpHealth(app, prefix, { ...hosted, publicUrl }), publicUrl).toEqual({
+        status: 'available', hosted: { status: 'unavailable', reason },
+      })
+    }
+  }
 })
 
 it('offers the Canonry plugin only on a ready instance, with this workspace', async () => {

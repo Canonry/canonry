@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { agentSessions, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentSessions, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { buildAgentProvidersResponse } from '../src/agent/providers.js'
 import { describeAgentPin, resolveConfiguredAgentProvider, resolveSessionProviderAndModel } from '../src/agent/session.js'
 import { SessionRegistry } from '../src/agent/session-registry.js'
@@ -124,8 +125,7 @@ describe('SessionRegistry keeps the pin across turns', () => {
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-pin-'))
-    db = createClient(path.join(dir, 'data.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(dir, 'data.db'))
     const now = '2026-09-01T10:00:00.000Z'
     db.insert(projects).values({ id: 'demo', name: 'demo', displayName: 'demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   })
@@ -223,8 +223,7 @@ describe('a pin that cannot run fails early and by name', () => {
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-pin-fail-'))
-    db = createClient(path.join(dir, 'data.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(dir, 'data.db'))
     const now = '2026-09-01T10:00:00.000Z'
     db.insert(projects).values({ id: 'demo', name: 'demo', displayName: 'demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   })

@@ -1,72 +1,143 @@
-name: Publish Canonry 7.147.3 to MCP Registry
+name: Publish Canonry to MCP Registry
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        description: Exact version from the successful npm publication job
+        type: string
+        required: true
   workflow_dispatch:
+    inputs:
+      version:
+        description: Exact published npm latest version (major.minor.patch)
+        type: string
+        required: true
 
 permissions: {}
 
 concurrency:
-  group: mcp-registry-canonry-7.147.3
-  cancel-in-progress: false
+  group: mcp-registry-canonry
+  queue: max
 
 jobs:
   publish:
-    if: github.repository == 'Canonry/canonry' && github.ref == 'refs/heads/main'
+    # github context in a reusable workflow belongs to its caller.
+    if: >-
+      github.repository == 'Canonry/canonry' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && github.workflow_ref == 'Canonry/canonry/.github/workflows/publish.yml@refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && github.workflow_ref == 'Canonry/canonry/.github/workflows/publish-mcp-registry.yml@refs/heads/main'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 45
     permissions:
       id-token: write
     steps:
       - name: Publish the validated Canonry manifest
         shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          AUTOMATIC: ${{ github.event_name == 'push' }}
+          NPM_WAIT_SECONDS: 1800
         run: |
           set -euo pipefail
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           cd "$work"
+          stable='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if ! [[ "$VERSION" =~ $stable ]]; then
+            echo 'Expected a stable major.minor.patch version' >&2
+            exit 1
+          fi
+          # Scoped npm releases can take 8–13+ minutes to become publicly
+          # readable. Wait only on the successful automatic release path.
+          npm='https://registry.npmjs.org/@canonry%2Fcanonry'
+          tarball="https://registry.npmjs.org/@canonry/canonry/-/canonry-$VERSION.tgz"
           registry='https://registry.modelcontextprotocol.io'
-          entry="$registry/v0.1/servers/io.github.Canonry%2Fcanonry/versions/7.147.3"
-          check_entry() {
-            jq -e '.server.name == "io.github.Canonry/canonry"
-              and .server.version == "7.147.3"
-              and any(.server.packages[]; .identifier == "@canonry/canonry" and .version == "7.147.3")' "$1" > /dev/null
+          entry="$registry/v0.1/servers/io.github.Canonry%2Fcanonry/versions/$VERSION"
+          latest="$registry/v0.1/servers/io.github.Canonry%2Fcanonry/versions/latest"
+
+          superseded() {
+            echo "SUPERSEDED: $VERSION; $1"
+            if [[ "$AUTOMATIC" == true ]]; then exit 0; fi
+            exit 1
           }
-          status="$(curl -sS --max-time 20 -o existing.json -w '%{http_code}' "$entry")"
-          case "$status" in
-            200) check_entry existing.json; echo 'Already listed'; exit 0 ;;
-            404) ;;
-            *) echo "Registry lookup returned HTTP $status" >&2; exit 1 ;;
-          esac
+          newer_than_target() {
+            [[ "$1" != "$VERSION" && "$(printf '%s\n' "$VERSION" "$1" | sort -V | tail -1)" == "$1" ]]
+          }
+          check_npm_manifest() {
+            if ! jq -e --arg version "$VERSION" --arg tarball "$tarball" '
+              .name == "@canonry/canonry" and .version == $version
+              and .mcpName == "io.github.Canonry/canonry" and .license == "MIT"
+              and (.bin["canonry-mcp"] | type == "string" and length > 0)
+              and .dist.tarball == $tarball' "$1" >/dev/null; then
+              echo 'Invalid exact npm package metadata' >&2
+              exit 1
+            fi
+          }
+          check_npm_latest() {
+            curl -fsS --max-time 15 "$npm/latest" -o npm-latest.json || return 1
+            live="$(jq -er 'select(.name == "@canonry/canonry") | .version' npm-latest.json)" || exit 1
+            [[ "$live" =~ $stable ]] || { echo 'Invalid npm latest version' >&2; exit 1; }
+            if newer_than_target "$live"; then superseded "npm latest is $live"; fi
+            [[ "$live" == "$VERSION" ]] || return 1
+            check_npm_manifest npm-latest.json
+          }
+          check_npm_ready() {
+            check_npm_latest || return 1
+            curl -fsS --max-time 15 "$npm/$VERSION" -o npm-exact.json || return 1
+            check_npm_manifest npm-exact.json
+            [[ "$(curl -fsSI --max-time 10 -o /dev/null -w '%{http_code}' "$tarball")" == 200 ]]
+          }
+          SECONDS=0
+          until check_npm_ready; do
+            if [[ "$AUTOMATIC" != true ]] || (( SECONDS >= NPM_WAIT_SECONDS )); then
+              echo "::error::@canonry/canonry@$VERSION is not yet the publicly readable npm latest. Use this workflow's manual dispatch with the exact npm latest version once it is available."
+              exit 1
+            fi
+            echo "Waiting for public npm metadata and tarball for $VERSION (${SECONDS}s)"
+            sleep 10
+          done
 
-          curl -fsS --max-time 30 'https://registry.npmjs.org/@canonry%2Fcanonry/7.147.3' |
-            jq -e '.name == "@canonry/canonry" and .version == "7.147.3"
-              and .mcpName == "io.github.Canonry/canonry" and (.bin["canonry-mcp"] | type == "string")' > /dev/null
-          archive=mcp-publisher_linux_amd64.tar.gz
-          curl -fsSL --max-time 45 -o "$archive" "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.23/$archive"
-          echo "d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c  $archive" | sha256sum -c -
-          tar -xzf "$archive" mcp-publisher
+          # A second writer or older rerun may find Registry ahead of npm.
+          # Refuse publication rather than ever attempting to regress latest.
+          check_registry_latest() {
+            status="$(curl -sS --max-time 20 -o registry-latest.json -w '%{http_code}' "$latest")"
+            case "$status" in
+              200)
+                live="$(jq -er 'select(.server.name == "io.github.Canonry/canonry"
+                  and ._meta["io.modelcontextprotocol.registry/official"].status == "active"
+                  and ._meta["io.modelcontextprotocol.registry/official"].isLatest == true)
+                  | .server.version' registry-latest.json)"
+                [[ "$live" =~ $stable ]] || { echo 'Invalid Registry latest version' >&2; exit 1; }
+                if newer_than_target "$live"; then superseded "Registry latest is $live"; fi
+                ;;
+              404) ;;
+              *) echo "Registry latest lookup returned HTTP $status" >&2; exit 1 ;;
+            esac
+          }
+          check_registry_latest
 
-          cat > server.json <<'JSON'
+          jq --arg version "$VERSION" '.version = $version | .packages[0].version = $version' > server.json <<'JSON'
           {
             "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
             "name": "io.github.Canonry/canonry",
+            "description": "Find AI visibility gaps, check site and traffic evidence, and build briefs from the findings.",
             "title": "Canonry",
-            "version": "7.147.3",
-            "description": "Check which pages AI answers cite by location and which pages AI crawlers visited.",
             "repository": {
               "url": "https://github.com/Canonry/canonry",
               "source": "github",
               "subfolder": "packages/canonry"
             },
+            "version": "",
             "packages": [
               {
                 "registryType": "npm",
                 "identifier": "@canonry/canonry",
-                "version": "7.147.3",
+                "version": "",
+                "runtimeHint": "npx",
                 "transport": {
                   "type": "stdio"
                 },
-                "runtimeHint": "npx",
                 "runtimeArguments": [
                   {
                     "type": "named",
@@ -88,13 +159,48 @@ jobs:
                   }
                 ]
               }
-            ]
+            ],
+            "websiteUrl": "https://canonry.ai/open-source"
           }
           JSON
+          check_entry() {
+            jq -e --slurpfile manifest server.json '
+              .server.name == $manifest[0].name
+              and .server.version == $manifest[0].version
+              and .server.description == $manifest[0].description
+              and .server.title == $manifest[0].title
+              and .server.repository == $manifest[0].repository
+              and .server.websiteUrl == $manifest[0].websiteUrl
+              and .server.packages == $manifest[0].packages
+              and ((.server.remotes // []) | length == 0)
+              and ._meta["io.modelcontextprotocol.registry/official"].status == "active"
+              and ._meta["io.modelcontextprotocol.registry/official"].isLatest == true' "$1" > /dev/null
+          }
+          check_existing() {
+            status="$(curl -sS --max-time 20 -o existing.json -w '%{http_code}' "$entry")"
+            case "$status" in
+              200) check_entry existing.json; echo 'Already listed'; exit 0 ;;
+              404) ;;
+              *) echo "Registry lookup returned HTTP $status" >&2; exit 1 ;;
+            esac
+          }
+          check_existing
+
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl -fsSL --max-time 45 -o "$archive" "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.23/$archive"
+          echo "d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c  $archive" | sha256sum -c -
+          tar -xzf "$archive" mcp-publisher
           ./mcp-publisher validate
+          # Retry/manual dispatch share the same serialized publisher. Verify
+          # freshness again just before the write; never use a cached latest.
+          check_npm_latest
           ./mcp-publisher login github-oidc
+          check_registry_latest
+          check_existing
+          check_npm_latest
           ./mcp-publisher publish
           for attempt in 1 2 3 4 5; do
+            echo "Verifying Registry (attempt $attempt of 5)"
             if curl -fsS --max-time 15 "$entry" -o published.json && check_entry published.json; then
               echo "Verified $entry"
               exit 0

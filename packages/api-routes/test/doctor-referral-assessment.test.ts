@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, trafficSources, aiReferralEventsHourly, gaAiReferrals, gaTrafficSummaries } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, trafficSources, aiReferralEventsHourly, gaAiReferrals, gaTrafficSummaries } from '@canonry/canonry-db'
 import { ALL_CHECKS } from '../src/doctor/registry.js'
 import { runChecks } from '../src/doctor/runner.js'
 
@@ -15,7 +16,7 @@ describe('report.ai-referral-bursts doctor diagnostic', () => {
     db.insert(aiReferralEventsHourly).values({ projectId: 'project', sourceId: 'source', tsHour: date, product: 'ChatGPT', operator: 'OpenAI', sourceDomain: 'chatgpt.com', evidenceType: 'referer', landingPathNormalized: '/', status: 200, sessionsOrHits: 119, organicSessionsOrHits: 119, createdAt: date, updatedAt: date, ...overrides }).run()
   }
   beforeEach(() => {
-    db = createClient(':memory:'); migrate(db)
+    db = createTestDatabase();
     db.insert(projects).values({ ...project, country: 'US', language: 'en', createdAt: date, updatedAt: date }).run()
     db.insert(trafficSources).values({ id: 'source', projectId: 'project', sourceType: 'cloudflare', displayName: 'Source', status: 'connected', createdAt: date, updatedAt: date }).run()
     referral()

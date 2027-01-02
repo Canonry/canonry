@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildMeasurementExecutionIdentity,
   canonicalMeasurementExecutionIdentityJson,
+  parseStoredMeasurementExecutionIdentity,
 } from '../src/measurement-plan.js'
 
 const CHECKSUM = 'a'.repeat(64)
@@ -9,10 +10,13 @@ const CHECKSUM = 'a'.repeat(64)
 describe('measurement execution identity and retired model ids', () => {
   it('records the model that answers now, not the retired id a config still names', () => {
     const identity = buildMeasurementExecutionIdentity(
-      { providers: ['perplexity', 'openai'], models: { perplexity: 'sonar', openai: 'gpt-5.4' } },
+      { providers: ['perplexity', 'openai', '__proto__'], models: { perplexity: 'sonar', openai: 'gpt-5.4', ['__proto__']: 'custom-v2' } },
       CHECKSUM,
     )
-    expect(identity.models).toEqual({ openai: 'gpt-5.4', perplexity: 'fast' })
+    const stored = parseStoredMeasurementExecutionIdentity(JSON.stringify(identity))
+    expect(stored.models).toEqual({ openai: 'gpt-5.4', perplexity: 'fast', ['__proto__']: 'custom-v2' })
+    expect(() => parseStoredMeasurementExecutionIdentity({ ...stored, models: { ['__proto__']: 42 } }))
+      .toThrow('Stored measurement execution identity is invalid')
   })
 
   it('starts a new series when the engine behind a retired id changes', () => {

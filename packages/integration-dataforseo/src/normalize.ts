@@ -103,6 +103,14 @@ function provenance(request: SeoAdapterRequest, collectedAt: string, sourceUpdat
   }
 }
 
+function rankingDepth(requested: number, partial: boolean, deepest: number): number {
+  return partial ? Math.min(requested, deepest) : requested
+}
+
+function outranks(rank: number, incumbent: number | undefined): boolean {
+  return incumbent === undefined || rank < incumbent
+}
+
 /** Whether a result's host belongs to the target: the exact host, or any subdomain of a whole-domain target. */
 function hostBelongsTo(host: string, target: SeoTarget): boolean {
   const value = target.value.toLowerCase()
@@ -135,19 +143,20 @@ function marketRankings(rawResult: unknown, request: SeoAdapterRequest, collecte
   const sites = organic.map(item => ({ item, ...resultSite(item) }))
   // Results that name no site checked nothing either, so they never read as "not in the top N".
   if (!sites.some(site => site.host)) throw new Error('SEO provider returned no organic result with a known site.')
-  const depth = partial ? Math.min(search.depth, organic.reduce((deepest, item) => Math.max(deepest, item.rank_group!), 0)) : search.depth
+  const deepest = partial ? organic.reduce((prior, item) => Math.max(prior, item.rank_group!), 0) : 0
+  const depth = rankingDepth(search.depth, partial, deepest)
   let best: { rank: number; rankAbsolute: number | null; url: string | null } | null = null
   const competitorRanks = new Map<string, number>()
   const competitors = new Set(search.markets.flatMap(market => market.competitors))
   for (const { item, host, url } of sites) {
     if (!host) continue
     if (hostBelongsTo(host, target)) {
-      if (!best || item.rank_group! < best.rank) best = { rank: item.rank_group!, rankAbsolute: item.rank_absolute ?? null, url }
+      if (outranks(item.rank_group!, best?.rank)) best = { rank: item.rank_group!, rankAbsolute: item.rank_absolute ?? null, url }
       continue
     }
     const domain = registrableDomain(host)
     const seen = competitorRanks.get(domain)
-    if (domain && competitors.has(domain) && (seen === undefined || item.rank_group! < seen)) competitorRanks.set(domain, item.rank_group!)
+    if (domain && competitors.has(domain) && outranks(item.rank_group!, seen)) competitorRanks.set(domain, item.rank_group!)
   }
   const ranked = [...competitorRanks].map(([domain, rankOrganic]) => ({ domain, rankOrganic }))
     .sort((a, b) => a.rankOrganic - b.rankOrganic || compareText(a.domain, b.domain))

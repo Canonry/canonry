@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers, type RunStatus } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -33,9 +31,7 @@ import { apiRoutes } from '../src/index.js'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
-  bingRunIds: string[]
   answerVisibilityRunIds: string[]
   runningRunIds: string[]
   queuedRunId: string
@@ -47,9 +43,7 @@ const SEEDED_TOTAL = 27
 const ALL_STATUSES = Object.values(RunStatuses)
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-runs-filter-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 
@@ -74,10 +68,8 @@ function buildCtx(): Ctx {
   // unfiltered list returns only bing-inspect rows and zero
   // answer-visibility rows. The filter must surface the older
   // answer-visibility run anyway.
-  const bingRunIds: string[] = []
   for (let i = 0; i < 20; i++) {
     const id = crypto.randomUUID()
-    bingRunIds.push(id)
     const createdAt = new Date(now - i * 1_000).toISOString() // newer than the AV run
     db.insert(runs).values({
       id,
@@ -130,15 +122,22 @@ function buildCtx(): Ctx {
   const queuedRunId = seedStatusRun(RunStatuses.queued, 2_000)
   const failedRunId = seedStatusRun(RunStatuses.failed, 3_000)
 
-  return { app, db, tmpDir, projectId, bingRunIds, answerVisibilityRunIds, runningRunIds, queuedRunId, failedRunId }
+  return { app, db, projectId, answerVisibilityRunIds, runningRunIds, queuedRunId, failedRunId }
 }
 
 let ctx: Ctx
 
-beforeEach(() => { ctx = buildCtx() })
-afterEach(async () => {
+// The handlers only read. Roll back each test's seed overrides so the
+// routine-job and timestamp cases cannot change another filter's input.
+beforeAll(async () => {
+  ctx = buildCtx()
+  await ctx.app.ready()
+})
+beforeEach(() => { ctx.db.$client.exec('SAVEPOINT fixture') })
+afterEach(() => { ctx.db.$client.exec('ROLLBACK TO fixture; RELEASE fixture') })
+afterAll(async () => {
   await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+  ctx.db.$client.close()
 })
 
 async function get<T>(path: string): Promise<{ status: number; body: T }> {
@@ -438,6 +437,9 @@ describe('project run history time and source evidence', () => {
     const until = encodeURIComponent('2026-10-01T06:00:00+02:00')
     const capped = await get<Array<{ id: string }>>(`/api/v1/projects/runs-filter/runs?since=${since}&until=${until}&kind=traffic-sync&status=failed&limit=1`)
     expect(capped.body.map(run => run.id)).toEqual(['boundary'])
+
+    const malformed = await get('/api/v1/projects/runs-filter/runs?limit=1e2')
+    expect(malformed).toMatchObject({ status: 400, body: { error: { code: 'VALIDATION_ERROR' } } })
   })
 
   it('rejects invalid time input instead of returning unbounded history', async () => {

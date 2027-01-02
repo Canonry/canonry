@@ -150,3 +150,11 @@ export function usageCount(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0
   return Math.trunc(value)
 }
+
+/** For providers whose input total already includes cache reads and writes.
+ * Pass counts normalized with usageCount. An inconsistent cache split cannot
+ * make the amount billed at the uncached rate negative. */
+export function uncachedInputTokens(total: number, cached: number, written: number = 0): number {
+  const remaining = total - cached - written
+  return remaining > 0 ? remaining : 0
+}

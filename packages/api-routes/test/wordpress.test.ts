@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects } from '@canonry/canonry-db'
 import { WordpressApiError } from '@canonry/canonry-integration-wordpress'
 import { wordpressMediaDtoSchema, wordpressPageListDtoSchema, wordpressSchemaDeployResultDtoSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
@@ -14,8 +15,7 @@ import type { WordpressConnectionStore } from '../src/wordpress.js'
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wordpress-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const connections = new Map<string, {
     projectName: string

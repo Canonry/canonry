@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   computeGscPeriodComparison,
@@ -151,96 +152,42 @@ describe('computeGscPeriodComparison', () => {
     )).toBeNull()
   })
 
-  describe('non-additive metrics', () => {
-    /**
-     * CTR is the period's own clicks/impressions. A mean of the daily ratios
-     * would let a 1-impression day count as much as a 1000-impression day, and
-     * would not reconcile with the clicks and impressions shown beside it.
-     */
-    it('computes CTR from period totals, not as a mean of daily ratios', () => {
-      const result = computeGscPeriodComparison([
-        day('2026-03-01', 1, 1), // daily ctr 100%
-        day('2026-03-02', 0, 999), // daily ctr 0%
-        day('2026-03-03', 5, 100),
-        day('2026-03-04', 5, 100),
-      ])!
-      // Mean of daily ratios would be 50%. The true period CTR is 1/1000.
-      expect(result.prior.ctr).toBeCloseTo(1 / 1000, 10)
-      expect(result.trailing.ctr).toBeCloseTo(10 / 200, 10)
-      expect(result.prior.ctr).not.toBeCloseTo(0.5, 3)
-    })
-
-    it('weights position by impressions, matching the window total', () => {
-      const result = computeGscPeriodComparison([
-        day('2026-03-01', 0, 1, 1), // rank 1 on a single impression
-        day('2026-03-02', 0, 999, 51), // rank 51 on 999
-        day('2026-03-03', 0, 100, 10),
-        day('2026-03-04', 0, 100, 10),
-      ])!
-      // Unweighted mean would be 26. Weighted: (1*1 + 51*999)/1000 = 50.95
-      expect(result.prior.position).toBeCloseTo((1 * 1 + 51 * 999) / 1000, 10)
-      expect(result.prior.position).not.toBeCloseTo(26, 1)
-      expect(result.trailing.position).toBeCloseTo(10, 10)
-    })
-
-    it('excludes days with no position, and days with no impressions to weight by', () => {
-      const result = computeGscPeriodComparison([
-        day('2026-03-01', 0, 100, 20),
-        day('2026-03-02', 0, 0, 5), // no impressions: no weight
-        day('2026-03-03', 0, 100, null), // no property position at all
-        day('2026-03-04', 0, 100, 30),
-      ])!
-      expect(result.prior.position).toBe(20)
-      expect(result.trailing.position).toBe(30)
-    })
-
-    it('reports a null position when no day in the period carried one', () => {
-      const result = computeGscPeriodComparison([
-        day('2026-03-01', 1, 10, null), day('2026-03-02', 1, 10, null),
-        day('2026-03-03', 1, 10, 12), day('2026-03-04', 1, 10, 12),
-      ])!
-      expect(result.prior.position).toBeNull()
-      expect(result.change.position).toBeNull()
-      expect(result.trailing.position).toBe(12)
-    })
-  })
-
-  describe('baselines that cannot support a percentage', () => {
-    /**
-     * The whole point of the change: this must be RARE, but when the prior
-     * period is genuinely zero there is no percentage to state. Growth from
-     * nothing is not "+100%".
-     */
-    it('returns null rather than inventing a percentage from a zero baseline', () => {
-      const result = computeGscPeriodComparison([
-        day('2026-03-01', 0, 0), day('2026-03-02', 0, 0),
-        day('2026-03-03', 7, 70), day('2026-03-04', 7, 70),
-      ])!
-      expect(result.change.clicks).toBeNull()
-      expect(result.change.impressions).toBeNull()
-      expect(result.change.ctr).toBeNull()
-      // The figures themselves are still reported so a caller can say "new".
-      expect(result.trailing.clicks).toBe(14)
-      expect(result.prior.clicks).toBe(0)
-    })
-
-    it('reports an exact zero change as 0, not as null', () => {
-      const result = computeGscPeriodComparison([
-        day('2026-03-01', 3, 30), day('2026-03-02', 3, 30),
-        day('2026-03-03', 3, 30), day('2026-03-04', 3, 30),
-      ])!
-      expect(result.change.clicks).toBe(0)
-      expect(result.change.ctr).toBe(0)
-    })
-
-    it('reports a decline as a negative ratio', () => {
-      const result = computeGscPeriodComparison([
-        day('2026-03-01', 10, 100), day('2026-03-02', 10, 100),
-        day('2026-03-03', 5, 100), day('2026-03-04', 5, 100),
-      ])!
-      expect(result.change.clicks).toBe(-0.5)
-      expect(result.change.impressions).toBe(0)
-      expect(result.change.ctr).toBe(-0.5)
+  it('weights each exposed rank once and measures CTR over all impressions in that period', () => {
+    // Work from impressions and clicks on four days, with no weight for
+    // zero-traffic days or days that supplied no position.
+    const observation = fc.tuple(fc.nat(20), fc.nat(4), fc.option(fc.integer({ min: 1, max: 99 })))
+    const period = fc.tuple(observation, observation)
+    fc.assert(fc.property(period, period, (prior, trailing) => {
+      function stats(samples: typeof prior) {
+        const ranks = samples.flatMap(([views, , rank]) => rank === null ? [] : Array<number>(views).fill(rank))
+        const impressions = samples[0][0] + samples[1][0]
+        const clicks = samples.reduce((n, [views, hits]) => n + Math.min(views, hits), 0)
+        return {
+          clicks, impressions, ctr: impressions ? clicks / impressions : null,
+          position: ranks.length ? ranks.reduce((sum, n) => sum + n, 0) / ranks.length : null,
+        }
+      }
+      const result = computeGscPeriodComparison([...prior, ...trailing].map(([views, hits, rank], i) =>
+        day('2026-03-0' + (i + 1), Math.min(hits, views), views, rank)))!
+      const before = stats(prior)
+      const after = stats(trailing)
+      expect(result.prior).toMatchObject(before)
+      expect(result.trailing).toMatchObject(after)
+      for (const key of ['clicks', 'impressions', 'ctr', 'position'] as const) {
+        const base = before[key]
+        const current = after[key]
+        if (!base || current === null) expect(result.change[key]).toBeNull()
+        else expect(result.change[key]).toBeCloseTo(current / base - 1, 10)
+      }
+    }), {
+      seed: 369, numRuns: 24,
+      examples: [
+        [[[1, 1, 1], [999, 0, 51]], [[100, 5, 10], [100, 5, 10]]],
+        [[[100, 0, 20], [0, 0, 5]], [[100, 0, null], [100, 0, 30]]],
+        [[[0, 0, null], [0, 0, null]], [[70, 7, 12], [70, 7, 12]]],
+        [[[30, 3, null], [30, 3, null]], [[30, 3, 12], [30, 3, 12]]],
+        [[[100, 10, 2], [100, 10, 2]], [[100, 5, 3], [100, 5, 3]]],
+      ],
     })
   })
 
@@ -326,52 +273,24 @@ describe('mixed measurement sources', () => {
     expect(result.trailing.clicks).toBe(2284)
   })
 
-  it('refuses when a single period is itself half one source and half the other', () => {
-    const result = computeGscPeriodComparison([
-      dim('2026-03-01', 10, 100), prop('2026-03-02', 10, 100),
-      prop('2026-03-03', 10, 100), prop('2026-03-04', 10, 100),
-    ])!
-    expect(result.prior.source).toBe('mixed')
-    expect(result.comparable).toBe(false)
-    expect(result.change.clicks).toBeNull()
-  })
-
-  /**
-   * Both periods are `mixed`, so `prior.source === trailing.source` is TRUE and
-   * only the explicit mixed check refuses. Without it, each half is itself a
-   * blend of two counting methods and the ratio is meaningless in both
-   * directions.
-   */
-  it('refuses when BOTH periods are internally mixed, despite matching sources', () => {
-    const result = computeGscPeriodComparison([
-      dim('2026-03-01', 10, 100), prop('2026-03-02', 10, 100),
-      dim('2026-03-03', 20, 100), prop('2026-03-04', 20, 100),
-    ])!
-    expect(result.prior.source).toBe('mixed')
-    expect(result.trailing.source).toBe('mixed')
-    expect(result.prior.source).toBe(result.trailing.source)
-    expect(result.comparable).toBe(false)
-    expect(result.change.clicks).toBeNull()
-  })
-
-  it('compares normally when both periods share a source', () => {
-    const result = computeGscPeriodComparison([
-      prop('2026-03-01', 10, 100), prop('2026-03-02', 10, 100),
-      prop('2026-03-03', 20, 100), prop('2026-03-04', 20, 100),
-    ])!
-    expect(result.comparable).toBe(true)
-    expect(result.change.clicks).toBe(1)
-  })
-
-  it('refuses when BOTH periods are dimensioned, despite matching sources', () => {
-    const result = computeGscPeriodComparison([
-      dim('2026-03-01', 10, 100), dim('2026-03-02', 10, 100),
-      dim('2026-03-03', 20, 100), dim('2026-03-04', 20, 100),
-    ])!
-    expect(result.prior.source).toBe('dimensioned')
-    expect(result.trailing.source).toBe('dimensioned')
-    expect(result.comparable).toBe(false)
-    expect(result.change.clicks).toBeNull()
+  it('withholds every change for any placement of dimensioned days, including identical mixed periods', () => {
+    for (let mask = 0; mask < 16; mask++) {
+      const dimensioned = [1, 2, 4, 8].map(bit => (mask & bit) !== 0)
+      const evidence = dimensioned.map((fallback, i) => (fallback ? dim : prop)('2026-03-0' + (i + 1), i < 2 ? 10 : 20, 100))
+      const result = computeGscPeriodComparison(evidence)!
+      const sources = ['property-daily', 'mixed', 'dimensioned']
+      expect(result.prior.source).toBe(sources[dimensioned.slice(0, 2).filter(Boolean).length])
+      expect(result.trailing.source).toBe(sources[dimensioned.slice(2).filter(Boolean).length])
+      if (dimensioned.includes(true)) {
+        expect(result.comparable).toBe(false)
+        const unavailable = { clicks: null, impressions: null, ctr: null, position: null }
+        expect(result.change).toEqual(unavailable)
+        expect(result.difference).toEqual(unavailable)
+      } else {
+        expect(result.comparable).toBe(true)
+        expect(result.change.clicks).toBe(1)
+      }
+    }
   })
 
   it('refuses dimensioned evidence even when the other half is empty', () => {
@@ -428,24 +347,5 @@ describe('computeGscPeriodComparison basis', () => {
         difference: { clicks: 80, impressions: 0, ctr: 0.2, position: null },
       })
     }
-  })
-
-  /**
-   * The arithmetic the route depends on: hand in twice the selected window and
-   * the trailing half lands exactly on that window, the prior half exactly on
-   * the period before it. Nothing is dropped, because a doubled span is even.
-   */
-  it('puts the halves on the selected window and the period before it', () => {
-    const result = computeGscPeriodComparison(march, {
-      startDate: '2026-03-01', endDate: '2026-03-08', basis: 'prior-window',
-    })
-    expect(result?.days).toBe(4)
-    expect(result?.trailing).toMatchObject({
-      startDate: '2026-03-05', endDate: '2026-03-08', clicks: 120,
-    })
-    expect(result?.prior).toMatchObject({
-      startDate: '2026-03-01', endDate: '2026-03-04', clicks: 40,
-    })
-    expect(result?.change.clicks).toBe(2)
   })
 })

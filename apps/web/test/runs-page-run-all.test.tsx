@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, onTestFinished, test } from 'vitest'
+import { afterEach, expect, onTestFinished, test } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
@@ -7,12 +7,7 @@ import { AccountProvider, VIEW_ONLY_LABEL, type SignedInAccount } from '../src/c
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
-
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
 
 afterEach(() => {
   cleanup()

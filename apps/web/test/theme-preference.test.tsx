@@ -20,7 +20,7 @@ import { ThemeSelector } from '../src/components/shared/ThemeSelector.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 const STORAGE_KEY = 'canonry:theme'
@@ -217,7 +217,7 @@ const advancedPlan = measurementPlanResponseSchema.parse({ active: {
 } })
 
 async function renderApplication(mode: 'simple' | 'advanced', embedded = false) {
-  await preloadAllLazyRoutes()
+  await preloadShellDetails()
   const fixture = createDashboardFixture()
   const project = fixture.dashboard.projects[0]!.project
   const plan = mode === 'advanced' ? advancedPlan : { active: null }

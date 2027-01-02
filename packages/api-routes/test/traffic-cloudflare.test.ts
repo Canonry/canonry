@@ -1,16 +1,14 @@
-import { describe, it, beforeEach, afterEach, expect } from 'vitest'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
+import { describe, it, beforeEach, afterEach, expect, onTestFinished } from 'vitest'
 import { createHmac } from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
+  agentJourneyEvents,
   trafficSources,
   crawlerEventsHourly,
   crawlerVerificationManifestsHourly,
+  trafficVerificationManifests,
   aiUserFetchEventsHourly,
   aiReferralEventsHourly,
   rawEventSamples,
@@ -19,7 +17,7 @@ import {
   journeyEvents,
   journeyVisitors,
 } from '@canonry/canonry-db'
-import { cloudflareWorkerIngestResponseSchema, TrafficSourceStatuses, TrafficSourceTypes, trafficSamplesResponseSchema } from '@canonry/canonry-contracts'
+import { agentJourneyDetailResponseSchema, cloudflareWorkerIngestResponseSchema, TrafficSourceStatuses, TrafficSourceTypes, trafficSamplesResponseSchema } from '@canonry/canonry-contracts'
 import { canonicalizeCloudflareJson } from '@canonry/canonry-integration-cloudflare-worker'
 import { apiRoutes } from '../src/index.js'
 import { CURRENT_CLOUDFLARE_WORKER_VERSION } from '../src/cloudflare-worker-version.js'
@@ -43,10 +41,7 @@ async function buildHarness(opts: {
   canonicalDomain?: string
   journeyKeySecret?: string
 } = {}) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-traffic-routes-test-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase()
 
   const cloudflareCredentials = new Map<string, CloudflareTrafficCredentialRecord>()
   const cloudflareTrafficCredentialStore: CloudflareTrafficCredentialStore = {
@@ -99,10 +94,9 @@ async function buildHarness(opts: {
     cloudflareCredentials,
     ingested,
     connections: () => connectionOutcomes(outcomes),
-    tmpDir,
     close: async () => {
       await app.close()
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     },
   }
 }
@@ -120,6 +114,7 @@ const GPTBOT_IP = firstPublishedIp(gptbotRanges, 4)
 // A hosted browser agent and a link fetcher, by their operators' published user agents.
 const GOOGLE_AGENT_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko; compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent) Chrome/W.X.Y.Z Safari/537.36'
 const CLAUDE_USER_UA = 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +claude-user@anthropic.com)'
+const GROK_SIGNER = { agent: 'https://cursorusercontent.com', keyId: 'Vuxu4khgzIe0b30Nd6hq2envAuVBFMTDqorSNIUb_Oo' }
 
 function buildIngestEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -139,11 +134,14 @@ function buildIngestEvent(overrides: Record<string, unknown> = {}): Record<strin
 }
 
 describe('POST /traffic/connect/cloudflare', () => {
-  let h: Awaited<ReturnType<typeof buildHarness>>
-  beforeEach(async () => { h = await buildHarness() })
-  afterEach(async () => { await h.close() })
+  async function connectionHarness(options?: Parameters<typeof buildHarness>[0]) {
+    const harness = await buildHarness(options)
+    onTestFinished(harness.close)
+    return harness
+  }
 
   it('creates a source row and persists per-source secrets in the credential store', async () => {
+    const h = await connectionHarness()
     const res = await h.app.inject({
       method: 'POST',
       url: '/api/v1/projects/test-project/traffic/connect/cloudflare',
@@ -172,15 +170,21 @@ describe('POST /traffic/connect/cloudflare', () => {
     expect(rows[0]!.ingestTokenHash).toMatch(/^[0-9a-f]{64}$/)
     expect(rows[0]!.lastSyncedAt).not.toBeNull()
 
-    const credential = h.cloudflareCredentials.get('test-project')
+    const credential = h.cloudflareCredentials.get('test-project')!
     expect(credential).toBeDefined()
-    expect(credential?.sourceId).toBe(body.sourceId)
-    expect(credential?.deliveryMode).toBe('direct-push')
-    expect(credential?.bearerToken).toMatch(/.+/)
-    expect(credential?.hmacSecret).toMatch(/.+/)
+    expect(credential.sourceId).toBe(body.sourceId)
+    expect(credential.deliveryMode).toBe('direct-push')
+    expect(credential.bearerToken).toMatch(/.+/)
+    expect(credential.hmacSecret).toMatch(/.+/)
+    for (const artifact of [body.workerScript, body.wranglerToml]) {
+      expect(artifact).not.toContain(credential.bearerToken)
+      expect(artifact).not.toContain(credential.hmacSecret)
+    }
+    expect(body.wranglerToml).toContain(body.sourceId)
   })
 
   it('generates a page-view Worker on request and keeps the setting across reconnects', async () => {
+    const h = await connectionHarness()
     const connect = (payload: Record<string, unknown>) => h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload })
     const sourceConfig = () => h.db.select().from(trafficSources).get()!.configJson as Record<string, unknown>
 
@@ -205,46 +209,33 @@ describe('POST /traffic/connect/cloudflare', () => {
     expect(h.db.select().from(trafficSources).all()).toHaveLength(1)
   })
 
-  it('keeps credentials out of generated Worker source and Wrangler config', async () => {
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/cloudflare',
-      payload: { displayName: 'CF' },
-    })
-    const body = JSON.parse(res.payload) as { workerScript: string; wranglerToml: string; sourceId: string }
-    const credential = h.cloudflareCredentials.get('test-project')!
-    expect(body.workerScript).not.toContain(credential.bearerToken)
-    expect(body.workerScript).not.toContain(credential.hmacSecret)
-    expect(body.wranglerToml).not.toContain(credential.bearerToken)
-    expect(body.wranglerToml).not.toContain(credential.hmacSecret)
-    expect(body.wranglerToml).toContain(body.sourceId)
-  })
 
-  it('writes an audit log entry tagged traffic.cloudflare.connected', async () => {
-    await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/cloudflare',
-      payload: {},
-    })
-    const audits = h.db.select().from(auditLog).all()
-    const connect = audits.find((a) => a.action === 'traffic.cloudflare.connected')
-    expect(connect).toBeDefined()
-    expect(connect?.entityType).toBe('traffic_source')
-  })
-
-  it('is idempotent — reconnect reuses credentials, source row, and omitted metadata', async () => {
+  it('preserves the Worker identity and metadata when a legacy source reconnects', async () => {
+    const h = await connectionHarness()
     const first = await h.app.inject({
       method: 'POST',
       url: '/api/v1/projects/test-project/traffic/connect/cloudflare',
       payload: { displayName: 'CF production', zoneId: 'zone_1', accountId: 'account_1' },
     })
-    const firstBody = JSON.parse(first.payload) as { sourceId: string }
+    expect(first.statusCode).toBe(200)
+    const firstBody = JSON.parse(first.payload) as { sourceId: string; wranglerToml: string }
+    expect(firstBody.wranglerToml).toContain('#   example.com/*')
+    expect(firstBody.wranglerToml).toContain('# Target zone id: "zone_1"')
+    expect(firstBody.wranglerToml).toContain('account_id = "account_1"')
     const firstCred = { ...h.cloudflareCredentials.get('test-project')! }
     const firstSource = h.db
       .select()
       .from(trafficSources)
       .where(eq(trafficSources.id, firstBody.sourceId))
       .get()!
+    expect(firstSource.configJson).toMatchObject({
+      schemaVersion: 1,
+      deliveryMode: 'direct-push',
+      workerVersion: expect.any(String),
+      expectedBotListVersion: expect.any(String),
+      zoneId: 'zone_1',
+      accountId: 'account_1',
+    })
     const { deliveryMode: _legacyMissingDeliveryMode, ...legacyConfig } = firstSource.configJson
     h.db
       .update(trafficSources)
@@ -275,37 +266,23 @@ describe('POST /traffic/connect/cloudflare', () => {
       zoneId: 'zone_1',
       accountId: 'account_1',
     })
-  })
-
-  it('persists the bot list version in the source config', async () => {
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/connect/cloudflare',
-      payload: { zoneId: 'zone_abc', accountId: 'acct_xyz' },
-    })
-    const body = JSON.parse(res.payload) as { sourceId: string; wranglerToml: string }
-    const sourceId = body.sourceId
-    expect(body.wranglerToml).toContain('#   example.com/*')
-    expect(body.wranglerToml).toContain('# Target zone id: "zone_abc"')
-    expect(body.wranglerToml).toContain('account_id = "acct_xyz"')
-    const row = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
-    expect(row.configJson).toMatchObject({
-      schemaVersion: 1,
-      deliveryMode: 'direct-push',
-      workerVersion: expect.any(String),
-      expectedBotListVersion: expect.any(String),
-      zoneId: 'zone_abc',
-      accountId: 'acct_xyz',
-    })
+    expect(h.connections()).toEqual([
+      { integration: 'traffic_cloudflare', action: 'connect', status: 'succeeded', durationBucket: 'under_1s' },
+      { integration: 'traffic_cloudflare', action: 'reauth', status: 'succeeded', durationBucket: 'under_1s' },
+    ])
   })
 
   it('refuses to reconnect credentials from another delivery mode', async () => {
+    const h = await connectionHarness()
     const first = await h.app.inject({
       method: 'POST',
       url: '/api/v1/projects/test-project/traffic/connect/cloudflare',
       payload: {},
     })
     expect(first.statusCode).toBe(200)
+    const audits = h.db.select().from(auditLog).all()
+    const connect = audits.find((a) => a.action === 'traffic.cloudflare.connected')
+    expect(connect).toMatchObject({ entityType: 'traffic_source', entityId: first.json().sourceId })
     const credential = h.cloudflareCredentials.get('test-project')!
     h.cloudflareCredentials.set('test-project', {
       ...credential,
@@ -323,8 +300,7 @@ describe('POST /traffic/connect/cloudflare', () => {
   })
 
   it('rejects a loopback HTTP ingest URL that Cloudflare edge cannot reach', async () => {
-    await h.close()
-    h = await buildHarness({
+    const h = await connectionHarness({
       ingestUrl: 'http://localhost:4100/api/v1/projects/{name}/traffic/cloudflare/ingest',
     })
 
@@ -340,8 +316,7 @@ describe('POST /traffic/connect/cloudflare', () => {
   })
 
   it('rejects an ingest URL on the exact Worker route hostname before mutation', async () => {
-    await h.close()
-    h = await buildHarness({
+    const h = await connectionHarness({
       ingestUrl: 'https://EXAMPLE.com./api/v1/projects/{name}/traffic/cloudflare/ingest',
     })
 
@@ -362,8 +337,7 @@ describe('POST /traffic/connect/cloudflare', () => {
     ['a query', 'https://canonry.test/api/v1/projects/{name}/traffic/cloudflare/ingest?token=bad'],
     ['a fragment', 'https://canonry.test/api/v1/projects/{name}/traffic/cloudflare/ingest#secret'],
   ])('rejects ingest URLs with %s before mutation', async (_label, ingestUrl) => {
-    await h.close()
-    h = await buildHarness({ ingestUrl })
+    const h = await connectionHarness({ ingestUrl })
 
     const res = await h.app.inject({
       method: 'POST',
@@ -378,8 +352,7 @@ describe('POST /traffic/connect/cloudflare', () => {
   })
 
   it('normalizes a root URL into one exact route hostname and preserves www', async () => {
-    await h.close()
-    h = await buildHarness({ canonicalDomain: 'https://WWW.Example.com./' })
+    const h = await connectionHarness({ canonicalDomain: 'https://WWW.Example.com./' })
 
     const res = await h.app.inject({
       method: 'POST',
@@ -394,8 +367,7 @@ describe('POST /traffic/connect/cloudflare', () => {
   })
 
   it('rejects a canonical domain with a non-root path before mutation', async () => {
-    await h.close()
-    h = await buildHarness({ canonicalDomain: 'https://example.com/site' })
+    const h = await connectionHarness({ canonicalDomain: 'https://example.com/site' })
 
     const res = await h.app.inject({
       method: 'POST',
@@ -410,8 +382,7 @@ describe('POST /traffic/connect/cloudflare', () => {
   })
 
   it('rejects a canonical domain with a non-default port before mutation', async () => {
-    await h.close()
-    h = await buildHarness({ canonicalDomain: 'https://example.com:8443/' })
+    const h = await connectionHarness({ canonicalDomain: 'https://example.com:8443/' })
 
     const res = await h.app.inject({
       method: 'POST',
@@ -426,8 +397,7 @@ describe('POST /traffic/connect/cloudflare', () => {
   })
 
   it('rejects an IP address because Cloudflare routes require a zone hostname', async () => {
-    await h.close()
-    h = await buildHarness({ canonicalDomain: '203.0.113.10' })
+    const h = await connectionHarness({ canonicalDomain: '203.0.113.10' })
 
     const res = await h.app.inject({
       method: 'POST',
@@ -442,29 +412,13 @@ describe('POST /traffic/connect/cloudflare', () => {
   })
 
   it('returns 404 for an unknown project', async () => {
+    const h = await connectionHarness()
     const res = await h.app.inject({
       method: 'POST',
       url: '/api/v1/projects/unknown/traffic/connect/cloudflare',
       payload: {},
     })
     expect(res.statusCode).toBe(404)
-  })
-})
-
-describe('Cloudflare connection outcomes', () => {
-  it('reports a direct-push connect, and a reconnect of the same source as a reauth', async () => {
-    const h = await buildHarness()
-    try {
-      for (let i = 0; i < 2; i += 1) {
-        expect((await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: {} })).statusCode).toBe(200)
-      }
-      expect(h.connections()).toEqual([
-        { integration: 'traffic_cloudflare', action: 'connect', status: 'succeeded', durationBucket: 'under_1s' },
-        { integration: 'traffic_cloudflare', action: 'reauth', status: 'succeeded', durationBucket: 'under_1s' },
-      ])
-    } finally {
-      await h.close()
-    }
   })
 })
 
@@ -486,9 +440,13 @@ describe('POST /traffic/cloudflare/ingest', () => {
     const cred = h.cloudflareCredentials.get('test-project')!
     bearer = cred.bearerToken
     secret = cred.hmacSecret
-    projectId = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.projectId
+    projectId = storedSource().projectId
   })
   afterEach(async () => { await h.close() })
+
+  function storedSource() {
+    return h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
+  }
 
   function ingest(opts: {
     body: Record<string, unknown>
@@ -520,6 +478,10 @@ describe('POST /traffic/cloudflare/ingest', () => {
   }
 
   it('accepts a well-signed event and writes a crawler bucket', async () => {
+    // Connecting sets lastSyncedAt too, so only the first batch may end "never synced".
+    const statusRow = async () => (await h.app.inject({ url: '/api/v1/status?project=test-project' })).json().projects[0].integrations
+      .find((row: { sourceId: string | null }) => row.sourceId === sourceId)
+    expect(await statusRow()).toMatchObject({ state: 'never-synced', dataThrough: null })
     const res = await ingest({
       body: {
         schemaVersion: 1,
@@ -534,20 +496,45 @@ describe('POST /traffic/cloudflare/ingest', () => {
     expect(body.workerVersionAck).toBe(CURRENT_CLOUDFLARE_WORKER_VERSION)
 
     const crawlerRows = h.db.select().from(crawlerEventsHourly).all()
-    expect(crawlerRows.length).toBeGreaterThanOrEqual(1)
+    expect(crawlerRows).toHaveLength(1)
+    expect(crawlerRows[0]!.hits).toBe(1)
     expect(crawlerRows[0]!.botId).toMatch(/.+/)
     expect(crawlerRows[0]!.sourceId).toBe(sourceId)
     expect(crawlerRows[0]!.projectId).toBe(projectId)
-    expect(h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()?.lastWorkerVersion)
-      .toBe(CURRENT_CLOUDFLARE_WORKER_VERSION)
+    const source = storedSource()
+    expect(source.lastWorkerVersion).toBe(CURRENT_CLOUDFLARE_WORKER_VERSION)
+    // The Worker reported a request without a Web Bot Auth signature.
+    expect(source.webBotAuthFirstReportedAt).toBe(source.lastSyncedAt)
+    expect(source.webBotAuthCoverageStartedAt).toBe(source.lastSyncedAt)
+    expect(await statusRow()).toMatchObject({
+      state: 'ok', dataThrough: source.lastSyncedAt!.slice(0, 10), dataAgeDays: 0,
+      doctorChecks: ['traffic.source.recent-data', 'traffic.source.worker-version'],
+    })
     const manifests = h.db.select().from(crawlerVerificationManifestsHourly).all()
     expect(manifests).toHaveLength(1)
-    expect(manifests[0]!.manifestJson).toEqual(expect.objectContaining({
+    expect(h.db.select().from(trafficVerificationManifests).get()!.manifestJson).toEqual(expect.objectContaining({
       id: manifests[0]!.manifestId,
       source: expect.any(String),
       version: expect.any(String),
     }))
     expect(manifests[0]!.hits).toBe(1)
+    expect(h.db.select().from(rawEventSamples).all()).toMatchObject([{
+      sourceId, projectId, pathNormalized: '/blog/foo', userAgent: 'GPTBot/1.2',
+    }])
+
+    const downgrade = await ingest({
+      body: { schemaVersion: 1, workerVersion: '1.1.0', events: [buildIngestEvent()] },
+    })
+    expect(downgrade.json()).toMatchObject({ acceptedEvents: 1 })
+    expect(storedSource()).toMatchObject({ webBotAuthFirstReportedAt: source.lastSyncedAt, webBotAuthCoverageStartedAt: null })
+    const upgrade = await ingest({
+      body: { schemaVersion: 1, workerVersion: '1.4.2', events: [buildIngestEvent()] },
+    })
+    expect(upgrade.statusCode).toBe(200)
+    expect(storedSource()).toMatchObject({
+      lastWorkerVersion: '1.4.2', webBotAuthFirstReportedAt: source.lastSyncedAt,
+      webBotAuthCoverageStartedAt: storedSource().lastSyncedAt,
+    })
   })
 
   it('records an AI visitor journey once, even when the Worker retries the batch', async () => {
@@ -621,7 +608,7 @@ describe('POST /traffic/cloudflare/ingest', () => {
     const res = await ingest({
       body: {
         schemaVersion: 1,
-        workerVersion: '1.0.0',
+        workerVersion: CURRENT_CLOUDFLARE_WORKER_VERSION,
         events: [
           buildIngestEvent({ eventId: 'right-host' }),
           buildIngestEvent({ eventId: 'wrong-host', host: 'www.example.com' }),
@@ -630,7 +617,8 @@ describe('POST /traffic/cloudflare/ingest', () => {
     })
 
     expect(res.statusCode).toBe(400)
-    expect(res.payload).toMatch(/does not belong to project domain/i)
+    expect(res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: expect.stringMatching(/does not belong to project domain/i) } })
+    expect(storedSource().webBotAuthFirstReportedAt).toBeNull()
     expect(h.db.select().from(trafficEventReceipts).all()).toHaveLength(0)
     expect(h.db.select().from(crawlerEventsHourly).all()).toHaveLength(0)
     expect(h.db.select().from(rawEventSamples).all()).toHaveLength(0)
@@ -652,18 +640,6 @@ describe('POST /traffic/cloudflare/ingest', () => {
 
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(res.payload)).toMatchObject({ acceptedEvents: 1, droppedEvents: 0 })
-  })
-
-  it('updates last_worker_version on every successful ingest', async () => {
-    await ingest({
-      body: {
-        schemaVersion: 1,
-        workerVersion: '1.4.2',
-        events: [buildIngestEvent()],
-      },
-    })
-    const row = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
-    expect(row.lastWorkerVersion).toBe('1.4.2')
   })
 
   it('rejects a missing Authorization header with 401', async () => {
@@ -763,24 +739,16 @@ describe('POST /traffic/cloudflare/ingest', () => {
     expect(JSON.parse(res.payload)).toMatchObject({ acceptedEvents: 1, droppedEvents: 0 })
   })
 
-  it('rejects a tampered body with 401', async () => {
-    const tamperedBody = { schemaVersion: 1, workerVersion: '1.0.0', events: [buildIngestEvent()] }
+  it('rejects a Web Bot Auth claim added after the Worker signed the batch', async () => {
+    const original = { schemaVersion: 1, workerVersion: '1.4.2', events: [buildIngestEvent()] }
     const ts = Math.floor(Date.now() / 1000)
-    const sigForOriginal = sign(ts, JSON.stringify(tamperedBody), secret)
-    const mutated = { ...tamperedBody, workerVersion: '9.9.9' }
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/projects/test-project/traffic/cloudflare/ingest',
-      payload: JSON.stringify(mutated),
-      headers: {
-        'content-type': 'application/json',
-        'Authorization': `Bearer ${bearer}`,
-        'X-Canonry-Timestamp': String(ts),
-        'X-Canonry-Signature': sigForOriginal,
-        'X-Canonry-Source-Id': sourceId,
-      },
-    })
+    const body = { ...original, events: [{ ...original.events[0], webBotAuth: GROK_SIGNER }] }
+    const res = await ingest({ body, timestamp: ts, signatureOverride: signPayload(ts, original, secret) })
     expect(res.statusCode).toBe(401)
+    expect(res.json()).toMatchObject({ error: { code: 'AUTH_REQUIRED' } })
+    expect(storedSource().webBotAuthFirstReportedAt).toBeNull()
+    expect((await ingest({ body, timestamp: ts })).json()).toMatchObject({ acceptedEvents: 1 })
+    expect(storedSource().webBotAuthFirstReportedAt).toEqual(expect.any(String))
   })
 
   it('rejects an expired timestamp (older than the 5-minute window) with 401', async () => {
@@ -852,6 +820,8 @@ describe('POST /traffic/cloudflare/ingest', () => {
   it('reports a browser agent\'s requests other than page loads on the push, and says on each sample what the request was', async () => {
     const at = (second: number) => new Date(Date.now() - 60_000 + second * 1_000).toISOString()
     const agent = { userAgent: GOOGLE_AGENT_UA, remoteIp: null, cf: null }
+    const chrome = { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/151.0.0.0 Safari/537.36', remoteIp: '192.0.2.3' }
+    const grok = { ...chrome, webBotAuth: GROK_SIGNER }
     const events = [
       buildIngestEvent({ ...agent, eventId: 'page', observedAt: at(0), path: '/pricing' }),
       buildIngestEvent({ ...agent, eventId: 'script', observedAt: at(1), path: '/_next/static/chunks/main.js' }),
@@ -860,18 +830,35 @@ describe('POST /traffic/cloudflare/ingest', () => {
       buildIngestEvent({ ...agent, eventId: 'next-page', observedAt: at(4), path: '/contact' }),
       // A link fetcher's every request counts.
       buildIngestEvent({ eventId: 'link-fetch', observedAt: at(5), userAgent: CLAUDE_USER_UA, remoteIp: null, cf: null, path: '/pricing' }),
+      // The same Chrome user agent and Cloudflare verifiedBot flag alone grant no identity.
+      buildIngestEvent({ ...chrome, eventId: 'unsigned', observedAt: at(6), path: '/shop' }),
+      buildIngestEvent({ ...grok, eventId: 'shop', observedAt: at(7), path: '/shop' }),
+      buildIngestEvent({ ...grok, eventId: 'cart', observedAt: at(8), method: 'POST', path: '/cart' }),
+      buildIngestEvent({ ...grok, eventId: 'stock', observedAt: at(9), path: '/api/stock', status: 403 }),
+      buildIngestEvent({ ...grok, eventId: 'anonymous', observedAt: at(10), userAgent: null, method: 'POST', path: '/checkout' }),
     ]
     const res = await ingest({ body: { schemaVersion: 1, workerVersion: CURRENT_CLOUDFLARE_WORKER_VERSION, events } })
 
     expect(res.statusCode, res.payload).toBe(200)
-    // Three page loads count. The script, the form post and the preflight go to
-    // no bucket, so the push response is where they show. Telemetry keeps the
-    // counts the canonry.ai collector allowlists.
-    expect(cloudflareWorkerIngestResponseSchema.parse(JSON.parse(res.payload))).toMatchObject({ acceptedEvents: 6, aiUserFetchBucketRows: 3, aiUserFetchBrowserNonPageHits: 3 })
-    expect(h.db.select().from(aiUserFetchEventsHourly).all().reduce((sum, row) => sum + row.hits, 0)).toBe(3)
+    // Three browser page loads and one link fetch count. The remaining
+    // agent requests appear only as non-page hits on the push response.
+    expect(cloudflareWorkerIngestResponseSchema.parse(JSON.parse(res.payload))).toMatchObject({ acceptedEvents: 11, aiUserFetchBucketRows: 4, aiUserFetchBrowserNonPageHits: 6 })
+    expect(h.db.select().from(aiUserFetchEventsHourly).all().reduce((sum, row) => sum + row.hits, 0)).toBe(4)
     expect(h.ingested).toEqual([
-      { sourceType: 'cloudflare', status: 'succeeded', events: 6, crawlerHits: 0, aiUserFetchHits: 3, aiReferralHits: 0, durationMs: expect.any(Number) },
+      { sourceType: 'cloudflare', status: 'succeeded', events: 11, crawlerHits: 0, aiUserFetchHits: 4, aiReferralHits: 0, durationMs: expect.any(Number) },
     ])
+
+    const stored = h.db.select().from(agentJourneyEvents).where(eq(agentJourneyEvents.agentId, 'xai-grok-browser')).orderBy(agentJourneyEvents.ts).all()
+    expect(stored.map(row => [row.path, row.correlationBasis])).toEqual([['/shop', 'ip-ua'], ['/cart', 'ip-ua'], ['/api/stock', 'ip-ua'], ['/checkout', 'unlinked']])
+    const detail = await h.app.inject(`/api/v1/projects/test-project/traffic/agent-journeys/${stored[0]!.id}?trust=verified`)
+    expect(detail.statusCode, detail.body).toBe(200)
+    const timeline = agentJourneyDetailResponseSchema.parse(detail.json())
+    expect(timeline).toMatchObject({ scope: { mode: 'simple' }, journey: { product: 'Grok Bot', requestCount: 3, errorCount: 1 } })
+    expect(timeline.events.map(event => [event.method, event.path, event.status])).toEqual([['GET', '/shop', 200], ['POST', '/cart', 200], ['GET', '/api/stock', 403]])
+    expect(timeline.events[0]).toMatchObject({
+      verificationStatus: 'verified', trust: 'verified', trustReasons: ['web-bot-auth'],
+      verificationManifest: { source: GROK_SIGNER.agent, version: GROK_SIGNER.keyId },
+    })
 
     // Samples keep no method or query, so each browser-agent sample says what its request was.
     const samples = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/traffic/samples?kind=ai-user-fetch' })
@@ -879,6 +866,10 @@ describe('POST /traffic/cloudflare/ingest', () => {
     expect(trafficSamplesResponseSchema.parse(JSON.parse(samples.payload)).samples.map(sample => [
       sample.pathNormalized, sample.classifier.aiUserFetch?.product, sample.classifier.aiUserFetch?.browser, sample.classifier.aiUserFetch?.requestKind,
     ])).toEqual([
+      ['/checkout', 'Grok Bot', true, 'action'],
+      ['/api/stock', 'Grok Bot', true, 'resource'],
+      ['/cart', 'Grok Bot', true, 'action'],
+      ['/shop', 'Grok Bot', true, 'page'],
       ['/pricing', 'Claude-User', false, undefined],
       ['/contact', 'Google-Agent', true, 'page'],
       ['/contact', 'Google-Agent', true, 'resource'],
@@ -888,81 +879,33 @@ describe('POST /traffic/cloudflare/ingest', () => {
     ])
   })
 
-  it('routes an AI-referral event into the referral bucket, not the crawler bucket', async () => {
+  it('partitions organic, paid and user-fetch arrivals without inflating crawler totals', async () => {
     const res = await ingest({
       body: {
         schemaVersion: 1,
         workerVersion: '1.0.0',
         events: [
+          buildIngestEvent({ path: '/organic', userAgent: 'Mozilla/5.0', referer: 'https://chatgpt.com/' }),
           buildIngestEvent({
-            userAgent: 'Mozilla/5.0',
-            referer: 'https://chatgpt.com/',
-          }),
-        ],
-      },
-    })
-    expect(res.statusCode).toBe(200)
-    const referralRows = h.db.select().from(aiReferralEventsHourly).all()
-    expect(referralRows.length).toBeGreaterThanOrEqual(1)
-    expect(referralRows[0]).toMatchObject({
-      sessionsOrHits: 1,
-      paidSessionsOrHits: 0,
-      organicSessionsOrHits: 1,
-    })
-    const crawlerRows = h.db.select().from(crawlerEventsHourly).all()
-    expect(crawlerRows.length).toBe(0)
-  })
-
-  it('persists paid AI-referral attribution from request UTM parameters', async () => {
-    const res = await ingest({
-      body: {
-        schemaVersion: 1,
-        workerVersion: '1.0.0',
-        events: [
-          buildIngestEvent({
-            userAgent: 'Mozilla/5.0',
-            referer: null,
+            path: '/paid', userAgent: 'Mozilla/5.0', referer: null,
             queryString: 'utm_source=chatgpt&utm_medium=cpc&utm_campaign=openai_ads',
           }),
-        ],
-      },
-    })
-
-    expect(res.statusCode).toBe(200)
-    expect(h.db.select().from(aiReferralEventsHourly).all()[0]).toMatchObject({
-      sessionsOrHits: 1,
-      paidSessionsOrHits: 1,
-      organicSessionsOrHits: 0,
-    })
-  })
-
-  it('routes an AI-user-fetch UA into the ai-user-fetch bucket', async () => {
-    const res = await ingest({
-      body: {
-        schemaVersion: 1,
-        workerVersion: '1.0.0',
-        events: [
           buildIngestEvent({
+            path: '/fetch',
             userAgent: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot',
           }),
         ],
       },
     })
-    expect(res.statusCode).toBe(200)
-    const fetchRows = h.db.select().from(aiUserFetchEventsHourly).all()
-    expect(fetchRows.length).toBeGreaterThanOrEqual(1)
-  })
-
-  it('writes a raw_event_samples row for inspection', async () => {
-    await ingest({
-      body: {
-        schemaVersion: 1,
-        workerVersion: '1.0.0',
-        events: [buildIngestEvent()],
-      },
-    })
-    const samples = h.db.select().from(rawEventSamples).all()
-    expect(samples.length).toBeGreaterThanOrEqual(1)
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.json()).toMatchObject({ acceptedEvents: 3, droppedEvents: 0 })
+    const referrals = h.db.select().from(aiReferralEventsHourly).orderBy(aiReferralEventsHourly.landingPathNormalized).all()
+    expect(referrals).toMatchObject([
+      { landingPathNormalized: '/organic', sessionsOrHits: 1, paidSessionsOrHits: 0, organicSessionsOrHits: 1 },
+      { landingPathNormalized: '/paid', sessionsOrHits: 1, paidSessionsOrHits: 1, organicSessionsOrHits: 0 },
+    ])
+    expect(h.db.select().from(aiUserFetchEventsHourly).all()).toMatchObject([{ pathNormalized: '/fetch', hits: 1 }])
+    expect(h.db.select().from(crawlerEventsHourly).all()).toEqual([])
   })
 
   it('caps raw samples source-wide per observed UTC hour across one-event pushes', async () => {
@@ -1017,31 +960,31 @@ describe('POST /traffic/cloudflare/ingest', () => {
       .where(eq(trafficSources.id, sourceId))
       .run()
     const first = await ingest({
-      body: { schemaVersion: 1, workerVersion: '1.0.0', events: [event] },
+      body: { schemaVersion: 1, workerVersion: '1.1.9+page-views', events: [event] },
     })
     expect(first.statusCode).toBe(200)
     expect(JSON.parse(first.payload)).toMatchObject({ acceptedEvents: 1, droppedEvents: 0 })
-    expect(
-      h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.lastEventIds,
-    ).toEqual(legacyReplayRing)
+    expect(storedSource()).toMatchObject({ lastEventIds: legacyReplayRing, webBotAuthFirstReportedAt: null })
 
     h.db
       .update(trafficSources)
-      .set({ lastEventIds: [] })
+      .set({ lastEventIds: [], lastSyncedAt: '2026-08-01T10:00:00.000Z' })
       .where(eq(trafficSources.id, sourceId))
       .run()
 
+    // A newer Worker replaying an old Ray ID has no fresh event to report.
     const second = await ingest({
-      body: { schemaVersion: 1, workerVersion: '1.0.0', events: [event] },
+      body: { schemaVersion: 1, workerVersion: '1.2.0+page-views', events: [event] },
     })
     expect(second.statusCode).toBe(200)
     expect(JSON.parse(second.payload)).toMatchObject({ acceptedEvents: 0, droppedEvents: 1 })
 
     const [crawlerRow] = h.db.select().from(crawlerEventsHourly).all()
     expect(crawlerRow?.hits).toBe(1)
-    expect(
-      h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!.lastEventIds,
-    ).toEqual([])
+    expect(storedSource()).toMatchObject({
+      lastEventIds: [], lastWorkerVersion: '1.1.9+page-views', lastSyncedAt: '2026-08-01T10:00:00.000Z',
+      webBotAuthFirstReportedAt: null, webBotAuthCoverageStartedAt: null,
+    })
 
     const receipts = h.db.select().from(trafficEventReceipts).all()
     expect(receipts).toHaveLength(1)

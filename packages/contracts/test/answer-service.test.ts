@@ -52,8 +52,12 @@ function withProfile(overrides: Partial<AnswerServiceProfile>): AnswerServiceDes
 }
 
 describe('answer service descriptor rules', () => {
-  it('accepts a valid descriptor', () => {
+  it('only retries supported HTTP statuses', () => {
     expect(answerServiceDescriptorProblems(descriptor)).toEqual([])
+    expect(answerServiceDescriptorProblems({ ...descriptor, retry: { statuses: [400, 429, 500.5, 503] } })).toEqual([
+      'acme-answers: retry status 400 is not a throttle or server error',
+      'acme-answers: retry status 500.5 is not a throttle or server error',
+    ])
   })
 
   it('refuses visibility sweeps for a profile whose sources are not tied to the answer', () => {
@@ -70,7 +74,6 @@ describe('answer service descriptor rules', () => {
   it.each([
     ['a text-generating answer service', withProfile({ capabilities: { ...profile.capabilities, textGeneration: true as never } }), 'acme-answers: profile fast: an answer service is never a text generator'],
     ['spans without explicit citations', withProfile({ workflows: ['research'], capabilities: { ...profile.capabilities, evidence: { ...profile.capabilities.evidence, relationships: ['answer-support'] } } }), 'acme-answers: profile fast: spans require explicit-citation sources'],
-    ['a retried validation error', { ...descriptor, retry: { statuses: [400, 429] } }, 'acme-answers: retry status 400 is not a throttle or server error'],
     ['a plain http endpoint', { ...descriptor, baseUrl: 'http://api.acme.example' }, 'acme-answers: baseUrl must be an https URL'],
     ['an id that collides with a provider', { ...descriptor, id: 'openrouter' }, 'openrouter: id collides with an existing provider name'],
     ['a settable base URL', { ...descriptor, settings: { ...descriptor.settings, allowBaseUrl: true as never } }, 'acme-answers: base URL must not be user-settable'],

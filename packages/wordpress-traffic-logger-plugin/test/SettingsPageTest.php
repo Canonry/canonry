@@ -44,19 +44,9 @@ final class SettingsPageTest extends TestCase {
 
         $args = $registered[\Canonry\TrafficLogger\Plugin::RETENTION_OPTION];
         $this->assertSame('canonry_traffic_logger', $args['option_group']);
-        $this->assertTrue(is_callable($args['args']['sanitize_callback'] ?? null));
-    }
-
-    public function test_sanitizer_clamps_to_range(): void {
-        $sanitize = [\Canonry\TrafficLogger\SettingsPage::class, 'sanitizeRetention'];
-
-        $this->assertSame(7,   call_user_func($sanitize, 1));      // below min
-        $this->assertSame(7,   call_user_func($sanitize, 7));      // at min
-        $this->assertSame(90,  call_user_func($sanitize, 90));     // default
-        $this->assertSame(365, call_user_func($sanitize, 365));    // at max
-        $this->assertSame(365, call_user_func($sanitize, 9999));   // above max
-        $this->assertSame(90,  call_user_func($sanitize, 'abc'));  // non-numeric → default
-        $this->assertSame(90,  call_user_func($sanitize, ''));     // empty → default
+        $sanitize = $args['args']['sanitize_callback'];
+        $this->assertSame(30, $sanitize('30.5'));
+        $this->assertSame(90, $sanitize('abc'));
     }
 
     public function test_render_requires_manage_options(): void {

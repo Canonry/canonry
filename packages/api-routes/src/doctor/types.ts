@@ -7,6 +7,8 @@ import type { WordpressConnectionStore } from '../wordpress.js'
 import type { WebflowConnectionStore } from '../webflow.js'
 import type { AdsCredentialStore } from '../ads.js'
 import type { Ga4CredentialStore } from '../ga.js'
+import type { SocialStatsCredentialStore } from '../social-stats.js'
+import type { WebAnalyticsCredentialStore } from '../web-analytics.js'
 import type { ProviderSummaryEntry } from '../settings.js'
 import type { ApiHostProbeResult } from '../api-host-probe.js'
 
@@ -84,7 +86,11 @@ export interface DoctorContext {
   probeSiteReachability?: (url: string) => Promise<import('../site-reachability.js').SiteReachabilityResult>
   probeApiHost?: (host: string) => Promise<ApiHostProbeResult>
   adsCredentialStore?: AdsCredentialStore
+  webAnalyticsCredentialStore?: WebAnalyticsCredentialStore
+  socialStatsCredentialStore?: SocialStatsCredentialStore
   getGoogleAuthConfig?: () => { clientId?: string; clientSecret?: string }
+  /** See `GoogleRoutesOptions.googleSignInService`. */
+  googleSignInService?: string
   /**
    * Resolved Google Places config (key + tier + refresh cadence) for the
    * `gbp.places.api-key` check. Wired by `canonry serve`; cloud deployments
@@ -233,7 +239,8 @@ export interface CheckDefinition {
    * warns or fails in a pass where one of them fails, the runner reports it
    * `skipped` with the code `<id>.superseded`, so the cause leads the report
    * and the health alert, and a symptom that starts failing under it opens no
-   * second alert. A pass whose filter leaves the cause out grades it as usual.
+   * second alert. A pass whose filter leaves the cause out grades it as usual,
+   * and a finding with its own cause (`hasOwnCause`) always stands.
    * A cause that threw (`<cause>.runtime-error`) or could not reach its
    * provider (a code ending in `UNREACHABLE_CODE_SUFFIX`) tested nothing, so
    * it supersedes nothing: the symptom keeps its own evidence in the alert.
@@ -245,7 +252,8 @@ export interface CheckDefinition {
 
 /**
  * Ends the code of a check whose provider call got no answer (DNS, connect,
- * TLS, timeout), such as `google.auth.refresh-unreachable`. Such a result says
+ * TLS, timeout), such as `google.auth.refresh-unreachable`, or for a Google
+ * token refresh only a rate limit or an error of Google's own. Such a result says
  * nothing about the credential or access the check grades, so the runner never
  * lets it supersede a symptom (`CheckDefinition.supersededBy`).
  */

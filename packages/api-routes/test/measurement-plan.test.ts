@@ -1,10 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   canonicalMeasurementPlanV2Json,
   measurementPlanCompilePreviewResponseSchema,
@@ -13,14 +10,13 @@ import {
   type MeasurementTarget,
   type MeasurementTargetQuerySelection,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
-  createClient,
   measurementPlans,
   measurementPlanVersions,
   measurementSegments,
   projects,
-  migrate,
   queries,
   runs,
   type DatabaseClient,
@@ -35,7 +31,6 @@ const RUNS_KEY = 'cnry_target_runs'
 const SCOPED_PLAN_KEY = 'cnry_target_scoped'
 const READ_ONLY_KEY = 'cnry_target_read'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let tracked: Array<{ id: string; query: string }>
@@ -104,10 +99,8 @@ function publishRequest(expectedActiveRevision: number | null, candidate = plan(
   return { expectedActiveRevision, plan: candidate }
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-target-plan-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   seedKey('root', ROOT_KEY, ['*'])
   seedKey('plan-writer', PLAN_KEY, ['measurement-plan.write'])
   seedKey('run-writer', RUNS_KEY, ['runs.write'])
@@ -130,9 +123,11 @@ beforeEach(async () => {
   tracked = db.select({ id: queries.id, query: queries.query }).from(queries).all()
 })
 
-afterEach(async () => {
+beforeEach(() => { db.$client.exec('SAVEPOINT plan_fixture') })
+afterEach(() => { db.$client.exec('ROLLBACK TO plan_fixture; RELEASE plan_fixture') })
+afterAll(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 describe('Target measurement-plan API', () => {

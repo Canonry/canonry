@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { asc, eq } from 'drizzle-orm'
-import { createClient, journeyEvents, journeyVisitorAliases, journeyVisitors, journeyVisits, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, journeyEvents, journeyVisitorAliases, journeyVisitors, journeyVisits, projects, trafficSources } from '@canonry/canonry-db'
 import { TrafficSourceTypes } from '@canonry/canonry-contracts'
 import { mergeSplitJourneyVisitors } from '../src/journey-corrections.js'
 
@@ -38,8 +39,7 @@ describe('mergeSplitJourneyVisitors', () => {
   const visitorKeys = () => db.select({ visitorKey: journeyVisitors.visitorKey }).from(journeyVisitors).all().map(row => row.visitorKey).sort()
 
   beforeEach(() => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     db.insert(projects).values({ id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'https://example.com', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
     db.insert(trafficSources).values({ id: 'source', projectId: 'project', sourceType: TrafficSourceTypes.cloudflare, displayName: 'source', status: 'connected', createdAt: NOW, updatedAt: NOW }).run()
 

@@ -1,24 +1,20 @@
+import { captureCommandDatabases } from './helpers/command-databases.js'
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stringify } from 'yaml'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../src/telemetry.js')>(),
-  trackEvent,
-}))
-const client = vi.hoisted(() => ({
+const trackEvent = captureTelemetryEvents()
+const client = {
   listNotifications: vi.fn(),
   createNotification: vi.fn(),
   deleteNotification: vi.fn(),
   reloadProviders: vi.fn(),
-}))
-vi.mock('../src/client.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../src/client.js')>(),
-  createApiClient: () => client,
-}))
+}
+mockApiClient(() => client)
 
 const { agentAttach, agentDetach } = await import('../src/commands/agent.js')
 const { cdpConnect } = await import('../src/commands/cdp.js')
@@ -29,18 +25,20 @@ const connections = () => trackEvent.mock.calls
   .filter(([event]) => event === 'integration.connection')
   .map(([, properties, options]) => [properties, options])
 
+let closeDatabases: () => void
 let dir: string
 beforeEach(() => {
+  closeDatabases = captureCommandDatabases()
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-cli-connection-'))
   vi.stubEnv('CANONRY_CONFIG_DIR', dir)
   vi.stubEnv('CANONRY_AGENT', 'codex')
   vi.spyOn(console, 'log').mockImplementation(() => {})
-  trackEvent.mockReset()
   for (const fn of Object.values(client)) fn.mockReset()
   // No server is running for bootstrap to reload.
   client.reloadProviders.mockRejectedValue(new Error('no server'))
 })
 afterEach(() => {
+  closeDatabases()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   fs.rmSync(dir, { recursive: true, force: true })

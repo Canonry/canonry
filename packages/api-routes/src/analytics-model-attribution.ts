@@ -79,13 +79,14 @@ export function buildModelAttribution(input: BuildModelAttributionInput): ModelA
 
   const classify = input.classify ?? classifyModelEvidence
 
-  const attribution: ModelAttribution = {}
+  const attribution = Object.create(null) as ModelAttribution
   for (const provider of [...providerNames].sort((a, b) => a.localeCompare(b))) {
-    let previous = input.anchors?.[provider]
+    let previous = input.anchors && Object.hasOwn(input.anchors, provider) ? input.anchors[provider] : undefined
     // The first comparison uses the pre-window anchor, so its transition can't
     // be dated inside the window. Every later one compares two in-window sweeps.
     let previousIsAnchor = previous !== undefined
-    const anchorObservedAt = previousIsAnchor ? input.anchorObservedAt?.[provider] : undefined
+    const anchorObservedAt = previousIsAnchor && input.anchorObservedAt && Object.hasOwn(input.anchorObservedAt, provider)
+      ? input.anchorObservedAt[provider] : undefined
     let latestObservation: ModelAttribution[string]['latestObservation'] | undefined
     const events: ModelAttribution[string]['events'] = []
 
@@ -161,7 +162,7 @@ export function buildServedModelAttribution(
     ),
   })
 
-  const served: ServedModelAttribution = {}
+  const served = Object.create(null) as ServedModelAttribution
   for (const [provider, entry] of Object.entries(base)) {
     served[provider] = {
       ...entry,

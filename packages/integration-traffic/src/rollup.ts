@@ -309,6 +309,16 @@ export interface AiReferralArrival {
   standIn: boolean
 }
 
+/** A remembered arrival covers a later same-site step within the caller's window. */
+function arrivalCoversStep(arrivedAt: number, stepAt: number, lookback: number): boolean {
+  return arrivedAt <= stepAt && stepAt - arrivedAt <= lookback
+}
+
+/** Only a stand-in seen out of order can absorb an outside landing. */
+function standInCoversLanding(arrival: AiReferralArrival, landingAt: number, visitMs: number): boolean {
+  return arrival.standIn && arrival.at >= landingAt && arrival.at - landingAt <= visitMs
+}
+
 export interface FindAiReferralFollowOnsOptions {
   /**
    * The visitor behind a request and the engine that sent it (its IP, user
@@ -382,7 +392,7 @@ export function findAiReferralFollowOns(
   for (const candidate of candidates) {
     const remembered = [...(known.get(candidate.actor) ?? []), ...(arrivals.get(candidate.actor) ?? [])]
     if (candidate.step) {
-      const covered = remembered.some(arrival => arrival.at <= candidate.at && candidate.at - arrival.at <= lookbackMs)
+      const covered = remembered.some(arrival => arrivalCoversStep(arrival.at, candidate.at, lookbackMs))
       if (covered || candidate.hop) {
         eventIds.add(candidate.eventId)
         continue
@@ -391,8 +401,7 @@ export function findAiReferralFollowOns(
       continue
     }
     if (candidate.hop) continue
-    const alreadyCounted = remembered.some(arrival => arrival.standIn
-      && arrival.at >= candidate.at && arrival.at - candidate.at <= AI_REFERRAL_SAME_VISIT_MS)
+    const alreadyCounted = remembered.some(arrival => standInCoversLanding(arrival, candidate.at, AI_REFERRAL_SAME_VISIT_MS))
     if (alreadyCounted) {
       eventIds.add(candidate.eventId)
       continue
@@ -461,7 +470,7 @@ export function findSocialReferralFollowOns(
     if (candidate.step) {
       let covered: SocialReferralArrival | undefined
       for (const arrival of remembered) {
-        if (arrival.at <= candidate.at && candidate.at - arrival.at <= lookbackMs
+        if (arrivalCoversStep(arrival.at, candidate.at, lookbackMs)
           && (!covered || arrival.at > covered.at)) covered = arrival
       }
       if (covered || candidate.hop) {
@@ -472,8 +481,7 @@ export function findSocialReferralFollowOns(
       continue
     }
     if (candidate.hop) continue
-    const alreadyCounted = remembered.some(arrival => arrival.standIn
-      && arrival.at >= candidate.at && arrival.at - candidate.at <= AI_REFERRAL_SAME_VISIT_MS)
+    const alreadyCounted = remembered.some(arrival => standInCoversLanding(arrival, candidate.at, AI_REFERRAL_SAME_VISIT_MS))
     if (alreadyCounted) {
       platforms.set(candidate.eventId, candidate.platform)
       continue
@@ -509,7 +517,7 @@ function socialReferralSessionKey(
   ].join('\t')
 }
 
-function socialEvidenceRank(evidenceType: SocialReferralEvidenceType): number {
+function evidenceRank(evidenceType: AiReferralEvidenceType | SocialReferralEvidenceType): number {
   switch (evidenceType) {
     case 'referer': return 4
     case 'utm': return 3
@@ -518,24 +526,29 @@ function socialEvidenceRank(evidenceType: SocialReferralEvidenceType): number {
   }
 }
 
-function mergeSocialReferralSession(
-  current: SocialReferralSession,
-  next: SocialReferralSession,
-): SocialReferralSession {
+/** A landing beats a redirect. Otherwise the first at the best evidence tier wins. */
+function preferReferralCandidate(currentHop: boolean, nextHop: boolean, currentRank: number, nextRank: number): boolean {
+  return currentHop !== nextHop ? currentHop : nextRank > currentRank
+}
+
+/** Paid evidence survives a later hit with no campaign tags. */
+function referralSessionClass(current: AiReferralTrafficClass, next: AiReferralTrafficClass): AiReferralTrafficClass {
+  return current === AiReferralTrafficClasses.paid || next === AiReferralTrafficClasses.paid
+    ? AiReferralTrafficClasses.paid
+    : AiReferralTrafficClasses.organic
+}
+
+function mergeReferralSession<T extends AiReferralSession | SocialReferralSession>(
+  current: T,
+  next: T,
+): T {
   // Always prefer a landed (non-Location-redirect) response over a redirect hop
   // when HTTP→HTTPS or www→apex redirects share the same session key and
   // evidence tier, while preserving paid attribution from either request.
   const currentIsHop = current.status !== null && isLocationRedirectStatus(current.status)
   const nextIsHop = next.status !== null && isLocationRedirectStatus(next.status)
-  const winner =
-    currentIsHop !== nextIsHop
-      ? (nextIsHop ? current : next)
-      : socialEvidenceRank(next.evidenceType) > socialEvidenceRank(current.evidenceType)
-        ? next
-        : current
-  const paid = current.trafficClass === AiReferralTrafficClasses.paid ||
-    next.trafficClass === AiReferralTrafficClasses.paid
-  return { ...winner, trafficClass: paid ? AiReferralTrafficClasses.paid : winner.trafficClass }
+  const winner = preferReferralCandidate(currentIsHop, nextIsHop, evidenceRank(current.evidenceType), evidenceRank(next.evidenceType)) ? next : current
+  return { ...winner, trafficClass: referralSessionClass(current.trafficClass, next.trafficClass) }
 }
 
 function sortSocialReferralBuckets(a: SocialReferralEventHourlyBucket, b: SocialReferralEventHourlyBucket): number {
@@ -559,28 +572,6 @@ function aiReferralSessionKey(
     aiReferral.sourceDomain,
     landingPathNormalized,
   ].join('\t')
-}
-
-function evidenceRank(evidenceType: AiReferralEvidenceType): number {
-  switch (evidenceType) {
-    case 'referer': return 3
-    case 'utm': return 2
-    case 'referer-utm': return 1
-  }
-}
-
-function mergeReferralSession(
-  current: AiReferralSession,
-  next: AiReferralSession,
-): AiReferralSession {
-  const winner = evidenceRank(next.evidenceType) > evidenceRank(current.evidenceType) ? next : current
-  // Paid evidence anywhere in the session settles the class. A session's hits
-  // are one actor's burst: the landing request carries the ad's UTM tags, the
-  // sub-resource requests that follow carry none. Absence of the tags on a
-  // later hit is not evidence the click was organic.
-  const paid = current.trafficClass === AiReferralTrafficClasses.paid ||
-    next.trafficClass === AiReferralTrafficClasses.paid
-  return { ...winner, trafficClass: paid ? AiReferralTrafficClasses.paid : winner.trafficClass }
 }
 
 function sortCrawlerBuckets(a: CrawlerEventHourlyBucket, b: CrawlerEventHourlyBucket): number {
@@ -817,7 +808,7 @@ export function buildTrafficProbeReport(
       if (!socialReferralFollowOns.has(event.eventId) && !isLikelySubresourcePath(landingPathNormalized)) {
         const key = socialReferralSessionKey(event, socialReferral, landingPathNormalized, aiReferralSessionWindowMs)
         const existing = socialReferralSessions.get(key)
-        socialReferralSessions.set(key, existing ? mergeSocialReferralSession(existing, session) : session)
+        socialReferralSessions.set(key, existing ? mergeReferralSession(existing, session) : session)
       }
     }
 

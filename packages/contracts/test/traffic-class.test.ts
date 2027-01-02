@@ -1,9 +1,9 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   AD_CLICK_ID_PARAMETERS,
   SOCIAL_AD_CLICK_ID_PLATFORMS,
   SOCIAL_NETWORK_CLICK_ID_PLATFORMS,
-  aiReferralClassCounts,
   classifyAiReferralTrafficClass,
   formatAiReferralClassSummary,
   hasAdClickIdParameter,
@@ -104,52 +104,21 @@ describe('social & ad click IDs', () => {
   })
 })
 
-describe('aiReferralClassCounts', () => {
-  it('derives unknown as the residual so unclassified rows never read as organic', () => {
-    // A bucket written before the ingest classifier shipped: total, no split.
-    expect(aiReferralClassCounts(37, 0, 0)).toEqual({ total: 37, paid: 0, organic: 0, unknown: 37 })
-  })
-
-  it('reports zero unknown once every session in the bucket is classified', () => {
-    expect(aiReferralClassCounts(10, 7, 3)).toEqual({ total: 10, paid: 7, organic: 3, unknown: 0 })
-  })
-
-  it('splits a bucket that mixes paid and organic with a legacy remainder', () => {
-    expect(aiReferralClassCounts(10, 6, 1)).toEqual({ total: 10, paid: 6, organic: 1, unknown: 3 })
-  })
-
-  it('clamps a negative residual to zero rather than emitting a nonsense count', () => {
-    // Defensive: the writers keep paid + organic <= total, but a corrupt row
-    // must not produce a negative "unknown" that a caller would sum.
-    expect(aiReferralClassCounts(5, 4, 4)).toEqual({ total: 5, paid: 4, organic: 4, unknown: 0 })
-  })
-
-  it('handles an empty window', () => {
-    expect(aiReferralClassCounts(0, 0, 0)).toEqual({ total: 0, paid: 0, organic: 0, unknown: 0 })
+it('keeps every unclassified session separate from paid and organic traffic in summary labels', () => {
+  const count = fc.nat(999)
+  fc.assert(fc.property(count, count, count, (paid, organic, unknown) => {
+    const total = paid + organic + unknown
+    const fields = { Paid: paid, Organic: organic, Unclassified: unknown }
+    const expected = Object.entries(fields).filter(([, value]) => value > 0)
+      .map(([name, value]) => `${name} ${value}`).join(' · ')
+    expect(formatAiReferralClassSummary({ total, paid, organic, unknown })).toBe(expected)
+  }), {
+    seed: 95, numRuns: 20,
+    examples: [[0, 0, 37], [7, 3, 0], [6, 1, 3], [0, 4, 0], [0, 0, 0]],
   })
 })
 
-describe('formatAiReferralClassSummary', () => {
-  it('renders every non-zero class, in paid → organic → unclassified order', () => {
-    expect(formatAiReferralClassSummary({ total: 10, paid: 6, organic: 1, unknown: 3 }))
-      .toBe('Paid 6 · Organic 1 · Unclassified 3')
-  })
-
-  it('omits zero classes', () => {
-    expect(formatAiReferralClassSummary({ total: 10, paid: 7, organic: 3, unknown: 0 })).toBe('Paid 7 · Organic 3')
-    expect(formatAiReferralClassSummary({ total: 4, paid: 0, organic: 4, unknown: 0 })).toBe('Organic 4')
-  })
-
-  it('names a fully unclassified window rather than leaving it blank', () => {
-    expect(formatAiReferralClassSummary({ total: 37, paid: 0, organic: 0, unknown: 37 })).toBe('Unclassified 37')
-  })
-
-  it('abbreviates large counts the way the rest of the report does', () => {
-    expect(formatAiReferralClassSummary({ total: 1500, paid: 1200, organic: 300, unknown: 0 }))
-      .toBe('Paid 1.2K · Organic 300')
-  })
-
-  it('renders an empty string for an empty window so the tile shows no stray separator', () => {
-    expect(formatAiReferralClassSummary({ total: 0, paid: 0, organic: 0, unknown: 0 })).toBe('')
-  })
+it('abbreviates large referral classes', () => {
+  expect(formatAiReferralClassSummary({ total: 1500, paid: 1200, organic: 300, unknown: 0 }))
+    .toBe('Paid 1.2K · Organic 300')
 })

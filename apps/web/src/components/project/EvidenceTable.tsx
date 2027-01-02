@@ -1,6 +1,6 @@
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { CitationStates, hostOf, normalizeQueryText, type QueryClass } from '@canonry/canonry-contracts'
+import { CitationStates, ComputedTransitions, hostOf, MentionStates, normalizeQueryText, openRouterRouteModel, type QueryClass } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { CitationBadge } from '../shared/CitationBadge.js'
@@ -10,15 +10,17 @@ import {
   useClientTable,
 } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { SourceLink } from '../shared/SourceLink.js'
+import { MergedSources, SourceLink } from '../shared/SourceLink.js'
 import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
 import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured } from './SentimentSection.js'
 import { CitationTimeline, mergeProviderHistories } from './CitationTimeline.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
+import { isEmbed } from '../../api.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 import { queryCitationState } from '../../lib/query-citation-state.js'
+import { mentionDisplayStatus, type MentionDisplayStatus } from '../../lib/mention-display-status.js'
 import type { CitationInsightVm, CitationState, RunHistoryPoint } from '../../view-models.js'
 
 export type CoverageMode = 'citations' | 'mentions'
@@ -67,20 +69,12 @@ function evidenceGroupSearchText(group: EvidenceGroup): string {
   return group.phrase
 }
 
-/** Map a snapshot to the state value driving the column for the active mode.
- *  In citations mode we read `citationState` directly. In mentions mode we
- *  collapse to `cited`/`not-cited`/`pending` based on `answerMentioned` (with
- *  `visibilityState` as a fallback) so the visualization can reuse the same
- *  dot palette and badge component. */
-function deriveStateForMode(
-  input: { citationState: string; answerMentioned?: boolean; visibilityState?: string },
-  mode: CoverageMode,
-): CitationState {
-  if (mode === 'citations') return input.citationState as CitationState
-  if (input.visibilityState === 'pending') return 'pending'
-  if (input.answerMentioned == null && input.visibilityState == null) return 'pending'
-  const mentioned = input.visibilityState === 'visible' || input.answerMentioned === true
-  return mentioned ? 'cited' : 'not-cited'
+/** Only measured mentions get a positive or negative dot in the shared timeline. */
+function deriveStateForMode(citationState: string, mention: MentionDisplayStatus, mode: CoverageMode): CitationState {
+  if (mode === 'citations') return citationState as CitationState
+  if (mention === MentionStates.mentioned) return CitationStates.cited
+  if (mention === MentionStates['not-mentioned']) return CitationStates['not-cited']
+  return 'pending'
 }
 
 function statusLabelForMode(state: CitationState, mode: CoverageMode): string {
@@ -113,8 +107,8 @@ function projectItemForMode(item: CitationInsightVm, mode: CoverageMode): Citati
   if (mode === 'citations') return item
   return {
     ...item,
-    citationState: deriveStateForMode(item, mode),
-    runHistory: item.runHistory.map(h => ({ ...h, citationState: deriveStateForMode(h, mode) })),
+    citationState: deriveStateForMode(item.citationState, mentionDisplayStatus(item), mode),
+    runHistory: historyForMode(item.runHistory, mode),
   }
 }
 
@@ -122,32 +116,39 @@ function historyForMode(history: RunHistoryPoint[], mode: CoverageMode): RunHist
   if (mode === 'citations') return history
   return history.map(point => ({
     ...point,
-    citationState: deriveStateForMode(point, mode),
+    citationState: deriveStateForMode(point.citationState, mentionDisplayStatus(point), mode),
   }))
+}
+
+/** Use the same measured answers for the count and for comparing checks. */
+function measuredSignal(point: { citationState: string }): boolean {
+  return point.citationState === CitationStates.cited || point.citationState === CitationStates['not-cited']
+    || point.citationState === ComputedTransitions.emerging || point.citationState === ComputedTransitions.lost
 }
 
 function summarizeProjectedSignalHistory(projected: RunHistoryPoint[], mode: CoverageMode): EvidenceSignalSummary {
   const subject = mode === 'mentions' ? 'mention' : 'citation'
   const subjectCap = mode === 'mentions' ? 'Mention' : 'Citation'
-  if (projected.length === 0) {
-    return { key: mode, label: `${subjectCap} pending`, tone: 'pending' }
-  }
+  const current = projected.at(-1)
   // A run whose answers carry no sources observed no citation: the latest one
   // says so, and an earlier one is skipped, so it is never lost, new or first.
-  if (projected.at(-1)!.citationState === 'not-measured') {
+  if (current?.citationState === CitationStates['not-measured']) {
     return { key: mode, label: CITATION_NOT_MEASURED.signal, tone: 'neutral' }
   }
-  const measured = projected.filter(point => point.citationState !== 'not-measured')
+  if (!current || !measuredSignal(current)) {
+    return { key: mode, label: `${subjectCap} pending`, tone: 'pending' }
+  }
+  const measured = projected.filter(measuredSignal)
 
-  const latest = measured[measured.length - 1]!.citationState
+  const latest = current.citationState
   const previous = measured.length >= 2 ? measured[measured.length - 2]!.citationState : null
-  const isPresent = latest === 'cited' || latest === 'emerging'
-  const wasPresent = previous === 'cited' || previous === 'emerging'
+  const isPresent = latest === CitationStates.cited || latest === ComputedTransitions.emerging
+  const wasPresent = previous === CitationStates.cited || previous === ComputedTransitions.emerging
 
-  if (latest === 'lost' || (previous !== null && wasPresent && !isPresent)) {
+  if (latest === ComputedTransitions.lost || (previous !== null && wasPresent && !isPresent)) {
     return { key: mode, label: `Lost ${subject}`, tone: 'negative' }
   }
-  if (latest === 'emerging' || (previous !== null && !wasPresent && isPresent)) {
+  if (latest === ComputedTransitions.emerging || (previous !== null && !wasPresent && isPresent)) {
     return { key: mode, label: `New ${subject}`, tone: 'positive' }
   }
   if (previous === null && isPresent) {
@@ -200,9 +201,8 @@ function SignalStrip({ items }: { items: CitationInsightVm[] }) {
 /**
  * The top of Query evidence: the section's actions on the right, then the
  * Sentiment block at the section's full width, its legend under its title and
- * Manage sentiment in its title row when the section has actions. An embed has
- * no actions row. Without a query class it is the actions alone, for while the
- * evidence loads or after it fails.
+ * Manage sentiment in its title row when the section has actions. While
+ * evidence loads or after it fails, the actions appear on their own.
  */
 export function QueryEvidenceSummary({ queryClass, actions }: { queryClass?: QueryClassSelection; actions?: ReactNode }) {
   return (
@@ -241,12 +241,14 @@ export function EvidenceTable({
   actionPanel?: ReactNode
 }) {
   const { openEvidence } = useDrawer()
+  const embedded = isEmbed()
   const panelId = useId()
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
-  const sentimentConfigured = useSentimentConfigured()
+  const sentimentConfigured = useSentimentConfigured() && !embedded
   const [mode, setMode] = useState<CoverageMode>('mentions')
   const [density, setDensity] = useState<Density>(defaultDensity)
-  const [queryClassSelection, setQueryClassSelection] = useState<QueryClassSelection>('all')
+  const [selectedClass, setSelectedClass] = useState<QueryClassSelection>('all')
+  const queryClassSelection = embedded ? 'all' : selectedClass
   const [localProvider, setLocalProvider] = useState('')
   const providerSelection = controlledProvider ?? localProvider
   const setProviderSelection = (provider: string) => { setLocalProvider(provider); onProviderSelectionChange?.(provider) }
@@ -260,17 +262,18 @@ export function EvidenceTable({
     for (const rawItem of evidence) {
       if (providerSelection && rawItem.provider !== providerSelection) continue
       const phrase = rawItem.query
-      const queryClass = rawItem.queryClass ?? null
-      const location = compareLocations ? (rawItem.location ?? null) : null
+      // Each query gets one row in the embed. Keep every saved answer under it.
+      const queryClass = embedded ? null : (rawItem.queryClass ?? null)
+      const location = !embedded && compareLocations ? (rawItem.location ?? null) : null
       const key = JSON.stringify([phrase, queryClass, location])
       const existing = map.get(key) ?? { key, phrase, queryClass, location, items: [], rawItems: [] }
       existing.items.push(projectItemForMode(rawItem, mode))
       existing.rawItems.push(rawItem)
       map.set(key, existing)
     }
-    // A stable sort, so rows keep their order within a class.
-    return [...map.values()].sort((a, b) => queryClassRank(a.queryClass) - queryClassRank(b.queryClass))
-  }, [evidence, mode, compareLocations, providerSelection])
+    const rows = [...map.values()]
+    return embedded ? rows : rows.sort((a, b) => queryClassRank(a.queryClass) - queryClassRank(b.queryClass))
+  }, [evidence, mode, compareLocations, providerSelection, embedded])
   const classGroups = useMemo(() => groups.filter(group =>
     queryClassSelection === 'all'
     || (queryClassSelection === 'unclassified' ? group.queryClass === null : group.queryClass === queryClassSelection),
@@ -283,13 +286,14 @@ export function EvidenceTable({
   // filters; a compared location adds rows, never queries.
   const classQueryCounts = useMemo(() => {
     const phrases = new Map<QueryClass | null, Set<string>>()
+    if (embedded) return phrases
     for (const group of groupsTable.filteredRows) {
       const set = phrases.get(group.queryClass) ?? new Set<string>()
       set.add(group.phrase)
       phrases.set(group.queryClass, set)
     }
     return phrases
-  }, [groupsTable.filteredRows])
+  }, [groupsTable.filteredRows, embedded])
   const added = useMemo(() => new Set(addedQueries.map(normalizeQueryText)), [addedQueries])
   const columnCount = sentimentConfigured ? 6 : 5
   const visibleGroupKeys = groupsTable.rows.map((group) => group.key)
@@ -311,8 +315,8 @@ export function EvidenceTable({
 
   return (
     <div className="query-evidence">
-      <QueryEvidenceSummary queryClass={queryClassSelection} actions={actions} />
-      {actionPanel}
+      {!embedded && <QueryEvidenceSummary queryClass={queryClassSelection} actions={actions} />}
+      {!embedded && actionPanel}
       <div className="query-evidence-view-row">
         <div className="flex items-center gap-3">
           <div className="query-evidence-tabs" role="tablist" aria-label="Citation tracking view">
@@ -381,15 +385,17 @@ export function EvidenceTable({
               {providers.map(provider => <option key={provider} value={provider}>{providerDisplayName(provider)}</option>)}
             </select>
           </label>
-          <label className="query-evidence-filter">
-            <span className="sr-only">Query class</span>
-            <select value={queryClassSelection} onChange={event => { setQueryClassSelection(event.target.value as QueryClassSelection); groupsTable.setPage(1) }}>
-              <option value="all">All queries</option>
-              <option value="branded">Branded</option>
-              <option value="non-brand">Non-brand</option>
-              <option value="unclassified">Unclassified</option>
-            </select>
-          </label>
+          {!embedded && (
+            <label className="query-evidence-filter">
+              <span className="sr-only">Query class</span>
+              <select value={queryClassSelection} onChange={event => { setSelectedClass(event.target.value as QueryClassSelection); groupsTable.setPage(1) }}>
+                <option value="all">All queries</option>
+                <option value="branded">Branded</option>
+                <option value="non-brand">Non-brand</option>
+                <option value="unclassified">Unclassified</option>
+              </select>
+            </label>
+          )}
         </div>
       ) : null}
       <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${mode}`}>
@@ -407,15 +413,17 @@ export function EvidenceTable({
             </thead>
             {classRuns(groupsTable.rows).map(run => (
               <tbody key={run.queryClass ?? 'unclassified'}>
-                <tr className="query-evidence-group">
-                  <th scope="rowgroup" colSpan={columnCount}>
-                    {queryClassLabel(run.queryClass)} ({classQueryCounts.get(run.queryClass)?.size ?? 0})
-                  </th>
-                </tr>
+                {!embedded && (
+                  <tr className="query-evidence-group">
+                    <th scope="rowgroup" colSpan={columnCount}>
+                      {queryClassLabel(run.queryClass)} ({classQueryCounts.get(run.queryClass)?.size ?? 0})
+                    </th>
+                  </tr>
+                )}
                 {run.rows.map(({ key: groupKey, phrase, queryClass, location, items, rawItems }) => {
                   const isExpanded = expandedRows.has(groupKey)
                   const groupIndex = visibleGroupKeys.indexOf(groupKey)
-                  const metadataId = `${panelId}-query-${groupIndex}`
+                  const metadataId = embedded ? undefined : `${panelId}-query-${groupIndex}`
                   const isNewQuery = added.has(normalizeQueryText(phrase))
                   // The API's rule over the engine rows in view: not measured
                   // only when no engine's answer carries sources.
@@ -424,12 +432,11 @@ export function EvidenceTable({
                   const queryIds = [...new Set(rawItems.map(item => item.queryId).filter((id): id is string => Boolean(id)))]
                   const sourceSnapshotIds = rawItems.map(item => item.sourceSnapshotId).filter((id): id is string => Boolean(id))
                   const mergedHistory = mergeProviderHistories(items)
-                  const presentCount = items.filter(i => i.citationState === CitationStates.cited || i.citationState === 'emerging').length
-                  // Cited is out of the engines whose sources were checked; an
-                  // engine without sources is named apart, never counted as a miss.
-                  const notMeasuredCount = mode === 'citations' ? items.filter(i => i.citationState === 'not-measured').length : 0
-                  const ratioBase = items.length - notMeasuredCount
-                  const ratioText = `${presentCount} of ${ratioBase} engines ${countNoun}${notMeasuredCount > 0 ? `, ${notMeasuredCount} not measured` : ''}`
+                  const presentCount = items.filter(i => i.citationState === CitationStates.cited || i.citationState === ComputedTransitions.emerging).length
+                  const notMeasuredCount = mode === 'citations' ? items.filter(i => i.citationState === CitationStates['not-measured']).length : 0
+                  const ratioBase = items.filter(measuredSignal).length
+                  // One engine can supply multiple answers for the same query.
+                  const ratioText = `${presentCount} of ${ratioBase} ${embedded ? 'answers' : 'engines'} ${countNoun}${notMeasuredCount > 0 ? `, ${notMeasuredCount} not measured` : ''}`
 
                   return (
                     <Fragment key={groupKey}>
@@ -446,10 +453,12 @@ export function EvidenceTable({
                             <ChevronRight size={16} aria-hidden="true" className={isExpanded ? 'rotate-90' : ''} />
                             <span className="min-w-0">
                               <span>{phrase}</span>
-                              <span id={metadataId} className="query-evidence-meta">
-                                <span>{queryClassLabel(queryClass)}</span>
-                                {compareLocations && <span>{location ?? 'No location'}</span>}
-                              </span>
+                              {metadataId && (
+                                <span id={metadataId} className="query-evidence-meta">
+                                  <span>{queryClassLabel(queryClass)}</span>
+                                  {compareLocations && <span>{location ?? 'No location'}</span>}
+                                </span>
+                              )}
                             </span>
                           </button>
                         </td>
@@ -498,7 +507,7 @@ export function EvidenceTable({
                               {isNewQuery ? null : <SignalStrip items={[rawItems[index] ?? item]} />}
                             </td>
                             <td>
-                              <Button
+                              {!embedded && <Button
                                 variant="ghost"
                                 className="pointer-coarse:min-h-11"
                                 type="button"
@@ -506,18 +515,22 @@ export function EvidenceTable({
                                 onClick={(e) => { e.stopPropagation(); e.currentTarget.focus({ preventScroll: true }); void openEvidence(item.id) }}
                               >
                                 View
-                              </Button>
+                              </Button>}
                             </td>
                           </tr>
-                          {density === 'detailed' && (
+                          {(embedded ? item.sourceSnapshotId != null : density === 'detailed') && (
                             <tr className="query-evidence-preview-row">
                               <td colSpan={columnCount}>
-                                <EvidenceInlinePanel
-                                  key={mode}
-                                  item={item}
-                                  mode={mode}
-                                  onViewFull={() => openEvidence(item.id)}
-                                />
+                                {embedded ? (
+                                  <EmbeddedEvidence
+                                    key={JSON.stringify([mode, density, item.provider, item.location, item.sourceSnapshotId])}
+                                    item={item}
+                                    mode={mode}
+                                    density={density}
+                                  />
+                                ) : (
+                                  <EvidenceInlinePanel key={mode} item={item} mode={mode} onViewFull={() => openEvidence(item.id)} />
+                                )}
                               </td>
                             </tr>
                           )}
@@ -565,10 +578,46 @@ export function isCitedCompetitorDomain(item: CitationInsightVm, domain: string)
   )
 }
 
+// The embed has no drawer. Keep the toggle above the saved answer so expanding
+// it leaves both the beginning of the answer and the focused control in view.
+function EmbeddedEvidence({ item, mode, density }: {
+  item: CitationInsightVm
+  mode: CoverageMode
+  density: Density
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const compact = density === 'compact'
+  const showAnswer = mode === 'mentions'
+  if (showAnswer && !item.answerSnippet.trim()) return <AnswerInlinePanel item={item} />
+  const showLabel = showAnswer ? 'View full answer' : 'View sources'
+  const hideLabel = !compact ? 'Show preview' : showAnswer ? 'Hide answer' : 'Hide sources'
+  return (
+    <div className="query-evidence-preview space-y-3">
+      {(compact || (showAnswer && item.answerSnippet.length > ANSWER_PREVIEW_MAX)) && (
+        <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-11" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          <ChevronRight size={16} aria-hidden="true" className={expanded ? 'rotate-90' : ''} />
+          {expanded ? hideLabel : showLabel}
+        </Button>
+      )}
+      {(expanded || !compact) && (showAnswer
+        ? <AnswerInlinePanel item={item} preview={!expanded} />
+        : <EvidenceInlinePanel item={item} mode={mode} />)}
+      {(expanded || !compact) && item.servedModel && (
+        <details className="av-details text-copy-13 text-secondary wrap-anywhere">
+          <summary>Model details</summary>
+          <p>{providerDisplayName(item.provider)} answered with <strong>{item.servedModel}</strong>.
+            {item.model && item.model !== item.servedModel && item.model !== openRouterRouteModel(item.provider) && <> The check requested {item.model}.</>}
+          </p>
+        </details>
+      )}
+    </div>
+  )
+}
+
 function EvidenceInlinePanel({ item, mode, onViewFull }: {
   item: CitationInsightVm
   mode: CoverageMode
-  onViewFull: () => void
+  onViewFull?: () => void
 }) {
   const [answerExpanded, setAnswerExpanded] = useState(false)
   const [sourcesExpanded, setSourcesExpanded] = useState(false)
@@ -577,37 +626,41 @@ function EvidenceInlinePanel({ item, mode, onViewFull }: {
   const sources = item.evidenceUrls.length > 0
     ? item.evidenceUrls.map(url => ({ uri: url, title: item.groundingSources.find(source => source.uri === url)?.title }))
     : item.groundingSources
+  const onlyMergedSources = !!item.mergedSources?.length && sources.length === 0 && item.citedDomains.length === 0
   const notMeasured = item.citationState === 'not-measured'
   return (
     <div className="query-evidence-preview space-y-3">
-      <p className="text-copy-13-strong text-secondary">
-        {item.evidenceUrls.length > 0 ? 'Cited sources' : sources.length > 0 ? 'Grounding sources' : notMeasured ? 'Sources' : 'Cited domains'}
-      </p>
-      {notMeasured && sources.length === 0 && item.citedDomains.length === 0 ? (
-        <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED.sources}</p>
-      ) : sources.length > 0 ? (
-        <ul className="space-y-4">
-          {sources.slice(0, sourcesExpanded ? undefined : 6).map((source, index) => (
-            <li key={`${index}-${source.uri}`} className="min-w-0">
-              <SourceLink url={source.uri} title={source.title} />
-              {isCitedCompetitorDomain(item, hostOf(source.uri) ?? '') && <p className="mt-1 text-copy-13 text-secondary">Competitor source</p>}
-            </li>
-          ))}
-        </ul>
-      ) : item.citedDomains.length > 0 ? (
-        <ul className="space-y-1 text-label-14 text-secondary">
-          {item.citedDomains.slice(0, sourcesExpanded ? undefined : 6).map(domain => (
-            <li key={domain} className="[overflow-wrap:anywhere]">
-              {domain}{isCitedCompetitorDomain(item, domain) ? ' · competitor source' : ''}
-            </li>
-          ))}
-        </ul>
-      ) : <p className="text-copy-14 text-secondary">No cited sources captured for this run.</p>}
-      {(sources.length > 6 || (sources.length === 0 && item.citedDomains.length > 6)) && (
-        <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" aria-expanded={sourcesExpanded} onClick={() => setSourcesExpanded(expanded => !expanded)}>
-          {sourcesExpanded ? 'Show fewer sources' : 'View all sources'}
-        </Button>
-      )}
+      {!onlyMergedSources && <>
+        <p className="text-copy-13-strong text-secondary">
+          {item.evidenceUrls.length > 0 ? 'Cited sources' : sources.length > 0 ? 'Grounding sources' : notMeasured ? 'Sources' : 'Cited domains'}
+        </p>
+        {notMeasured && sources.length === 0 && item.citedDomains.length === 0 ? (
+          <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED.sources}</p>
+        ) : sources.length > 0 ? (
+          <ul className="space-y-4">
+            {sources.slice(0, sourcesExpanded ? undefined : 6).map((source, index) => (
+              <li key={`${index}-${source.uri}`} className="min-w-0">
+                <SourceLink url={source.uri} title={source.title} />
+                {isCitedCompetitorDomain(item, hostOf(source.uri) ?? '') && <p className="mt-1 text-copy-13 text-secondary">Competitor source</p>}
+              </li>
+            ))}
+          </ul>
+        ) : item.citedDomains.length > 0 ? (
+          <ul className="space-y-1 text-label-14 text-secondary">
+            {item.citedDomains.slice(0, sourcesExpanded ? undefined : 6).map(domain => (
+              <li key={domain} className="[overflow-wrap:anywhere]">
+                {domain}{isCitedCompetitorDomain(item, domain) ? ' · competitor source' : ''}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-copy-14 text-secondary">No cited sources captured for this run.</p>}
+        {(sources.length > 6 || (sources.length === 0 && item.citedDomains.length > 6)) && (
+          <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" aria-expanded={sourcesExpanded} onClick={() => setSourcesExpanded(expanded => !expanded)}>
+            {sourcesExpanded ? 'Show fewer sources' : 'View all sources'}
+          </Button>
+        )}
+      </>}
+      <MergedSources answers={item.mergedSources} />
       {item.answerSnippet.trim() ? (
         <details open={answerExpanded} className="border-t border-subtle pt-1">
           <summary className="min-h-11 cursor-pointer py-3 text-label-14 text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400" onClick={event => { event.preventDefault(); setAnswerExpanded(expanded => !expanded) }}>Answer text</summary>
@@ -621,10 +674,12 @@ function EvidenceInlinePanel({ item, mode, onViewFull }: {
 function AnswerInlinePanel({
   item,
   onViewFull,
+  preview = Boolean(onViewFull),
   contextOnly = false,
 }: {
   item: CitationInsightVm
-  onViewFull: () => void
+  onViewFull?: () => void
+  preview?: boolean
   contextOnly?: boolean
 }) {
   const { matchedTerms, mentionedCompetitorDomains, mentionedCompetitorTerms, recommendedCompetitors } = item
@@ -646,7 +701,7 @@ function AnswerInlinePanel({
   return (
     <div className="query-evidence-preview space-y-3">
       {!contextOnly && <p className="text-copy-13-strong text-secondary">Answer text</p>}
-      <AnswerMarkdown headingLevel={4} highlightGroups={groups} previewLength={ANSWER_PREVIEW_MAX}>
+      <AnswerMarkdown headingLevel={4} highlightGroups={groups} previewLength={preview ? ANSWER_PREVIEW_MAX : undefined}>
         {item.answerSnippet}
       </AnswerMarkdown>
       {((!contextOnly && item.citedDomains.length > 0) || (item.mentionedCompetitorDomains?.length ?? 0) > 0) && (
@@ -655,7 +710,7 @@ function AnswerInlinePanel({
             <div>
               <dt className="text-label-13-strong">Cited domains</dt>
               <dd className="flex flex-wrap gap-x-3 gap-y-1">
-                {item.citedDomains.slice(0, 6).map(d => (
+                {item.citedDomains.slice(0, onViewFull ? 6 : undefined).map(d => (
                   <span
                     key={`c-${d}`}
                     className="[overflow-wrap:anywhere]"
@@ -663,7 +718,7 @@ function AnswerInlinePanel({
                     {d}{isCitedCompetitorDomain(item, d) ? ' · competitor source' : ''}
                   </span>
                 ))}
-                {item.citedDomains.length > 6 && (
+                {onViewFull && item.citedDomains.length > 6 && (
                   <span>+{item.citedDomains.length - 6} more</span>
                 )}
               </dd>
@@ -673,7 +728,7 @@ function AnswerInlinePanel({
             <div>
               <dt className="text-label-13-strong">Competitors in answer</dt>
               <dd className="flex flex-wrap gap-x-3 gap-y-1">
-                {item.mentionedCompetitorDomains!.slice(0, 4).map(d => (
+                {item.mentionedCompetitorDomains!.slice(0, onViewFull ? 4 : undefined).map(d => (
                   <span
                     key={`co-${d}`}
                     className="[overflow-wrap:anywhere]"
@@ -681,7 +736,7 @@ function AnswerInlinePanel({
                     {d}
                   </span>
                 ))}
-                {item.mentionedCompetitorDomains!.length > 4 && (
+                {onViewFull && item.mentionedCompetitorDomains!.length > 4 && (
                   <span>+{item.mentionedCompetitorDomains!.length - 4} more</span>
                 )}
               </dd>
@@ -689,7 +744,7 @@ function AnswerInlinePanel({
           )}
         </dl>
       )}
-      {truncated && (
+      {truncated && onViewFull && (
         <Button
           type="button"
           variant="ghost"

@@ -2,8 +2,10 @@ import {
   CheckCategories,
   CheckScopes,
   CheckStatuses,
+  SchedulableRunKinds,
 } from '@canonry/canonry-contracts'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
+import { unlessRefreshOff } from './stored-schedules.js'
 
 /** Required read-only Google OAuth scopes for the project-scoped marketing integrations. */
 export const GOOGLE_ADS_REQUIRED_OAUTH_SCOPES = [
@@ -418,6 +420,11 @@ const CHECK_METADATA = [
   ['gtm.runtime.firing', CheckCategories.integrations, 'GTM runtime firing evidence'],
 ] as const
 
+/** Its run needs no await, so a wrapper can read what it found. */
+interface GoogleMarketingCheck extends CheckDefinition {
+  run: (ctx: DoctorContext) => CheckOutput
+}
+
 /**
  * Adapts the pure evaluator into the regular Doctor registry shape. The
  * resolver is synchronous by design: it may read already-loaded metadata or
@@ -426,7 +433,7 @@ const CHECK_METADATA = [
 export function createGoogleMarketingDoctorChecks(
   resolveInput: GoogleMarketingDoctorInputResolver,
   now: () => Date = () => new Date(),
-): readonly CheckDefinition[] {
+): readonly GoogleMarketingCheck[] {
   return CHECK_METADATA.map(([id, category, title], index) => ({
     id,
     category,
@@ -441,11 +448,20 @@ export function createGoogleMarketingDoctorChecks(
   }))
 }
 
+/** The refresh job behind each check that grades a snapshot's age. */
+const SNAPSHOT_JOBS: Partial<Record<string, Parameters<typeof unlessRefreshOff>[0]>> = {
+  'google-ads.data.recent-snapshot': { kind: SchedulableRunKinds['google-ads-sync'], data: 'Google Ads', code: 'google-ads.data.schedule-off' },
+  'gtm.data.recent-snapshot': { kind: SchedulableRunKinds['gtm-sync'], data: 'Tag Manager', code: 'gtm.data.schedule-off' },
+}
+
 /**
  * Registry-ready default. Parent wiring can add a synchronous
  * `getGoogleMarketingDoctorInput` hook to DoctorContext, or use the factory
  * above directly when it has a different metadata source.
  */
-export const GOOGLE_MARKETING_DOCTOR_CHECKS = createGoogleMarketingDoctorChecks(
+export const GOOGLE_MARKETING_DOCTOR_CHECKS: readonly CheckDefinition[] = createGoogleMarketingDoctorChecks(
   (ctx) => ctx.getGoogleMarketingDoctorInput?.(ctx),
-)
+).map((check) => {
+  const job = SNAPSHOT_JOBS[check.id]
+  return job ? { ...check, run: unlessRefreshOff(job, check.run) } : check
+})

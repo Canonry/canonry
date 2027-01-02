@@ -13,9 +13,8 @@ import {
   startOfNextDayHourInTimeZone,
 } from '@canonry/canonry-contracts'
 import type { AdsLiveDeliveryDto } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   adsConnections,
   adsCampaigns,
@@ -202,8 +201,7 @@ interface Overrides {
 
 function buildApp(overrides: Overrides = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ads-live-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const logLines: string[] = []
   const logStream = new Writable({
@@ -551,11 +549,12 @@ describe('GET /projects/:name/ads/live-delivery', () => {
   })
 
   afterEach(async () => {
-    vi.useRealTimers()
+    // Close first: the app clears timers it created while they were faked.
     if (ctx) {
       await ctx.app.close()
       fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
     }
+    vi.useRealTimers()
   })
 
   async function start(overrides: Overrides = {}) {
@@ -1210,8 +1209,9 @@ describe('live delivery credential safety', () => {
   })
 
   afterEach(async () => {
-    vi.useRealTimers()
+    // Close first: the app clears timers it created while they were faked.
     await ctx.app.close()
+    vi.useRealTimers()
     fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
   })
 

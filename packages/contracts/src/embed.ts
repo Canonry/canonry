@@ -76,6 +76,9 @@ export interface EmbedClientConfig {
   queries?: { limit: number }
 }
 
+/** Matches the portal and agency setup limit, in UTF-16 code units after trimming. */
+export const EMBED_QUERY_TEXT_MAX = 300
+
 /**
  * Set by the Embed v2 render proxy when the agency lets a dashboard's clients
  * manage their own queries. Its value is the plan's query limit. The end

@@ -31,12 +31,9 @@ const ADAPTERS: Array<{ adapter: ProviderAdapter; supports: boolean }> = [
 ]
 
 describe('provider location capability', () => {
-  it.each(ADAPTERS)('$adapter.name declares whether the location reaches the request', ({ adapter, supports }) => {
+  it.each(ADAPTERS)('$adapter.name agrees with its published handling and dispatch capability', ({ adapter, supports }) => {
     expect(adapter.supportsLocationContext).toBe(supports)
     expect(providerSupportsLocationContext(adapter)).toBe(supports)
-  })
-
-  it.each(ADAPTERS)('$adapter.name agrees with the published location-handling table', ({ adapter, supports }) => {
     expect(getProviderLocationHandling(adapter.name).supportsLocationContext).toBe(supports)
   })
 

@@ -1,7 +1,9 @@
-import {
-  DEFAULT_AI_CRAWLER_USER_AGENT_SUBSTRINGS,
-  DEFAULT_AI_REFERRER_RULES,
-} from '@canonry/canonry-integration-traffic'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { cloudflareEdgeEventBatchSchema, type CloudflareEdgeEvent, type CloudflareEdgeEventBatch } from '@canonry/canonry-contracts'
+import { DEFAULT_AI_REFERRER_RULES } from '@canonry/canonry-integration-traffic'
 import { describe, expect, it, vi } from 'vitest'
 import { ruleTokens } from '../../integration-traffic/test/fixtures/rule-tokens.js'
 import { canonicalizeCloudflareJson } from '../src/canonical-json.js'
@@ -59,7 +61,7 @@ const QUEUE_WRANGLER_OPTS = {
 interface GeneratedRequest {
   url: string
   headers: { get(name: string): string | null }
-  cf: null
+  cf: { botScore: number } | null
 }
 
 interface GeneratedWorker {
@@ -74,14 +76,14 @@ function executableModuleSource(script: string): string {
   return script.replace('export default', 'globalThis.generatedWorker =')
 }
 
-function generatedShouldForward(): (request: GeneratedRequest) => boolean {
+function generatedShouldForward(options: { botScoreMaxForward?: number } = {}): (request: GeneratedRequest) => boolean {
   const scope: {
     generatedWorker?: GeneratedWorker
     shouldForward?: (request: GeneratedRequest) => boolean
   } = {}
   const exposePredicate = new Function(
     'globalThis',
-    `${executableModuleSource(generateWorkerScript(BASE_OPTS))}\n` +
+    `${executableModuleSource(generateWorkerScript({ ...BASE_OPTS, ...options }))}\n` +
       'globalThis.shouldForward = shouldForward',
   )
   exposePredicate(scope)
@@ -98,6 +100,8 @@ function request(url: string, referer?: string, userAgent = 'Mozilla/5.0'): Gene
     cf: null,
   }
 }
+
+const shouldForward = generatedShouldForward()
 
 async function runGeneratedWorker(
   ingestStatuses: number[],
@@ -149,42 +153,25 @@ async function runGeneratedWorker(
     { waitUntil: task => { waitUntilTasks.push(task) } },
   )
   expect(await response.text()).toBe('origin')
+  expect(waitUntilTasks).toHaveLength(1)
   await Promise.all(waitUntilTasks)
   return { ingestCalls, ingestInit, cancelledBodies: cancelBody.mock.calls.length, warn }
 }
 
 describe('generateWorkerScript', () => {
-  it('produces an ES-module Worker', () => {
+  it('ships the complete signature library notices without any bearer or HMAC secrets', () => {
     const script = generateWorkerScript(BASE_OPTS)
-    expect(script).toMatch(/export default\s*\{/)
-    expect(script).not.toMatch(/addEventListener\s*\(/)
-    expect(script.length).toBeGreaterThan(500)
-  })
-
-  it('contains no bearer or HMAC secret values', () => {
-    const script = generateWorkerScript(BASE_OPTS)
+    const library = createRequire(import.meta.url).resolve('http-message-sig')
+    expect(script).toContain(readFileSync(resolve(library, '../../LICENSE'), 'utf8').replaceAll('\r\n', '\n'))
     expect(script).not.toContain(WORKER_ENV.CANONRY_BEARER_TOKEN)
     expect(script).not.toContain(WORKER_ENV.CANONRY_HMAC_SECRET)
     expect(script).toContain(`env.${CLOUDFLARE_WORKER_BINDINGS.bearerToken}`)
     expect(script).toContain(`env.${CLOUDFLARE_WORKER_BINDINGS.hmacSecret}`)
-  })
-
-  it('bakes in the bot UA keywords from the supplied bot list', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    for (const keyword of DEFAULT_BOT_LIST.uaKeywords) {
-      expect(script).toContain(keyword)
-    }
-  })
-
-  it('bakes in the canonical AI referrer domains from the supplied bot list', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    for (const domain of DEFAULT_BOT_LIST.refererDomains) {
-      expect(script).toContain(domain)
-    }
+    // An operator reads this line to see which bot list a deployed script carries.
+    expect(script).toContain(`// bot-list version: ${DEFAULT_BOT_LIST.version}`)
   })
 
   it('forwards every canonical AI referrer domain and its subdomains', () => {
-    const shouldForward = generatedShouldForward()
     for (const { domain } of DEFAULT_AI_REFERRER_RULES) {
       expect(shouldForward(request('https://example.com/', `https://${domain}/answer`))).toBe(true)
       expect(shouldForward(request('https://example.com/', `https://chat.${domain}/answer`))).toBe(true)
@@ -192,7 +179,6 @@ describe('generateWorkerScript', () => {
   })
 
   it('forwards every classifier rule\'s token, static files included', () => {
-    const shouldForward = generatedShouldForward()
     // On a static file only the keyword list forwards a request; the
     // unlisted-agent net skips static files, so it cannot mask a missing token.
     for (const { ruleId, token, userAgent } of ruleTokens()) {
@@ -201,7 +187,6 @@ describe('generateWorkerScript', () => {
   })
 
   it('forwards AI utm_source evidence on the request or same-site referrer URL', () => {
-    const shouldForward = generatedShouldForward()
     for (const { domain } of DEFAULT_AI_REFERRER_RULES) {
       const token = domain.split('.')[0]!
       expect(shouldForward(request(`https://example.com/?utm_source=${token}`))).toBe(true)
@@ -213,23 +198,9 @@ describe('generateWorkerScript', () => {
   })
 
   it('does not treat unrelated host substrings or UTM sources as AI evidence', () => {
-    const shouldForward = generatedShouldForward()
     expect(shouldForward(request('https://example.com/', 'https://mail.google.com/'))).toBe(false)
     expect(shouldForward(request('https://example.com/', 'https://snapchat.com/'))).toBe(false)
     expect(shouldForward(request('https://example.com/?utm_source=newsletter'))).toBe(false)
-  })
-
-  it('records the bot list version somewhere the operator or doctor can read it', () => {
-    const script = generateWorkerScript({
-      ...BASE_OPTS,
-      botList: { ...DEFAULT_BOT_LIST, version: '2099-12-31' },
-    })
-    expect(script).toContain('2099-12-31')
-  })
-
-  it('uses ctx.waitUntil so delivery never blocks the origin response', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    expect(script).toMatch(/ctx\.waitUntil/)
   })
 
   it('returns the origin response when edge filtering throws', async () => {
@@ -335,30 +306,18 @@ describe('generateWorkerScript', () => {
     await Promise.all(waitUntilTasks)
   })
 
-  it('keeps filtering/event capture separate from the direct-push delivery adapter', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    expect(script).toContain('function buildEdgeEvent(')
-    expect(script).toContain('function buildEdgeEventBatch(')
-    expect(script).toContain('function deliverViaDirectPush(')
-    expect(script).toContain('function deliverEdgeEventBatch(')
-  })
-
-  it('forwards with the documented authentication and provenance headers', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    expect(script).toContain('Authorization')
-    expect(script).toContain('X-Canonry-Timestamp')
-    expect(script).toContain('X-Canonry-Signature')
-    expect(script).toContain('X-Canonry-Worker-Version')
-    expect(script).toContain('X-Canonry-Source-Id')
-  })
-
-  it('signs canonical JSON with HMAC-SHA256 via Web Crypto', async () => {
-    const result = await runGeneratedWorker([200])
+  it('posts signed canonical JSON with the deployed version and source identity', async () => {
+    const result = await runGeneratedWorker([200], { CANONRY_WORKER_VERSION: '1.0.7' })
     const body = String(result.ingestInit?.body)
     const payload = JSON.parse(body) as unknown
     expect(body).toBe(canonicalizeCloudflareJson(payload))
 
     const headers = new Headers(result.ingestInit?.headers)
+    expect(result.ingestInit?.method).toBe('POST')
+    expect(headers.get('Authorization')).toBe(`Bearer ${WORKER_ENV.CANONRY_BEARER_TOKEN}`)
+    expect(headers.get('X-Canonry-Worker-Version')).toBe('1.0.7')
+    expect(headers.get('X-Canonry-Source-Id')).toBe(WORKER_ENV.CANONRY_SOURCE_ID)
+    expect(headers.get('user-agent')).toBe('canonry-cloudflare-worker/1.0.7')
     const timestamp = headers.get('X-Canonry-Timestamp')!
     expect(verifyRequestSignature({
       timestamp,
@@ -368,16 +327,6 @@ describe('generateWorkerScript', () => {
       nowSeconds: Number(timestamp),
       acceptLegacyJson: false,
     })).toEqual({ ok: true })
-  })
-
-  it('names itself to the ingest endpoint with its deployed version', async () => {
-    const result = await runGeneratedWorker([200], { CANONRY_WORKER_VERSION: '1.0.7' })
-    expect(new Headers(result.ingestInit?.headers).get('user-agent')).toBe('canonry-cloudflare-worker/1.0.7')
-  })
-
-  it('uses POST as the direct-push method', () => {
-    const script = generateWorkerScript(BASE_OPTS)
-    expect(script).toMatch(/method\s*:\s*['"]POST['"]/)
   })
 
   it('retries transient ingest failures without blocking the origin response', async () => {
@@ -401,14 +350,230 @@ describe('generateWorkerScript', () => {
     expect(result.warn).toHaveBeenCalledOnce()
   })
 
-  it('parses as executable JavaScript after replacing only the module export', () => {
-    const script = executableModuleSource(generateWorkerScript(BASE_OPTS))
-    expect(() => new Function('globalThis', script)).not.toThrow()
+  it('treats a custom botScoreMaxForward as the score threshold', () => {
+    const filter = generatedShouldForward({ botScoreMaxForward: 42 })
+    const visit = request('https://example.com/')
+    expect(filter({ ...visit, cf: { botScore: 41 } })).toBe(true)
+    expect(filter({ ...visit, cf: { botScore: 42 } })).toBe(false)
   })
 
-  it('treats a custom botScoreMaxForward as the score threshold', () => {
-    const script = generateWorkerScript({ ...BASE_OPTS, botScoreMaxForward: 42 })
-    expect(script).toContain('42')
+  it('attests only signed requests for registered origins and keeps failed checks on the ordinary filter', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+    const { crv, kty, x } = publicKey.export({ format: 'jwk' })
+    const keyId = createHash('sha256').update(JSON.stringify({ crv, kty, x })).digest('base64url')
+    const now = Math.floor(Date.now() / 1000)
+    // Pin the generated Worker's wall clock across the real retry delay.
+    class EdgeDate extends Date {
+      constructor(value?: string | number) { super(value ?? now * 1000) }
+      static override now() { return now * 1000 }
+    }
+    const grok = 'https://cursorusercontent.com'
+    const you = 'https://you.com'
+    const exa = 'https://crawler.exa.ai'
+    // Construct the two RFC 9421 signature bases independently of the Worker.
+    function signed(base: string, tag: string, expires = now + 90, created = now - 1) {
+      const fields = base.split('\n').map(line => line.split(': ')[0]).join(' ')
+      const params = '(' + fields + ');created=' + created + ';expires=' + expires +
+        ';keyid="' + keyId + '";alg="ed25519";tag="' + tag + '"'
+      const bytes = Buffer.from(base + '\n"@signature-params": ' + params)
+      return {
+        'signature-input': 'sig1=' + params,
+        signature: 'sig1=:' + sign(null, bytes, privateKey).toString('base64') + ':',
+      }
+    }
+
+    let directoryCreated = now
+    let directoryExpires = now + 90
+    let keyExpiry = now + 600
+    let badBinding = false
+    let badDigest = false
+    let multipleDigests = false
+    let multipleLabels = false
+    let extraSignedField = false
+    let redirect = false
+    let failure = 0
+    const lookups: string[] = []
+    const entries = new Map<string, Response>()
+    let cacheAvailable = false
+    const storage = {
+      async open() {
+        if (!cacheAvailable) throw new Error('cache unavailable')
+        return {
+          async match(key: string) { return entries.get(key)?.clone() },
+          async put(key: string, response: Response) { entries.set(key, response.clone()) },
+        }
+      },
+    }
+    const events: CloudflareEdgeEvent[] = []
+    const send = (batch: CloudflareEdgeEventBatch) => { events.push(...batch.events) }
+    const fetchMock = async (input: Request | string, init?: RequestInit) => {
+      if (typeof input !== 'string') return new Response('unchanged', { status: 403 })
+      if (input === WORKER_ENV.CANONRY_INGEST_URL) {
+        send(cloudflareEdgeEventBatchSchema.parse(JSON.parse(String(init?.body))))
+        return new Response(null)
+      }
+      lookups.push(input)
+      if (init?.redirect !== 'manual' || new Headers(init.headers).has('cookie')) throw new Error('unsafe fetch')
+      if (failure) {
+        const status = failure
+        failure = 0
+        return new Response(null, { status })
+      }
+      const { origin, host } = new URL(input)
+      const body = JSON.stringify({ keys: [
+        null,
+        { kty, crv, x: 'broken' },
+        { kty, crv, kid: 'rotation-2026', x, exp: keyExpiry },
+      ] })
+      const sha256 = 'sha-256=:' + createHash('sha256').update(body).digest('base64') + ':'
+      const digest = multipleDigests
+        ? 'sha-512=:' + createHash('sha512').update(body).digest('base64') + ':, ' + sha256 + ';v=1'
+        : sha256
+      const base = (origin === you ? '"@authority"' : '"@authority";req') + ': ' + (badBinding ? 'other.test' : host) +
+        (origin === grok ? '\n"content-digest": ' + digest : '') +
+        (extraSignedField ? '\n"cache-control": private' : '')
+      const binding = signed(base, 'http-message-signatures-directory', directoryExpires, directoryCreated)
+      if (multipleLabels) {
+        const other = signed(base, 'other-purpose')
+        binding['signature-input'] = other['signature-input'].replace('sig1=', 'other=') + ', ' + binding['signature-input']
+        binding.signature = other.signature.replace('sig1=', 'other=') + ', ' + binding.signature
+      }
+      return new Response(badDigest ? body + ' ' : body, { status: redirect ? 302 : 200, headers: {
+        ...(redirect && { location: 'https://redirect.example.org/' }),
+        'content-type': 'application/http-message-signatures-directory+json',
+        ...(origin === grok && { 'content-digest': digest }),
+        'set-cookie': 'private=directory-only',
+        'cache-control': 'private',
+        ...binding,
+      } })
+    }
+    function worker(deliveryMode: 'direct-push' | 'queue-pull'): GeneratedWorker {
+      const source = generateWorkerScript({ ...BASE_OPTS, deliveryMode })
+      return new Function('fetch', 'Date', 'caches', source.replace('export default', 'return'))(fetchMock, EdgeDate, storage) as GeneratedWorker
+    }
+    const queue = worker('queue-pull')
+    const push = worker('direct-push')
+    const queueEnv = { ...QUEUE_WORKER_ENV, CANONRY_TRAFFIC_QUEUE: { send } }
+    async function visit(agent: string, options: {
+      host?: string, expires?: number, created?: number, userAgent?: string, push?: boolean,
+      unsignedAgent?: boolean, dictionary?: boolean, malformed?: boolean, shortSignature?: boolean,
+      ambiguous?: boolean, unknownKey?: boolean,
+    } = {}) {
+      const signer = JSON.stringify(agent)
+      const agentField = options.dictionary ? '"signature-agent";key="sig1"' : '"signature-agent"'
+      const base = '"@authority": example.com' + (options.unsignedAgent ? '' : '\n' + agentField + ': ' + signer)
+      const header = options.dictionary ? 'first="' + you + '", sig1=' + signer : signer
+      const fields = signed(base, 'web-bot-auth', options.expires, options.created)
+      if (options.ambiguous) {
+        fields['signature-input'] += ', ' + fields['signature-input'].replace('sig1=', 'second=')
+        fields.signature += ', ' + fields.signature.replace('sig1=', 'second=')
+      }
+      if (options.unknownKey) fields['signature-input'] = fields['signature-input'].replace(keyId, 'a'.repeat(43))
+      const req = new Request('https://' + (options.host ?? 'example.com') + '/shop', { headers: {
+        'user-agent': options.userAgent ?? 'Mozilla/5.0 Chrome/151.0.0.0',
+        'signature-agent': options.malformed ? 'sig1=' : header, cookie: 'private=never-forward',
+        ...fields,
+        ...(options.shortSignature && { signature: 'sig1=:AQID:' }),
+      } })
+      const tasks: Promise<unknown>[] = []
+      const response = await (options.push ? push : queue).fetch(
+        req, options.push ? WORKER_ENV : queueEnv, { waitUntil: task => { tasks.push(task) } },
+      )
+      expect(response.status).toBe(403)
+      expect(await response.text()).toBe('unchanged')
+      await Promise.all(tasks)
+    }
+
+    await visit('https://cursorusercontent.com.example.org')
+    await visit(grok, { unsignedAgent: true })
+    await visit('https://other.test', { dictionary: true })
+    await visit(grok, { shortSignature: true })
+    await visit(grok, { ambiguous: true })
+    expect(lookups).toEqual([])
+    failure = 503
+    await visit(grok)
+    expect(lookups).toEqual(Array(2).fill(grok + '/.well-known/http-message-signatures-directory'))
+    await visit(you, { push: true })
+    await visit(exa, { expires: now + 3600 })
+    expect(events.map(event => event.webBotAuth)).toEqual([grok, you, exa].map(agent => ({ agent, keyId })))
+    expect(JSON.stringify(events)).not.toMatch(/never-forward|signature-input|sig1=/)
+    await visit(grok, { dictionary: true })
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    expect(lookups.at(-1)).toBe(grok + '/.well-known/http-message-signatures-directory')
+    directoryCreated = now + 10
+    await visit(grok, { created: now + 10 })
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    await visit(grok, { created: now - 300 })
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    const beforeStale = lookups.length
+    await visit(grok, { created: now + 11 })
+    await visit(grok, { created: now - 301 })
+    await visit(grok, { expires: now - 1, created: now - 3 })
+    await visit(grok, { expires: now })
+    expect(lookups).toHaveLength(beforeStale)
+    directoryCreated = now + 11
+    await visit(grok)
+    directoryCreated = now - 5
+    directoryExpires = now - 1
+    await visit(grok)
+    directoryExpires = now + 90
+    await visit(grok, { host: 'other.test' })
+    badBinding = true
+    await visit(grok)
+    badBinding = false
+    multipleLabels = true
+    await visit(grok)
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    multipleLabels = false
+    multipleDigests = true
+    await visit(grok)
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    cacheAvailable = true
+    badDigest = true
+    await visit(grok)
+    badDigest = false
+    multipleDigests = false
+    redirect = true
+    await visit(grok)
+    redirect = false
+    keyExpiry = now - 1
+    await visit(grok)
+    expect(events).toHaveLength(3)
+    keyExpiry = now + 600
+    failure = 404
+    await visit(you, { userAgent: 'YouBot/1.0' })
+    expect(events).toHaveLength(4)
+    expect(events.at(-1)).toMatchObject({ userAgent: 'YouBot/1.0', status: 403 })
+    expect(events.at(-1)).not.toHaveProperty('webBotAuth')
+    await visit(you, { userAgent: 'YouBot/1.0', malformed: true })
+    expect(events).toHaveLength(5)
+    expect(events.at(-1)).not.toHaveProperty('webBotAuth')
+    expect(entries.size).toBe(0)
+
+    extraSignedField = true
+    await visit(grok)
+    expect(events.pop()?.webBotAuth).toEqual({ agent: grok, keyId })
+    expect(entries.size).toBe(0)
+    extraSignedField = false
+    // Cold, warm, a second origin with the same key, then a corrupted hit.
+    // A cache hit never extends the directory binding or bypasses its digest.
+    const cold = lookups.length
+    await visit(you, { unknownKey: true })
+    expect(events).toHaveLength(5)
+    await visit(you)
+    await visit(you, { push: true })
+    directoryExpires = now + 8
+    await visit(grok, { dictionary: true })
+    expect(lookups.slice(cold)).toEqual([you, grok].map(origin => origin + '/.well-known/http-message-signatures-directory'))
+    expect(events.slice(5).map(event => event.webBotAuth)).toEqual([you, you, grok].map(agent => ({ agent, keyId })))
+    expect([...entries.values()].map(response => [
+      response.headers.get('cache-control'), response.headers.get('set-cookie'),
+    ])).toEqual([['public, max-age=60', null], ['public, max-age=8', null]])
+    const [cachedKey, cached] = [...entries].at(-1)!
+    entries.set(cachedKey, new Response(await cached.text() + ' ', { headers: cached.headers }))
+    await visit(grok)
+    expect(events).toHaveLength(8)
+    expect(lookups).toHaveLength(cold + 2)
   })
 
   it('sends the same edge batch to the Queue binding inside waitUntil', async () => {
@@ -473,7 +638,7 @@ describe('generateWorkerScript page views', () => {
       expect(script).not.toContain('isPageView')
       expect(script).not.toContain('page views')
     }
-    expect(generatedShouldForward()(request('https://example.com/rooms'))).toBe(false)
+    expect(shouldForward(request('https://example.com/rooms'))).toBe(false)
   })
 
   it('forwards document loads and form posts from browsers', () => {
@@ -528,7 +693,6 @@ describe('generateWorkerScript unlisted agents', () => {
   }
 
   it('forwards self-identified bots and agents the keyword list does not name', () => {
-    const shouldForward = generatedShouldForward()
     for (const userAgent of [
       'meta-externalfetcher/1.1',
       'Example-User/1.0',
@@ -540,7 +704,6 @@ describe('generateWorkerScript unlisted agents', () => {
   })
 
   it('forwards agents reading text files, sitemaps, feeds and PDFs, and HEAD requests', () => {
-    const shouldForward = generatedShouldForward()
     for (const path of ['/', '/llms.txt', '/robots.txt', '/sitemap.xml', '/guide.pdf']) {
       expect(shouldForward(agentRequest(`https://example.com${path}`, AGENT_UA)), path).toBe(true)
     }
@@ -548,7 +711,6 @@ describe('generateWorkerScript unlisted agents', () => {
   })
 
   it('does not forward browsers, generic HTTP tools, static files or writes', () => {
-    const shouldForward = generatedShouldForward()
     for (const userAgent of [
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36',
       'Mozilla/5.0',
@@ -571,18 +733,6 @@ describe('generateWorkerScript unlisted agents', () => {
 })
 
 describe('DEFAULT_BOT_LIST', () => {
-  it('includes the canonical AI UA tokens', () => {
-    expect(DEFAULT_BOT_LIST.uaKeywords).toEqual(
-      expect.arrayContaining(DEFAULT_AI_CRAWLER_USER_AGENT_SUBSTRINGS),
-    )
-  })
-
-  it('includes the canonical AI referer hosts', () => {
-    expect(DEFAULT_BOT_LIST.refererDomains).toEqual(
-      expect.arrayContaining(DEFAULT_AI_REFERRER_RULES.map(rule => rule.domain)),
-    )
-  })
-
   it('has a non-empty, dated version string so the staleness check can compare', () => {
     expect(DEFAULT_BOT_LIST.version).toMatch(/\d{4}-\d{2}-\d{2}/)
   })

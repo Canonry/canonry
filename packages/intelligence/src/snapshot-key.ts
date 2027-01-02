@@ -4,12 +4,24 @@ import type { Snapshot } from './types.js'
  * Key composition for transition detection. Location is included so two
  * siblings of a multi-location fan-out (e.g. Florida snapshot in the previous
  * run, Michigan snapshot in the current run, same query × provider) do not
- * collapse into a single timeline. `null`/`undefined` location is normalized
- * to a single sentinel so locationless runs match other locationless runs.
+ * collapse into a single timeline. JSON null is distinct from every location
+ * name and represents both missing and explicitly null locations.
  */
 export function snapshotKey(snap: Pick<Snapshot, 'query' | 'provider' | 'location'>): string {
-  const loc = snap.location ?? '__none__'
-  return JSON.stringify([snap.query, snap.provider, loc])
+  return JSON.stringify([snap.query, snap.provider, snap.location ?? null])
+}
+
+export function queryLocationKey(snap: Pick<Snapshot, 'query' | 'location'>): string {
+  return JSON.stringify([snap.query, snap.location ?? null])
+}
+
+// Causes group all locations. Provider routes and queries can both contain colons.
+export function queryProviderKey(snap: Pick<Snapshot, 'query' | 'provider'>): string {
+  return JSON.stringify([snap.query, snap.provider])
+}
+
+export function sameRunLocation(current: string | null | undefined, previous: string | null | undefined): boolean {
+  return (current ?? null) === (previous ?? null)
 }
 
 /**
@@ -18,17 +30,25 @@ export function snapshotKey(snap: Pick<Snapshot, 'query' | 'provider' | 'locatio
  * answers onto the kept one, so a run from before the merge can hold two
  * answers for one key. The key was cited if either answer was, not cited if
  * either was checked, and otherwise not measured; the mention reads the same
- * way; its sources are both answers' sources. Keys keep their first position.
+ * way; its sources are both answers' sources. An answer written without a web
+ * search observed nothing, so it only stands where no sibling searched. Keys
+ * keep their first position.
  */
 export function oneSnapshotPerKey(snapshots: readonly Snapshot[]): Snapshot[] {
   const byKey = new Map<string, Snapshot>()
-  for (const snap of snapshots) {
+  for (const row of snapshots) {
+    // A legacy row without a source measurement can still carry stale
+    // domains. Never attach them to a measured sibling during a merge.
+    const snap = row.cited === null && (row.citedDomains || row.citedCompetitorDomains || row.citationUrl)
+      ? { ...row, citedDomains: undefined, citedCompetitorDomains: undefined, citationUrl: undefined }
+      : row
     const key = snapshotKey(snap)
     const first = byKey.get(key)
-    if (!first) {
+    if (!first || (first.searchSkipped && !snap.searchSkipped)) {
       byKey.set(key, snap)
       continue
     }
+    if (snap.searchSkipped && !first.searchSkipped) continue
     byKey.set(key, {
       ...first,
       cited: either(first.cited, snap.cited) ?? null,

@@ -1,3 +1,4 @@
+import { integerParameter } from './decimal-integer.js'
 import { z } from 'zod'
 import {
   competitorLandscapeScopeSchema,
@@ -8,10 +9,10 @@ import {
 
 export const competitorSuggestionsQuerySchema = z.object({
   window: metricsWindowSchema.optional(),
-  minAnswers: z.coerce.number().int().min(1).max(1000).optional(),
+  minAnswers: integerParameter(z.number().int().min(1).max(1000)).optional(),
   queryClass: z.enum(['non-brand', 'branded', 'all']).optional(),
   groupKey: z.string().trim().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
+  limit: integerParameter(z.number().int().min(1).max(100)).optional(),
 }).strict()
 export type CompetitorSuggestionsQuery = z.infer<typeof competitorSuggestionsQuerySchema>
 
@@ -58,6 +59,14 @@ export const competitorSuggestionSchema = z.object({
 }).strict()
 export type CompetitorSuggestion = z.infer<typeof competitorSuggestionSchema>
 
+const mentionedCompetitorSchema = z.object({
+  name: z.string().trim().min(1),
+  answerCount: z.number().int().positive(),
+  domain: z.string().trim().min(1).nullable(),
+  citingAnswers: z.number().int().nonnegative().nullable(),
+}).strict()
+export type MentionedCompetitor = z.infer<typeof mentionedCompetitorSchema>
+
 export const competitorSuggestionsResponseSchema = z.object({
   project: z.string().trim().min(1),
   window: metricsWindowSchema,
@@ -71,6 +80,14 @@ export const competitorSuggestionsResponseSchema = z.object({
   thresholds: z.object({ minAnswers: z.number().int().positive() }).strict(),
   candidates: z.array(competitorSuggestionSchema),
   candidatesTotal: z.number().int().nonnegative(),
+  /** Simple projects only. Detected names do not modify the tracked comparison. */
+  mostMentioned: z.array(mentionedCompetitorSchema).optional(),
+  /** Counts across all detected brands before the display limit or frequency threshold. */
+  mentionTotals: z.object({
+    projectMentions: z.number().int().nonnegative(),
+    totalMentions: z.number().int().nonnegative(),
+    competitorCount: z.number().int().nonnegative(),
+  }).strict().optional(),
   excludedCounts: z.record(z.string(), z.number().int().nonnegative()),
   unresolvedNames: z.array(z.object({ name: z.string().trim().min(1), answerCount: z.number().int().nonnegative() }).strict()),
   evidence: z.object({
@@ -93,6 +110,9 @@ export type CompetitorSuggestionsResponse = z.infer<typeof competitorSuggestions
 export const COMPETITOR_SUGGESTION_COUNT_UNITS = {
   ...COMPETITOR_LANDSCAPE_COUNT_UNITS,
   answers: [
+    'mostMentioned[].answerCount',
+    'mentionTotals.projectMentions',
+    'mostMentioned[].citingAnswers',
     'candidates[].namingAnswers',
     'candidates[].citingAnswers',
     'candidates[].bothAnswers',

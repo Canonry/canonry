@@ -215,7 +215,7 @@ Native Aero excludes this operator action.
 `canonry_logs_list` requires a host-approved direct bearer key with
 instance-wide `logs.read` or wildcard authority. It returns redacted application and HTTP runtime events
 with identity/time filters, retention limits, and loss counters. File-backed
-hosts retain up to 10,000 events for seven days across restarts; in-memory hosts
+hosts retain up to 100,000 events for seven days across restarts; in-memory hosts
 report process retention. This is separate from durable audit history.
 Entries include `context.provider`, the answer engine a sweep failure came from.
 The tool asks for it with the `x-canonry-log-fields: provider` request header;
@@ -352,6 +352,18 @@ so to connect a second workspace add it at its own address,
 `https://mcp.canonry.ai/mcp/<workspace>`; its sign-in asks for that workspace
 only. Direct connection stays available under **Connect directly** for Claude and
 other MCP clients.
+
+**To allow changes in Claude**, reconnect your existing `https://mcp.canonry.ai/mcp`
+connector. Enter your workspace, check **Allow changes**, choose **Approve access**,
+then approve changes in your workspace. Your workspace permissions still apply.
+
+The checkbox appears when the gateway offers [actions](mcp-gateway-contract.md#optional-actions)
+and the client requests `read write`. Leave it unchecked to keep read-only access.
+Refreshing an existing read-only connection never adds permissions.
+
+The workspace address `/mcp/<workspace ID>` stays read-only. For a separate
+action connection, use `https://mcp.canonry.ai/mcp/<workspace ID>/actions`
+and approve both prompts.
 
 The operator sets this once per instance, after registering the instance with
 the gateway ([gateway runbook](../apps/mcp-gateway/README.md)):
@@ -564,7 +576,7 @@ set `list` to `strongest-mentions`, `weakest-mentions`, `excluded-mentions`,
 `markets`, `observed-names` or `cited-domains`. Selected-list mode omits sibling
 row lists while retaining complete totals and `detailsOmitted`. Keep list and
 filters unchanged across cursors; page size may change. Without `limit`, pages
-auto-size up to 50 rows; the byte budget may return fewer. A null cursor completes
+auto-size up to 50 rows; the formatted JSON limit may return fewer. A null cursor completes
 only `pageList`. `weakestMarkets` supplies the bounded full-rate weakest metro
 headline; compact rows omit per-Property answer evidence and tie-cohort details,
 available on drill-down tools or a raw `compact: false` read.
@@ -721,7 +733,8 @@ Core tier (always loaded):
 For project connections, call `canonry_help({intent:"connect"})`. On a
 write-capable connection, Search Console and GA4 can start Google consent in
 the operator's browser and select a property afterward. Bing uses the key
-saved in Canonry Settings. Cloud Run uses the service account saved for the
+saved in Canonry Settings, or starts a sign-in in the operator's browser when
+the instance has a Bing OAuth client. Cloud Run uses the service account saved for the
 same project and log target, or returns a private setup link in `dashboardUrl`.
 New sources connected this way collect logs from connection time. An approved
 historical import can set `startFromNow: false`. Recheck the saved connection
@@ -736,10 +749,11 @@ Toolkits (loaded on demand):
 | `monitoring` | sentiment settings/summary/evidence/compare/backfill preview/jobs, administrator configure/backfill submit, runs list/latest, `canonry_activity` (jobs needing attention across projects), the next manual sweep preview (`canonry_run_preview`: planned answers and provider holds, no spending), project history, timeline, snapshots list/diff, insights list/get, health latest/history, content targets/sources/gaps, content dismissal list/dismiss/restore, YouTube title and channel lookup, source owners list/set/remove, `canonry_organic_evidence` (GSC + GA4 + server AI evidence ladder), Agent Readiness audit scans, scores, pages, findings and link-graph reads (`canonry_agent_readiness_*`) | Investigating regressions, comparing runs, reviewing insights/health, checking Agent Readiness, surfacing content opportunities, generating client-facing reports |
 | `wordpress` | Connection status, pages, blog drafts, media, metadata, audits, schema and staging comparison | Check the environment before a live read. Get explicit approval for each write. |
 | `setup` | project export/upsert, first-run setup status (`canonry_project_setup`), sitemap Target discovery, measurement setup/overview, draft get + paginated Targets/assignments/groups, guarded draft actions, query sets/templates, measurement-plan get/history/compile/diff/publish/deactivate, revision-pinned measurement report, queries list/add/remove/replace/generate, query topics (`canonry_topics_list`, `_create`, `_update`, `_delete`, `_assign`), legacy keyword aliases, competitors list/add/remove plus `canonry_competitors_aliases_set` (curated answer-text names) and the answer-derived auto-alias tools (`canonry_competitors_auto_aliases_detect`, `_apply`, `canonry_competitors_aliases_block`, `_unblock`), schedule get/list/set/delete plus `canonry_schedule_preview` (the next occurrence of proposed timing), answer-engine provider connections (`canonry_provider_settings_get`, `canonry_provider_settings_update`, `canonry_provider_disconnect`, `canonry_provider_test`, `canonry_providers_reload`), notification event names, notification webhooks (`canonry_notifications_list`, and `canonry_notification_update` to change an existing webhook's events or turn it on or off), telemetry status, insight dismiss, backlinks domains | Onboarding a project, discovering and publishing its Target measurement plan, reviewing stored Target evidence, editing queries/competitors/schedules, reviewing, testing or disconnecting a provider connection, reviewing notification capability or which events a webhook receives, and checking safe setup state |
-| `gsc` | `canonry_gsc_connect`, `canonry_gsc_properties`, `canonry_gsc_set_property`, `canonry_gsc_sync`, `canonry_gsc_report`, Google connection status, stored performance, inspections, coverage and sitemaps | Connecting Search Console, reading live AI and platform reports, refreshing stored data, and reviewing indexing evidence |
-| `bing` | `canonry_bing_connect`, `canonry_bing_status`, `canonry_bing_sites`, `canonry_bing_set_site`, coverage and search data; IndexNow: `canonry_indexnow_status`, `canonry_indexnow_set_key`, `canonry_indexnow_submit`, `canonry_indexnow_submissions` | Connecting Bing Webmaster Tools and reviewing evidence for the selected site, or telling Bing and the other IndexNow engines about new and changed pages |
+| `gsc` | `canonry_gsc_connect`, `canonry_google_sign_ins` and `canonry_google_reuse_sign_in` (use the Google account of another website, for Search Console or Analytics), `canonry_gsc_properties`, `canonry_gsc_set_property`, `canonry_gsc_sync`, `canonry_gsc_report`, Google connection status, stored performance, `canonry_gsc_surfaces` (saved Google AI, Discover, News, image and video impressions by day and month), `canonry_gsc_ai_pages` (saved Google AI impressions per page and month), inspections, rich result problems, coverage and sitemaps | Connecting Search Console, reading live AI and platform reports, refreshing stored data, and reviewing indexing evidence |
+| `bing` | `canonry_bing_connect`, `canonry_bing_sign_in`, `canonry_bing_status`, `canonry_bing_sites`, `canonry_bing_set_site`, coverage and search data, `canonry_bing_link_history` (new and lost links); IndexNow: `canonry_indexnow_status`, `canonry_indexnow_set_key`, `canonry_indexnow_submit`, `canonry_indexnow_submissions` | Connecting Bing Webmaster Tools and reviewing evidence for the selected site, or telling Bing and the other IndexNow engines about new and changed pages |
 | `ga` | GA status, native-channel/lead/search-demand measurement analysis (leads also split by AI engine with lead rates), GA4's Search Console landing-page report (Google organic clicks, impressions, CTR, position and active users per landing page), traffic (social and creator platforms ranked by conversions per 1,000 sessions), coverage, AI/social referral history, social/attribution trends, session history | Traffic, referral, attribution data from Google Analytics 4 |
 | `web-analytics` | `canonry_web_analytics_providers` (what each provider takes on connect), `canonry_web_analytics_status`, `canonry_web_analytics_sync`, `canonry_web_analytics_ai_referrals` (stored AI-referral counts by engine, day, source and landing page, with the AI share of all counted traffic). Connect and disconnect carry secrets and stay on the CLI and API. | Reading or refreshing AI-referral visits from a site's own analytics tool (Amplitude first) when the site does not run GA4 |
+| `social-stats` | `canonry_social_stats_status`, `canonry_social_stats_sync`, `canonry_social_stats_posts` (a project's own social posts with views, viewers, clicks, reactions, comments and shares; `history` adds every daily reading). Connect takes a key, so it and disconnect stay on the CLI and API. | Seeing which of a project's own Facebook posts worked, or refreshing their numbers |
 | `gbp` | Google Business Profile location discovery, selection, and local AEO evidence | Reviewing connected Business Profile locations and local search visibility |
 | `ads` | OpenAI ads connection/live account status, integrity review, geo target search, conversion pixels/event settings, lifecycle-ready snapshots with upstream timestamps, paid rollups, summary, sync, durable receipts, unresolved-receipt listing, provider-state reconciliation, exact-executor activation recovery, image upload, paused create/update/pause operations, and execution of an exact human approval grant. No approval creation, direct activation, or archive. | Planning, reviewing, recovering ambiguous receipts, preparing ChatGPT ads, or executing a separately approved launch |
 | `google-ads` | connected status, customer discovery, stored conversion-action and effective-goal snapshots, and bounded read-only sync | Discovering Ads customer options or reviewing conversion evidence |
@@ -1057,11 +1071,16 @@ so "the pages ChatGPT cites, and the ChatGPT traffic they get" is one call:
 traffic counts the rows of the engine's operator (OpenAI for `chatgpt`, Google
 for `gemini`, Microsoft for `copilot`), each kind in its usual figure
 (Googlebot stays a search-engine crawler under `gemini`), and cited answers
-count the answers of its sweep providers (`chatgpt`: `openai`, `cdp:chatgpt`
-and `cloro:chatgpt`; `gemini`: `gemini` and `cloro:gemini`; `meta-ai`: `muse`). A figure the operator has no bot or
-referrer for is null, and so is every `citedAnswers` for an engine no sweep
-provider answers as (`copilot`, `grok`, `deepseek`, `phind`, `you-com`): not
-measured, never 0. `scope.engine` names the operator and providers, and the
+count the answers of its sweep providers (`chatgpt`: `openai`, `cdp:chatgpt`,
+`cloro:chatgpt` and `dataforseo:chatgpt`; `gemini`: `gemini`, `cloro:gemini` and
+`dataforseo:gemini`; `meta-ai`: `muse` and `cloro:meta-ai`). A traffic
+figure is null if the operator has no matching bot or referrer or the
+selected sources cannot verify a signature-only agent. For `grok`, check `traffic.webBotAuthCoverage`.
+With `partial` or `unmeasured` coverage, empty fetch and redirect counts are
+null. Only `full` allows a zero, when one capable source spans the requested
+hours up to 00:00 UTC today. Counts include verified browser fetches. Unsigned visits may be missing.
+Every `citedAnswers` is null for an engine with no sweep provider
+(`copilot`, `grok`, `deepseek`, `phind`, `you-com`). `scope.engine` names the operator and providers, and the
 cursor binds the engine. Before reading a zero,
 check `traffic.coverageStart`, `traffic.recordedThrough`, `traffic.partialFrom`
 (from that hour at least one selected source has not reported: one whose
@@ -1162,8 +1181,8 @@ with the operator.
 traffic toolkit. It exposes no IP hashes and makes no provider call. `kind: all`
 excludes unknown requests; select `unknown` explicitly. `sourceId`, inclusive ISO
 `since`/`until`, literal `path` prefix, `limit` (1 to 500), and `offset` filter and
-page stored samples. Sample rows are not visits. A browser agent's (Google-Agent,
-Claude-Agent) AI user fetch sample carries `requestKind` (`page`, `action` or
+page stored samples. Sample rows are not visits. An AI user fetch sample from
+a browser agent such as Grok Bot carries `requestKind` (`page`, `action` or
 `resource`); unless it is likely fake, only a `page` sample was counted as an AI
 user fetch. Project/source scope only, for Simple and Advanced projects. Viewers
 and embeds are denied.
@@ -1171,10 +1190,12 @@ and embeds are denied.
 `canonry_traffic_agent_journeys` lists stored user-triggered agent request
 sequences; `canonry_traffic_agent_journey` reads a sequence's ordered requests.
 Both are stored reads in the traffic toolkit. Preserve `since`, `until`,
-`sourceId`, `agentId`, `verificationStatus`, and `targetKey` when opening a
-detail; `limit` and `offset` page the result. IP/UA correlation is inferred,
-not a confirmed user task; requests without an IP stay unlinked. Operator
-verification is separate from correlation. Responses carry source limitations
+`sourceId`, `agentId`, `trust`, and `targetKey` when opening a
+detail. Use `limit` and `offset` to page the result. IP and user-agent grouping
+can merge tasks. Requests missing either value stay unlinked. Operator
+verification is separate from correlation. To inspect signed Grok Bot requests,
+use `agentId: "xai-grok-browser"` and `trust: "verified"`. The detail response
+names `web-bot-auth` in `trustReasons`. Responses carry source limitations
 (including what a browser agent's journey leaves out: it keeps page loads,
 actions and failed requests), retention and cap evidence. Advanced Property attribution uses the current
 plan's URL coverage, with its revision; market, model, query class and task
@@ -1247,53 +1268,38 @@ promote are outside this guard. Aero cannot supply this acknowledgement.
 Agent Readiness audit scans (`canonry_agent_readiness_run`) accept `includeGeo` and `includeAgentSkills`. Agent integration checks default on; set `includeAgentSkills: false` to disable them. Geographic checks default off. Both participate in scan identity; differing selections cannot reuse an active scan. Geographic checks suit businesses serving specific places. These checks run inside the instance without a browser.
 
 
+### Integration refresh schedules
+
+Use `canonry_schedules_list` to inspect project schedules. Stdio adapters older than 7.200.0 see only the kinds 7.172.0 supports. Upgrade both server and adapter to manage the kinds added since. Adapters older than 7.213.0 do not see `social-stats-sync`. Rolling the server back hides those timers until you upgrade again.
+
+For direct REST calls, send `x-canonry-integration-schedules: true` on `GET /api/v1/projects/{name}/schedules` to include the seven kinds added in 7.200.0, and `x-canonry-schedule-kinds` with the comma-separated kinds you know to include later ones. Without the headers, the list stays compatible with 7.172.0. The current CLI, MCP adapter and dashboard opt in automatically.
+
+Use `canonry_schedule_set` with `schedule.kind` to save a timer. Set `enabled: false` to pause it and `enabled: true` to resume it. The current adapter keeps an existing refresh paused when you omit `enabled`, including on a 7.172.0 server. To reject edits based on an outdated schedule, pass its `updatedAt` as `expectedUpdatedAt`.
+
+With the 7.172.0 stdio adapter, pass `enabled: false` to keep a timer paused. That adapter sends `true` even when you omit `enabled`. The current server returns `409 CONFLICT` (`legacy-mcp-resume`) if that adapter sends `true` for a paused refresh. Nothing changes. To resume, upgrade the adapter or run `canonry schedule enable <project> --kind <kind>` with the required grants. Use `canonry_schedule_delete` with the same `kind` to remove it. See [integration refresh schedules](../skills/canonry/references/canonry-cli.md#integration-refresh-schedules) for permissions and how existing schedules interact.
+
 ### Preview schedule timing
 
 `canonry_schedule_preview` accepts `{ project, timing: { preset, timezone } }` (or `cron` / `recurrence` instead of `preset`). It returns the next occurrence without saving or enabling a schedule and without provider usage. Read credentials may preview their authorized projects. The equivalent CLI is `canonry schedule preview <project> --preset daily@9 --timezone America/New_York --format json`; saving remains a separate write.
 
 ## Publishing to the MCP Registry
 
-Maintainers can prepare the [official registry entry](https://modelcontextprotocol.io/registry/quickstart)
-after an npm release. Run this from the release checkout with Bash, jq and
-`mcp-publisher`. It stops if npm lacks the ownership marker. The temporary
-directory keeps generated metadata out of the source tree.
+The [official MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Canonry%2Fcanonry/versions/latest)
+updates automatically after a successful stable npm release on `main`. The
+publisher waits for the exact public npm version and its tarball, verifies the
+package identity, MIT license and MCP executable, then uses GitHub Actions OIDC.
+It does not require a new secret or block Homebrew or Docker publication.
 
-```bash
-(
-  set -eo pipefail
-  version=$(jq -er .version packages/canonry/package.json)
-  work=$(mktemp -d)
-  cd "$work"
-  npm view "@canonry/canonry@$version" --json |
-    jq -e --arg version "$version" '
-      select(.version == $version and .mcpName == "io.github.Canonry/canonry") |
-      {
-        "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-        name: .mcpName, title: "Canonry", version: .version,
-        description: "Check which pages AI answers cite by location and which pages AI crawlers visited.",
-        repository: {url: "https://github.com/Canonry/canonry", source: "github", subfolder: "packages/canonry"},
-        packages: [{
-          registryType: "npm", identifier: "@canonry/canonry", version: .version,
-          transport: {type: "stdio"}, runtimeHint: "npx",
-          runtimeArguments: [{type: "named", name: "-y"}, {type: "named", name: "--package"}],
-          packageArguments: [{type: "positional", value: "canonry-mcp"}, {type: "named", name: "--stored-only"}]
-        }]
-      }' > server.json
-  mcp-publisher validate
-  echo "Review $work/server.json"
-)
-```
+To recover a failed Registry job (or reconcile an older Registry listing), open
+[Publish Canonry to MCP Registry](https://github.com/Canonry/canonry/actions/workflows/publish-mcp-registry.yml),
+choose `main`, and dispatch with the exact current npm latest version from
+`npm view @canonry/canonry version`. The workflow verifies the version again and
+skips an already correct listing. Never dispatch an older or unpublished version.
 
-Check the client's resolved command before publishing. It should run
+The Registry advertises the stored-only command
 `npx -y --package @canonry/canonry@<version> canonry-mcp --stored-only`.
 The package's default command launches the CLI. The explicit MCP binary
 reads saved evidence from an already configured Canonry instance.
 
 For a new local instance, run `cnry bootstrap` and `cnry start` before connecting.
 Keep the generated API key private. The adapter needs the instance's config.
-
-Publishing under [Canonry's organization namespace](https://modelcontextprotocol.io/registry/authentication#personal-vs-organization-namespaces)
-requires GitHub Actions OIDC or a Canonry owner using `mcp-publisher login github --token`
-with a token that can read organization members. Interactive GitHub login only
-grants a personal namespace. After reviewing the manifest and authenticating,
-run `mcp-publisher publish` from the printed directory.

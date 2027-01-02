@@ -852,7 +852,7 @@ test('the traffic range picker survives a disconnected GA4', async () => {
 
   // The picker now lives in ActivitySection, so the GA panel must NOT own one.
   // Its disappearance on disconnect was the defect.
-  await screen.findByText(/Connect Google Analytics 4/i)
+  await screen.findByText('Connect Google Analytics')
   expect(screen.queryByRole('group', { name: /Traffic time period/i })).toBeNull()
 })
 
@@ -1123,7 +1123,8 @@ test('AI traffic history marks page fetches counted before browser agents counte
 
     expect(within(fetchesTile).getByText('69')).toBeTruthy()
     expect(within(fetchesTile).getByText(through ? AI_TRAFFIC_HISTORY_COPY.pageFetchesOlderDetail : AI_TRAFFIC_HISTORY_COPY.pageFetchesDetail)).toBeTruthy()
-    expect(within(fetchesTile).getByRole('button', { name: AI_TRAFFIC_HISTORY_COPY.pageFetchesTooltip(through) })).toBeTruthy()
+    const fetchesHelp = within(fetchesTile).getByRole('button', { name: AI_TRAFFIC_HISTORY_COPY.pageFetchesTooltip(through) })
+    expect(fetchesHelp.getAttribute('aria-label')).toContain('Grok Bot requires a verified signature. Unsigned visits may be missed.')
     expect(within(visitorsTile).getByText(AI_TRAFFIC_HISTORY_COPY.visitorsDetail)).toBeTruthy()
     // Marked with a line, not a band: the crawler series beside it never changed.
     expect(screen.queryAllByTestId('reference-area')).toEqual([])
@@ -1662,7 +1663,7 @@ test('a hidden chart series stays hidden when a new range reorders the series', 
  * The GA4 overview card. Every figure, change and day is the API's; the card
  * decides only which figure is charted and how a change is coloured.
  */
-test('Site traffic shows GA4 figures with their change against the previous period', async () => {
+test('Site traffic distinguishes falling engagement from improving bounce rate and missing prior data', async () => {
   window.localStorage.clear()
   onTestFinished(() => window.localStorage.clear())
   onTestFinished(mockConnectedGa({}))
@@ -1685,16 +1686,7 @@ test('Site traffic shows GA4 figures with their change against the previous peri
   // A fall in engagement is bad news; a rise in sessions is good news.
   expect(within(tabs.getByRole('tab', { name: /^Sessions/ })).getByText('6.4%').className).toContain('text-positive')
   expect(within(tabs.getByRole('tab', { name: /^Engagement rate/ })).getByText('0.5%').className).toContain('text-negative')
-})
 
-test('a falling bounce rate reads as good news', async () => {
-  window.localStorage.clear()
-  onTestFinished(() => window.localStorage.clear())
-  onTestFinished(mockConnectedGa({}))
-
-  renderActivitySection()
-
-  const tabs = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
   // Put Bounce rate in the fifth slot through its picker.
   fireEvent.change(screen.getByRole('combobox', { name: 'Figure 5' }), { target: { value: 'bounceRate' } })
   const bounce = await tabs.findByRole('tab', { name: 'Bounce rate 39.2%, down 1.8% vs prior 30 days, an improvement' })
@@ -1792,7 +1784,7 @@ test('a disconnected GA4 keeps the range picker and the AI traffic history on th
 
   renderActivitySection()
 
-  await screen.findByText(/Connect Google Analytics 4/i)
+  await screen.findByText('Connect Google Analytics')
   expect(within(screen.getByTestId('activity-period-bar')).getByRole('group', { name: 'Traffic time period' })).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'AI traffic history', level: 2 })).toBeTruthy()
   expect(screen.queryByRole('heading', { name: 'Traffic by channel' })).toBeNull()

@@ -1,10 +1,14 @@
 import {
   bucketDuration,
   classifyOutcomeError,
+  connectionMethodSchema,
+  GoogleApps,
   normalizeAgentSlug,
   outcomeSurfaceSchema,
   PROVIDER_NAMES,
+  type ConnectionMethod,
   type ConnectionStatus,
+  type GoogleApp,
   type IntegrationConnectionProperties,
   type OutcomeReasonCode,
   type OutcomeSurface,
@@ -16,7 +20,7 @@ import { resolveDestination, type WebhookDestination } from './notifications/des
 import type { ResolveWebhookTargetResult } from './webhooks.js'
 
 /** What a connection attempt is about; the status and reason come from how it ends. */
-export type ConnectionSubject = Pick<IntegrationConnectionProperties, 'integration' | 'action' | 'provider' | 'target' | 'surface' | 'agent'>
+export type ConnectionSubject = Pick<IntegrationConnectionProperties, 'integration' | 'action' | 'provider' | 'target' | 'method' | 'surface' | 'agent'>
 
 type OutcomeProvider = NonNullable<IntegrationConnectionProperties['provider']>
 
@@ -106,12 +110,19 @@ export function oauthStartAttribution(): { surface?: OutcomeSurface; agent?: str
   }
 }
 
-/** Read back what `oauthStartAttribution` put in a verified state. */
-export function oauthStateAttribution(state: Record<string, unknown> | null | undefined): { surface?: OutcomeSurface; agent?: string } {
+/** The method a Google app stands for. A connection saved before apps were recorded used the operator's own. */
+export function googleConnectionMethod(app: GoogleApp | undefined): ConnectionMethod {
+  return app === GoogleApps.canonry ? 'one_click' : 'own_app'
+}
+
+/** Read back what the start of a sign-in put in a verified state: its method and `oauthStartAttribution`. */
+export function oauthStateAttribution(state: Record<string, unknown> | null | undefined): { method?: ConnectionMethod; surface?: OutcomeSurface; agent?: string } {
   if (!state) return {}
+  const method = connectionMethodSchema.safeParse(state.method)
   const surface = outcomeSurfaceSchema.safeParse(state.surface)
   const agent = typeof state.agent === 'string' ? normalizeAgentSlug(state.agent) : null
   return {
+    ...(method.success ? { method: method.data } : {}),
     ...(surface.success ? { surface: surface.data } : {}),
     ...(agent ? { agent } : {}),
   }

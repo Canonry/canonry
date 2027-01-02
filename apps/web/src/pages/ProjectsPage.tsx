@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react'
 import { Link, useNavigate } from '@tanstack/react-router'
 
 import { Button } from '../components/ui/button.js'
+import { isEmbed } from '../api.js'
 import { shouldNavigateFromRowClick } from '../lib/row-navigation.js'
 import { Card } from '../components/ui/card.js'
 import { StatusBadge } from '../components/shared/StatusBadge.js'
@@ -81,7 +82,7 @@ export function ProjectsPage() {
               <tr>
                 <th>Name</th>
                 <th>Domain</th>
-                <th>Mentions · non-brand</th>
+                {!isEmbed() && <th>Mentions · non-brand</th>}
                 <th>Last run</th>
                 <th className="text-right">Country</th>
               </tr>
@@ -112,13 +113,13 @@ export function ProjectsPage() {
                       {p.project.displayName && p.project.displayName !== p.project.name && <p className="text-copy-13 text-muted">{p.project.name}</p>}
                     </td>
                     <td className="text-secondary">{p.project.canonicalDomain}</td>
-                    <td>
+                    {!isEmbed() && <td>
                       {pendingProjectIds.has(p.project.id) ? <div className="skeleton-text w-16" aria-busy="true" /> : <>
                         <span className="tabular-nums text-strong">{coverage?.rate == null ? '—' : formatPercent(coverage.rate, 'fraction')}<span className="sr-only"> · non-brand queries</span></span>
                         <p className="mt-1 text-label-12 text-muted">{coverage?.numerator != null && coverage.denominator != null ? `${coverage.numerator} of ${coverage.denominator} answers` : 'Not measured'}</p>
                         {branded && branded.answerCount > 0 && <details className="mt-1 text-label-12 text-muted"><summary className="cursor-pointer">Branded queries</summary><p className="mt-1">{branded.mentionCoverage.rate == null ? 'Not measured' : formatPercent(branded.mentionCoverage.rate, 'fraction')}{branded.mentionCoverage.numerator != null && branded.mentionCoverage.denominator != null ? ` · ${branded.mentionCoverage.numerator} of ${branded.mentionCoverage.denominator} answers` : ''}</p></details>}
                       </>}
-                    </td>
+                    </td>}
                     <td className="text-muted text-label-14">
                       {latestRun ? (
                         <StatusBadge status={latestRun.status} />

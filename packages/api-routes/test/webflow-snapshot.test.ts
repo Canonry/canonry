@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { emptySeoResults, RunStatuses, SeoAdapterOutcomes, SeoCapabilities, SeoProviders, SeoRunStatuses, type SeoTarget, type WebflowSnapshotObservationDto } from '@canonry/canonry-contracts'
-import { backlinkDomains, backlinkSummaries, createClient, migrate, projects, SeoRepository, seoTasks, WebflowSnapshotRepository } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { backlinkDomains, backlinkSummaries, gscDailyTotals, projects, SeoRepository, seoTasks, WebflowSnapshotRepository } from '@canonry/canonry-db'
 import { extractWebflowHtml } from '../src/webflow-seo-extract.js'
 import { captureWebflowSeoSignals } from '../src/webflow-seo-signals.js'
 import { seedSeoEvidence, seoProfileFixture } from './seo-fixture.js'
@@ -30,8 +31,7 @@ afterEach(() => {
 
 function testDatabase() {
   folder = mkdtempSync(join(tmpdir(), 'webflow-snapshot-test-'))
-  const db = createClient(join(folder, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(join(folder, 'test.db'))
   db.insert(projects).values({
     id: scope.projectId, name: 'webflow-test', displayName: 'Test', canonicalDomain: 'example.test',
     country: 'US', language: 'en', createdAt: time, updatedAt: time,
@@ -266,7 +266,7 @@ test('missing analytics leaves complete HTML changes visible while truncated HTM
   expect(diffWebflowSnapshots([before], [after], true)).toEqual([])
 })
 
-test('pins in-place backlink updates even with unchanged row counts and timestamps', () => {
+test('pins in-place backlink and search total updates even with unchanged row counts and timestamps', () => {
   const db = testDatabase()
   const base = { projectId: scope.projectId, release: 'cc-main-2026-aug-sep-oct', targetDomain: 'example.test', createdAt: time }
   db.insert(backlinkSummaries).values({ ...base, id: 'summary', queriedAt: time,
@@ -279,6 +279,14 @@ test('pins in-place backlink updates even with unchanged row counts and timestam
   expect(revised).not.toEqual(original)
   db.update(backlinkDomains).set({ numHosts: 3 }).run()
   expect(revision()).not.toEqual(revised)
+  // Every part of a long search sync writes its daily totals under one timestamp.
+  db.insert(gscDailyTotals).values({ id: 'day', projectId: scope.projectId, date: later.slice(0, 10), clicks: 1, impressions: 2, position: '1', createdAt: time }).run()
+  const collected = revision()
+  db.update(gscDailyTotals).set({ clicks: 2 }).run()
+  const clicked = revision()
+  expect(clicked).not.toEqual(collected)
+  db.update(gscDailyTotals).set({ impressions: 3 }).run()
+  expect(revision()).not.toEqual(clicked)
 })
 
 test('operator reconciliation invalidates pinned ranking inputs even when completion times did not change', () => {
@@ -288,7 +296,7 @@ test('operator reconciliation invalidates pinned ranking inputs even when comple
   seedSeoEvidence(db, {
     id: 'ranking', projectId: scope.projectId, profileId: 'ranking-profile',
     profile: { ...seoProfileFixture, capabilities: [capability], targets: [target] },
-    createdAt: time, finishedAt: time, status: SeoRunStatuses['reconciliation-required'],
+    createdAt: time, finishedAt: time, status: SeoRunStatuses.completed,
     tasks: [{
       request: { capability, target, keywords: [], locationCode: 2840, languageCode: 'en', limit: 1, tag: 'ranking' },
       results: { ...emptySeoResults(), rankedKeywords: [{
@@ -300,17 +308,18 @@ test('operator reconciliation invalidates pinned ranking inputs even when comple
       }] },
     }],
   })
-  db.update(seoTasks).set({ collectionOutcome: SeoAdapterOutcomes.completed }).run()
+  // The rankings arrived without a reported charge; the operator then finds the provider failed the task.
+  db.update(seoTasks).set({ collectionOutcome: SeoAdapterOutcomes.completed, actualMicros: null }).run()
   const revision = () => webflowSnapshotSourceRevision(db, scope.projectId, later)
   const rankings = () => captureWebflowSeoSignals(db, { projectId: scope.projectId, capturedAt: later, urls: [counted] })[counted]!.rankings.rows
   const before = revision()
-  expect(rankings()).toEqual([])
+  expect(rankings()).toEqual([expect.objectContaining({ observedAt: time, result: expect.objectContaining({ rankOrganic: 3 }) })])
 
   new SeoRepository(db).reconcile('ranking-task-0', {
-    actualCostMicros: 100, remoteTaskId: 'upstream', outcome: SeoAdapterOutcomes.completed, note: 'Verified provider receipt',
+    actualCostMicros: 100, remoteTaskId: 'upstream', outcome: SeoAdapterOutcomes.failed, note: 'Verified provider receipt',
   })
 
-  expect(rankings()).toEqual([expect.objectContaining({ observedAt: time, result: expect.objectContaining({ rankOrganic: 3 }) })])
+  expect(rankings()).toEqual([])
   expect(revision()).not.toBe(before)
 })
 

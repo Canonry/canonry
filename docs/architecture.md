@@ -12,6 +12,7 @@ flowchart TB
   agents["Agents via MCP"] --> host
   host["canonry serve"] -->|Start a run| runner["Job runner"]
   timer["Scheduler"] --> runner
+  runner -->|Check queued calendar GBP syncs after bind| timer
   host -->|Read results| db[("SQLite")]
   runner -->|Save results| db
 ```
@@ -21,6 +22,8 @@ One instance serves one operator or team. Projects on the same domain can share 
 By default, `~/.canonry/config.yaml` holds provider credentials and `~/.canonry/data.db` holds project data. Reading saved answers costs no provider credits. A new run can incur charges.
 
 The standalone Cloud Run entry point also uses SQLite. It omits the dashboard, scheduler and job runner. Use `canonry serve` for the full engine.
+
+Both servers use a read-only worker for large visibility reports on file-backed databases. The worker checks the project identity and computes one report at a time. Overview reads and writes still run on the server thread.
 
 ## From query to answer
 
@@ -61,6 +64,8 @@ flowchart TB
 A sweep is `partial` if it saved answers but encountered a provider error, skipped a provider or missed a planned answer. If it saved none and recorded a failure, the sweep is `failed`.
 
 A fill requests only the missing answers from an eligible partial sweep of a published plan. The run keeps its ID and existing answers. Check eligibility with `canonry run completeness <run-id>`. A fill requires an explicit request.
+
+For each active API provider, a sweep submits one waiting query at a time to the shared provider gate. Each dispatch makes room for the next waiter. Concurrent projects and research requests share the same connection limits. Browser queries stay sequential to reuse their tabs.
 
 ## What happens after a run
 

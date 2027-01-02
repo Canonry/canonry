@@ -286,6 +286,31 @@ describe('fetchSearchAnalytics', () => {
     }
   })
 
+  it('checks beforeRequest before every page and requests no page after it throws', async () => {
+    const fullPage = Array.from({ length: 25000 }, (_, i) => ({
+      keys: [`q${i}`, `p${i}`, 'US', 'DESKTOP', '2024-01-01'],
+      clicks: 1, impressions: 10, ctr: 0.1, position: 5,
+    }))
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify({ rows: fullPage }), { status: 200 }))
+    globalThis.fetch = fetch
+    const stopped = new Error('Sync run is no longer running')
+    let checks = 0
+    // The caller's run stops after the second full page arrives.
+    const beforeRequest = () => {
+      if (++checks === 3) throw stopped
+    }
+    await expect(fetchSearchAnalytics('token', 'sc-domain:example.com', {
+      startDate: '2024-01-01', endDate: '2024-01-31', beforeRequest,
+    })).rejects.toBe(stopped)
+    expect(checks).toBe(3)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    // The hook is the caller's, never part of the request.
+    expectRequest(fetch.mock.calls[1]!, 'https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Aexample.com/searchAnalytics/query', 'POST', 'token', {
+      startDate: '2024-01-01', endDate: '2024-01-31',
+      dimensions: ['query', 'page', 'country', 'device', 'date'], rowLimit: 25000, startRow: 25000,
+    })
+  })
+
   it('throws on 429 rate limit', async () => {
     globalThis.fetch = async () => new Response('Rate limited', { status: 429 })
 

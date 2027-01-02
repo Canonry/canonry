@@ -13,10 +13,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   chatgptPlanConnections,
-  createClient,
-  migrate,
   projects,
   userExternalIdentities,
   users,
@@ -182,8 +181,7 @@ describe('viewer Aero on a ChatGPT plan', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatgpt-plan-aero-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const now = new Date().toISOString()
     db.insert(projects).values({
       id: project.id, name: project.name, displayName: 'acme', canonicalDomain: 'acme.example.com',

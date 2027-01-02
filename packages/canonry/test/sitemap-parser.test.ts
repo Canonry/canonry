@@ -200,6 +200,55 @@ describe('fetchAndParseSitemap', () => {
     expect(urls).toEqual(['https://example.com/page-from-good-child'])
   })
 
+  it('runs beforeRequest before each file it fetches, and stops the walk where it throws', async () => {
+    const requested: string[] = []
+    const s = await new Promise<{ server: http.Server; baseUrl: string }>((resolve) => {
+      const srv = http.createServer((req, res) => {
+        requested.push(req.url ?? '')
+        const addr = srv.address()
+        const port = typeof addr === 'object' && addr ? addr.port : 0
+        res.writeHead(200, { 'Content-Type': 'application/xml' })
+        if (req.url === '/sitemap.xml') {
+          res.end(`<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${['a', 'b', 'c'].map((name) => `  <sitemap><loc>http://127.0.0.1:${port}/child-${name}.xml</loc></sitemap>`).join('\n')}
+</sitemapindex>`)
+          return
+        }
+        res.end(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://example.com${req.url}/page</loc></url>
+</urlset>`)
+      })
+      srv.listen(0, () => {
+        const addr = srv.address()
+        const port = typeof addr === 'object' && addr ? addr.port : 0
+        resolve({ server: srv, baseUrl: `http://127.0.0.1:${port}` })
+      })
+    })
+    server = s.server
+    const files = ['/sitemap.xml', '/child-a.xml', '/child-b.xml', '/child-c.xml']
+
+    // While the hook allows it, it runs once per file and the walk reads every child.
+    let checks = 0
+    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl, { beforeRequest: () => { checks++ } })
+    expect(checks).toBe(files.length)
+    expect(requested).toEqual(files)
+    expect(urls).toEqual(files.slice(1).map((file) => `https://example.com${file}/page`))
+
+    // A refusal before the second child is thrown, not skipped like a failed
+    // child, and no file after it is fetched.
+    requested.length = 0
+    const refusal = new Error('the run was cancelled')
+    let calls = 0
+    await expect(fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl, {
+      beforeRequest: () => {
+        if (++calls === 3) throw refusal
+      },
+    })).rejects.toBe(refusal)
+    expect(requested).toEqual(files.slice(0, 2))
+  })
+
   it('rejects sitemap URLs that resolve to private / metadata ranges (SSRF guard)', async () => {
     // Literal addresses exercise the egress policy without DNS.
     await expect(() => fetchAndParseSitemap('http://169.254.169.254/sitemap.xml')).rejects.toThrow(/rejected/)

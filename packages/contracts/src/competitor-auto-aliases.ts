@@ -5,9 +5,11 @@ import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH } from './answe
 import {
   aliasOccurrencesAsWritten,
   brandKeyFromText,
-  brandWords,
+  brandKeyLength,
+  brandWordList,
   compileBrandAliases,
   matchedAliasKeys,
+  type BrandWordList,
 } from './brand-matching.js'
 import {
   cleanBusinessNameCandidate,
@@ -379,10 +381,10 @@ function wordsSpellLabel(words: readonly string[], labelKey: string): boolean {
  */
 function wordsCoverLabel(words: readonly string[], labelKey: string, opening: number, identityLabelKeys: readonly string[]): boolean {
   const usable = [...new Set(words)]
-    .filter(word => word.length >= 3 && !NAME_CONNECTOR_WORDS.has(word) && !LEGAL_SUFFIX_KEYS.includes(word))
-    .sort((left, right) => right.length - left.length)
+    .filter(word => brandKeyLength(word) >= 3 && !NAME_CONNECTOR_WORDS.has(word) && !LEGAL_SUFFIX_KEYS.includes(word))
+    .sort((left, right) => brandKeyLength(right) - brandKeyLength(left))
   const distinctive = (word: string): boolean =>
-    word.length >= 4 && identityLabelKeys.filter(key => key.includes(word)).length < 2
+    brandKeyLength(word) >= 4 && identityLabelKeys.filter(key => key.includes(word)).length < 2
   for (const opener of usable) {
     if (!labelKey.startsWith(opener, opening)) continue
     const placed = [opener]
@@ -392,7 +394,8 @@ function wordsCoverLabel(words: readonly string[], labelKey: string, opening: nu
       placed.push(next)
       end += next.length
     }
-    if (placed.length < 2 || (end - opening) * 2 < labelKey.length) continue
+    // Offsets into the string are UTF-16 indices. Coverage is in letters.
+    if (placed.length < 2 || brandKeyLength(labelKey.slice(opening, end)) * 2 < brandKeyLength(labelKey)) continue
     if (placed.some(distinctive)) return true
   }
   return false
@@ -401,7 +404,7 @@ function wordsCoverLabel(words: readonly string[], labelKey: string, opening: nu
 function isSubsequence(needle: string, haystack: string): boolean {
   let at = 0
   for (const char of haystack) {
-    if (char === needle[at]) at++
+    if (needle.startsWith(char, at)) at += char.length
     if (at === needle.length) return true
   }
   return needle.length === 0
@@ -409,7 +412,7 @@ function isSubsequence(needle: string, haystack: string): boolean {
 
 function withoutLegalSuffix(key: string): string {
   for (const suffix of LEGAL_SUFFIX_KEYS) {
-    if (key.length > suffix.length + 3 && key.endsWith(suffix)) return key.slice(0, -suffix.length)
+    if (key.endsWith(suffix) && brandKeyLength(key) > suffix.length + 3) return key.slice(0, -suffix.length)
   }
   return key
 }
@@ -464,15 +467,16 @@ export function hasDomainLabelAffinity(
   const multiWord = words.filter(word => !NAME_CONNECTOR_WORDS.has(word) && !LEGAL_SUFFIX_KEYS.includes(word)).length >= 2
   const openings = [0, ...LABEL_LEAD_WORDS.filter(lead => labelKey.length > lead.length && labelKey.startsWith(lead)).map(lead => lead.length)]
   for (const opening of openings) {
-    if (multiWord && labelKey.startsWith(nameKey, opening) && nameKey.length * 2 >= labelKey.length) return true
+    if (multiWord && labelKey.startsWith(nameKey, opening) && brandKeyLength(nameKey) * 2 >= brandKeyLength(labelKey)) return true
     if (wordsCoverLabel(words, labelKey, opening, identityLabelKeys)) return true
   }
   if (!multiWord) return false
   const core = withoutLegalSuffix(nameKey)
-  if (core.length < 4 || !isSubsequence(core, labelKey)) return false
-  if (core.slice(0, 4) === labelKey.slice(0, 4)) return true
+  const prefix = [...core].slice(0, 4)
+  if (prefix.length < 4 || !isSubsequence(core, labelKey)) return false
+  if (labelKey.startsWith(prefix.join(''))) return true
   const firstWord = brandKeyFromText(name.trim().split(/\s+/)[0] ?? '')
-  return firstWord.length >= 3 && labelKey.startsWith(firstWord)
+  return brandKeyLength(firstWord) >= 3 && labelKey.startsWith(firstWord)
 }
 
 /** `[Name](https://site.example/...)`, or a link whose target is a bare host (`[Name](site.example)`). */
@@ -624,6 +628,9 @@ export interface AutoAliasEvidence {
    * answer.
    */
   lift: number | null
+  /** Contrast population for exact decisions, before smoothing and wire rounding. */
+  backgroundAnswers: number
+  backgroundCitations: number
   /** The most direct pairs any other tracked competitor has for this name, in the answers that measure this one. */
   otherCompetitorPairs: number
   via: AnchoredSpanSource[]
@@ -649,17 +656,19 @@ interface PairStats {
   lastSeen: string
 }
 
-/** A match's first and last word, as indexes into `brandWords` of the text. */
+/** A match's first and last word, as indexes into `brandWordList` of the text. */
 type WordSpan = readonly [number, number]
 
 /**
  * Where each of `keys` is written as complete adjacent words: the walk
- * `matchedAliasKeys` makes over the same words (`brandWords`), keeping each
- * match's position so a match inside a longer one can be told apart.
+ * `matchedAliasKeys` makes over the same words (`brandWordList`, never
+ * beginning on a raised mark's word), keeping each match's position so a
+ * match inside a longer one can be told apart.
  */
-function keySpans(words: readonly string[], keys: ReadonlySet<string>, longest: number): Map<string, WordSpan[]> {
+function keySpans({ words, raised }: BrandWordList, keys: ReadonlySet<string>, longest: number): Map<string, WordSpan[]> {
   const spans = new Map<string, WordSpan[]>()
   for (let start = 0; start < words.length; start++) {
+    if (raised.has(start)) continue
     let candidate = ''
     for (let end = start; end < words.length; end++) {
       candidate += words[end]
@@ -862,7 +871,7 @@ export function createAutoAliasAccumulator(input: {
           for (const index of pairs.get(key)!.keys()) {
             const longer = longerIdentity.get(key)?.get(index)
             if (longer) {
-              spans ??= keySpans(brandWords(answer.prose), spanKeys, spanLongest)
+              spans ??= keySpans(brandWordList(answer.prose), spanKeys, spanLongest)
               const own = spans.get(key) ?? []
               const outer = longer.flatMap(identity => spans!.get(identity) ?? [])
               const standalone = own.flatMap(([start, end], position) =>
@@ -906,7 +915,9 @@ export function createAutoAliasAccumulator(input: {
         // to contrast with) cannot claim a lift. Over the answers that
         // measure this competitor only.
         const measuredAnswers = sumInScope(answersPerScope, index)
-        const baseRate = (citingTotals[index]! - citingAnswers + 1) / (measuredAnswers - namingAnswers + 2)
+        const backgroundAnswers = measuredAnswers - namingAnswers
+        const backgroundCitations = citingTotals[index]! - citingAnswers
+        const baseRate = (backgroundCitations + 1) / (backgroundAnswers + 2)
         const lift = namingAnswers > 0 ? roundLift((citingAnswers / namingAnswers) / baseRate) : null
         // Another competitor's pairs count only in the answers that measure
         // this one: two market competitors in separate markets that share a
@@ -933,6 +944,8 @@ export function createAutoAliasAccumulator(input: {
           nameCasedAnswers: sumInScope(nameCased.get(key), index) - sumInScope(maskedNameCased.get(key)?.get(index), index),
           precision,
           lift,
+          backgroundAnswers,
+          backgroundCitations,
           otherCompetitorPairs,
           via: [...stats.via].sort(),
           firstSeen: stats.firstSeen,
@@ -973,14 +986,14 @@ export function createAutoAliasAccumulator(input: {
         const names = anchor.kind === 'name' ? [cleanBusinessNameCandidate(anchor.text)] : extractBusinessNameCandidates(anchor.text)
         for (const name of names) {
           const key = brandKeyFromText(name)
-          if (key.length < MIN_BRAND_ALIAS_KEY_LENGTH) continue
+          if (brandKeyLength(key) < MIN_BRAND_ALIAS_KEY_LENGTH) continue
           for (const index of matched) recordPair(key, name, index, answer, anchor.via)
         }
       }
       if (cited.length > 0) {
         for (const name of extractBusinessNameCandidates(answer.answerText)) {
           const key = brandKeyFromText(name)
-          if (key.length < MIN_BRAND_ALIAS_KEY_LENGTH) continue
+          if (brandKeyLength(key) < MIN_BRAND_ALIAS_KEY_LENGTH) continue
           let byCompetitor = cooccurrences.get(key)
           if (!byCompetitor) cooccurrences.set(key, byCompetitor = new Map<number, Set<string>>())
           for (const index of cited) {
@@ -1033,13 +1046,20 @@ function preferredSpelling(spellings: ReadonlyMap<string, number>): string {
   return best
 }
 
+// Compare the exact smoothed rates. Both thresholds are multiples of 0.5,
+// and these products fit exactly in binary64 at the 6,000-snapshot scan cap.
+function belowLift(evidence: AutoAliasEvidence, threshold: number): boolean {
+  return evidence.citingAnswers * (evidence.backgroundAnswers + 2)
+    < threshold * evidence.namingAnswers * (evidence.backgroundCitations + 1)
+}
+
 function candidateRejection(evidence: AutoAliasEvidence): AutoAliasCandidateRejection | null {
   if (!isAutoAliasNameShaped(evidence.name)) return 'name-shape'
   if (evidence.directPairs < AUTO_ALIAS_MIN_DIRECT_ANSWERS) return 'too-few-pairs'
   if (evidence.runs < AUTO_ALIAS_MIN_RUNS) return 'too-few-runs'
   if (evidence.namingAnswers < AUTO_ALIAS_MIN_NAMING_ANSWERS) return 'too-few-naming-answers'
   if (evidence.precision === null || evidence.precision < AUTO_ALIAS_MIN_PRECISION) return 'low-precision'
-  if (evidence.lift === null || evidence.lift < AUTO_ALIAS_MIN_LIFT) return 'low-lift'
+  if (belowLift(evidence, AUTO_ALIAS_MIN_LIFT)) return 'low-lift'
   if (evidence.nameCasedAnswers < AUTO_ALIAS_MIN_NAME_CASED_SHARE * evidence.namingAnswers) return 'lowercase-usage'
   if (evidence.directPairs < AUTO_ALIAS_DOMINANCE_RATIO * evidence.otherCompetitorPairs) return 'other-competitor-dominates'
   return null
@@ -1054,7 +1074,7 @@ function candidateRejection(evidence: AutoAliasEvidence): AutoAliasCandidateReje
 function passingStatus(evidence: AutoAliasEvidence): 'apply' | 'needs-approval' | 'no-label-affinity' | null {
   if (evidence.rejection !== null) return null
   if (!evidence.labelAffinity) return 'no-label-affinity'
-  if (evidence.key.length < AUTO_ALIAS_MIN_KEY_LENGTH) return 'needs-approval'
+  if (brandKeyLength(evidence.key) < AUTO_ALIAS_MIN_KEY_LENGTH) return 'needs-approval'
   return 'apply'
 }
 
@@ -1245,7 +1265,7 @@ function contradiction(seen: AutoAliasEvidence | undefined): StoredNameContradic
   if (!seen) return null
   if (seen.namingAnswers >= AUTO_ALIAS_MIN_NAMING_ANSWERS) {
     if ((seen.precision ?? 0) < AUTO_ALIAS_REMOVE_BELOW_PRECISION) return 'low-precision'
-    if ((seen.lift ?? 0) < AUTO_ALIAS_REMOVE_BELOW_LIFT) return 'low-lift'
+    if (belowLift(seen, AUTO_ALIAS_REMOVE_BELOW_LIFT)) return 'low-lift'
     if (seen.nameCasedAnswers < AUTO_ALIAS_REMOVE_BELOW_NAME_CASED_SHARE * seen.namingAnswers) return 'lowercase-usage'
   }
   if (seen.otherCompetitorPairs >= AUTO_ALIAS_MIN_DIRECT_ANSWERS

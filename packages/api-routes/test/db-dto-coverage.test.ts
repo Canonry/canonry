@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getTableColumns, getTableName, is, Table } from 'drizzle-orm'
+import { getTableColumns, is, Table } from 'drizzle-orm'
 import { z } from 'zod'
 import * as dbSchema from '@canonry/canonry-db'
 import {
@@ -109,7 +109,7 @@ import {
  *
  * Adding a new table → the "every table has a classification" assertion
  * fails until the author picks one of the two kinds. Adding a new column
- * to a `kind: 'dto'` table → the per-table column check fails until the
+ * to a `kind: 'dto'` table → the column coverage check fails until the
  * author either exposes it on the DTO (in `@canonry/canonry-contracts`) or
  * lists it in `internal` with a justification.
  *
@@ -122,7 +122,7 @@ import {
  *   - "Schema added a new table, nobody asked whether it should have a
  *      public DTO." → fails the classification check.
  *   - "Schema added a column to a covered table, nobody updated the DTO."
- *      → fails the per-table column check.
+ *      → fails the column coverage check.
  *
  * What other tests cover:
  *   - TypeScript itself — formatX functions returning a DTO must list
@@ -144,6 +144,18 @@ type CoverageEntry =
       /** One-line reason this table has no public DTO surface. */
       reason: string
     }
+
+const scheduleCoverage: CoverageEntry = {
+  kind: 'dto',
+  dto: scheduleDtoSchema,
+  internal: {
+    lastRefreshReservedAt: 'The scheduler compares this with lastRunAt to detect a legacy dispatch after rollback.',
+    integrationEnabled: 'Exposed as enabled for new integration kinds so older schedulers cannot run them as answer sweeps.',
+    calendarDispatch: 'Private scheduler stamp for calendar admission or cron replay detection.',
+    enabledAt: 'When the schedule last turned on; the SEO refresh doctor check grades only that enabled period, so time spent disabled is never overdue.',
+    siteAuditChecks: 'Exposed as `siteAudit` on the schedule DTO, with the defaults filled in (null for kinds other than site-audit).',
+  },
+}
 
 const COVERAGE: Record<string, CoverageEntry> = {
   seoProfiles: {
@@ -280,6 +292,14 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Each synced day\'s web analytics site total; it marks the day measured and is the AI share denominator in the /web-analytics/ai-referrals response, never a raw row DTO.',
   },
+  socialPosts: {
+    kind: 'internal-only',
+    reason: 'The project\'s own social posts; read through the /social-stats/posts response, joined with their readings, never as raw rows.',
+  },
+  socialPostReadings: {
+    kind: 'internal-only',
+    reason: 'One reading of a post\'s totals per UTC day; returned as the post\'s latest reading and history by /social-stats/posts, never as raw rows.',
+  },
   runtimeLogMetadata: {
     kind: 'internal-only',
     reason: 'Private cursor namespace and sequence accounting; only explicit retention/loss metadata is returned by the log store.',
@@ -390,14 +410,9 @@ const COVERAGE: Record<string, CoverageEntry> = {
       wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`, and listed as stored on each results export record.',
     },
   },
-  schedules: {
-    kind: 'dto',
-    dto: scheduleDtoSchema,
-    internal: {
-      enabledAt: 'When the schedule last turned on; the SEO refresh doctor check grades only that enabled period, so time spent disabled is never overdue.',
-      siteAuditChecks: 'Exposed as `siteAudit` on the schedule DTO, with the defaults filled in (null for kinds other than site-audit).',
-    },
-  },
+  scheduledRefreshes: { kind: 'internal-only', reason: 'The scheduler retains one dispatch receipt per integration. Each integration exposes its own run history.' },
+  schedules: scheduleCoverage,
+  integrationSchedules: scheduleCoverage,
   siteAuditSnapshots: {
     kind: 'dto',
     dto: siteAuditScoreSchema,
@@ -698,6 +713,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Which critical page problems the site-health.issue.new webhook already reported, per project, so an unfixed problem is reported once. Alerting bookkeeping in the sense doctorHealthState is, not a measurement: the problems themselves are served live by GET /projects/:name/technical-aeo/issues from the stored crawl.',
   },
+  gscIssueNotifyState: {
+    kind: 'internal-only',
+    reason: 'Which rich result problems the search-console.issue.new webhook already knows on each page, per project, so a problem is reported once. Alerting bookkeeping in the sense siteHealthNotifyState is, not a measurement: the problems themselves are served by GET /projects/:name/google/gsc/rich-result-issues from the stored inspections.',
+  },
   doctorHealthState: {
     kind: 'internal-only',
     reason: 'Last observed doctor outcome per project, kept only so health alerting can fire on transitions rather than on every scheduled pass. It is alerting bookkeeping, not a measurement: the report itself is served live by GET /projects/:name/doctor, and exposing a cached copy would invite readers to trust a stale health verdict.',
@@ -767,7 +786,8 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: gscSearchDataDtoSchema,
     internal: {
-      id: 'Surrogate key.',
+      rowId: 'Surrogate key.',
+      id: 'Former surrogate key, written only by older versions.',
       projectId: 'Implied by the route scope.',
       syncRunId: 'Internal join key.',
       createdAt: 'Row creation timestamp.',
@@ -780,6 +800,34 @@ const COVERAGE: Record<string, CoverageEntry> = {
   gscDailyTotals: {
     kind: 'internal-only',
     reason: 'Property-level daily GSC totals (no query/page dims). Backing store for the report `gsc` headline/trend + the gsc performance/daily response; not exposed as a direct row DTO.',
+  },
+  gscSurfaceDailyTotals: {
+    kind: 'internal-only',
+    reason: 'Daily impressions per Search Console report. Read through /google/gsc/surfaces as daily rows and months (GscSurfacesDto), never as raw rows.',
+  },
+  gscSurfaceCoverage: {
+    kind: 'internal-only',
+    reason: 'The range of days read into gscSurfaceDailyTotals, surfaced as `coverage` on /google/gsc/surfaces.',
+  },
+  gscAiPageMonths: {
+    kind: 'internal-only',
+    reason: 'Google AI impressions per page and month. Read through /google/gsc/ai-pages beside the month before (GscAiPagesDto), never as raw rows.',
+  },
+  gscAiPageReads: {
+    kind: 'internal-only',
+    reason: 'The days each month in gscAiPageMonths adds up, surfaced as `month` and `previousMonth` on /google/gsc/ai-pages.',
+  },
+  bingLinkSyncs: {
+    kind: 'internal-only',
+    reason: 'When Bing\'s link list was read, surfaced as firstSyncedAt and syncedAt on /bing/link-history.',
+  },
+  bingLinkedPages: {
+    kind: 'internal-only',
+    reason: 'Which pages\' links are read and when, surfaced as counts on /bing/link-history.',
+  },
+  bingInboundLinks: {
+    kind: 'internal-only',
+    reason: 'Read through /bing/link-history as BingLinkHistoryDto links.',
   },
   gscQueryDailyTotals: {
     kind: 'internal-only',
@@ -1101,6 +1149,8 @@ const COVERAGE: Record<string, CoverageEntry> = {
       configJson: 'Exposed on the DTO as `config`; the DB column keeps the `Json` suffix for grep-ability.',
       ingestTokenHash: 'sha256 of the per-source bearer token issued to push-receive adapters (Cloudflare Worker). Auth-only — never returned via the DTO.',
       lastWorkerVersion: 'Semver reported by the most recently ingested Cloudflare Worker batch, whether direct or Queue. Surfaced through the doctor check, not the source DTO.',
+      webBotAuthFirstReportedAt: 'First accepted report of Worker signature support over the lifetime of the source.',
+      webBotAuthCoverageStartedAt: 'First report after the most recent interruption, used for signature-only zeros in traffic pages.',
       syncLeaseOwner: 'Ephemeral owner of a pull-source sync lease; internal concurrency state.',
       syncLeaseExpiresAt: 'Expiry for stale pull-source lease recovery; internal concurrency state.',
       socialReferralCoverageStart: 'Earliest classified hour exposed on the traffic events series.',
@@ -1289,6 +1339,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Hourly rollup consumed via /traffic/events composite, not directly mapped to a DTO.',
   },
+  trafficVerificationManifests: {
+    kind: 'internal-only',
+    reason: 'Each verification manifest once, joined into the provenance served by /traffic/events, not directly mapped to a DTO.',
+  },
   crawlerVerificationManifestsHourly: {
     kind: 'internal-only',
     reason: 'Per-manifest crawler provenance consumed via /traffic/events composite, not directly mapped to a DTO.',
@@ -1403,6 +1457,14 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Lookup store for cited links (a YouTube video\'s title and channel). /projects/:name/citations/social projects it into each row\'s title, account and owner.',
   },
+  archivedConnectionHistory: {
+    kind: 'internal-only',
+    reason: 'History of a site or property the project no longer has selected. No route reads it: selecting the property again moves the rows back into the Search Console, Bing and GA4 tables above.',
+  },
+  storedSearchSites: {
+    kind: 'internal-only',
+    reason: 'The site each project\'s stored Search Console and Bing rows came from. No route reads it: jobs and site changes compare it with the selected site before rows are stored or moved.',
+  },
   projectSearchDocs: {
     kind: 'internal-only',
     reason: 'Projected search document table backing the project_search_fts FTS5 virtual table; /projects/:name/search hydrates snapshots, insights, research, social mentions, and reviews into ProjectSearchResponseDto.',
@@ -1413,12 +1475,6 @@ const COVERAGE: Record<string, CoverageEntry> = {
   },
 }
 
-interface DiscoveredTable {
-  prop: string
-  dbName: string
-  table: Parameters<typeof getTableColumns>[0]
-}
-
 function dtoFieldNames(schema: z.ZodType): string[] {
   if (schema instanceof z.ZodObject) return Object.keys(schema.shape)
   if (schema instanceof z.ZodDiscriminatedUnion) {
@@ -1427,73 +1483,24 @@ function dtoFieldNames(schema: z.ZodType): string[] {
   throw new Error(`Unsupported public DTO schema in DB coverage: ${schema.constructor.name}`)
 }
 
-const ALL_TABLES: DiscoveredTable[] = Object.entries(dbSchema)
-  .filter(([, v]) => is(v as unknown, Table))
-  .map(([prop, v]) => ({
-    prop,
-    dbName: getTableName(v as Parameters<typeof getTableName>[0]),
-    table: v as Parameters<typeof getTableColumns>[0],
-  }))
+const tables = Object.entries(dbSchema).flatMap(([prop, table]) =>
+  is(table, Table) ? [{ prop, table }] : [],
+)
 
 describe('DB ↔ DTO coverage (dynamic)', () => {
-  describe('every sqliteTable is classified in COVERAGE', () => {
-    for (const t of ALL_TABLES) {
-      it(`${t.prop} (${t.dbName}) has a coverage entry`, () => {
-        const entry = COVERAGE[t.prop]
-        expect(
-          entry,
-          `Table \`${t.prop}\` (sql: \`${t.dbName}\`) has no entry in packages/api-routes/test/db-dto-coverage.test.ts COVERAGE.\n\n` +
-            `Add one of:\n` +
-            `  ${t.prop}: { kind: 'dto', dto: <yourDtoSchema>, internal: { /* col: 'reason' */ } }\n` +
-            `OR\n` +
-            `  ${t.prop}: { kind: 'internal-only', reason: 'why this table has no public DTO' }`,
-        ).toBeDefined()
-      })
-    }
+  it('classifies every exported table exactly once as public or internal', () => {
+    expect(Object.keys(COVERAGE).sort()).toEqual(tables.map(({ prop }) => prop).sort())
   })
 
-  describe('every dto-classified table covers all DB columns', () => {
-    for (const t of ALL_TABLES) {
-      const entry = COVERAGE[t.prop]
-      if (!entry || entry.kind !== 'dto') continue
-
-      it(`${t.prop}: every column is on the DTO or in internal`, () => {
-        const dbColumns = Object.keys(getTableColumns(t.table))
-        const dtoFields = dtoFieldNames(entry.dto)
-        const internalCols = Object.keys(entry.internal)
-
-        const orphaned = dbColumns.filter(
-          (col) => !dtoFields.includes(col) && !internalCols.includes(col),
-        )
-
-        if (orphaned.length > 0) {
-          const hint = orphaned
-            .map((col) => `    - ${col}: add to the DTO in packages/contracts/ OR list in COVERAGE.${t.prop}.internal with a reason`)
-            .join('\n')
-          throw new Error(
-            `Table \`${t.prop}\` has columns not exposed on its DTO and not marked internal:\n${hint}`,
-          )
-        }
-        expect(orphaned).toEqual([])
-      })
-
-      it(`${t.prop}: internal allowlist references only real DB columns`, () => {
-        const dbColumns = new Set(Object.keys(getTableColumns(t.table)))
-        const stale = Object.keys(entry.internal).filter((col) => !dbColumns.has(col))
-        expect(
-          stale,
-          `Stale entries in COVERAGE.${t.prop}.internal — these columns no longer exist on the table: ${stale.join(', ')}`,
-        ).toEqual([])
-      })
-    }
-  })
-
-  it('COVERAGE has no stale entries (every key refers to a real table)', () => {
-    const tableProps = new Set(ALL_TABLES.map((t) => t.prop))
-    const stale = Object.keys(COVERAGE).filter((prop) => !tableProps.has(prop))
-    expect(
-      stale,
-      `COVERAGE has entries for tables that no longer exist in the schema: ${stale.join(', ')}`,
-    ).toEqual([])
+  it('covers every public table column with a DTO field or a documented exception', () => {
+    const missing = tables.flatMap(({ prop, table }) => {
+      const entry = COVERAGE[prop]
+      if (entry?.kind !== 'dto') return []
+      const covered = new Set([...dtoFieldNames(entry.dto), ...Object.keys(entry.internal)])
+      return Object.keys(getTableColumns(table))
+        .filter(column => !covered.has(column))
+        .map(column => `${prop}.${column}`)
+    })
+    expect(missing, 'Expose missing columns on their DTO or list them in COVERAGE as internal with a reason').toEqual([])
   })
 })

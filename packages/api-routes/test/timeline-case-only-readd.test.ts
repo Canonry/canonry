@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, queries as queriesTable, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, queries as queriesTable, querySnapshots, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { buildQueryAttribution, resolveCurrentQuery } from '../src/visibility-attribution.js'
 
@@ -55,8 +56,7 @@ describe('GET /projects/:name/timeline after a case-only re-add', () => {
   it('keeps the answers stored under the old spelling on the current query', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-timeline-case-'))
     dirs.push(tmpDir)
-    const db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })
     const projectId = crypto.randomUUID()

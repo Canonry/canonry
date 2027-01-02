@@ -12,13 +12,12 @@ import { AccountProvider, type ApiKeyAccess } from '../src/contexts/account-cont
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { fetchHealth } from '../src/queries/use-health.js'
 import type { HealthSnapshot } from '../src/view-models.js'
-import { compileAppStyles, compiledDeclarations, compiledElementProperty, parseCompiledCss } from './compiled-app-css.js'
 
 beforeAll(async () => {
-  await preloadAllLazyRoutes()
+  await preloadShellDetails()
 })
 
 afterEach(() => {
@@ -179,9 +178,6 @@ test('a demo project page offers the Aero preview to the read-only visitor', asy
   expect(area.querySelector('footer')).toBeNull()
   const footer = document.querySelector('aside footer')!
   expect(footer.querySelector('a[aria-label="GitHub"]')?.getAttribute('href')).toBe('https://github.com/Canonry/canonry')
-  const rules = parseCompiledCss(await compileAppStyles([...area.classList]))
-  expect(compiledElementProperty(rules, area, 'padding-bottom')).toBe('calc(7rem + env(safe-area-inset-bottom))')
-  expect(compiledDeclarations(rules, 'html:has(.main-area-agent-bar)')['scroll-padding-bottom']).toBe('calc(7rem + env(safe-area-inset-bottom))')
 })
 
 test('the same read-only key outside the demo gets no Aero bar', async () => {

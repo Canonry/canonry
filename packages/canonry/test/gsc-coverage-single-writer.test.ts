@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
 import crypto from 'node:crypto'
-import { createClient, migrate, gscSearchData, gscUrlInspections, gscCoverageSnapshots, projects, runs, siteAuditPages, siteAuditSnapshots, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, gscSearchData, gscUrlInspections, gscCoverageSnapshots, projects, runs, siteAuditPages, siteAuditSnapshots, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots } from '@canonry/canonry-db'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { writeCoverageSnapshot } from '../src/gsc-coverage-snapshot.js'
@@ -20,14 +18,11 @@ import { writeCoverageSnapshot } from '../src/gsc-coverage-snapshot.js'
  * appears when they run in sequence, which is exactly how they run.
  */
 describe('coverage snapshot has a single writer', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   const projectId = 'proj-cov'
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-cov-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
 
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -57,7 +52,7 @@ describe('coverage snapshot has a single writer', () => {
   })
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   function snapshot() {

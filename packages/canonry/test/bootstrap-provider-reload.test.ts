@@ -14,11 +14,13 @@ const SETUP_QUOTA = { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPe
 
 describe('bootstrap provider activation', () => {
   let temp: string
+  let db: ReturnType<typeof createClient> | undefined
   let app: Awaited<ReturnType<typeof createServer>> | undefined
 
   /** Start a real server for this config and return its port. */
   async function startServer(config: CanonryConfig = loadConfig()): Promise<number> {
-    app = await createServer({ config, db: createClient(config.database), logger: false })
+    db = createClient(config.database)
+    app = await createServer({ config, db, logger: false })
     await app.listen({ host: '127.0.0.1', port: 0 })
     const address = app.server.address()
     if (!address || typeof address === 'string') throw new Error('Missing server address')
@@ -54,12 +56,17 @@ describe('bootstrap provider activation', () => {
   })
 
   afterEach(async () => {
-    await app?.close()
-    app = undefined
-    vi.restoreAllMocks()
-    vi.unstubAllEnvs()
-    vi.unstubAllGlobals()
-    fs.rmSync(temp, { recursive: true, force: true })
+    try {
+      await app?.close()
+    } finally {
+      app = undefined
+      db?.$client.close()
+      db = undefined
+      vi.restoreAllMocks()
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+      fs.rmSync(temp, { recursive: true, force: true })
+    }
   })
 
   it('activates a bootstrap provider on the running server without a restart, including behind a base path', async () => {

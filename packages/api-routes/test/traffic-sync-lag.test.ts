@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createClient, migrate, projects, trafficSources, crawlerEventsHourly } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, trafficSources, crawlerEventsHourly } from '@canonry/canonry-db'
 import { TRAFFIC_SOURCE_CHECKS } from '../src/doctor/checks/traffic-source.js'
 import {
   resolveCloudflareQueueSyncDeadlineMs,
@@ -13,6 +14,10 @@ import {
   VERCEL_MAX_SYNC_WINDOW_MS,
 } from '../src/traffic-limits.js'
 import type { DoctorContext } from '../src/doctor/types.js'
+
+// Alert text leaves out the year only while it is the current one.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-10T12:00:00.000Z') }) })
+afterEach(() => { vi.useRealTimers() })
 
 // Both Vercel traffic sources silently fell ~24h behind: every sync completed,
 // `status` stayed `connected`, `lastError` stayed empty, and once the watermark
@@ -32,8 +37,7 @@ function seed(opts: {
   configJson?: Record<string, unknown>
 }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-lag-'))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmp, 'test.db'))
   const now = new Date()
   const projectId = crypto.randomUUID()
   const sourceId = crypto.randomUUID()
@@ -257,8 +261,7 @@ describe('never-synced siblings', () => {
     // A current sibling used to mask this: the warn required EVERY source to be
     // null, so a half-instrumented project reported ok.
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-lag-mixed-'))
-    const db = createClient(path.join(tmp, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(tmp, 'test.db'))
     const now = new Date()
     const iso = now.toISOString()
     const projectId = crypto.randomUUID()

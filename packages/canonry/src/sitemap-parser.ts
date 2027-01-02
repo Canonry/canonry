@@ -1,10 +1,10 @@
 import { promisify } from 'node:util'
 import zlib from 'node:zlib'
-import { createGuardedFetch, EgressFailedError, EgressRefusedError } from '@canonry/canonry-api-routes'
+import { EgressFailedError, EgressRefusedError } from '@canonry/canonry-api-routes'
 import { createLogger } from './logger.js'
 import { classifyOutcomeError, describeError, OutcomeReasonCodes } from '@canonry/canonry-contracts'
 import { withOutcomeReason } from './sync-outcome.js'
-import { isLoopbackBindHost } from './serve-endpoint.js'
+import { fetchSiteUrl, localSiteOrigin } from './sitemap-fetch.js'
 
 const log = createLogger('SitemapParser')
 
@@ -16,21 +16,9 @@ const MAX_SITEMAPS = 100
 const LOC_REGEX = /<loc>([^<]+)<\/loc>/gi
 const SITEMAP_TAG_REGEX = /<sitemap>[\s\S]*?<\/sitemap>/gi
 
-// An override, saved sitemap or index entry is untrusted. Only an explicitly
-// selected local site can authorize loopback, on its exact origin at every hop.
-const publicFetch = createGuardedFetch()
-const localFetch = createGuardedFetch({ allowLoopback: true })
-
 async function fetchSitemap(url: string, localOrigin: string | undefined): Promise<Response> {
   try {
-    const init = { signal: AbortSignal.timeout(SITEMAP_FETCH_TIMEOUT_MS) }
-    if (!localOrigin) return await publicFetch(url, init)
-    return await localFetch(url, init, {
-      allowTarget: target => target.origin === localOrigin,
-      onRedirect: ({ to }) => {
-        if (to.origin !== localOrigin) throw new EgressRefusedError(`Refused to connect to ${to.host}: outside the selected local site`, true)
-      },
-    })
+    return await fetchSiteUrl(url, localOrigin, { signal: AbortSignal.timeout(SITEMAP_FETCH_TIMEOUT_MS) })
   } catch (err) {
     // The refusal names the hop it refused, which a redirect makes different
     // from the sitemap that was asked for, so the message names both.
@@ -98,13 +86,20 @@ async function readSitemapBody(res: Response): Promise<string> {
   return decompressed.toString('utf8')
 }
 
-export async function fetchAndParseSitemap(sitemapUrl: string, connectedSite?: string): Promise<string[]> {
-  const site = connectedSite && URL.parse(connectedSite)
-  const localOrigin = site && site.hostname && isLoopbackBindHost(site.hostname) && URL.parse(sitemapUrl)?.origin === site.origin
-    ? site.origin : undefined
+export interface FetchSitemapOptions {
+  /**
+   * Runs before each sitemap file is fetched, a child of an index included. A
+   * job passes its run check: a throw ends the walk with that error, where a
+   * failing child would only be skipped.
+   */
+  beforeRequest?: () => void
+}
+
+export async function fetchAndParseSitemap(sitemapUrl: string, connectedSite?: string, options: FetchSitemapOptions = {}): Promise<string[]> {
+  const localOrigin = localSiteOrigin(connectedSite, sitemapUrl)
   const urls = new Set<string>()
   const visited = new Set<string>()
-  await parseSitemapRecursive(sitemapUrl, urls, visited, 0, localOrigin)
+  await parseSitemapRecursive(sitemapUrl, urls, visited, 0, localOrigin, options.beforeRequest)
   return [...urls]
 }
 
@@ -114,12 +109,16 @@ async function parseSitemapRecursive(
   visited: Set<string>,
   depth: number,
   localOrigin: string | undefined,
+  beforeRequest: (() => void) | undefined,
 ): Promise<void> {
   const isChild = depth > 0
   if (depth > 3) return // Prevent infinite recursion
   if (visited.has(url)) return // Skip sitemaps we've already fetched in this run
   if (visited.size >= MAX_SITEMAPS) return // Bound total fetched sitemaps per index
   visited.add(url)
+  // Outside the try below, so a refusal stops the walk rather than being
+  // skipped like a failing child.
+  beforeRequest?.()
 
   let res: Response
   try {
@@ -169,7 +168,7 @@ async function parseSitemapRecursive(
       LOC_REGEX.lastIndex = 0
       const inner = locMatch?.[1]?.trim()
       if (inner) {
-        await parseSitemapRecursive(inner, urls, visited, depth + 1, localOrigin)
+        await parseSitemapRecursive(inner, urls, visited, depth + 1, localOrigin, beforeRequest)
       }
     }
     return

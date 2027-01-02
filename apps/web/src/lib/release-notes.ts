@@ -36,6 +36,196 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.219.0',
+    // Alerts and engines need write authority and a self-hosted install.
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Hear about new Search Console problems',
+      text: 'A webhook can now tell you when Google names a new structured data problem on your pages. Problems already there at the first inspection are not sent.',
+      command: 'canonry notify add <project> --webhook <url> --events search-console.issue.new',
+    }, {
+      title: 'Meta AI answers and market rankings through cloro',
+      text: 'Add the cloro:meta-ai engine to record what Meta AI tells a logged-out visitor, or add a cloro connection to check market rankings by country or city.',
+    }, {
+      title: 'Fairer citation and mention rates',
+      text: 'Answers written without a web search no longer count as misses, and brands written with ™ or a footnote number now count as mentions.',
+    }] : [],
+  },
+  {
+    version: '7.217.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Start with all the history Google still has',
+      text: 'The first Search Console sync now saves about 16 months, and the first Google Business Profile sync about 18. If you connected earlier, run a full sync once to fill in older Search Console days before Google drops them.',
+      command: 'canonry google sync <project> --full',
+    }, {
+      title: 'Less space for the same history',
+      text: 'Canonry now stores Search Console and crawler records more compactly and reuses the space. After your next Agent Readiness audit scan it keeps the links and map of recent scans only. Pages, scores and findings of every scan stay.',
+    }] : [],
+  },
+  {
+    version: '7.216.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See which pages ChatGPT read but did not cite',
+      text: 'From your next run, Canonry also saves every page OpenAI lists for an answer. Find them under retrievedSources in the run details. Pages for older answers cannot be recovered.',
+      command: 'canonry run show <run-id> --format json',
+    }] : [],
+  },
+  {
+    version: '7.215.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Compare Google AI impressions month by month',
+      text: 'Canonry now saves your Google AI impressions, per day and per page, and your Discover, News, image and video numbers. It starts with the past months Google still has. It also remembers new and lost Bing links.',
+      command: 'canonry google surfaces <project>',
+    }] : [],
+  },
+  {
+    version: '7.214.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See how your Facebook posts did',
+      text: 'Connect a Facebook Page and Canonry keeps the views, clicks, reactions, comments and shares of each post, day by day. Your AI agent can read them too.',
+      command: 'cnry social-stats connect --help',
+    }] : [],
+  },
+  {
+    version: '7.212.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Verify signed bot traffic on Cloudflare',
+      text: 'Regenerate and redeploy your Canonry Worker to verify requests from Grok Bot, YouBot and ExaSearchBot.',
+      bullets: ['Open Journeys → Agent requests for verified Grok Bot visits.', 'See verified YouBot and ExaSearchBot crawls in Server traffic.'],
+    }] : [],
+  },
+  {
+    version: '7.211.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'One click GSC, GA, Bing setup',
+      text: 'Sign in to connect Search Console, Google Analytics and Bing, read-only. Other projects can use the same Google account.',
+    }, {
+      title: 'Easier AI engine setup',
+      text: 'See every AI engine in one list, starting with Gemini. DataForSEO is new: one login for ChatGPT, Gemini and Google AI Mode.',
+    }, {
+      title: 'See what Canonry and your AI agent can do',
+      text: 'After setup, a popup shows every feature and five agent prompts to copy. Reopen it from the setup page.',
+    }, {
+      title: 'No password on your own computer',
+      text: 'The dashboard opens right away on the computer that runs Canonry, unless you set a password in Settings.',
+    }] : [],
+  },
+  {
+    version: '7.209.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Allow changes on your existing MCP connection',
+      text: 'If your workspace supports actions, reconnect to the shared gateway, select “Allow changes” and approve both prompts.',
+    }] : [],
+  },
+  {
+    version: '7.208.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'A separate connection for MCP actions',
+      text: 'If your workspace enables actions on the managed gateway, add its action address and approve read and write access to make changes with your own permissions.',
+    }] : [],
+  },
+  {
+    version: '7.207.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Keep checkout and account details out of Vercel traffic',
+      text: 'Name the private parts of a Vercel site, such as /checkout, and Canonry stores only that a visit reached them, never the booking or account code in the address.',
+      command: 'canonry traffic connect vercel <project> --private-path /checkout',
+    }] : [],
+  },
+  {
+    version: '7.206.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See the structured data problems Google finds',
+      text: 'Google sitemap inspections now keep each rich result problem Google names, such as an invalid date. List them with the pages they affect from the CLI, the API or MCP after the next inspection.',
+      command: 'canonry google rich-result-issues <project>',
+    }] : [],
+  },
+  {
+    version: '7.205.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See when your own site blocks a page from search',
+      text: 'Google and Bing sitemap inspections now also read each page’s robots.txt rules, robots meta tag and X-Robots-Tag header. The inspection list shows which one blocks the page, or “?” when it could not be read.',
+      command: 'canonry google inspections <project>',
+    }] : [],
+  },
+  {
+    version: '7.204.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Doctor checks every connected source and schedule',
+      text: 'Doctor now also warns when Business Profile, ChatGPT Ads, Google Ads, Tag Manager or web analytics is connected with nothing scheduled to refresh it, and when a calendar schedule can never run.',
+      command: 'canonry doctor --project <project>',
+    }] : [],
+  },
+  {
+    version: '7.202.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Doctor flags data that nothing keeps syncing',
+      text: 'Doctor now fails a traffic source with no sync schedule, warns when Search Console, GA4 or Bing has no refresh schedule, and names the command that adds one.',
+      command: 'canonry doctor --project <project>',
+    }] : [],
+  },
+  {
+    version: '7.201.0',
+    highlights: ({ whatsNewOnly }) => [
+      {
+        title: 'Portfolio figures from finished checks only',
+        text: 'Advanced portfolio overview, health and history figures now leave out a check that is still running or stopped early, so a partial check no longer lowers them.',
+      },
+      ...(whatsNewOnly ? [] : [{
+        title: 'Whole numbers for limits and counts',
+        text: 'The CLI and API now refuse a value such as 2.5, 2.0 or 10abc for a limit, page size or count instead of rounding or cutting it. Pass a whole number.',
+      }]),
+    ],
+  },
+  {
+    version: '7.200.0',
+    highlights: ({ canWrite }) => [
+      ...(canWrite ? [{
+        title: 'Separate refresh schedules',
+        text: 'In project settings, give GA4, web analytics or another integration its own schedule to run it separately from the combined refresh.',
+      }] : []),
+      {
+        title: 'AI Visibility reports for large portfolios',
+        text: 'Results by Group, Property, and competitor load faster when you track many queries.',
+      },
+    ],
+  },
+  {
+    version: '7.172.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'One view for all tracked queries',
+      text: 'Embedded dashboards now show all queries together in trends, competitor rankings and engine results. Open a query to see each saved answer.',
+    }],
+  },
+  {
+    version: '7.171.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'Clearer answers in embedded dashboards',
+      text: 'See which engines answered the latest check and compare competitors by their share of mentions. When adding a local query, include the city or service area.',
+    }],
+  },
+  {
+    version: '7.170.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'Next check in embedded dashboards',
+      text: 'Open AI Visibility in a Simple embedded dashboard to see the next scheduled check in your local time.',
+    }],
+  },
+  {
+    version: '7.169.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'Mention share in embedded dashboards',
+      text: 'Simple embedded dashboards now show your brand alongside the most mentioned competitors, with counts and percentages for the selected period.',
+    }],
+  },
+  {
+    version: '7.167.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Check the name before replying to a Google review',
+      text: 'Include the reviewer’s display name in the request. Canonry stops if the name differs at the final check.',
+      command: 'canonry gbp reviews reply --help',
+    }] : [],
+  },
+  {
     version: '7.166.0',
     highlights: ({ whatsNewOnly }) => [{
       title: 'Faster startup',

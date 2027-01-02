@@ -32,12 +32,12 @@ const log = createLogger('ProviderBatchPoller')
 /** First wait between polls of one batch, and the wait after its status changes. */
 export const PROVIDER_BATCH_POLL_INITIAL_MS = 30_000
 /** Longest wait between polls of one batch. */
-export const PROVIDER_BATCH_POLL_MAX_MS = 10 * 60_000
+export const PROVIDER_BATCH_POLL_MAX_MS = 600_000
 /**
  * How long a batch cancelled at its deadline may take to end. Past this it is
  * given up on: marked `cancelled`, its slots left missing.
  */
-export const PROVIDER_BATCH_CANCEL_GRACE_MS = 60 * 60_000
+export const PROVIDER_BATCH_CANCEL_GRACE_MS = 3_600_000
 /** How often the loop looks for work; each batch is polled on its own backoff. */
 export const PROVIDER_BATCH_TICK_MS = 15_000
 
@@ -59,6 +59,21 @@ interface PollSchedule {
   delayMs: number
   /** The provider status last seen; a change resets the backoff. */
   lastStatus: ProviderBatchPollStatus | null
+}
+
+function nextBatchPollDelay(previousDelay: number | undefined, previousStatus: ProviderBatchPollStatus | null | undefined, status: ProviderBatchPollStatus | null): number {
+  if (previousDelay === undefined || (status !== null && status !== previousStatus)) return PROVIDER_BATCH_POLL_INITIAL_MS
+  return Math.min(previousDelay * 2, PROVIDER_BATCH_POLL_MAX_MS)
+}
+
+/** A cancel starts its own grace period, even if this process missed the deadline. */
+function batchDeadlineAction(now: number, deadline: number, cancelledAt: number | null): 'wait' | 'cancel' | 'abandon' {
+  if (cancelledAt === null) return now < deadline ? 'wait' : 'cancel'
+  return now < cancelledAt + PROVIDER_BATCH_CANCEL_GRACE_MS ? 'wait' : 'abandon'
+}
+
+function batchReadExpired(now: number, expires: number | null, deadline: number): boolean {
+  return (expires !== null && now >= expires) || now >= deadline + PROVIDER_BATCH_CANCEL_GRACE_MS
 }
 
 export class ProviderBatchPoller {
@@ -153,8 +168,10 @@ export class ProviderBatchPoller {
   private async enforceDeadline(row: BatchRow, registered: RegisteredProvider | undefined): Promise<boolean> {
     const now = this.now()
     const at = new Date(now).toISOString()
-    if (row.cancelRequestedAt === null) {
-      if (now < Date.parse(row.deadlineAt)) return false
+    const cancelledAt = row.cancelRequestedAt === null ? null : Date.parse(row.cancelRequestedAt)
+    const action = batchDeadlineAction(now, Date.parse(row.deadlineAt), cancelledAt)
+    if (action === 'wait') return false
+    if (action === 'cancel') {
       const claimed = this.deps.db.update(providerBatches)
         .set({ cancelRequestedAt: at, updatedAt: at })
         .where(and(
@@ -175,7 +192,6 @@ export class ProviderBatchPoller {
       }
       return false
     }
-    if (now < Date.parse(row.cancelRequestedAt) + PROVIDER_BATCH_CANCEL_GRACE_MS) return false
     // Whether the provider billed any of it is unknown, so its reservation stays.
     const gaveUp = this.deps.db.update(providerBatches)
       .set({
@@ -202,8 +218,8 @@ export class ProviderBatchPoller {
       // that still cannot be read an hour past the deadline, would hold the
       // run (and every later scheduled sweep) open for good. Stop waiting.
       const now = this.now()
-      const unreadable = row.resultsExpireAt !== null && now >= Date.parse(row.resultsExpireAt)
-      if (unreadable || now >= Date.parse(row.deadlineAt) + PROVIDER_BATCH_CANCEL_GRACE_MS) {
+      const expires = row.resultsExpireAt === null ? null : Date.parse(row.resultsExpireAt)
+      if (batchReadExpired(now, expires, Date.parse(row.deadlineAt))) {
         // It keeps what an interrupted pass recorded, and gives back what that
         // pass saw go unbilled.
         const gaveUp = this.deps.runner.abandonUnreadableProviderBatch(
@@ -225,8 +241,7 @@ export class ProviderBatchPoller {
    */
   private reschedule(batchId: string, status: ProviderBatchPollStatus | null): void {
     const entry = this.schedule.get(batchId)
-    const changed = !entry || (status !== null && status !== entry.lastStatus)
-    const delayMs = changed ? PROVIDER_BATCH_POLL_INITIAL_MS : Math.min(entry.delayMs * 2, PROVIDER_BATCH_POLL_MAX_MS)
+    const delayMs = nextBatchPollDelay(entry?.delayMs, entry?.lastStatus, status)
     this.schedule.set(batchId, { nextPollAt: this.now() + delayMs, delayMs, lastStatus: status ?? entry?.lastStatus ?? null })
   }
 

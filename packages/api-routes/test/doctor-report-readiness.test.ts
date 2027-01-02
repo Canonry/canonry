@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { createClient, migrate, projects, queries, querySnapshots, runs, measurementPlans, measurementPlanVersions, gaDailyTotals, gaTrafficSummaries, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, querySnapshots, runs, measurementPlans, measurementPlanVersions, gaDailyTotals, gaTrafficSummaries, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 import { buildSimpleMeasurementDefinition, canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, CheckCategories, CheckScopes, CitationStates, compileMeasurementPlan, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 import { buildMeasurementPlanV2Manifest, buildMeasurementRunManifest } from '../src/measurement-report-adapter.js'
@@ -16,21 +14,18 @@ import type { DoctorContext } from '../src/doctor/types.js'
 const NOW = '2026-09-25T12:00:00.000Z'
 describe('monthly report readiness (stored evidence only)', () => {
   let db: ReturnType<typeof createClient>
-  let tmp: string
   let project: NonNullable<DoctorContext['project']>
   let queryId: string
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'report-doctor-'))
-    db = createClient(path.join(tmp, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     project = { id: randomUUID(), name: 'client', displayName: 'Client', canonicalDomain: 'https://Client.example/' }
     db.insert(projects).values({ ...project, country: 'US', language: 'en', providers: ['perplexity'], createdAt: '2026-08-01T00:00:00.000Z', updatedAt: NOW }).run()
     queryId = randomUUID()
     db.insert(queries).values({ id: queryId, projectId: project.id, query: 'best service', createdAt: NOW }).run()
   })
-  afterEach(() => { vi.useRealTimers(); db.$client.close(); fs.rmSync(tmp, { recursive: true, force: true }) })
+  afterEach(() => { vi.useRealTimers(); db.$client.close() })
   const report = (reportMonth?: string) => runChecks({ db, project, ...(reportMonth ? { reportMonth } : {}) }, ALL_CHECKS, { checkIds: ['report.*'] })
   function sweep(date: string, model: string | null = 'fast', opts: Partial<typeof runs.$inferInsert> = {}) {
     const id = randomUUID()
@@ -183,10 +178,28 @@ describe('monthly report readiness (stored evidence only)', () => {
     const versionId = randomUUID()
     db.insert(measurementPlanVersions).values({ id: versionId, projectId: project.id, revision: 1, canonicalJson: canonicalMeasurementPlanJson(legacy), checksum: 'a'.repeat(64), schemaVersion: 1, createdAt: NOW }).run()
     const manifest = buildMeasurementRunManifest(legacy, ['perplexity'])
-    const runId = randomUUID()
-    db.insert(runs).values({ id: runId, projectId: project.id, kind: RunKinds['answer-visibility'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: NOW, measurementPlanVersionId: versionId, measurementManifest: manifest }).run()
-    for (const slot of manifest.expectedSlots) db.insert(querySnapshots).values({ id: randomUUID(), runId, queryId, queryText: slot.queryText, provider: slot.provider, model: 'fast', answerText: 'Other service', answerMentioned: false, citationState: CitationStates['not-cited'], measurementExecutionId: slot.executionId, createdAt: NOW }).run()
-    expect((await report()).checks.find(c => c.id === 'report.sweeps')).toMatchObject({ status: 'ok', details: { months: [{ eligibleRunIds: [runId], runs: [{ reason: 'frozen-plan', schemaVersion: 1, complete: true, expected: 1, answered: 1 }] }] } })
+    const sweep = {
+      projectId: project.id, kind: RunKinds['answer-visibility'], status: RunStatuses.completed,
+      trigger: RunTriggers.manual, createdAt: NOW, measurementPlanVersionId: versionId, measurementManifest: manifest,
+    }
+    db.insert(runs).values([{ ...sweep, id: 'clean' }, { ...sweep, id: 'duplicate' }]).run()
+    const slot = manifest.expectedSlots[0]!
+    const answer = {
+      queryId, queryText: slot.queryText, provider: slot.provider, model: 'fast', answerText: 'Other service',
+      answerMentioned: false, citationState: CitationStates['not-cited'], measurementExecutionId: slot.executionId, createdAt: NOW,
+    }
+    // Check all stored identities before dropping answers without prose from monthly coverage.
+    db.insert(querySnapshots).values([
+      { ...answer, id: randomUUID(), runId: 'clean' },
+      { ...answer, id: randomUUID(), runId: 'duplicate' },
+      { ...answer, id: randomUUID(), runId: 'duplicate', provider: 'PERPLEXITY', answerText: null },
+    ]).run()
+    expect((await report()).checks.find(c => c.id === 'report.sweeps')).toMatchObject({
+      status: 'ok', details: { months: [{ eligibleRunIds: ['clean'], runs: [
+        { reason: 'frozen-plan', schemaVersion: 1, complete: true, expected: 1, answered: 1 },
+        { reason: 'unbound-answers', complete: false, expected: 1, answered: 1 },
+      ] }] },
+    })
   })
   it('reads model continuity without matching any answer text', async () => {
     // Every answer names the project, so a metric pass would have to walk them.

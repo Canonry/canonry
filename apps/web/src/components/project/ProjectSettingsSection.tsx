@@ -440,7 +440,7 @@ export function ProjectSettingsSection({
                   </td>
                 </tr>
               ) : null}
-              <tr>
+              {!isEmbed() && <tr>
                 <td className="px-4 py-2.5 text-muted text-label-14-strong align-top pt-3">Search locations</td>
                 <td className="px-4 py-2.5">
                   {locationError && (
@@ -546,7 +546,7 @@ export function ProjectSettingsSection({
                     </Button>
                   )}
                 </td>
-              </tr>
+              </tr>}
             </tbody>
           </table>
         </div>

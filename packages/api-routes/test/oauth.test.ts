@@ -5,10 +5,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { apiKeys, createClient, migrate, oauthClients, oauthGrants, oauthTokens, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, oauthClients, oauthGrants, oauthTokens, users } from '@canonry/canonry-db'
 import { eq } from 'drizzle-orm'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { beforeEach, afterEach, expect, test, vi } from 'vitest'
+import { beforeAll, beforeEach, afterEach, expect, test, vi } from 'vitest'
 
 import { registerOAuthRoutes, resolveOAuthAccessToken, type OAuthRoutesOptions } from '../src/oauth.js'
 import { createCredentialChecker } from '../src/user-session.js'
@@ -45,15 +46,19 @@ let signedInUserId: string | null
 
 const PASSWORD = 'correct-horse'
 
-async function build() {
+let passwordHash: string
+beforeAll(async () => {
+  passwordHash = await hashUserPassword(PASSWORD)
+})
+
+beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-oauth-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   const now = new Date().toISOString()
   const userId = crypto.randomUUID()
   db.insert(users).values({
-    id: userId, name: 'Sam', nameKey: 'sam', passwordHash: await hashUserPassword(PASSWORD), role: 'viewer', createdAt: now,
+    id: userId, name: 'Sam', nameKey: 'sam', passwordHash, role: 'viewer', createdAt: now,
   }).run()
   signedInUserId = userId
 
@@ -62,8 +67,7 @@ async function build() {
   }).run()
 
   app = mount()
-  return userId
-}
+})
 
 /** The authorization server on the current database, as a host mounts it. */
 function mount(extra: Partial<OAuthRoutesOptions> = {}): FastifyInstance {
@@ -80,10 +84,10 @@ function mount(extra: Partial<OAuthRoutesOptions> = {}): FastifyInstance {
   return instance
 }
 
-beforeEach(async () => { await build() })
 afterEach(async () => {
   vi.useRealTimers()
   await app.close()
+  db.$client.close()
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 

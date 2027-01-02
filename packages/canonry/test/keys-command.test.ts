@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiKeyDto, ApiKeyListDto, CreatedApiKeyDto } from '@canonry/canonry-contracts'
 
@@ -6,13 +7,11 @@ const mockCreateApiKey = vi.fn()
 const mockRevokeApiKey = vi.fn()
 const mockGetApiKeySelf = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listApiKeys: mockListApiKeys,
-    createApiKey: mockCreateApiKey,
-    revokeApiKey: mockRevokeApiKey,
-    getApiKeySelf: mockGetApiKeySelf,
-  }),
+mockApiClient(() => ({
+  listApiKeys: mockListApiKeys,
+  createApiKey: mockCreateApiKey,
+  revokeApiKey: mockRevokeApiKey,
+  getApiKeySelf: mockGetApiKeySelf,
 }))
 
 /** Capture console.log output (the human + json paths). */

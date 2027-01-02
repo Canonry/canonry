@@ -2,13 +2,12 @@ import { and, asc, eq, ne } from 'drizzle-orm'
 
 import { getConfigPath, loadConfig, saveConfigPatch } from '../config.js'
 import { resolveJourneyKeySecret } from '../journey-secret.js'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createClient, landingPathRepairNames, migrate, projects, repairLandingPathsOnStartup, runs } from '@canonry/canonry-db'
 import { allowsKeylessFirstRunSetup, createServer, getFirstRunSetupToken, waitForServerRuntimeStartup } from '../server.js'
 import { closeWithIdleSweep } from '../server-shutdown.js'
 import { trackEvent, setTelemetrySource } from '../telemetry.js'
 import { cliRuntimeContext } from '../runtime-context.js'
 import { CliError, type CliFormat, isMachineFormat } from '../cli-error.js'
-import { repairAiReferralPathsOnStartup, repairNormalizedPathsOnStartup } from '../startup-path-repairs.js'
 import { repairSentimentMentionIdentityOnStartup } from '../startup-sentiment-mention-identity.js'
 import { getMissingUserSkillsNudge, shouldPrintServeSkillsNudge } from './skills.js'
 import { getPrintedUpdateAvailable } from '../update-check.js'
@@ -85,7 +84,7 @@ function buildServeOpenLine(input: {
 }): string {
   // A first-run setup token turns the setup URL into a one-click sign-in
   // (#1176). The token is hex, so it needs no encoding; without one the URL
-  // opens the password form as before. A project that already has a site
+  // opens the dashboard on this machine, or the password form elsewhere. A project that already has a site
   // audit opens the dashboard root instead — the token rides on that URL
   // too, so the printed link signs in whenever the server issues one.
   const withToken = (url: string) => input.setupToken
@@ -117,35 +116,17 @@ export async function serveCommand(format: CliFormat = 'text'): Promise<void> {
     throw err
   }
 
-  // Repair historical paths once per normalization version. Successful
-  // passes are recorded in this database; failed passes retry next startup.
-  try {
-    const result = await repairNormalizedPathsOnStartup(db)
-    if (result && result.updated > 0 && format === 'text') {
-      console.log(
-        `Migrated ${result.updated} GA landing-page row${result.updated === 1 ? '' : 's'} to canonical form.`,
-      )
+  // Each source has its own durable completion marker. Leave failed
+  // versions pending without blocking unrelated repairs or server startup.
+  for (const name of landingPathRepairNames) {
+    try {
+      const result = await repairLandingPathsOnStartup(db, name)
+      if (result && result.updated > 0 && format === 'text') {
+        console.log(`Migrated ${result.updated} landing-page row${result.updated === 1 ? '' : 's'} to canonical form (${name}).`)
+      }
+    } catch (err) {
+      process.stderr.write(`warning: ${name} backfill skipped: ${describeError(err)}\n`)
     }
-  } catch (err) {
-    // Don't block startup on backfill failure — the manual CLI command
-    // remains available, and the dashboards remain partially correct
-    // via COALESCE for non-fragmented legacy rows.
-    const msg = describeError(err)
-    process.stderr.write(`warning: normalized-path backfill skipped: ${msg}\n`)
-  }
-
-  // Keep a separate completion marker so one failed repair does not rerun
-  // the other table's successful pass on every restart.
-  try {
-    const result = await repairAiReferralPathsOnStartup(db)
-    if (result && result.updated > 0 && format === 'text') {
-      console.log(
-        `Migrated ${result.updated} GA AI referral row${result.updated === 1 ? '' : 's'} to canonical form.`,
-      )
-    }
-  } catch (err) {
-    const msg = describeError(err)
-    process.stderr.write(`warning: ai-referral-paths backfill skipped: ${msg}\n`)
   }
 
   // Sentiment verdicts stored before answers recorded their mention identity.

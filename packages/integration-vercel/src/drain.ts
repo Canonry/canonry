@@ -29,7 +29,7 @@ const MIN_SUB_WINDOW_MS = 1_000
  * fast and the cursor advances; the span doubles back up on clean drains, so a
  * sparse window still drains in O(log) pulls.
  */
-const INITIAL_SUB_WINDOW_MS = 5 * 60_000
+const INITIAL_SUB_WINDOW_MS = 300_000
 
 /**
  * Page budget for a re-pull of a floor-width slice (`MIN_SUB_WINDOW_MS`). When
@@ -156,6 +156,17 @@ export interface DrainVercelTrafficEventsResult {
    * the caller resumes from `drainedThroughMs` on the next run.
    */
   deadlineReached: boolean
+}
+
+/** Only skip a stalled head after an actual pull, never after draining any prefix. */
+function vercelDeadlineCursor(cursor: number, start: number, end: number, pulls: number): number {
+  if (cursor === start && pulls > 0 && cursor < end) return Math.min(start + INITIAL_SUB_WINDOW_MS, end)
+  return cursor
+}
+
+function vercelOverflowAction(span: number, pages: number): 'narrow' | 'repull' | 'truncate' {
+  if (span > MIN_SUB_WINDOW_MS) return 'narrow'
+  return pages < FLOOR_SLICE_MAX_PAGES ? 'repull' : 'truncate'
 }
 
 function toMs(value: Date | number): number {
@@ -320,10 +331,9 @@ export async function drainVercelTrafficEvents(
       // was already spent before the first pull, nothing has been tried, so
       // skipping could drop drainable data — leave the cursor put and let the
       // caller retry with a fresh budget instead.
-      if (cursorMs === effectiveStartMs && subWindowCount > 0 && cursorMs < endMs) {
-        deadlineSkippedSliceStartsMs.push(cursorMs)
-        cursorMs = Math.min(effectiveStartMs + INITIAL_SUB_WINDOW_MS, endMs)
-      }
+      const resumeAt = vercelDeadlineCursor(cursorMs, effectiveStartMs, endMs, subWindowCount)
+      if (resumeAt > cursorMs) deadlineSkippedSliceStartsMs.push(cursorMs)
+      cursorMs = resumeAt
       break
     }
     if (subWindowCount >= options.maxSubWindows) {
@@ -368,7 +378,8 @@ export async function drainVercelTrafficEvents(
     subWindowCount += 1
 
     if (page.hasMore) {
-      if (subSpanMs > MIN_SUB_WINDOW_MS) {
+      const action = vercelOverflowAction(subSpanMs, pageBudget)
+      if (action === 'narrow') {
         // Sub-window still overflows: halve the span and retry from the same cursor.
         spanMs = Math.max(Math.floor(subSpanMs / 2), MIN_SUB_WINDOW_MS)
         if (spanMs === MIN_SUB_WINDOW_MS) {
@@ -381,7 +392,7 @@ export async function drainVercelTrafficEvents(
       // the much larger `FLOOR_SLICE_MAX_PAGES` budget and drain it whole. A
       // single floor-width slice is bounded by real request volume, so the
       // large budget is generous headroom.
-      if (pageBudget < FLOOR_SLICE_MAX_PAGES) {
+      if (action === 'repull') {
         page = await options.pull({
           token: options.token,
           projectId: options.projectId,

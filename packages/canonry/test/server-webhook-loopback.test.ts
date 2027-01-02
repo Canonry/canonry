@@ -5,7 +5,8 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { apiKeys, auditLog, createClient, migrate, notifications, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, notifications, projects, runs } from '@canonry/canonry-db'
 import type { AnalysisResult } from '@canonry/canonry-intelligence'
 import type { Notifier } from '../src/notifier.js'
 import { createServer } from '../src/server.js'
@@ -53,8 +54,8 @@ async function startServer() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-webhook-loopback-'))
   cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }))
   const database = path.join(dir, 'data.db')
-  const db = createClient(database)
-  migrate(db)
+  const db = createTestDatabase(database)
+  cleanup.push(() => { db.$client.close() })
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId, name: 'local', displayName: 'Local', canonicalDomain: 'local.example',

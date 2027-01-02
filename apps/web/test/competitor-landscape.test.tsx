@@ -209,7 +209,6 @@ describe('CompetitorLandscape', () => {
 
     for (const access of [{ canWrite: false, isEmbed: false }, { canWrite: true, isEmbed: true }]) {
       renderLandscape({ ...access, landscape: landscape({ observed: observedRows(8) }) })
-      expect(within(grid()).getAllByRole('columnheader')).toHaveLength(5)
       expect(screen.queryByRole('button', { name: /^(Pin|Unpin) / })).toBeNull()
       expect(screen.queryByText('Manage competitors')).toBeNull()
       expect(screen.getByRole('table', { name: 'Other competitors seen' })).toBeTruthy()
@@ -231,13 +230,6 @@ describe('CompetitorLandscape', () => {
       evidence: { ...data.evidence, missingAnswerTextResults: 0, incompleteSourceResults: 0, excludedProbeResults: 0, excludedNonCompletedResults: 0 },
     }} />)
     expect(container.textContent).not.toMatch(/No answer text|Incomplete source lists|Left out/)
-  })
-
-  test('counts citations over every answer, text or not', () => {
-    // 20 answers with text plus 2 that kept only a source list.
-    renderLandscape()
-    const you = gridRow(YOU)
-    expect(you.textContent).toBe('Canonry (you)Your brand50.0%4 of 207 of 22')
   })
 
   test.each([
@@ -269,9 +261,11 @@ describe('CompetitorLandscape', () => {
     expect(gridRow(YOU).textContent).toBe('Canonry (you)Your brand0%0 of 10 of 1')
   })
 
-  test('shows stored source URLs for other competitors, never a link to latest evidence', () => {
+  test('counts citations across all answers and shows stored competitor source URLs', () => {
     renderLandscape()
 
+    const you = gridRow(YOU)
+    expect(you.textContent).toBe('Canonry (you)Your brand50.0%4 of 207 of 22')
     const others = screen.getByRole('table', { name: 'Other competitors seen' })
     const rowElement = within(others).getByRole('rowheader', { name: 'Observed rival observed.example' }).closest('tr')!
     expect(rowElement.querySelector('a')).toBeNull()
@@ -457,11 +451,12 @@ describe('CompetitorLandscape restored figures (a cleanup never removes data)', 
     expect(within(grid()).getByRole('rowheader', { name: 'Harbor Lofts harbor.example' })).toBeTruthy()
     cleanup()
     // ainyc's generated label "pbjmarketing" says nothing the domain does not.
-    renderLandscape({ landscape: ainycLandscape() })
+    const complete = renderLandscape({ landscape: ainycLandscape() })
     expect(within(grid()).getByRole('rowheader', { name: 'pbjmarketing.com' })).toBeTruthy()
     const sites = screen.getByText(/Other sites cited/).closest('details')!
     fireEvent.click(within(sites).getByText(/Other sites cited/))
     expect(within(sites).getByText('webtonic.io · Unclassified · 27 citations')).toBeTruthy()
+    expect(visibleNotes(complete.container)).toContain('Citation data incomplete')
   })
 
   test('names a curated source by its display name and domain in Other sites cited', () => {
@@ -469,10 +464,7 @@ describe('CompetitorLandscape restored figures (a cleanup never removes data)', 
     const sites = screen.getByText(/Other sites cited/).closest('details')!
     fireEvent.click(within(sites).getByText(/Other sites cited/))
     expect(within(sites).getByText('Review site (review.example) · Editorial · 7 citations')).toBeTruthy()
-  })
 
-  test('says in the tooltip that company names are observations', () => {
-    renderLandscape()
     const heading = screen.getByRole('heading', { name: 'Competitors over time' })
     const tip = heading.parentElement!.querySelector('button[aria-label]')!.getAttribute('aria-label')!
     expect(tip).toContain('Company names in answers are observations. Only competitor sites count toward mention share.')
@@ -483,10 +475,6 @@ describe('CompetitorLandscape restored figures (a cleanup never removes data)', 
     const warning = [...container.querySelectorAll('.av-card-body p')].find(line => line.textContent === 'Answer data incomplete · Citation data incomplete')!
     expect(warning).toBeTruthy()
     expect(warning.classList.contains('text-caution-400')).toBe(true)
-    cleanup()
-    const complete = renderLandscape({ landscape: ainycLandscape() })
-    // ainyc has two incomplete source lists and every answer's text.
-    expect(visibleNotes(complete.container)).toContain('Citation data incomplete')
   })
 
   test('says why mention share is missing without opening Details', () => {

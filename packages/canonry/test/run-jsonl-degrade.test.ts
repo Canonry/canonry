@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 // Mocked ApiClient methods used by the run.ts and agent.ts handlers.
@@ -9,16 +10,14 @@ const mockListNotifications = vi.fn()
 const mockCreateNotification = vi.fn()
 const mockDeleteNotification = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    triggerRun: mockTriggerRun,
-    getRun: mockGetRun,
-    cancelRun: mockCancelRun,
-    listRuns: mockListRuns,
-    listNotifications: mockListNotifications,
-    createNotification: mockCreateNotification,
-    deleteNotification: mockDeleteNotification,
-  }),
+mockApiClient(() => ({
+  triggerRun: mockTriggerRun,
+  getRun: mockGetRun,
+  cancelRun: mockCancelRun,
+  listRuns: mockListRuns,
+  listNotifications: mockListNotifications,
+  createNotification: mockCreateNotification,
+  deleteNotification: mockDeleteNotification,
 }))
 
 /** Capture `console.log` (the json document path). */

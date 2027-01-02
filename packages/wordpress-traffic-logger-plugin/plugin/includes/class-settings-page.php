@@ -87,22 +87,8 @@ final class SettingsPage {
 
     }
 
-    /**
-     * Clamp the retention option to a sane range. Values below the minimum
-     * snap up; values above the maximum snap down; non-numeric / empty
-     * input falls back to the default. (We chose clamp over reject to
-     * mirror the runtime `Plugin::retentionDays()` behavior — an out-of-
-     * range value that somehow ends up persisted must produce a sane
-     * effective window either way.)
-     */
     public static function sanitizeRetention($value): int {
-        if ($value === null || $value === '' || !is_numeric($value)) {
-            return Plugin::RETENTION_DEFAULT;
-        }
-        $n = (int) $value;
-        if ($n < Plugin::RETENTION_MIN) return Plugin::RETENTION_MIN;
-        if ($n > Plugin::RETENTION_MAX) return Plugin::RETENTION_MAX;
-        return $n;
+        return Plugin::normalizeRetention($value);
     }
 
     public static function renderSectionIntro(): void {

@@ -239,7 +239,12 @@ export const telemetryEventAcceptedDtoSchema = z.object({
 })
 export type TelemetryEventAcceptedDto = z.infer<typeof telemetryEventAcceptedDtoSchema>
 
-const GHOST_TELEMETRY_TEST_LOCATIONS = new Set(['nyc', 'lax', 'chi'])
+const GHOST_TELEMETRY_TEST_LOCATIONS: readonly string[] = ['nyc', 'lax', 'chi']
+
+function ghostSweep(eventName: string, withoutProviders: boolean, location: string): boolean {
+  if (eventName !== 'run.completed' && eventName !== 'run.aborted') return false
+  return withoutProviders && GHOST_TELEMETRY_TEST_LOCATIONS.includes(location)
+}
 
 /** Minimal property shape the ghost-event predicate reads. */
 export interface GhostTelemetryProperties {
@@ -256,13 +261,11 @@ export function isGhostTelemetryEvent(
   eventName: unknown,
   properties?: GhostTelemetryProperties | null,
 ): boolean {
-  if (eventName !== 'run.completed' && eventName !== 'run.aborted') return false
-  if (!properties) return false
-  if (properties.providerCount !== 0) return false
+  if (typeof eventName !== 'string' || !properties) return false
   const location = typeof properties.location === 'string'
     ? properties.location.trim().toLowerCase()
     : ''
-  return GHOST_TELEMETRY_TEST_LOCATIONS.has(location)
+  return ghostSweep(eventName, properties.providerCount === 0, location)
 }
 
 /**

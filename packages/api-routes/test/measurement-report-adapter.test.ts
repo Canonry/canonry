@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   canonicalMeasurementPlanJson,
@@ -10,10 +7,9 @@ import {
   type MeasurementPlan,
   type MeasurementPlanV2,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlanVersions,
-  migrate,
   projects,
   querySnapshots,
   runs,
@@ -27,7 +23,6 @@ import {
 } from '../src/measurement-report-adapter.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
-let directory: string
 let db: DatabaseClient
 let projectId: string
 let plan: MeasurementPlan
@@ -117,9 +112,7 @@ function seedSnapshot(runId: string, values: Partial<typeof querySnapshots.$infe
 }
 
 beforeEach(() => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-adapter-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
   projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -138,7 +131,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  fs.rmSync(directory, { recursive: true, force: true })
+  db.$client.close()
 })
 
 describe('measurement report adapter', () => {

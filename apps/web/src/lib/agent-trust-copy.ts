@@ -10,6 +10,7 @@ export const TRUST_LABELS: Record<StoredAgentTrust, string> = {
 /** Plain words for each trust reason; `operator` is the agent's company. */
 export function trustReasonLabel(reason: AgentTrustReason, operator: string): string {
   switch (reason) {
+    case AgentTrustReasons['web-bot-auth']: return `Web Bot Auth signature verified with ${operator}'s public key`
     case AgentTrustReasons['ip-in-published-list']: return `IP on ${operator}'s published list`
     case AgentTrustReasons['ip-outside-published-list']: return `IP not on ${operator}'s published list`
     case AgentTrustReasons['no-ip']: return 'Source gives no IP to check'

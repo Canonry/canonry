@@ -1,11 +1,10 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockListSources = vi.fn()
 const mockDeclareGap = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ trafficListSources: mockListSources, trafficDeclareGap: mockDeclareGap }),
-}))
+mockApiClient(() => ({ trafficListSources: mockListSources, trafficDeclareGap: mockDeclareGap }))
 
 const { trafficDeclareGap } = await import('../src/commands/traffic.js')
 

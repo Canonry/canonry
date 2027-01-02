@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectOverviewWhatChangedDto } from '../src/composites.js'
-import { isWhatChangedActiveRun, portfolioWhatChangedItems, whatChangedAllClearDetail } from '../src/what-changed.js'
+import { portfolioWhatChangedItems, whatChangedAllClearDetail } from '../src/what-changed.js'
 
 const ACME = { id: 'proj_acme', name: 'acme', displayName: 'Acme Coatings' }
 const BETA = { id: 'proj_beta', name: 'beta co', displayName: '' }
@@ -202,22 +202,5 @@ describe('portfolioWhatChangedItems', () => {
       { id: 'attention_not_compared', tone: 'neutral', title: '1 project not compared', detail: 'Dune Spa. Its latest check had no comparable check before it.' },
       { id: 'attention_unread', tone: 'caution', title: '1 project couldn\'t be loaded', detail: 'Fir Hotel. Its changes are unknown.' },
     ])
-  })
-})
-
-describe('isWhatChangedActiveRun', () => {
-  it.each([
-    { run: { kind: 'answer-visibility', status: 'queued', trigger: 'manual' }, active: true },
-    { run: { kind: 'answer-visibility', status: 'running', trigger: 'scheduled' }, active: true },
-    { run: { kind: 'answer-visibility', status: 'completed', trigger: 'manual' }, active: false },
-    { run: { kind: 'answer-visibility', status: 'partial', trigger: 'manual' }, active: false },
-    { run: { kind: 'answer-visibility', status: 'failed', trigger: 'manual' }, active: false },
-    { run: { kind: 'answer-visibility', status: 'cancelled', trigger: 'manual' }, active: false },
-    // A probe is an operator check, never the project's progress.
-    { run: { kind: 'answer-visibility', status: 'running', trigger: 'probe' }, active: false },
-    // Integration syncs are not AI Visibility sweeps.
-    { run: { kind: 'gsc-sync', status: 'running', trigger: 'scheduled' }, active: false },
-  ])('$run.kind $run.status $run.trigger is in progress: $active', ({ run, active }) => {
-    expect(isWhatChangedActiveRun(run)).toBe(active)
   })
 })

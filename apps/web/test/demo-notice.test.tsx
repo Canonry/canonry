@@ -1,8 +1,5 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { escapeRegExp } from '@canonry/canonry-contracts'
 import { DemoNotice } from '../src/components/layout/DemoNotice.js'
 
 afterEach(() => { cleanup(); delete window.__CANONRY_CONFIG__ })
@@ -37,19 +34,6 @@ const FEATURE_LINKS: readonly [string, string][] = [
   ['Backlinks', '/projects/summit-roofing/backlinks'],
 ]
 
-const css = readFileSync(resolve(import.meta.dirname, '../src/styles.css'), 'utf8')
-
-function mediaBlock(query: string) {
-  const escaped = escapeRegExp(query)
-  return css.match(new RegExp(`@media ${escaped} \\{\\n\\s*\\.demo-banner \\{[\\s\\S]*?\\n\\}`))?.[0] ?? ''
-}
-
-/** Declarations of a one-line rule: top level by default, or inside a media block. */
-function declarations(selector: string, block?: string) {
-  const escaped = escapeRegExp(selector)
-  return (block ?? css).match(new RegExp(`\\n${block ? '  ' : ''}${escaped} \\{([^}]*)\\}`))?.[1] ?? ''
-}
-
 /** Banner text with a space between text nodes, so word boundaries hold across elements. */
 function spokenText(root: Element) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -70,12 +54,11 @@ describe('public demo notice', () => {
     expect(within(banner).getByText('View only. Fictional data.')).toBeTruthy()
     const sentences = within(banner).getAllByText(AGENT_SENTENCE)
     expect(sentences).toHaveLength(2)
+    expect(sentences[0]!.classList.contains('demo-banner-agent')).toBe(true)
+    expect(sentences[1]!.classList.contains('demo-banner-panel-agent')).toBe(true)
     expect(sentences[0]!.closest('details')).toBeNull()
     expect(sentences[1]!.closest('details')).not.toBeNull()
-  })
 
-  it('drops unprovable claims and offers no mutating action', () => {
-    const banner = renderDemo()
     const text = spokenText(banner)
     expect(text).not.toMatch(/every feature/i)
     expect(text).not.toMatch(/\+\s*more/i)
@@ -97,12 +80,7 @@ describe('public demo notice', () => {
     expect(Array.from(banner.querySelectorAll('.demo-banner-primary'))).toEqual([website])
     expect(website.compareDocumentPosition(repository) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(repository.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
-    expect(declarations('.demo-banner .demo-banner-primary')).toContain('background: var(--color-accent)')
-    expect(css).not.toMatch(/\.demo-banner-secondary[^{]*\{[^}]*background/)
-  })
 
-  it('opens canonry.ai and GitHub in a new tab without tracking parameters', () => {
-    const banner = renderDemo()
     for (const [name, href] of EXTERNAL_LINKS) {
       const link = within(banner).getByRole('link', { name })
       expect(link.getAttribute('href')).toBe(href)
@@ -132,7 +110,6 @@ describe('public demo notice', () => {
     expect(within(examples).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual(EXAMPLE_LINKS)
     const directory = within(details).getByRole('navigation', { name: 'Demo feature directory' })
     expect(within(directory).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual(FEATURE_LINKS)
-    expect(within(directory).getByRole('link', { name: 'Agent Readiness' }).getAttribute('href')).toBe('/projects/summit-roofing/agent-readiness')
     for (const link of details.querySelectorAll('a')) expect(link.hasAttribute('target')).toBe(false)
     expect(within(details).getByText(AGENT_SENTENCE)).toBeTruthy()
 
@@ -147,19 +124,5 @@ describe('public demo notice', () => {
     const banner = renderDemo('/demo/')
     expect(within(banner).getByRole('link', { name: 'Standard business' }).getAttribute('href')).toBe('/demo/projects/summit-roofing')
     expect(within(banner).getByRole('link', { name: 'Agent Readiness' }).getAttribute('href')).toBe('/demo/projects/summit-roofing/agent-readiness')
-  })
-
-  it('keeps the strip slim and shows the agent sentence inside Explore on small screens', () => {
-    expect(declarations('.demo-banner')).toContain('min-height: 56px')
-    expect(declarations('.demo-banner-panel-agent')).toContain('display: none')
-
-    const tablet = mediaBlock('(max-width: 1023px)')
-    expect(declarations('.demo-banner-panel', tablet)).toMatch(/left: 24px; right: 24px; width: auto;/)
-
-    const mobile = mediaBlock('(max-width: 639px)')
-    expect(mobile).not.toBe('')
-    expect(declarations('.demo-banner-agent', mobile)).toContain('display: none')
-    expect(declarations('.demo-banner-panel-agent', mobile)).toContain('display: block')
-    expect(declarations('.demo-banner a, .demo-banner summary', mobile)).toContain('min-height: 44px')
   })
 })

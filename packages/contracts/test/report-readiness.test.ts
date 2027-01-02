@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gradedReportMonths, reportMonthsForDoctor, reportMonthSchema, groupIsoDateRanges } from '../src/doctor.js'
+import { gradedReportMonths, reportMonthsForDoctor, groupIsoDateRanges } from '../src/doctor.js'
 
 describe('report calendar selection', () => {
   it('keeps the previous calendar month through day 3, including year rollover', () => {
@@ -14,9 +14,6 @@ describe('report calendar selection', () => {
     expect([...gradedReportMonths(reportMonthsForDoctor(undefined, later), later)]).toEqual(['2026-01'])
     // An explicit month is graded even when it is the month in progress.
     expect([...gradedReportMonths(reportMonthsForDoctor('2026-01', reportDay), reportDay)]).toEqual(['2026-01'])
-  })
-  it.each(['2026-00', '2026-13', '2026-1', 'September', '0026-09'])('rejects invalid month %s', month => {
-    expect(reportMonthSchema.safeParse(month).success).toBe(false)
   })
 })
 

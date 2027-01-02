@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { measurementPlans, measurementPlanVersions, projects, queries, type DatabaseClient } from '@canonry/canonry-db'
 import { aeroProjectShape } from '../src/agent/project-shape.js'
 import { buildAeroStateTools } from '../src/agent/tools.js'
 import { buildSkillDocTools } from '../src/agent/skill-tools.js'
@@ -11,13 +9,10 @@ import { MAX_VISIBLE_TOOLS } from '../src/agent/runtime.js'
 import { canonryMcpTools } from '../src/mcp/tool-registry.js'
 
 describe('aeroProjectShapePrompt', () => {
-  let tmpDir: string
   let db: DatabaseClient
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-shape-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     const now = new Date().toISOString()
     db.insert(projects).values({
       id: 'proj_acme', name: 'acme', displayName: 'acme', canonicalDomain: 'acme.example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now,
@@ -25,7 +20,7 @@ describe('aeroProjectShapePrompt', () => {
   })
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   it('describes a Simple project by its tracked queries', () => {

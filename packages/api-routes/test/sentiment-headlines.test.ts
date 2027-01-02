@@ -6,8 +6,9 @@ import {
   sentimentSelectionSchema, sentimentSummarySchema, storedSentimentClassifierInputSchema,
   type SentimentClassifierOutput, type SentimentOutcome,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, createClient, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs,
+  apiKeys, measurementPlanVersions, projects, queries, querySnapshots, runs,
   sentimentAttempts, sentimentDefinitions, sentimentJobs, sentimentWorkItems, simpleMeasurementDefinitions, SentimentRepository, type DatabaseClient,
 } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
@@ -24,7 +25,7 @@ let service: SentimentService
 let repository: SentimentRepository
 const options = { install: () => ({ enabled: true, ready: true, reason: null, model: 'jev-1.13.0' }), now: () => new Date(NOW), previewSecret: 'headlines-test-secret' }
 beforeEach(() => {
-  db = createClient(':memory:'); migrate(db)
+  db = createTestDatabase();
   db.insert(projects).values({ id: 'p', name: 'p', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
   service = new SentimentService(db, options); repository = new SentimentRepository(db)
   service.configure('p', { enabled: true })

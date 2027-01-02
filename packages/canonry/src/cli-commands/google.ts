@@ -17,25 +17,55 @@ const GOOGLE_REPORT_USAGE =
 const GOOGLE_PERFORMANCE_USAGE =
   'canonry google performance <project> [--window 7d|30d|90d|all] [--days <n> | --start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--keyword <kw>] [--page <url>] [--limit <n>] [--offset <n>] [--order-by clicks|impressions|date] [--format json]'
 
+const GOOGLE_AI_PAGES_USAGE =
+  'canonry google ai-pages <project> [--month <YYYY-MM>] [--sort impressions|lost] [--type web|webMultimodal|discover] [--limit <n>] [--offset <n>] [--format json]'
+
+const GOOGLE_SURFACES_USAGE =
+  'canonry google surfaces <project> [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--daily] [--format json]'
+
 const GOOGLE_QUERY_TOTALS_USAGE =
   'canonry google query-totals <project> [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--window 7d|30d|90d|all] [--limit <n>] [--offset <n>] [--format json]'
+
+const GOOGLE_SIGN_INS_USAGE = 'canonry google sign-ins <project> [--type gsc|ga4] [--format json]'
 
 export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['google', 'connect'],
-    usage: 'canonry google connect <project> [--type gsc|ga4] [--public-url <url>] [--format json]',
+    usage: 'canonry google connect <project> [--type gsc|ga4] [--from-project <project> | --public-url <url>] [--format json]',
+    help: `Prints a Google sign-in link. A person opens it and allows access.
+You need no Google app of your own: without one saved, Canonry's own is used.
+It is read-only and needs Canonry at https or http://localhost.
+With --from-project, it opens nothing: it uses the Google account that project
+already uses (administrator key; list them with canonry google sign-ins <project>).
+Then pick what to read, with an administrator key:
+  Search Console: canonry google properties <project>, then
+                  canonry google set-property <project> <url>
+  Analytics:      canonry ga properties <project>, then
+                  canonry ga connect <project> --property-id <id>`,
     options: {
       type: stringOption(),
+      'from-project': stringOption(),
       'public-url': stringOption(),
     },
     run: async (input) => {
       const { googleConnect } = await import('../commands/google.js')
-      const project = requireProject(input, 'google.connect', 'canonry google connect <project> [--type gsc|ga4] [--public-url <url>] [--format json]')
+      const project = requireProject(input, 'google.connect', 'canonry google connect <project> [--type gsc|ga4] [--from-project <project> | --public-url <url>] [--format json]')
       await googleConnect(project, {
         type: getString(input.values, 'type') ?? 'gsc',
+        fromProject: getString(input.values, 'from-project'),
         publicUrl: getString(input.values, 'public-url'),
         format: input.format,
       })
+    },
+  },
+  {
+    path: ['google', 'sign-ins'],
+    usage: GOOGLE_SIGN_INS_USAGE,
+    options: { type: stringOption() },
+    run: async (input) => {
+      const { googleSignIns } = await import('../commands/google.js')
+      const project = requireProject(input, 'google.sign-ins', GOOGLE_SIGN_INS_USAGE)
+      await googleSignIns(project, { type: getString(input.values, 'type') ?? 'gsc', format: input.format })
     },
   },
   {
@@ -271,6 +301,39 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['google', 'ai-pages'],
+    usage: GOOGLE_AI_PAGES_USAGE,
+    options: { month: stringOption(), sort: stringOption(), type: stringOption(), limit: stringOption(), offset: stringOption() },
+    run: async (input) => {
+      const { googleAiPages } = await import('../commands/google.js')
+      const project = requireProject(input, 'google.ai-pages', GOOGLE_AI_PAGES_USAGE)
+      const params = Object.fromEntries(['month', 'sort', 'type', 'limit', 'offset'].flatMap((name) => {
+        const value = getString(input.values, name)
+        return value === undefined ? [] : [[name, value]]
+      }))
+      await googleAiPages(project, { params, format: input.format })
+    },
+  },
+  {
+    path: ['google', 'surfaces'],
+    usage: GOOGLE_SURFACES_USAGE,
+    options: {
+      start: stringOption(),
+      end: stringOption(),
+      daily: { type: 'boolean' },
+    },
+    run: async (input) => {
+      const { googleSurfaces } = await import('../commands/google.js')
+      const project = requireProject(input, 'google.surfaces', GOOGLE_SURFACES_USAGE)
+      await googleSurfaces(project, {
+        startDate: getString(input.values, 'start'),
+        endDate: getString(input.values, 'end'),
+        daily: getBoolean(input.values, 'daily'),
+        format: input.format,
+      })
+    },
+  },
+  {
     path: ['google', 'top-pages'],
     windows: WINDOW_SETS.metrics,
     usage: 'canonry google top-pages <project> [--window 7d|30d|90d|all] [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--limit <n>] [--format json]',
@@ -404,6 +467,15 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['google', 'rich-result-issues'],
+    usage: 'canonry google rich-result-issues <project> [--format json]',
+    run: async (input) => {
+      const { googleRichResultIssues } = await import('../commands/google.js')
+      const project = requireProject(input, 'google.rich-result-issues', 'canonry google rich-result-issues <project> [--format json]')
+      await googleRichResultIssues(project, input.format)
+    },
+  },
+  {
     path: ['google', 'deindexed'],
     usage: 'canonry google deindexed <project> [--format json]',
     run: async (input) => {
@@ -467,12 +539,12 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['google'],
-    usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|deindexed|request-indexing|refresh> <project> [args]',
+    usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|surfaces|ai-pages|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|rich-result-issues|deindexed|request-indexing|refresh> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'google',
-        usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|deindexed|request-indexing|refresh> <project> [args]',
-        available: ['connect', 'disconnect', 'status', 'properties', 'set-property', 'set-sitemap', 'list-sitemaps', 'submit-sitemap', 'discover-sitemaps', 'sync', 'report', 'performance', 'performance-daily', 'top-pages', 'query-totals', 'inspect', 'inspect-sitemap', 'coverage', 'coverage-history', 'inspections', 'deindexed', 'request-indexing', 'refresh'],
+        usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|surfaces|ai-pages|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|rich-result-issues|deindexed|request-indexing|refresh> <project> [args]',
+        available: ['connect', 'sign-ins', 'disconnect', 'status', 'properties', 'set-property', 'set-sitemap', 'list-sitemaps', 'submit-sitemap', 'discover-sitemaps', 'sync', 'report', 'performance', 'performance-daily', 'surfaces', 'ai-pages', 'top-pages', 'query-totals', 'inspect', 'inspect-sitemap', 'coverage', 'coverage-history', 'inspections', 'rich-result-issues', 'deindexed', 'request-indexing', 'refresh'],
       })
     },
   },

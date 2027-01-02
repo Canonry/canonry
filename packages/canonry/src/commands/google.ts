@@ -1,16 +1,21 @@
 import type {
+  GoogleApp,
   GscPerformanceDailyDto,
   GscReportParams,
+  GscAiPagesDto,
+  GscSurfacesDto,
   GscQueryTotalsDto,
   GscSubmitSitemapsResponseDto,
   GscUrlInspectionDto,
   IndexingRequestResultDto,
+  RunDetailDto,
 } from '@canonry/canonry-contracts'
+import { GOOGLE_AUTH_URL } from '@canonry/canonry-integration-google'
 import { type ApiClient, createApiClient } from '../client.js'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
-import { formatPercent, gscPlatformLabel, GscReportScopes, isGscPlatformProperty, shellQuote } from '@canonry/canonry-contracts'
+import { formatPercent, formatSignedPercent, GoogleApps, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, GscReportTypes, GscRichResultSeverities, type GscRichResultIssue, type GscRichResultSeverity, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -36,20 +41,20 @@ async function waitForRunStatus(
     intervalMs: number
     progressLabel: string
     successStatuses: string[]
-    failureStatuses: string[]
     timeoutCode: string
     failureCode: string
     timeoutMessage: string
-    failureMessage: string
+    /** The work, as a failure names it: "GSC sync" gives "GSC sync failed: <the run's own reason>". */
+    subject: string
     details?: Record<string, unknown>
   },
-): Promise<{ status: string }> {
+): Promise<RunDetailDto> {
   const start = Date.now()
   process.stderr.write(config.progressLabel)
 
   while (Date.now() - start < config.timeoutMs) {
     await new Promise((resolve) => setTimeout(resolve, config.intervalMs))
-    const current = await client.getRun(runId) as { status: string }
+    const current = await client.getRun(runId)
     process.stderr.write('.')
 
     if (config.successStatuses.includes(current.status)) {
@@ -57,12 +62,14 @@ async function waitForRunStatus(
       return current
     }
 
-    if (config.failureStatuses.includes(current.status)) {
+    // Someone can cancel the run from the dashboard while this waits.
+    if (current.status === RunStatuses.failed || current.status === RunStatuses.cancelled) {
       process.stderr.write('\n')
+      const message = withRunError(`${config.subject} ${current.status}`, current)
       throw new CliError({
         code: config.failureCode,
-        message: config.failureMessage,
-        displayMessage: config.failureMessage,
+        message,
+        displayMessage: message,
         details: {
           runId,
           status: current.status,
@@ -84,8 +91,63 @@ async function waitForRunStatus(
   })
 }
 
-export async function googleConnect(project: string, opts: { type: string; publicUrl?: string; format?: string }): Promise<void> {
+/** A sentence about a finished run, with the reason the run stored when it has one. */
+function withRunError(sentence: string, run: RunDetailDto): string {
+  return run.error ? `${sentence}: ${formatRunErrorOneLine(run.error)}` : `${sentence}.`
+}
+
+/** The fields a finished run changes in the answer that queued it, where its times, cause and summary are still null. */
+function finishedRunFields(run: RunDetailDto) {
+  return {
+    status: run.status,
+    startedAt: run.startedAt ?? null,
+    finishedAt: run.finishedAt ?? null,
+    error: run.error ?? null,
+    syncSummary: run.syncSummary ?? null,
+  }
+}
+
+/** Only these can use the sign-in of another project. */
+function reusableType(type: string): 'gsc' | 'ga4' {
+  if (type === 'gsc' || type === 'ga4') return type
+  throw new CliError({ code: 'VALIDATION_ERROR', message: '--type must be gsc or ga4' })
+}
+
+function propertySteps(project: string, type: 'gsc' | 'ga4'): string {
+  const name = shellQuote(project)
+  return type === 'gsc'
+    ? `Next: canonry google properties ${name}, then canonry google set-property ${name} <url>`
+    : `Next: canonry ga properties ${name}, then canonry ga connect ${name} --property-id <id>`
+}
+
+/** Google accounts other websites already use, named by those websites. */
+export async function googleSignIns(project: string, opts: { type: string; format?: string }): Promise<void> {
+  const type = reusableType(opts.type)
+  const { signIns } = await getClient().googleSignIns(project, type)
+  if (opts.format === 'json') return printJson({ project, type, signIns })
+  if (opts.format === 'jsonl') return emitJsonl(signIns.map(signIn => ({ for: project, type, ...signIn })))
+  if (signIns.length === 0) {
+    console.log(`No other website here has a Google sign-in to use. Run: canonry google connect ${shellQuote(project)} --type ${type}`)
+    return
+  }
+  console.log(`Google accounts "${project}" can use:\n`)
+  for (const signIn of signIns) {
+    console.log(`  ${signIn.websites.join(', ')}`)
+    console.log(`    canonry google connect ${shellQuote(project)} --type ${type} --from-project ${shellQuote(signIn.project)}`)
+  }
+}
+
+export async function googleConnect(project: string, opts: { type: string; fromProject?: string; publicUrl?: string; format?: string }): Promise<void> {
   const client = getClient()
+  if (opts.fromProject !== undefined) {
+    if (opts.publicUrl !== undefined) throw new CliError({ code: 'VALIDATION_ERROR', message: 'Use --from-project or --public-url, not both' })
+    const type = reusableType(opts.type)
+    const connection = await client.googleReuseSignIn(project, type, opts.fromProject)
+    if (isMachineFormat(opts.format)) return printJson({ project, type, fromProject: opts.fromProject, connection })
+    console.log(`"${project}" now uses the Google account of "${opts.fromProject}".`)
+    console.log(connection.propertyId ? `Property: ${connection.propertyId}` : propertySteps(project, type))
+    return
+  }
   const { authUrl, redirectUri } = await client.googleConnect(project, {
     type: opts.type,
     publicUrl: opts.publicUrl,
@@ -106,10 +168,19 @@ export async function googleConnect(project: string, opts: { type: string; publi
 
   if (redirectUri) {
     console.log(`Redirect URI: ${redirectUri}`)
-    console.log('(Ensure this URI is listed in your Google Cloud Console OAuth client\'s authorized redirect URIs)\n')
+    // Your own app sends the browser straight to Google. Canonry's app goes through its sign-in service first.
+    console.log(new URL(authUrl).origin === new URL(GOOGLE_AUTH_URL).origin
+      ? '(Ensure this URI is listed in your Google Cloud Console OAuth client\'s authorized redirect URIs)\n'
+      : '(Canonry\'s own Google app, read-only. There is nothing to set up in Google Cloud.)\n')
   }
 
-  // Try to open browser automatically
+  console.log(await openInBrowser(authUrl)
+    ? '(Browser opened automatically)'
+    : '(Could not open browser automatically — please copy the URL above)')
+}
+
+/** Starts the system's browser opener. False when this computer has none, as on most servers. */
+async function openInBrowser(authUrl: string): Promise<boolean> {
   try {
     const { spawn } = await import('node:child_process')
     const platform = process.platform
@@ -118,10 +189,17 @@ export async function googleConnect(project: string, opts: { type: string; publi
       : platform === 'win32'
         ? ['cmd', '/c', 'start', '', authUrl]
         : ['xdg-open', authUrl]
-    spawn(cmd!, [...extraArgs], { detached: true, stdio: 'ignore' }).unref()
-    console.log('(Browser opened automatically)')
+    const opener = spawn(cmd!, [...extraArgs], { detached: true, stdio: 'ignore' })
+    // A missing opener is reported as an event, not thrown.
+    return await new Promise<boolean>(resolve => {
+      opener.once('error', () => resolve(false))
+      opener.once('spawn', () => {
+        opener.unref()
+        resolve(true)
+      })
+    })
   } catch {
-    console.log('(Could not open browser automatically — please copy the URL above)')
+    return false
   }
 }
 
@@ -144,6 +222,7 @@ export async function googleStatus(project: string, format?: string): Promise<vo
   const connections = await client.googleConnections(project) as Array<{
     connectionType: string
     propertyId?: string | null
+    googleApp?: GoogleApp
     scopes: string[]
     createdAt: string
     updatedAt: string
@@ -169,6 +248,7 @@ export async function googleStatus(project: string, format?: string): Promise<vo
     const property = conn.propertyId ?? '(not set)'
     console.log(`  ${type}`)
     console.log(`    Property:   ${property}`)
+    if (conn.googleApp === GoogleApps.canonry) console.log('    Sign-in:    built in, read-only')
     console.log(`    Connected:  ${conn.createdAt}`)
     console.log(`    Updated:    ${conn.updatedAt}`)
     console.log()
@@ -281,16 +361,15 @@ export async function googleSync(project: string, opts: {
       intervalMs: 2000,
       progressLabel: 'Waiting for sync to complete',
       successStatuses: ['completed'],
-      failureStatuses: ['failed'],
       timeoutCode: 'GOOGLE_SYNC_TIMEOUT',
       failureCode: 'GOOGLE_SYNC_FAILED',
       timeoutMessage: 'Timed out waiting for GSC sync to complete.',
-      failureMessage: 'GSC sync failed.',
+      subject: 'GSC sync',
       details: { project },
     })
 
     if (isMachineFormat(opts.format)) {
-      printJson({ ...run, status: current.status })
+      printJson({ ...run, ...finishedRunFields(current) })
       return
     }
 
@@ -503,6 +582,100 @@ export async function googleTopPages(project: string, opts: {
   }
 }
 
+export async function googleAiPages(project: string, opts: { params: Record<string, string>; format?: string }): Promise<void> {
+  const data: GscAiPagesDto = await getClient().gscAiPages(project, opts.params)
+  if (opts.format === 'json') {
+    printJson(data)
+    return
+  } else if (opts.format === 'jsonl') {
+    emitJsonl(data.rows.map(row => ({ project, type: data.type, month: data.month?.month, ...row })))
+    return
+  }
+  if (!data.month) {
+    console.log(data.months.length > 0
+      ? `That month has not been read. Stored months: ${data.months.join(', ')}.`
+      : `No Google AI pages stored yet. Run "canonry google sync ${shellQuote(project)}" first.`)
+    return
+  }
+  const { month, previousMonth } = data
+  console.log(`Google AI impressions per page, ${month.from} to ${month.through}${previousMonth ? `, beside ${previousMonth.from} to ${previousMonth.through}` : ''}:`)
+  if (data.rows.length === 0) {
+    console.log('  No page had AI impressions.')
+    return
+  }
+  console.log(`  ${'IMPR'.padStart(8)}${'BEFORE'.padStart(8)}${'CHANGE'.padStart(9)}  PAGE`)
+  for (const row of data.rows) {
+    const change = row.impressionsPerDayChange === null ? '—' : formatSignedPercent(row.impressionsPerDayChange)
+    console.log(`  ${row.impressions.toLocaleString().padStart(8)}${(row.previousImpressions?.toLocaleString() ?? '—').padStart(8)}${change.padStart(9)}  ${row.page}`)
+  }
+  if (data.total > data.rows.length) console.log(`Showing ${data.rows.length} of ${data.total} pages.`)
+  console.log('CHANGE compares impressions per day with the month before.')
+}
+
+const SURFACE_NAMES: Record<GscSurfacesDto['surfaces'][number]['type'], string> = {
+  web: 'Web', webMultimodal: 'Image and voice search', discover: 'Discover', googleNews: 'Google News', news: 'News tab', image: 'Images', video: 'Videos',
+}
+
+function surfaceName({ scope, type }: Pick<GscSurfacesDto['surfaces'][number], 'scope' | 'type'>): string {
+  if (scope === GscReportScopes.overall) return SURFACE_NAMES[type]
+  return type === GscReportTypes.web ? 'AI Overviews and AI Mode' : `AI in ${SURFACE_NAMES[type]}`
+}
+
+export async function googleSurfaces(project: string, opts: {
+  startDate?: string
+  endDate?: string
+  daily?: boolean
+  format?: string
+}): Promise<void> {
+  const params: Record<string, string> = {}
+  if (opts.startDate) params.startDate = opts.startDate
+  if (opts.endDate) params.endDate = opts.endDate
+  const data: GscSurfacesDto = await getClient().gscSurfaces(project, Object.keys(params).length > 0 ? params : undefined)
+
+  if (opts.format === 'json') {
+    printJson(data)
+    return
+  } else if (opts.format === 'jsonl') {
+    emitJsonl(data.surfaces.flatMap(({ scope, type, coverage, months, daily }) => (opts.daily ? daily : months).map(row => ({ project, scope, type, coverage, ...row }))))
+    return
+  }
+
+  if (data.surfaces.every(surface => surface.coverage === null)) {
+    console.log(`No impressions stored yet. Run "canonry google sync ${shellQuote(project)}" first.`)
+    return
+  }
+  for (const { scope, type, coverage, totals, months, daily } of data.surfaces) {
+    const name = surfaceName({ scope, type })
+    if (!coverage) {
+      console.log(`${name}: not read from Google yet.\n`)
+      continue
+    }
+    console.log(`${name} (read ${coverage.from} to ${coverage.through}):`)
+    if (!totals) {
+      console.log('  No day in these dates has been read.\n')
+      continue
+    }
+    if (totals.impressions === 0) {
+      console.log('  No impressions in these dates.\n')
+      continue
+    }
+    if (opts.daily) {
+      console.log(`  ${'DATE'.padEnd(12)}${'IMPR'.padStart(10)}${'CLICKS'.padStart(8)}`)
+      for (const day of daily) console.log(`  ${day.date.padEnd(12)}${day.impressions.toLocaleString().padStart(10)}${day.clicks.toLocaleString().padStart(8)}`)
+    } else {
+      console.log(`  ${'MONTH'.padEnd(9)}${'IMPR'.padStart(10)}${'CLICKS'.padStart(8)}${'IMPR/DAY'.padStart(10)}${'CHANGE'.padStart(9)}`)
+      for (const row of months) {
+        const change = row.impressionsPerDayChange
+        const changeText = change === null ? '—' : formatSignedPercent(change)
+        const partial = row.complete ? '' : `  ${row.daysCovered} of ${row.daysInMonth} days`
+        console.log(`  ${row.month.padEnd(9)}${row.impressions.toLocaleString().padStart(10)}${row.clicks.toLocaleString().padStart(8)}${row.impressionsPerDay.toFixed(1).padStart(10)}${changeText.padStart(9)}${partial}`)
+      }
+    }
+    console.log()
+  }
+  if (!opts.daily) console.log('CHANGE compares impressions per day with the month before.')
+}
+
 export async function googleQueryTotals(project: string, opts: {
   window?: string
   startDate?: string
@@ -651,6 +824,41 @@ export async function googlePerformance(project: string, opts: {
   }
 }
 
+function richResultSeverityLabel(severity: GscRichResultSeverity | null): string {
+  return severity === GscRichResultSeverities.ERROR ? 'Error' : severity === GscRichResultSeverities.WARNING ? 'Warning' : 'Problem'
+}
+
+export async function googleRichResultIssues(project: string, format?: string): Promise<void> {
+  const result = await getClient().gscRichResultIssues(project)
+  if (format === 'jsonl') {
+    // With no problems there are no rows, so the header says whether the pages were checked or unknown.
+    const { issues, ...context } = result
+    emitJsonlPage({ kind: 'gsc-rich-result-issues', project, ...context }, issues)
+    return
+  }
+  if (isMachineFormat(format)) {
+    printJson(result)
+    return
+  }
+
+  const { pagesChecked, pagesUnknown, issues } = result
+  if (pagesChecked === 0 && issues.length === 0) {
+    console.log(pagesUnknown > 0
+      ? `Not known yet for ${pagesUnknown} inspected pages. Run "canonry google inspect-sitemap ${shellQuote(project)}" to check them.`
+      : `No URL inspections found. Run "canonry google inspect-sitemap ${shellQuote(project)}" first.`)
+    return
+  }
+  const unknown = pagesUnknown > 0 ? `, not known for ${pagesUnknown}` : ''
+  console.log(`${issues.length === 0 ? 'No rich result problems' : `Rich result problems (${issues.length})`}: ${pagesChecked} pages checked${unknown}\n`)
+  for (const issue of issues) {
+    console.log(`  ${richResultSeverityLabel(issue.severity)}: ${issue.message}`)
+    console.log(`    ${issue.richResultType || 'Type not named by Google'} · ${issue.affectedPages} ${issue.affectedPages === 1 ? 'page' : 'pages'}`)
+    for (const page of issue.pages.slice(0, 5)) console.log(`    ${page.url}  (crawled: ${page.crawlTime?.split('T')[0] ?? 'unknown'})`)
+    if (issue.affectedPages > 5) console.log(`    ... and ${issue.affectedPages - 5} more (use --format json)`)
+    console.log()
+  }
+}
+
 export async function googleInspect(project: string, url: string, format?: string): Promise<void> {
   const client = getClient()
   const result = await client.gscInspect(project, url) as {
@@ -664,6 +872,7 @@ export async function googleInspect(project: string, url: string, format?: strin
     lastCrawlResult?: string
     isMobileFriendly?: boolean
     richResults?: string[]
+    richResultIssues?: GscRichResultIssue[] | null
     inspectedAt: string
   }
 
@@ -681,6 +890,9 @@ export async function googleInspect(project: string, url: string, format?: strin
   console.log(`  Last Crawled:      ${result.crawlTime ?? 'unknown'}`)
   console.log(`  Mobile Friendly:   ${result.isMobileFriendly === true ? 'Yes' : result.isMobileFriendly === false ? 'No' : 'unknown'}`)
   console.log(`  Rich Results:      ${result.richResults?.length ? result.richResults.join(', ') : 'none'}`)
+  const problems = result.richResultIssues
+  console.log(`  Rich Result Problems: ${problems == null ? 'unknown' : problems.length === 0 ? 'none' : ''}`.trimEnd())
+  for (const problem of problems ?? []) console.log(`    ${richResultSeverityLabel(problem.severity)}: ${problem.message}`)
   console.log(`  Inspected At:      ${result.inspectedAt}`)
 }
 
@@ -689,15 +901,7 @@ export async function googleInspections(project: string, opts: { url?: string; f
   const params: Record<string, string> = {}
   if (opts.url) params.url = opts.url
 
-  const rows = await client.gscInspections(project, Object.keys(params).length > 0 ? params : undefined) as Array<{
-    id: string
-    url: string
-    indexingState?: string
-    verdict?: string
-    coverageState?: string
-    isMobileFriendly?: boolean
-    inspectedAt: string
-  }>
+  const rows = await client.gscInspections(project, Object.keys(params).length > 0 ? params : undefined) as GscUrlInspectionDto[]
 
   if (opts.format === 'json') {
     printJson(rows)
@@ -714,12 +918,12 @@ export async function googleInspections(project: string, opts: { url?: string; f
 
   console.log(`URL inspection history (${rows.length} records):\n`)
   const urlWidth = Math.min(50, Math.max(10, ...rows.map((r) => r.url.length)))
-  console.log(`  ${'URL'.padEnd(urlWidth)}  ${'INDEXING'.padEnd(14)}${'VERDICT'.padEnd(10)}${'INSPECTED'.padEnd(22)}`)
-  console.log(`  ${'─'.repeat(urlWidth)}  ${'─'.repeat(14)}${'─'.repeat(10)}${'─'.repeat(22)}`)
+  console.log(`  ${'URL'.padEnd(urlWidth)}  ${'INDEXING'.padEnd(14)}${'VERDICT'.padEnd(10)}${'BLOCKED'.padEnd(9)}${'INSPECTED'.padEnd(22)}`)
+  console.log(`  ${'─'.repeat(urlWidth)}  ${'─'.repeat(14)}${'─'.repeat(10)}${'─'.repeat(9)}${'─'.repeat(22)}`)
   for (const row of rows) {
     const url = row.url.length > urlWidth ? row.url.slice(0, urlWidth - 3) + '...' : row.url
     console.log(
-      `  ${url.padEnd(urlWidth)}  ${(row.indexingState ?? 'unknown').padEnd(14)}${(row.verdict ?? '-').padEnd(10)}${row.inspectedAt}`,
+      `  ${url.padEnd(urlWidth)}  ${(row.indexingState ?? 'unknown').padEnd(14)}${(row.verdict ?? '-').padEnd(10)}${localBlockLabel(row.localBlocked ?? null, row.localBlockReason ?? null).padEnd(9)}${row.inspectedAt}`,
     )
   }
 }
@@ -958,21 +1162,20 @@ export async function googleInspectSitemap(project: string, opts: {
       intervalMs: 3000,
       progressLabel: 'Waiting for sitemap inspection to complete',
       successStatuses: ['completed', 'partial'],
-      failureStatuses: ['failed'],
       timeoutCode: 'GOOGLE_INSPECT_SITEMAP_TIMEOUT',
       failureCode: 'GOOGLE_INSPECT_SITEMAP_FAILED',
       timeoutMessage: 'Timed out waiting for sitemap inspection to complete.',
-      failureMessage: 'Sitemap inspection failed.',
+      subject: 'Sitemap inspection',
       details: { project },
     })
 
     if (isMachineFormat(opts.format)) {
-      printJson({ ...run, status: current.status })
+      printJson({ ...run, ...finishedRunFields(current) })
       return
     }
 
-    if (current.status === 'partial') {
-      console.log('Sitemap inspection completed with some errors.')
+    if (current.status === RunStatuses.partial) {
+      console.log(withRunError('Sitemap inspection completed with some errors', current))
       return
     }
 
@@ -1051,27 +1254,23 @@ export async function googleDiscoverSitemaps(project: string, opts: { wait?: boo
       intervalMs: 3000,
       progressLabel: 'Waiting for sitemap inspection to complete',
       successStatuses: ['completed', 'partial'],
-      failureStatuses: ['failed'],
       timeoutCode: 'GOOGLE_DISCOVER_SITEMAPS_TIMEOUT',
       failureCode: 'GOOGLE_DISCOVER_SITEMAPS_FAILED',
       timeoutMessage: 'Timed out waiting for sitemap inspection to complete.',
-      failureMessage: 'Sitemap inspection failed.',
+      subject: 'Sitemap inspection',
       details: { project },
     })
 
     if (isMachineFormat(opts.format)) {
       printJson({
         ...result,
-        run: {
-          ...result.run,
-          status: current.status,
-        },
+        run: { ...result.run, ...finishedRunFields(current) },
       })
       return
     }
 
-    if (current.status === 'partial') {
-      console.log('Sitemap inspection completed with some errors.')
+    if (current.status === RunStatuses.partial) {
+      console.log(withRunError('Sitemap inspection completed with some errors', current))
       return
     }
 
@@ -1257,11 +1456,10 @@ export async function googleRefresh(project: string, format?: string): Promise<v
     intervalMs: 2000,
     progressLabel: '',
     successStatuses: ['completed', 'partial'],
-    failureStatuses: ['failed'],
     timeoutCode: 'GOOGLE_REFRESH_TIMEOUT',
     failureCode: 'GOOGLE_REFRESH_FAILED',
     timeoutMessage: 'Timed out waiting for GSC refresh to complete.',
-    failureMessage: 'GSC refresh failed.',
+    subject: 'GSC refresh',
     details: { project },
   })
 

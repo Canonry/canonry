@@ -21,7 +21,6 @@ import {
   queries,
   competitors as competitorsTable,
   querySnapshots,
-  runs,
   gscSearchData,
   gaTrafficSnapshots,
   gaAiReferrals,
@@ -48,15 +47,13 @@ import {
   hostOf,
   isCitationStateMeasured,
   readCitationState,
-  RunKinds,
-  RunStatuses,
   type CompetitorIdentityInput,
   type GroundingSource,
   type LocationContext,
   type ProviderName,
   type DiscoveryCompetitorType,
 } from '@canonry/canonry-contracts'
-import { notProbeRun } from './helpers.js'
+import { recentMeasuredSweeps } from './measured-sweeps.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 
@@ -93,8 +90,8 @@ export function loadOrchestratorInput(
   const ownedDomains = project.ownedDomains ?? []
   const ourDomains = new Set([ownDomain, ...ownedDomains.map(domain => hostOf(domain) ?? '')])
 
-  const trackedQueries = listQueries(db, projectId)
-  const candidateQueryStrings = trackedQueries.filter(isBlogShapedQuery)
+  const candidates = db.select({ id: queries.id, query: queries.query }).from(queries)
+    .where(eq(queries.projectId, projectId)).all().filter(row => isBlogShapedQuery(row.query))
 
   const competitorRows = listCompetitors(db, projectId)
   const trackedCompetitors = competitorRows.map(row => hostOf(row.domain) ?? '')
@@ -107,16 +104,16 @@ export function loadOrchestratorInput(
   // content opportunities and gaps reflect the same geographic context as
   // the rest of the report. Without this, a report scoped to "michigan"
   // would surface gaps that live in florida runs and vice versa.
-  const recentRunIds = listRecentAnswerVisibilityRunIds(db, projectId, RECENT_RUNS_WINDOW, locationFilter)
-  const latestRunId = recentRunIds[0] ?? ''
-  const latestRunTimestamp = latestRunId ? lookupRunTimestamp(db, latestRunId) : ''
+  const window = recentMeasuredSweeps(db, projectId, { location: locationFilter, limit: RECENT_RUNS_WINDOW, includePartial: true })
+  const latestRunId = window[0]?.id ?? ''
+  const latestRunTimestamp = window[0]?.createdAt ?? ''
 
   const candidateQueries = buildCandidateQueries({
     db,
     projectId,
-    candidateQueryStrings,
-    recentRunIds,
-    latestRunId,
+    candidates,
+    sweepByRun: new Map(window.map(run => [run.id, run.createdAt])),
+    latestRunTimestamp,
     ourDomains,
     ownedUrlPrefixes: project.ownedUrlPrefixes ?? [],
     competitorSet,
@@ -243,15 +240,6 @@ const US_REGION_ABBREVIATIONS: Record<string, string> = {
 
 // ─── Per-domain helpers (each is a tiny focused query) ──────────────────────
 
-function listQueries(db: DatabaseClient, projectId: string): string[] {
-  const rows = db
-    .select({ text: queries.query })
-    .from(queries)
-    .where(eq(queries.projectId, projectId))
-    .all()
-  return rows.map((r) => r.text)
-}
-
 function listCompetitors(db: DatabaseClient, projectId: string): CompetitorIdentityInput[] {
   return db
     .select(competitorIdentityColumns)
@@ -259,45 +247,6 @@ function listCompetitors(db: DatabaseClient, projectId: string): CompetitorIdent
     .where(eq(competitorsTable.projectId, projectId))
     .orderBy(competitorsTable.domain)
     .all()
-}
-
-function listRecentAnswerVisibilityRunIds(
-  db: DatabaseClient,
-  projectId: string,
-  limit: number,
-  locationFilter: LocationScope,
-): string[] {
-  // Filtering by location at the application layer (not in SQL) keeps the
-  // null-matches-null semantics consistent across all callers — Drizzle's
-  // `eq()` would treat `null` as "always false", so a no-location project
-  // would match nothing. `undefined` means "no filter".
-  const rows = db
-    .select({ id: runs.id, location: runs.location })
-    .from(runs)
-    .where(
-      and(
-        eq(runs.projectId, projectId),
-        eq(runs.kind, RunKinds['answer-visibility']),
-        // Queued/running/failed/cancelled runs may have partial or no
-        // snapshots; including them risks pointing latestRunId at a run with
-        // no usable evidence.
-        inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
-        // Probe runs are operator/agent test runs; they must not poison the
-        // recent-runs window the content engine uses to recommend actions.
-        notProbeRun(),
-      ),
-    )
-    .orderBy(desc(runs.createdAt))
-    .all()
-  const filtered = locationFilter === undefined
-    ? rows
-    : rows.filter((r) => (r.location ?? null) === locationFilter)
-  return filtered.slice(0, limit).map((r) => r.id)
-}
-
-function lookupRunTimestamp(db: DatabaseClient, runId: string): string {
-  const row = db.select({ createdAt: runs.createdAt }).from(runs).where(eq(runs.id, runId)).get()
-  return row?.createdAt ?? ''
 }
 
 function listGscPagesForProject(db: DatabaseClient, projectId: string): string[] {
@@ -351,7 +300,7 @@ function buildGaTrafficByPage(
   for (const row of rows) {
     const path = extractPath(row.landingPage)
     if (!path) continue
-    map.set(path, (map.get(path) ?? 0) + (row.organicSessions ?? 0))
+    map.set(path, (map.get(path) ?? 0) + row.organicSessions)
   }
   return map
 }
@@ -414,7 +363,7 @@ function sumAiReferralSessions(
       ),
     )
     .all()
-  return rows.reduce((acc, r) => acc + (r.sessions ?? 0), 0)
+  return rows.reduce((acc, r) => acc + r.sessions, 0)
 }
 
 // ─── Candidate-query aggregation ────────────────────────────────────────────
@@ -422,9 +371,9 @@ function sumAiReferralSessions(
 interface BuildCandidateQueriesOpts {
   db: DatabaseClient
   projectId: string
-  candidateQueryStrings: string[]
-  recentRunIds: string[]
-  latestRunId: string
+  candidates: Array<{ id: string; query: string }>
+  sweepByRun: ReadonlyMap<string, string>
+  latestRunTimestamp: string
   ourDomains: Set<string>
   ownedUrlPrefixes: readonly string[]
   competitorSet: Set<string>
@@ -435,29 +384,17 @@ interface BuildCandidateQueriesOpts {
 }
 
 function buildCandidateQueries(opts: BuildCandidateQueriesOpts): CandidateQuery[] {
-  if (opts.candidateQueryStrings.length === 0 || opts.recentRunIds.length === 0) {
-    return opts.candidateQueryStrings.map((query) => emptyCandidate(query))
+  if (!opts.candidates.length || !opts.sweepByRun.size) {
+    return opts.candidates.map(({ query }) => emptyCandidate(query))
   }
 
-  const queryRows = opts.db
-    .select({ id: queries.id, text: queries.query })
-    .from(queries)
-    .where(eq(queries.projectId, opts.projectId))
-    .all()
-
-  const queryIdByText = new Map(queryRows.map((r) => [r.text, r.id]))
-  const candidateQueryIds = opts.candidateQueryStrings
-    .map((q) => queryIdByText.get(q))
-    .filter((id): id is string => Boolean(id))
-
-  // Drop orphan snapshots (queryId NULL post-v58) before the candidate
-  // filter — `.includes()` typed `string[]` won't accept `string | null`.
+  const candidateQueryIds = new Set(opts.candidates.map(row => row.id))
   const snapshotRows = filterTrackedSnapshots(opts.db
     .select()
     .from(querySnapshots)
-    .where(inArray(querySnapshots.runId, opts.recentRunIds))
+    .where(inArray(querySnapshots.runId, [...opts.sweepByRun.keys()]))
     .all())
-    .filter((r) => candidateQueryIds.includes(r.queryId))
+    .filter((r) => candidateQueryIds.has(r.queryId))
 
   const snapshotsByQuery = new Map<string, typeof snapshotRows>()
   for (const row of snapshotRows) {
@@ -503,9 +440,8 @@ function buildCandidateQueries(opts: BuildCandidateQueriesOpts): CandidateQuery[
       : [],
   )
 
-  return opts.candidateQueryStrings.map((query) => {
-    const queryId = queryIdByText.get(query)
-    const snaps = queryId ? snapshotsByQuery.get(queryId) ?? [] : []
+  return opts.candidates.map(({ id, query }) => {
+    const snaps = snapshotsByQuery.get(id) ?? []
     const gsc = gscByQuery.get(query) ?? null
     return aggregateCandidate({
       query,
@@ -515,7 +451,8 @@ function buildCandidateQueries(opts: BuildCandidateQueriesOpts): CandidateQuery[
       ownedUrlPrefixes: opts.ownedUrlPrefixes,
       competitorSet: opts.competitorSet,
       competitorIdentities: opts.competitorIdentities,
-      latestRunId: opts.latestRunId,
+      latestRunTimestamp: opts.latestRunTimestamp,
+      sweepByRun: opts.sweepByRun,
     })
   })
 }
@@ -673,7 +610,8 @@ interface AggregateCandidateOpts {
   competitorSet: Set<string>
   /** Tracked competitors with curated aliases, for the mention tally. */
   competitorIdentities: readonly CompetitorIdentityInput[]
-  latestRunId: string
+  latestRunTimestamp: string
+  sweepByRun: ReadonlyMap<string, string>
 }
 
 function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
@@ -693,11 +631,8 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
   // from an engine that returns no sources (a local model) is neither a
   // citation nor a miss; with none checked, both rates stay 0 as for a query
   // with no answers. Mention tallies below still read every answer.
-  const citationStates = opts.snapshots.map((s) => readCitationState(s))
-  const citationBase = citationStates.filter(isCitationStateMeasured).length
-  const citedCount = citationStates.filter((state) => state === CitationStates.cited).length
-  const ourCitedRate = citationBase === 0 ? 0 : citedCount / citationBase
-  const recentMissRate = citationBase === 0 ? 0 : 1 - ourCitedRate
+  let citationBase = 0
+  let citedCount = 0
 
   // TWO tallies, because a competitor can be cited, named in the prose, or
   // both, and the two observations must remain independent.
@@ -712,11 +647,26 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
   // tracked-only `competitorGroundingTally`.
   const citedSurfaceTally = new Map<string, number>()
   let ourCitedInLatestRun = false
+  const sweeps = new Set<string>()
 
   for (const snap of opts.snapshots) {
-    const isLatestRun = snap.runId === opts.latestRunId
-    const grounding = readStoredGroundingSources(snap.rawResponse)
-    if (snap.citedUrls?.length) {
+    const sweep = opts.sweepByRun.get(snap.runId)!
+    sweeps.add(sweep)
+    const isLatestRun = sweep === opts.latestRunTimestamp
+    const state = readCitationState(snap)
+    const measured = isCitationStateMeasured(state)
+    if (measured) citationBase++
+    // The stored decision includes domains without a captured URL and
+    // rescored ownership. Grounding data alone cannot reconstruct it.
+    if (state === CitationStates.cited) {
+      citedCount++
+      if (isLatestRun) ourCitedInLatestRun = true
+    }
+
+    // Older Local rows copied prose domains into source columns. Keep the
+    // answer text for mentions, but ignore every unmeasured source field.
+    const grounding = measured ? readStoredGroundingSources(snap.rawResponse) : []
+    if (measured && snap.citedUrls?.length) {
       // A captured Gemini destination may only appear as a redirect in raw
       // grounding. Keep direct source titles and count each page once.
       const direct = new Set(filterCapturedCitedUrls(grounding.map(g => g.uri)))
@@ -725,7 +675,7 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
       }
     }
     const competitiveSignals = competitiveSignalResolver.resolve({
-      ...externalCitationEvidence(snap, grounding, opts.ownedUrlPrefixes),
+      ...(measured ? externalCitationEvidence(snap, grounding, opts.ownedUrlPrefixes) : {}),
       answerText: snap.answerText,
     })
     // `competitorCitationCount` is a CITATION count, so it reads the engine's
@@ -750,7 +700,6 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
       const domain = hostOf(g.uri) ?? ''
       if (!domain) continue
       if (findMatchingDomain(domain, opts.ourDomains) || findOwnedUrlPrefix(g.uri, opts.ownedUrlPrefixes)) {
-        if (isLatestRun) ourCitedInLatestRun = true
         recordGroundingHit(ourGroundingTally, g, domain, snap.provider)
         continue
       }
@@ -768,6 +717,8 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
     }
   }
 
+  const ourCitedRate = citationBase === 0 ? 0 : citedCount / citationBase
+  const recentMissRate = citationBase === 0 ? 0 : 1 - ourCitedRate
   return {
     query: opts.query,
     gscPage: opts.gsc?.page ?? null,
@@ -785,7 +736,7 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
     ourGroundingUrls: Array.from(ourGroundingTally.values()),
     competitorGroundingUrls: Array.from(competitorGroundingTally.values()),
     citedSurfaceDomains: Array.from(citedSurfaceTally.entries()).map(([domain, citationCount]) => ({ domain, citationCount })),
-    runsOfHistory: new Set(opts.snapshots.map((s) => s.runId)).size,
+    runsOfHistory: sweeps.size,
   }
 }
 

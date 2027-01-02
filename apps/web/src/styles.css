@@ -1916,6 +1916,18 @@
     @apply truncate;
   }
 
+  /* Names from answers can wrap, leaving space for the bar on phones. */
+  .mention-share-brands .mention-share-row-label {
+    @apply whitespace-normal wrap-anywhere;
+  }
+
+  @media (max-width: 479px) {
+    .mention-share-brands .mention-share-row {
+      @apply gap-x-2;
+      grid-template-columns: minmax(0, 1fr) minmax(28px, 0.6fr) 64px 54px;
+    }
+  }
+
   .mention-share-bar {
     @apply h-1.5 w-full rounded-full bg-surface-inset overflow-hidden;
   }
@@ -3112,6 +3124,26 @@
 
   .query-evidence-preview {
     max-width: min(65ch, calc(100cqi - 5rem));
+  }
+
+  /* An iframe can be phone-width on a desktop. Keep each saved answer
+     aligned with its query and let only a long history scroll horizontally. */
+  @container (max-width: 47.5rem) {
+    .app-shell-embed .query-evidence-table,
+    .app-shell-embed .query-evidence-table tbody,
+    .app-shell-embed .query-evidence-table tr {
+      @apply block min-w-0;
+    }
+    .app-shell-embed .query-evidence-table thead { @apply sr-only; }
+    .app-shell-embed .query-evidence-table :is(.query-evidence-row, .query-evidence-engine-row) {
+      @apply grid grid-cols-2 py-2;
+    }
+    .app-shell-embed .query-evidence-table :is(td, th) { @apply block min-w-0 px-2 py-1; }
+    .app-shell-embed .query-evidence-table .evidence-query-cell { @apply col-span-full w-full wrap-anywhere; }
+    .app-shell-embed .query-evidence-table .evidence-change-cell { @apply col-start-2 row-start-2; }
+    .app-shell-embed .query-evidence-table td:has(> [role="img"]) { @apply col-span-full overflow-x-auto; }
+    .app-shell-embed .query-evidence-table td:last-child:empty { @apply hidden; }
+    .app-shell-embed .query-evidence-preview { @apply max-w-full; }
   }
 
   /* Keep row actions reachable when a measurement table is wider than its pane. */

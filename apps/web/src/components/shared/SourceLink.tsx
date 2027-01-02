@@ -1,3 +1,4 @@
+import type { MergedAnswerSources } from '../../view-models.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 
 /** Show the recorded destination even when the provider supplies a title. */
@@ -14,4 +15,14 @@ export function SourceLink({ url, title }: { url: string; title?: string | null 
       ) : <span className="text-secondary">{url}</span>}
     </span>
   )
+}
+
+export function MergedSources({ answers }: { answers?: MergedAnswerSources[] }) {
+  return answers?.map(answer => (
+    <div className="min-w-0 space-y-2 text-label-14 text-secondary" key={answer.snapshotId}>
+      <p className="text-copy-13-strong">Sources from another answer to this merged query</p>
+      {answer.domains.length > 0 && <p className="[overflow-wrap:anywhere]">{answer.domains.join(', ')}</p>}
+      {answer.links.map(link => <SourceLink key={link.uri} url={link.uri} title={link.title} />)}
+    </div>
+  )) ?? null
 }

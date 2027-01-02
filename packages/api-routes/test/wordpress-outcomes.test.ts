@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import { WordpressApiError, type WordpressConnectionRecord } from '@canonry/canonry-integration-wordpress'
 import { apiRoutes, type OutcomeTelemetryEvent } from '../src/index.js'
 import { EgressRefusedError } from '../src/guarded-fetch.js'
@@ -21,8 +22,7 @@ const connections = new Map<string, WordpressConnectionRecord>()
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wordpress-outcomes-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: crypto.randomUUID(), name: 'test-project', displayName: 'Test Project', canonicalDomain: 'example.com',

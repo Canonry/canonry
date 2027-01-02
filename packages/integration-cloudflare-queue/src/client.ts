@@ -399,6 +399,10 @@ function ackWarningCount(value: unknown): number {
   return Object.keys(warnings).length
 }
 
+function completeQueueAck(ack: number | undefined, retry: number | undefined, expectedAck: number, expectedRetry: number): boolean {
+  return (ack === undefined || ack === expectedAck) && (retry === undefined || retry === expectedRetry)
+}
+
 function parseAckEnvelope(value: unknown, expectedAckCount: number, expectedRetryCount: number): number {
   const envelope = asRecord(value, 'ack response')
   if (envelope.success !== true) {
@@ -408,10 +412,7 @@ function parseAckEnvelope(value: unknown, expectedAckCount: number, expectedRetr
   const result = asRecord(envelope.result, 'ack result')
   const ackCount = optionalAckCount(result, 'ackCount')
   const retryCount = optionalAckCount(result, 'retryCount')
-  if (
-    ackCount !== undefined && ackCount !== expectedAckCount
-    || retryCount !== undefined && retryCount !== expectedRetryCount
-  ) {
+  if (!completeQueueAck(ackCount, retryCount, expectedAckCount, expectedRetryCount)) {
     throw new CloudflareQueueApiError('Cloudflare Queue acknowledgement was incomplete', 502)
   }
   return ackWarningCount(result.warnings)

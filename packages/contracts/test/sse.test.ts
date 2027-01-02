@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { createSseParser, parseSseText } from '../src/sse.js'
 
@@ -11,23 +12,22 @@ describe('SSE parser', () => {
     expect(unterminated).toBe(false)
   })
 
-  it('handles CRLF and CR line ends split across chunks', () => {
-    const parser = createSseParser()
-    expect(parser.push('data: one\r')).toEqual([])
-    expect(parser.push('\n\r\ndata: two\r\r')).toEqual([
-      { event: null, data: 'one', id: null },
-      { event: null, data: 'two', id: null },
-    ])
-    expect(parser.end()).toEqual({ unterminated: false })
-  })
-
-  it('reports an event still open at end of stream instead of dispatching it', () => {
-    const { events, unterminated } = parseSseText('data: done\n\ndata: cut off')
-    expect(events.map(event => event.data)).toEqual(['done'])
-    expect(unterminated).toBe(true)
-  })
-
-  it('dispatches nothing for an event with no data lines', () => {
-    expect(parseSseText('event: ping\n\n').events).toEqual([])
+  it('dispatches complete data across arbitrary chunks and discards comments, pings and incomplete tails', () => {
+    const input = 'data: one\r\n\r\nevent: ping\n\n: keepalive\nid: 7\nevent: delta\ndata: two\rdata: three\r\r'
+    const expected = [{ event: null, data: 'one', id: null }, { event: 'delta', data: 'two\nthree', id: '7' }]
+    fc.assert(fc.property(fc.integer({ min: 1, max: input.length }), fc.boolean(), (size, incomplete) => {
+      const parser = createSseParser()
+      const stream = incomplete ? input + 'data: cut off' : input
+      const events = []
+      for (let i = 0; i < stream.length; i += size) {
+        events.push(...parser.push(stream.slice(i, i + size)))
+        if (i + size <= 'data: one\r\n'.length) expect(events).toEqual([])
+      }
+      expect(events).toEqual(expected)
+      expect(parser.end()).toEqual({ unterminated: incomplete })
+    }), { seed: 7, numRuns: 14, examples: [[1, false], [10, true], [input.length, false]] })
+    expect(parseSseText('data: done\n\ndata: cut off')).toEqual({
+      events: [{ event: null, data: 'done', id: null }], unterminated: true,
+    })
   })
 })

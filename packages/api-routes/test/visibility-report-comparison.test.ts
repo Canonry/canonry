@@ -18,11 +18,10 @@ import {
   type MeasurementPlanV2,
   type VisibilityReportResponse,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -47,8 +46,7 @@ let projectId: string
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-visibility-comparison-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -644,6 +642,25 @@ function isPreviousSweepLookup(statement: string): boolean {
 }
 
 describe('visibility report comparison lookup', () => {
+  it('keeps legacy answers and links out of summary reads and returns them at the requested detail level', () => {
+    seedSimpleRun({ id: 'historical', capturedAt: FIRST, frozen: false, answers: FIRST_SIMPLE })
+    db.insert(queries).values({ id: 'known', projectId, query: 'legacy query', createdAt: FIRST }).run()
+    db.update(querySnapshots).set({ queryId: 'known' }).where(eq(querySnapshots.runId, 'historical')).run()
+    const project = { id: projectId, displayName: 'Northstar', canonicalDomain: 'northstar.example' }
+    const read = (detail: Record<string, string>) => readVisibilityReport(db, project, {
+      queryClass: 'unknown', provider: 'openai', ...detail,
+    }).populations[0]!
+    const summary = traced(() => read({}))
+    expect(summary.result.summary.mentionCoverage).toEqual({ numerator: 1, denominator: 1, rate: 1 })
+    expect(summary.statements.join('\n')).not.toMatch(/"answer_text"|"cited_urls"/)
+    const links = traced(() => read({ queryId: 'known' }))
+    expect(links.statements.join('\n')).not.toContain('"answer_text"')
+    expect(links.result.evidence.items).toMatchObject([{ answerText: null, sources: ['https://northstar.example/'] }])
+    expect(read({ queryKey: 'known' }).evidence.items).toMatchObject([{
+      answerText: 'Frozen Northstar is recommended.', sources: ['https://northstar.example/'],
+    }])
+  })
+
   it('looks up the previous eligible sweep once', () => {
     seedSimpleRun({ id: 'simple-first', capturedAt: FIRST, frozen: true, answers: FIRST_SIMPLE })
     seedSimpleRun({ id: 'simple-second', capturedAt: SECOND, frozen: true, answers: SECOND_SIMPLE })

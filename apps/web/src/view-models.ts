@@ -1,4 +1,4 @@
-import type { InsightActionGroup, McpHealth, MentionIdentity, ProjectDto, ProjectOverviewDto, QueryClass, RunDto, RunStatus, GroundingSource, MentionShareDto, MovementComparisonDto, ProjectOverviewProviderScoreDto, SuggestedQueriesSummaryDto, SentimentOverview, ProviderConnectionLastTestDto } from '@canonry/canonry-contracts'
+import type { GoogleSettingsSummaryDto, InsightActionGroup, McpHealth, MentionIdentity, ProjectDto, ProjectOverviewDto, QueryClass, RunDto, RunStatus, GroundingSource, MentionShareDto, MovementComparisonDto, ProjectOverviewProviderScoreDto, SuggestedQueriesSummaryDto, SentimentOverview, ProviderConnectionLastTestDto } from '@canonry/canonry-contracts'
 
 export type MetricTone = 'positive' | 'caution' | 'negative' | 'neutral'
 /** `disabled` is a service switched off on purpose, such as the public demo's worker. */
@@ -129,11 +129,19 @@ export type EvidenceHistoryScope = 'query' | 'model' | 'provider'
 export interface ModelTransitionVm {
   runId: string
   createdAt: string
-  fromModel: string | null
-  toModel: string | null
+  location?: string | null
+  fromModel: string
+  toModel: string
+}
+
+export interface MergedAnswerSources {
+  snapshotId: string
+  domains: string[]
+  links: { uri: string; title?: string | null }[]
 }
 
 export interface CitationInsightVm {
+  mergedSources?: MergedAnswerSources[]
   queryId?: string | null
   sourceSnapshotId?: string | null
   sourceRunId?: string | null
@@ -143,9 +151,11 @@ export interface CitationInsightVm {
   queryClass?: QueryClass | null
   provider: string
   model: string | null
+  servedModel?: string | null
   location: string | null
   citationState: CitationState
   answerMentioned?: boolean
+  mentionState?: MentionState
   visibilityState?: VisibilityState
   visibilityChangeLabel?: string
   changeLabel: string
@@ -307,9 +317,11 @@ export interface SetupWizardVm {
 export interface ProviderStatusVm {
   name: string
   displayName?: string
-  /** Absent means an answer engine. An answer service never counts toward sweep readiness. */
+  /** Absent means an answer engine. An answer service counts toward sweep readiness only through a profile a project saved. */
   kind?: 'answer-engine' | 'model-gateway' | 'answer-service'
   keyUrl?: string
+  /** What the connection's one secret is called when it is not an API key, such as a login and password. */
+  keyLabel?: string
   modelHint?: string
   model?: string
   defaultModel?: string
@@ -320,6 +332,8 @@ export interface ProviderStatusVm {
     maxRequestsPerMinute: number
     maxRequestsPerDay: number
   }
+  /** An answer service's profiles that can run AI Visibility checks, in the service's order. */
+  profiles?: ReadonlyArray<{ id: string; route: string; displayName: string; description: string }>
   /** The saved connection revision, when the settings read lists connection details. */
   revision?: string
   /** The server's latest test of the connection's active settings, when the settings read lists connection details. */
@@ -328,6 +342,8 @@ export interface ProviderStatusVm {
 
 export interface GoogleSettingsVm {
   state: 'ready' | 'needs-config'
+  /** Sources that can sign in without your own Google app, read-only. */
+  builtInSources?: GoogleSettingsSummaryDto['builtInSources']
 }
 
 export interface BingSettingsVm {

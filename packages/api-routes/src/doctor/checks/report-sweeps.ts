@@ -7,7 +7,7 @@ import {
 import { measurementPlanVersions, projects, queries, querySnapshots, runs, simpleMeasurementDefinitions } from '@canonry/canonry-db'
 import { notProbeRun } from '../../helpers.js'
 import { measurementRunExpectedSlots } from '../../measurement-report-adapter.js'
-import { measurementSlotKey } from '../../measurement-run-completeness.js'
+import { measurementSlotKey, recordedMeasurementSlots } from '../../measurement-run-completeness.js'
 import { buildQueryAttribution, resolveCurrentQuery } from '../../visibility-attribution.js'
 import type { CheckDefinition, DoctorContext } from '../types.js'
 
@@ -39,7 +39,7 @@ function inspectSweep(ctx: DoctorContext, run: StoredRun): { detail: Record<stri
     provider: querySnapshots.provider,
     answerMentioned: querySnapshots.answerMentioned,
     answerText: querySnapshots.answerText,
-    measurementExecutionId: querySnapshots.measurementExecutionId,
+    executionId: querySnapshots.measurementExecutionId,
   }).from(querySnapshots).where(eq(querySnapshots.runId, run.id)).all()
   if (snapshots.length === 0) return { detail: { ...base, complete: false, reason: 'no-answers' } }
   try {
@@ -51,15 +51,12 @@ function inspectSweep(ctx: DoctorContext, run: StoredRun): { detail: Record<stri
       // truncated manifest is not a full sweep.
       const manifest = measurementRunExpectedSlots(run, plan)
       const expected = new Set(manifest.expectedSlots.map(slot => measurementSlotKey(slot.executionId, slot.provider)))
-      const answered = new Set<string>()
-      let unbound = false
-      for (const snapshot of snapshots) {
-        const executionId = snapshot.measurementExecutionId?.trim()
-        // An answer with no execution id cannot be reconciled to the frozen denominator.
-        if (!executionId) { unbound = true; continue }
-        const key = measurementSlotKey(executionId, snapshot.provider)
-        if (expected.has(key) && snapshot.answerText !== null) answered.add(key)
-      }
+      // Validate every row, even when a missing answer cannot count toward monthly coverage.
+      const recorded = recordedMeasurementSlots(expected, snapshots)
+      const unbound = snapshots.length !== recorded.size
+      const answered = snapshots.some(row => row.answerText === null)
+        ? recordedMeasurementSlots(expected, snapshots.filter(row => row.answerText !== null))
+        : recorded
       const detail = {
         ...base, schemaVersion: plan.schemaVersion,
         complete: expected.size > 0 && !unbound && answered.size === expected.size,
@@ -128,7 +125,7 @@ function monthCoverage(evidence: ReadonlyArray<{ detail: Record<string, unknown>
     .map(group => ({ ...group, covered: group.expected.size > 0 && [...group.expected].every(key => group.answered.has(key)) }))
     .sort((left, right) => Number(right.covered) - Number(left.covered)
       || right.answered.size / Math.max(1, right.expected.size) - left.answered.size / Math.max(1, left.expected.size))
-  const best = ranked[0]
+  const best = ranked.at(0)
   return {
     eligibleRunIds: ranked.filter(group => group.covered).flatMap(group => group.runIds),
     coverage: best ? { expected: best.expected.size, answered: best.answered.size, sweeps: best.runIds.length } : null,

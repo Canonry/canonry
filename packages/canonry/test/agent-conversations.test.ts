@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { agentConversations, agentMemory, agentSessions, agentToolEvents, createClient, llmUsageEvents, migrate, MIGRATION_VERSIONS, type DatabaseClient } from '@canonry/canonry-db'
@@ -30,17 +30,30 @@ const url = '/api/v1/projects/demo/agent/conversations'
 const liveTurns = () => registry.getOrCreate('demo').state.messages.filter(message => !isSystemMessage(message))
 const create = (id = crypto.randomUUID()) => app.inject({ method: 'POST', url, payload: { id } })
 
-beforeEach(async () => {
+// Run the real upgrade once. Each scenario gets a private copy so even
+// transaction failure and trigger tests run outside any enclosing transaction.
+beforeAll(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-history-'))
-  db = createClient(path.join(directory, 'data.db'))
-  migrate(db, MIGRATION_VERSIONS.filter(version => version.version <= 158))
-  const now = '2026-09-01T10:00:00.000Z'
-  // Physical columns only: Drizzle names every current project column, and
-  // this database is still at v158.
-  const insertProject = db.$client.prepare('INSERT INTO projects (id, name, display_name, canonical_domain, country, language, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-  for (const name of ['demo', 'other']) insertProject.run(name, name, name, `${name}.example`, 'US', 'en', now, now)
-  db.insert(agentSessions).values({ id: 'legacy', projectId: 'demo', systemPrompt: 'Old installed prompt', modelProvider: 'claude', modelId: 'claude-opus-4-7', messages: JSON.stringify(messages), followUpQueue: '[]', createdAt: now, updatedAt: now }).run()
-  migrate(db)
+  const upgraded = createClient(path.join(directory, 'upgraded.db'))
+  try {
+    migrate(upgraded, MIGRATION_VERSIONS.filter(version => version.version <= 158))
+    const now = '2026-09-01T10:00:00.000Z'
+    // Physical columns only: Drizzle names every current project column, and
+    // this database is still at v158.
+    const insertProject = upgraded.$client.prepare('INSERT INTO projects (id, name, display_name, canonical_domain, country, language, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    for (const name of ['demo', 'other']) insertProject.run(name, name, name, `${name}.example`, 'US', 'en', now, now)
+    upgraded.insert(agentSessions).values({ id: 'legacy', projectId: 'demo', systemPrompt: 'Old installed prompt', modelProvider: 'claude', modelId: 'claude-opus-4-7', messages: JSON.stringify(messages), followUpQueue: '[]', createdAt: now, updatedAt: now }).run()
+    migrate(upgraded)
+  } finally {
+    upgraded.$client.close()
+  }
+})
+afterAll(() => fs.rmSync(directory, { recursive: true, force: true }))
+
+beforeEach(async () => {
+  const file = path.join(directory, `${crypto.randomUUID()}.db`)
+  fs.copyFileSync(path.join(directory, 'upgraded.db'), file)
+  db = createClient(file)
   registry = new SessionRegistry({ db, client: {} as ApiClient, config, proactive: false })
   app = Fastify()
   app.setErrorHandler((error, _request, reply) => {
@@ -50,7 +63,11 @@ beforeEach(async () => {
   await app.register(async scope => { registerAgentRoutes(scope, { db, sessionRegistry: registry }) }, { prefix: '/api/v1' })
   await app.ready()
 })
-afterEach(async () => { vi.restoreAllMocks(); await app.close(); fs.rmSync(directory, { recursive: true, force: true }) })
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await app.close()
+  db.$client.close()
+})
 
 it('migrates the existing transcript without rewriting it and paginates only this project', async () => {
   expect(current()).toMatchObject({ id: 'legacy', messages: JSON.stringify(messages), updatedAt: '2026-09-01T10:00:00.000Z' })

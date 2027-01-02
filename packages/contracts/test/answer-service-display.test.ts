@@ -4,6 +4,7 @@ import { formatAnswerServiceRouteLabel } from '../src/answer-service.js'
 describe('formatAnswerServiceRouteLabel', () => {
   it.each([
     ['cloro:chatgpt', 'ChatGPT via Cloro'],
+    ['dataforseo:chatgpt', 'ChatGPT via DataForSEO'],
     ['cloro:aimode', 'Google AI Mode via Cloro'],
     ['cloro:bing-aimode', 'Bing AI Mode via Cloro'],
     ['exa:standard', 'Standard via Exa'],

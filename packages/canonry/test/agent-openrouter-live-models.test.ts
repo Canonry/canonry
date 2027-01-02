@@ -17,7 +17,8 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { normalizeContext } from '@earendil-works/pi-ai'
 import { builtinModels } from '@earendil-works/pi-ai/providers/all'
 import type { AgentProviderId, LlmCapability, ProviderConfig } from '@canonry/canonry-contracts'
-import { agentSessions, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentSessions, createClient, projects } from '@canonry/canonry-db'
 import { openrouterAdapter } from '@canonry/canonry-provider-openrouter'
 import { aeroModels, aeroStreamFn, completeOnce, openRouterModels } from '../src/agent/pi-models.js'
 import {
@@ -105,8 +106,8 @@ function tempDatabase(prefix: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
   const file = path.join(dir, 'test.db')
-  const db = createClient(file)
-  migrate(db)
+  const db = createTestDatabase(file)
+  onTestFinished(() => { db.$client.close() })
   return { db, file }
 }
 

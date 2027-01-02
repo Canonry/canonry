@@ -1,5 +1,5 @@
 import OpenAI from 'openai'
-import { hostOf, normalizeServedModel, registrableDomain, describeError, usageCount } from '@canonry/canonry-contracts'
+import { hostOf, normalizeServedModel, registrableDomain, describeError, uncachedInputTokens, usageCount } from '@canonry/canonry-contracts'
 import type { ProviderUsage, TrackedQueryRequest } from '@canonry/canonry-contracts'
 import { withRetry } from './utils.js'
 import type {
@@ -189,7 +189,7 @@ function extractUsageFromRaw(rawResponse: Record<string, unknown>): ProviderUsag
   const promptTokens = usageCount(usage.prompt_tokens)
   const cachedInputTokens = usageCount(usage.prompt_tokens_details?.cached_tokens)
   return {
-    inputTokens: Math.max(0, promptTokens - cachedInputTokens),
+    inputTokens: uncachedInputTokens(promptTokens, cachedInputTokens),
     cachedInputTokens,
     cacheWriteTokens: 0,
     outputTokens: usageCount(usage.completion_tokens),

@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { type DatabaseClient } from '@canonry/canonry-db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import type { CanonryConfig } from '../src/config.js'
@@ -47,8 +48,7 @@ async function buildServer(basePath?: string): Promise<Built> {
   fs.writeFileSync(path.join(assetsDir, 'assets', 'ProjectPage-current.js'), 'export const ProjectPage = 1\n')
 
   const dbPath = path.join(tmpDir, 'test.db')
-  const db: DatabaseClient = createClient(dbPath)
-  migrate(db)
+  const db: DatabaseClient = createTestDatabase(dbPath)
 
   const config: CanonryConfig = {
     apiUrl: 'http://localhost:4100',
@@ -63,6 +63,7 @@ async function buildServer(basePath?: string): Promise<Built> {
     app,
     cleanup: async () => {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     },
   }

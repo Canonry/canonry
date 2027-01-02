@@ -75,6 +75,55 @@ const REVIEWED_DATA_STATEMENTS: ReadonlyMap<number, readonly RegExp[]> = new Map
     /^DROP TABLE ga_search_landing_(windows|pages)$/i,
     /^ALTER TABLE ga_search_landing_(windows|pages)_v213 RENAME TO ga_search_landing_\1$/i,
   ]],
+  // A legacy DELETE still removes the timer. Only the new receipt table
+  // records its last firing. refresh-queue.test.ts exercises both directions.
+  [238, [
+    /^CREATE TRIGGER IF NOT EXISTS preserve_legacy_refresh AFTER DELETE ON schedules WHEN OLD\.last_run_at IS NOT NULL AND OLD\.last_run_at IS NOT OLD\.last_refresh_reserved_at [^;]+ BEGIN INSERT INTO scheduled_refreshes \([^;]+ WHERE scheduled_refreshes\.due_at <= excluded\.due_at; END$/i,
+  ]],
+  // Only the seven kinds older binaries cannot parse move, verbatim. The
+  // replacement trigger sees both tables when an older writer deletes a bundle.
+  [239, [
+    /^INSERT INTO integration_schedules \(([a-z_, ]+)\) SELECT \1 FROM schedules WHERE kind IN \('gsc-sync','bing-sync','bing-inspect-sitemap','ga-sync','google-ads-sync','gtm-sync','web-analytics-sync'\)$/i,
+    /^DELETE FROM schedules WHERE kind IN \('gsc-sync','bing-sync','bing-inspect-sitemap','ga-sync','google-ads-sync','gtm-sync','web-analytics-sync'\)$/i,
+    /^CREATE VIEW IF NOT EXISTS all_schedules AS SELECT ([a-z_, ]+) FROM schedules UNION ALL SELECT \1 FROM integration_schedules$/i,
+    /^DROP TRIGGER IF EXISTS preserve_legacy_refresh$/i,
+    /^CREATE TRIGGER IF NOT EXISTS preserve_legacy_refresh AFTER DELETE ON schedules WHEN OLD\.last_run_at IS NOT NULL AND OLD\.last_run_at IS NOT OLD\.last_refresh_reserved_at [^;]+ BEGIN INSERT INTO scheduled_refreshes \([^;]+ FROM all_schedules s WHERE s\.project_id = OLD\.project_id [^;]+ WHERE scheduled_refreshes\.due_at <= excluded\.due_at; END$/i,
+  ]],
+  // v240 preserves every existing row. All previous sentiment writers
+  // supply the claimed work item ID on each result.
+  [240, [
+    /^CREATE TRIGGER IF NOT EXISTS sentiment_results_require_work_(insert|update) BEFORE \1 ON sentiment_results WHEN NEW\.work_item_id IS NULL BEGIN SELECT RAISE\(ABORT, 'Sentiment result requires a work item'\); END$/i,
+  ]],
+  // v241 rejects only missing IDs. Earlier API and scheduler writers
+  // both create the run before persisting its request.
+  [241, [
+    /^CREATE TRIGGER IF NOT EXISTS site_crawl_requests_require_run_(insert|update) BEFORE \1 ON site_crawl_run_requests WHEN NEW\.run_id IS NULL BEGIN SELECT RAISE\(ABORT, 'Site crawl request requires a run'\); END$/i,
+  ]],
+  // v250 rebuilds the two manifest tables with the same columns, keys and
+  // cascades, stored once (WITHOUT ROWID). Every row is copied; a manifest is
+  // left null only where the new table now holds the same text. An older binary
+  // reads null there as a manifest without source and version, and keeps every
+  // hit count. The dropped indexes change no result.
+  // verification-manifests-migration.test.ts proves rows, writes and cascades.
+  [250, [
+    /^INSERT OR IGNORE INTO traffic_verification_manifests \(id, manifest_json\) SELECT manifest_id, manifest_json FROM (crawler|ai_user_fetch)_verification_manifests_hourly WHERE manifest_json IS NOT NULL AND manifest_json <> 'null' GROUP BY manifest_id$/i,
+    /^DROP TABLE IF EXISTS (crawler|ai_user_fetch)_verification_manifests_hourly_v250$/i,
+    /^CREATE TABLE (crawler|ai_user_fetch)_verification_manifests_hourly_v250 \(.+ON DELETE CASCADE \) WITHOUT ROWID$/i,
+    /^INSERT INTO (crawler|ai_user_fetch)_verification_manifests_hourly_v250 \(([a-z_, ]+), manifest_json, hits, created_at, updated_at\) SELECT \2, CASE WHEN manifest_json = \(SELECT m\.manifest_json FROM traffic_verification_manifests m WHERE m\.id = manifest_id\) THEN NULL ELSE manifest_json END, hits, created_at, updated_at FROM \1_verification_manifests_hourly ORDER BY \2$/i,
+    /^DROP TABLE (crawler|ai_user_fetch)_verification_manifests_hourly$/i,
+    /^ALTER TABLE (crawler|ai_user_fetch)_verification_manifests_hourly_v250 RENAME TO \1_verification_manifests_hourly$/i,
+    /^DROP INDEX IF EXISTS idx_[a-z_]+$/i,
+  ]],
+  // v251 copies every Search Console row without its random id, which no read
+  // needs. The nullable id column stays, so an older writer still inserts, and
+  // row_id fills itself.
+  [251, [
+    /^DROP TABLE IF EXISTS gsc_search_data_v251$/i,
+    /^CREATE TABLE gsc_search_data_v251 \( row_id INTEGER PRIMARY KEY, id TEXT, .+\)$/i,
+    /^INSERT INTO gsc_search_data_v251 \(([a-z_, ]+)\) SELECT \1 FROM gsc_search_data$/i,
+    /^DROP TABLE gsc_search_data$/i,
+    /^ALTER TABLE gsc_search_data_v251 RENAME TO gsc_search_data$/i,
+  ]],
 ])
 
 test(`every migration after v${DOWNGRADE_BASELINE} has additive schema or reviewed data changes (downgrade-safe)`, () => {
@@ -257,6 +306,11 @@ const RUN_HOOK_ALLOWLIST: ReadonlySet<number> = new Set([
   // backfill uses `INSERT OR IGNORE` on `UNIQUE(doc_kind, doc_id)` so retries
   // are idempotent.
   226,
+  // v244 adds only nullable inspection columns, which older writers omit. The
+  // hook skips an inspection table a partial legacy database does not have.
+  244,
+  // v245 adds one more nullable inspection column in the same guarded way.
+  245,
 ])
 
 test(`migrations after v${DOWNGRADE_BASELINE} define no run() hook unless explicitly allowlisted`, () => {

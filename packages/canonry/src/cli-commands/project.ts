@@ -4,6 +4,7 @@ import {
   getString,
   getStringArray,
   multiStringOption,
+  positiveIntegerFlag,
   requirePositional,
   requireProject,
   stringOption,
@@ -14,6 +15,7 @@ import {
   competitorAutoAliasModeSchema,
   OperationAccesses,
   gbpNegativeReviewMaxStarsSchema,
+  parseDecimalInteger,
   providerDispatchModeSchema,
   SITE_AUDIT_MAX_PAGE_LIMIT,
   siteAuditPageBudgetSchema,
@@ -128,10 +130,8 @@ export const PROJECT_CLI_COMMANDS: readonly CliCommandSpec[] = [
       )
       const providers = getStringArray(input.values, 'provider')
       const expectedRevisionRaw = getString(input.values, 'expect-revision')
-      const expectedConfigRevision = expectedRevisionRaw === undefined ? undefined : Number(expectedRevisionRaw)
-      if (expectedConfigRevision !== undefined && (!Number.isInteger(expectedConfigRevision) || expectedConfigRevision < 1)) {
-        throw usageError('Error: --expect-revision must be a positive integer')
-      }
+      const expectedConfigRevision = expectedRevisionRaw === undefined ? undefined
+        : positiveIntegerFlag(expectedRevisionRaw, 'Error: --expect-revision must be a positive integer')
       const allProviders = getBoolean(input.values, 'all-providers')
       if (allProviders && providers?.length) throw usageError('Error: --all-providers conflicts with --provider')
       const providerModels = parseProviderModelAssignments(getStringArray(input.values, 'provider-model'))
@@ -344,7 +344,7 @@ export function parseProviderModelAssignments(assignments: readonly string[] | u
 function parseNegativeReviewMaxStars(raw: string | undefined): number | null | undefined {
   if (raw === undefined) return undefined
   if (raw === 'default') return null
-  const parsed = gbpNegativeReviewMaxStarsSchema.safeParse(Number(raw))
+  const parsed = gbpNegativeReviewMaxStarsSchema.safeParse(parseDecimalInteger(raw))
   if (!parsed.success) {
     throw usageError('Error: --negative-review-max-stars must be 1, 2, 3, 4, or "default" (3)', {
       message: '--negative-review-max-stars must be 1-4 or "default"',

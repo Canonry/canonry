@@ -87,11 +87,16 @@ function readRetrievalStatus(rawResponse: Record<string, unknown>): RetrievalSta
   // unfinished response does not establish that a search was never executed.
   const parts = candidate.content?.parts
   const hasAnswer = Array.isArray(parts) && parts.some(part => !part.thought && typeof part.text === 'string' && part.text.trim().length > 0)
-  if (candidate.finishReason !== FinishReason.STOP || !hasAnswer) return RetrievalStatuses.unknown
+  return geminiWithoutSearchEvidence(
+    candidate.finishReason === FinishReason.STOP, hasAnswer, usageCount(response.usageMetadata?.promptTokenCount),
+  )
+}
+
+function geminiWithoutSearchEvidence(stopped: boolean, hasAnswer: boolean, promptTokens: number): RetrievalStatus {
+  if (!stopped || !hasAnswer) return RetrievalStatuses.unknown
   // Gemini can also search without returning grounding metadata. Only a
   // prompt count no larger than a query alone rules that out; a larger count
   // (most likely search input) or a missing one leaves retrieval undetermined.
-  const promptTokens = usageCount(response.usageMetadata?.promptTokenCount)
   return promptTokens > 0 && promptTokens <= QUERY_ONLY_PROMPT_TOKEN_LIMIT
     ? RetrievalStatuses['not-used']
     : RetrievalStatuses.unknown

@@ -1,0 +1,116 @@
+
+datatype TimelineSeries = QuerySeries | ProviderSeries | ModelSeries
+type TimelineCitation = s: string | s == "cited" || s == "not-cited" || s == "not-measured" witness "cited"
+datatype TimelineAnswer = TimelineAnswer(runId: string, createdAt: string, location: Option<string>,
+  citationState: TimelineCitation, answerMentioned: bool)
+datatype TimelinePoint = TimelinePoint(runId: string, createdAt: string, citationState: string, transition: string,
+  answerMentioned: bool, visibilityState: string, visibilityTransition: string, mentionState: string,
+  mentionTransition: string, location: Option<string>)
+datatype TimelineBaseline = TimelineBaseline(answerMentioned: bool, lastMeasured: Option<string>)
+datatype TimelineHistory = TimelineHistory(slots: map<Option<string>, TimelineBaseline>, points: seq<TimelinePoint>)
+
+// Independent specification. Select a history before interpreting either
+// signal. The query has a single history. In an engine or model history even
+// the unlocated answers belong to a separate group from every named location.
+ghost function TimelinePrior(xs: seq<TimelineAnswer>, series: TimelineSeries, key: Option<string>): seq<TimelineAnswer>
+  decreases |xs|
+{
+  if |xs| == 0 then [] else
+  var row := xs[|xs|-1];
+  var keep := if series == QuerySeries then key.None? else row.location == key;
+  TimelinePrior(xs[..|xs|-1], series, key) + (if keep then [row] else [])
+}
+
+// Search backwards for the last answer with sources. The previous mention
+// is always read from the final answer, even if it supplied no sources.
+ghost function LastCitation(xs: seq<TimelineAnswer>): Option<string>
+  decreases |xs|
+{
+  if |xs| == 0 then None else
+  var state := xs[|xs|-1].citationState;
+  if state == "not-measured" then LastCitation(xs[..|xs|-1]) else Some(state)
+}
+
+ghost function TimelineLabel(prior: Option<bool>, hit: bool, steady: string): string {
+  if prior.None? then "new"
+  else if prior.value == hit then steady
+  else if hit then "emerging" else "lost"
+}
+
+ghost function ExpectedPoint(prior: seq<TimelineAnswer>, row: TimelineAnswer, times: map<string, string>): TimelinePoint {
+  var cited := LastCitation(prior);
+  var priorHit := if cited.None? then None else Some(cited.value == "cited");
+  var state := row.citationState;
+  var transition := if state == "not-measured" then state else TimelineLabel(priorHit, state == "cited", state);
+  var mentioned := if |prior| == 0 then None else Some(prior[|prior|-1].answerMentioned);
+  var legacy := if row.answerMentioned then "visible" else "not-visible";
+  var canonical := if row.answerMentioned then "mentioned" else "not-mentioned";
+  TimelinePoint(row.runId, if row.runId in times then times[row.runId] else row.createdAt,
+    state, transition, row.answerMentioned, legacy, TimelineLabel(mentioned, row.answerMentioned, legacy),
+    canonical, TimelineLabel(mentioned, row.answerMentioned, canonical), row.location)
+}
+
+lemma TimelineBaselines(xs: seq<TimelineAnswer>, times: map<string, string>, series: TimelineSeries, key: Option<string>)
+  ensures var prior := TimelinePrior(xs, series, key);
+    var slots := ComputeTransitions(xs, times, series).slots;
+    (key in slots <==> |prior| > 0) &&
+    (key in slots ==> slots[key] == TimelineBaseline(prior[|prior|-1].answerMentioned, LastCitation(prior)))
+  ensures var measured := LastCitation(TimelinePrior(xs, series, key));
+    measured == None || measured == Some("cited") || measured == Some("not-cited")
+  decreases |xs|
+{
+  if |xs| > 0 {
+    var before := xs[..|xs|-1];
+    TimelineBaselines(before, times, series, key);
+    var row := xs[|xs|-1];
+    if (if series == QuerySeries then key.None? else row.location == key) {
+      var prior := TimelinePrior(before, series, key);
+      var next := TimelinePrior(xs, series, key);
+      assert next == prior + [row];
+      assert next[..|next|-1] == prior;
+      assert next[|next|-1] == row;
+      assert LastCitation(next) == (if row.citationState == "not-measured" then LastCitation(prior) else Some(row.citationState));
+      if |prior| == 0 {
+        assert LastCitation(prior) == None;
+      }
+    } else {
+      assert TimelinePrior(xs, series, key) == TimelinePrior(before, series, key);
+    }
+  }
+}
+
+// No point can be lost or duplicated. Relate every output position to the
+// prefix strictly before that position, including repeated rows and IDs.
+lemma TimelinePoints(xs: seq<TimelineAnswer>, times: map<string, string>, series: TimelineSeries, i: nat)
+  ensures |ComputeTransitions(xs, times, series).points| == |xs|
+  ensures i < |xs| ==>
+    (var key := if series == QuerySeries then None else xs[i].location;
+     ComputeTransitions(xs, times, series).points[i] == ExpectedPoint(TimelinePrior(xs[..i], series, key), xs[i], times))
+  decreases |xs|
+{
+  if |xs| > 0 {
+    var before := xs[..|xs|-1];
+    TimelinePoints(before, times, series, i);
+    if i == |before| {
+      var key := if series == QuerySeries then None else xs[i].location;
+      TimelineBaselines(before, times, series, key);
+    } else if i < |before| {
+      assert before[..i] == xs[..i];
+    }
+  }
+}
+
+// Arbitrary insertions, removals or changes in all other locations cannot
+// change the next point for this location, including the null location.
+lemma TimelineScopes(xs: seq<TimelineAnswer>, ys: seq<TimelineAnswer>, row: TimelineAnswer,
+                     times: map<string, string>, series: TimelineSeries)
+  ensures |ComputeTransitions(xs + [row], times, series).points| > |xs|
+  ensures |ComputeTransitions(ys + [row], times, series).points| > |ys|
+  ensures series != QuerySeries && TimelinePrior(xs, series, row.location) == TimelinePrior(ys, series, row.location)
+    ==> ComputeTransitions(xs + [row], times, series).points[|xs|] == ComputeTransitions(ys + [row], times, series).points[|ys|]
+{
+  TimelinePoints(xs + [row], times, series, |xs|);
+  TimelinePoints(ys + [row], times, series, |ys|);
+  assert (xs + [row])[..|xs|] == xs;
+  assert (ys + [row])[..|ys|] == ys;
+}

@@ -6,10 +6,13 @@ import {
   bingFetchedUrlsResponseDtoSchema,
   bingIndexingRequestResponseDtoSchema,
   bingLinksResponseDtoSchema,
+  bingLinkHistoryDtoSchema,
+  bingLinkStatusSchema,
   bingUrlChildrenResponseDtoSchema,
   bingUrlInspectionDtoSchema,
   conversionTrackingContractSchema,
   conversionTrackingContractWriteRequestSchema,
+  gaDisconnectResult,
   googleAdsCustomerSelectionRequestSchema,
   googleConnectionDtoSchema,
   googleConnectionTypeSchema,
@@ -20,7 +23,7 @@ import {
   indexingRequestResponseDtoSchema,
   searchSiteUrlSchema,
 } from '@canonry/canonry-contracts'
-import { projectInputSchema } from './schema.js'
+import { compactStringParams, projectInputSchema } from './schema.js'
 import { defineTool, readAnnotations, writeAnnotations } from './tool-definition.js'
 
 const page = z.number().int().min(0).max(65535).optional().describe('Zero-based Bing page. Omit for the first page.')
@@ -62,6 +65,17 @@ export const marketingTools = [
     inputSchema: projectInputSchema.extend({ url: url.optional(), page }).strict(), outputSchema: bingLinksResponseDtoSchema,
     openApiOperations: ['GET /api/v1/projects/{name}/bing/links'],
     handler: (client, input) => client.bingLinks(input.project, { url: input.url, page: input.page?.toString() }),
+  }),
+  defineTool({
+    name: 'canonry_bing_link_history', title: 'Get new and lost Bing links',
+    description: 'Get stored links from other sites with when each appeared and when it was lost, and gains and losses per month (no call to Bing). Bing itself shows only today\'s list, and only a sample: check the linking page before acting on a lost link. A null firstSeenAt was already there on the first read. A null syncedAt means the list was never read, not that there are no links.',
+    tier: 'bing', access: 'read', annotations: readAnnotations(),
+    inputSchema: projectInputSchema.extend({
+      status: bingLinkStatusSchema.optional(), since: z.string().optional().describe('Only links that appeared or were lost on or after this day, YYYY-MM-DD.'),
+      url: url.optional(), limit: z.number().int().min(1).optional(), offset: z.number().int().min(0).optional(),
+    }).strict(), outputSchema: bingLinkHistoryDtoSchema,
+    openApiOperations: ['GET /api/v1/projects/{name}/bing/link-history'],
+    handler: (client, input) => client.bingLinkHistory(input.project, compactStringParams(input, ['status', 'since', 'url', 'limit', 'offset'])),
   }),
   defineTool({
     name: 'canonry_bing_fetched_urls', title: 'Read Fetch as Bingbot history',
@@ -107,7 +121,7 @@ export const marketingTools = [
   }),
   defineTool({
     name: 'canonry_google_disconnect', title: 'Remove a Google OAuth connection',
-    description: 'After approval, disconnect the specified integration for the project domain. Shared removal requires an instance administrator. GBP removal clears saved locations, reviews and metrics for every project sharing the connection. Review affectedProjects with the user before retrying with the returned confirmShared value. GSC and GA4 removal can clear property evidence.',
+    description: 'After approval, disconnect the specified integration for the project domain. Shared removal requires an instance administrator. GBP removal clears saved locations, reviews and metrics for every project sharing the connection. Review affectedProjects with the user before retrying with the returned confirmShared value. GSC and GA4 removal archive the property’s stored data until it is selected again.',
     tier: 'gsc', access: 'write', annotations: disconnect, inputSchema: approved.extend({ type: googleConnectionTypeSchema, confirmShared: z.string().min(1).optional() }),
     openApiOperations: ['DELETE /api/v1/projects/{name}/google/connections/{type}'],
     handler: async (client, { project, type, confirmShared }) => {
@@ -157,12 +171,12 @@ export const marketingTools = [
   }),
   defineTool({
     name: 'canonry_ga_disconnect', title: 'Disconnect Google Analytics',
-    description: 'After approval, remove the project’s saved Google Analytics connection.',
+    description: 'After approval, remove the project’s saved Google Analytics connection. Stored data of a property it no longer reads is archived, and returns when that property is connected again. If disconnected is false, remaining names the shared Google sign-in that the project still reads through.',
     tier: 'ga', access: 'write', annotations: disconnect, inputSchema: approved,
-    openApiOperations: ['DELETE /api/v1/projects/{name}/ga/disconnect'],
+    openApiOperations: ['DELETE /api/v1/projects/{name}/ga/disconnect', 'GET /api/v1/projects/{name}/ga/status'],
     handler: async (client, { project }) => {
       await client.gaDisconnect(project)
-      return { project, disconnected: true }
+      return gaDisconnectResult(project, await client.gaStatus(project))
     },
   }),
   defineTool({

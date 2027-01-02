@@ -1,43 +1,29 @@
+import fc from 'fast-check'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { getLodging, countPopulatedGroups, hashLodging } from '../src/lodging-client.js'
 import { GbpApiError } from '../src/types.js'
 
-describe('countPopulatedGroups', () => {
-  it('counts non-empty top-level attribute groups, excluding name/metadata', () => {
+it('counts populated lodging groups once regardless of metadata, empty groups or nested field count', () => {
+  const groups = [
+    ['pools', { pool: true, indoorPool: false }], ['connectivity', { wifiAvailable: true }],
+    ['property', { builtYear: 2010 }], ['amenities', ['pool']], ['pets', { allowed: false }],
+  ] as const
+  const resource = { name: 'locations/1/lodging' }
+  expect(countPopulatedGroups(resource)).toBe(0)
+  fc.assert(fc.property(fc.subarray([...groups]), selected => {
     const lodging = {
-      name: 'locations/1/lodging',
-      metadata: { someFlag: true },
-      pools: { pool: true },
-      connectivity: { wifiAvailable: true },
-      pets: {},                 // empty object — not populated
-      parking: null,            // null — not populated
-      property: { builtYear: 2010 },
+      ...resource, metadata: { someFlag: true }, parking: null, pets: {}, amenities: [],
+      ...Object.fromEntries(selected),
     }
-    expect(countPopulatedGroups(lodging)).toBe(3) // pools, connectivity, property
-  })
-
-  it('returns 0 when the Lodging API returns only the resource name', () => {
-    expect(countPopulatedGroups({ name: 'locations/1/lodging' })).toBe(0)
-  })
-
-  it('treats empty arrays as not populated', () => {
-    expect(countPopulatedGroups({ name: 'x', amenities: [] })).toBe(0)
-    expect(countPopulatedGroups({ name: 'x', amenities: ['pool'] })).toBe(1)
-  })
+    expect(countPopulatedGroups(lodging)).toBe(selected.length)
+  }), { seed: 4376, numRuns: 16, examples: [[[]], [[groups[3]]], [groups.slice(0, 3)], [[...groups]]] })
 })
 
-describe('hashLodging', () => {
-  it('is stable for equal content regardless of key order', () => {
-    const a = hashLodging({ name: 'x', pools: { pool: true }, pets: { allowed: false } })
-    const b = hashLodging({ pets: { allowed: false }, name: 'x', pools: { pool: true } })
-    expect(a).toBe(b)
-  })
-
-  it('changes when content changes', () => {
-    const a = hashLodging({ name: 'x', pools: { pool: true } })
-    const b = hashLodging({ name: 'x', pools: { pool: false } })
-    expect(a).not.toBe(b)
-  })
+it('ignores key order but detects an actual lodging change', () => {
+  const pools = { pool: true, indoorPool: false }
+  const original = hashLodging({ name: 'x', pools, pets: { allowed: false } })
+  expect(hashLodging({ pets: { allowed: false }, name: 'x', pools: { indoorPool: false, pool: true } })).toBe(original)
+  expect(hashLodging({ name: 'x', pools: { ...pools, pool: false }, pets: { allowed: false } })).not.toBe(original)
 })
 
 describe('getLodging', () => {

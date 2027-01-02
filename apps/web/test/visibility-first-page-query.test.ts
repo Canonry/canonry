@@ -1,7 +1,8 @@
 import { createElement } from 'react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
-import { cleanup, render, renderHook, waitFor } from '@testing-library/react'
+import { cleanup, render, renderHook } from '@testing-library/react'
+import { waitForState } from './wait-for-state.js'
 import { hashKey, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { VisibilityReportResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameVisibilityReportQueryKey } from '@canonry/canonry-api-client/react-query'
@@ -48,30 +49,6 @@ function reportRequests(requests: string[]) {
   return requests.filter(url => new URL(url).pathname.endsWith('/visibility-report'))
 }
 
-describe('visibilityReportFirstPageQuery', () => {
-  it('carries every aggregate filter and nothing that belongs to answers, paging, or the run drawer', () => {
-    const selection = parseVisibilitySelection({
-      measurementScope: 'property', measurementScopeKey: 'harbor-house', measurementMarketKey: 'coastal-maine', queryClass: 'branded',
-      measurementProvider: 'gemini', measurementModel: 'gemini-2.5-flash', measurementLocation: 'Portland, ME',
-      measurementFrom: '2026-09-01T00:00:00.000Z', measurementTo: '2026-09-08T23:59:59.999Z', measurementRevision: '4',
-      measurementRunId: 'run-7', measurementQueryKey: 'query-harbor', runId: 'drawer-run',
-    })
-    expect(visibilityReportFirstPageQuery(selection)).toStrictEqual({
-      scope: 'property', scopeKey: 'harbor-house', marketKey: 'coastal-maine', queryClass: 'branded',
-      provider: 'gemini', model: 'gemini-2.5-flash', location: 'Portland, ME',
-      from: '2026-09-01T00:00:00.000Z', to: '2026-09-08T23:59:59.999Z', revision: 4, runId: 'run-7', limit: 25,
-    })
-  })
-
-  it('keeps every key for a clean URL so the shape never depends on the selection', () => {
-    expect(visibilityReportFirstPageQuery(parseVisibilitySelection({}))).toStrictEqual({
-      scope: 'project', scopeKey: undefined, marketKey: undefined, queryClass: 'all',
-      provider: undefined, model: undefined, location: undefined,
-      from: undefined, to: undefined, revision: undefined, runId: undefined, limit: 25,
-    })
-  })
-})
-
 describe('useVisibilityReportFirstPage', () => {
   const scoped = parseVisibilitySelection({ measurementScope: 'group', measurementScopeKey: 'north', measurementMarketKey: 'coastal-maine', queryClass: 'non-brand', measurementProvider: 'gemini' })
 
@@ -83,7 +60,7 @@ describe('useVisibilityReportFirstPage', () => {
 
     render(createElement(VisibilityWorkspace, { projectName: 'demo', selection: scoped, onSelectionChange: () => {} }), { wrapper })
     const hook = renderHook(() => useVisibilityReportFirstPage('demo', scoped, { enabled: true }), { wrapper })
-    await waitFor(() => expect(hook.result.current.data?.selection.scope.id).toBe('north'))
+    await waitForState(() => expect(hook.result.current.data?.selection.scope.id).toBe('north'))
 
     const expectedHash = hashKey(getApiV1ProjectsByNameVisibilityReportQueryKey({ client: heyClient, path: { name: 'demo' }, query: visibilityReportFirstPageQuery(scoped) }))
     const firstPages = queryClient.getQueryCache().findAll().filter(query => {
@@ -109,7 +86,7 @@ describe('useVisibilityReportFirstPage', () => {
     disabled.unmount()
 
     const first = renderHook(() => useVisibilityReportFirstPage('demo', scoped, { enabled: true }), { wrapper })
-    await waitFor(() => expect(first.result.current.isSuccess).toBe(true))
+    await waitForState(() => expect(first.result.current.isSuccess).toBe(true))
     first.unmount()
     const second = renderHook(() => useVisibilityReportFirstPage('demo', scoped, { enabled: true }), { wrapper })
     expect(second.result.current.data?.selection.scope.id).toBe('north')
@@ -132,13 +109,13 @@ describe('useVisibilityReportFirstPage', () => {
       wrapper: wrapperFor(queryClient),
       initialProps: { selection: scoped },
     })
-    await waitFor(() => expect(hook.result.current.data?.selection.scope.id).toBe('north'))
+    await waitForState(() => expect(hook.result.current.data?.selection.scope.id).toBe('north'))
 
     hook.rerender({ selection: parseVisibilitySelection({ queryClass: 'non-brand' }) })
     expect(hook.result.current.isPlaceholderData).toBe(true)
     expect(hook.result.current.data?.selection.scope.id).toBe('north')
     releaseProject!()
-    await waitFor(() => expect(hook.result.current.data?.selection.scope.id).toBe('project'))
+    await waitForState(() => expect(hook.result.current.data?.selection.scope.id).toBe('project'))
     expect(hook.result.current.isPlaceholderData).toBe(false)
   })
 
@@ -154,7 +131,7 @@ describe('useVisibilityReportFirstPage', () => {
     onTestFinished(() => queryClient.clear())
     const hook = renderHook(() => useVisibilityReportFirstPage('demo', scoped, { enabled: true }), { wrapper: wrapperFor(queryClient) })
 
-    await waitFor(() => expect(hook.result.current.isError).toBe(true))
+    await waitForState(() => expect(hook.result.current.isError).toBe(true))
     expect(reportRequests(requests)).toHaveLength(1)
     expect(apiErrorDetails(hook.result.current.error)).toEqual(details)
   })

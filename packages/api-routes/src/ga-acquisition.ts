@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, gte, lte, sql, type SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gaAcquisitionDaily as acquisition, gaMeasurementSyncStates } from '@canonry/canonry-db'
-import { gaAcquisitionDimensionSchema, gaAcquisitionQuerySchema, GaAcquisitionDimensions, normalizePathPrefix, normalizeUrlPath, parseWindow, resolveDateRange, validationError, formatValidationIssues, type GaAcquisitionDimension, type GaAcquisitionResponse } from '@canonry/canonry-contracts'
+import { gaAcquisitionDimensionSchema, gaAcquisitionQuerySchema, GaAcquisitionDimensions, integerInput, normalizePathPrefix, normalizeUrlPath, parseWindow, resolveDateRange, validationError, formatValidationIssues, type GaAcquisitionDimension, type GaAcquisitionResponse } from '@canonry/canonry-contracts'
 import { resolveProject } from './helpers.js'
 import { literalPathPrefixCondition } from './path-prefix-condition.js'
 
@@ -11,7 +11,7 @@ export async function gaAcquisitionRoutes(app: FastifyInstance): Promise<void> {
     const project = resolveProject(app.db, request.params.name)
     const input = { ...request.query }
     if (input.window !== undefined && (input.startDate !== undefined || input.endDate !== undefined)) throw validationError('Use window or explicit startDate/endDate, not both.')
-    for (const key of ['limit', 'offset']) if (input[key] !== undefined) input[key] = Number(input[key])
+    for (const key of ['limit', 'offset']) if (input[key] !== undefined) input[key] = integerInput(input[key])
     const parsed = gaAcquisitionQuerySchema.safeParse({ ...input, window: parseWindow(input.window) })
     if (!parsed.success) throw validationError(formatValidationIssues(parsed.error.issues), { issues: parsed.error.issues.map(({ path, message }) => ({ path, message })) })
     const query = parsed.data

@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { test, expect } from 'vitest'
 import {
   cosineSimilarity,
@@ -17,18 +18,14 @@ function unitVec(deg: number): number[] {
   return [Math.cos(rad), Math.sin(rad)]
 }
 
-test('cosineSimilarity of a vector with itself is 1', () => {
-  expect(cosineSimilarity([1, 0, 0], [1, 0, 0])).toBeCloseTo(1)
-  expect(cosineSimilarity([3, 4], [3, 4])).toBeCloseTo(1)
-})
-
-test('cosineSimilarity of orthogonal vectors is 0', () => {
-  expect(cosineSimilarity([1, 0], [0, 1])).toBeCloseTo(0)
-  expect(cosineSimilarity([1, 0, 0], [0, 0, 1])).toBeCloseTo(0)
-})
-
-test('cosineSimilarity of opposite vectors is -1', () => {
-  expect(cosineSimilarity([1, 0], [-1, 0])).toBeCloseTo(-1)
+test('cosine tracks the angle between vectors regardless of scale or axis', () => {
+  const angle = fc.integer({ min: -180, max: 180 })
+  fc.assert(fc.property(angle, angle, fc.integer({ min: 1, max: 500 }), (a, b, scale) => {
+    const [x, y] = unitVec(a)
+    const [u, v] = unitVec(b)
+    expect(cosineSimilarity([x!, 0, y!], [scale * u!, 0, scale * v!]))
+      .toBeCloseTo(Math.cos((a - b) * Math.PI / 180), 10)
+  }), { seed: 987, numRuns: 20, examples: [[0, 0, 1], [45, 45, 7], [0, 90, 1], [0, 180, 1]] })
 })
 
 test('cosineSimilarity returns 0 when either vector is all-zero (avoids NaN)', () => {
@@ -44,43 +41,27 @@ test('cosineSimilarity throws on empty vectors', () => {
   expect(() => cosineSimilarity([], [])).toThrow(/empty/i)
 })
 
-test('clusterByCosine groups two near-identical items at threshold 0.99', () => {
-  const items = ['a', 'b']
-  const vectors = [
-    [1, 0, 0],
-    [0.999, 0.001, 0.001],
-  ]
-  const clusters = clusterByCosine(items, vectors, 0.99)
-  expect(clusters).toHaveLength(1)
-  expect(clusters[0]).toEqual(['a', 'b'])
-})
-
-test('clusterByCosine keeps dissimilar items in separate clusters', () => {
-  const items = ['a', 'b']
-  const vectors = [
-    [1, 0, 0],
-    [0, 1, 0],
-  ]
-  const clusters = clusterByCosine(items, vectors, 0.85)
-  expect(clusters).toHaveLength(2)
-})
-
-test('clusterByCosine produces a mix when only some pairs cross the threshold', () => {
-  const items = ['ai-quoting', 'home-quoting', 'roofing-software']
-  const vectors = [
-    [1.0, 0.0, 0.0],
-    [0.95, 0.05, 0.0],
-    [0.0, 0.0, 1.0],
-  ]
-  const clusters = clusterByCosine(items, vectors, 0.9)
-  expect(clusters).toHaveLength(2)
-  // Order within a cluster preserves insertion order.
-  expect(clusters.find((c) => c.includes('roofing-software'))).toEqual(['roofing-software'])
-  expect(clusters.find((c) => c.includes('ai-quoting'))).toEqual(['ai-quoting', 'home-quoting'])
-})
-
-test('clusterByCosine returns empty array for empty input', () => {
-  expect(clusterByCosine([], [], 0.85)).toEqual([])
+test('single-link components preserve arrival order even when nearest neighbours arrive late', () => {
+  // On a semicircle a component ends exactly where the angular gap exceeds
+  // the threshold. This oracle needs neither a similarity matrix nor unions.
+  const angles = fc.array(fc.nat(180), { maxLength: 12 })
+  fc.assert(fc.property(angles, fc.constantFrom(0.85, 0.9, 0.99), (degrees, threshold) => {
+    const items = degrees.map((_, i) => i)
+    const expected: number[][] = []
+    const maxGap = Math.acos(threshold) * 180 / Math.PI
+    let previous = -Infinity
+    for (const i of items.toSorted((a, b) => degrees[a]! - degrees[b]!)) {
+      if (degrees[i]! - previous > maxGap) expected.push([])
+      expected.at(-1)!.push(i)
+      previous = degrees[i]!
+    }
+    for (const ids of expected) ids.sort((a, b) => a - b)
+    expected.sort((a, b) => a[0]! - b[0]!)
+    expect(clusterByCosine(items, degrees.map(unitVec), threshold)).toEqual(expected)
+  }), {
+    seed: 768, numRuns: 24,
+    examples: [[[], 0.85], [[0, 1], 0.99], [[0, 90], 0.85], [[0, 3, 90], 0.9], [[60, 0, 30], 0.85]],
+  })
 })
 
 test('clusterByCosine throws when items and vectors have different lengths', () => {
@@ -182,18 +163,16 @@ test('DISCOVERY_DEFAULT_DEDUP_THRESHOLD sits in the gap between the measured ban
   expect(DISCOVERY_DEFAULT_DEDUP_THRESHOLD).toBeLessThan(0.985)
 })
 
-test('pickClusterRepresentative returns the shortest member by default', () => {
-  expect(pickClusterRepresentative(['best ai home estimating tools for contractors', 'ai quoting'])).toBe(
-    'ai quoting',
-  )
-})
-
-test('pickClusterRepresentative falls back to first member on tie', () => {
-  expect(pickClusterRepresentative(['abc', 'def'])).toBe('abc')
-})
-
-test('pickClusterRepresentative on single-member cluster returns that member', () => {
-  expect(pickClusterRepresentative(['only'])).toBe('only')
+test('the first shortest phrasing represents the cluster', () => {
+  const queries = fc.array(fc.string({ minLength: 1, maxLength: 65 }), { minLength: 1, maxLength: 12 })
+  fc.assert(fc.property(queries, cluster => {
+    const shortest = Math.min(...cluster.map(query => query.length))
+    const representative = cluster.find(query => query.length === shortest)
+    expect(pickClusterRepresentative(cluster)).toBe(representative)
+  }), {
+    seed: 985, numRuns: 16,
+    examples: [[['best ai home estimating tools for contractors', 'ai quoting']], [['abc', 'def']], [['only']]],
+  })
 })
 
 // ---------------------------------------------------------------------------

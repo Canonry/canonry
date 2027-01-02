@@ -10,7 +10,8 @@ import type { RunData, Snapshot } from './types.js'
  * of a row is absence of evidence, never an observation of "not cited".** The
  * same holds for a row whose citation was not measured (`cited === null`, an
  * engine that returns no sources): it observed the answer, not whether it
- * cites anyone, so it is left out here too.
+ * cites anyone, so it is left out here too. `analyzeRuns` reads an answer
+ * written without a web search the same way (`withoutSkippedSearches`).
  *
  * Every detector that claims a TRANSITION ("started being cited", "dropped
  * off") must therefore confirm the relevant side observed the thing before

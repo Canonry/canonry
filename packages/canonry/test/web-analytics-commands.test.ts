@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,15 +12,13 @@ const mockStatus = vi.fn()
 const mockDisconnect = vi.fn()
 const mockProviders = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    webAnalyticsConnect: mockConnect,
-    webAnalyticsSync: mockSync,
-    webAnalyticsAiReferrals: mockAiReferrals,
-    webAnalyticsStatus: mockStatus,
-    webAnalyticsDisconnect: mockDisconnect,
-    webAnalyticsProviders: mockProviders,
-  }),
+mockApiClient(() => ({
+  webAnalyticsConnect: mockConnect,
+  webAnalyticsSync: mockSync,
+  webAnalyticsAiReferrals: mockAiReferrals,
+  webAnalyticsStatus: mockStatus,
+  webAnalyticsDisconnect: mockDisconnect,
+  webAnalyticsProviders: mockProviders,
 }))
 
 const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')

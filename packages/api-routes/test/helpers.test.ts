@@ -3,14 +3,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it, expect, onTestFinished } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, usageCounters } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { usageCounters } from '@canonry/canonry-db'
 import { incrementUsage } from '../src/helpers.js'
 
 function createTempDb() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-helpers-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   return db
 }

@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,12 +8,10 @@ import { invokeCli } from './cli-test-utils.js'
 
 const mocks = vi.hoisted(() => ({ bingInspections: vi.fn(), bingInspectUrl: vi.fn(), bingCoverage: vi.fn() }))
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    bingInspections: mocks.bingInspections,
-    bingInspectUrl: mocks.bingInspectUrl,
-    bingCoverage: mocks.bingCoverage,
-  }),
+mockApiClient(() => ({
+  bingInspections: mocks.bingInspections,
+  bingInspectUrl: mocks.bingInspectUrl,
+  bingCoverage: mocks.bingCoverage,
 }))
 
 let dir: string

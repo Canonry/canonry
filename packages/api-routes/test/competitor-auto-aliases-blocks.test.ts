@@ -1,19 +1,15 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog,
   competitors,
-  createClient,
   marketCompetitorNames,
   measurementPlanDrafts,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -36,7 +32,6 @@ import { apiRoutes, readMarketCompetitorNames } from '../src/index.js'
 
 const NOW = '2026-10-01T12:00:00.000Z'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let projectId: string
@@ -44,9 +39,7 @@ let namesChanged: string[]
 let rescans: string[]
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-auto-alias-blocks-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
   namesChanged = []
   rescans = []
   app = Fastify()
@@ -69,7 +62,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 type Pin = { domain: string; label: string; aliases: string[] }

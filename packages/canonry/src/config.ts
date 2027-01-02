@@ -1,16 +1,17 @@
 import { z } from 'zod'
-import { conflict, wordpressConnectionDtoSchema } from '@canonry/canonry-contracts'
+import { conflict, isIndependentRefreshKind, wordpressConnectionDtoSchema } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { parse, stringify } from 'yaml'
-import { AGENT_REASONING_LEVELS, agentAllowViewersSchema, agentModelSchema, agentProviderSchema, agentReasoningSchema, classificationConfigSchema, dashboardManagedRunKindsSchema, dashboardManagedSweepsSchema, mcpGatewayConfigSchema, researchAllowViewersSchema, researchViewerDailyRunLimitSchema } from '@canonry/canonry-config'
+import { AGENT_REASONING_LEVELS, agentAllowViewersSchema, agentModelSchema, agentProviderSchema, agentReasoningSchema, classificationConfigSchema, dashboardManagedIntegrationKindsSchema, dashboardManagedRunKindsSchema, dashboardManagedSweepsSchema, mcpGatewayConfigSchema, researchAllowViewersSchema, researchViewerDailyRunLimitSchema } from '@canonry/canonry-config'
 import type { AgentReasoningLevel, SentimentInstallConfigInput } from '@canonry/canonry-config'
 import { isChatGptTokenKey, AGENT_PROVIDER_IDS, ProviderNames, isRetiredAgentProviderId } from '@canonry/canonry-contracts'
 import { seoInstallConfigSchema, type SeoInstallConfig } from '@canonry/canonry-config'
-import type { AgentProviderId, EmbedConfigEntry, ProviderBatchConfig, ProviderPricing, ProviderQuotaPolicy, SchedulableRunKind, WebflowConnectionRecord } from '@canonry/canonry-contracts'
+import type { AgentProviderId, EmbedConfigEntry, GoogleApp, ProviderBatchConfig, ProviderPricing, ProviderQuotaPolicy, SchedulableRunKind, SocialPlatform, WebflowConnectionRecord } from '@canonry/canonry-contracts'
+import type { BingGrant } from '@canonry/canonry-integration-bing'
 import { isAgentModelAccepted } from './agent/providers.js'
 import { CliError } from './cli-error.js'
 import { normalizeProviderBatchSettings } from './provider-batch-config.js'
@@ -54,6 +55,8 @@ export interface GoogleConnectionConfigEntry {
   accessToken?: string
   refreshToken?: string | null
   tokenExpiresAt?: string | null
+  /** The Google app that signed in, and the only one that can refresh the token. Absent: the app saved in `google`. */
+  googleApp?: GoogleApp
   scopes?: string[]
   /**
    * Project ID that first established this connection. Mirrors the
@@ -76,9 +79,11 @@ export interface GoogleConfigEntry {
   connections?: GoogleConnectionConfigEntry[]
 }
 
+/** Connected with an API key or with a sign-in, never both: each replaces the other. */
 export interface BingConnectionConfigEntry {
   domain: string
-  apiKey: string
+  apiKey?: string
+  oauth?: BingGrant
   siteUrl?: string | null
   /**
    * Project ID that first established this connection. Mirrors the
@@ -90,7 +95,11 @@ export interface BingConnectionConfigEntry {
 }
 
 export interface BingConfigEntry {
+  /** The key saved in Settings for `useSavedKey` connects. */
   apiKey?: string
+  /** The OAuth client registered in Bing Webmaster Tools, which people sign in through. */
+  clientId?: string
+  clientSecret?: string
   connections?: BingConnectionConfigEntry[]
 }
 
@@ -150,6 +159,28 @@ export interface WebAnalyticsConnectionConfigEntry {
 
 export interface WebAnalyticsConfigEntry {
   connections?: WebAnalyticsConnectionConfigEntry[]
+}
+
+/**
+ * One social account whose own posts a project reads. Bound to the immutable
+ * `projects.id`; `projectName` is descriptive only. `credentials` holds the
+ * platform's secrets and never leaves config.yaml.
+ */
+export interface SocialStatsConnectionConfigEntry {
+  projectId: string
+  projectName: string
+  platform: SocialPlatform
+  accountId: string
+  accountName: string
+  /** The Property of an Advanced portfolio the account belongs to. */
+  targetKey?: string
+  credentials: Record<string, string>
+  connectedAt: string
+  updatedAt: string
+}
+
+export interface SocialStatsConfigEntry {
+  connections?: SocialStatsConnectionConfigEntry[]
 }
 
 export type CloudRunAuthMode = 'oauth' | 'service-account'
@@ -507,6 +538,8 @@ export interface DashboardConfigEntry {
   managedSweeps?: boolean | null
   /** Presentation only. Managed sweeps hide all launches; managed scans hide viewer launches. */
   managedRunKinds?: SchedulableRunKind[] | null
+  /** Stored separately because older clients reject new kinds in managedRunKinds. */
+  managedIntegrationKinds?: SchedulableRunKind[] | null
 }
 
 export interface ResearchConfigEntry {
@@ -601,6 +634,7 @@ export interface CanonryConfig {
   ga4?: Ga4ConfigEntry
   /** Web analytics providers (Amplitude first), per project. Secrets stay here, never in the database. */
   webAnalytics?: WebAnalyticsConfigEntry
+  socialStats?: SocialStatsConfigEntry
   cloudRun?: CloudRunConfigEntry
   wordpress?: WordpressConfigEntry
   webflow?: WebflowConfigEntry
@@ -739,7 +773,7 @@ export function editWordpressConnection<T>(
   }
   const result = edit(disk)
   if (result) {
-    writeConfigAtomically(configPath, stringify(disk))
+    writeConfigAtomically(configPath, serializeConfig(disk))
     normalizeWordpressConfig(disk)
     if (disk.wordpress) runtime.wordpress = disk.wordpress
     else delete runtime.wordpress
@@ -885,6 +919,9 @@ export function loadConfig(configPath = getConfigPath()): CanonryConfig {
       code: 'CONFIG_INVALID',
       message: `Invalid config at ${configPath}: dashboard.managedRunKinds must be a list of schedulable run kinds.`,
     })
+  }
+  if (!dashboardManagedIntegrationKindsSchema.safeParse(parsed.dashboard?.managedIntegrationKinds).success) {
+    throw new CliError({ code: 'CONFIG_INVALID', message: `Invalid config at ${configPath}: dashboard.managedIntegrationKinds must list independent integration kinds.` })
   }
   if (!researchViewerDailyRunLimitSchema.safeParse(parsed.research?.viewerDailyRunLimit).success) {
     throw new CliError({
@@ -1065,6 +1102,19 @@ export function loadConfigRaw(configPath = getConfigPath()): CanonryConfig | nul
   }
 }
 
+// Keep the original list readable by 7.172.0, including an explicit empty
+// list when it overrides managedSweeps. Never mutate a running server's config.
+function serializeConfig(config: Partial<CanonryConfig>): string {
+  const dashboard = config.dashboard
+  const kinds = dashboardManagedRunKindsSchema.safeParse(dashboard?.managedRunKinds).data
+  if (!kinds?.some(isIndependentRefreshKind) || !dashboardManagedIntegrationKindsSchema.safeParse(dashboard?.managedIntegrationKinds).success) return stringify(config)
+  return stringify({ ...config, dashboard: {
+    ...dashboard,
+    managedRunKinds: kinds.filter(kind => !isIndependentRefreshKind(kind)),
+    managedIntegrationKinds: [...new Set([...(dashboard?.managedIntegrationKinds ?? []), ...kinds.filter(isIndependentRefreshKind)])],
+  } })
+}
+
 /**
  * Replace the config as one same-directory rename. A failed write must leave
  * the previous config readable: OAuth/token lifecycle callers use that fact
@@ -1107,6 +1157,10 @@ function writeConfigAtomically(configPath: string, contents: string): void {
   }
 }
 
+export function unreadableSocialStats() {
+  return conflict('Cannot read the social accounts in the server configuration. Check it before retrying.', { reason: 'social-stats-config-invalid' })
+}
+
 /**
  * Persist config to disk using a **read-modify-write** strategy.
  *
@@ -1140,6 +1194,11 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
     })
   }
 
+  if (config.socialStats && fs.existsSync(configPath) &&
+      (!onDisk || typeof onDisk !== 'object' || Array.isArray(onDisk))) {
+    throw unreadableSocialStats()
+  }
+
   // Start with on-disk state as the base so that fields untouched by the
   // caller are preserved exactly as they were on disk.
   const merged: Record<string, unknown> = onDisk
@@ -1161,6 +1220,8 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
   if (onDisk) {
     if (onDisk.webAnalytics) merged.webAnalytics = onDisk.webAnalytics
     else delete merged.webAnalytics
+    if (onDisk.socialStats) merged.socialStats = onDisk.socialStats
+    else delete merged.socialStats
     if (process.env.CANONRY_PORT?.trim() || onDisk.basePath) {
       merged.apiUrl = onDisk.apiUrl
     }
@@ -1173,8 +1234,7 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
     }
   }
 
-  const yaml = stringify(merged)
-  writeConfigAtomically(configPath, yaml)
+  writeConfigAtomically(configPath, serializeConfig(merged))
 }
 
 /**
@@ -1196,6 +1256,8 @@ export function saveConfigPatch(
     expectedIndexNow?: Pick<CanonryConfig, 'indexnow'>
     /** Only the scoped web analytics editor supplies its just-read disk section. */
     expectedWebAnalytics?: Pick<CanonryConfig, 'webAnalytics'>
+    /** Only the social account editor, which has just read the section from disk, may change it. */
+    editsSocialStats?: boolean
     /** Exact replacement for one connection; null removes it, including legacy Gemini credentials. */
     providerReplacement?: { name: string; entry: ProviderConfigEntry | null }
   } = {},
@@ -1211,9 +1273,10 @@ export function saveConfigPatch(
   // missing from it mean "no password": an absent, empty, or unreadable file
   // says nothing, and the patch stands.
   let baseRead = false
-  if (fs.existsSync(configPath)) {
+  const fileExists = fs.existsSync(configPath)
+  if (fileExists) {
+    const raw = fs.readFileSync(configPath, 'utf-8')
     try {
-      const raw = fs.readFileSync(configPath, 'utf-8')
       const parsed: unknown = parse(raw)
       base = (parsed as Partial<CanonryConfig> | null) ?? {}
       baseRead = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
@@ -1223,6 +1286,11 @@ export function saveConfigPatch(
   }
 
   const merged = { ...base, ...patch }
+  // Unrelated server writes may include a stale dashboard from startup.
+  if (baseRead && options.configPath !== undefined && patch.apiKey && patch.database) {
+    if (base.dashboard) merged.dashboard = base.dashboard
+    else delete merged.dashboard
+  }
   if (!baseRead && (patch.indexnow || options.expectedIndexNow)) {
     throw conflict('Cannot read IndexNow settings. Check the server configuration before retrying.', {
       reason: 'indexnow-config-invalid',
@@ -1254,6 +1322,19 @@ export function saveConfigPatch(
     // An unrelated server patch can carry a stale startup snapshot.
     if (base.webAnalytics) merged.webAnalytics = base.webAnalytics
     else delete merged.webAnalytics
+  }
+  if (!baseRead && (patch.socialStats || options.editsSocialStats)) throw unreadableSocialStats()
+  if (baseRead && !options.editsSocialStats) {
+    // An unrelated server patch can carry a stale startup snapshot.
+    if (base.socialStats) merged.socialStats = base.socialStats
+    else delete merged.socialStats
+  }
+
+  // A full startup snapshot can restore a damaged file. Only first-time
+  // setup without a server-bound path may create a file from a partial patch.
+  const incompleteServerConfig = options.configPath !== undefined && (!base.apiUrl || !base.database || !base.apiKey)
+  if (((fileExists && !baseRead) || incompleteServerConfig) && (!patch.apiUrl || !patch.database || !patch.apiKey)) {
+    throw conflict('Cannot read the server configuration. Repair the file and retry.', { reason: 'config-invalid' })
   }
 
   // Always preserve these critical production settings if they exist on disk.
@@ -1312,8 +1393,7 @@ export function saveConfigPatch(
     }
   }
 
-  const yaml = stringify(merged)
-  writeConfigAtomically(configPath, yaml)
+  writeConfigAtomically(configPath, serializeConfig(merged))
 }
 
 /**
@@ -1356,7 +1436,7 @@ export function clearDashboardPassword(): { cleared: boolean, configPath: string
   }
 
   delete config.dashboardPasswordHash
-  writeConfigAtomically(configPath, stringify(config))
+  writeConfigAtomically(configPath, serializeConfig(config))
   return { cleared: true, configPath }
 }
 

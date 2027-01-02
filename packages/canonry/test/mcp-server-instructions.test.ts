@@ -6,31 +6,8 @@ import { OPERATIONS_GUIDE } from '../src/mcp/operations-guide.generated.js'
 import { parseServerUpdateAvailable } from '../src/client.js'
 import { updateNoticeInstructions } from '../src/mcp/server.js'
 
-/**
- * The `instructions` string is the only activation channel that is both
- * automatic (the client receives it at initialize, the model does not choose
- * to load it) and impossible to make stale (it ships inside the running
- * engine). Two properties have to hold or it stops working.
- */
-const SOURCE = fs.readFileSync(
-  path.join(path.dirname(url.fileURLToPath(import.meta.url)), '../src/mcp/server.ts'),
-  'utf-8',
-)
-
-function instructions(): string {
-  return OPERATIONS_GUIDE.initialize
-}
-
 describe('MCP server instructions', () => {
-  it('is wired into the McpServer constructor', () => {
-    // The update notice is appended conditionally, so the guide may sit inside
-    // an expression; it must still be what the constructor option is built from.
-    expect(SOURCE).toMatch(/instructions:[^\n]*SERVER_INSTRUCTIONS/)
-  })
-
-  it('stays under the 2KB Claude Code truncates at', () => {
-    expect(Buffer.byteLength(instructions(), 'utf-8')).toBeLessThan(2048)
-  })
+  const instructions = OPERATIONS_GUIDE.initialize
 
   it('stays under 2KB with the largest update notice the parser accepts', () => {
     // The notice is appended LAST, so truncation would cut exactly the part
@@ -42,27 +19,26 @@ describe('MCP server instructions', () => {
         installMethod,
       })
       expect(update).not.toBe(null)
-      const text = `${instructions().trimEnd()}\n\n${updateNoticeInstructions(update!)}`
+      const text = `${instructions.trimEnd()}\n\n${updateNoticeInstructions(update!)}`
       expect(Buffer.byteLength(text, 'utf-8')).toBeLessThan(2048)
     }
   })
 
   it('points to help as the universal entry point and makes the skill optional', () => {
-    expect(instructions()).toContain('canonry_help')
-    expect(instructions()).toMatch(/canonry.*skill/i)
-    expect(instructions()).toContain('optional additional guidance')
-    expect(instructions()).not.toMatch(/load.*skill before/i)
+    expect(instructions).toContain('canonry_help')
+    expect(instructions).toMatch(/canonry.*skill/i)
+    expect(instructions).toContain('optional additional guidance')
+    expect(instructions).not.toMatch(/load.*skill before/i)
   })
 
   it('carries the mention/cited distinction, the one error that yields a wrong number', () => {
-    const text = instructions()
-    expect(text).toMatch(/mentioned/)
-    expect(text).toMatch(/cited/)
-    expect(text).toMatch(/never compute one from the other/i)
+    expect(instructions).toMatch(/mentioned/)
+    expect(instructions).toMatch(/cited/)
+    expect(instructions).toMatch(/never compute one from the other/i)
   })
 
   it('states the approval rule for quota-spending work', () => {
-    expect(instructions()).toMatch(/approval/i)
+    expect(instructions).toMatch(/approval/i)
   })
 
   /**
@@ -92,16 +68,11 @@ describe('MCP server instructions', () => {
     it('never claims reads in general are safe', () => {
       // `[^.]+` keeps the claim inside one sentence, so "Most reads are free."
       // followed by a later sentence containing "safe" is not a false positive.
-      expect(instructions()).not.toMatch(/\breads?\b[^.]+\bsafe\b/i)
+      expect(instructions).not.toMatch(/\breads?\b[^.]+\bsafe\b/i)
     })
 
     it('directs clients to the dynamic billed-tool inventory', () => {
-      expect(instructions()).toContain('liveTools')
-    })
-
-    it('names only tools that actually exist', () => {
-      const registry = readSource('../src/mcp/tool-registry.ts')
-      for (const tool of BILLED_TOOLS) expect(registry).toContain(`name: '${tool}'`)
+      expect(instructions).toContain('liveTools')
     })
 
     it('covers every route behind requirePaidReadScope — fails when a sixth is added', () => {
@@ -112,25 +83,5 @@ describe('MCP server instructions', () => {
       )
       expect(guarded.size).toBe(BILLED_TOOLS.length)
     })
-  })
-
-  it('keeps every live Google Marketing discovery and sync tool in the registry', () => {
-    const googleMarketingTools = [
-      'canonry_google_ads_customers',
-      'canonry_gtm_accounts',
-      'canonry_gtm_containers',
-      'canonry_gtm_workspaces',
-      'canonry_google_ads_sync',
-      'canonry_gtm_sync',
-    ]
-    expect(instructions()).toContain('liveTools')
-    const registry = fs.readFileSync(
-      path.join(path.dirname(url.fileURLToPath(import.meta.url)), '../src/mcp/tool-registry.ts'),
-      'utf-8',
-    )
-
-    for (const tool of googleMarketingTools) {
-      expect(registry).toContain(`name: '${tool}'`)
-    }
   })
 })

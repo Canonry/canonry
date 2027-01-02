@@ -3,8 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse, stringify } from 'yaml'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  auditLog, createClient, measurementPlans, measurementPlanVersions, migrate,
+  auditLog, measurementPlans, measurementPlanVersions,
   projects, providerBatches, querySnapshots, runs, type DatabaseClient,
 } from '@canonry/canonry-db'
 import {
@@ -37,8 +38,7 @@ beforeEach(() => {
       quota: { maxConcurrency: 3, maxRequestsPerDay: 50 },
     } },
   }
-  db = createClient(config.database)
-  migrate(db)
+  db = createTestDatabase(config.database)
 })
 
 afterEach(async () => {
@@ -109,6 +109,16 @@ describe('provider settings lifecycle through the running host', () => {
     config = loadConfig(configPath)
     app = await createServer({ config, configPath, db, logger: false })
     expect(await connection('local')).toMatchObject({ configured: false })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('refuses a DataForSEO credential that is not a login and password, and keeps SEO data out of it', async () => {
+    await start()
+    expect((await request('PUT', 'dataforseo', { apiKey: 'only-a-password' })).json()).toMatchObject({ error: { message: 'DataForSEO needs its API login and password as login:password' } })
+    expect(await connection('dataforseo')).toMatchObject({ configured: false, apiKeyConfigured: false })
+    expect((await request('PUT', 'dataforseo', { apiKey: 'ops@example.test:private-own' })).statusCode).toBe(200)
+    expect(await connection('dataforseo')).toMatchObject({ configured: true, apiKeyConfigured: true })
+    expect(loadConfig(configPath).seo).toBeUndefined()
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -189,8 +199,8 @@ describe('provider settings lifecycle through the running host', () => {
       expect(body.providerConnectionsUnavailable).toEqual(unreadable)
       expect(body.providers.find(provider => provider.name === 'local')).toMatchObject({ configured: true, model: 'local-custom' })
       expect(body.providerCatalog.some(entry => entry.name === 'local')).toBe(true)
-      expect(body.google).toEqual({ configured: false })
-      expect(body.bing).toEqual({ configured: false })
+      expect(body.google).toEqual({ configured: false, builtInSources: ['gsc', 'ga4'] })
+      expect(body.bing).toEqual({ configured: false, oauth: { configured: false, oneClick: 'ready', redirectUri: expect.any(String) } })
       // The editor's own read refuses with the same typed reason.
       const single = await request('GET', 'local')
       expect(single.statusCode).toBe(400)

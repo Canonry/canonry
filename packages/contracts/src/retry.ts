@@ -233,6 +233,10 @@ export function isRateLimitError(err: unknown): boolean {
   return false
 }
 
+function retryableHttpStatus(status: number | undefined): boolean {
+  return status === undefined || status >= 500 || status === 429
+}
+
 /**
  * Default `isRetryable` predicate for HTTP/SDK errors:
  *
@@ -250,12 +254,17 @@ export function isRetryableHttpError(err: unknown): boolean {
   // status this function would otherwise reject outright.
   if (isRateLimitError(err)) return true
 
-  if (err != null && typeof err === 'object' && 'status' in err) {
-    const status = (err as { status: unknown }).status
-    if (typeof status === 'number') {
-      return status >= 500 || status === 429
-    }
-  }
-  // No (numeric) status field → likely a network/connection error.
-  return true
+  const status = err != null && typeof err === 'object' && 'status' in err ? err.status : undefined
+  return retryableHttpStatus(typeof status === 'number' ? status : undefined)
+}
+
+/** A sweep slot can wait through a per-minute throttle, not a longer outage. */
+function providerRetryBudget(askedMs: number | null): boolean {
+  return askedMs === null || askedMs <= 65_000
+}
+
+/** Default for provider SDKs using HTTP Retry-After. Batch submissions,
+ * custom retry hints and account quotas require their own decisions. */
+export function isRetryableProviderError(err: unknown): boolean {
+  return isRetryableHttpError(err) && providerRetryBudget(retryAfterDelayMs(err))
 }

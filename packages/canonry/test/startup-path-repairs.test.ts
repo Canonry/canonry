@@ -1,23 +1,26 @@
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as contracts from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, dataRepairCompletions, gaAiReferrals, gaTrafficSnapshots, migrate, projects,
+  createClient, dataRepairCompletions, gaAcquisitionDaily, gaAiReferrals, gaLeadEventsDaily, gaTrafficSnapshots, projects,
+  landingPathRepairNames, repairLandingPathsOnStartup, STARTUP_REPAIR_PAGE_SIZE, webAnalyticsAiReferrals,
 } from '@canonry/canonry-db'
 import {
   backfillAiReferralPaths, backfillAiReferralPathsCommand,
   backfillNormalizedPaths, backfillNormalizedPathsCommand,
 } from '../src/commands/backfill.js'
-import {
-  repairAiReferralPathsOnStartup, repairNormalizedPathsOnStartup, STARTUP_REPAIR_PAGE_SIZE,
-} from '../src/startup-path-repairs.js'
 
 const NOW = '2026-10-03T12:00:00.000Z'
 const TRAFFIC_REPAIR = 'ga-traffic-paths'
 const REFERRAL_REPAIR = 'ga-ai-referral-paths'
+const repairNormalizedPathsOnStartup = (db: ReturnType<typeof createClient>) => repairLandingPathsOnStartup(db, TRAFFIC_REPAIR)
+const repairAiReferralPathsOnStartup = (db: ReturnType<typeof createClient>) => repairLandingPathsOnStartup(db, REFERRAL_REPAIR)
 const REPAIRS = [
   { kind: 'traffic' as const, name: TRAFFIC_REPAIR, table: 'ga_traffic_snapshots', repair: repairNormalizedPathsOnStartup },
   { kind: 'referral' as const, name: REFERRAL_REPAIR, table: 'ga_ai_referrals', repair: repairAiReferralPathsOnStartup },
@@ -32,8 +35,7 @@ describe('durable startup path repairs', () => {
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-startup-paths-'))
     databasePath = path.join(directory, 'canonry.db')
-    db = createClient(databasePath)
-    migrate(db)
+    db = createTestDatabase(databasePath)
     const configDir = path.join(directory, 'config')
     fs.mkdirSync(configDir)
     fs.writeFileSync(path.join(configDir, 'config.yaml'), JSON.stringify({
@@ -99,13 +101,32 @@ describe('durable startup path repairs', () => {
   })
 
   it('reruns an older completion version and records the current version only after success', async () => {
-    seed('traffic', 'legacy')
+    const page = { projectId: 'one', date: '2026-10-01', landingPage: '/contact?plan=team.', landingPageNormalized: '/contact?plan=team', syncedAt: NOW }
+    const ga = { ...page, channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: 'example.com', createdAt: NOW }
+    db.insert(gaTrafficSnapshots).values({ ...page, id: 'traffic', sessions: 1, users: 1, organicSessions: 1 }).run()
+    db.insert(gaAiReferrals).values({ ...page, id: 'ai', source: 'chatgpt.com', medium: 'referral', sessions: 2, users: 2 }).run()
+    db.insert(gaAcquisitionDaily).values({ ...ga, id: 'acquisition', sessions: 3 }).run()
+    db.insert(gaLeadEventsDaily).values([
+      { ...ga, id: 'lead', eventName: 'signup', attributionScope: 'landing-page', eventCount: 4 },
+      { ...ga, id: 'channel', eventName: 'signup', attributionScope: 'channel', landingPage: '/channel/', landingPageNormalized: null },
+    ]).run()
+    const referral = { ...page, provider: 'amplitude', signal: contracts.WebAnalyticsSignals.referrer, engine: contracts.aiReferralEngineSchema.enum.chatgpt, source: 'chatgpt.com', count: 5 }
+    db.insert(webAnalyticsAiReferrals).values([
+      { ...referral, id: 'web' },
+      { ...referral, id: 'bucket', landingPage: '(other)', landingPageNormalized: null },
+    ]).run()
     db.insert(dataRepairCompletions).values({ name: TRAFFIC_REPAIR, version: contracts.URL_PATH_NORMALIZATION_VERSION - 1, completedAt: NOW }).run()
 
-    expect(await repairNormalizedPathsOnStartup(db)).toEqual({ examined: 1, updated: 1, unchanged: 0 })
-
-    expect(normalized('traffic', 'legacy')).toBe('/about')
-    expect(marker(TRAFFIC_REPAIR)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
+    for (const name of landingPathRepairNames) {
+      expect(await repairLandingPathsOnStartup(db, name)).toEqual({ examined: 1, updated: 1, unchanged: 0 })
+      expect(marker(name)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
+    }
+    for (const table of [gaTrafficSnapshots, gaAiReferrals, gaAcquisitionDaily, gaLeadEventsDaily, webAnalyticsAiReferrals]) {
+      expect(db.select({ raw: table.landingPage, key: table.landingPageNormalized }).from(table)
+        .where(eq(table.landingPage, page.landingPage)).all()).toEqual([{ raw: page.landingPage, key: page.landingPage }])
+    }
+    expect(db.select().from(gaLeadEventsDaily).where(eq(gaLeadEventsDaily.id, 'channel')).get()?.landingPageNormalized).toBeNull()
+    expect(db.select().from(webAnalyticsAiReferrals).where(eq(webAnalyticsAiReferrals.id, 'bucket')).get()?.landingPageNormalized).toBeNull()
   })
 
   it('does not downgrade a newer completion version or scan its source table', async () => {
@@ -150,6 +171,7 @@ describe('durable startup path repairs', () => {
   it('retries after a failed completion write even when the data repair already committed', async () => {
     seed('traffic', 'legacy')
     db.run(sql`CREATE TRIGGER reject_repair_completion BEFORE INSERT ON data_repair_completions
+      WHEN NEW.name = 'ga-traffic-paths'
       BEGIN SELECT RAISE(ABORT, 'completion write failed'); END`)
 
     await expect(repairNormalizedPathsOnStartup(db)).rejects.toThrow('completion write failed')
@@ -162,21 +184,52 @@ describe('durable startup path repairs', () => {
     expect(marker(TRAFFIC_REPAIR)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
   })
 
-  it('preserves a newer completion written while an older repair is in progress', async () => {
+  it('protects a newer repair’s keys even before its completion', async () => {
     seed('traffic', 'legacy')
-    const newer = { name: TRAFFIC_REPAIR, version: contracts.URL_PATH_NORMALIZATION_VERSION + 1, completedAt: NOW }
+    db.update(gaTrafficSnapshots).set({ landingPageNormalized: '/future-key' }).run()
+    const newer = { name: TRAFFIC_REPAIR + ':started', version: contracts.URL_PATH_NORMALIZATION_VERSION + 1, completedAt: NOW }
     const writer = createClient(databasePath)
     const originalNormalize = contracts.normalizeUrlPath
     const normalize = vi.spyOn(contracts, 'normalizeUrlPath').mockImplementation(value => {
-      writer.insert(dataRepairCompletions).values(newer).run()
+      writer.update(dataRepairCompletions).set(newer).where(eq(dataRepairCompletions.name, newer.name)).run()
       return originalNormalize(value)
     })
     try {
-      expect(await repairNormalizedPathsOnStartup(db)).toEqual({ examined: 1, updated: 1, unchanged: 0 })
-      expect(marker(TRAFFIC_REPAIR)).toEqual(newer)
+      expect(await repairNormalizedPathsOnStartup(db)).toEqual({ examined: 1, updated: 0, unchanged: 1 })
+      expect(normalized('traffic', 'legacy')).toBe('/future-key')
+      expect(marker(TRAFFIC_REPAIR)).toBeUndefined()
+      expect(marker(newer.name)).toEqual(newer)
+      expect(await repairNormalizedPathsOnStartup(db)).toBeNull()
     } finally {
       normalize.mockRestore()
       writer.$client.close()
+    }
+  })
+
+  it.each(REPAIRS)('waits out another process\u2019s write lock before repairing a $kind page', async ({ kind, name }) => {
+    seed(kind, 'locked')
+    // A second connection on its own thread holds the write lock, as a live
+    // server does while an operator runs the manual backfill.
+    const holder = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads')
+      const Database = require(workerData.driver)
+      const db = new Database(workerData.file)
+      db.exec('BEGIN IMMEDIATE')
+      db.prepare('UPDATE projects SET updated_at = updated_at').run()
+      parentPort.postMessage('locked')
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, workerData.holdMs)
+      db.exec('COMMIT')
+      db.close()
+    `, { eval: true, workerData: { driver: createRequire(import.meta.url).resolve('better-sqlite3'), file: databasePath, holdMs: 300 } })
+    const exited = new Promise(resolve => holder.once('exit', resolve))
+    await new Promise(resolve => holder.once('message', resolve))
+    try {
+      const repair = kind === 'traffic' ? backfillNormalizedPaths : backfillAiReferralPaths
+      expect(await repair(db)).toEqual({ examined: 1, updated: 1, unchanged: 0 })
+      expect(normalized(kind, 'locked')).toBe('/about')
+      expect(marker(name)).toBeUndefined()
+    } finally {
+      await exited
     }
   })
 
@@ -214,16 +267,20 @@ describe('durable startup path repairs', () => {
     if (withRows) {
       seed('traffic', 'traffic-null', '(not set)')
       seed('referral', 'referral-null', '(not set)')
+      // An old normalizer stripped ')' from the authority and assigned '/'.
+      seed('traffic', 'stale-root', 'https://example.org:443)')
+      db.update(gaTrafficSnapshots).set({ landingPageNormalized: '/' }).where(eq(gaTrafficSnapshots.id, 'stale-root')).run()
     }
     const totals = { examined: withRows ? 1 : 0, updated: 0, unchanged: withRows ? 1 : 0 }
 
-    expect(await repairNormalizedPathsOnStartup(db)).toEqual(totals)
+    expect(await repairNormalizedPathsOnStartup(db)).toEqual(withRows ? { examined: 2, updated: 1, unchanged: 1 } : totals)
     expect(marker(TRAFFIC_REPAIR)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
     expect(marker(REFERRAL_REPAIR)).toBeUndefined()
     expect(await repairAiReferralPathsOnStartup(db)).toEqual(totals)
     expect(marker(REFERRAL_REPAIR)?.version).toBe(contracts.URL_PATH_NORMALIZATION_VERSION)
     if (withRows) {
       expect(normalized('traffic', 'traffic-null')).toBeNull()
+      expect(normalized('traffic', 'stale-root')).toBeNull()
       expect(normalized('referral', 'referral-null')).toBeNull()
     }
   })

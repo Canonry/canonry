@@ -1,8 +1,10 @@
 import { mcpProfileRoutes } from './mcp-profile.js'
+export { latestInspectionByPage, richResultIssueKey, type RichResultInspection } from './gsc-rich-result-issues.js'
 export { registerAgentConversationRoutes } from './agent-conversations.js'
 export { blockedAddressReason, stripIpv6Brackets } from './egress-policy.js'
 export { addLikelyFakeAgentHits, clearLikelyFakeAgentHits, type LikelyFakeAgentBucket } from './likely-fake-agent-rollup.js'
-export { writeUnrecognizedAgentBuckets } from './traffic-event-ingest.js'
+export { writeTrafficEventBatch, writeUnrecognizedAgentBuckets } from './traffic-event-ingest.js'
+export { cloudflareWorkerVersionFor } from './cloudflare-worker-version.js'
 export { correctBackgroundCallJourneys, mergeSplitJourneyVisitors, type BackgroundCallJourneyCorrection, type SplitVisitorMerge } from './journey-corrections.js'
 export { recountAiReferralArrivalsFromJourneys, repairAiReferralArrivalsOnStartup, AI_REFERRAL_JOURNEY_RECOUNT_VERSION, type AiReferralSourceRecount } from './ai-referral-recount.js'
 import type { FastifyInstance, FastifyError } from 'fastify'
@@ -31,6 +33,7 @@ import { createOutcomeEmitter, type OutcomeTelemetryEvent, type OutcomeTelemetry
 import { createCredentialChecker, type CredentialChecker } from './user-session.js'
 import { resolveOAuthAccessToken } from './oauth.js'
 import { projectRoutes } from './projects.js'
+import type { SearchSiteLookup } from './search-site-change.js'
 import type { ProjectRoutesOptions } from './projects.js'
 import { queryRoutes } from './queries.js'
 import { queryTopicRoutes } from './query-topics.js'
@@ -99,7 +102,7 @@ import type { FeedbackRoutesOptions } from './feedback.js'
 import { scheduleRoutes } from './schedules.js'
 import type { ScheduleRoutesOptions } from './schedules.js'
 import { notificationRoutes, type NotificationRoutesOptions } from './notifications.js'
-import { googleRoutes } from './google.js'
+import { createPendingGoogleOAuthFlows, googleRoutes } from './google.js'
 import type { GoogleRoutesOptions } from './google.js'
 import { googleMarketingRoutes } from './google-marketing.js'
 import type { GoogleMarketingRoutesOptions } from './google-marketing.js'
@@ -117,6 +120,8 @@ import type { GA4RoutesOptions, Ga4CredentialStore } from './ga.js'
 import { gaMeasurementAnalysisRoutes } from './ga-measurement-analysis.js'
 import { gaAcquisitionRoutes } from './ga-acquisition.js'
 import { gaSearchLandingPagesRoutes } from './ga-search-landing-pages.js'
+import { socialStatsRoutes } from './social-stats.js'
+import type { SocialStatsCredentialStore, SocialStatsRoutesOptions } from './social-stats.js'
 import { webAnalyticsRoutes } from './web-analytics.js'
 import type { WebAnalyticsCredentialStore, WebAnalyticsRoutesOptions } from './web-analytics.js'
 import type { GaSearchLandingRoutesOptions } from './ga-search-landing-pages.js'
@@ -152,6 +157,8 @@ import { answerabilityRoutes } from './answerability.js'
 import { discoveryRoutes } from './discovery/index.js'
 import type { DiscoveryRoutesOptions } from './discovery/index.js'
 import { technicalAeoRoutes } from './technical-aeo.js'
+export { visibleCrawlFilters } from './technical-aeo.js'
+export { webflowCrawlOrder } from './webflow-seo-crawl.js'
 import { trendsRoutes } from './trends.js'
 import type { TechnicalAeoRoutesOptions } from './technical-aeo.js'
 import { researchRoutes } from './research.js'
@@ -174,6 +181,7 @@ export { registerOAuthRoutes, registerOAuthAdminRoutes, resolveOAuthAccessToken 
 export { hashApiKey, MCP_DELEGATED_KEY_MAX_AGE_MS } from './auth.js'
 export { syncRunClaimKey, syncRunTrigger } from './helpers.js'
 export type { ScheduledSyncClaim } from './helpers.js'
+export type { SocialStatsCredentialStore, SocialStatsStoredConnection } from './social-stats.js'
 export type { WebAnalyticsCredentialStore, WebAnalyticsRoutesOptions, WebAnalyticsStoredConnection } from './web-analytics.js'
 export {
   mergeGscQueryTotalsWithFallback,
@@ -187,8 +195,10 @@ export type { OutcomeAttribution, OutcomeTelemetryEvent, OutcomeTelemetryInput }
 export type { FeedbackRequestContext, FeedbackRoutesOptions } from './feedback.js'
 export type { ProviderTestRun } from './settings.js'
 export { credentialFailure } from './feature-outcome.js'
+export { claimSearchSite } from './search-site-change.js'
 export { SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS } from './doctor/checks/site-reachability.js'
 export { runChecks } from './doctor/runner.js'
+export type { BingProject } from './bing.js'
 export type { IndexNowKeyRecord, IndexNowKeyStore } from './indexnow.js'
 export { scheduledHealthCheckIds } from './doctor/registry.js'
 export * from './notifications/alert.js'
@@ -202,6 +212,7 @@ export interface ApiRoutesOptions {
   getMcpHealth?: StatusRoutesOptions['getMcpHealth']
   /** Consumes a host-owned scheduler claim at a sync run insert. */
   claimScheduledSync?: ScheduledSyncClaim
+  canContinueScheduledSync?: WebAnalyticsRoutesOptions['canContinueScheduledSync']
   /** Host-approved direct bearer IDs, never inferred from customer roles or scopes. */
   operatorApiKeyIds?: readonly string[]
   /**
@@ -367,6 +378,8 @@ export interface ApiRoutesOptions {
    * `explainContentRecommendation`.
    */
   briefContentRecommendation?: import('./content.js').SynthesizeContentBriefFn
+  /** Public catalog model check for content outcome telemetry (see ContentRoutesOptions). */
+  isPublicTelemetryModel?: import('./content.js').ContentRoutesOptions['isPublicTelemetryModel']
   /** Current brief prompt version — scopes the brief cache lookup (see ContentRoutesOptions). */
   briefPromptVersion?: string
   /** Telemetry status/toggle callbacks */
@@ -384,6 +397,8 @@ export interface ApiRoutesOptions {
   onRequestCompleted?: RequestContextOptions['onRequestCompleted']
   /** Google auth config and storage */
   getGoogleAuthConfig?: GoogleRoutesOptions['getGoogleAuthConfig']
+  googleSignInService?: GoogleRoutesOptions['googleSignInService']
+  googleSignInSources?: GoogleRoutesOptions['googleSignInSources']
   /** Resolved Google Places config for the `gbp.places.api-key` doctor check. */
   getPlacesConfig?: () => { apiKey?: string; tier: 'atmosphere' | 'pro' | 'off'; refreshIntervalDays: number }
   googleConnectionStore?: GoogleRoutesOptions['googleConnectionStore']
@@ -425,6 +440,8 @@ export interface ApiRoutesOptions {
   adsAccountVerificationCacheTtlMs?: AdsRoutesOptions['adsAccountVerificationCacheTtlMs']
   /** Bing Webmaster Tools connection store */
   bingConnectionStore?: BingRoutesOptions['bingConnectionStore']
+  /** Lets people sign in to Bing: the instance's Bing app and the address Bing sends them back to */
+  bingSignIn?: BingRoutesOptions['bingSignIn']
   /** IndexNow keys, kept in config.yaml by `canonry serve`. */
   indexNowKeyStore?: IndexNowRoutesOptions['indexNowKeyStore']
   /** Bing settings summary for settings endpoint */
@@ -446,6 +463,10 @@ export interface ApiRoutesOptions {
   /** Override the web analytics providers or their HTTP (tests) — see `WebAnalyticsRoutesOptions` */
   webAnalyticsProviders?: WebAnalyticsRoutesOptions['webAnalyticsProviders']
   webAnalyticsTransport?: WebAnalyticsRoutesOptions['webAnalyticsTransport']
+  /** Accounts whose own social posts are read: secrets in config, not DB */
+  socialStatsCredentialStore?: SocialStatsCredentialStore
+  /** Override the platforms' HTTP (tests) */
+  socialStatsTransport?: SocialStatsRoutesOptions['socialStatsTransport']
   /** Cloud Run credential store — stores SA keys / OAuth tokens in config, not DB */
   cloudRunCredentialStore?: CloudRunCredentialStore
   /** Override Cloud Run pull (tests) — see `TrafficRoutesOptions` */
@@ -723,7 +744,11 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     // answer-service profiles). Their bare connections never join "all
     // configured", so connecting one never widens an existing project.
     const providerRouteFamilies = routeFamiliesOf(opts.providerAdapters)
+    const selectedSearchSite: SearchSiteLookup = (engine, domain) => engine === 'google'
+      ? opts.googleConnectionStore?.getConnection(domain, 'gsc')?.propertyId
+      : opts.bingConnectionStore?.getConnection(domain)?.siteUrl
     await api.register(projectRoutes, {
+      selectedSearchSite,
       onProjectDeleting: opts.onProjectDeleting,
       onProjectDeleted: opts.onProjectDeleted,
       cancelRunProviderBatches: opts.cancelRunProviderBatches,
@@ -794,6 +819,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       providerSummary: opts.providerSummary,
     })
     await api.register(applyRoutes, {
+      selectedSearchSite,
       onScheduleUpdated: opts.onScheduleUpdated,
       onProjectUpserted: opts.onProjectUpserted,
       onProjectCreated: opts.onProjectCreated,
@@ -824,6 +850,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(contentRoutes, {
       explainContentRecommendation: opts.explainContentRecommendation,
       briefContentRecommendation: opts.briefContentRecommendation,
+      isPublicTelemetryModel: opts.isPublicTelemetryModel,
       briefPromptVersion: opts.briefPromptVersion,
     })
     await api.register(settingsRoutes, {
@@ -890,6 +917,9 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onInspectSitemapRequested: opts.onBingInspectSitemapRequested,
       onSyncRequested: opts.onBingSyncRequested,
       claimScheduledSync: opts.claimScheduledSync,
+      bingSignIn: opts.bingSignIn,
+      oauthStateSecret: opts.googleStateSecret,
+      routePrefix: opts.routePrefix,
     } satisfies BingRoutesOptions)
     await api.register(indexNowRoutes, {
       indexNowKeyStore: opts.indexNowKeyStore,
@@ -899,8 +929,11 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
     } satisfies SitemapRoutesOptions)
+    const pendingGoogleOAuthFlows = createPendingGoogleOAuthFlows()
     await api.register(googleRoutes, {
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
+      googleSignInService: opts.googleSignInService,
+      googleSignInSources: opts.googleSignInSources,
       googleConnectionStore: opts.googleConnectionStore,
       ga4CredentialStore: opts.ga4CredentialStore,
       googleStateSecret: opts.googleStateSecret,
@@ -910,6 +943,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onInspectSitemapRequested: opts.onInspectSitemapRequested,
       onGbpSyncRequested: opts.onGbpSyncRequested,
       claimScheduledSync: opts.claimScheduledSync,
+      pendingOAuthFlows: pendingGoogleOAuthFlows,
     } satisfies GoogleRoutesOptions)
     await api.register(googleMarketingRoutes, {
       googleMarketingCredentialStore: opts.googleMarketingCredentialStore,
@@ -944,7 +978,9 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       ga4CredentialStore: opts.ga4CredentialStore,
       googleConnectionStore: opts.googleConnectionStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
+      googleSignInService: opts.googleSignInService,
       claimScheduledSync: opts.claimScheduledSync,
+      onGaOAuthDisconnected: domain => pendingGoogleOAuthFlows.revoke(domain, 'ga4'),
     } satisfies GA4RoutesOptions)
     await api.register(gaMeasurementAnalysisRoutes)
     await api.register(gaAcquisitionRoutes)
@@ -957,7 +993,14 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       webAnalyticsProviders: opts.webAnalyticsProviders,
       webAnalyticsTransport: opts.webAnalyticsTransport,
       claimScheduledSync: opts.claimScheduledSync,
+      canContinueScheduledSync: opts.canContinueScheduledSync,
     } satisfies WebAnalyticsRoutesOptions)
+    await api.register(socialStatsRoutes, {
+      socialStatsCredentialStore: opts.socialStatsCredentialStore,
+      socialStatsTransport: opts.socialStatsTransport,
+      claimScheduledSync: opts.claimScheduledSync,
+      canContinueScheduledSync: opts.canContinueScheduledSync,
+    } satisfies SocialStatsRoutesOptions)
     await api.register(trafficRoutes, {
       dashboardPath: opts.dashboardPath,
       publicUrl: opts.publicUrl,
@@ -1036,7 +1079,10 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,
       adsCredentialStore: opts.adsCredentialStore,
+      webAnalyticsCredentialStore: opts.webAnalyticsCredentialStore,
+      socialStatsCredentialStore: opts.socialStatsCredentialStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
+      googleSignInService: opts.googleSignInService,
       getPlacesConfig: opts.getPlacesConfig,
       publicUrl: opts.publicUrl,
       providerSummary: opts.providerSummary,
@@ -1129,7 +1175,7 @@ export {
 } from './snapshot-competitor-refresh.js'
 export { captureSimpleMeasurementDefinition } from './simple-measurement-definitions.js'
 export { ensureCurrentQueryBasketRevision, latestQueryBasketRevision } from './query-basket.js'
-export { nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from './schedule-utils.js'
+export { reconciledRunAt, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule, schedulerRunsCron } from './schedule-utils.js'
 export {
   executeDiscovery,
   classifyProbeBucket,
@@ -1153,6 +1199,8 @@ export type { WebhookDeliveryOptions, WebhookDeliveryResult } from './webhooks.j
 export { webhookOutcomeTarget, webhookResponseReason, webhookTargetRefusalReason } from './connection-telemetry.js'
 // Audit rows written by a host route, so they carry the same request context.
 export { auditFromRequest, notProbeRun, writeAuditLog } from './helpers.js'
+// The project that a domain's shared connection can be made again from, for the jobs that store why a sync failed.
+export { reconnectProject } from './helpers.js'
 // A spot check (a list of queries, or a slice of a plan) is never a whole sweep.
 export { isScopedRun, notScopedRun } from './run-scope.js'
 // The read-time mention of stored answers, null when never checked; the notifier compares two.
@@ -1485,4 +1533,5 @@ function buildTrafficSourceValidators(opts: ApiRoutesOptions): Record<string, Tr
 }
 
 export type { SeoRoutesOptions, SeoConnection, SeoPolicy, ScheduledSeoRefreshOutcome } from './seo.js'
-export { startScheduledSeoRefreshes } from './seo.js'
+export { emitSeoJobOutcome, startScheduledSeoRefreshes } from './seo.js'
+export { buildSeoOutcome, claimSeoOutcome, readSeoOutcome, resetSeoOutcomeClaimsForTest, seoFailureReason, type SeoOutcomeInput, type SeoOutcomeJob, type SeoOutcomeRun, type SeoOutcomeTask } from './seo-outcome.js'

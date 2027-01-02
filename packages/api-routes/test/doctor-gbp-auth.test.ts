@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { createClient, migrate, projects, gbpLocations } from '@canonry/canonry-db'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as gbp from '@canonry/canonry-integration-google-business-profile'
+import * as google from '@canonry/canonry-integration-google'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, gbpLocations } from '@canonry/canonry-db'
 import { GbpApiError } from '@canonry/canonry-integration-google-business-profile'
 import { GBP_AUTH_CHECK_BY_ID } from '../src/doctor/checks/gbp-auth.js'
 import type { DoctorContext, ProjectInfo } from '../src/doctor/types.js'
@@ -11,16 +11,11 @@ import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/googl
 const refreshAccessTokenMock = vi.fn()
 const listAccountsMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>('@canonry/canonry-integration-google')
-  return { ...actual, refreshAccessToken: (...args: unknown[]) => refreshAccessTokenMock(...args) }
+beforeAll(() => {
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation((...args) => refreshAccessTokenMock(...args))
+  vi.spyOn(gbp, 'listAccounts').mockImplementation((...args) => listAccountsMock(...args))
 })
-vi.mock('@canonry/canonry-integration-google-business-profile', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google-business-profile')>(
-    '@canonry/canonry-integration-google-business-profile',
-  )
-  return { ...actual, listAccounts: (...args: unknown[]) => listAccountsMock(...args) }
-})
+afterAll(() => { vi.restoreAllMocks() })
 
 const GBP_SCOPE = 'https://www.googleapis.com/auth/business.manage'
 
@@ -62,9 +57,7 @@ function ctx(overrides: Partial<DoctorContext>): DoctorContext {
 
 /** A migrated database holding project `p1` (and a sibling `p2`) with the given GBP locations. */
 function dbWithLocations(rows: Array<{ id: string; selected: boolean; syncedAt: string | null; projectId?: string }>) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-gbp-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'p1', name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   db.insert(projects).values({ id: 'p2', name: 'sibling', displayName: 'Sibling', canonicalDomain: 'sibling.example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
@@ -74,7 +67,7 @@ function dbWithLocations(rows: Array<{ id: string; selected: boolean; syncedAt: 
       displayName: r.id, selected: r.selected, syncedAt: r.syncedAt, createdAt: now, updatedAt: now,
     }).run()
   }
-  return { db, cleanup: () => fs.rmSync(tmpDir, { recursive: true, force: true }) }
+  return { db, cleanup: () => { db.$client.close() } }
 }
 
 beforeEach(() => {

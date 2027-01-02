@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
-import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects } from '@canonry/canonry-db'
 import { apiRoutes, registerAgentConversationRoutes, registerOAuthAdminRoutes } from '../src/index.js'
 
 /**
@@ -23,8 +24,7 @@ interface RegisteredRoute { method: string; url: string; config: { projectBoundR
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'project-bound-refusals-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const now = new Date().toISOString()
   const addProject = (id: string, name: string) => db.insert(projects).values({ id, name, displayName: name, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   addProject('p-demo', 'demo')

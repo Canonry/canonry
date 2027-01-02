@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   createClient,
@@ -13,7 +11,6 @@ import {
   measurementPlanVersions,
   measurementQuerySetItems,
   measurementQuerySets,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -37,14 +34,12 @@ afterEach(async () => {
 })
 
 function buildApp(skipAuth = true) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'query-legacy-mutation-guard-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth })
   cleanups.push(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
   return { app, db }
 }

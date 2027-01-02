@@ -52,7 +52,7 @@ export function referralLandedConditionFor(statusColumn: SQLiteColumn): SQL {
 
 export function nonSubresourceReferralPathConditionFor(landingPathColumn: SQLiteColumn): SQL {
   return sql`
-    LOWER(${landingPathColumn}) NOT LIKE '/_next/static/%'
+    LOWER(${landingPathColumn}) NOT LIKE '/!_next/static/%' ESCAPE '!'
     AND LOWER(${landingPathColumn}) NOT LIKE '/assets/%'
     AND LOWER(${landingPathColumn}) NOT LIKE '/static/%'
     AND LOWER(${landingPathColumn}) NOT LIKE '/favicon.%'

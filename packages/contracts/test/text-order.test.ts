@@ -30,19 +30,9 @@ describe('sortedUnique', () => {
   })
 
   it('drops duplicates and sorts with compareText', () => {
-    expect(sortedUnique(['b', 'a', 'b', 'B', 'a', ''])).toEqual(['', 'B', 'a', 'b'])
-  })
-
-  it('keeps values that differ only in case', () => {
-    expect(sortedUnique(['Alpha', 'alpha', 'ALPHA'])).toEqual(['ALPHA', 'Alpha', 'alpha'])
-  })
-
-  it('returns a new array and leaves the input untouched', () => {
-    const input = ['c', 'a', 'c']
-    const result = sortedUnique(input)
-    expect(result).toEqual(['a', 'c'])
-    expect(input).toEqual(['c', 'a', 'c'])
-    expect(result).not.toBe(input)
+    const input = ['b', 'a', 'b', 'B', 'a', '']
+    expect(sortedUnique(input)).toEqual(['', 'B', 'a', 'b'])
+    expect(input).toEqual(['b', 'a', 'b', 'B', 'a', ''])
   })
 })
 

@@ -40,7 +40,7 @@ export const trafficActivitySummarySchema = z.object({
   aiReferralCountingChangedAt: z.string().nullable().optional(),
   /**
    * The end of the last hour, on any of the project's sources, whose hosted
-   * browser agent (Google-Agent, Claude-Agent) AI user fetches were counted
+   * browser agent (Google-Agent, Claude-Agent, Grok Bot) AI user fetches were counted
    * under older rules, or null when none holds such an hour. From it on, those
    * agents count their page loads only. Earlier hours were counted differently
    * and can read high (every file, data call and beacon counted) or low (whole
@@ -62,7 +62,7 @@ export const trafficActivitySummarySchema = z.object({
    * users asking an AI to read a URL. Counts verified + unverified together
    * because the operational question for user-fetch is "is this happening?"
    * not "is this a confirmed bot identity?" A hosted browser agent
-   * (Google-Agent, Claude-Agent) counts its page loads only, never the files,
+   * (Google-Agent, Claude-Agent, Grok Bot) counts its page loads only, never the files,
    * data calls and beacons its pages made (see `aiUserFetchCountingChangedAt`).
    */
   aiUserFetchHits: trafficActivityCountSchema,
@@ -102,7 +102,7 @@ export const trafficActivitySummarySchema = z.object({
   byOperator: z.array(z.object({
     operator: z.string(),
     verifiedHits: z.number(),
-    /** claimed-bot UA, source IP not in a published range. */
+    /** Claimed crawler without IP or Web Bot Auth verification. */
     unverifiedHits: z.number(),
     /** Per-user fetches from this operator's AI surface (ChatGPT-User, …). */
     userFetchHits: z.number(),
@@ -118,8 +118,8 @@ export const trafficActivitySummarySchema = z.object({
     path: z.string(),
     verifiedHits: z.number(),
     /**
-     * Hits from a crawler that identified itself but whose source IP could not
-     * be matched against the operator's published ranges. Additive, not an
+     * Hits from a crawler that identified itself without a verified signature
+     * or a published IP match. Additive, not an
      * alternative: some log sources carry no client IP at all (Vercel request
      * logs, for one), so for those projects every hit lands here and a
      * verified-only view reports zero against real crawl activity.

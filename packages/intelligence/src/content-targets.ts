@@ -22,7 +22,7 @@ import type {
   DiscoveryCompetitorType,
   ProviderName,
 } from '@canonry/canonry-contracts'
-import { deriveWinnabilityClass, classifyCitedSurface } from '@canonry/canonry-contracts'
+import { clamp01, deriveWinnabilityClass, classifyCitedSurface } from '@canonry/canonry-contracts'
 
 import { classifyContentAction } from './content-classifier.js'
 import { scoreContentTarget } from './content-scorer.js'
@@ -131,11 +131,17 @@ export interface OrchestratorInput {
 
 // ─── Targets ────────────────────────────────────────────────────────────────
 
+function hasTargetEvidence(impressions: number, competitorCount: number, cited: boolean): boolean {
+  return impressions > 0 || competitorCount > 0 || cited
+}
+
 export function buildContentTargetRows(input: OrchestratorInput): ContentTargetRowDto[] {
   const rows: ContentTargetRowDto[] = []
 
   for (const cq of input.candidateQueries) {
-    const competitiveDomains = competitivePresenceDomains(cq)
+    const competitiveDomains = new Set(cq.competitorCitedDomains)
+    const citedCompetitorCount = competitiveDomains.size
+    for (const domain of cq.competitorMentionedDomains) competitiveDomains.add(domain)
     const ourPage = resolveOurPage(cq, input.inventory)
     const ourPageInGroundingSources = cq.ourCitedInLatestRun
     const ourPageHasSchema = ourPage ? input.wpSchemaAudit.get(ourPage.url) ?? null : null
@@ -152,9 +158,7 @@ export function buildContentTargetRows(input: OrchestratorInput): ContentTargetR
     // zero GSC traffic, zero competitor citations, and no AI citation of
     // our own gives the scorer nothing to anchor `demandSource` on and
     // produces a misleading row at score 0.
-    const hasGsc = cq.gscImpressions > 0
-    const hasCompetitor = competitiveDomains.length > 0
-    if (!hasGsc && !hasCompetitor && !cq.ourCitedInLatestRun) continue
+    if (!hasTargetEvidence(cq.gscImpressions, competitiveDomains.size, cq.ourCitedInLatestRun)) continue
 
     const aiReferralFactor = computeAiReferralFactor(
       input.totalAiReferralSessions,
@@ -164,19 +168,21 @@ export function buildContentTargetRows(input: OrchestratorInput): ContentTargetR
     const scoring = scoreContentTarget({
       gscImpressions: cq.gscImpressions,
       aiReferralFactor,
-      competitorCount: competitiveDomains.length,
+      competitorCount: competitiveDomains.size,
+      citedCompetitorCount,
       recentMissRate: cq.recentMissRate,
       citationCount: cq.competitorCitationCount,
       ourCitedRate: cq.ourCitedRate,
       action,
-      position: ourPage?.position ?? null,
+      hasPage: ourPage !== null,
+      position: ourPage?.source === 'gsc' ? ourPage.position : null,
     })
 
     const actionConfidence = calculateActionConfidence({
       hasGsc: cq.gscPage !== null,
       gscImpressions: cq.gscImpressions,
       runsOfHistory: cq.runsOfHistory,
-      hasCompetitorEvidence: competitiveDomains.length > 0,
+      hasCompetitorEvidence: competitiveDomains.size > 0,
       hasInventoryMatch: ourPage?.source === 'inventory',
     })
 
@@ -282,13 +288,6 @@ export function buildContentGapRows(input: OrchestratorInput): ContentGapRowDto[
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-function competitivePresenceDomains(cq: CandidateQuery): string[] {
-  return [...new Set([
-    ...cq.competitorCitedDomains,
-    ...cq.competitorMentionedDomains,
-  ])]
-}
 
 function resolveOurPage(
   cq: CandidateQuery,
@@ -437,10 +436,4 @@ function computeTargetRef(input: {
     hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0
   }
   return `tgt_${(hash >>> 0).toString(36)}`
-}
-
-function clamp01(value: number): number {
-  if (value < 0) return 0
-  if (value > 1) return 1
-  return value
 }

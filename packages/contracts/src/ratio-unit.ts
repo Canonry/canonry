@@ -36,6 +36,13 @@ function withRatioUnit<T extends z.ZodNumber>(schema: T, unit: RatioUnit): T {
 // Not generic on purpose: a generic return type is inferred from the call's
 // context, and inside `z.object({ rate: fraction() })` that context is `any`.
 
+/** Clamp a fraction, preserving signed zero and propagating NaN. */
+export function clamp01(value: number): number {
+  if (value < 0) return 0
+  if (value > 1) return 1
+  return value
+}
+
 /** A 0..1 share or rate. */
 export function fraction(schema: z.ZodNumber = z.number()): z.ZodNumber {
   return withRatioUnit(schema, RatioUnits.fraction)

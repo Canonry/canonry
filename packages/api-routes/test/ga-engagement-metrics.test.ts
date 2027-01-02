@@ -1,11 +1,10 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { eq } from 'drizzle-orm'
-import { createClient, gaDailyTotals, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gaDailyTotals } from '@canonry/canonry-db'
 import { gaMeasurementAnalysisDtoSchema } from '@canonry/canonry-contracts'
 import * as gaModule from '@canonry/canonry-integration-google-analytics'
 import { apiRoutes } from '../src/index.js'
@@ -32,9 +31,7 @@ function daysBefore(date: string, days: number): string {
 }
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-engagement-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),
@@ -46,7 +43,7 @@ function buildApp() {
   }
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, ga4CredentialStore })
-  return { app, db, credentials, tmpDir }
+  return { app, db, credentials }
 }
 
 type Context = ReturnType<typeof buildApp> & { projectId: string }
@@ -109,16 +106,16 @@ async function analysis(ctx: Context, query = '?window=90d') {
 describe('GA4 engagement metrics', () => {
   let ctx: Context
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const base = buildApp()
     await base.app.ready()
     ctx = { ...base, projectId: await seedProject(base) }
   })
 
-  afterEach(async () => {
+  useSharedRouteFixture(() => ctx)
+
+  afterEach(() => {
     vi.restoreAllMocks()
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
   })
 
   it('persists engagementRate and newUsers from the GA4 sync', async () => {

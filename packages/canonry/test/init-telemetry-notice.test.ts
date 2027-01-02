@@ -1,3 +1,4 @@
+import { captureCommandDatabases } from './helpers/command-databases.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -15,10 +16,12 @@ vi.mock('../src/telemetry.js', async (importOriginal) => ({
 
 const { initCommand } = await import('../src/commands/init.js')
 
+let closeDatabases: () => void
 let dir: string
 let stderr: string[]
 
 beforeEach(() => {
+  closeDatabases = captureCommandDatabases()
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-init-notice-'))
   vi.stubEnv('CANONRY_CONFIG_DIR', dir)
   vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -34,6 +37,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  closeDatabases()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   fs.rmSync(dir, { recursive: true, force: true })

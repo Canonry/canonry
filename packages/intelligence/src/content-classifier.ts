@@ -63,21 +63,15 @@ function isHomepageOnly(url: string): boolean {
 export function classifyContentAction(input: ClassifierInput): ContentAction | null {
   const { ourPage, ourPageInGroundingSources, ourPageHasSchema } = input
 
-  if (!ourPage) return 'create'
+  // A homepage-only match is not a topical page even when it ranks highly.
+  const position = ourPage && !isHomepageOnly(ourPage.url) ? ourPage.position : null
+  return contentAction(position, ourPageInGroundingSources, ourPageHasSchema)
+}
 
-  // Homepage-only match: see header comment. The homepage ranking for a
-  // topical query is almost always brand-match behavior, not "we have a
-  // topical page." CREATE a real page; don't suggest refreshing the
-  // homepage.
-  if (isHomepageOnly(ourPage.url)) return 'create'
-
-  if (ourPageInGroundingSources) {
-    if (ourPageHasSchema === false) return 'add-schema'
-    return null
-  }
-
-  // Not cited — SEO triage decides which not-cited action fits.
-  if (ourPage.position <= SEO_STRONG_THRESHOLD) return 'refresh'
-  if (ourPage.position <= SEO_WEAK_THRESHOLD) return 'expand'
+function contentAction(position: number | null, cited: boolean, hasSchema: boolean | null): ContentAction | null {
+  if (position === null) return 'create'
+  if (cited) return hasSchema === false ? 'add-schema' : null
+  if (position <= SEO_STRONG_THRESHOLD) return 'refresh'
+  if (position <= SEO_WEAK_THRESHOLD) return 'expand'
   return 'create'
 }

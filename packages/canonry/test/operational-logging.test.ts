@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
-import { createClient, migrate, OperationalLogStore } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { OperationalLogStore } from '@canonry/canonry-db'
 import { addLogListener, createLogger } from '../src/logger.js'
 
 describe('operational logging', () => {
@@ -61,8 +62,7 @@ describe('OperationalLogStore', () => {
   test('saves which provider a sweep failure came from on the server capture path', () => {
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    const db = createClient(':memory:')
-    migrate(db)
+    const db = createTestDatabase()
     onTestFinished(() => db.$client.close())
     const store = new OperationalLogStore(db)
     const stop = addLogListener(entry => store.append(entry))
@@ -80,8 +80,7 @@ describe('OperationalLogStore', () => {
 
 
   test('filters before pagination, bounds retention, and rejects stale cursors', () => {
-    const db = createClient(':memory:')
-    migrate(db)
+    const db = createTestDatabase()
     onTestFinished(() => db.$client.close())
     const buffer = new OperationalLogStore(db, { maxEntries: 2, now: () => new Date('2026-09-11T00:00:03.000Z'), retention: 'process' })
     buffer.append({ ts: '2026-09-11T00:00:00.000Z', level: 'info', module: 'Runner', action: 'run.start', runId: 'run_1', projectId: 'project_1', msg: 'not for API', query: 'never expose this' })

@@ -1,4 +1,4 @@
-import { and, count, eq, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { and, count, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import {
   adsConnections,
   auditLog,
@@ -17,7 +17,8 @@ import {
   querySnapshots,
   researchRuns,
   runs,
-  schedules,
+  seoProfiles,
+  allSchedules as schedules,
   trafficSources,
   type DatabaseClient,
 } from '@canonry/canonry-db'
@@ -108,13 +109,14 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
   const backlinkSources = total(db.select({ value: count() }).from(
     db.selectDistinct({ projectId: backlinkSummaries.projectId, source: backlinkSummaries.source }).from(backlinkSummaries).as('backlink_sources'),
   ))
+  const seoProfilesCount = total(db.select({ value: count() }).from(seoProfiles))
 
   const counts: InstallStateProperties['counts'] = {
     projects: total(db.select({ value: count() }).from(projects)),
     queries: total(db.select({ value: count() }).from(queries)),
     competitors: total(db.select({ value: count() }).from(competitors)),
     locations: total(db.select({ value: sql<number>`coalesce(sum(json_array_length(${projects.locations})), 0)` }).from(projects)),
-    schedules: total(db.select({ value: count() }).from(schedules).where(eq(schedules.enabled, true))),
+    schedules: total(db.select({ value: count() }).from(schedules).where(or(eq(schedules.enabled, true), eq(schedules.integrationEnabled, true)))),
     webhooks,
     agentWebhooks,
     trafficSources: trafficByType.reduce((sum, row) => sum + whole(row.value), 0),
@@ -139,6 +141,7 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
   }
   if ((config.wordpress?.connections?.length ?? 0) > 0) connected.add(IntegrationNames.wordpress)
   if ((config.webAnalytics?.connections?.length ?? 0) > 0) connected.add(IntegrationNames.web_analytics)
+  if ((config.socialStats?.connections?.length ?? 0) > 0) connected.add(IntegrationNames.social_stats)
   if (backlinkSources > 0 || sources.isBacklinksInstalled()) connected.add(IntegrationNames.backlinks)
   if (webhooks > 0) connected.add(IntegrationNames.webhook)
   if (agentWebhooks > 0) connected.add(IntegrationNames.agent_webhook)
@@ -238,6 +241,7 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
     counts,
     usage24h,
     ...(Object.keys(providerCalls24h).length > 0 ? { providerCalls24h } : {}),
+    seoProfiles: seoProfilesCount,
     ...(sources.agentEnabled ? aeroSettings(config) : {}),
     uptimeBucket: bucketDuration(now - startedAt),
     ...installAttribution(),

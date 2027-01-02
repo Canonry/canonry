@@ -1,4 +1,4 @@
-import { AppError, isRateLimitError, providerRateLimited } from '@canonry/canonry-contracts'
+import { AppError, type ErrorCode, isRateLimitError, providerRateLimited } from '@canonry/canonry-contracts'
 import { GoogleAuthError } from '@canonry/canonry-integration-google'
 import { WordpressApiError } from '@canonry/canonry-integration-wordpress'
 
@@ -24,6 +24,16 @@ function upstreamStatusOf(error: Error): number | null {
   }
   const status = (error as { status?: unknown }).status
   return typeof status === 'number' ? status : null
+}
+
+/** Only unclassified client errors may forward a message. */
+function clientErrorCode(status: number): ErrorCode | null {
+  if (!(status >= 400 && status < 500)) return null
+  if (status === 401) return 'AUTH_INVALID'
+  if (status === 403) return 'FORBIDDEN'
+  if (status === 404) return 'NOT_FOUND'
+  if (status === 429) return 'QUOTA_EXCEEDED'
+  return 'VALIDATION_ERROR'
 }
 
 /**
@@ -57,21 +67,9 @@ export function errorResponseFor(error: Error): ErrorResponse {
 
   // Client errors (4xx) forward the message. A 429 that gets here is one of
   // Canonry's own limits on the caller.
-  if (httpStatus >= 400 && httpStatus < 500) {
-    return {
-      statusCode: httpStatus,
-      body: {
-        error: {
-          code: httpStatus === 401 ? 'AUTH_INVALID'
-            : httpStatus === 403 ? 'FORBIDDEN'
-            : httpStatus === 404 ? 'NOT_FOUND'
-            : httpStatus === 429 ? 'QUOTA_EXCEEDED'
-            : 'VALIDATION_ERROR',
-          message: error.message,
-        },
-      },
-      unexpected: false,
-    }
+  const code = clientErrorCode(httpStatus)
+  if (code !== null) {
+    return { statusCode: httpStatus, body: { error: { code, message: error.message } }, unexpected: false }
   }
 
   return {

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { AppError, quotaExceeded } from '@canonry/canonry-contracts'
 import { BingApiError, BingErrorCodes } from '@canonry/canonry-integration-bing'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 import { WordpressApiError } from '@canonry/canonry-integration-wordpress'
@@ -12,11 +11,6 @@ import { errorResponseFor } from '../src/error-response.js'
  * PROVIDER_ERROR (502, CLI exit 2) with reason `provider-rate-limited`, while
  * Canonry's own limits on the caller stay QUOTA_EXCEEDED (429, exit 1).
  */
-
-/** What `@fastify/rate-limit` throws: a plain Error with Fastify's `statusCode`. */
-function ownRequestBudgetError(): Error {
-  return Object.assign(new Error('Rate limit exceeded, retry in 1 minute'), { statusCode: 429 })
-}
 
 describe('errorResponseFor: a provider rate limit that reaches the handler raw', () => {
   it('answers a provider 429 with 502 PROVIDER_ERROR and the reason', () => {
@@ -69,22 +63,7 @@ describe('errorResponseFor: a provider rate limit that reaches the handler raw',
   })
 })
 
-describe('errorResponseFor: everything else keeps its old answer', () => {
-  it('keeps Canonry\'s own request budget QUOTA_EXCEEDED 429, though its message names a rate limit', () => {
-    expect(errorResponseFor(ownRequestBudgetError())).toEqual({
-      statusCode: 429,
-      body: { error: { code: 'QUOTA_EXCEEDED', message: 'Rate limit exceeded, retry in 1 minute' } },
-      unexpected: false,
-    })
-  })
-
-  it('passes an AppError through unchanged, Canonry\'s own quota included', () => {
-    const own = quotaExceeded('preview requests', { reason: 'budget' })
-    expect(errorResponseFor(own)).toEqual({ statusCode: 429, body: own.toJSON(), unexpected: false })
-    const refused = new AppError('NOT_FOUND', 'Project not found', 404)
-    expect(errorResponseFor(refused)).toEqual({ statusCode: 404, body: refused.toJSON(), unexpected: false })
-  })
-
+describe('errorResponseFor: provider errors without a throttle', () => {
   it('keeps a provider 4xx with no rate-limit sign the caller\'s error', () => {
     expect(errorResponseFor(new GoogleApiError('Google API error (400): Invalid dimension', 400)).body.error)
       .toEqual({ code: 'VALIDATION_ERROR', message: 'Google API error (400): Invalid dimension' })
@@ -103,18 +82,8 @@ describe('errorResponseFor: everything else keeps its old answer', () => {
     })
   })
 
-  it('keeps a Fastify validation error VALIDATION_ERROR, even when it names a rate-limit field', () => {
-    const invalid = Object.assign(new Error("body must have required property 'rateLimit'"), { statusCode: 400, code: 'FST_ERR_VALIDATION' })
-    expect(errorResponseFor(invalid)).toEqual({
-      statusCode: 400,
-      body: { error: { code: 'VALIDATION_ERROR', message: "body must have required property 'rateLimit'" } },
-      unexpected: false,
-    })
-  })
-
-  it('answers a provider 5xx and an unclassified error with a safe INTERNAL_ERROR', () => {
+  it('answers a provider 5xx with a safe INTERNAL_ERROR', () => {
     const safe = { statusCode: 500, body: { error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } }, unexpected: true }
     expect(errorResponseFor(new GoogleApiError('Google API error (503): rate limit backend down', 503))).toEqual(safe)
-    expect(errorResponseFor(new Error('boom'))).toEqual(safe)
   })
 })

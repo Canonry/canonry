@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, onTestFinished, test } from 'vitest'
+import { afterEach, expect, onTestFinished, test } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
@@ -8,12 +8,7 @@ import { projectDtoSchema, projectOverviewSummaryDtoSchema, whatChangedProjectIt
 import { heyClient } from '../src/api.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
-
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
 
 afterEach(() => {
   cleanup()
@@ -288,17 +283,8 @@ test('when the project list cannot load, the page is named Overview and offers a
 // A failed read retries through `pending`. The shell used to swap the page for
 // its skeleton then, and the page's remount retried at once: thousands of
 // reads a second, with the failure never on screen.
-test('a failed project list is read a bounded number of times, not in a loop', async () => {
-  const { projectReads } = await renderUnavailableOverview()
 
-  await screen.findByRole('heading', { level: 1, name: 'Overview unavailable' })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)) })
-  // The route's check and the shell's and page's mounts read it three times;
-  // the slack allows a 2s poll on a slow run. The loop read it thousands.
-  expect(projectReads()).toBeLessThan(10)
-})
-
-test('Retry keeps the failure and focus in place while the read is retried', async () => {
+test('a failed retry settles without a remount loop or loss of focus', async () => {
   const { queryClient, projectReads, holdReads, releaseReads } = await renderUnavailableOverview()
   const retry = await screen.findByRole('button', { name: 'Retry loading projects' })
   await waitFor(() => expect(queryClient.getQueryState(projectsKey)?.fetchStatus).toBe('idle'))
@@ -315,7 +301,11 @@ test('Retry keeps the failure and focus in place while the read is retried', asy
   expect(document.activeElement).toBe(retry)
 
   releaseReads()
-  await waitFor(() => expect(queryClient.getQueryState(projectsKey)?.status).toBe('error'))
+  await waitFor(() => expect(queryClient.getQueryState(projectsKey)).toMatchObject({ status: 'error', fetchStatus: 'idle' }))
+  // A remount immediately retries the failed list. Flush the query notification
+  // and require the same control to survive the pending → error transition.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(projectReads()).toBeLessThan(10)
   expect(screen.getByRole('heading', { level: 1, name: 'Overview unavailable' })).toBeTruthy()
   expect(document.activeElement).toBe(retry)
 })

@@ -74,7 +74,7 @@ export const GBP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['gbp', 'reviews', 'reply'], access: 'write',
     usage: REVIEWS_REPLY_USAGE,
-    help: 'Posts one public reply with gbp.reviews.write. From gbp reviews live, copy accountName, locationName, reviewName, updateTime, starRating and comment into a JSON file, naming the last three expectedUpdateTime, expectedStarRating and expectedComment. Add the approved reply as comment and a unique UUID as attemptId. Check gbp reviews attempt after an uncertain result. Do not resend.',
+    help: 'Posts one public reply with gbp.reviews.write. From gbp reviews live, copy accountName, locationName, reviewName, updateTime, starRating and comment into a JSON file, naming the last three expectedUpdateTime, expectedStarRating and expectedComment. If supportsReviewerMatch is true, copy reviewerName exactly into expectedReviewerName to require a match, including null. Add the approved reply as comment and a unique UUID as attemptId. Check gbp reviews attempt after an uncertain result. Do not resend.',
     redactParseErrors: true,
     options: { request: stringOption() },
     run: async input => {

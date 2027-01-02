@@ -1,11 +1,10 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { sql } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, domainClassifications, migrate, projects, queries as queriesTable } from '@canonry/canonry-db'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, domainClassifications, projects, queries as queriesTable } from '@canonry/canonry-db'
 import type { VisibilityStatsDto, VisibilityStatsShareOfVoice } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -43,16 +42,13 @@ type QueryKey = keyof typeof Q
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   queryIds: Record<QueryKey, string>
 }
 let ctx: Ctx
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-topic-observed-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   const projectId = crypto.randomUUID()
@@ -72,7 +68,7 @@ function buildCtx(): Ctx {
     queryIds[key] = crypto.randomUUID()
     db.insert(queriesTable).values({ id: queryIds[key], projectId, query: Q[key], createdAt: now }).run()
   }
-  return { app, db, tmpDir, projectId, queryIds }
+  return { app, db, projectId, queryIds }
 }
 
 function insertRun(createdAt: string): string {
@@ -128,7 +124,7 @@ const counts = (sov: VisibilityStatsShareOfVoice | undefined) => ({
   perCompetitor: sov?.perCompetitor,
 })
 
-beforeEach(async () => {
+beforeAll(async () => {
   ctx = buildCtx()
   await ctx.app.ready()
   seed()
@@ -138,10 +134,7 @@ beforeEach(async () => {
   expect((await call('PUT', '/topic-assignments', { topic: 'Urgent care', queries: [Q.urgent, Q.walkIn] })).status).toBe(200)
 })
 
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ctx)
 
 describe('topic share of voice against observed competitors', () => {
   it('measures the whole read against the three observed competitors', async () => {

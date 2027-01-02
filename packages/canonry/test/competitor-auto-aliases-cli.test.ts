@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { apiKeys, competitors, createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, competitors, measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { canonicalMeasurementPlanV2Json, measurementPlanV2Schema, type CompetitorAutoAliasDetectionDto, type CompetitorDto } from '@canonry/canonry-contracts'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
@@ -53,8 +54,7 @@ describe('competitor auto-alias CLI', () => {
 
     const dbPath = path.join(tmpDir, 'data.db')
     const configPath = path.join(tmpDir, 'config.yaml')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),
@@ -104,6 +104,7 @@ describe('competitor auto-alias CLI', () => {
     else process.env.CANONRY_CONFIG_DIR = origConfigDir
     if (origTelemetryDisabled === undefined) delete process.env.CANONRY_TELEMETRY_DISABLED
     else process.env.CANONRY_TELEMETRY_DISABLED = origTelemetryDisabled
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

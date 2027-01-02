@@ -50,6 +50,7 @@ async function main() {
     ...['src', 'public', 'index.html', 'vite.config.ts', 'build.ts', 'tsconfig.json', 'package.json'].map(file => path.join(webRoot, file)),
     ...[webRoot, repoRoot].flatMap(dir => fs.readdirSync(dir, { withFileTypes: true })
       .filter(entry => (entry.isFile() || entry.isSymbolicLink()) && /^(?:\.env|\.postcssrc|\.browserslistrc|(?:vite|postcss|tailwind|tsconfig|browserslist)[.-])/.test(entry.name))
+      .filter(entry => !/^tsconfig.*\.tsbuildinfo$/.test(entry.name))
       .map(entry => path.join(dir, entry.name))),
     ...['pnpm-lock.yaml', 'package.json', 'tsconfig.base.json', 'scripts/artifact-cache.ts', 'packages/canonry/THIRD_PARTY_NOTICES.md'].map(file => path.join(repoRoot, file)),
     ...config.configFileDependencies,

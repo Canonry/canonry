@@ -6,8 +6,9 @@ import { eq } from 'drizzle-orm'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, gbpKeywordImpressions, gbpKeywordMonthly, citedSourceDetails, competitors, createClient, migrate, projects, queries,
+  apiKeys, gbpKeywordImpressions, gbpKeywordMonthly, citedSourceDetails, competitors, projects, queries,
   querySnapshots, runs, sourceOwners, type DatabaseClient,
 } from '@canonry/canonry-db'
 import { createCanonryMcpServer } from '../src/mcp/server.js'
@@ -66,7 +67,7 @@ const requests = new WeakMap<Client, string[]>()
 async function connectEvidence(seed?: (db: DatabaseClient) => void) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-stored-evidence-'))
   const database = path.join(directory, 'test.db')
-  const db = createClient(database)
+  const db = createTestDatabase(database)
   const app = Fastify()
   onTestFinished(async () => {
     await app.close()
@@ -74,7 +75,6 @@ async function connectEvidence(seed?: (db: DatabaseClient) => void) {
     vi.unstubAllEnvs()
     fs.rmSync(directory, { recursive: true, force: true })
   })
-  migrate(db)
   seedSweeps(db)
   seed?.(db)
   const apiKey = 'cnry_stored_evidence_reader'

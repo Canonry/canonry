@@ -3,7 +3,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { buildMeasurementRunManifestV1, canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, compileMeasurementPlan, measurementPlanV2ChecksumJson, parseMeasurementRunManifestV1, RunStatuses, type LocationContext, type MeasurementPlanV2, type ProviderAdapter } from '@canonry/canonry-contracts'
 import { buildMeasurementRunManifest, queueRunIfProjectIdle } from '@canonry/canonry-api-routes'
-import { createClient, migrate, projects, queries, runs, querySnapshots, measurementPlans, measurementPlanVersions, usageCounters } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, queries, runs, querySnapshots, measurementPlans, measurementPlanVersions, usageCounters } from '@canonry/canonry-db'
 import { openrouterAdapter } from '@canonry/canonry-provider-openrouter'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { JobRunner } from '../src/job-runner.js'
@@ -39,7 +40,7 @@ test.each(['Simple', 'Advanced'] as const)('%s sweeps persist direct and multipl
       annotations: [{ type: 'url_citation', url_citation: { url: gemini ? 'https://example.com/widgets' : 'https://rival.example/widgets' } }],
     } }], usage: { prompt_tokens: 20, completion_tokens: 5, server_tool_use: { web_search_requests: 1 } } }), { status: 200 })
   }))
-  const db = createClient(':memory:'); migrate(db)
+  const db = createTestDatabase();
   try {
     const projectId = crypto.randomUUID(); const runId = crypto.randomUUID(); const queryId = crypto.randomUUID(); const now = new Date().toISOString()
     db.insert(projects).values({ id: projectId, name: 'northstar', displayName: 'Northstar', aliases: ['Northstar'], canonicalDomain: 'example.com',
@@ -90,7 +91,7 @@ test('unequal Advanced route slots fit their exact shared daily budget', async (
       content: 'Northstar sells widgets.', annotations: [{ type: 'url_citation', url_citation: { url: 'https://example.com/widgets' } }],
     } }] }), { status: 200 })
   }))
-  const db = createClient(':memory:'); migrate(db)
+  const db = createTestDatabase();
   try {
     const projectId = crypto.randomUUID(); const versionId = crypto.randomUUID(); const now = new Date().toISOString()
     const queryTexts = ['best widgets', 'widget pricing', 'widget reliability']
@@ -149,7 +150,7 @@ test.each(['Simple', 'Advanced'] as const)('%s sweeps stop calling an engine aft
     routerCalls++
     return new Response(JSON.stringify({ error: { code: 402, message: 'Insufficient credits. Add more using https://openrouter.ai/settings/credits' } }), { status: 402 })
   }))
-  const db = createClient(':memory:'); migrate(db)
+  const db = createTestDatabase();
   try {
     const projectId = crypto.randomUUID(); const runId = crypto.randomUUID(); const now = new Date().toISOString()
     const providers = ['gemini', route]

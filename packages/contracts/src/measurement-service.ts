@@ -228,13 +228,19 @@ export const measurementExpectedSlotV1Schema = z.object({
 }).strict()
 export type MeasurementExpectedSlotV1 = z.infer<typeof measurementExpectedSlotV1Schema>
 
+// Execution IDs and provider names may themselves contain delimiters.
+// Manifests, recorded answers and fill jobs must agree on slot identity.
+export function measurementSlotKey(executionId: string, provider: string): string {
+  return JSON.stringify([executionId.trim(), provider.trim().toLocaleLowerCase('en')])
+}
+
 export const measurementRunManifestV1Schema = z.object({
   schemaVersion: z.literal(1),
   expectedSlots: z.array(measurementExpectedSlotV1Schema),
 }).strict().superRefine((value, ctx) => {
   const seen = new Set<string>()
   for (const [index, slot] of value.expectedSlots.entries()) {
-    const identity = [slot.executionId, slot.provider].join('\u0000')
+    const identity = measurementSlotKey(slot.executionId, slot.provider)
     if (seen.has(identity)) {
       ctx.addIssue({ code: 'custom', path: ['expectedSlots', index], message: 'Duplicate expected provider slot' })
     }

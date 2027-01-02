@@ -126,7 +126,7 @@ export async function createDemoHttpServer(options: {
   /** Proxies whose X-Forwarded-For names the visitor. Defaults to loopback. */
   trustProxy?: readonly string[]
   /** Read-only synthetic stores, never callbacks that invoke providers. */
-  readOptions?: Pick<ApiRoutesOptions, 'googleConnectionStore' | 'googleStateSecret' | 'googleMarketingCredentialStore' | 'bingConnectionStore' | 'ga4CredentialStore' | 'getBacklinksStatus' | 'listCachedReleases' | 'assessConversionTrackingIntegrity'>
+  readOptions?: Pick<ApiRoutesOptions, 'googleConnectionStore' | 'googleStateSecret' | 'journeyKeySecret' | 'googleMarketingCredentialStore' | 'bingConnectionStore' | 'ga4CredentialStore' | 'getBacklinksStatus' | 'listCachedReleases' | 'assessConversionTrackingIntegrity'>
   /** Scripted Aero turns per project name, built from the seeded rows. Never a live agent. */
   aeroPreviews?: ReadonlyMap<string, AeroPreviewResponse>
   /** Runs before each allowed API read, to keep clock-relative sample rows current. */

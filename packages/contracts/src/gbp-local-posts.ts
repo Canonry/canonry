@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 export const GBP_POSTS_WRITE_SCOPE = 'gbp.posts.write'
 export const GBP_REVIEWS_WRITE_SCOPE = 'gbp.reviews.write'
+export const GBP_REVIEWER_MATCH_HEADER = 'x-canonry-reviewer-match'
 export const GBP_LIVE_READ_SCOPE = 'gbp.read'
 export const gbpAccountNameSchema = z
   .string()
@@ -96,6 +97,7 @@ export const gbpLiveReviewsSchema = z.object({
   profileUrl: publicUrl.nullable(),
   checkedAt: z.string().datetime(),
   complete: z.literal(true),
+  supportsReviewerMatch: z.literal(true).optional(),
   reviews: z.array(
     z.object({
       reviewName: z.string(),
@@ -124,6 +126,8 @@ export const gbpReviewReplyRequestSchema = z.object({
   expectedUpdateTime: z.string().datetime(),
   expectedStarRating: z.number().int().min(1).max(5),
   expectedComment: z.string().nullable(),
+  // Omission preserves older requests. Explicit null binds an unnamed reviewer.
+  expectedReviewerName: z.string().nullable().optional(),
   comment: gbpReplyCommentSchema,
   attemptId: z.string().uuid(),
 }).strict().refine(

@@ -8,6 +8,8 @@ export interface BingSite {
    * undefined, which made every doctor "site-access" check fail.
    */
   IsVerified?: boolean
+  /** The code Bing gives the account to verify its sites with: one per account, the same on every site. */
+  AuthenticationCode?: string
 }
 
 export interface BingUrlInfo {
@@ -270,6 +272,8 @@ export const BingErrorCodes = {
   NotAuthorized: 14,
   UnexpectedState: 15,
   Deprecated: 16,
+  /** Not in the published enum: what Bing answers an access token it does not accept with. */
+  InvalidToken: 18,
 } as const
 
 /**
@@ -289,6 +293,14 @@ export const BING_THROTTLE_ERROR_CODES = new Set<number>([BingErrorCodes.Throttl
  * them, so a later attempt may succeed.
  */
 export const BING_SERVER_FAULT_ERROR_CODES = new Set<number>([BingErrorCodes.InternalError, BingErrorCodes.UnknownError])
+
+function isBingThrottle(status: number, code: number | null): boolean {
+  return status === 429 || (code !== null && BING_THROTTLE_ERROR_CODES.has(code))
+}
+
+function isBingServerFault(status: number, code: number | null): boolean {
+  return status >= 500 || (code !== null && BING_SERVER_FAULT_ERROR_CODES.has(code))
+}
 
 export class BingApiError extends Error {
   public status: number
@@ -312,6 +324,8 @@ export class BingApiError extends Error {
   public readonly headers: { 'retry-after': string } | undefined
   /** Retries actually made by the HTTP client; zero when refused locally. */
   public retryCount = 0
+  /** False when the call itself never left, because the sign-in it needed could not be renewed. */
+  public wasSent = true
 
   constructor(message: string, status: number, bingErrorCode: number | null = null, retryAfter?: string | null) {
     super(message)
@@ -320,7 +334,7 @@ export class BingApiError extends Error {
     this.bingErrorCode = bingErrorCode
     this.headers = retryAfter == null ? undefined : { 'retry-after': retryAfter }
     // 429 is rate limiting by definition; Bing's own codes cover the 400 form.
-    this.isThrottle = status === 429 || (bingErrorCode != null && BING_THROTTLE_ERROR_CODES.has(bingErrorCode))
-    this.isServerFault = status >= 500 || (bingErrorCode != null && BING_SERVER_FAULT_ERROR_CODES.has(bingErrorCode))
+    this.isThrottle = isBingThrottle(status, bingErrorCode)
+    this.isServerFault = isBingServerFault(status, bingErrorCode)
   }
 }

@@ -20,6 +20,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | --- | --- | --- | --- |
 | [`CODEMAP.md`](CODEMAP.md) | current | engineers, agents | Key app and package files and where to start common changes |
 | [`architecture.md`](architecture.md) | current | operators, engineers | Server components, query execution, run states and follow-up work |
+| [`database-scheduler-architecture.md`](database-scheduler-architecture.md) | engineering proposal | engineers | SQLite contention, scheduler recovery and a durable handoff pilot |
 | [`data-model.md`](data-model.md) | current | engineers | Relationship diagrams, table groups and JSON column shapes |
 | [`deployment.md`](deployment.md) | current | operators | Current deployment and runtime guidance |
 | [`aero-evaluation.md`](aero-evaluation.md) | current | contributors | Analyst replay tests and offline evaluation of captured native turns |
@@ -28,6 +29,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`mcp.md`](mcp.md) | current | operators, agent users, contributors | Stdio and hosted HTTP MCP setup, authentication, tool discovery, and access limits |
 | [`chatgpt-sign-in.md`](chatgpt-sign-in.md) | current | operators | Sign in with ChatGPT for invited people, invitations, and Aero on a person's own ChatGPT plan |
 | [`mcp-gateway-contract.md`](mcp-gateway-contract.md) | current | gateway engineers | Instance OAuth, identity, stored-read policy, modern/legacy transport, and synthetic integration contract |
+| [`../apps/connect/README.md`](../apps/connect/README.md) | implementation | operators, reviewers | Google and Bing sign-in service for installs without their own app: routes, settings, deployment |
 | [`../apps/mcp-gateway/README.md`](../apps/mcp-gateway/README.md) | implementation | operators, reviewers | Independent remote MCP gateway, encrypted routing/auth state, deployment and synthetic review procedure |
 | [`seo-data.md`](seo-data.md) | current | operators, developers | Provider-neutral SEO profiles, explicit refreshes, stored evidence and host-only financial controls |
 | [`report-retirement.md`](report-retirement.md) | current | operators, agents | Alternatives to the retired Report commands in Canonry 7 |
@@ -51,9 +53,10 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`providers/local.md`](providers/local.md) | current | engineers | Local provider behavior and constraints |
 | [`providers/perplexity.md`](providers/perplexity.md) | current | engineers | Perplexity provider behavior and constraints |
 | [`google-search-console-setup.md`](google-search-console-setup.md) | current | operators | Google Search Console OAuth setup and usage |
-| [`bing-webmaster-setup.md`](bing-webmaster-setup.md) | current | operators | Bing Webmaster Tools credentials and usage |
-| [`google-analytics-setup.md`](google-analytics-setup.md) | current | operators | Google Analytics 4 service account setup and usage |
+| [`bing-webmaster-setup.md`](bing-webmaster-setup.md) | current | operators | Bing Webmaster Tools setup with an API key or a sign-in, and usage |
+| [`google-analytics-setup.md`](google-analytics-setup.md) | current | operators | Google Analytics 4 setup with Google sign-in or a service account, and usage |
 | [`web-analytics.md`](web-analytics.md) | current | operators, engineers | Web analytics layer: AI-referral counts from a site's own analytics tool, privacy rules, adding a provider |
+| [`social-stats.md`](social-stats.md) | current | operators | Your own social posts and their numbers over time: connect a Facebook Page, sync, read |
 | [`web-analytics/amplitude.md`](web-analytics/amplitude.md) | current | operators | Amplitude setup: keys, region, tracked events, query plan and limits |
 | [`webflow-setup.md`](webflow-setup.md) | current | operators | Connect Webflow, collect SEO evidence, and release staged CMS items |
 | [`webflow-onboarding.md`](webflow-onboarding.md) | current | operators | Preview a Webflow collection schema and apply a blog mapping |

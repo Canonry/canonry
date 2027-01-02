@@ -30,7 +30,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { createClient, migrate, agentMemory, agentSessions, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentMemory, agentSessions, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { AGENT_PROVIDER_IDS, AppError } from '@canonry/canonry-contracts'
 import type { AuthPrincipal } from '@canonry/canonry-api-routes'
 import { registerAgentRoutes } from '../src/agent/agent-routes.js'
@@ -139,8 +140,7 @@ describe('Aero model identity is administrator-only', () => {
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-agent-identity-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const now = new Date().toISOString()
     db.insert(projects).values({
       id: 'proj_acme',

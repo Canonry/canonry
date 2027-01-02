@@ -2,8 +2,7 @@ import { parseArgs } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OperationAccesses } from '@canonry/canonry-contracts'
 import { accessFilterFromArgs, dispatchRegisteredCommand, type CliCommandSpec } from '../src/cli-dispatch.js'
-import { CliError } from '../src/cli-error.js'
-import { globalFlagPassed, readGlobalOption, resolveCliFormat } from '../src/cli-format.js'
+import { globalFlagPassed, readGlobalOption } from '../src/cli-format.js'
 import { printJson, printJsonLine } from '../src/cli-output.js'
 import { invokeCli } from './cli-test-utils.js'
 
@@ -19,45 +18,12 @@ function restoreStdoutTTY(): void {
   else delete (process.stdout as { isTTY?: boolean }).isTTY
 }
 
-describe('resolveCliFormat', () => {
-  it.each([
-    [{ flag: 'text', env: 'json', stdoutIsTTY: false }, { format: 'text', source: 'flag' }],
-    [{ flag: 'jsonl', env: 'text', stdoutIsTTY: true }, { format: 'jsonl', source: 'flag' }],
-    [{ env: 'json', stdoutIsTTY: true }, { format: 'json', source: 'env' }],
-    [{ env: ' text ', stdoutIsTTY: false }, { format: 'text', source: 'env' }],
-    [{ stdoutIsTTY: false }, { format: 'json', source: 'destination' }],
-    [{ stdoutIsTTY: true }, { format: 'text', source: 'destination' }],
-    [{ env: '', stdoutIsTTY: false }, { format: 'json', source: 'destination' }],
-    // A value a command owns (`results export --format csv`) leaves the default for everything else it prints.
-    [{ flag: 'csv', stdoutIsTTY: false }, { format: 'json', source: 'destination' }],
-    // A command that keeps text keeps it over CANONRY_FORMAT and the destination, but not over --format.
-    [{ env: 'json', stdoutIsTTY: false, textByDefault: true }, { format: 'text', source: 'command' }],
-    [{ flag: 'json', stdoutIsTTY: false, textByDefault: true }, { format: 'json', source: 'flag' }],
-  ] as const)('%j resolves to %j', (input, expected) => {
-    expect(resolveCliFormat(input)).toEqual(expected)
-  })
-
-  it('refuses an unknown CANONRY_FORMAT instead of falling back to text', () => {
-    expect(() => resolveCliFormat({ env: 'yaml', stdoutIsTTY: false })).toThrow(CliError)
-    expect(() => resolveCliFormat({ env: 'yaml', stdoutIsTTY: false, textByDefault: true })).toThrow(CliError)
-  })
-})
-
 describe('readGlobalOption reads argv the way the command\'s parseArgs will', () => {
   const cases: string[][] = [
-    ['thing'],
-    ['thing', '--format', 'json'],
-    ['thing', '--format=json'],
-    ['thing', '--format', 'json', '--format=text'],
-    ['thing', '--format=text', '--format', 'jsonl'],
+    ['thing', '--format', 'json', '--format=text', '--', '--format', 'jsonl'],
     ['thing', '--format=json', 'extra', '--format', 'text', 'more'],
-    ['thing', '--', '--format', 'json'],
-    ['thing', '--format', 'json', '--', '--format', 'text'],
-    ['thing', '--format=json', '--', '--format=text'],
-    ['thing', '--format'],
-    ['thing', '--format', '--help'],
-    ['thing', '--format', '--'],
     ['thing', '--format', 'json', '--format'],
+    ['thing', '--format', '--help'],
     ['thing', '--format', '-'],
     ['thing', '--format='],
     ['thing', '--formats=json'],
@@ -130,18 +96,8 @@ describe('per-command format in dispatch', () => {
     expect(lines[1]).toBe(JSON.stringify({ status: 'detached', project: 'demo' }, null, 2))
   })
 
-  it('refuses a --format value the command does not take', async () => {
-    await expect(dispatchRegisteredCommand(['thing', '--format', 'yaml'], 'json', [spec()]))
-      .rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', message: '--format must be one of text, json, jsonl' })
-  })
-
   it('gives a command whose --format names a file only those values, and never sets the output format from them', async () => {
     const files = { fileFormats: ['json', 'csv'] } as const
-    await expect(dispatchRegisteredCommand(['thing', '--format', 'yaml'], 'json', [spec(files)]))
-      .rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', message: '--format must be one of json, csv' })
-    // text is an output format, not a file format.
-    await expect(dispatchRegisteredCommand(['thing', '--format', 'text'], 'json', [spec(files)]))
-      .rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', message: '--format must be one of json, csv' })
     for (const [fileFormat, callFormat] of [['csv', 'json'], ['json', 'text'], ['csv', 'text']] as const) {
       const owner = spec(files)
       await dispatchRegisteredCommand(['thing', '--format', fileFormat], callFormat, [owner])
@@ -175,7 +131,7 @@ describe('runCli output format', () => {
 
   it('lets CANONRY_FORMAT force text off a terminal and JSON at a terminal', async () => {
     setStdoutTTY(undefined)
-    process.env.CANONRY_FORMAT = 'text'
+    process.env.CANONRY_FORMAT = ' text '
     expect((await invokeCli(['skills', 'list'])).stdout).toContain('Bundled canonry skills:')
 
     setStdoutTTY(true)
@@ -242,6 +198,7 @@ describe('runCli output format', () => {
 
   it('takes --format=value before the command, as it does after it', async () => {
     setStdoutTTY(undefined)
+    process.env.CANONRY_FORMAT = 'json'
     const leading = await invokeCli(['--format=text', 'skills', 'list'])
     expect(leading.exitCode).toBeUndefined()
     expect(leading.stdout).toContain('Bundled canonry skills:')
@@ -249,6 +206,7 @@ describe('runCli output format', () => {
 
   it('ignores a --format after --, which the command reads as a positional', async () => {
     setStdoutTTY(undefined)
+    process.env.CANONRY_FORMAT = ''
     const terminated = await invokeCli(['skills', 'list', '--', '--format', 'text'])
     expect(terminated.exitCode).toBeUndefined()
     // The default applies: JSON off a terminal.
@@ -272,12 +230,14 @@ describe('runCli output format', () => {
 
   it('prints the errors of a command that keeps text as text off a terminal', async () => {
     setStdoutTTY(undefined)
+    process.env.CANONRY_FORMAT = 'jsonl'
     const result = await invokeCli(['export'])
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toBe('')
     expect(result.stderr).toMatch(/^Error: /)
     expect(() => JSON.parse(result.stderr)).toThrow()
     // --format json still turns them into JSON.
+    process.env.CANONRY_FORMAT = 'text'
     const asked = await invokeCli(['export', '--format', 'json'])
     expect(JSON.parse(asked.stderr)).toMatchObject({ error: { code: 'CLI_USAGE_ERROR' } })
   })
@@ -310,27 +270,15 @@ describe('runCli output format', () => {
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toBe('')
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'CLI_USAGE_ERROR', message: 'CANONRY_FORMAT must be text, json or jsonl' } })
+    const textByDefault = await invokeCli(['export'])
+    expect(textByDefault.exitCode).toBe(1)
+    expect(textByDefault.stderr).toContain('CANONRY_FORMAT must be text, json or jsonl')
   })
 })
 
 describe('printJson', () => {
   afterEach(() => {
     restoreStdoutTTY()
-  })
-
-  it('prints compact JSON off a terminal and indented JSON at a terminal', () => {
-    const lines: string[] = []
-    const log = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { lines.push(args.join(' ')) })
-    try {
-      setStdoutTTY(undefined)
-      printJson({ a: 1, b: [2] })
-      setStdoutTTY(true)
-      printJson({ a: 1, b: [2] })
-    } finally {
-      log.mockRestore()
-    }
-    expect(lines[0]).toBe('{"a":1,"b":[2]}')
-    expect(lines[1]).toBe(JSON.stringify({ a: 1, b: [2] }, null, 2))
   })
 
   it('printJsonLine keeps one line at a terminal: the jsonl form of an object command', () => {

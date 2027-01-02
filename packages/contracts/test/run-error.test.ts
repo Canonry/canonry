@@ -56,12 +56,14 @@ describe('buildProviderRunError', () => {
     })}`
     const stored = buildProviderRunError(new Map([
       ['gemini', geminiRateLimit],
+      ['__proto__', geminiRateLimit],
       ['openai', '[provider-openai] 429 You exceeded your current quota, please check your plan and billing details.'],
     ])).providers!
     // The stored message drops RESOURCE_EXHAUSTED, the one marker that makes
     // this a rate limit and not an exhausted account.
     expect(stored.gemini).toMatchObject({ message: 'You exceeded your current quota, please check your plan and billing details.', code: 'RATE_LIMITED' })
     expect(stored.openai).toMatchObject({ code: 'PROVIDER_BILLING' })
+    expect(Object.hasOwn(stored, '__proto__')).toBe(true)
   })
 })
 
@@ -88,10 +90,12 @@ describe('parseRunError back-compat', () => {
     // Before this PR, runs.error was written as JSON.stringify(Object.fromEntries(providerErrors))
     // where providerErrors held strings like "[provider-gemini] {"error":{...}}".
     const legacy = JSON.stringify({
+      ['__proto__']: 'request timed out',
       gemini: '[provider-gemini] {"error":{"code":400,"message":"API key not valid"}}',
     })
     expect(parseRunError(legacy)).toEqual({
       providers: {
+        ['__proto__']: { message: 'request timed out' },
         gemini: { message: 'API key not valid', raw: { error: { code: 400, message: 'API key not valid' } } },
       },
     })
@@ -148,10 +152,10 @@ describe('withSkippedProviders', () => {
 
   it('adds a skipped entry with the account code, replacing any other entry for that provider', () => {
     // A restart or a gap count can name a provider the run never called.
-    const error = buildRunErrorFromMessages([['openai', 'Server restarted while run was in progress'], ['gemini', 'timeout']])
+    const error = buildRunErrorFromMessages([['openai', 'Server restarted while run was in progress'], ['__proto__', 'timeout']])
     expect(withSkippedProviders(error, { openai: streak })).toEqual({
       providers: {
-        gemini: { message: 'timeout' },
+        ['__proto__']: { message: 'timeout' },
         openai: {
           message: 'Not called: openai failed on its account (PROVIDER_AUTH) in each of its last 10 runs. '
             + 'It is called again after 2026-10-08T09:00:00.000Z, or as soon as a new key, model or endpoint is saved for it '

@@ -10,15 +10,14 @@ import { createAppRouter } from '../src/router/router.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { heyClient } from '../src/api.js'
 import { getApiV1ProjectsQueryKey } from '@canonry/canonry-api-client/react-query'
-import { preloadAllLazyRoutes, routeTree } from '../src/router/routes.js'
+import { routeTree } from '../src/router/routes.js'
+import { preloadSetupShell } from './preload-setup-shell.js'
 import { createQueryClient } from '../src/queries/query-client.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 afterEach(cleanup)
 
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
+beforeAll(preloadSetupShell)
 
 const projectsCacheKey = getApiV1ProjectsQueryKey({ client: heyClient })
 
@@ -533,7 +532,7 @@ test('back/forward navigation works via router history', async () => {
     await router.navigate({ to: '/settings' })
   })
   await waitFor(() => {
-    expect(container.innerHTML).toMatch(/Connections and answer engines/)
+    expect(container.innerHTML).toMatch(/Dashboard password|Service health/)
   })
 
   // Go back to /runs

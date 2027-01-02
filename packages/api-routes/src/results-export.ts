@@ -62,17 +62,17 @@ const CSV_COLUMNS = [
   'wrong_subject_target_keys_json',
 ] as const
 
-function parseFormat(value: string | undefined): ResultsExportFormat {
+function parseFormat(value: string | undefined): ResultsExportFormat | null {
   if (value === undefined || value === '' || value === 'json') return 'json'
   if (value === 'csv') return 'csv'
-  throw validationError('"format" must be "json" or "csv"')
+  return null
 }
 
-function parseBoolean(value: string | undefined, name: string): boolean {
+function parseIncludeProbes(value: string | undefined): boolean | null {
   if (value === undefined || value === '') return false
   if (value === 'true' || value === '1') return true
   if (value === 'false' || value === '0') return false
-  throw validationError(`"${name}" must be "true" or "false"`)
+  return null
 }
 
 function parseDateBounds(since: string | undefined, until: string | undefined): {
@@ -157,7 +157,7 @@ export function renderResultsExportCsv(report: ResultsExportDto): string {
 }
 
 function filenameFor(projectName: string, format: ResultsExportFormat): string {
-  const safeName = projectName.replace(/[^\w.-]+/gi, '_') || 'project'
+  const safeName = projectName.replace(/[^\w.-]+/g, '_') || 'project'
   const date = new Date().toISOString().slice(0, 10)
   return `canonry-results-${safeName}-${date}.${format}`
 }
@@ -169,7 +169,9 @@ export async function resultsExportRoutes(app: FastifyInstance) {
   }>('/projects/:name/results/export', async (request, reply) => withFeatureOutcome(app, { feature: 'exports', operation: 'export' }, async (settle) => {
     const project = resolveProject(app.db, request.params.name)
     const format = parseFormat(request.query.format)
-    const includeProbes = parseBoolean(request.query.includeProbes, 'includeProbes')
+    if (format === null) throw validationError('"format" must be "json" or "csv"')
+    const includeProbes = parseIncludeProbes(request.query.includeProbes)
+    if (includeProbes === null) throw validationError('"includeProbes" must be "true" or "false"')
     const { sinceIso, untilIso } = parseDateBounds(request.query.since, request.query.until)
 
     const conditions = [

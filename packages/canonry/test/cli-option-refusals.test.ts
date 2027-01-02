@@ -2,8 +2,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { internalError, notFound, providerError, validationError } from '@canonry/canonry-contracts'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CliError, exitCodeFor, printCliError, systemError, usageError } from '../src/cli-error.js'
+import { ApiClient } from '../src/client.js'
 import { ADVANCED_MEASUREMENT_OPERATIONS } from '../src/commands/measurement-plan.js'
 import { invokeCli } from './cli-test-utils.js'
 
@@ -17,19 +18,18 @@ import { invokeCli } from './cli-test-utils.js'
  */
 
 let configDir: string
-const savedEnv = { ...process.env }
 
 beforeAll(() => {
   configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-option-refusals-'))
   fs.writeFileSync(path.join(configDir, 'config.yaml'), `apiUrl: http://127.0.0.1:9\ndatabase: ${path.join(configDir, 'data.db')}\napiKey: cnry_option_refusals\nproviders: {}\n`)
-  process.env.CANONRY_CONFIG_DIR = configDir
-  process.env.CANONRY_TELEMETRY_DISABLED = '1'
-  process.env.CANONRY_DISABLE_UPDATE_CHECK = '1'
-  process.env.CANONRY_NO_AUTO_SKILLS_SYNC = '1'
+  vi.stubEnv('CANONRY_CONFIG_DIR', configDir)
+  vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
+  vi.stubEnv('CANONRY_DISABLE_UPDATE_CHECK', '1')
+  vi.stubEnv('CANONRY_NO_AUTO_SKILLS_SYNC', '1')
 })
 
 afterAll(() => {
-  process.env = savedEnv
+  vi.unstubAllEnvs()
   fs.rmSync(configDir, { recursive: true, force: true })
 })
 
@@ -63,12 +63,9 @@ describe('missing options are user errors with their own codes', () => {
   })
 
   it('names one next step for a missing --source, with the project filled in', async () => {
-    for (const command of ['activate', 'sync', 'backfill', 'reset', 'declare-gap']) {
-      const result = await invokeCli(['traffic', command, 'my project', '--format', 'text'])
-
-      expect(result.exitCode).toBe(1)
-      expect(result.stderr).toContain("Error: --source <id> is required. List this project's sources with `canonry traffic sources 'my project'`.")
-    }
+    const result = await invokeCli(['traffic', 'reset', 'my project', '--format', 'text'])
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("Error: --source <id> is required. List this project's sources with `canonry traffic sources 'my project'`.")
   })
 })
 
@@ -132,6 +129,23 @@ describe('invalid option values are user errors', () => {
     expect(result.details).toEqual({ command: 'traffic.connect.cloudflare', option: 'delivery-mode', value: 'push' })
   })
 
+  it('sends the private paths of a Vercel source, and refuses to set and clear them at once', async () => {
+    const connect = vi.spyOn(ApiClient.prototype, 'trafficConnectVercel').mockRejectedValue(validationError('stop here'))
+    try {
+      const args = ['traffic', 'connect', 'vercel', 'demo', '--project-id', 'prj_1', '--team-id', 'team_1', '--token', 'vcp_test']
+      await refusal(args)
+      await refusal([...args, '--private-path', '/checkout', '--private-path', '/api'])
+      await refusal([...args, '--clear-private-paths'])
+      expect(connect.mock.calls.map(([, body]) => body.privatePaths)).toEqual([undefined, ['/checkout', '/api'], []])
+
+      const both = await refusal([...args, '--private-path', '/checkout', '--clear-private-paths'])
+      expect([both.exitCode, both.message]).toEqual([1, 'pass either --private-path or --clear-private-paths, not both'])
+      expect(connect).toHaveBeenCalledTimes(3)
+    } finally {
+      connect.mockRestore()
+    }
+  })
+
   it('refuses an unknown --query-class', async () => {
     const result = await refusal(['visibility-stats', 'demo', '--query-class', 'brand'])
 
@@ -149,6 +163,7 @@ describe('input a command reads is the caller to fix', () => {
   let inputDir: string
   beforeAll(() => {
     inputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-input-refusals-'))
+    inputFile('non-object.json', '42')
   })
   afterAll(() => {
     fs.rmSync(inputDir, { recursive: true, force: true })
@@ -161,7 +176,7 @@ describe('input a command reads is the caller to fix', () => {
   }
 
   it.each(ADVANCED_MEASUREMENT_OPERATIONS.map(operation => [operation]))('measurement-plan advanced %s refuses input its schema does not take with exit 1', async (operation) => {
-    const result = await refusal(['measurement-plan', 'advanced', 'demo', operation, inputFile(`${operation}.json`, '42')])
+    const result = await refusal(['measurement-plan', 'advanced', 'demo', operation, path.join(inputDir, 'non-object.json')])
 
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toBe('')

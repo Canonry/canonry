@@ -1,34 +1,22 @@
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { mockWebhookDelivery } from './helpers/mock-webhook-delivery.js'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { deliverWebhook } from '@canonry/canonry-api-routes'
-import { createClient, migrate, notifications, projects, trafficSources, unrecognizedAgentEventsHourly, unrecognizedAgentNotifyState } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { notifications, projects, trafficSources, unrecognizedAgentEventsHourly, unrecognizedAgentNotifyState } from '@canonry/canonry-db'
 import type { UnrecognizedAgentWebhookPayload } from '@canonry/canonry-contracts'
 import { Notifier } from '../src/notifier.js'
 
 // Keep the dispatcher, payload assembly and SQLite state real; replace only
 // destination lookup and the external HTTP delivery boundary.
-vi.mock('@canonry/canonry-api-routes', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-api-routes')>()
-  return {
-    ...actual,
-    resolveWebhookTarget: vi.fn(async (url: string) => ({
-      ok: true,
-      target: { url: new URL(url), address: '203.0.113.1', family: 4 },
-    })),
-    deliverWebhook: vi.fn(),
-  }
-})
+mockWebhookDelivery()
 
-beforeEach(() => {
-  vi.mocked(deliverWebhook).mockReset().mockResolvedValue({ status: 204, error: null })
-})
 afterEach(() => vi.useRealTimers())
 
 const NOW = Date.parse('2026-10-31T12:00:00.000Z')
 const hoursAgo = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString()
 
 function harness(events: string[] = ['traffic.agent.discovered'], { recordedSince = 8 * 24 }: { recordedSince?: number | null } = {}) {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   onTestFinished(() => db.$client.close())
   const created = new Date(NOW).toISOString()
   db.insert(projects).values({

@@ -1,4 +1,4 @@
-import { AppError, parseWindowIn, resolveDateRange } from '@canonry/canonry-contracts'
+import { AppError, parseDecimalInteger, parseWindowIn, resolveDateRange } from '@canonry/canonry-contracts'
 import type { ParseArgsOptionsConfig } from 'node:util'
 import type { CliCommandInput, CliValues } from './cli-dispatch.js'
 import { usageError } from './cli-error.js'
@@ -94,18 +94,21 @@ export function parsePageOption(
   return parsed
 }
 
+export function positiveIntegerFlag(value: string, message: string, maximum = Number.MAX_SAFE_INTEGER): number {
+  const parsed = parseDecimalInteger(value)
+  if (parsed !== null && parsed >= 1 && parsed <= maximum) return parsed
+  throw usageError(message)
+}
+
 export function parseIntegerOption(
   input: CliCommandInput,
   key: string,
   config: { message: string; usage: string; command: string },
 ): number | undefined {
   const value = getString(input.values, key)
-  if (!value) return undefined
-
-  const parsed = Number.parseInt(value, 10)
-  if (!Number.isNaN(parsed)) {
-    return parsed
-  }
+  if (value === undefined) return undefined
+  const parsed = parseDecimalInteger(value)
+  if (parsed !== null) return parsed
 
   throw usageError(`Error: ${config.message}\nUsage: ${config.usage}`, {
     message: config.message,

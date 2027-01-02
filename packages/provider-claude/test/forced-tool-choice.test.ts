@@ -1,15 +1,11 @@
 import { describe, test, expect, vi, afterEach } from 'vitest'
-import { RetrievalContracts } from '@canonry/canonry-contracts'
 
 import { claudeAdapter } from '../src/adapter.js'
 import {
   CLAUDE_MODELS_REJECTING_FORCED_TOOL_CHOICE,
   CLAUDE_RETRIEVAL_CONTRACT,
   claudeModelRejectsForcedToolChoice,
-  claudeRetrievalContractForModel,
   executeTrackedQuery,
-  normalizeResult,
-  validateConfig,
 } from '../src/normalize.js'
 
 // Anthropic documents that Claude Fable 5.2, Claude Mythos 5.2, Claude Opus
@@ -75,31 +71,11 @@ function captureRequest(content: unknown[]): () => Record<string, unknown> {
   return () => sent
 }
 
-const searchCall = {
-  type: 'server_tool_use',
-  id: 'srvtoolu_1',
-  name: 'web_search',
-  input: { query: 'commercial roof restoration' },
-}
-const searchResult = {
-  type: 'web_search_tool_result',
-  tool_use_id: 'srvtoolu_1',
-  content: [{ type: 'web_search_result', url: 'https://roofingcontractor.example/guide', title: 'Guide' }],
-}
 const SEARCHED = [
-  searchCall,
-  searchResult,
+  { type: 'server_tool_use', name: 'web_search', input: { query: 'commercial roof restoration' } },
   {
-    type: 'text',
-    text: 'Restoration coats an existing roof.',
-    citations: [
-      {
-        type: 'web_search_result_location',
-        url: 'https://roofingcontractor.example/guide',
-        title: 'Guide',
-        cited_text: 'Restoration coats an existing roof',
-      },
-    ],
+    type: 'text', text: 'Restoration coats an existing roof.',
+    citations: [{ type: 'web_search_result_location', url: 'https://roofingcontractor.example/guide', title: 'Guide' }],
   },
 ]
 const UNSEARCHED = [{ type: 'text', text: 'Restoration coats an existing roof.' }]
@@ -128,43 +104,38 @@ describe('which models reject forced tool_choice', () => {
 })
 
 describe('model validation, Messages request and recorded retrieval contract', () => {
-  test.each([
-    ...REJECTS_FORCING.map(model => ({ model, rejects: true, contract: 'native-auto-v1', choice: AUTO })),
-    ...ACCEPTS_FORCING.map(model => ({ model, rejects: false, contract: 'search-required-v1', choice: FORCED })),
-  ])('$model uses $contract', async ({ model, rejects, contract, choice }) => {
-    const input = inputFor(model)
-    const config = adapterConfigFor(model)
-    expect(claudeModelRejectsForcedToolChoice(model)).toBe(rejects)
-    expect(claudeRetrievalContractForModel(model)).toBe(
-      rejects ? RetrievalContracts['native-auto-v1'] : RetrievalContracts['search-required-v1'],
-    )
-    const message = rejects
-      ? `config valid (${model} rejects forced tool_choice, so tracked queries run under ` +
-        'native-auto-v1: web_search is offered but retrieval is not guaranteed)'
-      : 'config valid'
-    const validation = { ok: true, provider: 'claude', message, model }
-    expect(validateConfig(input.config)).toEqual(validation)
-    expect(claudeAdapter.validateConfig(config)).toEqual(validation)
-    expect(claudeAdapter.modelRegistry?.validationPattern.test(model)).toBe(true)
-
-    const directRequest = captureRequest(SEARCHED)
-    const raw = await executeTrackedQuery(input)
-    expect(directRequest().tool_choice).toEqual(choice)
-    expect(raw).toMatchObject({ model, retrievalContract: contract, retrievalStatus: 'used' })
-    expect(normalizeResult(raw)).toMatchObject({
-      retrievalStatus: 'used',
-      citedDomains: ['roofingcontractor.example'],
-      searchQueries: ['commercial roof restoration'],
-    })
-
-    const adapterRequest = captureRequest(SEARCHED)
-    const result = await claudeAdapter.executeTrackedQuery(QUERY, config)
-    expect(adapterRequest().model).toBe(model)
-    expect(adapterRequest().tool_choice).toEqual(choice)
-    expect(adapterRequest().tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }])
-    expect(adapterRequest().system).toBeUndefined()
-    expect(adapterRequest().messages).toEqual([{ role: 'user', content: 'commercial roof restoration' }])
-    expect(result).toMatchObject({ model, retrievalContract: contract, retrievalStatus: 'used' })
+  // Both request policies go through the SDK in tracked-query-request.test.ts.
+  // Check every model against the public request and parser without repeating HTTP.
+  test('each model advertises, requests and records its documented search policy', () => {
+    for (const { models, contract, choice, warning } of [
+      { models: REJECTS_FORCING, contract: 'native-auto-v1', choice: AUTO, warning: true },
+      { models: ACCEPTS_FORCING, contract: 'search-required-v1', choice: FORCED, warning: false },
+    ]) {
+      for (const model of models) {
+        const config = adapterConfigFor(model)
+        const message = warning
+          ? `config valid (${model} rejects forced tool_choice, so tracked queries run under ` +
+            'native-auto-v1: web_search is offered but retrieval is not guaranteed)'
+          : 'config valid'
+        expect(claudeAdapter.validateConfig(config), model).toEqual({ ok: true, provider: 'claude', message, model })
+        expect(claudeAdapter.modelRegistry?.validationPattern.test(model), model).toBe(true)
+        const request = claudeAdapter.buildTrackedQueryRequest!(QUERY, config)
+        expect(request.body, model).toEqual({
+          model, tool_choice: choice, max_tokens: 4096,
+          tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }],
+          messages: [{ role: 'user', content: 'commercial roof restoration' }],
+        })
+        for (const observation of [
+          { content: SEARCHED, retrievalStatus: 'used', citedDomains: ['roofingcontractor.example'], searchQueries: ['commercial roof restoration'] },
+          { content: UNSEARCHED, retrievalStatus: 'not-used', citedDomains: [], searchQueries: [] },
+        ]) {
+          const { content, retrievalStatus, citedDomains, searchQueries } = observation
+          const raw = claudeAdapter.parseTrackedQueryResponse!({ content }, model)
+          expect(raw, model).toMatchObject({ model, retrievalContract: contract, retrievalStatus })
+          expect(claudeAdapter.normalizeResult(raw), model).toMatchObject({ retrievalStatus, citedDomains, searchQueries })
+        }
+      }
+    }
   })
 
   test('the unconfigured default model is still forced to search', async () => {
@@ -183,20 +154,5 @@ describe('model validation, Messages request and recorded retrieval contract', (
     expect(sent().model).toBe('claude-sonnet-4-6')
     expect(sent().tool_choice).toEqual(FORCED)
     expect(raw.retrievalContract).toBe('search-required-v1')
-  })
-})
-
-describe('retrieval detection under native-auto-v1', () => {
-  // Without the forced call Claude may answer from memory. That answer stores
-  // zero cited domains and zero mentions, exactly like a searched answer that
-  // cited nothing, so `retrievalStatus` must keep separating the two.
-  test.each(REJECTS_FORCING)('%s: an unsearched answer is marked not-used', async (model) => {
-    captureRequest(UNSEARCHED)
-    const viaAdapter = await claudeAdapter.executeTrackedQuery(QUERY, adapterConfigFor(model))
-    expect(viaAdapter.retrievalContract).toBe('native-auto-v1')
-    expect(viaAdapter.retrievalStatus).toBe('not-used')
-    const normalized = claudeAdapter.normalizeResult(viaAdapter)
-    expect(normalized.retrievalStatus).toBe('not-used')
-    expect(normalized.citedDomains).toEqual([])
   })
 })

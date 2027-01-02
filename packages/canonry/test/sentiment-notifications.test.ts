@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { deliverWebhook } from '@canonry/canonry-api-routes'
-import { createClient, migrate, notifications, projects, runs, sentimentAlertRuns, sentimentCompletionReceipts, sentimentDefinitions, sentimentJobs, sentimentSettings } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { notifications, projects, runs, sentimentAlertRuns, sentimentCompletionReceipts, sentimentDefinitions, sentimentJobs, sentimentSettings } from '@canonry/canonry-db'
 import type { SentimentUnfavorableAnswer, SentimentWebhookPayload } from '@canonry/canonry-contracts'
 import { Notifier } from '../src/notifier.js'
 
@@ -45,8 +46,7 @@ const TURNED: SentimentUnfavorableAnswer = {
 }
 
 function harness(events: string[] = ['sentiment.unfavorable']) {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   onTestFinished(() => db.$client.close())
   const created = daysAgo(30)
   db.insert(projects).values({

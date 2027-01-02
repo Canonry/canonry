@@ -1,29 +1,25 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   AppError,
   RunKinds,
   RunStatuses,
   RunTriggers,
   UserRoles,
-  formatIsoDate,
   googleAdsPerformanceDtoSchema,
   inclusiveDayCount,
-  shiftIsoCalendarDate,
   type GoogleAdsCampaignMetricDto,
   type GoogleAdsPerformanceDto,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
   googleAdsConnections,
   googleAdsRawSnapshots,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { googleMarketingRoutes } from '../src/google-marketing.js'
 
 /**
@@ -43,15 +39,12 @@ const SHA = 'a'.repeat(64)
 interface TestContext {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   /** Every provider call the route made. Must stay empty: this is a stored read. */
   liveCalls: string[]
 }
 
 function buildApp(): TestContext {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-ads-performance-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: 'project_acme', name: 'acme', displayName: 'Acme',
     canonicalDomain: 'https://acme.example', country: 'US', language: 'en',
@@ -92,7 +85,7 @@ function buildApp(): TestContext {
     },
   })
 
-  return { app, db, tmpDir, liveCalls }
+  return { app, db, liveCalls }
 }
 
 function metricRow(
@@ -219,28 +212,27 @@ function seedReferenceFixture(ctx: TestContext): void {
 async function readPerformance(ctx: TestContext, query = ''): Promise<GoogleAdsPerformanceDto> {
   const response = await ctx.app.inject({ method: 'GET', url: `/projects/acme/google-ads/performance${query}` })
   expect(response.statusCode).toBe(200)
-  const parsed = googleAdsPerformanceDtoSchema.safeParse(response.json())
+  const data = response.json<GoogleAdsPerformanceDto>()
+  const parsed = googleAdsPerformanceDtoSchema.safeParse(data)
   expect(parsed.success ? null : parsed.error.issues).toBeNull()
-  return response.json<GoogleAdsPerformanceDto>()
+  return data
 }
 
-const contexts: TestContext[] = []
-
-afterEach(async () => {
-  for (const context of contexts.splice(0)) {
-    await context.app.close()
-    fs.rmSync(context.tmpDir, { recursive: true, force: true })
-  }
-})
-
 describe('GET /projects/:name/google-ads/performance', () => {
-  it('sums the closed window exactly and derives every ratio from the finished sums', async () => {
-    const context = buildApp()
-    contexts.push(context)
+  let context: TestContext
+  beforeAll(async () => {
+    context = buildApp()
     await context.app.ready()
-    seedReferenceFixture(context)
+  })
+  useSharedRouteFixture(() => context)
+  afterEach(() => {
+    expect(context.liveCalls.splice(0)).toEqual([])
+  })
 
+  it('reconciles closed days and campaigns against unrounded totals and the prior week', async () => {
+    seedReferenceFixture(context)
     const performance = await readPerformance(context, '?window=7d')
+    expect(await readPerformance(context, '?window=7')).toEqual(performance)
 
     expect(performance.window).toBe('7d')
     expect(performance.startDate).toBe('2026-08-18')
@@ -258,21 +250,19 @@ describe('GET /projects/:name/google-ads/performance', () => {
       conversionRate: 2.5 / 20,
       costPerConversionMicros: 2_400_000,
     })
-    // Not the rounded 0.05 a display layer would show.
-    expect(performance.totals.ctr).toBeCloseTo(0.045454545454545456, 15)
-    expect(performance.totals.conversions).toBe(2.5)
-    // No provider call may happen on a stored read: a live metrics read spends
-    // the advertiser's budget.
-    expect(context.liveCalls).toEqual([])
-  })
 
-  it('densifies the daily series so it sums exactly to the totals', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
-    seedReferenceFixture(context)
-
-    const performance = await readPerformance(context, '?window=7d')
+    expect(performance.source).toMatchObject({
+      snapshotId: 'metrics-snapshot',
+      capturedAt: CAPTURED_AT,
+      customerId: '1234567890',
+      currencyCode: 'USD',
+      timeZone: 'UTC',
+      asOfDate: AS_OF_DATE,
+      openDate: OPEN_DATE,
+      truncated: false,
+      campaignsQueried: 2,
+      campaignsInInventory: 1,
+    })
 
     expect(performance.daily.map(point => point.date)).toEqual([
       '2026-08-18', '2026-08-19', '2026-08-20', '2026-08-21', '2026-08-22', '2026-08-23', '2026-08-24',
@@ -292,31 +282,12 @@ describe('GET /projects/:name/google-ads/performance', () => {
       costMicros: performance.totals.costMicros,
       conversions: performance.totals.conversions,
     })
-  })
-
-  it('marks a calendar gap as filled zero delivery instead of dropping the day', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
-    seedReferenceFixture(context)
-
-    const performance = await readPerformance(context, '?window=7d')
-
     expect(performance.daily.find(point => point.date === '2026-08-20')).toEqual({
       date: '2026-08-20', origin: 'filled', impressions: 0, clicks: 0, costMicros: 0, conversions: 0, ctr: null,
     })
     expect(performance.daily.filter(point => point.origin === 'filled').map(point => point.date))
       .toEqual(['2026-08-20', '2026-08-23', '2026-08-24'])
     expect(performance.daily.find(point => point.date === '2026-08-18')?.origin).toBe('provider')
-  })
-
-  it('reports a zero denominator as null and a measured zero as zero', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
-    seedReferenceFixture(context)
-
-    const performance = await readPerformance(context, '?window=7d')
 
     // Zero impressions is an UNDEFINED ctr, not a ctr of 0.
     const noImpressions = performance.daily.find(point => point.date === '2026-08-19')
@@ -326,50 +297,6 @@ describe('GET /projects/:name/google-ads/performance', () => {
     // 40 impressions and 0 clicks IS a measured ctr of 0.
     const measuredZero = performance.daily.find(point => point.date === '2026-08-22')
     expect(measuredZero?.ctr).toBe(0)
-
-    const c2 = performance.campaigns.find(campaign => campaign.campaignId === 'c2')
-    expect(c2?.totals.ctr).toBe(0)
-    expect(c2?.totals.cpcMicros).toBeNull()
-    expect(c2?.totals.conversionRate).toBeNull()
-    expect(c2?.totals.costPerConversionMicros).toBeNull()
-    expect(c2?.totals.conversionValueMicros).toBeNull()
-  })
-
-  it('excludes the partial capture day from totals, the series, and the campaign rows', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
-    seedReferenceFixture(context)
-
-    const performance = await readPerformance(context, '?window=7d')
-
-    expect(performance.daily.some(point => point.date === OPEN_DATE)).toBe(false)
-    expect(performance.endDate).toBe(AS_OF_DATE)
-    expect(performance.totals.impressions).toBe(440)
-    expect(performance.totals.clicks).toBe(20)
-    expect(performance.totals.costMicros).toBe(6_000_000)
-    expect(performance.campaigns.find(campaign => campaign.campaignId === 'c1')?.totals.impressions).toBe(400)
-    expect(performance.source).toMatchObject({
-      snapshotId: 'metrics-snapshot',
-      capturedAt: CAPTURED_AT,
-      customerId: '1234567890',
-      currencyCode: 'USD',
-      timeZone: 'UTC',
-      asOfDate: AS_OF_DATE,
-      openDate: OPEN_DATE,
-      truncated: false,
-      campaignsQueried: 2,
-      campaignsInInventory: 1,
-    })
-  })
-
-  it('keeps a campaign the inventory snapshot does not name', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
-    seedReferenceFixture(context)
-
-    const performance = await readPerformance(context, '?window=7d')
 
     expect(performance.campaigns).toEqual([
       {
@@ -405,15 +332,6 @@ describe('GET /projects/:name/google-ads/performance', () => {
         },
       },
     ])
-  })
-
-  it('compares against the prior equal period without rounding the change ratios', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
-    seedReferenceFixture(context)
-
-    const performance = await readPerformance(context, '?window=7d')
 
     expect(performance.comparisonUnavailableReason).toBeNull()
     expect(performance.comparison).toEqual({
@@ -447,13 +365,11 @@ describe('GET /projects/:name/google-ads/performance', () => {
   })
 
   it('defaults to the 14 day window', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
     seedReferenceFixture(context)
 
     const performance = await readPerformance(context)
 
+    expect(await readPerformance(context, '?window=')).toEqual(performance)
     expect(performance.window).toBe('14d')
     expect(performance.days).toBe(14)
     expect(performance.startDate).toBe('2026-08-11')
@@ -464,9 +380,6 @@ describe('GET /projects/:name/google-ads/performance', () => {
   })
 
   it('refuses a 30 day comparison the stored snapshot can never cover', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
     seedReferenceFixture(context)
 
     const performance = await readPerformance(context, '?window=30d')
@@ -483,17 +396,16 @@ describe('GET /projects/:name/google-ads/performance', () => {
     expect(performance.totals.impressions).toBe(660)
   })
 
-  it('returns the documented empty payload rather than a 404 when nothing is stored', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
-
+  it('distinguishes an empty project from an unknown one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    vi.setSystemTime(new Date('2026-09-02T12:00:00Z'))
     const performance = await readPerformance(context)
 
     expect(performance).toEqual({
       window: '14d',
-      startDate: shiftIsoCalendarDate(formatIsoDate(new Date().toISOString()), -14),
-      endDate: shiftIsoCalendarDate(formatIsoDate(new Date().toISOString()), -1),
+      startDate: '2026-08-19',
+      endDate: '2026-09-01',
       days: 14,
       totals: {
         impressions: 0,
@@ -513,22 +425,12 @@ describe('GET /projects/:name/google-ads/performance', () => {
       source: null,
     })
     expect(inclusiveDayCount(performance.startDate, performance.endDate)).toBe(14)
-    expect(context.liveCalls).toEqual([])
-  })
-
-  it('normalizes a bare day count and keeps an empty selection at the default', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
-    seedReferenceFixture(context)
-    expect(await readPerformance(context, '?window=7')).toEqual(await readPerformance(context, '?window=7d'))
-    expect(await readPerformance(context, '?window=')).toEqual(await readPerformance(context))
+    const missing = await context.app.inject({ method: 'GET', url: '/projects/nope/google-ads/performance' })
+    expect(missing.statusCode).toBe(404)
+    expect(missing.json()).toMatchObject({ error: { code: 'NOT_FOUND' } })
   })
 
   it('rejects an unsupported window instead of silently serving another one', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
     seedReferenceFixture(context)
 
     // 30d is now SERVABLE (it consumes all 30 closed days) so it is no longer a
@@ -543,42 +445,28 @@ describe('GET /projects/:name/google-ads/performance', () => {
     }
   })
 
-  it('404s an unknown project', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
-
-    const response = await context.app.inject({ method: 'GET', url: '/projects/nope/google-ads/performance' })
-    expect(response.statusCode).toBe(404)
-  })
-
   it('reads the capture day in the account time zone, not UTC', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
-    // 2026-08-25T12:00:00Z is already 2026-08-25 21:00 in Tokyo and 2026-08-25
-    // 05:00 in Los Angeles, so both accounts open on the same date here; the
-    // point is that the zone, not UTC, decides which date the instant is.
+    // The captured noon UTC is already the following day in Kiritimati.
+    const nextDay = '2026-08-26'
     seedSnapshots(context, {
       campaignIds: ['c1'],
-      timeZone: 'Asia/Tokyo',
+      timeZone: 'Pacific/Kiritimati',
+      queryStartDate: '2026-07-27',
+      queryEndDate: nextDay,
       inventoryCampaigns: [{ id: 'c1', name: 'Brand Search', status: 'enabled' }],
-      rows: [metricRow('c1', OPEN_DATE, { impressions: 5_000, clicks: 50, costMicros: 1_000_000 })],
+      rows: [metricRow('c1', nextDay, { impressions: 5_000, clicks: 50, costMicros: 1_000_000 })],
     })
 
     const performance = await readPerformance(context, '?window=7d')
 
-    expect(performance.source?.timeZone).toBe('Asia/Tokyo')
-    expect(performance.source?.openDate).toBe(OPEN_DATE)
-    expect(performance.source?.asOfDate).toBe(AS_OF_DATE)
+    expect(performance.source?.timeZone).toBe('Pacific/Kiritimati')
+    expect(performance.source?.openDate).toBe(nextDay)
+    expect(performance.source?.asOfDate).toBe(OPEN_DATE)
     expect(performance.totals.impressions).toBe(0)
     expect(performance.daily.every(point => point.origin === 'filled')).toBe(true)
   })
 
   it('reports a truncated snapshot and a stale window without moving the cutoff', async () => {
-    const context = buildApp()
-    contexts.push(context)
-    await context.app.ready()
     seedSnapshots(context, {
       campaignIds: ['c1'],
       truncated: true,
@@ -586,15 +474,12 @@ describe('GET /projects/:name/google-ads/performance', () => {
       rows: [metricRow('c1', '2026-08-24', { impressions: 10, clicks: 1, costMicros: 250_000, conversions: 0.5 })],
     })
 
-    const first = await readPerformance(context, '?window=7d')
-    const second = await readPerformance(context, '?window=7d')
+    const performance = await readPerformance(context, '?window=7d')
 
-    expect(first.source?.truncated).toBe(true)
-    expect(first.endDate).toBe(AS_OF_DATE)
-    // Two reads at different wall-clock instants must name the same window.
-    expect(second).toEqual(first)
-    expect(first.campaigns[0]).toMatchObject({ campaignId: 'c1', name: 'Brand Search', status: 'paused' })
-    expect(first.totals.conversions).toBe(0.5)
-    expect(first.totals.costPerConversionMicros).toBe(500_000)
+    expect(performance.source?.truncated).toBe(true)
+    expect(performance.endDate).toBe(AS_OF_DATE)
+    expect(performance.campaigns[0]).toMatchObject({ campaignId: 'c1', name: 'Brand Search', status: 'paused' })
+    expect(performance.totals.conversions).toBe(0.5)
+    expect(performance.totals.costPerConversionMicros).toBe(500_000)
   })
 })

@@ -11,17 +11,27 @@ export function formatReleaseId(year: number, window: string): string {
 const MONTH_NAMES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'] as const
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
 
+interface ReleaseMonths {
+  first: number
+  last: number
+}
+
+function releaseMonths(year: number, month: number): ReleaseMonths {
+  const first = year * 12 + month
+  return { first, last: first + 2 }
+}
+
 /**
  * A release's crawl window: the year it is named by and the months it covers,
  * as absolute month numbers (`year * 12 + month index`). Null for an id that is
  * not a release. A release is named by its FIRST month's year, so a cross-year
  * `cc-main-2025-nov-dec-jan` ends in January 2026.
  */
-function releaseWindow(id: string): { first: number; last: number } | null {
+function releaseWindow(id: string): ReleaseMonths | null {
   const match = RELEASE_ID_REGEX.exec(id)
   if (!match) return null
   const first = MONTH_NAMES.indexOf(match[2]!.slice(0, 3) as (typeof MONTH_NAMES)[number])
-  return { first: Number(match[1]) * 12 + first, last: Number(match[1]) * 12 + first + 2 }
+  return releaseMonths(Number(match[1]), first)
 }
 
 const monthLabel = (absolute: number) => `${MONTH_LABELS[absolute % 12]} ${Math.floor(absolute / 12)}`

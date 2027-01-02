@@ -1,3 +1,4 @@
+import { integerParameter } from './decimal-integer.js'
 import { z } from 'zod'
 import { seoTrendDaysSchema, seoTrendKeywordSchema, seoTrendMetricSchema } from './seo.js'
 import { providerErrorCodeSchema } from './provider-errors.js'
@@ -299,12 +300,12 @@ export const aeroPreviewResponseSchema = z.object({
 export type AeroPreviewResponse = z.infer<typeof aeroPreviewResponseSchema>
 
 export const agentConversationListQuerySchema = z.object({
-  offset: z.coerce.number().int().min(0).default(0),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: integerParameter(z.number().int().min(0).default(0)),
+  limit: integerParameter(z.number().int().min(1).max(100).default(50)),
   q: z.string().trim().min(2).optional(),
 }).strict()
 
 export const agentMemoryListQuerySchema = z.object({
   q: z.string().trim().min(2).optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
+  limit: integerParameter(z.number().int().min(1).max(100)).optional(),
 }).strict()

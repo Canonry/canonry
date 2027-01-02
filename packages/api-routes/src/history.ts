@@ -2,9 +2,10 @@ import { and, asc, count, getTableColumns, desc, eq, gte, inArray, isNull, like,
 import type { SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { runFills, auditLog, projects, competitors, querySnapshots, runs, queries, parseJsonColumn, researchRuns, researchRunQueries, insights, healthSnapshots } from '@canonry/canonry-db'
-import { compileCompetitiveSignalResolver } from '@canonry/canonry-intelligence'
+import { compileCompetitiveSignalResolver, providerKey } from '@canonry/canonry-intelligence'
 import { runFillInProgress,
   auditHistoryQuerySchema,
+  parseDecimalInteger,
   escapeLikePattern,
   type AuditHistoryQuery,
   CitationStates,
@@ -161,10 +162,8 @@ export async function historyRoutes(app: FastifyInstance) {
   }>('/projects/:name/snapshots', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
-    const parsedLimit = Number.parseInt(request.query.limit ?? '50', 10)
-    const parsedOffset = Number.parseInt(request.query.offset ?? '0', 10)
-    const limit = Number.isFinite(parsedLimit) ? Math.max(0, Math.min(parsedLimit, 500)) : 50
-    const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0
+    const limit = Math.max(0, Math.min(parseDecimalInteger(request.query.limit) ?? 50, 500))
+    const offset = Math.max(0, parseDecimalInteger(request.query.offset) ?? 0)
 
     const locationFilter = request.query.location
     const snapshotWhere = and(
@@ -316,13 +315,13 @@ export async function historyRoutes(app: FastifyInstance) {
         .select()
         .from(runs)
         .where(runKindFilter)
-        .orderBy(asc(runs.createdAt))
+        .orderBy(asc(runs.createdAt), asc(runs.id))
         .all()
       : app.db
         .select()
         .from(runs)
         .where(runKindFilter)
-        .orderBy(desc(runs.createdAt))
+        .orderBy(desc(runs.createdAt), desc(runs.id))
         .limit(requestedLimit)
         .all()
         .reverse()
@@ -398,6 +397,13 @@ export async function historyRoutes(app: FastifyInstance) {
 
     type ResolvedTimelineSnapshot = typeof allSnapshots[number] & { resolvedQueryId: string }
 
+    // A fill can arrive after later sweeps. Compare runs in the selected
+    // window's order, using answer times only within the same sweep.
+    const runPosition = new Map(runIds.map((id, index) => [id, index]))
+    function bySweep(a: ResolvedTimelineSnapshot, b: ResolvedTimelineSnapshot) {
+      return runPosition.get(a.runId)! - runPosition.get(b.runId)! || a.createdAt.localeCompare(b.createdAt)
+    }
+
     // Single pass: deduplicate per (runId, queryId) and pre-index by query,
     // query->provider, and query->model so assembling per-query timelines is
     // O(S) rather than O(Q * S + Q^2 * M).
@@ -438,7 +444,7 @@ export async function historyRoutes(app: FastifyInstance) {
         byModel = new Map()
         rawByQueryModel.set(resolvedQueryId, byModel)
       }
-      const modelKey = `${resolved.provider}:${resolved.model ?? 'unknown'}`
+      const modelKey = providerKey(resolved.provider, resolved.model)
       const modelList = byModel.get(modelKey)
       if (modelList) modelList.push(resolved)
       else byModel.set(modelKey, [resolved])
@@ -474,34 +480,33 @@ export async function historyRoutes(app: FastifyInstance) {
       }
       return [...slots.values()]
         .map(({ snap, states }) => ({ ...snap, citationState: combineCitationStates(states)! }))
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .sort(bySweep)
     }
 
-    function computeTransitions(snaps: readonly ResolvedTimelineSnapshot[]) {
-      // The last measured citation state. An answer without sources neither
-      // gains nor loses a citation, so a measured answer after one compares
-      // with the measured answer before it.
-      let lastMeasured: CitationState | null = null
-      return snaps.map((snap, idx) => {
+    function computeTransitions(snaps: readonly ResolvedTimelineSnapshot[], scope: 'query' | 'location') {
+      // Query points combine all locations. Engine and model points keep
+      // their own history for each location, including the unlocated slot.
+      const previous = new Map<string | null, { answerMentioned: boolean; lastMeasured: CitationState | null }>()
+      return snaps.map(snap => {
         const runCreatedAt = runCreatedAtById.get(snap.runId)
+        const key = scope === 'location' ? snap.location : null
+        const prev = previous.get(key)
+        const lastMeasured = prev?.lastMeasured ?? null
         const transition = citationTransition(lastMeasured, snap.citationState)
-        if (isCitationStateMeasured(snap.citationState)) lastMeasured = snap.citationState
+        previous.set(key, {
+          answerMentioned: snap.answerMentioned,
+          // An answer without sources can change mentions but cannot reset the citation baseline.
+          lastMeasured: isCitationStateMeasured(snap.citationState) ? snap.citationState : lastMeasured,
+        })
         let visibilityTransition: string = snap.answerMentioned ? 'visible' : 'not-visible'
         let mentionTransition: string = snap.answerMentioned ? 'mentioned' : 'not-mentioned'
 
-        if (idx === 0) {
+        if (!prev) {
           visibilityTransition = 'new'
           mentionTransition = 'new'
-        } else {
-          const prev = snaps[idx - 1]!
-
-          if (!prev.answerMentioned && snap.answerMentioned) {
-            visibilityTransition = 'emerging'
-            mentionTransition = 'emerging'
-          } else if (prev.answerMentioned && !snap.answerMentioned) {
-            visibilityTransition = 'lost'
-            mentionTransition = 'lost'
-          }
+        } else if (prev.answerMentioned !== snap.answerMentioned) {
+          mentionTransition = snap.answerMentioned ? 'emerging' : 'lost'
+          visibilityTransition = mentionTransition
         }
 
         return {
@@ -524,25 +529,45 @@ export async function historyRoutes(app: FastifyInstance) {
     // Build per-query timeline
     const timeline = projectQueries.map(q => {
       const qSnapshots = (dedupedByQuery.get(q.id) ?? [])
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .sort(bySweep)
 
-      const runEntries = computeTransitions(qSnapshots)
+      const runEntries = computeTransitions(qSnapshots, 'query')
 
       // Build per-provider run histories from raw snapshots
       const providerRuns: Record<string, typeof runEntries> = {}
       const byProvider = rawByQueryProvider.get(q.id)
       if (byProvider) {
         for (const [provider, provSnaps] of byProvider) {
-          providerRuns[provider] = computeTransitions(oneAnswerPerRunAndLocation(provSnaps))
+          providerRuns[provider] = computeTransitions(oneAnswerPerRunAndLocation(provSnaps), 'location')
         }
       }
 
-      // Build per-model run histories (keyed by "provider:model")
+      // Keep existing provider:model keys. A literal "unknown" or a colon
+      // inside either name can make the label ambiguous. Reserve it for the
+      // missing model first, then break ties independently of snapshot order.
       const modelRuns: Record<string, typeof runEntries> = {}
+      let modelRunIdentities: Record<string, { provider: string; model: string | null }> | undefined
       const byModel = rawByQueryModel.get(q.id)
       if (byModel) {
-        for (const [modelKey, modelSnaps] of byModel) {
-          modelRuns[modelKey] = computeTransitions(oneAnswerPerRunAndLocation(modelSnaps))
+        const owners = new Map<string, { key: string; model: string | null }>()
+        for (const [key, group] of byModel) {
+          const { provider, model } = group[0]!
+          const label = `${provider}:${model ?? 'unknown'}`
+          const owner = owners.get(label)
+          if (!owner || model === null || (owner.model !== null && key < owner.key)) {
+            owners.set(label, { key, model })
+          }
+        }
+        for (const [key, modelSnaps] of byModel) {
+          const { provider, model } = modelSnaps[0]!
+          const label = `${provider}:${model ?? 'unknown'}`
+          // Encoded tuples contain no literal colon and cannot mask a legacy key.
+          const wireKey = owners.get(label)?.key === key ? label : encodeURIComponent(key)
+          if (wireKey !== label || provider.includes(':') || model?.includes(':') || model === 'unknown') {
+            modelRunIdentities ??= {}
+            modelRunIdentities[wireKey] = { provider, model }
+          }
+          modelRuns[wireKey] = computeTransitions(oneAnswerPerRunAndLocation(modelSnaps), 'location')
         }
       }
 
@@ -551,6 +576,7 @@ export async function historyRoutes(app: FastifyInstance) {
         runs: runEntries,
         providerRuns,
         modelRuns,
+        ...(modelRunIdentities && { modelRunIdentities }),
       }
     })
 
@@ -770,14 +796,14 @@ function addAuditHistoryFilters(filters: SQL[], query: AuditHistoryQuery): void 
 }
 
 function parseBoundedInt(value: string | number | undefined, fallback: number, max: number): number {
-  const parsed = Number.parseInt(String(value ?? ''), 10)
-  if (!Number.isFinite(parsed) || parsed < 0) return fallback
+  const parsed = typeof value === 'number' ? value : parseDecimalInteger(value)
+  if (parsed === null || !Number.isSafeInteger(parsed) || parsed < 0) return fallback
   return Math.min(parsed, max)
 }
 
 function parseOptionalPositiveInt(value: string | undefined, max: number): number | undefined {
-  if (value == null) return undefined
-  const parsed = Number.parseInt(value, 10)
-  if (!Number.isFinite(parsed) || parsed <= 0) return undefined
+  if (value === undefined) return undefined
+  const parsed = parseDecimalInteger(value)
+  if (parsed === null || parsed <= 0) throw validationError('"limit" must be a positive integer')
   return Math.min(parsed, max)
 }

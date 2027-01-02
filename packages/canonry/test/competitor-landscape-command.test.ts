@@ -1,12 +1,11 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CompetitorLandscapeResponse, CompetitorSuggestionsResponse } from '@canonry/canonry-contracts'
 
 const mockGetCompetitorLandscape = vi.fn()
 const mockSuggestCompetitors = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ getCompetitorLandscape: mockGetCompetitorLandscape, suggestCompetitors: mockSuggestCompetitors }),
-}))
+mockApiClient(() => ({ getCompetitorLandscape: mockGetCompetitorLandscape, suggestCompetitors: mockSuggestCompetitors }))
 
 function fixture(): CompetitorLandscapeResponse {
   const row = (domain: string, pinned: boolean) => ({

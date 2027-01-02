@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   SITE_AUDIT_DEFAULT_PAGE_LIMIT,
@@ -5,7 +6,6 @@ import {
   SITE_AUDIT_MAX_PAGE_LIMIT,
   deriveSiteHealthState,
   deriveSiteHealthReason,
-  factorStatusFromDistribution,
   normalizeSiteAuditRunRequest,
   siteAuditRequestIdentity,
   siteAuditFactorSummarySchema,
@@ -38,14 +38,6 @@ describe('Site Health page budget wording', () => {
 })
 
 describe('Technical AEO crawl contracts', () => {
-  it.each([
-    { pagesFailing: 1, pagesPartial: 2, expected: 'fail' },
-    { pagesFailing: 0, pagesPartial: 1, expected: 'partial' },
-    { pagesFailing: 0, pagesPartial: 0, expected: 'pass' },
-  ])('preserves the worst observed page band $expected', ({ pagesFailing, pagesPartial, expected }) => {
-    expect(factorStatusFromDistribution({ pagesFailing, pagesPartial })).toBe(expected)
-  })
-
   it.each([
     { fetchState: 'redirect', indexabilityState: 'unknown', indexabilityReasons: ['redirect-terminal'], expected: 'redirect-terminal' },
     { fetchState: 'html', indexabilityState: 'unknown', indexabilityReasons: ['canonical-to-other'], expected: 'canonical-to-other' },
@@ -505,25 +497,32 @@ describe('audit factor shares', () => {
 describe('URL versions', () => {
   const html = (url: string, canonicalUrl: string | null) => siteCrawlUrlVersionOf({ fetchState: 'html', url, canonicalUrl })
 
-  it.each([
-    ['a filter view naming its path', 'https://example.com/apartments/?field=neighborhood&value=Buckhead', 'https://example.com/apartments/'],
-    ['a cache-busting address', 'https://example.com/units/7/?forcecache=1', 'https://example.com/units/7/'],
-    ['a sort naming the same path with other parameters', 'https://example.com/search?q=roof&sort=new', 'https://example.com/search?q=roof'],
-    ['a canonical on the www host', 'https://example.com/a?view=map', 'https://www.example.com/a'],
-  ])('%s is a URL version of its canonical', (_case, url, canonical) => {
-    expect(html(url, canonical)).toBe(new URL(canonical).href)
+  it('folds a parameterized HTML page only onto a distinct query at the same hostname and exact path', () => {
+    const path = fc.constantFrom('/apartments/', '/units/7/', '/search', '/a')
+    const query = fc.constantFrom('?field=neighborhood&value=Buckhead', '?forcecache=1', '?q=roof&sort=new', '?view=map')
+    fc.assert(fc.property(path, query, fc.boolean(), (slug, suffix, www) => {
+      const own = `https://example.com${slug}`
+      const canonical = `https://${www ? 'www.' : ''}example.com${slug}${suffix.startsWith('?q=') ? '?q=roof' : ''}`
+      const url = own + suffix
+      expect(html(url, canonical)).toBe(canonical)
+      expect(html(url, url)).toBeNull()
+      expect(html(url, canonical.replace('example.com', 'partner.example.org'))).toBeNull()
+      const otherPath = slug.endsWith('/') ? slug.slice(0, -1) : slug + '/'
+      expect(html(url, canonical.replace(slug, otherPath))).toBeNull()
+      expect(html(own, url)).toBeNull()
+    }), {
+      seed: 719, numRuns: 10,
+      examples: [
+        ['/apartments/', '?field=neighborhood&value=Buckhead', false], ['/units/7/', '?forcecache=1', false],
+        ['/search', '?q=roof&sort=new', false], ['/a', '?view=map', true],
+      ],
+    })
   })
 
-  it.each([
-    ['a parameter page naming itself', 'https://example.com/blog?page=2', 'https://example.com/blog?page=2'],
-    ['a parameter page with no canonical', 'https://example.com/listing?id=123', null],
-    ['a canonical naming another path', 'https://example.com/gallery/your-home/?x=1', 'https://example.com/gallery/'],
-    ['a trailing-slash difference, which is another path', 'https://example.com/a?view=map', 'https://example.com/a/'],
-    ['a canonical on another site', 'https://example.com/a?view=map', 'https://partner.example.org/a'],
-    ['an address without parameters', 'https://example.com/a/', 'https://example.com/b/'],
-    ['an unparseable canonical', 'https://example.com/a?view=map', 'not a url'],
-  ])('%s is a page', (_case, url, canonical) => {
-    expect(html(url, canonical)).toBeNull()
+  it('keeps a page with a missing, unusable or parent canonical', () => {
+    expect(html('https://example.com/listing?id=123', null)).toBeNull()
+    expect(html('https://example.com/a?view=map', 'not a url')).toBeNull()
+    expect(html('https://example.com/gallery/your-home/?x=1', 'https://example.com/gallery/')).toBeNull()
   })
 
   it('reads only fetched HTML pages', () => {

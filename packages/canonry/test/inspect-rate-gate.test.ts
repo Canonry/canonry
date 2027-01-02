@@ -115,6 +115,70 @@ describe('concurrent sweeps sharing one upstream limit', () => {
     expect(sorted).toEqual([1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000])
   })
 
+  it('gives up a stopped sweep\'s slots, so the next sweep on the limit waits only for its own', async () => {
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve))
+    }
+    const settledOrPending = async (call: Promise<unknown>) =>
+      Promise.race([call.then((outcome) => outcome, (err: unknown) => err), settle().then(() => 'pending')])
+    const waits: Array<{ sweep: string; release: () => void }> = []
+    const heldSleep = (sweep: string) => () => new Promise<void>((resolve) => {
+      waits.push({ sweep, release: resolve })
+    })
+    const p0Answer = Promise.withResolvers<object>()
+    const refusal = new Error('the run was cancelled')
+    const first = inspectUrlsPaced(
+      ['https://a.test/0', 'https://a.test/1', 'https://a.test/2', 'https://a.test/3'],
+      {
+        inspectOne: async (url) => {
+          if (url === 'https://a.test/0') return p0Answer.promise
+          throw Object.assign(new Error('not found'), { status: 404 })
+        },
+        onResult: () => {},
+        onError: () => {
+          throw refusal
+        },
+      },
+      pacedDeps(() => {}, { concurrency: 3, rateGateKey: 'gsc:sc-domain:example.com', sleep: heldSleep('first') }),
+    )
+    const secondStarts: string[] = []
+    const second = inspectUrlsPaced(
+      ['https://b.test/0', 'https://b.test/1'],
+      {
+        inspectOne: async (url) => {
+          secondStarts.push(url)
+          return {}
+        },
+        onResult: () => {},
+        onError: () => {},
+      },
+      pacedDeps(() => {}, { rateGateKey: 'gsc:sc-domain:example.com', sleep: heldSleep('second') }),
+    )
+
+    // The first sweep's three workers queue ahead of the second sweep. a.test/0
+    // goes out and stays in flight; a.test/1 fails, and onError stops the sweep.
+    await settle()
+    waits[0]!.release()
+    await settle()
+    waits[1]!.release()
+    await settle()
+    // The first sweep's third slot ends at once, though no one released it,
+    // and the second sweep's first slot starts.
+    expect(waits.map((wait) => wait.sweep)).toEqual(['first', 'first', 'first', 'second'])
+
+    // a.test/0 is answered. Its worker takes no other URL, so it does not queue
+    // behind the second sweep's slot, and the first sweep rejects.
+    p0Answer.resolve({})
+    expect(await settledOrPending(first)).toBe(refusal)
+
+    // The second sweep runs to the end on its own slots.
+    waits[3]!.release()
+    await settle()
+    waits[4]!.release()
+    await expect(second).resolves.toEqual({ inspected: 2, errors: 0, aborted: false })
+    expect(secondStarts).toEqual(['https://b.test/0', 'https://b.test/1'])
+    expect(waits.map((wait) => wait.sweep)).toEqual(['first', 'first', 'first', 'second', 'second'])
+  })
 })
 
 /**

@@ -1,6 +1,7 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const get = vi.fn()
-vi.mock('../src/client.js', () => ({ createApiClient: () => ({ gaAcquisition: get }) }))
+mockApiClient(() => ({ gaAcquisition: get }))
 const { gaAcquisition } = await import('../src/commands/ga.js')
 const response = {"source":"ga4-acquisition","status":"ready","error":null,"syncedAt":"2026-10-01T12:00:00.000Z","scope":{"project":"example","attribution":"project-only","unavailableDimensions":["property","target","market"]},"window":{"startDate":"2026-09-01","endDate":"2026-09-30","window":"all"},"coverage":{"earliestDate":"2026-09-10","latestDate":"2026-09-10"},"filters":{"channel":"Organic Search","source":null,"medium":null,"hostName":null,"landingPage":null,"pathPrefix":null},"groupBy":["source","medium"],"channelGroups":["Organic Search"],"totalSessions":18,"totalRows":1,"limit":20,"offset":0,"rows":[{"source":"google","medium":"organic","sessions":18}]}
 describe('GA acquisition output', () => {

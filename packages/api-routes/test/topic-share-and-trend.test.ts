@@ -1,11 +1,10 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { sql } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { competitors, createClient, migrate, projects, queries as queriesTable } from '@canonry/canonry-db'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { competitors, createClient, projects, queries as queriesTable } from '@canonry/canonry-db'
 import { percentOf, type BrandMetricsDto, type VisibilityStatsDto, type VisibilityStatsShareOfVoice } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { shareOfVoiceFromLandscape } from '../src/mention-share-inputs.js'
@@ -42,16 +41,13 @@ type QueryKey = keyof typeof Q
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   queryIds: Record<QueryKey, string>
 }
 let ctx: Ctx
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-topic-share-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   const projectId = crypto.randomUUID()
@@ -68,7 +64,7 @@ function buildCtx(): Ctx {
     queryIds[key] = crypto.randomUUID()
     db.insert(queriesTable).values({ id: queryIds[key], projectId, query: Q[key], createdAt: now }).run()
   }
-  return { app, db, tmpDir, projectId, queryIds }
+  return { app, db, projectId, queryIds }
 }
 
 function insertRun(createdAt: string, trigger = 'manual'): string {
@@ -129,17 +125,14 @@ const share = (sov: VisibilityStatsShareOfVoice | undefined) => ({
   perCompetitor: sov?.perCompetitor,
 })
 
-beforeEach(async () => {
+beforeAll(async () => {
   ctx = buildCtx()
   await ctx.app.ready()
   seed()
   await makeTopics()
 })
 
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ctx)
 
 describe('each topic row carries its own share of voice', () => {
   it('counts every row from the same read, so the rows sum to the whole', async () => {

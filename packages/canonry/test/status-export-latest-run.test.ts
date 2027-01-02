@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockGetProject = vi.fn()
@@ -7,15 +8,13 @@ const mockGetExport = vi.fn()
 const mockGetRun = vi.fn()
 const mockGetStatus = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getProject: mockGetProject,
-    getLatestRun: mockGetLatestRun,
-    listRuns: mockListRuns,
-    getExport: mockGetExport,
-    getRun: mockGetRun,
-    getStatus: mockGetStatus,
-  }),
+mockApiClient(() => ({
+  getProject: mockGetProject,
+  getLatestRun: mockGetLatestRun,
+  listRuns: mockListRuns,
+  getExport: mockGetExport,
+  getRun: mockGetRun,
+  getStatus: mockGetStatus,
 }))
 
 const { showStatus } = await import('../src/commands/status.js')
@@ -155,7 +154,7 @@ describe('latest-run command usage', () => {
     mockGetStatus.mockResolvedValue({
       generatedAt: '2026-10-11T00:00:00.000Z',
       summary: { projects: 1, ok: 0, failing: 1, stale: 0, neverSynced: 0 },
-      projects: [{ project: 'demo', displayName: 'Demo', state: 'failing', health: { status: 'fail', code: 'gsc.api.dns-blocked', summary: 'DNS blocked', checkedAt: '2026-10-11T00:00:00.000Z', notifiedAt: null }, integrations: [{ integration: 'gsc', label: 'Search Console', runKind: 'gsc-sync', sourceId: null, state: 'failing', lastSuccessAt: '2026-10-01T00:00:00.000Z', latestRunAt: '2026-10-11T00:00:00.000Z', latestRunId: 'run', latestStatus: 'failed', latestTrigger: 'scheduled', consecutiveFailures: 4, latestError: 'DNS blocked', dataThrough: '2026-10-01', dataAgeDays: 10, doctorChecks: [] }] }],
+      projects: [{ project: 'demo', displayName: 'Demo', state: 'failing', health: { status: 'fail', code: 'gsc.api.dns-blocked', summary: 'DNS blocked', checkedAt: '2026-10-11T00:00:00.000Z', notifiedAt: null }, integrations: [{ integration: 'gsc', label: 'Search Console', runKind: 'gsc-sync', sourceId: null, state: 'failing', lastSuccessAt: '2026-10-01T00:00:00.000Z', latestRunAt: '2026-10-11T00:00:00.000Z', latestRunId: 'run', latestStatus: 'failed', latestTrigger: 'scheduled', consecutiveFailures: 4, latestError: 'DNS blocked', dataThrough: '2026-10-01', dataAgeDays: 10, doctorChecks: [] }, { integration: 'traffic', label: 'Pushed logs', runKind: 'traffic-sync', sourceId: 'pushed', state: 'ok', lastSuccessAt: null, latestRunAt: null, latestRunId: null, latestStatus: null, latestTrigger: null, consecutiveFailures: 0, latestError: null, dataThrough: '2026-10-09', dataAgeDays: 2, doctorChecks: [] }] }],
     })
     const logs: string[] = []
     const origLog = console.log
@@ -169,6 +168,8 @@ describe('latest-run command usage', () => {
     expect(output).toContain('streak: 4')
     expect(output).toContain('data through: 2026-10-01')
     expect(output).toContain('latest error: DNS blocked')
+    // Logs sent to Canonry have no sync runs, so nothing may read as an update that never worked.
+    expect(output).toContain('  Pushed logs: ok (data through: 2026-10-09; data age: 2 days)')
   })
 
   it('status --all human output includes stored freshness age without a date watermark', async () => {

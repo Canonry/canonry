@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { agentJourneyCaptureDays, agentJourneyEvents, aiUserFetchLikelyFakeHourly, apiKeys, createClient, measurementPlans, measurementPlanVersions, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentJourneyCaptureDays, agentJourneyEvents, aiUserFetchLikelyFakeHourly, apiKeys, createClient, measurementPlans, measurementPlanVersions, projects, trafficSources } from '@canonry/canonry-db'
 import { agentJourneyDetailResponseSchema, agentJourneysResponseSchema, canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, compileMeasurementPlan, type AgentJourneysResponse } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -29,9 +31,8 @@ describe('observed agent journeys', () => {
     expect(response.body).not.toMatch(/private-correlation-key|sourceEventId|correlationKey|remoteIp|secret/)
     return agentJourneysResponseSchema.parse(response.json())
   }
-  beforeEach(async () => {
-    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(NOW))
-    db = createClient(':memory:'); migrate(db)
+  beforeAll(async () => {
+    db = createTestDatabase();
     for (const [id, name, source] of [['project', 'example', 'source'], ['other', 'other', 'foreign']] as const) {
       db.insert(projects).values({ id, name, displayName: name, canonicalDomain: 'https://Northstar.EXAMPLE', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
       db.insert(trafficSources).values({ id: source, projectId: id, sourceType: 'cloud-run', displayName: source, status: 'connected', createdAt: NOW, updatedAt: NOW }).run()
@@ -39,7 +40,15 @@ describe('observed agent journeys', () => {
     db.insert(trafficSources).values({ id: 'second', projectId: 'project', sourceType: 'vercel', displayName: 'Second source', status: 'connected', createdAt: NOW, updatedAt: NOW }).run()
     app = Fastify(); await app.register(apiRoutes, { db, skipAuth: true, journeyKeySecret: 'fixture-secret' }); await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close(); vi.useRealTimers() })
+  useSharedRouteFixture(() => ({ app, db }))
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(NOW))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   it('orders requests, splits at the idle boundary, and counts HTTP errors without inventing outcomes', async () => {
     event('c', '10:02:00', { method: 'POST', path: '/booking', status: 409 })
@@ -92,18 +101,21 @@ describe('observed agent journeys', () => {
     })
     db.insert(measurementPlanVersions).values({ id: 'plan', projectId: 'project', revision: 3, schemaVersion: version, canonicalJson: version === 2 ? canonicalMeasurementPlanV2Json(plan) : canonicalMeasurementPlanJson(legacy), checksum: 'a'.repeat(64), compiledChecksum: version === 2 ? plan.compiledChecksum : null, createdAt: NOW }).run()
     db.insert(measurementPlans).values({ projectId: 'project', activeVersionId: 'plan', createdAt: NOW, updatedAt: NOW }).run()
-    event('a', '10:00:00', { path: '/LOCATIONS/harbor/rooms' })
-    event('b', '10:01:00', { path: '/locations/bayside' })
-    event('unknown-host', '10:02:00', { host: null })
-    event('redacted', '10:03:00', { path: '/locations/harbor/:token' })
-    event('unmatched', '10:04:00', { path: '/elsewhere' })
-    const body = await list('targetKey=harbor')
-    expect(body).toMatchObject({ scope: { mode: 'advanced', planRevision: 3, attribution: 'current-plan-url', targetKey: 'harbor', unavailableDimensions: ['market', 'query', 'query-class', 'model', 'task'] }, observedRequests: 1, totalJourneys: 1, journeys: [{ requestCount: 1, targetKeys: ['harbor'] }] })
+    const browser = { agentId: 'xai-grok-browser', operator: 'xAI', product: 'Grok Bot', verificationStatus: 'verified', trust: 'verified', trustReasons: ['web-bot-auth'] } satisfies Partial<typeof agentJourneyEvents.$inferInsert>
+    db.update(trafficSources).set({ sourceType: 'cloudflare' }).where(eq(trafficSources.id, 'source')).run()
+    event('a', '10:00:00', { ...browser, path: '/LOCATIONS/harbor/rooms' })
+    event('b', '10:01:00', { ...browser, path: '/locations/bayside' })
+    event('unknown-host', '10:02:00', { ...browser, host: null })
+    event('redacted', '10:03:00', { ...browser, path: '/locations/harbor/:token' })
+    event('unmatched', '10:04:00', { ...browser, path: '/elsewhere' })
+    const body = await list('targetKey=harbor&trust=verified')
+    expect(body).toMatchObject({ scope: { mode: 'advanced', planRevision: 3, attribution: 'current-plan-url', targetKey: 'harbor', unavailableDimensions: ['market', 'query', 'query-class', 'model', 'task'] }, observedRequests: 1, totalJourneys: 1, journeys: [{ product: 'Grok Bot', requestCount: 1, targetKeys: ['harbor'], trustLevels: ['verified'] }] })
     expect(body.properties.map(p => p.key).sort()).toEqual(['bayside', 'harbor'])
     // Likely fake totals carry no page path: no count under a Property selection.
     expect(body.coverage.likelyFakeRequests).toBeNull()
     expect((await list()).coverage.likelyFakeRequests).toBe(0)
     const full = agentJourneyDetailResponseSchema.parse((await app.inject(`${BASE}/a?${WINDOW}`)).json())
+    expect(full.events[0]?.trustReasons).toEqual(['web-bot-auth'])
     expect(full.events.map(e => [e.id, e.targetKey, e.attribution])).toEqual([['a', 'harbor', 'matched'], ['b', 'bayside', 'matched'], ['unknown-host', null, 'unknown-host'], ['redacted', null, 'redacted'], ['unmatched', null, 'unmatched']])
   })
 
@@ -146,7 +158,7 @@ describe('observed agent journeys', () => {
     expect(browserAgents).toHaveLength(1)
     // Named from the browser rules, and true to what capture keeps: page loads,
     // form posts and failures stay; what the agent's pages fetched by themselves does not.
-    for (const named of ['Claude-Agent and Google-Agent', 'page loads, form posts and failed requests (HTTP 400-599)', 'files and data or API calls', '?_rsc= prefetches and client-side navigations', 'beacons', 'HEAD and OPTIONS requests']) {
+    for (const named of ['Claude-Agent', 'Google-Agent', 'Grok Bot', 'page loads, form posts and failed requests (HTTP 400-599)', 'files and data or API calls', '?_rsc= prefetches and client-side navigations', 'beacons', 'HEAD and OPTIONS requests']) {
       expect(browserAgents[0]).toContain(named)
     }
   })

@@ -48,9 +48,10 @@ export function invalidateProjectQueryDomain(
       // `'project'` (`getApiV1ProjectsByName`) is a prefix of every project
       // sub-endpoint (`getApiV1ProjectsByNameGsc...`, `...Runs`, etc.), so it
       // must match the project root read exactly rather than wiping all tabs.
-      const matchesDomain = typeof head?._id === 'string' && (
-        domain === 'project' ? head._id === prefix : head._id.startsWith(prefix)
-      )
+      if (typeof head?._id !== 'string') return false
+      // Google Ads has independent credentials and live discovery reads.
+      if (domain === 'google' && head._id.startsWith(PROJECT_QUERY_DOMAINS.googleAds)) return false
+      const matchesDomain = domain === 'project' ? head._id === prefix : head._id.startsWith(prefix)
       return matchesDomain
         && (!selection || (head?.path?.name === selection.projectName
           && (selection.profileId === undefined || head.query?.profileId === selection.profileId)))

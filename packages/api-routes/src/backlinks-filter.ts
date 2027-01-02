@@ -1,6 +1,5 @@
-import { and, ne, notLike, type SQL } from 'drizzle-orm'
+import { and, ne, notLike, sql, type SQL } from 'drizzle-orm'
 import { backlinkDomains } from '@canonry/canonry-db'
-import { hostMatchesDomain, hostOf } from '@canonry/canonry-contracts'
 
 // Crawler / SERP / proxy hosts that show up in the Common Crawl hyperlink graph
 // but don't represent editorial backlinks. Industry tools (Ahrefs, Semrush,
@@ -14,7 +13,7 @@ import { hostMatchesDomain, hostOf } from '@canonry/canonry-contracts'
 // and any subdomain. A bare `example.com` is an exact match. Wildcard form is
 // the default since crawler/proxy hosts often surface as subdomains
 // (translate.google.com, scholar.google.com, webcache.googleusercontent.com).
-export const BACKLINK_FILTER_PATTERNS: readonly string[] = [
+const BACKLINK_FILTER_PATTERNS: readonly string[] = [
   '*.google.com',
   '*.googleusercontent.com',
   '*.translate.goog',
@@ -26,30 +25,18 @@ export const BACKLINK_FILTER_PATTERNS: readonly string[] = [
   '*.archive.org',
 ]
 
-export function isFilteredBacklinkDomain(domain: string): boolean {
-  for (const pattern of BACKLINK_FILTER_PATTERNS) {
-    if (pattern.startsWith('*.')) {
-      const suffix = pattern.slice(2)
-      if (hostMatchesDomain(domain, suffix)) return true
-    } else if (hostOf(domain) === hostOf(pattern)) {
-      return true
-    }
-  }
-  return false
-}
-
-// Drizzle SQL clause that excludes any domain matching the filter patterns.
-// SQLite's default LIKE is case-insensitive for ASCII, which matches how
-// `isFilteredBacklinkDomain` lowercases its input.
 export function backlinkCrawlerExclusionClause(): SQL {
+  // Common Crawl can preserve mixed-case hostnames. Make exact comparisons
+  // case-insensitive too, matching SQLite's LIKE on ASCII subdomains.
+  const host = sql`${backlinkDomains.linkingDomain} COLLATE NOCASE`
   const conditions: SQL[] = []
   for (const pattern of BACKLINK_FILTER_PATTERNS) {
     if (pattern.startsWith('*.')) {
       const suffix = pattern.slice(2)
-      conditions.push(ne(backlinkDomains.linkingDomain, suffix))
+      conditions.push(ne(host, suffix))
       conditions.push(notLike(backlinkDomains.linkingDomain, `%.${suffix}`))
     } else {
-      conditions.push(ne(backlinkDomains.linkingDomain, pattern))
+      conditions.push(ne(host, pattern))
     }
   }
   const combined = and(...conditions)

@@ -418,6 +418,12 @@ async function adsFetch<T>(
   }
 }
 
+// Only a caller explicitly asking for a prefix can accept an incomplete page.
+function adsPageState(more: boolean, pages: number, maxPages: number, freshCursor: boolean): 'done' | 'next' | 'invalid' {
+  if (!more || (maxPages < OPENAI_ADS_MAX_PAGES && pages === maxPages)) return 'done'
+  return freshCursor ? 'next' : 'invalid'
+}
+
 // Every collection endpoint returns the same list envelope with
 // first_id/last_id/has_more (captured live). The `after=` request param
 // follows the OpenAI list convention; it has not been exercised against a
@@ -426,24 +432,32 @@ async function fetchAllPages<T>(
   apiKey: string,
   path: string,
   queryPairs: readonly string[],
+  beforeRequest?: () => void,
   maxPages: number = OPENAI_ADS_MAX_PAGES,
 ): Promise<T[]> {
   const items: T[] = []
   let after: string | null = null
+  const seen = new Set<string>()
 
   for (let page = 0; page < maxPages; page++) {
+    beforeRequest?.()
     const pairs: string[] = after ? [...queryPairs, `after=${encodeURIComponent(after)}`] : [...queryPairs]
-    const response: OpenAiAdsListResponse<T> = await adsFetch<OpenAiAdsListResponse<T>>(apiKey, path, pairs)
-    items.push(...response.data)
-    if (!response.has_more || !response.last_id) {
-      return items
+    const response = await adsFetch<Partial<OpenAiAdsListResponse<T>> | null>(apiKey, path, pairs)
+    // Full reads replace stored inventory. A malformed response must never
+    // be interpreted as an empty account or as the end of a partial list.
+    if (!response || !Array.isArray(response.data) || typeof response.has_more !== 'boolean') {
+      throw new OpenAiAdsApiError('OpenAI Ads API returned an invalid list response', 502, 'invalid_list_response')
     }
-    after = response.last_id
+    items.push(...response.data)
+    const cursor = typeof response.last_id === 'string' ? response.last_id : ''
+    const state = adsPageState(response.has_more, page + 1, maxPages, cursor.trim() !== '' && !seen.has(cursor))
+    if (state === 'done') return items
+    if (state === 'invalid') {
+      throw new OpenAiAdsApiError('OpenAI Ads API returned a missing or repeated pagination cursor', 502, 'pagination_invalid_cursor')
+    }
+    seen.add(cursor)
+    after = cursor
   }
-
-  // A caller that asked for ONE page said the rest is not its business, so a
-  // truncated walk is the requested outcome rather than the safety cap firing.
-  if (maxPages < OPENAI_ADS_MAX_PAGES) return items
 
   adsClientLog('error', 'pagination.cap-reached', { path, pages: OPENAI_ADS_MAX_PAGES, items: items.length })
   throw new OpenAiAdsApiError(
@@ -493,9 +507,9 @@ export async function listConversionEventSettings(apiKey: string): Promise<OpenA
   return fetchAllPages<OpenAiAdsConversionEventSetting>(apiKey, 'conversions/event_settings', [])
 }
 
-export async function listCampaigns(apiKey: string): Promise<OpenAiAdsCampaign[]> {
+export async function listCampaigns(apiKey: string, beforeRequest?: () => void): Promise<OpenAiAdsCampaign[]> {
   validateApiKey(apiKey)
-  return fetchAllPages<OpenAiAdsCampaign>(apiKey, 'campaigns', [])
+  return fetchAllPages<OpenAiAdsCampaign>(apiKey, 'campaigns', [], beforeRequest)
 }
 
 export async function getCampaign(apiKey: string, campaignId: string): Promise<OpenAiAdsCampaign> {
@@ -557,10 +571,10 @@ export async function archiveCampaign(apiKey: string, campaignId: string): Promi
   return adsFetch<OpenAiAdsCampaign>(apiKey, `campaigns/${encodeURIComponent(campaignId)}/archive`, [], 'POST')
 }
 
-export async function listAdGroups(apiKey: string, campaignId: string): Promise<OpenAiAdsAdGroup[]> {
+export async function listAdGroups(apiKey: string, campaignId: string, beforeRequest?: () => void): Promise<OpenAiAdsAdGroup[]> {
   validateApiKey(apiKey)
   validateId(campaignId, 'Campaign id')
-  return fetchAllPages<OpenAiAdsAdGroup>(apiKey, 'ad_groups', [`campaign_id=${encodeURIComponent(campaignId)}`])
+  return fetchAllPages<OpenAiAdsAdGroup>(apiKey, 'ad_groups', [`campaign_id=${encodeURIComponent(campaignId)}`], beforeRequest)
 }
 
 export async function getAdGroup(apiKey: string, adGroupId: string): Promise<OpenAiAdsAdGroup> {
@@ -610,10 +624,10 @@ export async function archiveAdGroup(apiKey: string, adGroupId: string): Promise
   return adsFetch<OpenAiAdsAdGroup>(apiKey, `ad_groups/${encodeURIComponent(adGroupId)}/archive`, [], 'POST')
 }
 
-export async function listAds(apiKey: string, adGroupId: string): Promise<OpenAiAdsAd[]> {
+export async function listAds(apiKey: string, adGroupId: string, beforeRequest?: () => void): Promise<OpenAiAdsAd[]> {
   validateApiKey(apiKey)
   validateId(adGroupId, 'Ad group id')
-  return fetchAllPages<OpenAiAdsAd>(apiKey, 'ads', [`ad_group_id=${encodeURIComponent(adGroupId)}`])
+  return fetchAllPages<OpenAiAdsAd>(apiKey, 'ads', [`ad_group_id=${encodeURIComponent(adGroupId)}`], beforeRequest)
 }
 
 export async function getAd(apiKey: string, adId: string): Promise<OpenAiAdsAd> {
@@ -676,6 +690,7 @@ export async function getAdAccountInsights(
     apiKey,
     'ad_account/insights',
     insightsPairs(opts),
+    undefined,
     insightsMaxPages(opts),
   )
 }
@@ -684,6 +699,7 @@ export async function getCampaignInsights(
   apiKey: string,
   campaignId: string,
   opts?: OpenAiAdsInsightsOptions,
+  beforeRequest?: () => void,
 ): Promise<OpenAiAdsInsightRow[]> {
   validateApiKey(apiKey)
   validateId(campaignId, 'Campaign id')
@@ -691,6 +707,7 @@ export async function getCampaignInsights(
     apiKey,
     `campaigns/${encodeURIComponent(campaignId)}/insights`,
     insightsPairs(opts),
+    beforeRequest,
     insightsMaxPages(opts),
   )
 }
@@ -699,6 +716,7 @@ export async function getAdGroupInsights(
   apiKey: string,
   adGroupId: string,
   opts?: OpenAiAdsInsightsOptions,
+  beforeRequest?: () => void,
 ): Promise<OpenAiAdsInsightRow[]> {
   validateApiKey(apiKey)
   validateId(adGroupId, 'Ad group id')
@@ -706,6 +724,7 @@ export async function getAdGroupInsights(
     apiKey,
     `ad_groups/${encodeURIComponent(adGroupId)}/insights`,
     insightsPairs(opts),
+    beforeRequest,
     insightsMaxPages(opts),
   )
 }

@@ -21,6 +21,33 @@ export interface ObservedShareFrame {
   domains: readonly string[]
 }
 
+function frameBasis(
+  tracked: boolean,
+  inherited: 'observed' | null | undefined,
+  candidates: number,
+): ShareOfVoiceContext['basis'] {
+  if (tracked) return 'tracked'
+  if (inherited !== undefined) return inherited
+  return candidates > 0 ? 'observed' : null
+}
+
+type ShareBasis = NonNullable<ShareOfVoiceContext['basis']>
+
+function publicationBlocker(
+  classSelected: boolean,
+  basis: ShareBasis | null,
+  competitors: number,
+  answers: number,
+  mentions: number,
+): ShareOfVoiceContext['reason'] {
+  if (!classSelected) return 'select-query-class'
+  if (basis === null) return 'no-competitors'
+  if (basis !== 'tracked' && competitors < MIN_OBSERVED_COMPETITORS) return 'insufficient-observed'
+  if (answers === 0) return 'no-answers'
+  if (mentions === 0) return 'no-mentions'
+  return null
+}
+
 export function buildShareOfVoiceFrame(input: {
   tracked: boolean
   classSelected: boolean
@@ -47,12 +74,10 @@ export function buildShareOfVoiceFrame(input: {
   const domains = selected.map(row => row.domain)
   const competitorMentions = selected.reduce((sum, row) => sum + row.mentions, 0)
   const denominator = input.projectMentions + competitorMentions
-  const basis = input.tracked ? 'tracked' : inherited ? inherited.basis : input.competitors.length > 0 ? 'observed' : null
-  const reason: ShareOfVoiceContext['reason'] = input.unavailableReason ?? (!input.classSelected ? 'select-query-class'
-    : basis === null ? 'no-competitors'
-      : !input.tracked && domains.length < MIN_OBSERVED_COMPETITORS ? 'insufficient-observed'
-        : input.answeredResults === 0 ? 'no-answers'
-          : denominator === 0 ? 'no-mentions' : null)
+  const basis = frameBasis(input.tracked, inherited?.basis, input.competitors.length)
+  const reason = input.unavailableReason ?? publicationBlocker(
+    input.classSelected, basis, domains.length, input.answeredResults, denominator,
+  )
   return {
     basis, reason, availability: reason === null ? 'measured' : 'not-measured',
     score: reason === null ? percentOf(input.projectMentions, denominator) : null,

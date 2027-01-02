@@ -21,7 +21,7 @@ import type { CliValues } from '../src/cli-dispatch.js'
 const WRITE_CALL = new RegExp(`\\b(?:${[
   'writeFileSync', 'appendFileSync', 'copyFileSync', 'cpSync', 'renameSync', 'symlinkSync', 'createWriteStream', 'writeFile',
   // Helpers in other modules that write a file for the command that calls them.
-  'saveConfig', 'saveConfigPatch', 'clearDashboardPassword', 'writeSnapshotPdf',
+  'saveConfig', 'saveConfigPatch', 'clearDashboardPassword',
   'deployCloudflareWorker', 'preflightCloudflareWrangler', 'writeCloudflareWorkerArtifacts',
 ].join('|')})\\(`)
 
@@ -53,7 +53,6 @@ const FILE_WRITERS: Readonly<Record<string, readonly CommandWrite[] | string>> =
   'server-crash-telemetry.ts': 'the server crash marker',
   'server.ts': 'the server, which `serve` and `start` run',
   'skills-autosync.ts': 'the background skill refresh, on any call',
-  'snapshot-pdf.ts': 'writes the PDF for commands/snapshot.ts, listed above',
   'telemetry-environment.ts': 'the install reference, written by init and bootstrap',
   'telemetry.ts': 'the install identity, on any call',
   'update-check.ts': 'the update-check cache, refreshed in the background on any call',

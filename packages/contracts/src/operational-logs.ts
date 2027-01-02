@@ -1,3 +1,4 @@
+import { integerParameter } from './decimal-integer.js'
 import { z } from 'zod'
 
 /** Runtime diagnostics are intentionally not audit history. */
@@ -69,7 +70,7 @@ export const logQuerySchema = z.object({
   requestId: z.string().trim().min(1).max(256).optional(),
   since: z.string().datetime().optional(),
   until: z.string().datetime().optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(100),
+  limit: integerParameter(z.number().int().min(1).max(200).default(100)),
   cursor: z.string().trim().min(1).max(512).optional(),
 }).strict().superRefine((query, ctx) => {
   if (query.since && query.until && Date.parse(query.since) > Date.parse(query.until)) {

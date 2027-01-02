@@ -4,6 +4,8 @@ import { SeoRepository, auditLog, emptySeoResults, measurementPlans, measurement
 import { canonicalMeasurementPlanV2Json, compareText, seoCompetitorListSchema, seoKeywordGapListSchema, seoOverviewSchema, seoRankedKeywordListSchema, SeoCapabilities, SeoRunStatuses, validationError, type MeasurementPlanV2, type SeoContext, type SeoDomainIntelligence, type SeoProfileInput, type SeoQuote, type SeoRun, type SeoRunDetail } from '@canonry/canonry-contracts'
 import { createSeoHarness, seedSeoKey, seoProfileFixture } from './seo-fixture.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
+import { featureOutcomes } from './feature-outcome-capture.js'
+import type { OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
 
 const harnesses: ReturnType<typeof createSeoHarness>[] = []
 afterEach(async () => { await Promise.all(harnesses.splice(0).map(h => h.close())); vi.useRealTimers() })
@@ -27,30 +29,14 @@ function seedPlan(h: ReturnType<typeof harness>, plan: MeasurementPlanV2) {
   h.db.insert(measurementPlans).values({ projectId: 'alpha', activeVersionId: 'plan-1', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }).run()
 }
 
-// Owning API boundary: mutations must reserve real durable capacity before any callback,
-// retries must not reserve twice, and stored reads must never dispatch or expose that ledger.
+// Owning API boundary: refreshes are admitted against what was really spent, retries are not
+// admitted twice, and stored reads must never dispatch or expose that ledger.
 describe('SEO durable API', () => {
-  it('refuses a profile over the per-run cost cap by naming the cap and the next step, not the amounts', async () => {
-    const h = harness(); h.state.policy.maxRunCostMicros = 50
-    const response = await h.app.inject({ method: 'PUT', url: `${base}/profiles/main`, payload: seoProfileFixture })
-    expect(response.statusCode).toBe(400)
-    expect(response.json().error).toEqual({
-      code: 'VALIDATION_ERROR',
-      message: "This SEO profile's estimated cost (1 provider request) is over the host's per-run cost cap. Edit the profile to narrow it (fewer targets, keywords or market searches, or a lower limit or depth), or contact the host operator to raise the cap. From the CLI: `canonry seo profile set <project> <profile-id> --file <profile.json>`.",
-      details: {
-        reason: 'seo-run-cost-cap',
-        limit: 'run-cost-cap',
-        taskCount: 1,
-        remediation: 'Edit the profile to narrow it (fewer targets, keywords or market searches, or a lower limit or depth), or contact the host operator to raise the cap. From the CLI: `canonry seo profile set <project> <profile-id> --file <profile.json>`.',
-      },
-    })
-    // Neither the amounts nor the host config key reach the caller.
-    expect(response.body).not.toMatch(/\b(50|100)\b|seo\.policy|Micros/)
-  })
-
-  it('reserves all ceilings atomically, replays accepted receipts, and keeps financial details out of customer reads', async () => {
+  it('admits against real spending, replays accepted receipts, and keeps financial details out of customer reads', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-22T12:00:00.000Z'))
     const h = harness(); h.state.policy.accountDailyLimitMicros = 150
+    const spend = (micros: number) => h.db.insert(seoBudgets).values({ scope: 'account-day:account-a', period: '2026-10-22', spentMicros: micros }).onConflictDoUpdate({ target: [seoBudgets.scope, seoBudgets.period], set: { spentMicros: micros } }).run()
+    spend(149)
     await save(h)
     const intent = await quote(h)
     const fresh = await quote(h)
@@ -62,8 +48,8 @@ describe('SEO durable API', () => {
     const accepted = await h.app.inject({ method: 'POST', url: `${base}/sync`, payload: request })
     expect(accepted.statusCode, accepted.body).toBe(202)
     const run = accepted.json<SeoRun>()
-    expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[100, 0], [100, 0], [100, 0]])
     h.state.policy.maxRunCostMicros = 1
+    spend(150)
     const replay = await h.app.inject({ method: 'POST', url: `${base}/sync`, payload: request })
     expect(replay.statusCode).toBe(200); expect(replay.json().id).toBe(run.id)
     const changedKeyReplay = await h.app.inject({ method: 'POST', url: `${base}/sync`, payload: { ...request, idempotencyKey: 'different-key-same-intent' } })
@@ -73,22 +59,21 @@ describe('SEO durable API', () => {
     h.state.policy.maxRunCostMicros = 1000
     const refused = await sync(h, 'two')
     expect(refused.statusCode).toBe(400)
-    // It would pass the account's daily budget: the refusal names that budget,
+    // The account's daily budget is spent: the refusal names that budget,
     // when it resets and what to do, and never the amounts.
     expect(refused.json().error).toEqual({
       code: 'VALIDATION_ERROR',
-      message: "This refresh's estimated cost is more than is left of the SEO funding account's daily budget, which every project on this funding account shares. Refreshes still queued or awaiting reconciliation count against it. Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-10-23T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.",
+      message: "SEO refreshes have used up the SEO funding account's daily budget, which every project on this funding account shares. Contact the host operator to raise it, or wait for it to reset at 2026-10-23T00:00:00.000Z.",
       details: {
         reason: 'seo-budget-exhausted',
         limit: 'account-day',
         period: '2026-10-22',
         resetsAt: '2026-10-23T00:00:00.000Z',
-        remediation: 'Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-10-23T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.',
+        remediation: 'Contact the host operator to raise it, or wait for it to reset at 2026-10-23T00:00:00.000Z.',
       },
     })
     expect(refused.body).not.toMatch(/150|seo\.policy|Micros/)
     expect(h.db.select().from(seoJobs).all()).toHaveLength(1)
-    expect(h.db.select().from(seoBudgets).all().map(row => row.reservedMicros)).toEqual([100, 100, 100])
     for (const suffix of ['context', 'status', 'profiles', 'overview?profileId=main', `runs/${run.id}`, 'keyword-metrics?profileId=main']) {
       const response = await h.app.inject({ url: `${base}/${suffix}` })
       expect(response.statusCode, response.body).toBe(200)
@@ -97,7 +82,7 @@ describe('SEO durable API', () => {
     expect(h.state.executions).toBe(0)
   })
 
-  it('keeps an unchanged profile PUT idempotent and hides deleted run sidecars without releasing liabilities', async () => {
+  it('keeps an unchanged profile PUT idempotent and hides deleted run sidecars without admitting their intent again', async () => {
     const h = harness(); await save(h); const intent = await quote(h); await save(h)
     const response = await h.app.inject({ method: 'POST', url: `${base}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'stable-profile' } })
     expect(response.statusCode, response.body).toBe(202)
@@ -112,7 +97,6 @@ describe('SEO durable API', () => {
     expect(deletedReplay.statusCode).toBe(404)
     expect(h.requested).toEqual([id])
     expect(h.db.select().from(seoJobs).all()).toHaveLength(1)
-    expect(h.db.select().from(seoBudgets).all().map(row => row.reservedMicros)).toEqual([100, 100, 100])
   })
 
   it('rejects alternate signature encodings instead of admitting the same intent twice', async () => {
@@ -123,7 +107,6 @@ describe('SEO durable API', () => {
     expect(replay.statusCode).toBe(400)
     expect(h.requested).toEqual([accepted.json<SeoRun>().id])
     expect(h.db.select().from(seoJobs).all()).toHaveLength(1)
-    expect(h.db.select().from(seoBudgets).all().map(row => row.reservedMicros)).toEqual([100, 100, 100])
   })
 
   it.each(['unknown', 'completed'] as const)('keeps financial reconciliation separate from %s collection evidence', async outcome => {
@@ -167,11 +150,10 @@ describe('SEO durable API', () => {
     expect(evidence.items.map((row: SeoDomainIntelligence) => row.target.value)).toEqual(['beta.com'])
   })
 
-  it.each(['account', 'policy', 'catalog', 'profile'] as const)('invalidates an unaccepted intent after %s changes', async change => {
+  it.each(['account', 'policy', 'profile'] as const)('invalidates an unaccepted intent after %s changes', async change => {
     const h = harness(); await save(h); const intent = await quote(h)
     if (change === 'account') h.state.accountKey = 'another-account'
     if (change === 'policy') h.state.policy.accountMonthlyLimitMicros++
-    if (change === 'catalog') h.state.catalogRevision = 'prices-2'
     if (change === 'profile') await save(h, { ...seoProfileFixture, keywords: ['another keyword'] })
     const response = await h.app.inject({ method: 'POST', url: `${base}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'changed' } })
     expect(response.statusCode).toBe(400); expect(h.requested).toEqual([]); expect(h.db.select().from(seoBudgets).all()).toEqual([])
@@ -197,10 +179,10 @@ describe('SEO durable API', () => {
     for (const endpoint of ['competitors', 'keyword-gaps']) {
       expect((await h.app.inject({ url: `${base}/${endpoint}?profileId=main` })).json()).toMatchObject({ runId: id, total: 0, items: [] })
     }
-    expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[200, 70], [200, 70], [200, 70]])
+    expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[0, 70], [0, 70], [0, 70]])
   })
 
-  it('keeps live leases, holds expired submissions across deletion, and reconciles exactly once through host operator authority', async () => {
+  it('keeps live leases, counts an expired submission as the rest of the refresh limit across deletion, and corrects it exactly once through host operator authority', async () => {
     const h = harness({ skipAuth: false, operatorApiKeyIds: ['operator'] })
     const admin = { authorization: `Bearer ${seedSeoKey(h.db, 'admin', ['*'])}` }
     const operator = { authorization: `Bearer ${seedSeoKey(h.db, 'operator', ['*'])}` }
@@ -211,10 +193,11 @@ describe('SEO durable API', () => {
     expect(h.db.select().from(seoTasks).where(eq(seoTasks.id, task.id)).get()?.status).toBe(SeoRunStatuses.running)
     h.db.update(seoTasks).set({ leaseUntil: '2000-01-01T00:00:00.000Z' }).where(eq(seoTasks.id, task.id)).run()
     repo.recover()
-    expect(h.db.select().from(seoTasks).where(eq(seoTasks.id, task.id)).get()?.status).toBe(SeoRunStatuses['reconciliation-required'])
-    expect(h.db.select().from(seoBudgets).all().map(row => row.reservedMicros)).toEqual([100, 100, 100])
+    expect(h.db.select().from(seoTasks).where(eq(seoTasks.id, task.id)).get()?.status).toBe(SeoRunStatuses.failed)
+    repo.recover()
+    expect(h.db.select().from(seoBudgets).all().map(row => row.spentMicros)).toEqual([1000, 1000, 1000])
     expect((await h.app.inject({ url: `/api/v1/seo/operator/tasks/${task.id}`, headers: admin })).statusCode).toBe(403)
-    expect((await h.app.inject({ url: `/api/v1/seo/operator/tasks/${task.id}`, headers: operator })).json()).toMatchObject({ reservedCostMicros: 100, actualCostMicros: null })
+    expect((await h.app.inject({ url: `/api/v1/seo/operator/tasks/${task.id}`, headers: operator })).json()).toMatchObject({ reservedCostMicros: 1000, actualCostMicros: null })
     h.db.delete(projects).where(eq(projects.id, 'alpha')).run()
     expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, id)).get()?.projectId).toBeNull()
     const payload = { actualCostMicros: 40, remoteTaskId: 'verified-upstream-task', outcome: 'failed', note: 'Verified exact task and cost in upstream account ledger.' }
@@ -277,11 +260,11 @@ describe('SEO durable API', () => {
 
   it('preserves actionable adapter validation while sanitizing unexpected preparation failures', async () => {
     const h = harness()
-    h.adapter.estimate = () => { throw validationError('Keyword metrics require keywords that are distinct ignoring letter case.') }
+    h.adapter.validate = () => { throw validationError('Keyword metrics require keywords that are distinct ignoring letter case.') }
     const invalid = await h.app.inject({ method: 'PUT', url: `${base}/profiles/main`, payload: { ...seoProfileFixture, keywords: ['coffee', 'Coffee'] } })
     expect(invalid.statusCode).toBe(400)
     expect(invalid.json().error.message).toBe('Keyword metrics require keywords that are distinct ignoring letter case.')
-    h.adapter.estimate = () => { throw new Error('private-cost-cap=123456 password=example-secret') }
+    h.adapter.validate = () => { throw new Error('private-cost-cap=123456 password=example-secret') }
     const unexpected = await h.app.inject({ method: 'PUT', url: `${base}/profiles/main`, payload: seoProfileFixture })
     expect(unexpected.statusCode).toBe(400)
     expect(unexpected.json().error.message).toContain('could not prepare this request')
@@ -378,7 +361,6 @@ describe('SEO durable API', () => {
       { competitor: { kind: 'domain', value: 'gamma.com', includeSubdomains: true }, mode: 'missing' },
       { competitor: { kind: 'domain', value: 'gamma.com', includeSubdomains: true }, mode: 'shared' },
     ])
-    expect(h.db.select().from(seoBudgets).all().map(row => row.reservedMicros)).toEqual([500, 500, 500])
     expect(h.db.select().from(seoJobs).get()?.profile.competitors?.map(competitor => competitor.value)).toEqual(['beta.com', 'gamma.com'])
     const staleIntent = await quote(h)
     await save(h, { ...input, competitors: [competitors[0]!] })
@@ -565,5 +547,52 @@ describe('SEO durable API', () => {
       { url: 'https://alpha.com/blog', keywordCount: 1, top3Count: 0, top10Count: 0, bestRank: 24, totalEstimatedTraffic: null, topKeyword: 'untracked search' },
     ])
     expect((await h.app.inject({ url: `${base}/ranked-keywords?profileId=main&band=invalid` })).statusCode).toBe(400)
+  })
+})
+
+describe('SEO outcome telemetry', () => {
+  it('leaves accepted and replayed syncs to the job finish and reports pre-admission refusals with their reason', async () => {
+    const outcomes: OutcomeTelemetryEvent[] = []
+    const h = harness({ onOutcome: event => { outcomes.push(event) } })
+    await save(h)
+    const intent = await quote(h)
+    const request = { quoteToken: intent.token, idempotencyKey: 'outcome-sync' }
+    expect((await h.app.inject({ method: 'POST', url: `${base}/sync`, payload: request })).statusCode).toBe(202)
+    expect((await h.app.inject({ method: 'POST', url: `${base}/sync`, payload: request })).statusCode).toBe(200)
+    expect(featureOutcomes(outcomes)).toEqual([])
+
+    h.state.policy.accountDailyLimitMicros = 0
+    expect((await sync(h, 'outcome-refused')).statusCode).toBe(400)
+    expect(featureOutcomes(outcomes)).toEqual([{
+      feature: 'seo',
+      operation: 'sync',
+      status: 'failed',
+      reasonCode: 'QUOTA_EXCEEDED',
+      errorName: 'AppError',
+      durationBucket: expect.any(String),
+    }])
+  })
+
+  it('emits a cancelled outcome when cancel terminalizes a queued refresh, and none while a claimed task is in flight', async () => {
+    const outcomes: OutcomeTelemetryEvent[] = []
+    const h = harness({ onOutcome: event => { outcomes.push(event) } })
+    await save(h)
+    const queued = (await sync(h, 'cancel-queued')).json<SeoRun>()
+    expect((await h.app.inject({ method: 'POST', url: `${base}/runs/${queued.id}/cancel` })).statusCode).toBe(200)
+    expect(featureOutcomes(outcomes)).toEqual([expect.objectContaining({
+      feature: 'seo',
+      operation: 'sync',
+      status: 'cancelled',
+      reasonCode: 'CANCELLED_BY_USER',
+      trigger: 'manual',
+      counts: { targets: 1 },
+    })])
+
+    outcomes.length = 0
+    const active = (await sync(h, 'cancel-running')).json<SeoRun>()
+    const repo = new SeoRepository(h.db)
+    repo.claim(active.id, { ...h.state.policy, accountKey: h.state.accountKey })
+    expect((await h.app.inject({ method: 'POST', url: `${base}/runs/${active.id}/cancel` })).json().status).toBe('running')
+    expect(featureOutcomes(outcomes)).toEqual([])
   })
 })

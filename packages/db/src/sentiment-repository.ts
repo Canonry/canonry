@@ -37,12 +37,73 @@ export class SentimentIdempotencyConflict extends Error {
   constructor() { super('Sentiment idempotency key already has a different payload'); this.name = 'SentimentIdempotencyConflict' }
 }
 
+function qualifiesForSentiment(kind: string, trigger: string, status: string): boolean {
+  return kind === RunKinds['answer-visibility'] && trigger !== RunTriggers.probe && status === RunStatuses.completed
+}
+
+/** The same revision must still be enabled at admission and at the point of spend. */
+function activeSentimentEpoch(settings: { enabled: boolean; installSuspended: boolean; enablementEpoch: number }, epoch: number): boolean {
+  return settings.enabled && !settings.installSuspended && settings.enablementEpoch === epoch
+}
+
+interface SentimentBoundary {
+  enablementEpoch: number
+  completionBoundary: number
+}
+
+/** Enabling and evaluator upgrades both cut off receipts from before the transition. */
+function nextSentimentBoundary(
+  prior: { enabled: boolean; enablementEpoch: number; completionBoundary: number },
+  enabled: boolean, event: 'configure' | 'upgrade' | 'resume', sequence: number,
+): SentimentBoundary {
+  const enabling = enabled && (!prior.enabled || event !== 'configure')
+  return {
+    enablementEpoch: prior.enablementEpoch + (enabling ? 1 : 0),
+    completionBoundary: enabling || event === 'resume' ? sequence : prior.completionBoundary,
+  }
+}
+
+/** A saved answer wins. Without an answer, only explicit replay may restart stopped work. */
+function sentimentReplayStatus(status: string, hasResult: boolean, allowReplay: boolean, liveLease: boolean): 'completed' | 'running' | 'pending' | null {
+  if (hasResult) return 'completed'
+  if (!allowReplay || (status !== 'canceled' && status !== 'failed')) return null
+  return liveLease ? 'running' : 'pending'
+}
+
+function sentimentDispatchFits(
+  used: { requests: number; tokens: number }, estimate: number, maxRequests?: number, maxTokens?: number,
+): boolean {
+  if (maxRequests !== undefined && used.requests >= maxRequests) return false
+  if (maxTokens !== undefined && used.tokens + estimate > maxTokens) return false
+  return true
+}
+
+function sentimentAttemptFits(count: number, budgetStart: number, limit?: number): boolean {
+  return limit === undefined || !(count - budgetStart >= limit)
+}
+
+/** A change of credential can lift only a provider authorization pause. */
+function blockedSentimentGate(reason: string, previous: string | null, current: string, waiting: boolean): SentimentDispatchGate {
+  if (reason === 'provider-authorization' && previous !== current) return 'open'
+  return waiting ? 'closed' : 'probe'
+}
+
+function sentimentBackoffStreak(prior: number, reason: SentimentDispatchBlock, fresh: boolean): number {
+  if (reason === 'provider-rate-limit' && fresh) return prior + 1
+  return prior < 1 ? 1 : prior
+}
+
+function sentimentPauseReason(prior: string | null, reason: SentimentDispatchBlock): SentimentDispatchBlock {
+  if (prior === 'provider-authorization' && reason === 'provider-rate-limit') return 'provider-authorization'
+  return reason
+}
+
 /** Call within the same transaction that transitions the source run to complete. */
 export function recordSentimentCompletion(db: SentimentDb, input: {
   projectId: string; runId: string; completionKey: string; completedAt: string; fillOrigin?: string | null
 }) {
   const run = db.select().from(runs).where(and(eq(runs.id, input.runId), eq(runs.projectId, input.projectId))).get()
-  if (!run || run.kind !== RunKinds['answer-visibility'] || run.trigger === RunTriggers.probe || run.status !== RunStatuses.completed) return undefined
+  if (!run || !qualifiesForSentiment(run.kind, run.trigger, run.status)) return undefined
   const identity = and(eq(sentimentCompletionReceipts.projectId, input.projectId),
     eq(sentimentCompletionReceipts.runId, input.runId), eq(sentimentCompletionReceipts.completionKey, input.completionKey))
   const prior = db.select().from(sentimentCompletionReceipts).where(identity).get()
@@ -176,13 +237,15 @@ export class SentimentRepository {
   configure(input: { projectId: string; enabled: boolean; evaluationDefinitionId: string; configuration: unknown; now: string; actor?: string; forceNewEpoch?: boolean }) {
     return this.db.transaction(tx => {
       const prior = tx.select().from(sentimentSettings).where(eq(sentimentSettings.projectId, input.projectId)).get()
-      const enabling = input.enabled && (!prior?.enabled || input.forceNewEpoch === true)
       // sqlite_sequence retains its high-water mark across source deletion; MAX(receipts) does not.
       const boundary = tx.all<{ seq: number }>(sql`SELECT seq FROM sqlite_sequence WHERE name = 'sentiment_completion_receipts'`)[0]?.seq ?? 0
       const value = {
         projectId: input.projectId, enabled: input.enabled, installSuspended: prior?.installSuspended ?? false, evaluationDefinitionId: input.evaluationDefinitionId,
-        configuration: input.configuration, enablementEpoch: (prior?.enablementEpoch ?? 0) + (enabling ? 1 : 0),
-        completionBoundary: enabling ? boundary : prior?.completionBoundary ?? 0, updatedAt: input.now,
+        configuration: input.configuration, updatedAt: input.now,
+        ...nextSentimentBoundary(
+          { enabled: prior?.enabled ?? false, enablementEpoch: prior?.enablementEpoch ?? 0, completionBoundary: prior?.completionBoundary ?? 0 },
+          input.enabled, input.forceNewEpoch === true ? 'upgrade' : 'configure', boundary,
+        ),
       }
       tx.insert(sentimentSettings).values(value).onConflictDoUpdate({ target: sentimentSettings.projectId, set: value }).run()
       if (!input.enabled) cancelProject(tx, input.projectId, input.now, 'project-disabled')
@@ -218,8 +281,8 @@ export class SentimentRepository {
       const boundary = tx.all<{ seq: number }>(sql`SELECT seq FROM sqlite_sequence WHERE name = 'sentiment_completion_receipts'`)[0]?.seq ?? 0
       const settings = tx.select().from(sentimentSettings).where(eq(sentimentSettings.installSuspended, true)).all()
       for (const setting of settings) {
-        tx.update(sentimentSettings).set({ installSuspended: false, completionBoundary: boundary,
-          enablementEpoch: setting.enablementEpoch + (setting.enabled ? 1 : 0), updatedAt: now,
+        tx.update(sentimentSettings).set({
+          installSuspended: false, ...nextSentimentBoundary(setting, setting.enabled, 'resume', boundary), updatedAt: now,
         }).where(eq(sentimentSettings.projectId, setting.projectId)).run()
       }
       return settings.length
@@ -239,7 +302,7 @@ export class SentimentRepository {
       const prior = lookupJob(tx, input.projectId, input.action, input.idempotencyKey, input.payloadHash)
       if (prior) return prior
       const settings = tx.select().from(sentimentSettings).where(eq(sentimentSettings.projectId, input.projectId)).get()
-      if (!settings?.enabled || settings.installSuspended || settings.enablementEpoch !== input.enablementEpoch) throw new Error('Sentiment project disabled or enablement epoch changed')
+      if (!settings || !activeSentimentEpoch(settings, input.enablementEpoch)) throw new Error('Sentiment project disabled or enablement epoch changed')
       const id = randomUUID()
       // Automatic admissions of new sweeps dispatch ahead of backfills of history.
       const dispatchPriority = input.origin === 'automatic' ? 0 : 1
@@ -259,13 +322,15 @@ export class SentimentRepository {
           eq(sentimentWorkItems.evaluationDefinitionId, input.evaluationDefinitionId),
         )).get()!
         const result = tx.select().from(sentimentResults).where(eq(sentimentResults.workItemId, work.id)).get()
-        if (result || (input.allowReplayCanceled && ['canceled', 'failed'].includes(work.status))) {
-          const stillLeased = !result && work.leaseOwner !== null && work.leaseExpiresAt !== null && work.leaseExpiresAt > input.now
+        const liveLease = work.leaseOwner !== null && work.leaseExpiresAt !== null && work.leaseExpiresAt > input.now
+        const replay = sentimentReplayStatus(work.status, Boolean(result), input.allowReplayCanceled ?? false, liveLease)
+        if (replay !== null) {
+          const stillLeased = replay === 'running'
           const previousStatus = work.status
           work = tx.update(sentimentWorkItems).set({
-            status: result ? 'completed' : stillLeased ? 'running' : 'pending', enablementEpoch: input.enablementEpoch,
+            status: replay, enablementEpoch: input.enablementEpoch,
             leaseOwner: stillLeased ? work.leaseOwner : null, leaseExpiresAt: stillLeased ? work.leaseExpiresAt : null,
-            attemptBudgetStart: result || stillLeased ? work.attemptBudgetStart : work.attemptCount,
+            attemptBudgetStart: replay === 'pending' ? work.attemptCount : work.attemptBudgetStart,
             nextAttemptAt: null, errorCode: null, cancellationReason: null, updatedAt: input.now,
           }).where(eq(sentimentWorkItems.id, work.id)).returning().get()!
           // Earlier jobs that still follow this assessment see the replayed state.
@@ -336,13 +401,12 @@ export class SentimentRepository {
       )).get()
       if (!work) return undefined
       const settings = tx.select().from(sentimentSettings).where(eq(sentimentSettings.projectId, work.projectId)).get()
-      if (!settings?.enabled || settings.installSuspended || settings.enablementEpoch !== work.enablementEpoch) return undefined
-      if (input.maxAttempts !== undefined && work.attemptCount - work.attemptBudgetStart >= input.maxAttempts) return undefined
+      if (!settings || !activeSentimentEpoch(settings, work.enablementEpoch)) return undefined
+      if (!sentimentAttemptFits(work.attemptCount, work.attemptBudgetStart, input.maxAttempts)) return undefined
       const estimate = input.estimatedInputTokens ?? 0
       if (!Number.isSafeInteger(estimate) || estimate < 0) throw new Error('Invalid sentiment token estimate')
       const used = dispatchedInLastMinute(tx, input.now)
-      if (input.maxRequestsPerMinute !== undefined && used.requests >= input.maxRequestsPerMinute) return undefined
-      if (input.maxInputTokensPerMinute !== undefined && used.tokens + estimate > input.maxInputTokensPerMinute) return undefined
+      if (!sentimentDispatchFits(used, estimate, input.maxRequestsPerMinute, input.maxInputTokensPerMinute)) return undefined
       const attemptNumber = work.attemptCount + 1
       tx.update(sentimentWorkItems).set({ attemptCount: attemptNumber, updatedAt: input.now }).where(eq(sentimentWorkItems.id, work.id)).run()
       return tx.insert(sentimentAttempts).values({
@@ -446,7 +510,9 @@ export class SentimentRepository {
     const state = this.dispatchState()
     if (!state?.blockedReason || !state.blockedAt) return 'open'
     const blockedAt = state.blockedAt
-    if (state.blockedReason === 'provider-authorization' && state.credentialFingerprint !== input.credentialFingerprint) {
+    const waiting = Boolean(state.nextDispatchAt && state.nextDispatchAt > input.now)
+    const gate = blockedSentimentGate(state.blockedReason, state.credentialFingerprint, input.credentialFingerprint, waiting)
+    if (gate === 'open') {
       this.db.transaction(tx => {
         const lifted = tx.update(sentimentDispatchState).set({ blockedReason: null, blockedAt: null, nextDispatchAt: null, rateLimitStreak: 0, credentialFingerprint: null, updatedAt: input.now })
           .where(and(eq(sentimentDispatchState.id, DISPATCH_STATE_ID), eq(sentimentDispatchState.blockedAt, blockedAt))).run().changes
@@ -454,9 +520,8 @@ export class SentimentRepository {
           eq(sentimentWorkItems.status, 'waiting-to-retry'), eq(sentimentWorkItems.errorCode, 'provider-authorization'), gt(sentimentWorkItems.nextAttemptAt, input.now),
         )).run()
       }, { behavior: 'immediate' })
-      return 'open'
     }
-    return state.nextDispatchAt && state.nextDispatchAt > input.now ? 'closed' : 'probe'
+    return gate
   }
 
   /**
@@ -474,11 +539,11 @@ export class SentimentRepository {
       const prior = tx.select().from(sentimentDispatchState).where(eq(sentimentDispatchState.id, DISPATCH_STATE_ID)).get()
       const fresh = !prior?.blockedAt || input.dispatchedAt > prior.blockedAt
       const priorStreak = prior?.rateLimitStreak ?? 0
-      const streak = input.reason === 'provider-rate-limit' && fresh ? priorStreak + 1 : Math.max(priorStreak, 1)
+      const streak = sentimentBackoffStreak(priorStreak, input.reason, fresh)
       const candidate = new Date(Date.parse(input.now) + input.delayMs(streak)).toISOString()
       const nextDispatchAt = prior?.nextDispatchAt && prior.nextDispatchAt > candidate ? prior.nextDispatchAt : candidate
       // An authorization pause outranks a rate limit: it lifts only on a new credential or a probe.
-      const blockedReason = prior?.blockedReason === 'provider-authorization' && input.reason === 'provider-rate-limit' ? prior.blockedReason : input.reason
+      const blockedReason = sentimentPauseReason(prior?.blockedReason ?? null, input.reason)
       const value = {
         blockedReason, blockedAt: fresh ? input.now : prior!.blockedAt, nextDispatchAt,
         rateLimitStreak: input.reason === 'provider-rate-limit' ? streak : priorStreak,

@@ -1,33 +1,16 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { sql } from 'drizzle-orm'
-import { expect, onTestFinished, test } from 'vitest'
-import { createClient, dataRepairCompletions, migrate, MIGRATION_VERSIONS } from '../src/index.js'
+import { expect, test } from 'vitest'
+import { dataRepairCompletions, migrate, MIGRATION_VERSIONS } from '../src/index.js'
+import { createSchemaFixture } from './fixture.js'
 import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 
 const REPAIR_COMPLETIONS_VERSION = 167
 const NOW = '2026-10-03T00:00:00.000Z'
 
-function createTestClient() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-data-repair-completions-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  onTestFinished(() => {
-    db.$client.close()
-    fs.rmSync(dir, { recursive: true, force: true })
-  })
-  return db
-}
-
-test.each([false, true])('repair completion storage preserves source rows and receipts across replay (upgrade=%s)', upgrade => {
-  const db = createTestClient()
+test('repair completion storage preserves source rows and receipts across upgrade and replay', () => {
+  const db = createSchemaFixture(REPAIR_COMPLETIONS_VERSION - 1)
   const throughRepairCompletions = MIGRATION_VERSIONS.filter(migration => migration.version <= REPAIR_COMPLETIONS_VERSION)
-  migrate(db, upgrade
-    ? throughRepairCompletions.filter(migration => migration.version < REPAIR_COMPLETIONS_VERSION)
-    : throughRepairCompletions)
-  if (upgrade) {
-    expect(db.all(sql`SELECT name FROM sqlite_master WHERE name = 'data_repair_completions'`)).toEqual([])
-  }
+  expect(db.all(sql`SELECT name FROM sqlite_master WHERE name = 'data_repair_completions'`)).toEqual([])
   insertLegacyProject(db, { id: 'project-a', createdAt: NOW })
   insertLegacyRow(db, 'ga_traffic_snapshots', {
     id: 'snapshot-a', project_id: 'project-a', date: '2026-10-03',
@@ -59,8 +42,7 @@ test.each([false, true])('repair completion storage preserves source rows and re
 })
 
 test('repair completion records require a unique name, version, and completion timestamp', () => {
-  const db = createTestClient()
-  migrate(db)
+  const db = createSchemaFixture()
   const receipt = { name: 'ga-traffic-paths', version: 2, completedAt: NOW }
   db.insert(dataRepairCompletions).values(receipt).run()
 

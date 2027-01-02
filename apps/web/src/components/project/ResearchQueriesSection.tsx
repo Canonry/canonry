@@ -83,6 +83,12 @@ export type ResearchTemplateOption = { id: string; version: string; label: strin
 export type ResearchScopeOption = ResearchRunScope & { expectedPlanRevision: number }
 
 export type ResearchTrackingSource = { researchRunQueryId: string; scope?: ResearchRunScope | null }
+
+function researchAccessAllowed(reported: boolean | undefined, canWrite: boolean, grantedViewer: boolean, historyError: boolean): boolean {
+  if (historyError) return false
+  return reported ?? (canWrite || grantedViewer)
+}
+
 export function ResearchQueriesSection({
   projectName,
   onReviewForTracking,
@@ -143,7 +149,7 @@ export function ResearchQueriesSection({
   const historyError = runsQuery.isError && !runsQuery.isFetchNextPageError
   const historyPolicy = runsQuery.data?.pages.at(-1)
   const runs = historyError ? [] : [...new Map((runsQuery.data?.pages.flatMap(page => page.runs) ?? []).map(run => [run.id, run])).values()]
-  const canRun = historyPolicy?.access?.canRun ?? (canWrite || isViewerResearch)
+  const researchAllowed = researchAccessAllowed(historyPolicy?.access?.canRun, canWrite, isViewerResearch, historyError)
   const dailyRunLimit = historyPolicy?.access ? historyPolicy.access.dailyRunLimit : (isViewerResearch ? viewerResearchConfig.viewerDailyRunLimit : null)
 
   useEffect(() => {
@@ -278,7 +284,7 @@ export function ResearchQueriesSection({
             key={`${projectName}:${composerVersion}`}
             projectName={projectName}
             canWrite={canWrite}
-            researchAllowed={canRun && !historyError}
+            researchAllowed={researchAllowed}
             limitedAccess={limitedAccess}
             isEmbed={isEmbed()}
             scopeOptions={scopeOptions ?? []}
@@ -304,7 +310,7 @@ export function ResearchQueriesSection({
             isPending={researchMutation.isPending}
             errorMessage={researchMutation.isError ? 'The request could not be confirmed.' : undefined}
             onSubmit={(body, fingerprint) => {
-              if (!canRun || historyError || isEmbed() || submitInFlight.current) return
+              if (!researchAllowed || isEmbed() || submitInFlight.current) return
               if (retryRequest.current?.fingerprint !== fingerprint) retryRequest.current = { fingerprint, key: crypto.randomUUID() }
               submitInFlight.current = true
               researchMutation.mutate({ client: heyClient, path: { name: projectName }, body: { ...body, idempotencyKey: retryRequest.current.key } })
@@ -392,6 +398,23 @@ type ComposerProps = {
 const INPUT_CLASS = 'mt-1 w-full rounded border border-strong bg-transparent px-3 py-2 text-label-14 text-strong placeholder-mono-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50'
 const NO_LOCATION = '__none__'
 
+function canRunResearch(input: {
+  allowed: boolean
+  embedded: boolean
+  pending: boolean
+  settingsReady: boolean
+  projectReady: boolean
+  engineSelected: boolean
+  setupErrors: number
+  rowErrors: number
+  repeat: boolean
+  hasPreview: boolean
+}): boolean {
+  if (!input.allowed || input.embedded || input.pending) return false
+  if (!input.settingsReady || !input.projectReady || !input.engineSelected) return false
+  return input.setupErrors === 0 && input.rowErrors === 0 && (!input.repeat || input.hasPreview)
+}
+
 function ResearchBatchComposer(props: ComposerProps) {
   const { projectName, locations, provider, resolvedModel, planRevision } = props
   const providerCatalog = props.providerOptions.map(item => ({ ...item, knownModels: item.catalog.knownModels }))
@@ -478,7 +501,18 @@ function ResearchBatchComposer(props: ComposerProps) {
     if (groups.some(group => deduplicateResearchQueries(group.queries).length !== group.queries.length)) rowErrors.push('Remove duplicate queries within each destination and location.')
     if (groups.length > MAX_RESEARCH_BATCH_RUNS) rowErrors.push(`The preview exceeds ${MAX_RESEARCH_BATCH_RUNS} runs.`)
   }
-  const canRun = props.researchAllowed && !props.isEmbed && !props.isPending && props.settingsReady && props.projectReady && Boolean(provider && resolvedModel) && !setupErrors.length && !rowErrors.length && (mode === 'once' || preview !== null)
+  const canRun = canRunResearch({
+    allowed: props.researchAllowed,
+    embedded: props.isEmbed,
+    pending: props.isPending,
+    settingsReady: props.settingsReady,
+    projectReady: props.projectReady,
+    engineSelected: Boolean(provider && resolvedModel),
+    setupErrors: setupErrors.length,
+    rowErrors: rowErrors.length,
+    repeat: mode !== 'once',
+    hasPreview: preview !== null,
+  })
   const buildRequest = (): Omit<ResearchBatchCreate, 'idempotencyKey'> => ({ runs: groups.map(group => ({
     queries: group.queries, provider, model: resolvedModel!, location: group.location,
     ...(group.scope ? { scope: { kind: group.scope.kind, key: group.scope.key, expectedPlanRevision: group.scope.planRevision } } : {}),

@@ -1,6 +1,6 @@
-import { test, expect, onTestFinished, describe, vi, beforeEach } from 'vitest'
+import { test, expect, onTestFinished, describe, vi, afterEach } from 'vitest'
 
-import { fetchProjects, loginWithPassword, setupDashboardPassword, setOnAuthExpired, handleAuthExpired } from '../src/api.js'
+import { fetchProjects, loginWithPassword, setupDashboardPassword, setOnAuthExpired } from '../src/api.js'
 import { fetchAeroTranscript, fetchAgentProviders, resetAeroTranscript, promptAero } from '../src/api-aero.js'
 
 function mockFetch(status: number, body?: unknown) {
@@ -18,13 +18,9 @@ function mockFetch(status: number, body?: unknown) {
   return fetchMock
 }
 
-describe('apiFetch auth expiry', () => {
-  // Reset the module-level handler before each test so a previous test's
-  // failed cleanup can't leak into later tests.
-  beforeEach(() => {
-    setOnAuthExpired(null)
-  })
+afterEach(() => { setOnAuthExpired(null) })
 
+describe('apiFetch auth expiry', () => {
   test.each([new TypeError('Failed to fetch'), new DOMException('Canceled', 'AbortError')])(
     'preserves transport failures without expiring the session: %s', async (failure) => {
       const realFetch = globalThis.fetch
@@ -38,12 +34,16 @@ describe('apiFetch auth expiry', () => {
     },
   )
 
-  test('calls auth expired handler on 401', async () => {
+  test('a 401 rejects with the API error and only notifies a registered expiry handler', async () => {
     mockFetch(401, { error: 'Unauthorized' })
+    const error = { name: 'ApiError', statusCode: 401, message: 'Unauthorized' }
     const handler = vi.fn()
     setOnAuthExpired(handler)
+    await expect(fetchProjects()).rejects.toMatchObject(error)
+    expect(handler).toHaveBeenCalledOnce()
 
-    await expect(fetchProjects()).rejects.toThrow()
+    setOnAuthExpired(null)
+    await expect(fetchProjects()).rejects.toMatchObject(error)
     expect(handler).toHaveBeenCalledOnce()
   })
 
@@ -60,43 +60,30 @@ describe('apiFetch auth expiry', () => {
     expect(handler).not.toHaveBeenCalled()
   })
 
-  test('does NOT call auth expired handler on 403 (forbidden ≠ session expiry)', async () => {
-    // A 403 is never a canonry session expiry — it's a missing scope or, far
-    // more often, an upstream provider 403 proxied through (e.g. Google Search
-    // Console returning 403 for a disabled API). Re-login can't fix it, so the
-    // dashboard must surface it inline, not boot the operator to login.
-    mockFetch(403, { error: { code: 'FORBIDDEN', message: 'Forbidden' } })
+  // A proxied provider 403 cannot be fixed by logging back in.
+  test.each([
+    [403, { error: { code: 'FORBIDDEN', message: 'Forbidden', details: ['invalid'] } }],
+    [404, { error: 'Not found' }],
+    [500, { error: 'Internal error' }],
+  ] as const)('preserves HTTP %i without expiring the session', async (status, body) => {
+    mockFetch(status, body)
     const handler = vi.fn()
     setOnAuthExpired(handler)
-
-    await expect(fetchProjects()).rejects.toThrow()
-    expect(handler).not.toHaveBeenCalled()
-  })
-
-  test('does NOT call auth expired handler on 404', async () => {
-    mockFetch(404, { error: 'Not found' })
-    const handler = vi.fn()
-    setOnAuthExpired(handler)
-
-    await expect(fetchProjects()).rejects.toThrow()
-    expect(handler).not.toHaveBeenCalled()
-  })
-
-  test('does NOT call auth expired handler on 500', async () => {
-    mockFetch(500, { error: 'Internal error' })
-    const handler = vi.fn()
-    setOnAuthExpired(handler)
-
-    await expect(fetchProjects()).rejects.toThrow()
+    await expect(fetchProjects()).rejects.toMatchObject({
+      name: 'ApiError', statusCode: status, details: undefined,
+      code: status === 403 ? 'FORBIDDEN' : 'UNKNOWN',
+    })
     expect(handler).not.toHaveBeenCalled()
   })
 
   test('does NOT call auth expired handler on 401 from /session (wrong password)', async () => {
-    mockFetch(401, { error: { code: 'AUTH_INVALID', message: 'Incorrect password' } })
+    mockFetch(401, { error: { code: 'AUTH_INVALID', message: '' } })
     const handler = vi.fn()
     setOnAuthExpired(handler)
 
-    await expect(loginWithPassword('wrong')).rejects.toThrow()
+    await expect(loginWithPassword('wrong')).rejects.toMatchObject({
+      statusCode: 401, code: 'AUTH_INVALID', message: expect.stringContaining('API 401'),
+    })
     expect(handler).not.toHaveBeenCalled()
   })
 
@@ -105,7 +92,7 @@ describe('apiFetch auth expiry', () => {
     const handler = vi.fn()
     setOnAuthExpired(handler)
 
-    await expect(setupDashboardPassword('password123')).rejects.toThrow()
+    await expect(setupDashboardPassword('password123')).rejects.toMatchObject({ statusCode: 401, code: 'AUTH_INVALID' })
     expect(handler).not.toHaveBeenCalled()
   })
 
@@ -118,36 +105,6 @@ describe('apiFetch auth expiry', () => {
     const authorizations = fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get('authorization'))
     expect(authorizations).toEqual(['Bearer cnry_root_key', null])
   })
-
-  test('does nothing when no handler is registered (401)', async () => {
-    mockFetch(401, { error: 'Unauthorized' })
-    // No handler registered — should not throw, just reject the fetch
-    await expect(fetchProjects()).rejects.toThrow()
-  })
-
-  test('setOnAuthExpired(null) clears the handler', async () => {
-    mockFetch(401, { error: 'Unauthorized' })
-    const handler = vi.fn()
-    setOnAuthExpired(handler)
-    setOnAuthExpired(null)
-
-    await expect(fetchProjects()).rejects.toThrow()
-    expect(handler).not.toHaveBeenCalled()
-  })
-
-  test('handleAuthExpired calls the registered handler', () => {
-    const handler = vi.fn()
-    setOnAuthExpired(handler)
-
-    handleAuthExpired()
-
-    expect(handler).toHaveBeenCalledOnce()
-  })
-
-  test('handleAuthExpired is safe when no handler is registered', () => {
-    // Should not throw
-    expect(() => handleAuthExpired()).not.toThrow()
-  })
 })
 
 describe('api-aero auth expiry', () => {
@@ -155,10 +112,6 @@ describe('api-aero auth expiry', () => {
   // so they wire handleAuthExpired() in independently. These tests guard the
   // long-lived-dashboard case: if the agent stream is the only active request
   // when the session expires, the user should still be kicked to login.
-  beforeEach(() => {
-    setOnAuthExpired(null)
-  })
-
   test('fetchAeroTranscript triggers auth expiry on 401', async () => {
     mockFetch(401, { error: { code: 'AUTH_REQUIRED', message: 'Unauthorized' } })
     const handler = vi.fn()

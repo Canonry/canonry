@@ -73,10 +73,6 @@ function seedBatch(db: DatabaseClient, projectId: string, runId: string): string
 }
 
 describe('provider batch storage (v162)', () => {
-  it('is the newest migration version', () => {
-    expect(MIGRATION_VERSIONS.find(mv => mv.version === BATCH_VERSION)?.name).toBe('provider-batch-dispatch')
-  })
-
   it('adds the dispatch columns with the documented nullability and defaults', () => {
     const db = tempDb()
 

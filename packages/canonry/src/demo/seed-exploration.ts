@@ -1,20 +1,27 @@
 import { and, eq } from 'drizzle-orm'
-import { percentOf, siteAuditPageFactorSchema } from '@canonry/canonry-contracts'
+import { cloudflareWorkerVersionFor } from '@canonry/canonry-api-routes'
+import { cloudflareTrafficSourceConfigSchema, percentOf, siteAuditPageFactorSchema, TrafficSourceStatuses, TrafficSourceTypes } from '@canonry/canonry-contracts'
 import {
   discoverySessions, discoveryProbes, researchRuns, researchRunQueries, siteAuditPages, siteAuditSnapshots, siteCrawlPages,
   trafficSources, type DatabaseClient,
 } from '@canonry/canonry-db'
+import { DEFAULT_BOT_LIST } from '@canonry/canonry-integration-cloudflare-worker'
 import { computeFactorAverages } from '../site-audit-factors.js'
-import { demoTrafficSourceId, insertDemoTraffic } from './traffic.js'
+import { demoTrafficSourceId, seedDemoTraffic } from './traffic.js'
 import type { DemoSeedContext } from './types.js'
 
 /** Browsable stored examples, with no ingestion or research execution. */
 export function seedDemoExploration(db: DatabaseClient, context: DemoSeedContext): void {
   const createdAt = context.now.toISOString()
+  // Sends people's page views too, which Journeys needs to follow later visits.
+  const workerVersion = cloudflareWorkerVersionFor({ forwardPageViews: true })
   for (const project of [context.simple, context.portfolio]) {
-    const sourceId = demoTrafficSourceId(project.id)
-    db.insert(trafficSources).values({ id: sourceId, projectId: project.id, sourceType: 'cloudflare', displayName: `${project.displayName} website`, status: 'active', lastSyncedAt: createdAt, configJson: { zoneName: project.domain }, createdAt, updatedAt: createdAt }).run()
-    insertDemoTraffic(db, project.id, sourceId, context.now)
+    db.insert(trafficSources).values({
+      id: demoTrafficSourceId(project.id), projectId: project.id, sourceType: TrafficSourceTypes.cloudflare, displayName: `${project.displayName} website`,
+      status: TrafficSourceStatuses.connected, lastWorkerVersion: workerVersion, lastSyncedAt: createdAt,
+      configJson: cloudflareTrafficSourceConfigSchema.parse({ schemaVersion: 1, workerVersion, expectedBotListVersion: DEFAULT_BOT_LIST.version, zoneId: null, accountId: null, forwardPageViews: true }),
+      createdAt, updatedAt: createdAt,
+    }).run()
     const runId = `demo-signals-${project.id}-crawl`
     const root = `https://${project.domain}/`
     seedPageAudits(db, project.id, runId, root, createdAt)
@@ -28,6 +35,7 @@ export function seedDemoExploration(db: DatabaseClient, context: DemoSeedContext
     db.insert(discoveryProbes).values(topics.map((query, i) => ({ id: `${discoveryId}-${i}`, sessionId: discoveryId, projectId: project.id, query, bucket: i === 0 ? 'cited' : 'aspirational', citationState: i === 0 ? 'cited' : 'not-cited', answerMentioned: i === 0, citedDomains: i === 0 ? [project.domain] : ['comparison-guide.example'], createdAt }))).run()
     db.insert(researchRunQueries).values(topics.map((queryText, position) => ({ id: `${researchRunId}-${position}`, researchRunId, position, queryText, status: 'completed', requestedModel: 'demo-model', resolvedModel: 'demo-model', servedModel: 'demo-model', answerText: `Fictional sample answer: compare clear pricing, service details, and independent reviews. ${project.displayName} illustrates a business with useful comparison guidance.`, groundingSources: [{ uri: `${root}guides/`, title: `${project.displayName} comparison guide` }], citedDomains: [project.domain], answerMentioned: true, citationState: 'cited', startedAt: createdAt, finishedAt: createdAt, createdAt }))).run()
   }
+  seedDemoTraffic(db, context)
 }
 
 /** Keep the scorecard, page list, and crawl map on the same stored evidence. */

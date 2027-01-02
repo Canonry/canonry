@@ -4,13 +4,13 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { expect, test } from 'vitest'
-import { createClient, migrate, apiKeys } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 test('malformed Authorization headers return the structured AUTH_REQUIRED envelope', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-malformed-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   db.insert(apiKeys).values({
     id: crypto.randomUUID(),
     name: 'test',

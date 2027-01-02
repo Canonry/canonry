@@ -31,6 +31,14 @@ import { createRestrictedSyntaxRule } from '../eslint-rules/restricted-syntax.js
 /** Rule ids that must report at `error` severity for a representative file in each guarded tree. */
 const GUARD_COVERAGE: Array<{ file: string, rules: string[] }> = [
   {
+    file: 'packages/canonry/test/helpers/serve-listeners.ts',
+    rules: ['canonry-guards/no-duplicate-test', 'canonry-guards/no-product-test-tools', 'canonry-guards/no-fresh-test-migrations'],
+  },
+  {
+    file: 'apps/web/test/activity-section.test.tsx',
+    rules: ['canonry-guards/no-duplicate-test', 'canonry-guards/no-product-test-tools', 'canonry-guards/no-fresh-test-migrations'],
+  },
+  {
     // Aero's tool text and the server-side insight copy show percentages too.
     file: 'packages/canonry/src/agent/tool-result-units.ts',
     rules: ['canonry-guards/no-inline-percent', 'canonry-guards/no-inline-ai-hostname', 'canonry-guards/no-second-query-classifier'],
@@ -118,6 +126,9 @@ const GUARD_COVERAGE: Array<{ file: string, rules: string[] }> = [
 
 /** Files each guard deliberately exempts. A dead guard passes the coverage matrix above trivially if the exemptions are wrong. */
 const GUARD_EXEMPTIONS: Array<{ file: string, rule: string }> = [
+  { file: 'test/lint-guards.test.ts', rule: 'canonry-guards/no-product-test-tools' },
+  { file: 'packages/db/test/index.test.ts', rule: 'canonry-guards/no-fresh-test-migrations' },
+  { file: 'packages/canonry/test/mcp-gateway-fixture.ts', rule: 'canonry-guards/no-fresh-test-migrations' },
   { file: 'apps/web/src/api.ts', rule: 'canonry-guards/no-raw-http-web' },
   { file: 'apps/web/src/api-aero.ts', rule: 'canonry-guards/no-raw-http-web' },
   { file: 'apps/web/src/mock-data.ts', rule: 'canonry-vocabulary/no-question-ui-copy' },
@@ -140,6 +151,11 @@ const IMPORT_BAN_FILES = ['apps/web/src/components/shared/ChartPrimitives.tsx']
 
 /** Breaks every guard and both import bans at once. */
 const PROBE = `import readline from 'node:readline'
+import { execFileSync as run, execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import * as child from 'node:child_process'
+import { migrate } from '@canonry/canonry-db'
+import { it } from 'vitest'
 import { LineChart } from 'recharts'
 import Highcharts from 'highcharts'
 
@@ -149,20 +165,33 @@ export const probes = [
   readline, LineChart, Highcharts,
   'answerRate',
   'Assign each question to a Property',
+  'Questions',
   'Site Health scan queued',
   'openai.com',
   'sessionSource',
   'flex bg-zinc-900 text-zinc-50',
+  'border-l-rose-400',
   \`\${(share * 100).toFixed(1)}%\`,
   fetch('https://example.com'),
 ]
 export const queryClass = /example/i.test(text) ? 'branded' : 'non-brand'
+it('checks the current branch', () => run('git', ['branch']))
+it('repeats the same work', () => run('git', ['branch']))
+const runAsync = promisify(execFile)
+runAsync('git', ['status'])
+function withFakeRunner(run) { run('git') }
+child.execSync('npm pack')
+child.spawn('node_modules/.bin/oxlint', ['src'])
+child.spawnSync(process.execPath, ['bin/canonry.mjs', 'npm'])
+const pattern = /git/
+pattern.exec('git')
+migrate(db)
 `
 
 const workspaceRoot = path.resolve(fileURLToPath(import.meta.url), '../..')
 const CONFIG = '.oxlintrc.json'
 
-interface Finding { rule: string, severity: string, message: string }
+interface Finding { rule: string, severity: string, message: string, line: number }
 
 /** `canonry-guards(no-raw-http-web)` → `canonry-guards/no-raw-http-web`; `eslint(x)` → `x`. */
 function ruleId(code: string): string {
@@ -212,11 +241,11 @@ describe('workspace lint guards', () => {
     const manifest = createRequire(import.meta.url).resolve('oxlint/package.json')
     const bin = path.join(path.dirname(manifest), (JSON.parse(readFileSync(manifest, 'utf8')) as { bin: { oxlint: string } }).bin.oxlint)
     const result = spawnSync(process.execPath, [bin, '-c', CONFIG, '--format', 'json', ...files], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-    const report = JSON.parse(result.stdout) as { diagnostics: Array<{ code: string, severity: string, message: string, help?: string, filename: string }> }
+    const report = JSON.parse(result.stdout) as { diagnostics: Array<{ code: string, severity: string, message: string, help?: string, filename: string, labels: Array<{ span: { line: number } }> }> }
     for (const diagnostic of report.diagnostics) {
       const list = findings.get(diagnostic.filename) ?? []
       // oxlint reports a rule's configured message (an import ban's, say) as `help`.
-      list.push({ rule: ruleId(diagnostic.code), severity: diagnostic.severity, message: [diagnostic.message, diagnostic.help].filter(Boolean).join(' ') })
+      list.push({ line: diagnostic.labels[0]?.span.line ?? 0, rule: ruleId(diagnostic.code), severity: diagnostic.severity, message: [diagnostic.message, diagnostic.help].filter(Boolean).join(' ') })
       findings.set(diagnostic.filename, list)
     }
   }, 120_000)
@@ -245,6 +274,28 @@ describe('workspace lint guards', () => {
     for (const { file, rule } of GUARD_EXEMPTIONS) {
       expect((findings.get(file) ?? []).some(finding => finding.rule === rule), `${rule} must not apply to ${file}`).toBe(false)
     }
+  })
+
+  it('flags plural question copy and directional border colors, not only the plain forms', () => {
+    const lines = PROBE.split('\n')
+    const flagged = (rule: string) => errorsAt('apps/web/src/pages/ProjectPage.tsx')
+      .filter(finding => finding.rule === rule).map(finding => lines[finding.line - 1]!.trim())
+    expect(flagged('canonry-vocabulary/no-question-ui-copy')).toEqual(["'Assign each question to a Property',", "'Questions',"])
+    expect(flagged('design-tokens/no-literal-palette')).toEqual(["'flex bg-zinc-900 text-zinc-50',", "'border-l-rose-400',"])
+  })
+
+  it('flags tool launches while allowing fake runners, CLI arguments and regex matches', () => {
+    const lines = PROBE.split('\n')
+    const reported = errorsAt('apps/web/test/activity-section.test.tsx')
+      .filter(finding => finding.rule === 'canonry-guards/no-product-test-tools')
+      .map(finding => lines[finding.line - 1])
+    expect(reported.sort()).toEqual([
+      "it('checks the current branch', () => run('git', ['branch']))",
+      "it('repeats the same work', () => run('git', ['branch']))",
+      "runAsync('git', ['status'])",
+      "child.execSync('npm pack')",
+      "child.spawn('node_modules/.bin/oxlint', ['src'])",
+    ].sort())
   })
 
   it('has no `no-restricted-syntax` options left to clobber each other', () => {

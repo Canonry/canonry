@@ -61,6 +61,10 @@ export interface DiscoverySeedResult {
   /** Provider label that generated the seed (recorded on
    *  `discovery_sessions.seedProvider`; a composite reads "gemini+openai"). */
   provider: string
+  /** Primary seed provider name, for telemetry. */
+  modelProvider?: string
+  /** Primary seed result's served (or requested) model id, for telemetry. */
+  model?: string
   /** Raw candidate count contributed per provider (diagnostics). */
   providerCounts?: Record<string, number>
   /**
@@ -199,6 +203,9 @@ export interface ExecuteDiscoveryResult {
   seedCount: number
   /** Echoed from the seed dep — recorded on `discovery_sessions.seedProvider`. */
   seedProvider: string
+  /** Echoed from the primary seed result, for telemetry. */
+  modelProvider?: string
+  model?: string
 }
 
 /**
@@ -602,6 +609,8 @@ export async function executeDiscovery(opts: ExecuteDiscoveryOptions): Promise<E
     seedCountRaw,
     seedCount,
     seedProvider: seedResult.provider,
+    ...(seedResult.modelProvider ? { modelProvider: seedResult.modelProvider } : {}),
+    ...(seedResult.model ? { model: seedResult.model } : {}),
   }
 }
 

@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, trafficSources } from '@canonry/canonry-db'
 import { releaseTrafficSyncLease, tryClaimTrafficSyncLease } from '../src/traffic-sync-lease.js'
 
 const directories: string[] = []
@@ -18,8 +19,7 @@ afterEach(() => {
 function createSource() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-sync-lease-'))
   directories.push(directory)
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   const now = '2026-08-11T12:00:00.000Z'
   const projectId = crypto.randomUUID()
   const sourceId = crypto.randomUUID()

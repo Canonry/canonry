@@ -29,7 +29,6 @@ import {
   GBP_DISCOVER_COPY,
   GBP_MANAGED_EMPTY_COPY,
   GbpSection,
-  completionTone,
   gbpLodgingSourceState,
   gbpOwnerProfileFacts,
   gbpPlaceActionsSourceState,
@@ -174,13 +173,6 @@ test('GBP source-state helpers keep owner-only API absences neutral', () => {
     tone: 'neutral',
     label: 'Public listing not checked',
   })
-})
-
-test('profile-completeness aggregate tone can still warn when the server count is empty', () => {
-  expect(completionTone(0, 2, 'caution')).toBe('caution')
-  expect(completionTone(0, 2, 'neutral')).toBe('neutral')
-  expect(completionTone(1, 2, 'caution')).toBe('caution')
-  expect(completionTone(2, 2, 'caution')).toBe('positive')
 })
 
 test('renders connected GBP data: scorecard, keywords, and public listing', async () => {

@@ -4,7 +4,7 @@ import { agentJourneyCaptureDays, agentJourneyEvents, aiUserFetchLikelyFakeHourl
 import {
   AGENT_JOURNEY_DAILY_EVENT_LIMIT, AGENT_JOURNEY_IDLE_MINUTES, AGENT_JOURNEY_READ_EVENT_LIMIT, AGENT_JOURNEY_RETENTION_DAYS,
   AgentJourneyAttributions, AgentJourneyCorrelationBases, AgentTrustLevels, TrafficSourceTypes, TrafficSourceStatuses,
-  agentJourneysQuerySchema, compareText, formatValidationIssues, notFound, resolveMeasurementTarget, trafficSourceTypeSchema, validationError,
+  agentJourneysQuerySchema, compareText, formatValidationIssues, integerInput, notFound, resolveMeasurementTarget, trafficSourceTypeSchema, validationError,
   type AgentJourney, type AgentJourneyContext, type AgentJourneyDetailResponse, type AgentJourneyEvent,
   type AgentJourneysQuery, type AgentJourneysResponse, type MeasurementTargetUrlMatcher, type StoredAgentTrust, type TrafficSourceType,
 } from '@canonry/canonry-contracts'
@@ -41,7 +41,7 @@ function hourStart(iso: string): string {
 
 function parseSelection(raw: Record<string, unknown>): AgentJourneysQuery {
   const input = { ...raw }
-  for (const key of ['limit', 'offset']) if (input[key] !== undefined) input[key] = Number(input[key])
+  for (const key of ['limit', 'offset']) if (input[key] !== undefined) input[key] = integerInput(input[key])
   const parsed = agentJourneysQuerySchema.safeParse(input)
   if (!parsed.success) throw validationError(formatValidationIssues(parsed.error.issues), { issues: parsed.error.issues.map(({ path, message }) => ({ path, message })) })
   return parsed.data
@@ -159,7 +159,7 @@ function readSequences(db: DatabaseClient, name: string, query: AgentJourneysQue
       })),
       limitations: [
         'Requests are observed; IP and user-agent sequences are inferred, not confirmed user sessions. Shared egress can merge tasks and changing IPs can split them.',
-        'Operator verification does not identify a user, task, or model. Unknown browser agents are not detected.',
+        'A published IP match or Web Bot Auth signature verifies the operator. The user, task and model remain unknown. Requests missing an IP or user agent stay unlinked.',
         'Trust levels other than verified are heuristics over the IP check, the user agent and the path. Likely fake requests (paths that look for credential or admin files, or a user agent unlike the operator\'s published string) are counted, not listed. An IP missing from the published list alone leaves a request unknown: lists lag real addresses.',
         'Only retained requests inside this window are shown. Query strings, bodies and sensitive path segments are omitted. Static assets are excluded.',
         BROWSER_AGENT_LIMITATION,

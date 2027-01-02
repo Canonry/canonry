@@ -36,9 +36,17 @@ test('domain identity matching rejects hostname and prose substrings', () => {
   expect(determineCitationState(result, ['acme.com'])).toBe('not-cited')
 })
 
-test('domain identity matching accepts a structured source subdomain', () => {
+test('source fallback admits third-party subdomains and excludes the answering engine', () => {
   const result = buildResult('No domain is written in prose.', {
-    groundingSources: [{ uri: 'https://docs.acme.com/guide', title: 'Guide' }],
+    provider: 'cdp:chatgpt',
+    groundingSources: [
+      { uri: 'https://docs.acme.com/guide', title: 'Guide' },
+      { uri: '/share/abc', title: 'openai.com' },
+      { uri: 'https://chatgpt.com/share/abc', title: 'ChatGPT' },
+    ],
   })
   expect(determineCitationState(result, ['acme.com'])).toBe('cited')
+  expect(determineCitationState(result, ['openai.com'])).toBe('not-cited')
+  expect(determineCitationState(result, [], ['chatgpt.com/share'])).toBe('not-cited')
+  expect(determineCitationState({ ...result, provider: 'gemini' }, ['openai.com'])).toBe('cited')
 })

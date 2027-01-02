@@ -1,64 +1,12 @@
 import fs from 'node:fs'
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { createServiceAccountJwt, fetchAiReferrals, fetchTrafficByLandingPage, getAccessToken, verifyConnectionWithToken, listProperties, fetchKeyEventNames, fetchAggregateSummary, fetchWindowSummary, _resetGa4ConcurrencyStateForTests } from '../src/ga4-client.js'
+import { describe, expect, it, type MockInstance, vi, beforeAll, beforeEach, afterEach } from 'vitest'
+import { fetchAiReferrals, fetchTrafficByLandingPage, getAccessToken, verifyConnectionWithToken, listProperties, fetchKeyEventNames, fetchAggregateSummary, fetchWindowSummary, _resetGa4ConcurrencyStateForTests } from '../src/ga4-client.js'
+import { enablePage, GA4_ADMIN_API, GA4_DATA_API, GA4_NO_ACCESS, googleApiOff } from '../../contracts/test/fixtures/google-refusals.js'
 import { GA4_MAX_CONCURRENT_REQUESTS, GA4_MAX_RETRIES, GA4_MAX_TIMEOUT_RETRIES, GA4_REPORT_TIMEOUT_MS, GA4_REQUEST_TIMEOUT_MS } from '../src/constants.js'
 import crypto from 'node:crypto'
 
-describe('createServiceAccountJwt', () => {
-  it('produces a three-part JWT string', () => {
-    // Generate a test RSA key pair
-    const { privateKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    })
-
-    const jwt = createServiceAccountJwt(
-      'test@test.iam.gserviceaccount.com',
-      privateKey,
-      'https://www.googleapis.com/auth/analytics.readonly',
-    )
-
-    const parts = jwt.split('.')
-    expect(parts).toHaveLength(3)
-
-    // Verify header
-    const header = JSON.parse(Buffer.from(parts[0]!, 'base64url').toString())
-    expect(header).toEqual({ alg: 'RS256', typ: 'JWT' })
-
-    // Verify payload
-    const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString())
-    expect(payload.iss).toBe('test@test.iam.gserviceaccount.com')
-    expect(payload.scope).toBe('https://www.googleapis.com/auth/analytics.readonly')
-    expect(payload.aud).toBe('https://oauth2.googleapis.com/token')
-    expect(payload.exp).toBe(payload.iat + 3600)
-  })
-
-  it('signature is verifiable with the corresponding public key', () => {
-    const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    })
-
-    const jwt = createServiceAccountJwt(
-      'test@test.iam.gserviceaccount.com',
-      privateKey,
-      'https://www.googleapis.com/auth/analytics.readonly',
-    )
-
-    const parts = jwt.split('.')
-    const signingInput = `${parts[0]}.${parts[1]}`
-    const signature = Buffer.from(parts[2]!, 'base64url')
-
-    const verify = crypto.createVerify('RSA-SHA256')
-    verify.update(signingInput)
-    expect(verify.verify(publicKey, signature)).toBe(true)
-  })
-})
-
 describe('fetchTrafficByLandingPage', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -122,28 +70,27 @@ describe('fetchTrafficByLandingPage', () => {
     expect(rows[0]!.date).toBe('2026-03-20')
   })
 
-  it('stops after one page when all rows fit', async () => {
+  it('reads one short page and keeps zero sessions for both empty channels', async () => {
     const response = {
       rows: [
-        { dimensionValues: [{ value: '20260320' }, { value: '/only-page' }], metricValues: [{ value: '100' }, { value: '50' }, { value: '80' }] },
+        { dimensionValues: [{ value: '20260320' }, { value: '/only-page' }], metricValues: [{ value: '100' }, { value: '50' }] },
       ],
       rowCount: 1,
     }
 
-    let mainCallCount = 0
+    const passes: string[] = []
     fetchSpy.mockImplementation(async (_input: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(init?.body as string ?? '{}')
-      // Organic-pass requests have a dimensionFilter — return empty, don't count as main
-      if (body.dimensionFilter) return mockFetchResponse({ rows: [], rowCount: 0 })
-      mainCallCount++
-      return mockFetchResponse(response)
+      const body = JSON.parse(String(init?.body)) as { dimensionFilter?: { filter: { stringFilter: { value: string } } } }
+      const channel = body.dimensionFilter?.filter.stringFilter.value
+      passes.push(channel ?? 'all')
+      return mockFetchResponse(channel ? { rows: [], rowCount: 0 } : response)
     })
 
     const rows = await fetchTrafficByLandingPage('fake-token', '123456', 1)
-
-    expect(rows).toHaveLength(1)
-    expect(rows[0]!.sessions).toBe(100)
-    expect(mainCallCount).toBe(1)
+    expect(rows).toEqual([{
+      landingPage: '/only-page', date: '2026-03-20', sessions: 100, users: 50, organicSessions: 0, directSessions: 0,
+    }])
+    expect(passes.sort()).toEqual(['Direct', 'Organic Search', 'all'])
   })
 
   it('populates directSessions per page from a Direct-channel pass', async () => {
@@ -188,27 +135,10 @@ describe('fetchTrafficByLandingPage', () => {
     expect(byPage.get('/about')?.organicSessions).toBe(0)
     expect(byPage.get('/about')?.directSessions).toBe(5)
   })
-
-  it('directSessions is 0 when the Direct pass has no rows for that page', async () => {
-    const mainResponse = {
-      rows: [
-        { dimensionValues: [{ value: '20260320' }, { value: '/lonely' }], metricValues: [{ value: '5' }, { value: '4' }] },
-      ],
-      rowCount: 1,
-    }
-    fetchSpy.mockImplementation(async (_input: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(init?.body as string ?? '{}')
-      if (body?.dimensionFilter) return mockFetchResponse({ rows: [], rowCount: 0 })
-      return mockFetchResponse(mainResponse)
-    })
-
-    const rows = await fetchTrafficByLandingPage('fake-token', '123456', 1)
-    expect(rows[0]!.directSessions).toBe(0)
-  })
 })
 
 describe('fetchAiReferrals', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -315,7 +245,20 @@ describe('fetchAiReferrals', () => {
 })
 
 describe('getAccessToken', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
+
+  let privateKey: string
+  let publicKey: string
+
+  beforeAll(() => {
+    const keys = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    })
+    privateKey = keys.privateKey
+    publicKey = keys.publicKey
+  })
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -325,13 +268,7 @@ describe('getAccessToken', () => {
     fetchSpy.mockRestore()
   })
 
-  it('exchanges a service account JWT for an access token', async () => {
-    const { privateKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    })
-
+  it('exchanges a signed one-hour JWT restricted to Analytics read access', async () => {
     fetchSpy.mockResolvedValueOnce(
       new Response(JSON.stringify({ access_token: 'sa-access-token', expires_in: 3600 }), { status: 200 }),
     )
@@ -340,28 +277,36 @@ describe('getAccessToken', () => {
     expect(token).toBe('sa-access-token')
 
     const [url, init] = fetchSpy.mock.calls[0]!
-    expect(String(url)).toContain('oauth2.googleapis.com/token')
-    expect(String(init?.body ?? '')).toContain('grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer')
+    expect(String(url)).toBe('https://oauth2.googleapis.com/token')
+    const form = new URLSearchParams(String(init?.body))
+    expect(form.get('grant_type')).toBe('urn:ietf:params:oauth:grant-type:jwt-bearer')
+    const parts = form.get('assertion')!.split('.')
+    expect(parts).toHaveLength(3)
+    expect(JSON.parse(Buffer.from(parts[0]!, 'base64url').toString())).toEqual({ alg: 'RS256', typ: 'JWT' })
+    const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString())
+    expect(payload).toMatchObject({
+      iss: 'sa@project.iam.gserviceaccount.com',
+      scope: 'https://www.googleapis.com/auth/analytics.readonly',
+      aud: 'https://oauth2.googleapis.com/token',
+      exp: payload.iat + 3600,
+    })
+    const verify = crypto.createVerify('RSA-SHA256')
+    verify.update(`${parts[0]}.${parts[1]}`)
+    expect(verify.verify(publicKey, Buffer.from(parts[2]!, 'base64url'))).toBe(true)
   })
 
   it('throws GA4ApiError when token exchange fails', async () => {
-    const { privateKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    })
-
     fetchSpy.mockResolvedValueOnce(
       new Response('{"error":"invalid_grant"}', { status: 400 }),
     )
 
     await expect(() => getAccessToken('sa@project.iam.gserviceaccount.com', privateKey))
-      .rejects.toMatchObject({ name: 'GA4ApiError' })
+      .rejects.toMatchObject({ name: 'GA4ApiError', status: 400 })
   })
 })
 
 describe('verifyConnectionWithToken', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -394,21 +339,38 @@ describe('verifyConnectionWithToken', () => {
     expect(body.limit).toBe(1)
   })
 
-  it('throws GA4ApiError on 403 with service-disabled detail', async () => {
-    fetchSpy.mockResolvedValue(
-      new Response(
-        JSON.stringify({ error: { status: 'SERVICE_DISABLED', message: 'API not enabled' } }),
-        { status: 403 },
-      ),
-    )
+  it.each([
+    { call: 'a report', api: GA4_DATA_API, lead: '', run: () => verifyConnectionWithToken('token', '123456789') },
+    { call: 'a batch of reports', api: GA4_DATA_API, lead: '', run: () => fetchAggregateSummary('token', '123456789', 30) },
+    { call: 'the property list', api: GA4_ADMIN_API, lead: 'Failed to list GA4 properties. ', run: () => listProperties('token') },
+  ])('names the API that is off when Google refuses $call, and only then', async ({ api, lead, run }) => {
+    fetchSpy.mockImplementation(async () => Response.json(googleApiOff(api), { status: 403 }))
+    await expect(run()).rejects.toMatchObject({
+      name: 'GA4ApiError',
+      status: 403,
+      message: `${lead}The ${api.apiName} is not enabled for your Google Cloud project (project 123456789). `
+        + `Enable it on this page, wait a few minutes, then try again: ${enablePage(api.service)}`,
+      disabledApi: { ...api, projectNumber: '123456789', enableUrl: enablePage(api.service) },
+    })
 
-    await expect(() => verifyConnectionWithToken('token', '123456789'))
-      .rejects.toMatchObject({ name: 'GA4ApiError' })
+    // An answer that names no API is about the one that was called.
+    const unnamed = { error: { code: 403, message: 'The API is not enabled for your project.', errors: [{ reason: 'accessNotConfigured' }] } }
+    fetchSpy.mockImplementation(async () => Response.json(unnamed, { status: 403 }))
+    await expect(run()).rejects.toMatchObject({ disabledApi: { ...api, projectNumber: null } })
+
+    // The account lacks access: Google sends the same status, and there is no API to enable.
+    fetchSpy.mockImplementation(async () => Response.json(GA4_NO_ACCESS, { status: 403 }))
+    await expect(run()).rejects.toMatchObject({
+      name: 'GA4ApiError',
+      status: 403,
+      message: expect.stringContaining(GA4_NO_ACCESS.error.message),
+      disabledApi: undefined,
+    })
   })
 })
 
 describe('fetchAggregateSummary', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -466,7 +428,7 @@ describe('fetchAggregateSummary', () => {
 })
 
 describe('fetchWindowSummary', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -515,7 +477,7 @@ describe('fetchWindowSummary', () => {
 
 describe('GA4 retry on transient errors', () => {
   // Uses fake timers so exponential-backoff sleeps (1s, 2s, 4s) don't slow tests.
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     _resetGa4ConcurrencyStateForTests()
@@ -587,25 +549,22 @@ describe('GA4 retry on transient errors', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(GA4_MAX_RETRIES + 1)
   })
 
-  it('does NOT retry a 4xx non-429 response', async () => {
-    fetchSpy.mockImplementation(async () => new Response('bad request', { status: 400 }))
-
-    const promise = verifyConnectionWithToken('fake-token', '123456')
-    const settled = promise.catch((e: unknown) => e)
-    await vi.runAllTimersAsync()
-    const err = (await settled) as Error
-    expect(err.message).toMatch(/GA4 API error \(400\)/)
-    expect(fetchSpy).toHaveBeenCalledTimes(1)
-  })
-
-  it('sanitizes the access token from the error details on report failure', async () => {
+  it('redacts the access token and makes no retry on a rejected report', async () => {
     fetchSpy.mockImplementation(async () => new Response('Bad request containing fake-token', { status: 400 }))
-
-    const promise = verifyConnectionWithToken('fake-token', '123456')
-    const settled = promise.catch((e: unknown) => e)
+    const settled = verifyConnectionWithToken('fake-token', '123456').catch((error: unknown) => error)
     await vi.runAllTimersAsync()
-    const err = (await settled) as Error
-    expect(err.message).toMatch(/GA4 API error \(400\): Bad request containing \*\*\*/)
+    expect(await settled).toMatchObject({
+      name: 'GA4ApiError', status: 400, message: 'GA4 API error (400): Bad request containing ***',
+    })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+    // A permission denial builds its message separately.
+    fetchSpy.mockImplementation(async () => Response.json({ error: { message: 'denied for fake-token' } }, { status: 403 }))
+    const denied = verifyConnectionWithToken('fake-token', '123456').catch((error: unknown) => error)
+    await vi.runAllTimersAsync()
+    expect(await denied).toMatchObject({
+      status: 403, message: 'GA4 API authentication failed — check service account permissions. denied for ***',
+    })
   })
 
   it('sanitizes the access token from the error details on batch report failure', async () => {
@@ -696,7 +655,7 @@ describe('GA4 retry on transient errors', () => {
 })
 
 describe('GA4 request timeouts', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
   let timeoutSpy: ReturnType<typeof vi.spyOn>
 
   beforeEach(() => {
@@ -738,7 +697,7 @@ describe('GA4 request timeouts', () => {
 })
 
 describe('GA4 concurrency limiter', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     _resetGa4ConcurrencyStateForTests()
@@ -751,35 +710,37 @@ describe('GA4 concurrency limiter', () => {
   })
 
   it('caps in-flight requests at GA4_MAX_CONCURRENT_REQUESTS even when callers fan out', async () => {
-    // Fire 2x the cap simultaneously. With a real 10ms delay inside the mock,
-    // the second batch must wait for slots in the first batch to release.
-    const N = GA4_MAX_CONCURRENT_REQUESTS * 2
-    let inFlight = 0
-    let maxInFlight = 0
-
+    // Hold every slot, then allow just one response through. A single queued
+    // request should start while the rest of the first batch is still pending.
+    const first = Promise.withResolvers<void>()
+    const rest = Promise.withResolvers<void>()
+    let dispatched = 0
     fetchSpy.mockImplementation(async () => {
-      inFlight++
-      if (inFlight > maxInFlight) maxInFlight = inFlight
-      await new Promise((r) => setTimeout(r, 10))
-      inFlight--
-      return new Response(JSON.stringify({ rows: [], rowCount: 0 }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
+      await (++dispatched === 1 ? first.promise : rest.promise)
+      return Response.json({ rows: [], rowCount: 0 })
     })
 
-    const promises = Array.from({ length: N }, () =>
+    const count = GA4_MAX_CONCURRENT_REQUESTS * 2
+    const requests = Promise.all(Array.from({ length: count }, () =>
       verifyConnectionWithToken('fake-token', '123456'),
-    )
-    await Promise.all(promises)
-
-    expect(maxInFlight).toBe(GA4_MAX_CONCURRENT_REQUESTS)
-    expect(fetchSpy).toHaveBeenCalledTimes(N)
+    ))
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(dispatched).toBe(GA4_MAX_CONCURRENT_REQUESTS)
+      first.resolve()
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(dispatched).toBe(GA4_MAX_CONCURRENT_REQUESTS + 1)
+    } finally {
+      first.resolve()
+      rest.resolve()
+      await requests
+    }
+    expect(dispatched).toBe(count)
   })
 })
 
 describe('listProperties', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     _resetGa4ConcurrencyStateForTests()
@@ -790,89 +751,75 @@ describe('listProperties', () => {
     fetchSpy.mockRestore()
   })
 
-  it('flattens account summaries and strips the properties/ prefix', async () => {
-    fetchSpy.mockResolvedValueOnce(
-      new Response(JSON.stringify({
-        accountSummaries: [
-          {
-            displayName: 'Acme Widgets',
-            propertySummaries: [
-              { property: 'properties/123456789', displayName: 'Acme Widgets - GA4' },
-              { property: 'properties/234567890', displayName: 'Dummy Account' },
-            ],
-          },
-          {
-            displayName: 'Blue Kettle',
-            propertySummaries: [{ property: 'properties/345678901', displayName: 'Blue Kettle - GA4' }],
-          },
-        ],
-      }), { status: 200 }),
-    )
+  it('lists exactly the resolvable property IDs across pages with their original accounts', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(Response.json({
+        accountSummaries: [{
+          displayName: 'Acme Widgets',
+          propertySummaries: [
+            { property: 'properties/123456789', displayName: 'Acme Widgets - GA4' },
+            { displayName: 'No property field' },
+            { property: 'properties/234567890', displayName: 'Dummy Account' },
+          ],
+        }, {
+          displayName: 'Harbor',
+          propertySummaries: [{ property: 'properties/678901234', displayName: 'Harbor - GA4' }],
+        }],
+        nextPageToken: 'page-2',
+      }))
+      .mockResolvedValueOnce(Response.json({
+        accountSummaries: [{
+          displayName: 'Blue Kettle',
+          propertySummaries: [{ property: 'properties/345678901', displayName: 'Blue Kettle - GA4' }],
+        }],
+      }))
 
-    const result = await listProperties('valid-token')
-
-    expect(result).toEqual([
+    expect(await listProperties('valid-token')).toEqual([
       { propertyId: '123456789', displayName: 'Acme Widgets - GA4', accountName: 'Acme Widgets' },
       { propertyId: '234567890', displayName: 'Dummy Account', accountName: 'Acme Widgets' },
+      { propertyId: '678901234', displayName: 'Harbor - GA4', accountName: 'Harbor' },
       { propertyId: '345678901', displayName: 'Blue Kettle - GA4', accountName: 'Blue Kettle' },
     ])
-
-    const [url, init] = fetchSpy.mock.calls[0]!
-    expect(String(url)).toContain('analyticsadmin.googleapis.com')
-    expect(String(url)).toContain('accountSummaries')
-    expect((init as RequestInit).headers).toMatchObject({ Authorization: 'Bearer valid-token' })
+    expect(fetchSpy.mock.calls.map(([input, init]) => {
+      const url = new URL(String(input))
+      expect(url.hostname).toBe('analyticsadmin.googleapis.com')
+      expect(url.pathname).toMatch(/\/accountSummaries$/)
+      expect((init as RequestInit).headers).toMatchObject({ Authorization: 'Bearer valid-token' })
+      return url.searchParams.get('pageToken')
+    })).toEqual([null, 'page-2'])
   })
-
-  it('follows nextPageToken until the listing is exhausted', async () => {
-    fetchSpy
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        accountSummaries: [{ displayName: 'A', propertySummaries: [{ property: 'properties/1', displayName: 'One' }] }],
-        nextPageToken: 'page-2',
-      }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        accountSummaries: [{ displayName: 'B', propertySummaries: [{ property: 'properties/2', displayName: 'Two' }] }],
-      }), { status: 200 }))
-
-    const result = await listProperties('valid-token')
-
-    expect(result.map((p) => p.propertyId)).toEqual(['1', '2'])
-    expect(fetchSpy).toHaveBeenCalledTimes(2)
-    expect(String(fetchSpy.mock.calls[1]![0])).toContain('pageToken=page-2')
-  })
-
-  it('skips a summary with no resolvable property id rather than emitting an empty one', async () => {
-    fetchSpy.mockResolvedValueOnce(
-      new Response(JSON.stringify({
-        accountSummaries: [{ displayName: 'A', propertySummaries: [{ displayName: 'No property field' }] }],
-      }), { status: 200 }),
-    )
-
-    await expect(listProperties('valid-token')).resolves.toEqual([])
-  })
-
 
   it('treats a quota 403 as retryable rate limiting and honors Retry-After', async () => {
     const quotaBody = JSON.stringify({
       error: { message: 'Quota exceeded', errors: [{ reason: 'rateLimitExceeded' }] },
     })
     fetchSpy
-      .mockResolvedValueOnce(new Response(quotaBody, { status: 403, headers: { 'retry-after': '1' } }))
+      .mockResolvedValueOnce(new Response(quotaBody, { status: 403, headers: { 'retry-after': '3' } }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
         accountSummaries: [{ displayName: 'A', propertySummaries: [{ property: 'properties/9', displayName: 'Nine' }] }],
       }), { status: 200 }))
 
-    const result = await listProperties('valid-token')
-
-    expect(result.map((p) => p.propertyId)).toEqual(['9'])
-    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    vi.useFakeTimers()
+    try {
+      // Three seconds differs from the one-second default backoff.
+      const pending = listProperties('valid-token')
+      await vi.advanceTimersByTimeAsync(2999)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+      expect((await pending).map(p => p.propertyId)).toEqual(['9'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
-  it('does NOT retry a permission 403 that carries no quota reason', async () => {
-    fetchSpy.mockResolvedValue(
-      new Response(JSON.stringify({ error: { message: 'caller lacks permission' } }), { status: 403 }),
-    )
-
-    await expect(listProperties('valid-token')).rejects.toThrow(/Failed to list GA4 properties/)
+  it('redacts an echoed access token and never retries a permission denial', async () => {
+    fetchSpy.mockResolvedValue(Response.json({
+      error: { message: 'caller lacks permission for super-secret-token' },
+    }, { status: 403 }))
+    await expect(listProperties('super-secret-token')).rejects.toMatchObject({
+      name: 'GA4ApiError', status: 403, message: 'Failed to list GA4 properties. caller lacks permission for ***',
+    })
     expect(fetchSpy).toHaveBeenCalledTimes(1)
   })
 
@@ -880,18 +827,10 @@ describe('listProperties', () => {
     await expect(listProperties('')).rejects.toThrow(/Access token is required/)
     expect(fetchSpy).not.toHaveBeenCalled()
   })
-
-  it('does not leak the access token into the error message', async () => {
-    fetchSpy.mockResolvedValue(
-      new Response(JSON.stringify({ error: { message: 'bad token super-secret-token here' } }), { status: 403 }),
-    )
-
-    await expect(listProperties('super-secret-token')).rejects.toThrow(/\*\*\*/)
-  })
 })
 
 describe('fetchKeyEventNames', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
   const keyEventsFixture = JSON.parse(
     fs.readFileSync(new URL('./fixtures/ga4-admin-key-events.json', import.meta.url), 'utf8'),
   ) as { response: unknown }

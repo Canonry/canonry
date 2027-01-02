@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ownValue } from './record.js'
 import type { GroundingSource, RetrievedSource } from './run.js'
 import type { ModelDefinition, ProviderModelRegistry } from './models.js'
 import { RetrievalStatuses, type RetrievalContract, type RetrievalStatus } from './retrieval.js'
@@ -99,7 +100,7 @@ const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
  * `providerConnectionName` first.
  */
 export function defaultProviderDisplayName(name: string): string {
-  return PROVIDER_DISPLAY_NAMES[name.trim().toLowerCase()] ?? name.charAt(0).toUpperCase() + name.slice(1)
+  return ownValue(PROVIDER_DISPLAY_NAMES, name.trim().toLowerCase()) ?? name.charAt(0).toUpperCase() + name.slice(1)
 }
 
 /**
@@ -255,7 +256,7 @@ const UNKNOWN_PROVIDER_HANDLING: ProviderLocationHandling = {
 }
 
 export function getProviderLocationHandling(provider: string): ProviderLocationHandling {
-  return PROVIDER_LOCATION_HANDLING[provider] ?? UNKNOWN_PROVIDER_HANDLING
+  return ownValue(PROVIDER_LOCATION_HANDLING, provider) ?? UNKNOWN_PROVIDER_HANDLING
 }
 
 /** A search-tool location cannot apply when the provider reports no search. */
@@ -405,6 +406,21 @@ export class IncompleteAnswerError extends Error {
     this.name = 'IncompleteAnswerError'
     // Without a job id there is nothing to follow, whatever the caller claims.
     this.resumable = options.resumable === true && evidence.completion.upstreamJobId !== null
+  }
+}
+
+/**
+ * Thrown when the engine refused to answer one query, for example cloro's
+ * HTTP 422 `PROMPT_REFUSED`. The service works and does not bill the call, but
+ * it refuses every retry of the same query too. The query stays unmeasured.
+ * A sweep does not count a refusal as a provider failure, does not retry it,
+ * and goes on to the next query. The message keeps the upstream status and
+ * code for diagnosis.
+ */
+export class PromptRefusedError extends Error {
+  constructor(message: string, options: { cause?: unknown } = {}) {
+    super(message, options.cause === undefined ? undefined : { cause: options.cause })
+    this.name = 'PromptRefusedError'
   }
 }
 

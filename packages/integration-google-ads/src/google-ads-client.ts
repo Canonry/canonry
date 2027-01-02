@@ -149,6 +149,23 @@ function validateCredential(value: string, label: string): string {
   return value.trim()
 }
 
+interface CustomerCoverage {
+  totalAccessible: number
+  attempted: number
+  returned: number
+  truncated: boolean
+  omitted: number
+}
+
+function customerCoverage(totalAccessible: number, attempted: number, returned: number): CustomerCoverage {
+  const omitted = totalAccessible - attempted
+  return { totalAccessible, attempted, returned, truncated: omitted > 0, omitted }
+}
+
+function campaignGoalsComplete(rowCount: number): boolean {
+  return rowCount < GOOGLE_ADS_MAX_RESULT_ROWS
+}
+
 function validatedAccessibleCustomerLimit(value: number | undefined): number {
   const limit = value ?? GOOGLE_ADS_DEFAULT_ACCESSIBLE_CUSTOMER_DETAILS
   if (
@@ -290,16 +307,11 @@ export class GoogleAdsClient {
 
     const customers = attempts.flatMap(attempt => attempt.customer ? [attempt.customer] : [])
     const failures = attempts.flatMap(attempt => attempt.failure ? [attempt.failure] : [])
-    const omitted = accessible.data.resourceNames.length - resourceNames.length
     return {
       data: {
         customers,
         failures,
-        totalAccessible: accessible.data.resourceNames.length,
-        attempted: resourceNames.length,
-        returned: customers.length,
-        truncated: omitted > 0,
-        omitted,
+        ...customerCoverage(accessible.data.resourceNames.length, resourceNames.length, customers.length),
       },
       metadata: {
         apiVersion: GOOGLE_ADS_API_VERSION,
@@ -403,7 +415,7 @@ export class GoogleAdsClient {
         ...raw,
         // A result exactly at the cap may have more rows upstream. Treat it
         // as incomplete rather than silently deriving absent campaign goals.
-        campaignGoalsComplete: campaignGoals.data.length < GOOGLE_ADS_MAX_RESULT_ROWS,
+        campaignGoalsComplete: campaignGoalsComplete(campaignGoals.data.length),
       },
       metadata: {
         apiVersion: GOOGLE_ADS_API_VERSION,

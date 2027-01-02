@@ -1,10 +1,101 @@
 import { z } from 'zod'
 import { BATCH_ITEM_SENT_DESCRIPTION, batchItemErrorCodeSchema } from './batch-item-errors.js'
+import { localBlockReasonSchema } from './discoverability.js'
+import { gscRichResultIssueSchema } from './gsc-rich-results.js'
 import { fraction, percent } from './ratio-unit.js'
 import { linearTrendSchema } from './statistics.js'
 
 export const googleConnectionTypeSchema = z.enum(['gsc', 'ga4', 'gbp'])
 export type GoogleConnectionType = z.infer<typeof googleConnectionTypeSchema>
+
+/**
+ * The Google app that a connection signed in with: the one saved in Settings
+ * (`own`), or Canonry's (`canonry`), whose secret stays with Canonry's sign-in
+ * service. A token works only with the app that asked for it.
+ */
+export const googleAppSchema = z.enum(['own', 'canonry'])
+export const GoogleApps = googleAppSchema.enum
+export type GoogleApp = z.infer<typeof googleAppSchema>
+
+/** The name of each source as people know it. */
+export const GOOGLE_SOURCE_NAMES: Record<GoogleConnectionType, string> = {
+  gsc: 'Search Console',
+  ga4: 'Google Analytics',
+  gbp: 'Google Business Profile',
+}
+
+/** The sources that Google lets Canonry's own app read, for everyone. */
+export const CANONRY_GOOGLE_APP_SOURCES: readonly GoogleConnectionType[] = ['gsc', 'ga4']
+
+/** Built, but waiting for Google's approval, so off unless a test build asks for them. An approved one moves to the list above. None waits now. */
+export const CANONRY_GOOGLE_APP_PREVIEW_SOURCES: readonly GoogleConnectionType[] = []
+
+/** The sources Canonry's own app offers here. `preview` is a comma-separated list from the environment. Naming an approved source changes nothing. */
+export function canonryGoogleAppSources(preview = ''): GoogleConnectionType[] {
+  const asked = preview.split(',').map(name => name.trim()).filter(name => name !== '')
+  const known = [...CANONRY_GOOGLE_APP_SOURCES, ...CANONRY_GOOGLE_APP_PREVIEW_SOURCES]
+  const wrong = asked.find(name => !known.some(source => source === name))
+  if (wrong !== undefined) throw new Error(`"${wrong}" is not a Google source to preview. Use ${known.join(', ')}.`)
+  return known.filter(source => CANONRY_GOOGLE_APP_SOURCES.includes(source) || asked.includes(source))
+}
+
+/** The public service that holds the secret of Canonry's own Google app (`apps/connect`). */
+export const CANONRY_GOOGLE_SIGN_IN_SERVICE = 'https://connect.canonry.ai'
+
+/**
+ * The app a new sign-in uses, or why there is none. The saved app always
+ * wins, because it can ask for more access. The sign-in service sends tokens
+ * only to a safe address (`isGoogleSignInReturnAddress`).
+ */
+export function googleAppForSignIn(
+  ownApp: boolean,
+  canonryApp: boolean,
+  safeAddress: boolean,
+): 'own' | 'canonry' | 'needs-safe-address' | 'missing' {
+  if (ownApp) return 'own'
+  if (!canonryApp) return 'missing'
+  return safeAddress ? 'canonry' : 'needs-safe-address'
+}
+
+/** The app whose client a source's calls need: the one its connection used, or the one a new sign-in could use. */
+export function googleAppOfConnection(connected: boolean, usedApp: GoogleApp | undefined, ownApp: boolean): GoogleApp {
+  if (connected) return usedApp ?? 'own'
+  return ownApp ? 'own' : 'canonry'
+}
+
+/** True for localhost, 127.x.x.x and ::1: the address names the computer it is opened on. */
+export function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (normalized === 'localhost' || normalized === '::1') return true
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)
+}
+
+/** Plain http on this computer, which no other computer can read. */
+export function isLoopbackHttpUrl(url: string): boolean {
+  const parsed = URL.parse(url)
+  return parsed !== null && parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)
+}
+
+/** Whether a Google sign-in may return to this address: https anywhere, or this computer. */
+export function isSafeSignInAddress(url: string): boolean {
+  return URL.parse(url)?.protocol === 'https:' || isLoopbackHttpUrl(url)
+}
+
+/**
+ * Whether the sign-in service may send a sign-in back here: Canonry's own
+ * Google callback at a safe address, with nothing else in the URL.
+ */
+export function isGoogleSignInReturnAddress(url: string): boolean {
+  return isSignInReturnAddress(url, '/google/callback')
+}
+
+/** The rule above for any provider's callback path. */
+export function isSignInReturnAddress(url: string, callbackPath: string): boolean {
+  const parsed = URL.parse(url)
+  return parsed !== null && isSafeSignInAddress(url)
+    && !parsed.username && !parsed.password && !url.includes('?') && !url.includes('#')
+    && parsed.pathname.endsWith(callbackPath)
+}
 
 export const googleConnectionDtoSchema = z.object({
   id: z.string(),
@@ -13,11 +104,21 @@ export const googleConnectionDtoSchema = z.object({
   propertyId: z.string().nullable().optional(),
   sitemapUrl: z.string().nullable().optional(),
   grantId: z.uuid().optional().describe('Non-secret identifier that changes when Google is reauthorized. Older connections may omit it.'),
+  googleApp: googleAppSchema.optional().describe("The Google app this connection signed in with: own (saved in Settings) or canonry (built in, read-only)."),
   scopes: z.array(z.string()).default([]),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
 export type GoogleConnectionDto = z.infer<typeof googleConnectionDtoSchema>
+
+/** A Google sign-in of another website that this project can use too. Canonry stores no email address, so its websites name it. */
+export const googleReusableSignInSchema = z.object({
+  project: z.string().describe('The project to name in fromProject.'),
+  websites: z.array(z.string()).min(1).describe('Every website that already uses this sign-in.'),
+}).strict()
+export type GoogleReusableSignIn = z.infer<typeof googleReusableSignInSchema>
+export const googleReusableSignInListSchema = z.object({ signIns: z.array(googleReusableSignInSchema) }).strict()
+export type GoogleReusableSignInList = z.infer<typeof googleReusableSignInListSchema>
 
 /** Browser hand-off for Search Console, Analytics, or Business Profile OAuth. No token is returned. */
 export const googleOAuthStartResponseSchema = z.object({
@@ -77,9 +178,10 @@ export const gscReportTextParamsSchema = gscReportParamsSchema.extend({
   offset: reportInteger.pipe(gscReportParamsSchema.shape.offset.unwrap()).optional(),
 })
 
-export function gscReportValidationError({ scope, type, dimension }: {
+export function gscReportValidationError(input: {
   scope: GscReportScope; type: GscReportType; dimension: GscReportDimension
 }): string | null {
+  const { scope, type, dimension } = input
   const ai = scope === GscReportScopes.generativeAi
   if (ai && type !== GscReportTypes.web && type !== GscReportTypes.webMultimodal && type !== GscReportTypes.discover) {
     return 'Generative AI performance is available for web, webMultimodal and discover only.'
@@ -121,6 +223,104 @@ export const gscReportDtoSchema = z.object({
   }).optional(),
 })
 export type GscReportDto = z.infer<typeof gscReportDtoSchema>
+
+/** The search types Google reports generative AI performance for. */
+export const gscAiReportTypeSchema = gscReportTypeSchema.extract(['web', 'webMultimodal', 'discover'])
+export type GscAiReportType = z.infer<typeof gscAiReportTypeSchema>
+
+/**
+ * The Search Console reports a sync saves per day beside the web results. AI figures
+ * are also part of the overall figures of the same type.
+ */
+export const GSC_STORED_SURFACES: readonly { scope: GscReportScope; type: GscReportType }[] = [
+  ...gscAiReportTypeSchema.options.map(type => ({ scope: GscReportScopes.generativeAi, type })),
+  ...gscReportTypeSchema.exclude(['web']).options.map(type => ({ scope: GscReportScopes.overall, type })),
+]
+
+const gscSurfaceCounts = {
+  clicks: z.number().int().nonnegative(),
+  impressions: z.number().int().nonnegative(),
+  ctr: fraction(z.number().min(0)),
+}
+
+export const gscSurfaceMonthSchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/).describe('Calendar month in Pacific time, YYYY-MM.'),
+  ...gscSurfaceCounts,
+  daysCovered: z.number().int().positive().describe('Days of the month Canonry has read from Google, days without impressions included.'),
+  daysInMonth: z.number().int().positive(),
+  complete: z.boolean().describe('Every day of the month was read. Compare the totals of complete months only.'),
+  impressionsPerDay: z.number().nonnegative().describe('Impressions divided by daysCovered, so months of different length and partly read months compare.'),
+  impressionsPerDayChange: fraction(z.number().min(-1)).nullable().describe('Relative change in impressionsPerDay from the calendar month before: -0.5 is half. Null when that month was not read, had none, or either month has under 7 days read.'),
+})
+export type GscSurfaceMonth = z.infer<typeof gscSurfaceMonthSchema>
+
+/**
+ * Stored daily impressions and clicks of Google AI, Discover, News, images and
+ * video, and the same days added up per month. Google leaves out days without impressions, so `coverage` says which
+ * days were read: a day inside it without a row had none, a day outside it is unknown.
+ */
+export const gscSurfacesDtoSchema = z.object({
+  window: z.object({ startDate: z.iso.date().nullable(), endDate: z.iso.date().nullable() })
+    .describe('Dates asked for. Null is unbounded.'),
+  surfaces: z.array(z.object({
+    scope: gscReportScopeSchema.describe('generativeAi is Google AI. overall is everything on that search type, AI included.'),
+    type: gscReportTypeSchema.describe('generativeAi web is AI Overviews and AI Mode together. Overall web is not here: read it from the stored web performance.'),
+    coverage: z.object({
+      from: z.iso.date(),
+      through: z.iso.date(),
+      syncedAt: z.string(),
+    }).nullable().describe('Every day read from Google so far, whatever the window. Null when none was: unknown, never zero.'),
+    totals: z.object({ ...gscSurfaceCounts, daysCovered: z.number().int().positive() }).nullable()
+      .describe('Null when no day of the window was read.'),
+    months: z.array(gscSurfaceMonthSchema).describe('Oldest first. Months without a covered day in the window are left out.'),
+    daily: z.array(z.object({ date: z.iso.date(), ...gscSurfaceCounts })).describe('Days with impressions, oldest first.'),
+  })),
+})
+export type GscSurfacesDto = z.infer<typeof gscSurfacesDtoSchema>
+
+export const gscAiPagesSortSchema = z.enum(['impressions', 'lost'])
+export const GscAiPagesSorts = gscAiPagesSortSchema.enum
+export type GscAiPagesSort = z.infer<typeof gscAiPagesSortSchema>
+export const GSC_AI_PAGES_DEFAULT_LIMIT = 100
+
+export const gscAiPagesQuerySchema = z.object({
+  type: gscAiReportTypeSchema.optional(),
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM.').optional(),
+  sort: gscAiPagesSortSchema.optional(),
+  limit: reportInteger.pipe(z.number().int().min(1).max(1000)).optional(),
+  offset: reportInteger.pipe(z.number().int().min(0)).optional(),
+})
+
+const gscAiPageMonthRangeSchema = z.object({
+  month: z.string(),
+  from: z.iso.date(),
+  through: z.iso.date(),
+  daysCovered: z.number().int().positive(),
+  complete: z.boolean(),
+  syncedAt: z.string(),
+})
+
+/** Stored Google AI impressions of each page in one month, beside the calendar month before. */
+export const gscAiPagesDtoSchema = z.object({
+  type: gscAiReportTypeSchema,
+  months: z.array(z.string()).describe('Every month stored, oldest first.'),
+  month: gscAiPageMonthRangeSchema.nullable().describe('Days the figures add up. Null when that month was not read: unknown, never zero.'),
+  previousMonth: gscAiPageMonthRangeSchema.nullable().describe('The calendar month before, or null when it was not read.'),
+  total: z.number().int().nonnegative().describe('Pages with impressions in either month.'),
+  limit: z.number().int(),
+  offset: z.number().int(),
+  rows: z.array(z.object({
+    page: z.string(),
+    clicks: z.number().int().nonnegative(),
+    impressions: z.number().int().nonnegative(),
+    impressionsPerDay: z.number().nonnegative(),
+    previousClicks: z.number().int().nonnegative().nullable(),
+    previousImpressions: z.number().int().nonnegative().nullable(),
+    previousImpressionsPerDay: z.number().nonnegative().nullable().describe('Null when the month before was not read.'),
+    impressionsPerDayChange: fraction(z.number().min(-1)).nullable().describe('Relative change in impressionsPerDay from the month before. Null when that month was not read, had none, or either month has under 7 days read.'),
+  })),
+})
+export type GscAiPagesDto = z.infer<typeof gscAiPagesDtoSchema>
 
 export const gscSearchDataDtoSchema = z.object({
   date: z.string(),
@@ -501,12 +701,26 @@ export const gscUrlInspectionDtoSchema = z.object({
   lastCrawlResult: z.string().nullable().optional(),
   isMobileFriendly: z.boolean().nullable().optional(),
   richResults: z.array(z.string()).default([]),
+  /**
+   * The rich result problems Google names on this page, worst first. Null when
+   * the inspection does not say: it was saved before Canonry kept them, Google
+   * has not crawled the page, or the details could not be read. Never "no
+   * problems", which is an empty list. A server older than the field omits it.
+   */
+  richResultIssues: z.array(gscRichResultIssueSchema).nullable().optional(),
   // Spec gap: server has returned `referringUrls` since the GSC inspect
   // route shipped (see google.ts handler at /gsc/inspect + /gsc/inspections),
   // but the schema dropped the field so the generated TS client (and
   // anything else reading from this DTO) lost the data silently. Adding
   // here restores end-to-end visibility.
   referringUrls: z.array(z.string()).default([]),
+  /**
+   * Whether the site's own robots.txt, meta robots tag or X-Robots-Tag header
+   * blocks this page for the engine's crawler. Null when it was not checked or
+   * could not be read, never "not blocked". Not the engine's verdict.
+   */
+  localBlocked: z.boolean().nullable().optional(),
+  localBlockReason: localBlockReasonSchema.nullable().optional(),
   inspectedAt: z.string(),
 })
 export type GscUrlInspectionDto = z.infer<typeof gscUrlInspectionDtoSchema>

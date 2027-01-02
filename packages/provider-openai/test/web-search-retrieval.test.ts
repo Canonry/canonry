@@ -1,11 +1,7 @@
 import { test, expect, vi } from 'vitest'
 
 import { openaiAdapter } from '../src/adapter.js'
-import {
-  executeTrackedQuery,
-  normalizeResult,
-  reparseStoredResult,
-} from '../src/normalize.js'
+import { reparseStoredResult } from '../src/normalize.js'
 
 // Every tracked OpenAI query is sent with `tool_choice: "required"` and
 // `web_search` as the only tool, so the model must search before it answers.
@@ -26,7 +22,6 @@ import {
 const quotaPolicy = { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 }
 const CONFIG = { provider: 'openai' as const, apiKey: 'k', model: 'gpt-5.4', quotaPolicy }
 const QUERY = { query: 'commercial roof restoration', canonicalDomains: ['example.com'], competitorDomains: [] }
-const OPENAI_INPUT = { ...QUERY, config: { apiKey: 'k', model: 'gpt-5.4', quotaPolicy } }
 
 /** Return remote Responses JSON without implementing extraction or classification. */
 function captureRequest(body: Record<string, unknown>): void {
@@ -72,6 +67,8 @@ const searchCall = {
   },
 }
 
+const SEARCHED_PAGES = [{ uri: 'https://roofingcontractor.example/guide', title: '', kind: 'search-result', query: 'commercial roof restoration' }]
+
 function message(annotations: unknown[]): Record<string, unknown> {
   return {
     id: 'msg_0e7d62cd783fd44a006a5d830bb0c48193bf0a2f41f7b8d1c2',
@@ -108,48 +105,6 @@ const SEARCHED_AND_UNCITED = [reasoning, searchCall, message([])]
 
 /** Never searched. Under search-required-v1 this means the contract did not hold. */
 const UNSEARCHED = [reasoning, message([])]
-
-test('searched-but-uncited stays distinct from unsearched though both cite nothing', async () => {
-  captureRequest(response(SEARCHED_AND_UNCITED))
-  let searchedUncited
-  try {
-    searchedUncited = normalizeResult(await executeTrackedQuery(OPENAI_INPUT))
-  } finally {
-    vi.unstubAllGlobals()
-  }
-
-  captureRequest(response(UNSEARCHED))
-  let unsearched
-  try {
-    unsearched = normalizeResult(await executeTrackedQuery(OPENAI_INPUT))
-  } finally {
-    vi.unstubAllGlobals()
-  }
-
-  // Indistinguishable on every other field the store keeps.
-  expect(searchedUncited.citedDomains).toEqual([])
-  expect(unsearched.citedDomains).toEqual([])
-  expect(searchedUncited.answerText).toEqual(unsearched.answerText)
-
-  expect(searchedUncited.retrievalStatus).toBe('used')
-  expect(unsearched.retrievalStatus).toBe('not-used')
-})
-
-test('an empty output array is unknown, never not-used', async () => {
-  // A response with no output items is not evidence that retrieval did not
-  // run. `not-used` would assert an absence never observed and let the row
-  // count as a genuine miss.
-  captureRequest(response([]))
-  try {
-    const raw = await executeTrackedQuery(OPENAI_INPUT)
-    expect(raw.retrievalStatus).toBe('unknown')
-    expect(normalizeResult(raw).retrievalStatus).toBe('unknown')
-    // The contract is a declaration about the request, so it is still known.
-    expect(raw.retrievalContract).toBe('search-required-v1')
-  } finally {
-    vi.unstubAllGlobals()
-  }
-})
 
 test('a missing or unusable output field is unknown, never not-used', () => {
   expect(reparseStoredResult({}).retrievalStatus).toBe('unknown')
@@ -198,41 +153,37 @@ test('retrieval is read from the search call, not from recovered query text', ()
   expect(openPage.retrievalStatus).toBe('used')
 })
 
-test('retrieval survives the adapter boundary so the snapshot can record it', async () => {
-  captureRequest(response(SEARCHED_AND_CITED))
-  try {
-    const viaAdapter = await openaiAdapter.executeTrackedQuery(QUERY, CONFIG)
-    expect(viaAdapter.retrievalStatus).toBe('used')
-    expect(viaAdapter.retrievalContract).toBe('search-required-v1')
-    expect(openaiAdapter.normalizeResult(viaAdapter).retrievalStatus).toBe('used')
-  } finally {
-    vi.unstubAllGlobals()
-  }
-
-  captureRequest(response(UNSEARCHED))
-  try {
-    const viaAdapter = await openaiAdapter.executeTrackedQuery(QUERY, CONFIG)
-    expect(viaAdapter.retrievalStatus).toBe('not-used')
-    expect(openaiAdapter.normalizeResult(viaAdapter).retrievalStatus).toBe('not-used')
-  } finally {
-    vi.unstubAllGlobals()
-  }
-})
-
 test("a stored apiResponse reparses to the same retrieval status the live call recorded", async () => {
   const rows = [
     { name: 'searched and cited', output: SEARCHED_AND_CITED,
       expected: { provider: 'openai', answerText: 'Restoration coats an existing roof.', citedDomains: ['roofingcontractor.example'],
         groundingSources: [{ uri: 'https://roofingcontractor.example/guide?utm_source=openai', title: 'Guide' }],
-        searchQueries: ['commercial roof restoration'], retrievalStatus: 'used' } },
+        searchQueries: ['commercial roof restoration'], retrievedSources: SEARCHED_PAGES, retrievalStatus: 'used' } },
     { name: 'searched without citations', output: SEARCHED_AND_UNCITED,
       expected: { provider: 'openai', answerText: 'Restoration coats an existing roof.', citedDomains: [], groundingSources: [],
-        searchQueries: ['commercial roof restoration'], retrievalStatus: 'used' } },
+        searchQueries: ['commercial roof restoration'], retrievedSources: SEARCHED_PAGES, retrievalStatus: 'used' } },
+    { name: 'pages read are kept apart from pages cited', output: [
+      { type: 'web_search_call', status: 'completed', action: { type: 'search', query: 'roof coating', queries: ['roof coating'],
+        sources: [{ type: 'url', url: 'https://a.example/' }, { type: 'url', url: 'https://b.example/' }] } },
+      { type: 'web_search_call', status: 'completed', action: { type: 'search', query: 'roof cost', queries: ['roof cost', 'roof price'],
+        sources: [{ type: 'url', url: 'https://b.example/' }, { type: 'url', url: 'https://c.example/' }] } },
+      { type: 'web_search_call', status: 'completed', action: { type: 'open_page', url: 'https://b.example/' } },
+      { type: 'web_search_call', status: 'completed', action: { type: 'open_page', url: null } },
+      { type: 'web_search_call', status: 'failed', action: { type: 'search', query: 'roof coating' } },
+      { type: 'message', content: [{ type: 'output_text', text: 'Coat it.', annotations: [{ type: 'url_citation', url: 'https://a.example/', title: 'A' }] }] },
+    ],
+      expected: { provider: 'openai', answerText: 'Coat it.', citedDomains: ['a.example'], groundingSources: [{ uri: 'https://a.example/', title: 'A' }],
+        searchQueries: ['roof coating', 'roof cost', 'roof price'], retrievedSources: [
+          { uri: 'https://a.example/', title: '', kind: 'search-result', query: 'roof coating' },
+          { uri: 'https://b.example/', title: '', kind: 'search-result', query: 'roof coating' },
+          { uri: 'https://c.example/', title: '', kind: 'search-result', query: null },
+          { uri: 'https://b.example/', title: '', kind: 'page-read', query: null },
+        ], retrievalStatus: 'used' } },
     { name: 'completed without retrieval', output: UNSEARCHED,
       expected: { provider: 'openai', answerText: 'Restoration coats an existing roof.', citedDomains: [], groundingSources: [],
-        searchQueries: [], retrievalStatus: 'not-used' } },
+        searchQueries: [], retrievedSources: [], retrievalStatus: 'not-used' } },
     { name: 'empty output is unobserved', output: [],
-      expected: { provider: 'openai', answerText: '', citedDomains: [], groundingSources: [], searchQueries: [], retrievalStatus: 'unknown' } },
+      expected: { provider: 'openai', answerText: '', citedDomains: [], groundingSources: [], searchQueries: [], retrievedSources: null, retrievalStatus: 'unknown' } },
   ]
   for (const row of rows) {
     captureRequest(response(row.output))

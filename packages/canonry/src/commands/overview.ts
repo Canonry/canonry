@@ -343,7 +343,7 @@ function renderHuman(overview: ProjectOverviewDto): void {
   if (providerScores.length > 0) {
     console.log('\n  Models:')
     for (const m of providerScores) {
-      const label = `${m.provider}/${m.model ?? 'unknown'}`.padEnd(28)
+      const label = (typeof m.model === 'string' ? `${m.provider}/${m.model}` : `${m.provider} (model unavailable)`).padEnd(28)
       console.log(m.score === null
         ? `    ${label} not measured (${m.total} answers without sources)`
         : `    ${label} ${m.cited}/${citedBase(m.total, m.citationNotMeasured)} (${formatPercent(m.score, 'percent')})`)
@@ -371,8 +371,8 @@ function renderHuman(overview: ProjectOverviewDto): void {
 
   if (health) {
     console.log(health.overallCitedRate === null
-      ? '\n  Health: citations not measured (no answer carries sources)'
-      : `\n  Health: ${formatPercent(health.overallCitedRate)} cited (${health.citedPairs}/${citedBase(health.totalPairs, health.citationNotMeasuredPairs)} pairs)`)
+      ? `\n  Health: citations not measured (${health.excludedNoRetrievalPairs ? 'no searched answer' : 'no answer'} carries sources)`
+      : `\n  Health: ${formatPercent(health.overallCitedRate)} cited (${health.citedPairs}/${citedBase(health.totalPairs - (health.excludedNoRetrievalPairs ?? 0), health.citationNotMeasuredPairs)} pairs)`)
   }
 
   if (topInsights.length > 0) {

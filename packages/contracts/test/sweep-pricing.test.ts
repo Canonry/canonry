@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, test, expect } from 'vitest'
 
 import {
@@ -102,21 +103,23 @@ describe('resolveModelPrice', () => {
 })
 
 describe('estimateAnswerCostMicros', () => {
-  test('zero usage costs nothing on either tier', () => {
-    expect(estimateAnswerCostMicros(ZERO_USAGE, SONNET_4_6, PricingTiers.standard)).toBe(0)
-    expect(estimateAnswerCostMicros(ZERO_USAGE, SONNET_4_6, PricingTiers.batch)).toBe(0)
+  const tokens = fc.nat(100_000)
+  const usageCounts = fc.record({
+    inputTokens: tokens, cachedInputTokens: tokens, cacheWriteTokens: tokens, outputTokens: tokens, searchCount: fc.nat(20),
   })
 
-  test('standard tier: each token class at its own rate plus the per-search fee', () => {
-    // input 1000 × $3 = 3000; cached 2000 × $0.30 (0.1× input) = 600;
-    // cache write 500 × $3.75 (1.25× input) = 1875; output 800 × $15 = 12000;
-    // 3 searches × $10 / 1000 = $0.03 = 30000 micros.
-    expect(estimateAnswerCostMicros(MIXED_USAGE, SONNET_4_6, PricingTiers.standard)).toBe(3_000 + 600 + 1_875 + 12_000 + 30_000)
-  })
-
-  test('batch tier halves the tokens but never the search fee, rounding once at the end', () => {
-    // tokens 17475 × 0.5 = 8737.5, + 30000 search = 38737.5 → 38738.
-    expect(estimateAnswerCostMicros(MIXED_USAGE, SONNET_4_6, PricingTiers.batch)).toBe(38_738)
+  test('rounds the combined token charge once and keeps every search at full price in both tiers', () => {
+    fc.assert(fc.property(usageCounts, row => {
+      // Sonnet 4.6 in twentieths of a micro-dollar. All arithmetic stays
+      // integral until the final division, even for fractional cache rates.
+      const units = 60 * row.inputTokens + 6 * row.cachedInputTokens + 75 * row.cacheWriteTokens + 300 * row.outputTokens
+      const searches = 10_000 * row.searchCount
+      expect(estimateAnswerCostMicros(row, SONNET_4_6, PricingTiers.standard)).toBe(searches + Math.floor((units + 10) / 20))
+      expect(estimateAnswerCostMicros(row, SONNET_4_6, PricingTiers.batch)).toBe(searches + Math.floor((units + 20) / 40))
+    }), {
+      seed: 1201, numRuns: 64,
+      examples: [[ZERO_USAGE], [MIXED_USAGE], [{ ...ZERO_USAGE, inputTokens: 7, cachedInputTokens: 11, outputTokens: 13 }]],
+    })
   })
 
   test('a listed cache-read price is used instead of 0.1× input', () => {
@@ -126,43 +129,41 @@ describe('estimateAnswerCostMicros', () => {
     expect(estimateAnswerCostMicros(usage, OPUS_5_5, PricingTiers.batch)).toBe(55_000)
   })
 
-  test('explicit cache prices replace the multipliers', () => {
-    const price: ModelPrice = { inputPerMTok: 2, cachedInputPerMTok: 1, cacheWritePerMTok: 4, outputPerMTok: 0 }
-    const usage: ProviderUsage = { ...ZERO_USAGE, cachedInputTokens: 100, cacheWriteTokens: 100 }
-    expect(estimateAnswerCostMicros(usage, price, PricingTiers.standard)).toBe(100 + 400)
-  })
-
-  test('the query unit bills every executed search', () => {
-    const price: ModelPrice = { inputPerMTok: 0, outputPerMTok: 0, searchPer1k: 14, searchUnit: 'query' }
-    expect(estimateAnswerCostMicros({ ...ZERO_USAGE, searchCount: 4 }, price, PricingTiers.standard)).toBe(56_000)
-  })
-
-  test('an unset search unit bills per executed search', () => {
-    const price: ModelPrice = { inputPerMTok: 0, outputPerMTok: 0, searchPer1k: 14 }
-    expect(estimateAnswerCostMicros({ ...ZERO_USAGE, searchCount: 4 }, price, PricingTiers.standard)).toBe(56_000)
-  })
-
-  test('the prompt unit bills one fee per grounded answer however many searches ran', () => {
-    const price: ModelPrice = { inputPerMTok: 0.3, outputPerMTok: 2.5, searchPer1k: 35, searchUnit: 'prompt' }
-    expect(estimateAnswerCostMicros({ ...ZERO_USAGE, searchCount: 4 }, price, PricingTiers.standard)).toBe(35_000)
-    expect(estimateAnswerCostMicros({ ...ZERO_USAGE, searchCount: 1 }, price, PricingTiers.standard)).toBe(35_000)
-    expect(estimateAnswerCostMicros({ ...ZERO_USAGE, searchCount: 0 }, price, PricingTiers.standard)).toBe(0)
-    // The fee stays whole in batch; only the tokens are halved: 1000 × 2.5 × 0.5 = 1250.
-    expect(estimateAnswerCostMicros({ ...ZERO_USAGE, outputTokens: 1_000, searchCount: 2 }, price, PricingTiers.batch)).toBe(1_250 + 35_000)
-  })
-
-  test('a price with no search fee charges nothing for searches', () => {
-    const price: ModelPrice = { inputPerMTok: 1, outputPerMTok: 2 }
-    expect(estimateAnswerCostMicros({ ...ZERO_USAGE, inputTokens: 10, outputTokens: 10, searchCount: 5 }, price, PricingTiers.standard)).toBe(30)
-  })
-
-  test('an explicit batch discount is applied as given', () => {
-    const noDiscount: ModelPrice = { inputPerMTok: 1, outputPerMTok: 1, batchTokenDiscount: 1 }
-    const quarter: ModelPrice = { inputPerMTok: 1, outputPerMTok: 1, batchTokenDiscount: 0.25 }
-    const usage: ProviderUsage = { ...ZERO_USAGE, inputTokens: 100, outputTokens: 100 }
-    expect(estimateAnswerCostMicros(usage, noDiscount, PricingTiers.batch)).toBe(200)
-    expect(estimateAnswerCostMicros(usage, quarter, PricingTiers.batch)).toBe(50)
-    expect(estimateAnswerCostMicros(usage, quarter, PricingTiers.standard)).toBe(200)
+  test('bills overrides by query or grounded prompt independently of the token discount', () => {
+    fc.assert(fc.property(usageCounts, fc.nat(4), (row, quarters) => {
+      const price = { inputPerMTok: 2, cachedInputPerMTok: 1, cacheWritePerMTok: 4, outputPerMTok: 5 }
+      const full = 2 * row.inputTokens + row.cachedInputTokens + 4 * row.cacheWriteTokens + 5 * row.outputTokens
+      const discounted = Math.floor((full * quarters + 2) / 4)
+      const perQuery = 14_000 * row.searchCount
+      const perPrompt = row.searchCount ? 35_000 : 0
+      const fees: [Partial<ModelPrice>, number][] = [
+        [{}, 0],
+        [{ searchPer1k: 14 }, perQuery],
+        [{ searchPer1k: 14, searchUnit: 'query' }, perQuery],
+        [{ searchPer1k: 35, searchUnit: 'prompt' }, perPrompt],
+      ]
+      for (const [search, fee] of fees) {
+        const override = { ...price, ...search, batchTokenDiscount: quarters / 4 }
+        expect(estimateAnswerCostMicros(row, override, PricingTiers.standard)).toBe(full + fee)
+        expect(estimateAnswerCostMicros(row, override, PricingTiers.batch)).toBe(discounted + fee)
+      }
+      // Fractional output prices still get the default half discount.
+      const promptPrice = { ...price, outputPerMTok: 2.5, searchPer1k: 35, searchUnit: 'prompt' as const }
+      const halfUnits = 2 * full - 5 * row.outputTokens
+      expect(estimateAnswerCostMicros(row, promptPrice, PricingTiers.batch))
+        .toBe(Math.floor((halfUnits + 2) / 4) + perPrompt)
+    }), {
+      seed: 1203, numRuns: 40,
+      examples: [
+        [ZERO_USAGE, 2], [{ ...ZERO_USAGE, searchCount: 1 }, 1], [{ ...ZERO_USAGE, searchCount: 4 }, 2],
+        [{ ...ZERO_USAGE, cachedInputTokens: 100, cacheWriteTokens: 100 }, 4],
+        [{ ...ZERO_USAGE, outputTokens: 1000, searchCount: 2 }, 1], [MIXED_USAGE, 0], [MIXED_USAGE, 4],
+      ],
+    })
+    const freeTokens = { inputPerMTok: 0, outputPerMTok: 0, searchPer1k: 14 }
+    for (const searchUnit of [undefined, 'query'] as const) {
+      expect(estimateAnswerCostMicros({ ...ZERO_USAGE, searchCount: 4 }, { ...freeTokens, searchUnit }, PricingTiers.standard)).toBe(56_000)
+    }
   })
 
   test('rounding boundaries: a sub-micro total rounds to 0, a half micro rounds up', () => {
@@ -174,13 +175,6 @@ describe('estimateAnswerCostMicros', () => {
     expect(estimateAnswerCostMicros({ ...ZERO_USAGE, inputTokens: 1 }, DEFAULT_MODEL_PRICES.claude!['claude-haiku-4-5']!, PricingTiers.batch)).toBe(1)
     // Rounded once: 3 cached tokens are 0.9 micros → 1, not 3 × round(0.3) = 0.
     expect(estimateAnswerCostMicros({ ...ZERO_USAGE, cachedInputTokens: 3 }, SONNET_4_6, PricingTiers.standard)).toBe(1)
-  })
-
-  test('the result is always an integer', () => {
-    const cost = estimateAnswerCostMicros({ ...ZERO_USAGE, inputTokens: 7, cachedInputTokens: 11, outputTokens: 13 }, SONNET_4_6, PricingTiers.batch)
-    // (7 × 3 + 11 × 0.3 + 13 × 15) × 0.5 = (21 + 3.3 + 195) × 0.5 = 109.65 → 110.
-    expect(cost).toBe(110)
-    expect(Number.isInteger(cost)).toBe(true)
   })
 })
 

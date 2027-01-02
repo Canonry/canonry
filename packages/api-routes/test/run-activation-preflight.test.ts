@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 interface Harness {
@@ -19,8 +20,7 @@ const harnesses: Harness[] = []
 
 async function buildHarness(initialRunnableProviders: string[] = ['gemini']): Promise<Harness> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-preflight-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   let runnableProviders = initialRunnableProviders
   const createdRuns: string[] = []

@@ -78,7 +78,7 @@ jobs:
 
       - name: Typecheck (gate the bump)
         if: steps.bump.outputs.changed == 'true'
-        run: pnpm run typecheck
+        run: pnpm run typecheck:source
 
       - name: Lint (gate the bump)
         if: steps.bump.outputs.changed == 'true'

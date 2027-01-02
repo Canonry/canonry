@@ -14,7 +14,8 @@ import {
   type ProviderAdapter,
 } from '@canonry/canonry-contracts'
 import { apiRoutes, queueRunIfProjectIdle } from '@canonry/canonry-api-routes'
-import { createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, researchRunQueries, researchRuns, runs, usageCounters } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, researchRunQueries, researchRuns, runs, usageCounters } from '@canonry/canonry-db'
 import { createAnswerServiceAdapter } from '@canonry/canonry-provider-answer-services'
 import { createFakeAnswerServiceAdapter, fakeCompleteBody, fakeFetch, FAKE_SERVICE_ID, fakeServiceDefinition, fakeServiceDescriptor } from '@canonry/canonry-provider-answer-services/testing'
 import { ProviderRegistry } from '../src/provider-registry.js'
@@ -87,7 +88,7 @@ describe('provider registry with an answer service connected', () => {
 test.each(['Simple', 'Advanced'] as const)('%s sweeps run an explicitly chosen profile, store its evidence and share the connection quota', async kind => {
   const stub = fakeFetch([{ json: fakeCompleteBody() }])
   const directCalls: string[] = []
-  const db = createClient(':memory:'); migrate(db)
+  const db = createTestDatabase();
   const registry = registryWith(stub.impl, directCalls)
   const app = Fastify()
   app.register(apiRoutes, {
@@ -179,7 +180,7 @@ describe('cited page URLs from an answer service', () => {
     }, { fetchImpl: fakeFetch([{ json: fakeCompleteBody() }]).impl, sleep: async () => undefined })
     const registry = new ProviderRegistry()
     registry.register(redirecting, { provider: FAKE_SERVICE_ID, apiKey: 'service-key', quotaPolicy: QUOTA })
-    const db = createClient(':memory:'); migrate(db)
+    const db = createTestDatabase();
     try {
       const { projectId, now } = seedProject(db, [CITED])
       const runId = crypto.randomUUID()
@@ -197,7 +198,7 @@ describe('an existing project with no providers', () => {
   it('measures only its answer engines after a service is connected, through the queue and the runner', async () => {
     const stub = fakeFetch([{ json: fakeCompleteBody() }])
     const directCalls: string[] = []
-    const db = createClient(':memory:'); migrate(db)
+    const db = createTestDatabase();
     try {
       const families = routeFamiliesOf([createFakeAnswerServiceAdapter()])
       const { projectId } = seedProject(db, [])
@@ -222,7 +223,7 @@ describe('research with an answer service', () => {
   }
 
   it('stores a complete answer with its evidence and the citation it measured', async () => {
-    const db = createClient(':memory:'); migrate(db)
+    const db = createTestDatabase();
     try {
       const projectId = seedResearch(db, CITED, ['best roofer'])
       await executeResearchRun(db, registryWith(fakeFetch([{ json: fakeCompleteBody() }]).impl, []), 'r', projectId)
@@ -234,7 +235,7 @@ describe('research with an answer service', () => {
   })
 
   it('records no citation state for sources that are not tied to the answer, while still measuring the mention', async () => {
-    const db = createClient(':memory:'); migrate(db)
+    const db = createTestDatabase();
     try {
       const projectId = seedResearch(db, RESULTS, ['best roofer'])
       await executeResearchRun(db, registryWith(fakeFetch([{ json: fakeCompleteBody({ results: [{ url: 'https://acme-roofing.example/', title: 'Acme' }] }) }]).impl, []), 'r', projectId)
@@ -245,7 +246,7 @@ describe('research with an answer service', () => {
   })
 
   it('keeps a partial or pending answer as a failed query with its evidence, never a measured answer', async () => {
-    const db = createClient(':memory:'); migrate(db)
+    const db = createTestDatabase();
     try {
       const projectId = seedResearch(db, CITED, ['cut off', 'queued'])
       const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
@@ -268,7 +269,7 @@ describe('research with an answer service', () => {
 
 describe('research waiting on an upstream job', () => {
   it('keeps a resumable job waiting: neither completed nor failed, its job id stored, the run not finished', async () => {
-    const db = createClient(':memory:'); migrate(db)
+    const db = createTestDatabase();
     try {
       const { projectId, now } = seedProject(db, [])
       db.insert(researchRuns).values({ id: 'r', projectId, status: 'queued', provider: CITED, resolvedModel: 'cited', totalQueries: 2, completedQueries: 0, failedQueries: 0, createdAt: now }).run()

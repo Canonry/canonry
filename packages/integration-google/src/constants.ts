@@ -2,11 +2,15 @@ export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 /** Full Search Console scope. Required for mutations such as sitemap submit. */
 export const GSC_SCOPE = 'https://www.googleapis.com/auth/webmasters'
-/** Legacy read-only Search Console scope, retained to identify connections that need re-authorization. */
+/** Read-only Search Console scope: all that Canonry's own Google app asks for, and what older connections have. */
 export const GSC_READONLY_SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly'
 export const INDEXING_SCOPE = 'https://www.googleapis.com/auth/indexing'
 export const GSC_API_BASE = 'https://www.googleapis.com/webmasters/v3'
 export const URL_INSPECTION_API = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect'
+/** The Search Console API as Google Cloud names it, for a refusal that it is off. */
+export const SEARCH_CONSOLE_API = { service: 'searchconsole.googleapis.com', apiName: 'Google Search Console API' } as const
+/** The Indexing API as Google Cloud names it, for the same refusal. */
+export const INDEXING_API = { service: 'indexing.googleapis.com', apiName: 'Web Search Indexing API' } as const
 export const GSC_MAX_ROWS_PER_REQUEST = 25000
 /**
  * The timezone Search Console buckets its reporting days by.

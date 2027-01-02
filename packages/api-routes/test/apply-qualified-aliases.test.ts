@@ -1,33 +1,29 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { competitors, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { competitors, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 // `spec.qualifiedAliases` follows the `queries` rule: present replaces the
 // list, absent keeps the stored one (minus names that no longer qualify).
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let aliasChanges: string[]
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'apply-qualified-aliases-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-  aliasChanges = []
+beforeAll(async () => {
+  db = createTestDatabase()
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, onAliasesChanged: (_id, name) => aliasChanges.push(name) })
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  aliasChanges = []
 })
 
 const ALIASES = ['HBLNYC', 'HBL NYC', 'HBL', 'HarborlineLabs', 'Tidewater']

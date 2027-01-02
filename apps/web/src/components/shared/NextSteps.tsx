@@ -80,8 +80,9 @@ export function buildNextSteps(): NextStep[] {
   ]
 }
 
-export function NextSteps({ projectName }: { projectName: string }) {
-  const steps = buildNextSteps()
+/** `omit` names the steps the page already offers itself. */
+export function NextSteps({ projectName, omit = [] }: { projectName: string; omit?: readonly string[] }) {
+  const steps = buildNextSteps().filter(step => !omit.includes(step.id))
   return (
     <section aria-labelledby="next-steps-heading" className="mt-6 border-t border-default pt-5">
       <h2 id="next-steps-heading" className="text-heading-14 text-heading">What else this project can do</h2>

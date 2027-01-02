@@ -1,4 +1,5 @@
 import { formatPercent, percentOf, type ScoreSummaryDto } from '@canonry/canonry-contracts'
+import { partialProviderRun, recordCoverage } from './query-coverage.js'
 import { scoreTone } from './score-tones.js'
 
 export interface MentionCoverageSnapshot {
@@ -53,8 +54,7 @@ export function buildMentionCoverage(
 
   const queryMentioned = new Map<string, boolean>()
   for (const snap of snapshots) {
-    if (!queryMentioned.has(snap.queryId)) queryMentioned.set(snap.queryId, false)
-    if (snap.answerMentioned === true) queryMentioned.set(snap.queryId, true)
+    recordCoverage(queryMentioned, snap.queryId, snap.answerMentioned === true)
   }
   const totalCount = queryMentioned.size
   const mentionedCount = [...queryMentioned.values()].filter(Boolean).length
@@ -62,9 +62,7 @@ export function buildMentionCoverage(
 
   const runProviders = new Set(snapshots.map(s => s.provider))
   const runApiProviderCount = options.configuredApiProviders.filter(p => runProviders.has(p)).length
-  const isPartialProviderRun =
-    options.configuredApiProviders.length > 1
-    && runApiProviderCount < options.configuredApiProviders.length
+  const isPartialProviderRun = partialProviderRun(options.configuredApiProviders.length, runApiProviderCount)
 
   return {
     label: 'Mention Coverage',

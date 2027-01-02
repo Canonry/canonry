@@ -10,8 +10,8 @@ import {
 import { and, desc, eq, gt, gte, inArray, lt, lte, sql, type SQL } from 'drizzle-orm'
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify'
-import { cloudflareWorkerVersionFor } from './cloudflare-worker-version.js'
-import { trafficRecordedThrough } from './traffic-recording.js'
+import { cloudflareWorkerVersionFor, workerReportsWebBotAuth } from './cloudflare-worker-version.js'
+import { isCloudflareDirectPush, trafficRecordedThrough } from './traffic-recording.js'
 import {
   CLOUDFLARE_QUEUE_BATCH_SIZE,
   DEFAULT_CLOUDFLARE_QUEUE_EMPTY_PULL_BACKOFF_MS,
@@ -24,6 +24,7 @@ import {
   trafficSources,
   crawlerEventsHourly,
   crawlerVerificationManifestsHourly,
+  trafficVerificationManifests,
   aiUserFetchEventsHourly,
   aiUserFetchLikelyFakeHourly,
   aiUserFetchVerificationManifestsHourly,
@@ -53,6 +54,7 @@ import {
   TrafficSourceTypes,
   TrafficSourceAuthModes,
   TrafficEventKinds,
+  parseDecimalInteger,
   parseTrafficEventKindFilter,
   TRAFFIC_EVENT_KIND_FILTER_HINT,
   parseTrafficEventGroupBy,
@@ -68,6 +70,8 @@ import {
   trafficConnectCloudRunRequestSchema,
   trafficConnectWordpressRequestSchema,
   trafficConnectVercelRequestSchema,
+  normalizePrivatePaths,
+  trafficPrivatePathsSchema,
   trafficResetRequestSchema,
   trafficDeclareGapRequestSchema,
   trafficLogImportRequestSchema,
@@ -93,6 +97,7 @@ import {
   type ConnectableIntegration,
 } from '@canonry/canonry-contracts'
 import type {
+  CloudflareWorkerIngestRequest,
   CloudflareWorkerIngestResponse,
   CloudRunTrafficSetup,
   NormalizedTrafficRequest,
@@ -127,7 +132,7 @@ import type {
   CloudRunTrafficEventsPage,
   ListCloudRunTrafficEventsOptions,
 } from '@canonry/canonry-integration-cloud-run'
-import { accessLogTextWithinLimits, buildTrafficProbeReport, classifySocialReferral, hasAiTrafficEvidence, isSelfTraffic, readAccessLogText } from '@canonry/canonry-integration-traffic'
+import { accessLogTextWithinLimits, buildTrafficProbeReport, classifySocialReferral, hasAiTrafficEvidence, isSelfTraffic, maskPrivateTrafficPaths, readAccessLogText } from '@canonry/canonry-integration-traffic'
 import {
   listWordpressTrafficEvents,
   WordpressTrafficApiError,
@@ -173,6 +178,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { auditFromRequest, resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import { enforceJourneyRetention, recordJourneyBatch } from './journeys.js'
+import { saveVerificationManifest } from './verification-manifests.js'
 import { recordAgentJourneyBatch } from './agent-journey-capture.js'
 import { planScannerBursts, saveScannerBursts } from './agent-scanner-bursts.js'
 import {
@@ -190,6 +196,7 @@ import { connectionRoute, routeOutcomeFailure, webhookTargetRefusalReason, type 
 import { createGuardedFetch, EgressFailedError, EgressRefusedError } from './guarded-fetch.js'
 import { resolveWebhookTarget } from './webhooks.js'
 import { failedOutcome, reportFeatureOutcome, withFeatureOutcome, type FeatureOutcome } from './feature-outcome.js'
+import { TRAFFIC_SYNC_CRON } from './schedule-utils.js'
 import { currentOutcomeAttribution } from './request-context.js'
 import {
   DIRECT_PUSH_RECEIPT_TTL_MS,
@@ -626,11 +633,6 @@ const MAX_TRACKED_EVENT_IDS = 1_000
 // one-shot operation; a busy site with ~30K events/30d still completes in well
 // under a minute.
 const DEFAULT_BACKFILL_DAYS = 30
-// Cadence for the traffic-sync schedule auto-created on connect. Every 30
-// minutes keeps each sync's window tight (well inside upstream log retention)
-// so the watermark never drifts far enough to wedge a pull. Operators can
-// retune via `canonry schedule set <project> --kind traffic-sync --cron ...`.
-const DEFAULT_TRAFFIC_SYNC_CRON = '*/30 * * * *'
 const MAX_BACKFILL_DAYS = 90
 const BACKFILL_MAX_PAGES = 1_000
 const BACKFILL_SAMPLE_LIMIT = 500
@@ -979,6 +981,23 @@ function normalizeCloudflareEventHost(value: string | null): string | null {
   return normalizeDnsHostname(value)
 }
 
+// A Queue pull can span Worker versions. Keep the batch capability on the
+// exact event that wins its receipt, even when two batches repeat an ID.
+function normalizeWorkerBatches(batches: readonly CloudflareWorkerIngestRequest[]) {
+  const events: NormalizedTrafficRequest[] = []
+  const webBotAuthReports = new Set<NormalizedTrafficRequest>()
+  for (const batch of batches) {
+    const supported = workerReportsWebBotAuth(batch.workerVersion)
+    for (const event of batch.events) {
+      const normalized = normalizeCloudflareWorkerEvent(event)
+      if (!normalized) continue
+      events.push(normalized)
+      if (supported) webBotAuthReports.add(normalized)
+    }
+  }
+  return { events, webBotAuthReports }
+}
+
 function assertCloudflareIngestUrlOutsideWorkerRoute(
   ingestUrl: string,
   workerRouteHost: string,
@@ -1109,6 +1128,11 @@ function verificationSelectedRowsJson(
   ]))
 }
 
+/** Rows written before migration 250, or by an older version since, can carry their own copy. */
+function withStoredManifest<T extends Pick<VerificationManifestRow, 'manifest'>>({ rowManifest, ...row }: T & { rowManifest: T['manifest'] }) {
+  return { ...row, manifest: rowManifest ?? row.manifest }
+}
+
 function buildVerificationProvenance(
   events: readonly VerificationEventKey[],
   rows: readonly VerificationManifestRow[],
@@ -1152,10 +1176,12 @@ function crawlerVerificationProvenance(
       pathNormalized: crawlerVerificationManifestsHourly.pathNormalized,
       status: crawlerVerificationManifestsHourly.status,
       manifestId: crawlerVerificationManifestsHourly.manifestId,
-      manifest: crawlerVerificationManifestsHourly.manifestJson,
+      manifest: trafficVerificationManifests.manifestJson,
+      rowManifest: crawlerVerificationManifestsHourly.manifestJson,
       hits: crawlerVerificationManifestsHourly.hits,
     })
     .from(crawlerVerificationManifestsHourly)
+    .leftJoin(trafficVerificationManifests, eq(trafficVerificationManifests.id, crawlerVerificationManifestsHourly.manifestId))
     .where(sql`(
       ${crawlerVerificationManifestsHourly.projectId},
       ${crawlerVerificationManifestsHourly.sourceId},
@@ -1177,7 +1203,7 @@ function crawlerVerificationProvenance(
     )`)
     .orderBy(crawlerVerificationManifestsHourly.manifestId)
     .all()
-  return buildVerificationProvenance(events, rows)
+  return buildVerificationProvenance(events, rows.map(withStoredManifest))
 }
 
 function aiUserFetchVerificationProvenance(
@@ -1196,10 +1222,12 @@ function aiUserFetchVerificationProvenance(
       pathNormalized: aiUserFetchVerificationManifestsHourly.pathNormalized,
       status: aiUserFetchVerificationManifestsHourly.status,
       manifestId: aiUserFetchVerificationManifestsHourly.manifestId,
-      manifest: aiUserFetchVerificationManifestsHourly.manifestJson,
+      manifest: trafficVerificationManifests.manifestJson,
+      rowManifest: aiUserFetchVerificationManifestsHourly.manifestJson,
       hits: aiUserFetchVerificationManifestsHourly.hits,
     })
     .from(aiUserFetchVerificationManifestsHourly)
+    .leftJoin(trafficVerificationManifests, eq(trafficVerificationManifests.id, aiUserFetchVerificationManifestsHourly.manifestId))
     .where(sql`(
       ${aiUserFetchVerificationManifestsHourly.projectId},
       ${aiUserFetchVerificationManifestsHourly.sourceId},
@@ -1221,7 +1249,7 @@ function aiUserFetchVerificationProvenance(
     )`)
     .orderBy(aiUserFetchVerificationManifestsHourly.manifestId)
     .all()
-  return buildVerificationProvenance(events, rows)
+  return buildVerificationProvenance(events, rows.map(withStoredManifest))
 }
 
 /**
@@ -1343,6 +1371,18 @@ function trafficConnectStatus(
 }
 
 /**
+ * The source's private path prefixes. A stored list that does not read stops
+ * the caller, before a run starts, rather than storing the detail.
+ */
+function sourcePrivatePaths(source: typeof trafficSources.$inferSelect): string[] {
+  const parsed = trafficPrivatePathsSchema.safeParse(source.configJson.privatePaths ?? [])
+  if (!parsed.success) {
+    throw validationError('The stored private paths of this Vercel source cannot be read. Reconnect it and name them again.')
+  }
+  return normalizePrivatePaths(parsed.data)
+}
+
+/**
  * A backfill's source is unchanged when the backfill still holds the source
  * lease and the source generation is the one it started from. Holding the
  * lease keeps scheduled syncs from moving the watermark during the pull, so
@@ -1409,7 +1449,7 @@ function bindTrafficSyncSchedule(
     id: crypto.randomUUID(),
     projectId,
     kind: SchedulableRunKinds['traffic-sync'],
-    cronExpr: DEFAULT_TRAFFIC_SYNC_CRON,
+    cronExpr: TRAFFIC_SYNC_CRON,
     preset: null,
     timezone: 'UTC',
     enabled: true,
@@ -1811,6 +1851,7 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
         // verificationUnattributedHits to 0; the ABSENCE of a sidecar row is what
         // makes a read report them as unattributed.
         if (bucket.verificationManifest) {
+          saveVerificationManifest(tx, bucket.verificationManifest)
           tx
             .insert(crawlerVerificationManifestsHourly)
             .values({
@@ -1822,7 +1863,6 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
               pathNormalized: bucket.pathNormalized,
               status,
               manifestId: bucket.verificationManifest.id,
-              manifestJson: bucket.verificationManifest,
               hits: bucket.hits,
               createdAt: finishedAt,
               updatedAt: finishedAt,
@@ -1840,7 +1880,6 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
               ],
               set: {
                 hits: sql`${crawlerVerificationManifestsHourly.hits} + ${bucket.hits}`,
-                manifestJson: bucket.verificationManifest,
                 updatedAt: finishedAt,
               },
             })
@@ -1888,6 +1927,7 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
         // verificationUnattributedHits to 0; the ABSENCE of a sidecar row is what
         // makes a read report them as unattributed.
         if (bucket.verificationManifest) {
+          saveVerificationManifest(tx, bucket.verificationManifest)
           tx
             .insert(aiUserFetchVerificationManifestsHourly)
             .values({
@@ -1899,7 +1939,6 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
               pathNormalized: bucket.pathNormalized,
               status,
               manifestId: bucket.verificationManifest.id,
-              manifestJson: bucket.verificationManifest,
               hits: bucket.hits,
               createdAt: finishedAt,
               updatedAt: finishedAt,
@@ -1917,7 +1956,6 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
               ],
               set: {
                 hits: sql`${aiUserFetchVerificationManifestsHourly.hits} + ${bucket.hits}`,
-                manifestJson: bucket.verificationManifest,
                 updatedAt: finishedAt,
               },
             })
@@ -2560,6 +2598,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       token?: string
       environment?: string
       displayName?: string
+      privatePaths?: string[]
     }
   }>('/projects/:name/traffic/connect/vercel', connectionRoute(app, () => ({ integration: 'traffic_vercel', action: 'connect' }), async (request, _reply, attempt) => {
     const project = resolveProject(app.db, request.params.name)
@@ -2574,6 +2613,13 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     }
     const { projectId, teamId, token, displayName } = parsed.data
     const environment = parsed.data.environment ?? 'production'
+    // A reconnect that keeps the stored private paths needs a list that reads:
+    // find out before the new token is saved.
+    if (!parsed.data.privatePaths) {
+      const stored = app.db.select().from(trafficSources).where(eq(trafficSources.projectId, project.id)).all()
+        .find(row => row.sourceType === TrafficSourceTypes.vercel && row.status !== TrafficSourceStatuses.archived)
+      if (stored) sourcePrivatePaths(stored)
+    }
 
     // Probe the request-logs endpoint up-front so the caller learns about a
     // bad token / wrong project or team id before we touch persistent state.
@@ -2619,7 +2665,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
 
     // Only non-secret config goes on the row — the API token lives in
     // ~/.canonry/config.yaml via the credential store.
-    const config: Record<string, unknown> = { projectId, teamId, environment }
     const fallbackName = displayName ?? `Vercel · ${projectId}`
 
     // Source upsert + the auto-created traffic-sync schedule are one atomic
@@ -2631,6 +2676,14 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         .find(row => row.sourceType === TrafficSourceTypes.vercel
           && row.status !== TrafficSourceStatuses.archived)
       const sourceStatus = trafficConnectStatus(tx, project.id, activeSource)
+      // A reconnect that does not name the private paths (a new token, say)
+      // keeps the stored ones: dropping them would start storing what they hide.
+      const privatePaths = parsed.data.privatePaths
+        ? normalizePrivatePaths(parsed.data.privatePaths)
+        : activeSource ? sourcePrivatePaths(activeSource) : []
+      const config: Record<string, unknown> = {
+        projectId, teamId, environment, ...(privatePaths.length > 0 ? { privatePaths } : {}),
+      }
       let row: typeof trafficSources.$inferSelect
       if (activeSource) {
         tx
@@ -2710,7 +2763,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           entityType: 'schedule',
           diff: {
             kind: SchedulableRunKinds['traffic-sync'],
-            cronExpr: DEFAULT_TRAFFIC_SYNC_CRON,
+            cronExpr: TRAFFIC_SYNC_CRON,
             sourceId: row.id,
           },
         })
@@ -2803,12 +2856,15 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           const status = trafficConnectStatus(tx, project.id, currentSameModeSource)
           if (currentSameModeSource) {
             const queueConfigChanged = !isDeepStrictEqual(currentSameModeSource.configJson, config)
+            const queueReplaced = currentSameModeSource.configJson.accountId !== accountId
+              || currentSameModeSource.configJson.queueId !== queueId
             tx.update(trafficSources).set({
               displayName: displayName ?? currentSameModeSource.displayName,
               status,
               lastError: null,
               configJson: config,
               ingestTokenHash: null,
+              ...(queueReplaced ? { lastWorkerVersion: null, webBotAuthCoverageStartedAt: null } : {}),
               ...(queueConfigChanged ? {
                 queueBacklogCount: null,
                 queueBacklogObservedAt: null,
@@ -3125,7 +3181,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       for (const sibling of siblings) {
         if (sibling.id === target.id || sibling.status === TrafficSourceStatuses.archived) continue
         tx.update(trafficSources).set({
-          status: TrafficSourceStatuses.paused, updatedAt: now,
+          status: TrafficSourceStatuses.paused, webBotAuthCoverageStartedAt: null, updatedAt: now,
         }).where(eq(trafficSources.id, sibling.id)).run()
       }
       tx.update(trafficSources).set({
@@ -3272,13 +3328,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       )
     }
 
-    const normalized: NormalizedTrafficRequest[] = []
-    let normalizationDrops = 0
-    for (const event of events) {
-      const result = normalizeCloudflareWorkerEvent(event)
-      if (result) normalized.push(result)
-      else normalizationDrops += 1
-    }
+    const delivery = normalizeWorkerBatches([parsed.data])
+    const normalizationDrops = events.length - delivery.events.length
 
     const receivedAt = new Date().toISOString()
     let writeResult: ReturnType<typeof writeTrafficEventBatch>
@@ -3289,8 +3340,9 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         db: app.db,
         projectId: project.id,
         sourceId,
-        events: normalized,
+        ...delivery,
         receivedAt,
+        progressRequiresClaim: true,
         receiptTtlMs: DIRECT_PUSH_RECEIPT_TTL_MS,
         sampleLimit,
         validateSource: (latestRow) => {
@@ -3711,8 +3763,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           }
           const validLeases: string[] = []
           const poisonLeases: string[] = []
-          const normalized: NormalizedTrafficRequest[] = []
-          let workerVersion: string | null = null
+          const batches: CloudflareWorkerIngestRequest[] = []
           for (const message of pulled.messages) {
             if (message.contentType === 'poison') {
               poisonLeases.push(message.leaseId)
@@ -3746,20 +3797,18 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
                 'Dropping Cloudflare Queue message for another host')
               continue
             }
-            workerVersion = parsedBatch.data.workerVersion
-            for (const event of parsedBatch.data.events) {
-              const normalizedEvent = normalizeCloudflareWorkerEvent(event)
-              if (normalizedEvent) normalized.push(normalizedEvent)
-            }
+            batches.push(parsedBatch.data)
             validLeases.push(message.leaseId)
           }
           poisonMessages += poisonLeases.length
-          const policy = normalized.length > 0 ? await resolveReceiptPolicy() : null
+          const delivery = normalizeWorkerBatches(batches)
+          const workerVersion = batches.at(-1)?.workerVersion
+          const policy = delivery.events.length > 0 ? await resolveReceiptPolicy() : null
           committedAt = new Date().toISOString()
           const writeResult = writeTrafficEventBatch({
             journeyKeySecret: opts.journeyKeySecret,
             onJourneyError: () => { app.log.error({ sourceId: sourceRow.id }, 'AI visitor journey write failed during queue drain') },
-            db: app.db, projectId: project.id, sourceId: sourceRow.id, events: normalized,
+            db: app.db, projectId: project.id, sourceId: sourceRow.id, ...delivery,
             receivedAt: committedAt,
             receiptTtlMs: policy ? policy.ttlMsAt(committedAt) : CLOUDFLARE_QUEUE_RECEIPT_TTL_MS,
             sampleLimit,
@@ -3941,6 +3990,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     // lease, instead of committing into the window the backfill replaces.
     const cloudRunCredential = sourceRow.sourceType === TrafficSourceTypes['cloud-run']
       ? requireCloudRunSourceCredential(sourceRow, project.name) : undefined
+    const privatePaths = sourceRow.sourceType === TrafficSourceTypes.vercel ? sourcePrivatePaths(sourceRow) : []
     const isWordpressSource = sourceRow.sourceType === TrafficSourceTypes.wordpress
     const syncLeaseOwner = crypto.randomUUID()
     if (!tryClaimTrafficSyncLease({
@@ -4415,7 +4465,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
             'Vercel drain could not narrow a dense/slow head slice within its budget; skipped past it to guarantee progress',
           )
         }
-        allEvents = drained.events
+        allEvents = maskPrivateTrafficPaths(drained.events, privatePaths)
       } catch (e) {
         // Stored as the run's and the source's error, which health alerts quote.
         const msg = redactKnownSecrets(describeError(e), credentialRedactionValues(credential.token))
@@ -4590,6 +4640,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         // verificationUnattributedHits to 0; the ABSENCE of a sidecar row is what
         // makes a read report them as unattributed.
         if (bucket.verificationManifest) {
+          saveVerificationManifest(tx, bucket.verificationManifest)
           tx
             .insert(crawlerVerificationManifestsHourly)
             .values({
@@ -4601,7 +4652,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
               pathNormalized: bucket.pathNormalized,
               status,
               manifestId: bucket.verificationManifest.id,
-              manifestJson: bucket.verificationManifest,
               hits: bucket.hits,
               createdAt: finishedAt,
               updatedAt: finishedAt,
@@ -4619,7 +4669,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
               ],
               set: {
                 hits: sql`${crawlerVerificationManifestsHourly.hits} + ${bucket.hits}`,
-                manifestJson: bucket.verificationManifest,
                 updatedAt: finishedAt,
               },
             })
@@ -4668,6 +4717,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         // verificationUnattributedHits to 0; the ABSENCE of a sidecar row is what
         // makes a read report them as unattributed.
         if (bucket.verificationManifest) {
+          saveVerificationManifest(tx, bucket.verificationManifest)
           tx
             .insert(aiUserFetchVerificationManifestsHourly)
             .values({
@@ -4679,7 +4729,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
               pathNormalized: bucket.pathNormalized,
               status,
               manifestId: bucket.verificationManifest.id,
-              manifestJson: bucket.verificationManifest,
               hits: bucket.hits,
               createdAt: finishedAt,
               updatedAt: finishedAt,
@@ -4697,7 +4746,6 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
               ],
               set: {
                 hits: sql`${aiUserFetchVerificationManifestsHourly.hits} + ${bucket.hits}`,
-                manifestJson: bucket.verificationManifest,
                 updatedAt: finishedAt,
               },
             })
@@ -5053,6 +5101,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       const vercelEnvironment = (config.environment as 'production' | 'preview' | undefined)
         ?? credential.environment
 
+      const privatePaths = sourcePrivatePaths(sourceRow)
+
       pullErrorPrefix = 'Vercel pull failed'
       pullSecrets = credentialRedactionValues(credential.token)
       pullForBackfill = async (signal) => {
@@ -5087,7 +5137,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           if (drained.retentionClamped) {
             throw vercelRetentionClampError(chunkStartMs, drained.effectiveStartMs)
           }
-          for (const event of drained.events) {
+          for (const event of maskPrivateTrafficPaths(drained.events, privatePaths)) {
             if (seenEventIds.has(event.eventId)) continue
             seenEventIds.add(event.eventId)
             collected.push(event)
@@ -5358,6 +5408,13 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         )
       }
       validateTrafficSourceCredential(sourceRow, project.name)
+      // Nothing pulls a Worker that pushes: its time is its newest request, not a cursor.
+      if (isCloudflareDirectPush(sourceRow)) {
+        throw validationError(
+          `Traffic source "${sourceRow.id}" gets its requests from a Cloudflare Worker that pushes them, so there is nothing to reset.`,
+          { reason: 'traffic-source-pushed', sourceType: sourceRow.sourceType },
+        )
+      }
       tx.update(trafficSources)
         .set({
           lastSyncedAt: now,
@@ -5575,8 +5632,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     }
 
     const limitParam = request.query?.limit
-    const requestedLimit = limitParam ? parseInt(limitParam, 10) : 500
-    if (!Number.isFinite(requestedLimit) || requestedLimit <= 0) {
+    const requestedLimit = limitParam ? parseDecimalInteger(limitParam) : 500
+    if (requestedLimit === null || requestedLimit <= 0) {
       throw validationError('"limit" must be a positive integer')
     }
     const limit = Math.min(requestedLimit, 5000)

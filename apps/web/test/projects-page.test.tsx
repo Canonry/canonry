@@ -7,12 +7,10 @@ import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { AccountProvider, type ApiKeyAccess } from '../src/contexts/account-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
+beforeAll(async () => { await preloadShellDetails() })
 
 afterEach(() => {
   cleanup()
@@ -41,7 +39,7 @@ async function renderProjects(apiKey?: ApiKeyAccess, emptyPortfolio = false, con
 test.each([
   { emptyPortfolio: false, action: 'Add project', title: 'Add a project' },
   // With nothing tracked yet, adding the first project is the install's first setup.
-  { emptyPortfolio: true, action: 'Add a project', title: 'Set up Canonry' },
+  { emptyPortfolio: true, action: 'Add a project', title: 'Set up your first project' },
 ])('routes $action to the website form, past the legacy wizard, without starting work (empty=$emptyPortfolio)', async ({ emptyPortfolio, action, title }) => {
   window.__CANONRY_CONFIG__ = { dashboard: { onboardingMode: 'legacy' } }
   const projects = emptyPortfolio ? [] : createDashboardFixture().dashboard.projects.map(entry => entry.project)

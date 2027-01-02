@@ -67,6 +67,7 @@ describe('social referral tables migration (v234)', () => {
     migrate(db, MIGRATION_VERSIONS)
 
     expect(indexes(db, 'social_referral_events_hourly')).toEqual([
+      { name: 'idx_social_referral_events_hourly_source_ts', unique: 0, columns: ['source_id', 'ts_hour'] },
       { name: 'idx_social_referral_hourly_landing', unique: 0, columns: ['project_id', 'landing_path_normalized'] },
       { name: 'idx_social_referral_hourly_project_ts', unique: 0, columns: ['project_id', 'ts_hour'] },
     ])

@@ -8,9 +8,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import { siteAuditIssuesResponseSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '@canonry/canonry-api-routes'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   runs,
   siteAuditSnapshots,
@@ -35,8 +34,7 @@ afterEach(async () => {
  */
 async function cappedSiteServer(): Promise<{ origin: string; newestPartial: string; auditedAt: string }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-mcp-site-health-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const base = Date.now()
   const at = (offsetSeconds: number) => new Date(base + offsetSeconds * 1000).toISOString()
   const projectId = crypto.randomUUID()

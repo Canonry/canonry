@@ -1,10 +1,9 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import * as google from '@canonry/canonry-integration-google'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, trafficSources } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
 import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/google.js'
@@ -22,14 +21,11 @@ import type { DoctorReportDto } from '@canonry/canonry-contracts'
 const refreshAccessTokenMock = vi.fn()
 const listSitesMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>('@canonry/canonry-integration-google')
-  return {
-    ...actual,
-    refreshAccessToken: (...args: unknown[]) => refreshAccessTokenMock(...args),
-    listSites: (...args: unknown[]) => listSitesMock(...args),
-  }
+beforeAll(() => {
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation((...args) => refreshAccessTokenMock(...args))
+  vi.spyOn(google, 'listSites').mockImplementation((...args) => listSitesMock(...args))
 })
+afterAll(() => { vi.restoreAllMocks() })
 
 const cleanups: Array<() => void> = []
 
@@ -75,10 +71,7 @@ function gaStoreEmpty(): Ga4CredentialStore {
 }
 
 function buildApp(opts: Partial<ApiRoutesOptions> = {}) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase()
 
   db.insert(projects).values({
     id: crypto.randomUUID(),
@@ -94,7 +87,7 @@ function buildApp(opts: Partial<ApiRoutesOptions> = {}) {
     updatedAt: '2026-04-18T14:00:00.000Z',
   }).run()
 
-  cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+  cleanups.push(() => { db.$client.close() })
 
   const app = Fastify()
   app.register(apiRoutes, {

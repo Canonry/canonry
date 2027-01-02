@@ -1,47 +1,21 @@
-import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
-import os from 'node:os'
-import fs from 'node:fs'
-import path from 'node:path'
-import crypto from 'node:crypto'
-import { createClient, migrate, apiKeys, trafficSources, projects, journeyVisitors, journeyVisits, journeyEvents } from '@canonry/canonry-db'
-import { createServer } from '../src/server.js'
-import { ApiClient } from '../src/client.js'
+import { describe, it, expect, vi } from 'vitest'
+import { type DatabaseClient, trafficSources, journeyVisitors, journeyVisits, journeyEvents } from '@canonry/canonry-db'
+import { startServer } from './helpers/cli-server.js'
+import type { ApiClient } from '../src/client.js'
 import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
 
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36'
 const KEY = '0123456789abcdef0123456789abcdef'
 
 describe('journeys CLI commands', () => {
-  let tmpDir: string
-  let origConfigDir: string | undefined
   let client: ApiClient
-  let db: ReturnType<typeof createClient>
-  let close: () => Promise<void>
+  let db: DatabaseClient
 
-  beforeEach(async () => {
-    tmpDir = path.join(os.tmpdir(), `canonry-cli-journeys-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    process.env.CANONRY_CONFIG_DIR = tmpDir
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
-    db = createClient(dbPath)
-    migrate(db)
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    db.insert(apiKeys).values({ id: crypto.randomUUID(), name: 'test', keyHash: crypto.createHash('sha256').update(apiKeyPlain).digest('hex'), keyPrefix: apiKeyPlain.slice(0, 8), createdAt: new Date().toISOString() }).run()
-    const config = { apiUrl: 'http://localhost:0', database: dbPath, apiKey: apiKeyPlain, providers: {} }
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-    const app = await createServer({ config: config as Parameters<typeof createServer>[0]['config'], db, logger: false })
-    await app.listen({ host: '127.0.0.1', port: 0 })
-    const addr = app.server.address()
-    const serverUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
-    config.apiUrl = serverUrl
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-    close = () => app.close()
-    client = new ApiClient(serverUrl, apiKeyPlain)
-    await client.putProject('test-proj', { displayName: 'Test Project', canonicalDomain: 'example.com', country: 'US', language: 'en' })
+  startServer(async context => {
+    client = context.client
+    db = context.db
+    const project = await client.putProject('test-proj', { displayName: 'Test Project', canonicalDomain: 'example.com', country: 'US', language: 'en' })
 
-    const project = db.select().from(projects).all()[0]!
     const at = '2026-10-18T10:00:00.000Z'
     db.insert(trafficSources).values({ id: 'logs', projectId: project.id, sourceType: 'vercel', displayName: 'Logs', status: 'connected', createdAt: at, updatedAt: at }).run()
     db.insert(journeyVisitors).values({ projectId: project.id, visitorKey: KEY, keyBasis: 'ua', userAgent: MAC, firstAiAt: at, firstAiEngine: 'ChatGPT', lastAiAt: at, lastSeenAt: '2026-10-20T09:01:00.000Z', createdAt: at, updatedAt: at }).run()
@@ -54,13 +28,6 @@ describe('journeys CLI commands', () => {
       { id: 'e2', projectId: project.id, visitId: 'v1', sourceId: 'logs', sourceEventId: 's2', ts: '2026-10-18T10:02:00.000Z', method: 'GET', path: '/rooms', status: 200, kind: 'page', createdAt: at },
       { id: 'e3', projectId: project.id, visitId: 'v2', sourceId: 'logs', sourceEventId: 's3', ts: '2026-10-20T09:01:00.000Z', method: 'POST', path: '/api/contact', status: 200, kind: 'data', createdAt: at },
     ]).run()
-  })
-
-  afterEach(async () => {
-    await close()
-    if (origConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
-    else process.env.CANONRY_CONFIG_DIR = origConfigDir
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   const window = ['--since', '2026-10-01', '--until', '2026-10-24']

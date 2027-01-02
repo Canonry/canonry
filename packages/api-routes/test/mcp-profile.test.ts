@@ -1,11 +1,9 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import { apiKeys, createClient, migrate, oauthClients, oauthGrants, oauthTokens, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, oauthClients, oauthGrants, oauthTokens, users, type DatabaseClient } from '@canonry/canonry-db'
 import { UserRoles, type McpProfileDto } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -17,14 +15,11 @@ const GRANT_ID = 'profile-grant'
 const ACCESS_TOKEN = 'profile-oauth-access'
 const ROOT_KEY = 'cnry_profile_root'
 const DELEGATED_KEY = 'cnry_profile_delegated'
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 
 beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-mcp-profile-'))
-  db = createClient(path.join(directory, 'fixture.db'))
-  migrate(db)
+  db = createTestDatabase()
   const createdAt = new Date().toISOString()
   db.insert(users).values({ id: USER_ID, name: 'Synthetic Reader', nameKey: 'synthetic reader', passwordHash: 'unused', role: UserRoles.admin, createdAt }).run()
   db.insert(oauthClients).values({ id: 'profile-client', name: 'Synthetic connector', redirectUris: ['https://client.example/callback'], createdAt }).run()
@@ -48,7 +43,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
+  db.$client.close()
 })
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` })

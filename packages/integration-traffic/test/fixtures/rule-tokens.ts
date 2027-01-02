@@ -6,7 +6,7 @@ import { DEFAULT_AI_CRAWLER_RULES, type AiCrawlerRule } from '../../src/index.js
  * (analysis.test.ts) and the Cloudflare Worker test check every rule through
  * these, so a rule is covered as soon as it is added.
  */
-export interface RuleToken {
+interface RuleToken {
   ruleId: string
   purpose: string
   token: string
@@ -18,15 +18,6 @@ export interface RuleToken {
    * `userAgent` for every other rule.
    */
   classifierUserAgent: string
-}
-
-/** A rule pattern this fixture cannot cover yet; its case fails with `problem`. */
-export interface RuleTokenGap {
-  ruleId: string
-  purpose: string
-  /** The pattern, standing in for the token in a case name. */
-  token: string
-  problem: string
 }
 
 // A plain literal: word characters, `-`, and escaped `/` or `.`.
@@ -83,32 +74,23 @@ function documentedUserAgentFor(rule: AiCrawlerRule, pattern: RegExp): string | 
  * One case per token of every rule pattern, and a gap for each pattern this
  * fixture cannot cover: a non-literal pattern without tokens, or a rule with
  * documented user agents and no documented string here that carries the
- * token. A test with one case per entry fails only the gap's case.
+ * token. Fail on a missing fixture before classifying the batch.
  */
-export function ruleTokenCases(): Array<RuleToken | RuleTokenGap> {
-  return DEFAULT_AI_CRAWLER_RULES.flatMap(rule => rule.userAgentPatterns.flatMap((pattern): Array<RuleToken | RuleTokenGap> => {
-    const gap = (problem: string): RuleTokenGap => ({ ruleId: rule.id, purpose: rule.purpose, token: `/${pattern.source}/`, problem })
+export function ruleTokens(): RuleToken[] {
+  return DEFAULT_AI_CRAWLER_RULES.flatMap(rule => rule.userAgentPatterns.flatMap((pattern): RuleToken[] => {
     const tokens = LITERAL_PATTERN.test(pattern.source)
       ? [pattern.source.replace(/\\(.)/g, '$1')]
       : NON_LITERAL_PATTERN_TOKENS[pattern.source] ?? []
     if (tokens.length === 0) {
-      return [gap(`Rule ${rule.id}: /${pattern.source}/ is not a plain literal; list its tokens in NON_LITERAL_PATTERN_TOKENS`)]
+      throw new Error(`Rule ${rule.id}: /${pattern.source}/ is not a plain literal; list its tokens in NON_LITERAL_PATTERN_TOKENS`)
     }
     const documented = documentedUserAgentFor(rule, pattern)
     if (documented === false) {
-      return [gap(`Rule ${rule.id}: list the operator's documented user agent, matching its documentedUserAgents and /${pattern.source}/, in DOCUMENTED_USER_AGENTS`)]
+      throw new Error(`Rule ${rule.id}: list the operator's documented user agent, matching its documentedUserAgents and /${pattern.source}/, in DOCUMENTED_USER_AGENTS`)
     }
     return tokens.map(token => {
       const userAgent = userAgentFor(token)
       return { ruleId: rule.id, purpose: rule.purpose, token, userAgent, classifierUserAgent: documented ?? userAgent }
     })
   }))
-}
-
-/** Every rule token; throws on the first gap. */
-export function ruleTokens(): RuleToken[] {
-  return ruleTokenCases().map((entry) => {
-    if ('problem' in entry) throw new Error(entry.problem)
-    return entry
-  })
 }

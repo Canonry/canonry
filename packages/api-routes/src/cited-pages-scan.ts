@@ -3,6 +3,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { groupRunsByCreatedAt, pickGroupRepresentative, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import {
+  parseDecimalInteger,
   canonicalCitedUrl,
   citationUrlSortSchema,
   isCitationStateMeasured,
@@ -117,8 +118,8 @@ export function parseCitedPagesScope(query: Record<string, unknown>): CitedPages
 
 export function parsePageLimit(query: Record<string, unknown>, defaultLimit: number, maxLimit: number): number {
   const limitParam = optionalQueryString(query, 'limit')
-  const limit = limitParam === null ? defaultLimit : Number(limitParam)
-  if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
+  const limit = limitParam === null ? defaultLimit : parseDecimalInteger(limitParam)
+  if (limit === null || !Number.isSafeInteger(limit) || limit < 1 || limit > maxLimit) {
     throw validationError(`"limit" must be an integer from 1 to ${maxLimit}`)
   }
   return limit

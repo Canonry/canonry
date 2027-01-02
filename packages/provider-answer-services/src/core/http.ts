@@ -3,6 +3,7 @@ import {
   createSseParser,
   describeError,
   isRetryableHttpError,
+  parseBasicCredential,
   retryAfterDelayMs,
   withRetry,
   type AnswerServiceDescriptor,
@@ -61,9 +62,15 @@ export interface StreamResponse {
 }
 
 function authHeaders(descriptor: AnswerServiceDescriptor, apiKey: string): Record<string, string> {
-  return descriptor.auth.scheme === 'bearer'
-    ? { Authorization: `Bearer ${apiKey}` }
-    : { [descriptor.auth.header]: apiKey }
+  switch (descriptor.auth.scheme) {
+    case 'bearer': return { Authorization: `Bearer ${apiKey}` }
+    case 'header': return { [descriptor.auth.header]: apiKey }
+    case 'basic': {
+      // The adapter has already refused a value that is not `login:password`.
+      const credential = parseBasicCredential(apiKey)
+      return { Authorization: `Basic ${Buffer.from(credential ? `${credential.login}:${credential.password}` : '').toString('base64')}` }
+    }
+  }
 }
 
 function requestUrl(descriptor: AnswerServiceDescriptor, path: string): string {
@@ -208,7 +215,7 @@ async function fetchStreamOnce(
   } catch (error) {
     // The body already began, so this paid request is never retried: keep
     // what arrived and let the parser mark it partial.
-    if (!signal.aborted) throw new AnswerServiceStreamError(descriptor.displayName, describeError(error), events, requestId)
+    if (!signal.aborted) throw new AnswerServiceStreamError(descriptor.displayName, describeError(error), events, requestId, bytes)
     ended = 'aborted'
   } finally {
     await reader.cancel().catch(() => undefined)
@@ -221,7 +228,13 @@ async function fetchStreamOnce(
 
 /** A stream that failed after it began. Never retried; carries what arrived. */
 export class AnswerServiceStreamError extends Error {
-  constructor(service: string, cause: string, readonly events: readonly SseEvent[], readonly requestId: string | null) {
+  constructor(
+    service: string,
+    cause: string,
+    readonly events: readonly SseEvent[],
+    readonly requestId: string | null,
+    readonly bytes: number,
+  ) {
     super(`${service} stream failed after it began: ${cause}`)
     this.name = 'AnswerServiceStreamError'
   }
@@ -283,9 +296,10 @@ export function requestKeyCheck(
   descriptor: AnswerServiceDescriptor,
   request: AnswerServiceHttpRequest,
   options: AnswerServiceTransportOptions,
+  errorMessage?: (body: unknown) => string | null,
 ): Promise<JsonResponse> {
   return withRetry(
-    () => fetchJsonOnce(descriptor, request, options, undefined),
+    () => fetchJsonOnce(descriptor, request, options, errorMessage),
     retryOptions(options, isRetryableHttpError),
   )
 }

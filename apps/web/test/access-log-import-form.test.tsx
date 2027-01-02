@@ -65,12 +65,15 @@ test('keeps every selected file and the drawer after the first success until the
 
   const dialog = screen.getByRole('dialog', { name: 'Import access logs' })
   const table = within(dialog).getByRole('table', { name: 'Selected access-log files' })
+  // The second request starts before React shows that file as importing, and
+  // View traffic appears one render after the first receipt. Wait for both.
+  await within(table).findByText('Importing')
+  const viewTraffic = await screen.findByRole('button', { name: 'View traffic' }) as HTMLButtonElement
   expect(within(table).getByText('access.log')).toBeTruthy()
   expect(within(table).getByText('access.log.1')).toBeTruthy()
   expect(within(table).getByText('Done')).toBeTruthy()
-  expect(within(table).getByText('Importing')).toBeTruthy()
   expect((input as HTMLInputElement).disabled).toBe(true)
-  expect((screen.getByRole('button', { name: 'View traffic' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(viewTraffic.disabled).toBe(true)
   expect(connected).not.toHaveBeenCalled()
 
   await act(async () => { finishSecond() })

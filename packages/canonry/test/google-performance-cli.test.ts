@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CliCommandSpec } from '../src/cli-dispatch.js'
@@ -5,9 +6,7 @@ import type { CliCommandSpec } from '../src/cli-dispatch.js'
 const gscPerformance = vi.fn()
 const gscTopPages = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ gscPerformance, gscTopPages }),
-}))
+mockApiClient(() => ({ gscPerformance, gscTopPages }))
 
 const { googlePerformance, googleTopPages } = await import('../src/commands/google.js')
 const { GOOGLE_CLI_COMMANDS } = await import('../src/cli-commands/google.js')

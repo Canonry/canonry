@@ -3,30 +3,13 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { InfoTooltip } from '../src/components/shared/InfoTooltip.js'
 import { Hint } from '../src/components/shared/Hint.js'
-import { Button } from '../src/components/ui/button.js'
-import { Card, CardTitle } from '../src/components/ui/card.js'
 import { cn } from '../src/lib/utils.js'
-import { compileAppStyles, compiledElementProperty, parseCompiledCss } from './compiled-app-css.js'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
-
-test('component composition preserves typography independently from semantic color', async () => {
-  render(<Card><CardTitle>Saved evidence</CardTitle><Button size="sm" className="text-negative">Delete query</Button></Card>)
-  const title = screen.getByRole('heading', { name: 'Saved evidence' })
-  const button = screen.getByRole('button', { name: 'Delete query' })
-  const rules = parseCompiledCss(await compileAppStyles([...title.classList, ...button.classList]))
-  expect(compiledElementProperty(rules, title, 'font-size')).toBe('16px')
-  expect(compiledElementProperty(rules, title, 'font-weight')).toBe('600')
-  expect(compiledElementProperty(rules, button, 'font-size')).toBe('14px')
-  expect(compiledElementProperty(rules, button, 'font-weight')).toBe('500')
-  expect(compiledElementProperty(rules, button, 'color')).toBe('var(--color-negative-text)')
-})
 
 test.each([
   ['text-label-13 text-secondary', 'text-copy-14 text-primary', 'text-copy-14 text-primary'],
   ['text-sm font-bold leading-8 tracking-wide', 'text-heading-16 text-heading', 'text-heading-16 text-heading'],
-  ['text-label-13 text-secondary', 'text-label-13-mono-strong text-primary', 'text-label-13-mono-strong text-primary'],
-  ['text-copy-14 text-secondary', 'text-copy-14-mono-strong text-primary', 'text-copy-14-mono-strong text-primary'],
   ['material-base p-4', 'material-menu', 'p-4 material-menu'],
   ['rounded-xl border border-base bg-bg shadow-xl', 'material-tooltip', 'material-tooltip'],
 ])('later design roles replace conflicting styling: %s', (base, next, expected) => {

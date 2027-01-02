@@ -1,3 +1,4 @@
+import { queryProviderKey } from './snapshot-key.js'
 import { randomUUID } from 'node:crypto'
 import type {
   Regression,
@@ -32,7 +33,7 @@ export function generateInsights(input: GenerateInsightsInput): Insight[] {
   const id = () => `ins_${randomUUID().slice(0, 8)}`
 
   for (const reg of input.regressions) {
-    const cause = input.causes.get(`${reg.query}:${reg.provider}`)
+    const cause = input.causes.get(queryProviderKey(reg))
     insights.push({
       id: id(),
       type: 'regression',
@@ -43,7 +44,7 @@ export function generateInsights(input: GenerateInsightsInput): Insight[] {
       recommendation: {
         action: 'audit',
         target: reg.previousCitationUrl,
-        reason: `${reg.provider} cited ${reg.previousCitationUrl ?? 'your domain'} for "${reg.query}" in the previous run but not in this one. Run agent-readiness to check for content or schema issues.`,
+        reason: `${reg.provider} cited ${reg.previousCitationUrl ?? 'your domain'} for "${reg.query}" in its last searched run but not in this one. Run agent-readiness to check for content or schema issues.`,
       },
       cause,
       createdAt: now,
@@ -61,7 +62,7 @@ export function generateInsights(input: GenerateInsightsInput): Insight[] {
       recommendation: {
         action: 'monitor',
         target: gain.citationUrl,
-        reason: `${gain.provider} now cites ${gain.citationUrl ?? 'your domain'} for "${gain.query}"; the previous run did not. Monitor to confirm the citation persists.`,
+        reason: `${gain.provider} now cites ${gain.citationUrl ?? 'your domain'} for "${gain.query}"; its last searched run did not. Monitor to confirm the citation persists.`,
       },
       createdAt: now,
     })

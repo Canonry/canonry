@@ -4,7 +4,8 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { createClient, migrate, projects, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, schedules } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 // A schedule's `enabled` flag is operator state, not config-as-code state.
@@ -29,8 +30,7 @@ function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'schedule-enabled-identity-'))
   cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   return { app, db }

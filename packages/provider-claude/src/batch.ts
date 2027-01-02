@@ -43,19 +43,23 @@ export interface ClaudeBatchOptions {
  * (408) or a conflict (409) can be answered after the body was accepted.
  * Every other 4xx is a rejection before anything was created.
  */
-const AMBIGUOUS_CLIENT_ERROR_STATUSES: ReadonlySet<number> = new Set([408, 409])
+function batchRejection(status: number): 'ambiguous' | 'retry' | 'rejected' {
+  if (status === 429) return 'retry'
+  if (status >= 400 && status < 500 && status !== 408 && status !== 409) return 'rejected'
+  return 'ambiguous'
+}
 
 /** Batch states in which a cancel has nothing left to do. */
 const CANCEL_SETTLED_STATUSES: ReadonlySet<MessageBatch['processing_status']> = new Set(['canceling', 'ended'])
 
 function isDefiniteRejection(err: unknown): boolean {
   if (!(err instanceof APIError) || typeof err.status !== 'number') return false
-  return err.status >= 400 && err.status < 500 && !AMBIGUOUS_CLIENT_ERROR_STATUSES.has(err.status)
+  return batchRejection(err.status) !== 'ambiguous'
 }
 
 /** A rate limit is a rejection before acceptance, so it alone is safe to resubmit. */
 function isRateLimitRejection(err: unknown): boolean {
-  return err instanceof APIError && err.status === 429
+  return err instanceof APIError && typeof err.status === 'number' && batchRejection(err.status) === 'retry'
 }
 
 /**

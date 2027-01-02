@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,9 +9,7 @@ import { invokeCli } from './cli-test-utils.js'
 
 const mockTrafficPages = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ trafficPages: mockTrafficPages }),
-}))
+mockApiClient(() => ({ trafficPages: mockTrafficPages }))
 
 const { trafficPages } = await import('../src/commands/traffic.js')
 
@@ -295,6 +294,23 @@ describe('canonry traffic pages', () => {
     const connected = (await captureConsole(() => trafficPages('demo', {}))).out
     expect(connected).toContain('  No traffic was ever stored for this selection: every traffic figure is unmeasured, not zero. A selected source has never synced: sync it with `canonry traffic sync demo --source <id>` once it is active; `canonry traffic sources demo` lists the sources and their status.')
     expect(connected.some((line) => line.includes('traffic connect'))).toBe(false)
+
+    // Ordinary Worker deliveries can span the window without producing an AI rollup.
+    const empty = nothingStored(0)
+    mockTrafficPages.mockResolvedValueOnce({
+      ...empty, filters: { ...empty.filters, engine: 'grok' },
+      scope: { ...empty.scope, engine: { label: 'Grok', operator: 'xAI', sweepProviders: [] } },
+      traffic: {
+        ...empty.traffic, webBotAuthCoverage: 'full',
+        aiCrawlerHits: 0, aiCrawlerVerifiedHits: 0, searchEngineCrawlerHits: null, aiUserFetchHits: 0,
+        aiReferralArrivals: 0, aiReferralOrganicArrivals: 0, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0,
+        redirectHops: { ...noHops, searchEngineCrawler: null },
+      },
+    })
+    const covered = (await captureConsole(() => trafficPages('demo', { engine: 'grok' }))).out.join('\n')
+    expect(covered).toContain('Web Bot Auth coverage is full')
+    expect(covered).toContain('AI user fetches:              0')
+    expect(covered).not.toContain('every traffic figure is unmeasured')
   })
 
   it('format=text shows class columns as — when the project cannot classify, and notes Advanced scope and both-class answers', async () => {
@@ -328,10 +344,10 @@ describe('canonry traffic pages', () => {
     pages: response.pages.map((entry) => ({ ...entry, searchEngineCrawlerHits: null, redirectHops: { ...entry.redirectHops, searchEngineCrawler: null } })),
   } satisfies TrafficPagesResponse
 
-  it('format=text names what stands for the engine in each half, and shows — for a figure its operator has no bot or referrer for', async () => {
+  it('format=text names what stands for the engine in each half and explains unmeasured figures without assuming a cause', async () => {
     mockTrafficPages.mockResolvedValueOnce(chatgpt)
     const { out } = await captureConsole(() => trafficPages('demo', { engine: 'chatgpt' }))
-    expect(out).toContain("  Engine ChatGPT: traffic from OpenAI's bots and referrals; cited answers from openai, cdp:chatgpt, cloro:chatgpt. A — marks a figure OpenAI has no bot or referrer for: not measured.")
+    expect(out).toContain("  Engine ChatGPT: traffic from OpenAI's bots and referrals; cited answers from openai, cdp:chatgpt, cloro:chatgpt. A dash (—) marks an unmeasured figure.")
     expect(out).toContain('  AI crawler hits:              20  (17 verified)')
     expect(out).toContain('  Search-engine crawler hits:   —')
     expect(out).toContain('  Redirect hops, counted apart: AI crawler 2 · search engines — · user fetches 1 · referrals 2')
@@ -346,6 +362,7 @@ describe('canonry traffic pages', () => {
     } satisfies TrafficPagesResponse)
     const gemini = (await captureConsole(() => trafficPages('demo', { engine: 'gemini' }))).out
     expect(gemini).toContain("  Engine Gemini: traffic from Google's bots and referrals; cited answers from gemini.")
+    expect(gemini).not.toContain('A dash (—) marks an unmeasured figure.')
     expect(gemini).toContain('  Cited answers: 2 sweeps with a Gemini answer in window, latest 2026-10-06T12:00:00.000Z; answers with captured pages: non-brand 3 · branded 2 · unclassified 1')
   })
 
@@ -370,12 +387,33 @@ describe('canonry traffic pages', () => {
       })],
     } satisfies TrafficPagesResponse)
     const copilot = (await captureConsole(() => trafficPages('demo', { engine: 'copilot' }))).out
-    expect(copilot).toContain("  Engine Copilot: traffic from Microsoft's bots and referrals. A — marks a figure Microsoft has no bot or referrer for: not measured.")
+    expect(copilot).toContain("  Engine Copilot: traffic from Microsoft's bots and referrals. A dash (—) marks an unmeasured figure.")
     expect(copilot).toContain('  AI crawler hits:              —')
     expect(copilot).toContain('  AI user fetches:              —')
     expect(copilot).toContain('  AI referral arrivals:         2  (organic 2 · paid 0)')
     expect(copilot).toContain('  Cited answers: no sweep provider answers as Copilot, so no page has a cited figure.')
     expect(row(copilot, '/pricing')).toEqual(['/pricing', 'content', '—', '5', '—', '2', '0', '—', '—', '—'])
+    expect(copilot.join('\n')).not.toContain('Web Bot Auth coverage')
+
+    // Grok's crawler is measurable even when only part of the window can identify its browser.
+    const grokCounts = {
+      aiCrawlerHits: 3, aiCrawlerVerifiedHits: 0, searchEngineCrawlerHits: null, aiUserFetchHits: null,
+      aiReferralArrivals: 0, aiReferralOrganicArrivals: 0, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0,
+      redirectHops: { ...noHops, searchEngineCrawler: null, aiUserFetch: null },
+    }
+    mockTrafficPages.mockResolvedValueOnce({
+      ...response,
+      filters: { ...response.filters, engine: 'grok' },
+      scope: { ...response.scope, engine: { label: 'Grok', operator: 'xAI', sweepProviders: [] } },
+      traffic: { ...response.traffic, ...grokCounts, webBotAuthCoverage: 'partial' },
+      citations: noSweep,
+      total: 1, returned: 1, truncated: false, nextCursor: null,
+      pages: [page('/pricing', { ...grokCounts, citedAnswers: null })],
+    } satisfies TrafficPagesResponse)
+    const grok = (await captureConsole(() => trafficPages('demo', { engine: 'grok' }))).out
+    expect(grok).toContain('  Web Bot Auth coverage is partial for this window. Only browser fetches with verified signatures count. Unsigned visits can look like Chrome traffic.')
+    expect(grok).toContain('  AI user fetches:              —')
+    expect(row(grok, '/pricing')).toEqual(['/pricing', 'content', '3', '—', '—', '0', '0', '—', '—', '—'])
 
     // DeepSeek sends no referral the rules know: arrivals are not measured, not 0.
     const arrivalsUnmeasured = { aiReferralArrivals: null, aiReferralOrganicArrivals: null, aiReferralPaidArrivals: null, aiReferralUnknownArrivals: null }

@@ -1,12 +1,11 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type { SourceBreakdownDto } from '@canonry/canonry-contracts'
 
 const mockGetAnalyticsSources = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getAnalyticsSources: mockGetAnalyticsSources,
-  }),
+mockApiClient(() => ({
+  getAnalyticsSources: mockGetAnalyticsSources,
 }))
 
 /** Capture both console.log (human/json) and process.stdout.write (jsonl). */

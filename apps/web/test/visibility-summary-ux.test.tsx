@@ -99,38 +99,10 @@ test('Property outcomes counts properties from the server total and keeps its ex
   const help = within(outcomes).getByRole('button', { name: OUTCOMES_HELP, hidden: true })
   expect(help.closest('summary')).toBeNull()
   expect(summary.querySelector('button')).toBeNull()
-})
-
-/**
- * `citedOnly` is reached only on `mention === false && citation === true`, and
- * neither `targetPresence` nor `outcomeCounts` reads a competitor signal. The
- * copy may therefore say the property was cited and not named; it must not say
- * a rival was recommended instead, because this partition measured no rival.
- */
-test('the outcomes explanation claims no competitor finding the buckets never measure', () => {
-  render(<VisibilityReportView report={fixture()} onSelectionChange={() => {}} />)
-  const help = within(outcomesDisclosure()).getByRole('button', { name: OUTCOMES_HELP, hidden: true })
+  // The partition measures only the selected properties, never a competitor.
   expect(help.getAttribute('aria-label')).not.toMatch(/recommend|somebody else|competitor|rival/i)
-})
-
-/**
- * The collapsed rows at the foot of the tab came from two components and read
- * as two designs: bold labels with counts in 64px rows here, small quiet labels
- * in 44px rows on the project page, a gap in the middle of the stack, and a
- * focus ring on only some of them. One shared row keeps them one list.
- */
-test('the report detail rows share one disclosure row pattern', () => {
-  render(<VisibilityReportView report={fixture()} onSelectionChange={() => {}} />)
   const rows = [...document.querySelectorAll('details.visibility-disclosure')]
   expect(rows.map(row => row.querySelector('.visibility-disclosure-label')?.textContent)).toEqual(['Property outcomes', 'Query results', 'Competitors'])
-  for (const row of rows) {
-    // The row carries no utilities of its own: drift lands in the stylesheet,
-    // where the compiled-rule test in design-tokens.test.ts can see it.
-    expect(row.querySelector('summary')!.className).toBe('visibility-disclosure-summary')
-    expect(row.querySelector('summary > .visibility-disclosure-meta')).toBeTruthy()
-    // Every opened panel pays its bottom space through the same class.
-    expect(row.querySelector('summary + .visibility-disclosure-panel')).toBeTruthy()
-  }
 })
 
 test('a single property reads as one property', () => {

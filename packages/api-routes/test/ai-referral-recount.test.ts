@@ -1,13 +1,13 @@
 import crypto from 'node:crypto'
 import { asc, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   createClient,
   journeyEvents,
   journeyVisitors,
   journeyVisits,
-  migrate,
   projects,
   trafficSources,
 } from '@canonry/canonry-db'
@@ -29,8 +29,7 @@ describe('AI-referral recount from journeys', () => {
   const projectId = 'project'
 
   beforeEach(() => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     db.run(sql`UPDATE _migrations SET applied_at = ${JOURNEYS_APPLIED_AT} WHERE version = 192`)
     db.insert(projects).values({ id: projectId, name: 'example', displayName: 'Example', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: '2026-08-01T00:00:00.000Z', updatedAt: '2026-08-01T00:00:00.000Z' }).run()
   })

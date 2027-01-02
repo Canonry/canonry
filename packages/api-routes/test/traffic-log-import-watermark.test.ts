@@ -4,7 +4,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, trafficSources } from '@canonry/canonry-db'
 import { trafficLogImportResponseSchema, type TrafficLogImportResponse } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { combinedLine, GPTBOT_IP, GPTBOT_UA } from '../../integration-traffic/test/fixtures/access-log-fixture.js'
@@ -19,8 +20,7 @@ afterEach(async () => {
 describe('access-log import watermark', () => {
   it('keeps a newer watermark that another process recorded during the import', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traffic-log-watermark-'))
-    const db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const other = createClient(path.join(tmpDir, 'test.db'))
     const app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })

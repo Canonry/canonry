@@ -2,10 +2,12 @@
   "name": "@canonry/canonry-contracts",
   "version": "0.0.0",
   "private": true,
+  "sideEffects": false,
   "type": "module",
   "license": "MIT",
   "exports": {
     ".": {
+      "canonry-typecheck": "./.tmp/typecheck/types/index.d.ts",
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     }
@@ -21,5 +23,8 @@
     "tlds": "^1.261.0",
     "tldts": "^7.4.19",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "fast-check": "4.3.0"
   }
 }

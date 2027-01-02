@@ -1,9 +1,7 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   noProvider,
   parseRunError,
@@ -14,30 +12,23 @@ import {
   type RawQueryResult,
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, queries, querySnapshots, runs, sentimentCompletionReceipts, usageCounters, type DatabaseClient } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { projects, queries, querySnapshots, runs, sentimentCompletionReceipts, usageCounters, type DatabaseClient } from '@canonry/canonry-db'
 import { JobRunner, type RunFinalization } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { resetSharedProviderExecutionGates } from '../src/provider-execution-gate.js'
 import { getCurrentUsageDay, reserveDailyQueryQuota } from '../src/usage-quota.js'
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 beforeEach(() => {
-  telemetry.trackEvent.mockReset()
   resetSharedProviderExecutionGates()
 })
 
-const events = (name: string) => telemetry.trackEvent.mock.calls.filter(([event]) => event === name)
+const events = (name: string) => trackEvent.mock.calls.filter(([event]) => event === name)
 
 function seed(status: 'queued' | 'running' | 'cancelled', queryCount = 1) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-finalize-'))
-  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   const runId = crypto.randomUUID()
@@ -157,7 +148,7 @@ describe('finalizeRun', () => {
     expect(runRow(db, runId)).toEqual(before)
     expect(onRunCompleted).not.toHaveBeenCalled()
     expect(onFirstActivation).not.toHaveBeenCalled()
-    expect(telemetry.trackEvent).not.toHaveBeenCalled()
+    expect(trackEvent).not.toHaveBeenCalled()
     expect(runsCounted(db, projectId)).toBe(0)
     expect(quotaUsed(db, projectId)).toBe(1)
   })

@@ -10,6 +10,9 @@ import {
   normalizeServedModel,
   RetrievalContracts,
   type AnswerEvidence,
+  type CompletionStatus,
+  type CountBasis,
+  type TokenUsageBasis,
   type AnswerServiceDescriptor,
   type AnswerServiceProfile,
   type LocationTreatment,
@@ -35,12 +38,16 @@ export function boundRawResponse(raw: Record<string, unknown>, bytes: number): S
   }
 }
 
+function streamCutShort(status: CompletionStatus, ended: 'terminal' | 'eof' | 'aborted'): boolean {
+  return ended !== 'terminal' && status === CompletionStatuses.complete
+}
+
 /**
  * The stream did not reach the vendor's final event, so whatever the parser
  * concluded, the answer is not complete.
  */
 export function enforceStreamCompletion(parsed: ParsedAnswer, ended: 'terminal' | 'eof' | 'aborted'): ParsedAnswer {
-  if (ended === 'terminal' || parsed.completion.status !== CompletionStatuses.complete) return parsed
+  if (!streamCutShort(parsed.completion.status, ended)) return parsed
   return {
     ...parsed,
     completion: {
@@ -102,6 +109,10 @@ export function assembleEvidence(input: {
   }
 }
 
+function priceableBasis(tokens: TokenUsageBasis, searches: CountBasis): boolean {
+  return tokens === 'reported' && searches !== 'unknown'
+}
+
 /**
  * Billable usage in the shape snapshots price, or nothing. Every count the
  * price formula reads must be known: reported input and output tokens and a
@@ -116,8 +127,8 @@ export function assembleEvidence(input: {
  */
 export function providerUsageFromEvidence(evidence: AnswerEvidence): ProviderUsage | undefined {
   const { tokens, searches } = evidence.usage
-  if (tokens.basis !== 'reported' || tokens.input === null || tokens.output === null) return undefined
-  if (searches.basis === 'unknown' || searches.count === null) return undefined
+  if (!priceableBasis(tokens.basis, searches.basis)) return undefined
+  if (tokens.input === null || tokens.output === null || searches.count === null) return undefined
   return {
     inputTokens: tokens.input,
     cachedInputTokens: 0,

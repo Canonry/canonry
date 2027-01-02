@@ -72,9 +72,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('buildTrackedQueryRequest returns the exact body the sync path sends', async () => {
+test('sync and batch agree on the wire request, stored result and billed usage', async () => {
   const sent = stubMessagesApi(SEARCHED_MESSAGE)
-  await claudeAdapter.executeTrackedQuery(QUERY, CONFIG)
+  const viaSync = await claudeAdapter.executeTrackedQuery(QUERY, CONFIG)
 
   const built = claudeAdapter.buildTrackedQueryRequest!(QUERY, CONFIG)
   expect(sent).toHaveLength(1)
@@ -90,12 +90,37 @@ test('buildTrackedQueryRequest returns the exact body the sync path sends', asyn
       messages: [{ role: 'user', content: 'best commercial roofing contractor' }],
     },
   })
+
+  const viaParse = claudeAdapter.parseTrackedQueryResponse!(structuredClone(SEARCHED_MESSAGE), 'claude-sonnet-5')
+
+  expect(viaSync).toEqual(viaParse)
+  expect(viaParse.model).toBe('claude-sonnet-5')
+  expect(viaParse.servedModel).toBe('claude-sonnet-5-20260801')
+  expect(viaParse.retrievalStatus).toBe('used')
+  expect(viaParse.retrievalContract).toBe('search-required-v1')
+  expect(viaParse.groundingSources).toEqual([{ uri: 'https://roofing.example/guide', title: 'Guide' }])
+  expect(viaParse.searchQueries).toEqual(['commercial roofing contractor reviews', 'best roofing contractor 2026'])
+  expect(viaParse.rawResponse).toEqual(SEARCHED_MESSAGE)
+  expect(viaParse.usage).toEqual({
+    inputTokens: 2143,
+    cachedInputTokens: 1024,
+    cacheWriteTokens: 312,
+    outputTokens: 587,
+    searchCount: 2,
+  })
+  expect(viaParse.stopReason).toBe('end_turn')
+  expect(claudeAdapter.normalizeResult(viaSync)).toMatchObject({
+    retrievalStatus: 'used', citedDomains: ['roofing.example'],
+  })
 })
 
 test('a location reaches the wire through the built body', async () => {
-  const sent = stubMessagesApi(SEARCHED_MESSAGE)
+  const { model: _model, ...undisclosed } = SEARCHED_MESSAGE
+  const sent = stubMessagesApi(undisclosed)
   const input = { ...QUERY, location: LOCATION }
-  await claudeAdapter.executeTrackedQuery(input, CONFIG)
+  const raw = await claudeAdapter.executeTrackedQuery(input, CONFIG)
+  expect(raw.model).toBe('claude-sonnet-5')
+  expect(raw.servedModel).toBeUndefined()
 
   const built = claudeAdapter.buildTrackedQueryRequest!(input, CONFIG)
   expect(sent[0]!.body).toEqual(built.body)
@@ -122,6 +147,9 @@ test('a model that rejects forced tool_choice is built, sent and parsed under na
   const viaParse = claudeAdapter.parseTrackedQueryResponse!(structuredClone(SEARCHED_MESSAGE), model)
   expect(viaSync).toEqual(viaParse)
   expect(viaParse.retrievalContract).toBe('native-auto-v1')
+  expect(claudeAdapter.normalizeResult(viaSync)).toMatchObject({
+    retrievalStatus: 'used', citedDomains: ['roofing.example'],
+  })
 })
 
 test('the built body carries the resolved model, not an invalid configured one', () => {
@@ -132,33 +160,6 @@ test('the built body carries the resolved model, not an invalid configured one',
   } finally {
     warn.mockRestore()
   }
-})
-
-test('the sync result is exactly parseTrackedQueryResponse of the response received', async () => {
-  stubMessagesApi(SEARCHED_MESSAGE)
-  const viaSync = await claudeAdapter.executeTrackedQuery(QUERY, CONFIG)
-  const viaParse = claudeAdapter.parseTrackedQueryResponse!(structuredClone(SEARCHED_MESSAGE), 'claude-sonnet-5')
-
-  expect(viaSync).toEqual(viaParse)
-  expect(viaParse.model).toBe('claude-sonnet-5')
-  expect(viaParse.servedModel).toBe('claude-sonnet-5-20260801')
-  expect(viaParse.retrievalStatus).toBe('used')
-  expect(viaParse.retrievalContract).toBe('search-required-v1')
-  expect(viaParse.groundingSources).toEqual([{ uri: 'https://roofing.example/guide', title: 'Guide' }])
-  expect(viaParse.searchQueries).toEqual(['commercial roofing contractor reviews', 'best roofing contractor 2026'])
-  expect(viaParse.rawResponse).toEqual(SEARCHED_MESSAGE)
-})
-
-test('parse extracts usage and stop reason exactly', () => {
-  const raw = claudeAdapter.parseTrackedQueryResponse!(structuredClone(SEARCHED_MESSAGE), 'claude-sonnet-5')
-  expect(raw.usage).toEqual({
-    inputTokens: 2143,
-    cachedInputTokens: 1024,
-    cacheWriteTokens: 312,
-    outputTokens: 587,
-    searchCount: 2,
-  })
-  expect(raw.stopReason).toBe('end_turn')
 })
 
 test('a pause_turn answer is returned with its stop reason, not dropped', () => {

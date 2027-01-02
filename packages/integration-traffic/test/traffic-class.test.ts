@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import {
   TrafficEventConfidences,
   TrafficEvidenceKinds,
@@ -8,7 +9,6 @@ import { describe, expect, it } from 'vitest'
 import {
   buildTrafficProbeReport,
   classifyAiReferral,
-  classifyAiReferralTrafficClassFromEvent,
 } from '../src/index.js'
 
 function event(overrides: Partial<NormalizedTrafficRequest>): NormalizedTrafficRequest {
@@ -35,95 +35,44 @@ function event(overrides: Partial<NormalizedTrafficRequest>): NormalizedTrafficR
   }
 }
 
-describe('classifyAiReferralTrafficClassFromEvent', () => {
-  it('reads paid intent from utm_medium on the request query string', () => {
-    // The exact ChatGPT-ads shape: engine identified by referer host, paid-ness
-    // carried by utm_medium=cpc on the request — the field the classifier did
-    // not previously read.
-    expect(classifyAiReferralTrafficClassFromEvent(event({
-      referer: 'https://chatgpt.com/',
-      queryString: 'utm_source=chatgpt&utm_medium=cpc&utm_campaign=openai_ads',
-    }))).toBe('paid')
+describe('AI referral traffic class', () => {
+  it('attributes paid intent independently of the engine evidence, including cached landings', () => {
+    for (const [trafficClass, suffix] of [['organic', ''], ['paid', '&utm_medium=cpc']] as const) {
+      const tags = 'utm_source=chatgpt' + suffix
+      expect(classifyAiReferral(event({ referer: 'https://chatgpt.com/', queryString: tags + (suffix ? '&utm_campaign=openai_ads' : '') })))
+        .toMatchObject({ evidenceType: 'referer', trafficClass })
+      expect(classifyAiReferral(event({ queryString: 'utm_source=perplexity' + suffix })))
+        .toMatchObject({ evidenceType: 'utm', trafficClass })
+      expect(classifyAiReferral(event({ path: '/_next/static/chunk.js', referer: 'https://example.com/pricing?' + tags })))
+        .toMatchObject({ evidenceType: 'referer-utm', trafficClass })
+    }
   })
 
-  it('reads paid intent from the referer query string for edge-cached sub-resources', () => {
-    // The landing HTML is served from the CDN; only the sub-resource reaches the
-    // origin, carrying the landing UTMs on ITS referer.
-    expect(classifyAiReferralTrafficClassFromEvent(event({
-      path: '/_next/static/chunk.js',
-      referer: 'https://example.com/pricing?utm_source=chatgpt&utm_medium=cpc',
-      queryString: null,
-    }))).toBe('paid')
-  })
-
-  it('is organic when an AI referral carries no paid UTM tags', () => {
-    expect(classifyAiReferralTrafficClassFromEvent(event({
-      referer: 'https://chatgpt.com/',
-      queryString: 'utm_source=chatgpt',
-    }))).toBe('organic')
-    expect(classifyAiReferralTrafficClassFromEvent(event({ referer: 'https://chatgpt.com/' }))).toBe('organic')
-  })
-})
-
-describe('classifyAiReferral traffic class', () => {
-  it('stamps the class on the classified referral for every evidence tier', () => {
-    const paidReferer = classifyAiReferral(event({
-      referer: 'https://chatgpt.com/',
-      queryString: 'utm_medium=cpc',
-    }))
-    expect(paidReferer).toMatchObject({ evidenceType: 'referer', trafficClass: 'paid' })
-
-    const organicUtm = classifyAiReferral(event({
-      referer: null,
-      queryString: 'utm_source=perplexity',
-    }))
-    expect(organicUtm).toMatchObject({ evidenceType: 'utm', trafficClass: 'organic' })
-  })
-})
-
-describe('buildTrafficProbeReport referral class split', () => {
-  it('splits the bucket measure so paidHits + organicHits === hits', () => {
-    // Three distinct actors (distinct IPs) so each is its own session, all
-    // landing on the same path in the same hour → one bucket, three sessions.
-    const events = [
-      event({ eventId: 'a', remoteIp: '1.1.1.1', path: '/pricing', referer: 'https://chatgpt.com/', queryString: 'utm_medium=cpc' }),
-      event({ eventId: 'b', remoteIp: '2.2.2.2', path: '/pricing', referer: 'https://chatgpt.com/', queryString: 'utm_medium=cpc' }),
-      event({ eventId: 'c', remoteIp: '3.3.3.3', path: '/pricing', referer: 'https://chatgpt.com/', queryString: null }),
-    ]
-    const report = buildTrafficProbeReport(events)
-
-    expect(report.totals.aiReferralSessions).toBe(3)
-    expect(report.totals.aiReferralPaidSessions).toBe(2)
-    expect(report.totals.aiReferralOrganicSessions).toBe(1)
-
-    expect(report.aiReferralEventsHourly).toHaveLength(1)
-    const bucket = report.aiReferralEventsHourly[0]
-    expect(bucket.hits).toBe(3)
-    expect(bucket.paidHits).toBe(2)
-    expect(bucket.organicHits).toBe(1)
-    expect(bucket.paidHits + bucket.organicHits).toBe(bucket.hits)
-  })
-
-  it('classes a whole session paid when any hit in it is paid, and merges across window hits', () => {
-    // One actor, one session window: the landing request carries the ad UTMs,
-    // the follow-up sub-resource carries none. The session must be paid, not
-    // downgraded to organic by the later tag-less hit.
-    const events = [
-      event({ eventId: 'land', remoteIp: '9.9.9.9', path: '/pricing', referer: 'https://chatgpt.com/', queryString: 'utm_medium=cpc', observedAt: '2026-06-15T12:30:00.000Z' }),
-      event({ eventId: 'sub', remoteIp: '9.9.9.9', path: '/pricing', referer: 'https://chatgpt.com/', queryString: null, observedAt: '2026-06-15T12:30:05.000Z' }),
-    ]
-    const report = buildTrafficProbeReport(events)
-
-    expect(report.totals.aiReferralSessions).toBe(1)
-    expect(report.totals.aiReferralPaidSessions).toBe(1)
-    expect(report.totals.aiReferralOrganicSessions).toBe(0)
-    expect(report.aiReferralEventsHourly[0]).toMatchObject({ hits: 1, paidHits: 1, organicHits: 0 })
-  })
-
-  it('reports zero paid and zero organic when there are no referrals', () => {
-    const report = buildTrafficProbeReport([event({ userAgent: 'Mozilla/5.0 GPTBot/1.2' })])
-    expect(report.totals.aiReferralSessions).toBe(0)
-    expect(report.totals.aiReferralPaidSessions).toBe(0)
-    expect(report.totals.aiReferralOrganicSessions).toBe(0)
+  it('counts each landing once and preserves paid intent even when only the redirect carries it', () => {
+    // Each actor has one visit in this minute. A paid tag may be first, last, or in the middle.
+    const visit = fc.array(fc.boolean(), { minLength: 1, maxLength: 5 })
+    fc.assert(fc.property(fc.array(visit, { maxLength: 8 }), visits => {
+      const paidHits = visits.filter(hits => hits.includes(true)).length
+      const organicHits = visits.length - paidHits
+      const arrivals = visits.flatMap((hits, actor) => hits.map((paid, i) => event({
+        eventId: `${actor}-${i}`, remoteIp: `203.0.113.${actor + 1}`, path: '/pricing',
+        observedAt: new Date(Date.UTC(2026, 5, 15, 12, 30, i * 5)).toISOString(),
+        // Same path across a www-to-apex redirect. Longer visits exercise repeated page hits.
+        status: hits.length === 2 && i === 0 ? 301 : 200,
+        referer: 'https://chatgpt.com/', queryString: paid ? 'utm_medium=cpc' : null,
+      })))
+      const report = buildTrafficProbeReport([...arrivals, event({ eventId: 'bot', userAgent: 'Mozilla/5.0 GPTBot/1.2' })])
+      expect(report.totals).toMatchObject({
+        aiReferralHits: arrivals.length, aiReferralSessions: visits.length,
+        aiReferralPaidSessions: paidHits, aiReferralOrganicSessions: organicHits,
+      })
+      expect(report.aiReferralEventsHourly).toMatchObject(visits.length === 0 ? [] : [{
+        tsHour: '2026-06-15T12:00:00.000Z', product: 'ChatGPT', landingPathNormalized: '/pricing',
+        status: 200, hits: visits.length, paidHits, organicHits,
+      }])
+    }), {
+      seed: 1617, numRuns: 16,
+      examples: [[[]], [[[false]]], [[[true], [true], [false]]], [[[true, false]]], [[[false, true, false], [false, true]]]],
+    })
   })
 })

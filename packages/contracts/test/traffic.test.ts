@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   TrafficEventConfidences,
@@ -197,125 +198,32 @@ describe('trafficSyncResponseSchema', () => {
   })
 })
 
-describe('wordpressTrafficSourceConfigSchema', () => {
-  it('accepts a valid WordPress traffic source config', () => {
-    const parsed = wordpressTrafficSourceConfigSchema.parse({
-      baseUrl: 'https://example.com',
-      username: 'canonry-bot',
-    })
-    expect(parsed.baseUrl).toBe('https://example.com')
-    expect(parsed.username).toBe('canonry-bot')
+describe('traffic connections', () => {
+  it('keeps WordPress credentials out of persisted source config', () => {
+    const source = { baseUrl: 'https://example.com', username: 'canonry-bot' }
+    const password = 'xxxx xxxx xxxx xxxx xxxx xxxx'
+    const request = { ...source, applicationPassword: password, displayName: 'Example WordPress' }
+    expect(trafficConnectWordpressRequestSchema.parse(request)).toEqual(request)
+    expect(wordpressTrafficSourceConfigSchema.parse(request)).toEqual(source)
+    expect(trafficConnectWordpressRequestSchema.parse({ ...source, applicationPassword: 'pw' }).displayName).toBeUndefined()
+    const bad = trafficConnectWordpressRequestSchema.safeParse({ ...request, applicationPassword: '' })
+    expect(bad.success ? [] : bad.error.issues[0]?.path).toEqual(['applicationPassword'])
+    const invalid = wordpressTrafficSourceConfigSchema.safeParse({ baseUrl: 'not-a-url', username: '' })
+    expect(invalid.success ? [] : invalid.error.issues.map(issue => issue.path)).toEqual([['baseUrl'], ['username']])
   })
 
-  it('rejects an invalid baseUrl', () => {
-    expect(() => wordpressTrafficSourceConfigSchema.parse({
-      baseUrl: 'not-a-url',
-      username: 'canonry-bot',
-    })).toThrow()
-  })
-
-  it('rejects an empty username', () => {
-    expect(() => wordpressTrafficSourceConfigSchema.parse({
-      baseUrl: 'https://example.com',
-      username: '',
-    })).toThrow()
-  })
-})
-
-describe('trafficConnectWordpressRequestSchema', () => {
-  it('accepts a connect request with all required fields', () => {
-    const parsed = trafficConnectWordpressRequestSchema.parse({
-      baseUrl: 'https://example.com',
-      username: 'canonry-bot',
-      applicationPassword: 'xxxx xxxx xxxx xxxx xxxx xxxx',
-      displayName: 'Example WordPress',
-    })
-    expect(parsed.applicationPassword).toBe('xxxx xxxx xxxx xxxx xxxx xxxx')
-    expect(parsed.displayName).toBe('Example WordPress')
-  })
-
-  it('allows omitting displayName', () => {
-    const parsed = trafficConnectWordpressRequestSchema.parse({
-      baseUrl: 'https://example.com',
-      username: 'canonry-bot',
-      applicationPassword: 'pw',
-    })
-    expect(parsed.displayName).toBeUndefined()
-  })
-
-  it('rejects an empty applicationPassword', () => {
-    expect(() => trafficConnectWordpressRequestSchema.parse({
-      baseUrl: 'https://example.com',
-      username: 'canonry-bot',
-      applicationPassword: '',
-    })).toThrow()
-  })
-})
-
-describe('vercelTrafficSourceConfigSchema', () => {
-  it('accepts a valid Vercel traffic source config', () => {
-    const parsed = vercelTrafficSourceConfigSchema.parse({
-      projectId: 'prj_abc123',
-      teamId: 'team_xyz789',
-      environment: 'production',
-    })
-    expect(parsed.projectId).toBe('prj_abc123')
-    expect(parsed.teamId).toBe('team_xyz789')
-    expect(parsed.environment).toBe('production')
-  })
-
-  it('rejects an unknown environment', () => {
-    expect(() => vercelTrafficSourceConfigSchema.parse({
-      projectId: 'prj_abc123',
-      teamId: 'team_xyz789',
-      environment: 'staging',
-    })).toThrow()
-  })
-
-  it('rejects an empty projectId or teamId', () => {
-    expect(() => vercelTrafficSourceConfigSchema.parse({
-      projectId: '',
-      teamId: 'team_xyz789',
-      environment: 'production',
-    })).toThrow()
-    expect(() => vercelTrafficSourceConfigSchema.parse({
-      projectId: 'prj_abc123',
-      teamId: '',
-      environment: 'production',
-    })).toThrow()
-  })
-})
-
-describe('trafficConnectVercelRequestSchema', () => {
-  it('accepts a connect request with all fields', () => {
-    const parsed = trafficConnectVercelRequestSchema.parse({
-      projectId: 'prj_abc123',
-      teamId: 'team_xyz789',
-      token: 'vcp_secret',
-      environment: 'preview',
-      displayName: 'Example Vercel',
-    })
-    expect(parsed.token).toBe('vcp_secret')
-    expect(parsed.environment).toBe('preview')
-    expect(parsed.displayName).toBe('Example Vercel')
-  })
-
-  it('allows omitting environment and displayName', () => {
-    const parsed = trafficConnectVercelRequestSchema.parse({
-      projectId: 'prj_abc123',
-      teamId: 'team_xyz789',
-      token: 'vcp_secret',
-    })
-    expect(parsed.environment).toBeUndefined()
-    expect(parsed.displayName).toBeUndefined()
-  })
-
-  it('rejects an empty token', () => {
-    expect(() => trafficConnectVercelRequestSchema.parse({
-      projectId: 'prj_abc123',
-      teamId: 'team_xyz789',
-      token: '',
-    })).toThrow()
+  it('keeps Vercel credentials out of storage and requires a resolved environment only after connection', () => {
+    const source = { projectId: 'prj_abc123', teamId: 'team_xyz789' }
+    const request = { ...source, token: 'vcp_secret' }
+    expect(trafficConnectVercelRequestSchema.parse(request)).toEqual(request)
+    const preview = { ...request, environment: 'preview', displayName: 'Example Vercel' }
+    expect(trafficConnectVercelRequestSchema.parse(preview)).toEqual(preview)
+    expect(vercelTrafficSourceConfigSchema.parse(preview)).toEqual({ ...source, environment: 'preview' })
+    expect(vercelTrafficSourceConfigSchema.parse({ ...request, environment: 'production' })).toEqual({ ...source, environment: 'production' })
+    const bad = trafficConnectVercelRequestSchema.safeParse({ ...request, token: '' })
+    expect(bad.success ? [] : bad.error.issues[0]?.path).toEqual(['token'])
+    const invalid = vercelTrafficSourceConfigSchema.safeParse({ projectId: '', teamId: '', environment: 'staging' })
+    expect(invalid.success ? [] : invalid.error.issues.map(issue => issue.path)).toEqual([['projectId'], ['teamId'], ['environment']])
   })
 })
 
@@ -357,8 +265,7 @@ describe('cloudflareWorkerSourceConfigSchema', () => {
       retentionSeconds: 345600,
       apiToken: 'must-not-persist',
     })
-    expect(parsed.deliveryMode).toBe('queue-pull')
-    expect(parsed.queueName).toBe('canonry-traffic-src-abc123')
+    expect(parsed).toMatchObject({ deliveryMode: 'queue-pull', queueName: 'canonry-traffic-src-abc123' })
     expect(parsed).not.toHaveProperty('apiToken')
   })
 
@@ -442,8 +349,7 @@ describe('trafficConnectCloudflareRequestSchema', () => {
       retentionSeconds: 345600,
       apiToken: 'queue-secret',
     })
-    expect(parsed.apiToken).toBe('queue-secret')
-    expect(parsed.retentionSeconds).toBe(345600)
+    expect(parsed).toMatchObject({ deliveryMode: 'queue-pull', apiToken: 'queue-secret', retentionSeconds: 345600 })
     expect(() => trafficConnectCloudflareRequestSchema.parse({
       deliveryMode: 'queue-pull',
       queueId: 'queue_abc123',
@@ -453,19 +359,20 @@ describe('trafficConnectCloudflareRequestSchema', () => {
     })).toThrow()
   })
 
-  it.each(['-leading', 'trailing-', 'contains space', '$(unsafe)', 'a'.repeat(64)])(
-    'rejects the invalid Cloudflare Queue name %s',
-    (queueName) => {
-      expect(() => trafficConnectCloudflareRequestSchema.parse({
-        deliveryMode: 'queue-pull',
-        accountId: 'acct_xyz789',
-        queueId: 'queueabc123',
-        queueName,
-        retentionSeconds: 345600,
-        apiToken: 'queue-secret',
-      })).toThrow()
-    },
-  )
+  it('accepts up to 63 queue-name characters and identifies rejected names on the request', () => {
+    const base = { deliveryMode: 'queue-pull', accountId: 'acct_xyz789', queueId: 'queueabc123', retentionSeconds: 345600, apiToken: 'queue-secret' }
+    const parse = (queueName: string) => trafficConnectCloudflareRequestSchema.safeParse({ ...base, queueName })
+    const token = fc.stringMatching(/^[a-z0-9]{1,31}$/)
+    fc.assert(fc.property(token, token, (left, right) => {
+      const name = left + '-' + right
+      expect(parse(name).success).toBe(true)
+      const bad = parse('-' + name)
+      expect(bad.success ? [] : bad.error.issues[0]?.path).toEqual(['queueName'])
+    }), { seed: 1417, numRuns: 10, examples: [['a'.repeat(31), '9'.repeat(31)]] })
+    for (const invalid of ['trailing-', 'contains space', '$(unsafe)', 'a'.repeat(64)]) {
+      expect(parse(invalid).success, invalid).toBe(false)
+    }
+  })
 })
 
 describe('cloudflareTrafficDeliveryModeSchema', () => {
@@ -508,8 +415,7 @@ describe('trafficConnectCloudflareResponseSchema', () => {
       retentionSeconds: 345600,
       apiToken: 'must-not-return',
     })
-    expect(parsed.activationRequired).toBe(false)
-    expect(parsed.queueId).toBe('queue_abc123')
+    expect(parsed).toMatchObject({ activationRequired: false, deliveryMode: 'queue-pull', queueId: 'queue_abc123' })
     expect(parsed).not.toHaveProperty('apiToken')
   })
 
@@ -567,8 +473,8 @@ describe('cloudflareWorkerEventSchema', () => {
     expect(parsed.cf?.verifiedBot).toBe(true)
   })
 
-  it('accepts a minimal event with cf=null and most fields null', () => {
-    const parsed = cloudflareWorkerEventSchema.parse({
+  it('allows missing optional fields and reports every invalid event identity field', () => {
+    const minimal = {
       eventId: 'ray-id',
       observedAt: '2026-05-27T15:30:00.123Z',
       method: null,
@@ -580,57 +486,10 @@ describe('cloudflareWorkerEventSchema', () => {
       remoteIp: null,
       referer: null,
       cf: null,
-    })
-    expect(parsed.cf).toBeNull()
-    expect(parsed.path).toBe('/')
-  })
-
-  it('rejects an empty path', () => {
-    expect(() => cloudflareWorkerEventSchema.parse({
-      eventId: 'ray-id',
-      observedAt: '2026-05-27T15:30:00.123Z',
-      method: null,
-      host: null,
-      path: '',
-      queryString: null,
-      status: null,
-      userAgent: null,
-      remoteIp: null,
-      referer: null,
-      cf: null,
-    })).toThrow()
-  })
-
-  it('rejects an empty eventId', () => {
-    expect(() => cloudflareWorkerEventSchema.parse({
-      eventId: '',
-      observedAt: '2026-05-27T15:30:00.123Z',
-      method: null,
-      host: null,
-      path: '/',
-      queryString: null,
-      status: null,
-      userAgent: null,
-      remoteIp: null,
-      referer: null,
-      cf: null,
-    })).toThrow()
-  })
-
-  it('rejects an invalid observation timestamp', () => {
-    expect(() => cloudflareWorkerEventSchema.parse({
-      eventId: 'ray-id',
-      observedAt: 'not-a-timestamp',
-      method: null,
-      host: null,
-      path: '/',
-      queryString: null,
-      status: null,
-      userAgent: null,
-      remoteIp: null,
-      referer: null,
-      cf: null,
-    })).toThrow()
+    }
+    expect(cloudflareWorkerEventSchema.parse(minimal)).toEqual(minimal)
+    const malformed = cloudflareWorkerEventSchema.safeParse({ ...minimal, path: '', eventId: '', observedAt: 'not-a-timestamp' })
+    expect(malformed.success ? [] : malformed.error.issues.map(issue => issue.path[0]).sort()).toEqual(['eventId', 'observedAt', 'path'])
   })
 })
 
@@ -653,55 +512,14 @@ describe('cloudflareWorkerIngestRequestSchema', () => {
     expect(cloudflareWorkerIngestRequestSchema).toBe(cloudflareEdgeEventBatchSchema)
   })
 
-  it('accepts a single-event ingest request', () => {
-    const parsed = cloudflareWorkerIngestRequestSchema.parse({
-      schemaVersion: 1,
-      workerVersion: '1.0.0',
-      events: [validEvent],
-    })
-    expect(parsed.events).toHaveLength(1)
-  })
-
-  it('accepts an array of up to 100 events', () => {
-    const events = Array.from({ length: 100 }, (_, i) => ({ ...validEvent, eventId: `ray-${i}` }))
-    const parsed = cloudflareWorkerIngestRequestSchema.parse({
-      schemaVersion: 1,
-      workerVersion: '1.0.0',
-      events,
-    })
-    expect(parsed.events).toHaveLength(100)
-  })
-
-  it('rejects an empty events array', () => {
-    expect(() => cloudflareWorkerIngestRequestSchema.parse({
-      schemaVersion: 1,
-      workerVersion: '1.0.0',
-      events: [],
-    })).toThrow()
-  })
-
-  it('rejects more than 100 events', () => {
-    const events = Array.from({ length: 101 }, (_, i) => ({ ...validEvent, eventId: `ray-${i}` }))
-    expect(() => cloudflareWorkerIngestRequestSchema.parse({
-      schemaVersion: 1,
-      workerVersion: '1.0.0',
-      events,
-    })).toThrow()
-  })
-
-  it('rejects a non-1 schemaVersion', () => {
-    expect(() => cloudflareWorkerIngestRequestSchema.parse({
-      schemaVersion: 2,
-      workerVersion: '1.0.0',
-      events: [validEvent],
-    })).toThrow()
-  })
-
-  it('rejects an empty workerVersion', () => {
-    expect(() => cloudflareWorkerIngestRequestSchema.parse({
-      schemaVersion: 1,
-      workerVersion: '',
-      events: [validEvent],
-    })).toThrow()
+  it('accepts both batch limits and rejects out-of-bounds batches and invalid versions', () => {
+    const batch = { schemaVersion: 1, workerVersion: '1.0.0', events: [validEvent] }
+    expect(cloudflareWorkerIngestRequestSchema.parse(batch)).toEqual(batch)
+    const events = Array.from({ length: 100 }, (_, i) => ({ ...validEvent, eventId: 'ray-' + i }))
+    expect(cloudflareWorkerIngestRequestSchema.parse({ ...batch, events }).events).toEqual(events)
+    const over = cloudflareWorkerIngestRequestSchema.safeParse({ ...batch, events: [...events, validEvent] })
+    expect(over.success ? [] : over.error.issues[0]).toMatchObject({ path: ['events'], code: 'too_big' })
+    const invalid = cloudflareWorkerIngestRequestSchema.safeParse({ schemaVersion: 2, workerVersion: '', events: [] })
+    expect(invalid.success ? [] : invalid.error.issues.map(issue => issue.path[0]).sort()).toEqual(['events', 'schemaVersion', 'workerVersion'])
   })
 })

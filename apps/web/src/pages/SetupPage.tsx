@@ -339,7 +339,7 @@ function ReadySetupPage({
     projectScoped: isProjectScoped,
     refresh: refetch,
   })
-  const connectionSetupReady = model.launchState.enabled || (engines.openRouterConnected && model.healthChecks.every(check => check.state === 'ready' || check.id === 'provider'))
+  const connectionSetupReady = model.launchState.enabled || (engines.sharedAccountConnected && model.healthChecks.every(check => check.state === 'ready' || check.id === 'provider'))
   // Project-scoped AI Visibility setup starts with the measurement input, not
   // instance or project ceremony. Provider readiness gates only the paid run.
   const initialResumeStep: SetupStep = isProjectScoped
@@ -405,7 +405,7 @@ function ReadySetupPage({
     projectName: createdProjectName,
     initialText: draft.queriesText ?? durableQueries.map(query => query.query).join('\n'),
     initialSaved: draft.queriesText === undefined && durableQueryCount > 0,
-    generateProviders: engines.runnableApiProviders,
+    generateProviders: engines.textProviders,
     research: { projectName: createdProjectName ?? projectName, domain },
     telemetry: { emit: emitOnboardingEvent, onboardingSessionId },
     refreshAfterSave: name => isProjectScoped ? refreshSavedQueries(queryClient, name) : refetch(),
@@ -874,7 +874,7 @@ function ReadySetupPage({
 
   const StepSurface = isProjectScoped ? 'section' : Card
   const leaveFirstStep = isProjectScoped ? openProjectDashboard : goBack
-  const providerSetup = (isProjectScoped && step === 2) || (step === 4 && (engines.showProviderConfig || engines.providerReadiness !== true))
+  const providerSetup = (isProjectScoped && step === 2) || (step === 4 && (engines.providerFormVisible || engines.providerReadiness !== true))
     ? <AiEnginesSection engines={engines} headingLevel="h2" separated />
     : null
 
@@ -1227,7 +1227,7 @@ function ReadySetupPage({
                       Finish without running
                     </Button>
                     {systemBlockReason === 'no_provider' && !isProjectScoped ? (
-                      <Button type="button" onClick={() => engines.setShowProviderConfig(true)}>Connect an AI engine</Button>
+                      <Button type="button" onClick={() => engines.startConnecting()}>Connect an AI engine</Button>
                     ) : (
                       <Button
                         type="button"

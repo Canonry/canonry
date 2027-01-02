@@ -1334,7 +1334,7 @@ function EvidenceRow({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function completionTone(count: number, total: number, emptyTone: 'caution' | 'neutral'): GbpSourceTone {
+function completionTone(count: number, total: number, emptyTone: 'caution' | 'neutral'): GbpSourceTone {
   if (count === total) return 'positive'
   if (count === 0) return emptyTone
   return 'caution'

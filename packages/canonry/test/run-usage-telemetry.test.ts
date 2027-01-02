@@ -1,3 +1,4 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,13 +26,9 @@ import {
 // them), how many came through a provider batch, and each provider's median
 // sync call latency.
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
-const runCompleted = () => telemetry.trackEvent.mock.calls
+const runCompleted = () => trackEvent.mock.calls
   .filter(([event]) => event === 'run.completed')
   .map(([, props]) => props as Record<string, unknown>)
 
@@ -44,7 +41,6 @@ function answerAfter(latencies: Record<string, number>) {
 }
 
 beforeEach(() => {
-  telemetry.trackEvent.mockReset()
   resetSharedProviderExecutionGates()
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-10-09T12:00:00.000Z'))
@@ -77,9 +73,9 @@ describe('run.completed provider usage', () => {
     const runId = queueBatchRun(db, projectId)
     const transport = new FakeBatchTransport()
     const registry = registryOf([
-      { adapter: fakeAdapter('claude', { transport }), config: { batch: { enabled: true } } },
+      { adapter: fakeAdapter('claude', { transport, knownModels: ['claude-sonnet-4-6'] }), config: { batch: { enabled: true } } },
       {
-        adapter: fakeAdapter('gemini', { onSyncCall: answerAfter({ 'widget question 1': 1_000, 'widget question 2': 3_000 }) }),
+        adapter: fakeAdapter('gemini', { onSyncCall: answerAfter({ 'widget question 1': 1_000, 'widget question 2': 3_000 }), knownModels: [GEMINI_MODEL] }),
         config: { pricing: GEMINI_PRICING, quotaPolicy: SERIAL },
       },
     ])
@@ -93,6 +89,10 @@ describe('run.completed provider usage', () => {
     const [props] = runCompleted()
     expect(props).toMatchObject({ status: 'completed', providerCount: 2, queryCount: 2 })
     expect(props!.providerCalls).toEqual({ claude: 2, gemini: 2 })
+    expect(props!.providerModels).toEqual({
+      'claude/claude-sonnet-4-6-2026-07-01': 2,
+      'gemini/gemini-planned-2026-07-01': 2,
+    })
     expect(props!.usage).toEqual({
       inputTokens: 4 * FAKE_USAGE.input_tokens,
       outputTokens: 4 * FAKE_USAGE.output_tokens,

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   __resetBingThrottleCooldownForTest,
   bingDateToDay,
@@ -79,6 +79,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   globalThis.fetch = originalFetch
 })
 
@@ -164,30 +165,26 @@ describe('crawl and index reads', () => {
     expect(lastCall().url.searchParams.get('page')).toBe('2')
   })
 
-  it('sends GetChildrenUrlInfo as a POST with a filter body', async () => {
-    respondWith(fixture('GetChildrenUrlInfo.json'))
-    expect(await getChildrenUrlInfo(KEY, SITE, SITE)).toEqual([])
-    expect(lastCall().method).toBe('POST')
-    expect(lastCall().body).toEqual({
-      siteUrl: SITE,
-      url: SITE,
-      page: 0,
-      filterProperties: { CrawlDateFilter: 0, DiscoveredDateFilter: 0, DocFlagsFilters: 0, HttpCodeFilters: 0 },
-    })
+  it('retries the same GetChildrenUrlInfo POST on a 5xx because it is a read', async () => {
+    vi.useFakeTimers()
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response('upstream', { status: 503 }))
+      .mockResolvedValueOnce(new Response(fixture('GetChildrenUrlInfo.json')))
+    globalThis.fetch = fetch
+    await Promise.all([
+      expect(getChildrenUrlInfo(KEY, SITE, SITE)).resolves.toEqual([]),
+      vi.runAllTimersAsync(),
+    ])
+    expect(fetch).toHaveBeenCalledTimes(2)
+    for (const [url, init] of fetch.mock.calls) {
+      expect(new URL(String(url)).pathname).toBe('/webmaster/api.svc/json/GetChildrenUrlInfo')
+      expect(init?.method).toBe('POST')
+      expect(JSON.parse(String(init?.body))).toEqual({
+        siteUrl: SITE, url: SITE, page: 0,
+        filterProperties: { CrawlDateFilter: 0, DiscoveredDateFilter: 0, DocFlagsFilters: 0, HttpCodeFilters: 0 },
+      })
+    }
   })
-
-  it('retries GetChildrenUrlInfo on a 5xx like any read', async () => {
-    let attempts = 0
-    globalThis.fetch = (async () => {
-      attempts += 1
-      if (attempts === 1) return new Response('upstream', { status: 503 })
-      return new Response('{"d":[]}', { status: 200 })
-    }) as typeof globalThis.fetch
-    __resetBingThrottleCooldownForTest()
-    // withRetry waits between attempts; a single retry at the base delay is acceptable here.
-    await expect(getChildrenUrlInfo(KEY, SITE, SITE)).resolves.toEqual([])
-    expect(attempts).toBe(2)
-  }, 15_000)
 
   it('reads sitemaps from GetFeeds and GetFeedDetails', async () => {
     respondWith(fixture('GetFeeds.json'))

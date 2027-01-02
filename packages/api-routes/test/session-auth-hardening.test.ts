@@ -12,10 +12,9 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, test } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
-  createClient,
-  migrate,
   projects,
   users,
   userSessions,
@@ -80,8 +79,7 @@ async function signIn(name: string, password: string): Promise<string> {
 
 beforeEach(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-auth-hardening-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
 
   projectId = crypto.randomUUID()
   const now = new Date().toISOString()

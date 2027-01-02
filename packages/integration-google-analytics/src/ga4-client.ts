@@ -13,13 +13,16 @@ import {
   escapeRegExp,
   gaOverviewComparisonDaysAgo,
   gaOverviewComparisonRanges,
+  googleApiDisabledRepair,
+  googleRepairText,
   isoDateDaysBeforeInTimeZone,
   inclusiveDayCount,
   parseBoundedRate,
+  readGoogleApiDisabled,
   shiftIsoCalendarDate,
   withRetry,
 } from '@canonry/canonry-contracts'
-import type { GaOverviewWindow, GaSearchLandingWindow } from '@canonry/canonry-contracts'
+import type { GaOverviewWindow, GaSearchLandingWindow, GoogleApiDisabled } from '@canonry/canonry-contracts'
 
 async function fetchWithContext(input: string | URL, init?: RequestInit): Promise<Response> {
   try {
@@ -31,7 +34,9 @@ async function fetchWithContext(input: string | URL, init?: RequestInit): Promis
   }
 }
 import {
+  GA4_ADMIN_API,
   GA4_ADMIN_API_BASE,
+  GA4_DATA_API,
   GA4_DATA_API_BASE,
   GA4_SCOPE,
   GOOGLE_TOKEN_URL,
@@ -303,6 +308,11 @@ async function withGa4Retry<T>(fn: () => Promise<T>, errLabel: string): Promise<
   })
 }
 
+/** The error for an API that is off: it names the API and the page that enables it, because no access to the property fixes it. */
+function apiDisabledError(api: GoogleApiDisabled, status: number, lead = ''): GA4ApiError {
+  return new GA4ApiError(`${lead}${googleRepairText(googleApiDisabledRepair(api))}`, status, undefined, api)
+}
+
 /**
  * Run a GA4 Data API report.
  */
@@ -328,16 +338,15 @@ async function runReport(
 
     if (res.status === 401 || res.status === 403) {
       const body = await res.text().catch(() => '')
+      const disabledApi = readGoogleApiDisabled(body, GA4_DATA_API)
+      if (disabledApi) {
+        ga4Log('error', 'report.api-disabled', { propertyId, httpStatus: res.status, service: disabledApi.service })
+        throw apiDisabledError(disabledApi, res.status)
+      }
       let detail = ''
       try {
-        const parsed = JSON.parse(body) as { error?: { message?: string; status?: string } }
-        if (parsed.error?.status === 'SERVICE_DISABLED') {
-          detail =
-            ' The Google Analytics Data API is not enabled for this GCP project. ' +
-            'Enable it at: https://console.developers.google.com/apis/api/analyticsdata.googleapis.com/overview'
-        } else if (parsed.error?.message) {
-          detail = ` ${parsed.error.message}`
-        }
+        const parsed = JSON.parse(body) as { error?: { message?: string } }
+        if (parsed.error?.message) detail = ` ${parsed.error.message}`
       } catch {
         // not JSON — use raw body if short enough
         if (body.length < 200) detail = ` ${body}`
@@ -399,6 +408,11 @@ async function batchRunReports(
 
     if (res.status === 401 || res.status === 403) {
       const body = await res.text().catch(() => '')
+      const disabledApi = readGoogleApiDisabled(body, GA4_DATA_API)
+      if (disabledApi) {
+        ga4Log('error', 'batch-report.api-disabled', { propertyId, httpStatus: res.status, service: disabledApi.service })
+        throw apiDisabledError(disabledApi, res.status)
+      }
       ga4Log('error', 'batch-report.auth-failed', { propertyId, httpStatus: res.status })
       let sanitizedDetail = body
       if (accessToken) {
@@ -570,7 +584,15 @@ function splitByDate(
   ]
 }
 
-/** One read of every page, or `null` when a page repeats a row this read already has. */
+// GA4 can return fewer than the requested number of rows. A reported total
+// takes precedence over page size. Never request an unchanged offset.
+function gaPageState(received: number, limit: number, offset: number, reported: number | undefined): 'complete' | 'stalled' | 'more' {
+  if (reported === undefined) return received < limit ? 'complete' : 'more'
+  if (offset >= reported) return 'complete'
+  return received === 0 ? 'stalled' : 'more'
+}
+
+/** One read of every page, or `null` when the row set moved between pages. */
 async function readReportPages(
   accessToken: string,
   propertyId: string,
@@ -579,6 +601,7 @@ async function readReportPages(
 ): Promise<GA4ReportRow[] | null> {
   const rows: GA4ReportRow[] = []
   const seen = new Set<string>()
+  let reported: number | undefined
   let offset = 0
   for (let page = 0; page < GA4_MAX_PAGES; page++) {
     const response: GA4RunReportResponse | null = await runReport(accessToken, propertyId, { ...request, limit: pageSize, offset })
@@ -591,7 +614,12 @@ async function readReportPages(
     }
     rows.push(...pageRows)
     offset += pageRows.length
-    if (pageRows.length < pageSize || (response.rowCount !== undefined && offset >= response.rowCount)) return rows
+    if (reported !== undefined && response.rowCount !== undefined && reported !== response.rowCount) return null
+    reported = response.rowCount ?? reported
+    if (reported !== undefined && offset > reported) return null
+    const state = gaPageState(pageRows.length, pageSize, offset, reported)
+    if (state === 'complete') return rows
+    if (state === 'stalled') return null
   }
   throw new Error(`GA4 report truncated: page limit (${GA4_MAX_PAGES}) reached before all rows were fetched`)
 }
@@ -599,8 +627,8 @@ async function readReportPages(
 /**
  * `fetchPagedReport` for a report whose first page also carries what the rows
  * cannot rebuild: GA4's `totals` (from `metricAggregations`), `metadata` and
- * `rowCount`. Stops at `maxRows` instead of throwing, and says so: `capped` is
- * true whenever fewer rows were read than GA4 reported. `maxRows` is clamped to
+ * `rowCount`. Keep the largest reported size so callers can compare it with
+ * the number of distinct rows after deduplication. `maxRows` is clamped to
  * what `GA4_MAX_PAGES` pages of `pageSize` can read, so a small page size caps
  * the window rather than hitting the page limit.
  */
@@ -609,7 +637,7 @@ async function fetchPagedReportWithTotals(
   propertyId: string,
   baseRequest: Omit<GA4RunReportRequest, 'limit' | 'offset'>,
   options: { pageSize: number; maxRows: number },
-): Promise<{ rows: GA4ReportRow[]; firstPage: GA4RunReportResponse; reportRowCount: number; capped: boolean }> {
+): Promise<{ rows: GA4ReportRow[]; firstPage: GA4RunReportResponse; reportRowCount: number }> {
   const pageSize = Math.max(1, Math.trunc(options.pageSize))
   const maxRows = Math.min(Math.max(1, Math.trunc(options.maxRows)), pageSize * GA4_MAX_PAGES)
   const rows: GA4ReportRow[] = []
@@ -620,20 +648,17 @@ async function fetchPagedReportWithTotals(
     const limit = Math.min(pageSize, maxRows - rows.length)
     const response = await runReport(accessToken, propertyId, { ...baseRequest, limit, offset })
     firstPage ??= response
-    if (response.rowCount !== undefined) reportedRowCount = response.rowCount
+    if (response.rowCount !== undefined) reportedRowCount = Math.max(reportedRowCount ?? 0, response.rowCount)
     const pageRows = response.rows ?? []
     rows.push(...pageRows)
     offset += pageRows.length
-    if (pageRows.length < limit) break
-    if (reportedRowCount !== undefined && offset >= reportedRowCount) break
-    // Every page that does not break adds at least `limit` rows, so with
-    // `maxRows` clamped above this is reached by the last page at the latest.
-    if (rows.length >= maxRows) break
+    // A stalled read remains explicitly capped, as does reaching either bound.
+    if (rows.length >= maxRows || gaPageState(pageRows.length, limit, offset, reportedRowCount) !== 'more') break
   }
   // The loop always runs at least once, so the first page is set.
   const first = firstPage as GA4RunReportResponse
   const reportRowCount = Math.max(reportedRowCount ?? rows.length, rows.length)
-  return { rows, firstPage: first, reportRowCount, capped: rows.length < reportRowCount }
+  return { rows, firstPage: first, reportRowCount }
 }
 
 export async function fetchAcquisitionByChannel(
@@ -1029,19 +1054,18 @@ export async function listProperties(accessToken: string): Promise<GA4PropertySu
  */
 async function adminApiError(res: Response, accessToken: string, logAction: string, message: string): Promise<GA4ApiError> {
   const raw = await res.text().catch(() => '')
+  const disabledApi = readGoogleApiDisabled(raw, GA4_ADMIN_API)
+  if (disabledApi) {
+    ga4Log('error', logAction, { httpStatus: res.status, service: disabledApi.service })
+    return apiDisabledError(disabledApi, res.status, `${message} `)
+  }
   let detail = ''
   let quotaReason = false
   try {
     const parsed = JSON.parse(raw) as {
       error?: { message?: string; status?: string; errors?: { reason?: string }[] }
     }
-    if (parsed.error?.status === 'SERVICE_DISABLED') {
-      detail =
-        ' The Google Analytics Admin API is not enabled for this GCP project. ' +
-        'Enable it at: https://console.developers.google.com/apis/api/analyticsadmin.googleapis.com/overview'
-    } else if (parsed.error?.message) {
-      detail = ` ${parsed.error.message}`
-    }
+    if (parsed.error?.message) detail = ` ${parsed.error.message}`
     quotaReason = (parsed.error?.errors ?? []).some((e) =>
       e.reason === 'rateLimitExceeded' || e.reason === 'quotaExceeded' || e.reason === 'userRateLimitExceeded',
     ) || parsed.error?.status === 'RESOURCE_EXHAUSTED'
@@ -1878,7 +1902,7 @@ async function fetchSearchLandingWindow(
     startDate: isoDateDaysBeforeInTimeZone(options.requestedAt, days, options.timeZone),
     endDate: isoDateDaysBeforeInTimeZone(options.requestedAt, 1, options.timeZone),
   }
-  const { rows: rawRows, firstPage, reportRowCount, capped } = await fetchPagedReportWithTotals(accessToken, propertyId, {
+  const { rows: rawRows, firstPage, reportRowCount } = await fetchPagedReportWithTotals(accessToken, propertyId, {
     // A known reporting zone pins the planner's calendar bounds across I/O.
     // Otherwise GA4 resolves the relative range in its own reporting zone.
     dateRanges: [explicitRange ?? { startDate: `${days}daysAgo`, endDate: 'yesterday' }],
@@ -1932,7 +1956,7 @@ async function fetchSearchLandingWindow(
     total,
     rows,
     reportRowCount,
-    rowsCapped: capped,
+    rowsCapped: rows.length < reportRowCount,
     subjectToThresholding: firstPage.metadata?.subjectToThresholding === true,
     dataLossFromOtherRow: firstPage.metadata?.dataLossFromOtherRow === true,
     emptyReason: firstPage.metadata?.emptyReason?.trim() || null,

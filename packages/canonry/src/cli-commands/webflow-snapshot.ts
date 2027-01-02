@@ -1,20 +1,15 @@
 import {
   webflowChangesQuerySchema, webflowSeoContextQuerySchema, webflowSyncRequestSchema,
 } from '@canonry/canonry-contracts'
-import type { CliCommandInput, CliCommandSpec, CliValues } from '../cli-dispatch.js'
+import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, getString, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
 import { parseCliInput, usageError } from '../cli-error.js'
 import { printWebflowResponse } from '../commands/webflow.js'
+import { paging, pagingOptions } from './webflow-read.js'
 
-const pagingOptions = { cursor: stringOption(), limit: stringOption() }
 const syncUsage = 'canonry webflow sync <project> [--locale <id>] [--host <host>] [--resume <cursor>] [--full]'
 const contextUsage = 'canonry webflow seo-context <project> [--snapshot <id>] [--url <url>] [--locale <id>] [--host <host>] [--collection <id>] [--from <date>] [--to <date>] [--include <sections>] [--cursor <cursor>] [--limit <n>]'
 const changesUsage = 'canonry webflow changes <project> --since <snapshot-id> [--snapshot <id>] [--cursor <cursor>] [--limit <n>]'
-
-function paging(values: CliValues) {
-  const limit = getString(values, 'limit')
-  return { cursor: getString(values, 'cursor'), limit: limit === undefined ? undefined : Number(limit) }
-}
 
 function snapshotProject(input: CliCommandInput, command: string, usage: string) {
   if (input.positionals.length > 1) throw usageError('Only the project name is accepted as a positional argument.')

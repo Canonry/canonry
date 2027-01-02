@@ -2,12 +2,12 @@ import { AeroViewProvider } from '../contexts/aero-view-context.js'
 import { createRootRouteWithContext, createRoute, lazyRouteComponent, redirect, Outlet } from '@tanstack/react-router'
 import type { QueryClient } from '@tanstack/react-query'
 
-import { preloadShellDetails, RootLayout } from '../App.js'
+import { RootLayout } from '../App.js'
 import { ErrorBoundary } from '../components/layout/ErrorBoundary.js'
 import { getEmbedConfig, heyClient } from '../api.js'
 import { resolveProjectPageTab } from '../embed.js'
 import type { ProjectPageTab } from '../pages/ProjectPage.js'
-import { ProjectSetupTracker, projectSections, SetupPage } from './sections.js'
+import { projectSections } from './sections.js'
 import { RUNS_STALE_MS } from '../queries/query-client.js'
 import { getApiV1ProjectsQueryKey, getApiV1ProjectsOptions, getApiV1RunsOptions } from '@canonry/canonry-api-client/react-query'
 import { cloudRunTrafficSetupSchema, seoTrendDaysSchema, seoTrendKeywordSchema, seoTrendMetricSchema, type CloudRunTrafficSetup, type SeoTrendDays, type SeoTrendMetric } from '@canonry/canonry-contracts'
@@ -40,29 +40,6 @@ function projectTab(tab: ProjectPageTab) {
   return Page
 }
 
-/** Static-markup tests cannot suspend. Browser navigation only loads the matched route. */
-export async function preloadAllLazyRoutes(): Promise<void> {
-  await Promise.all([
-    preloadShellDetails(),
-    LazyOverviewPage.preload?.(),
-    LazyProjectsPage.preload?.(),
-    LazyOnboardingSetupPage.preload?.(),
-    LazyNotFoundPage.preload?.(),
-    SetupPage.preload?.(),
-    ProjectSetupTracker.preload?.(),
-    ...Object.values(projectSections).flat().map(section => section.preload?.()),
-    LazyProjectPage.preload?.(),
-    LazyRunsPage.preload?.(),
-    LazyHistoryPage.preload?.(),
-    LazySettingsPage.preload?.(),
-    LazyAgentSetupPage.preload?.(),
-    LazyBacklinksPage.preload?.(),
-    LazyTrafficPage.preload?.(),
-    LazyTrafficSourceDetailPage.preload?.(),
-    LazyMeasurementPropertyPage.preload?.(),
-  ])
-}
-
 export interface RouterContext {
   queryClient: QueryClient
 }
@@ -73,6 +50,8 @@ type SearchParams = {
   runId?: string
   /** Exact Agent Readiness onboarding handoff; separate from the global run drawer. */
   siteHealthRunId?: string
+  /** Which report the Search engines page opens on. */
+  searchEngine?: 'google' | 'bing'
   seoProfileId?: string
   trafficSource?: string
   connectCloudRun?: CloudRunTrafficSetup
@@ -163,6 +142,7 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     runId: typeof search.runId === 'string' ? search.runId : undefined,
     siteHealthRunId: typeof search.siteHealthRunId === 'string' ? search.siteHealthRunId : undefined,
     connectCloudRun: cloudRunTrafficSetupSchema.safeParse(search.connectCloudRun).data,
+    searchEngine: search.searchEngine === 'bing' || search.searchEngine === 'google' ? search.searchEngine : undefined,
     seoProfileId: typeof search.seoProfileId === 'string' ? search.seoProfileId : undefined,
     seoRunId: typeof search.seoRunId === 'string' ? search.seoRunId : undefined,
     seoView: typeof search.seoView === 'string' ? search.seoView : undefined,

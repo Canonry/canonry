@@ -8,11 +8,11 @@ import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { COMPETITOR_COMPARISON_COPY } from '../src/pages/ProjectPage.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { jsonResponse } from './mock-fetch.js'
 
 beforeAll(async () => {
-  await preloadAllLazyRoutes()
+  await preloadShellDetails()
 }, 60_000)
 
 afterEach(cleanup)

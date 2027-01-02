@@ -24,6 +24,7 @@ import {
   getString,
   getStringArray,
   multiStringOption,
+  positiveIntegerFlag,
   requirePositional,
   requireProject,
   requireStringOption,
@@ -115,8 +116,7 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   { path: ['measurement-plan', 'show'], usage: 'canonry measurement-plan show <project> [--revision N] [--format json]', options: { revision: stringOption() }, run: async input => {
     const value = getString(input.values, 'revision')
-    const revision = value === undefined ? undefined : Number(value)
-    if (revision !== undefined && (!Number.isInteger(revision) || revision <= 0)) throw usageError('--revision must be a positive integer')
+    const revision = value === undefined ? undefined : positiveIntegerFlag(value, '--revision must be a positive integer')
     await showMeasurementPlan(requireProject(input, 'measurement-plan.show', 'canonry measurement-plan show <project> [--revision N]'), revision)
   } },
   { path: ['measurement-plan', 'versions'], usage: 'canonry measurement-plan versions <project> [--format json]', run: input => listMeasurementPlanVersions(requireProject(input, 'measurement-plan.versions', 'canonry measurement-plan versions <project>')) },
@@ -224,10 +224,7 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
       if (acceptAllMatched === (rowValues.length > 0)) {
         throw usageError(`Error: choose exactly one of --accept-row or --accept-all-matched\nUsage: ${usage}`)
       }
-      const acceptedRows = rowValues.map(value => Number(value))
-      if (acceptedRows.some(row => !Number.isSafeInteger(row) || row < 1)) {
-        throw usageError(`Error: --accept-row must be a positive integer\nUsage: ${usage}`)
-      }
+      const acceptedRows = rowValues.map(value => positiveIntegerFlag(value, `Error: --accept-row must be a positive integer\nUsage: ${usage}`))
       return applyMeasurementPlanGroups(project, source, {
         acceptedRows,
         acceptAllMatched,
@@ -249,10 +246,8 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
         command: 'measurement-plan.discover', usage, message: '--rule is required',
       })
       const maxUrlsValue = getString(input.values, 'max-urls')
-      const maxUrls = maxUrlsValue === undefined ? undefined : Number(maxUrlsValue)
-      if (maxUrls !== undefined && (!Number.isInteger(maxUrls) || maxUrls < 1 || maxUrls > 10_000)) {
-        throw usageError('--max-urls must be an integer from 1 to 10000')
-      }
+      const maxUrls = maxUrlsValue === undefined ? undefined
+        : positiveIntegerFlag(maxUrlsValue, '--max-urls must be an integer from 1 to 10000', 10_000)
       return discoverMeasurementTargets(project, sitemapUrl, rule, maxUrls)
     },
   },
@@ -263,10 +258,9 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
     run: input => {
       const project = requireProject(input, 'measurement-plan.report', 'canonry measurement-plan report <project> --revision N')
       const value = getString(input.values, 'revision')
-      const revision = value === undefined ? undefined : Number(value)
-      if (revision === undefined || !Number.isInteger(revision) || revision <= 0) {
-        throw usageError('--revision must be a positive integer')
-      }
+      const message = '--revision must be a positive integer'
+      if (value === undefined) throw usageError(message)
+      const revision = positiveIntegerFlag(value, message)
       return showMeasurementReport(project, revision, queryClassOption(input))
     },
   },
@@ -288,10 +282,8 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const usage = 'canonry measurement-plan property-evidence <project> --target-key <key>'
       const project = requireProject(input, 'measurement-plan.property-evidence', usage)
       const limitValue = getString(input.values, 'limit')
-      const limit = limitValue === undefined ? undefined : Number(limitValue)
-      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) {
-        throw usageError('--limit must be an integer from 1 to 100')
-      }
+      const limit = limitValue === undefined ? undefined
+        : positiveIntegerFlag(limitValue, '--limit must be an integer from 1 to 100', 100)
       const shape = shapeOption(input)
       return showMeasurementPropertyEvidence(project, {
         ...propertyScope(input, 'measurement-plan.property-evidence', usage),

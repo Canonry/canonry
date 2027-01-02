@@ -46,7 +46,7 @@ describe('operatorTrafficKinds', () => {
       gemini: { aiCrawler: true, searchEngineCrawler: true, aiUserFetch: true, aiReferral: true, browserAgent: true },
       claude: { aiCrawler: true, searchEngineCrawler: false, aiUserFetch: true, aiReferral: true, browserAgent: true },
       copilot: { aiCrawler: false, searchEngineCrawler: true, aiUserFetch: false, aiReferral: true, browserAgent: false },
-      grok: { aiCrawler: true, searchEngineCrawler: false, aiUserFetch: false, aiReferral: true, browserAgent: false },
+      grok: { aiCrawler: true, searchEngineCrawler: false, aiUserFetch: true, aiReferral: true, browserAgent: true },
       deepseek: { aiCrawler: true, searchEngineCrawler: false, aiUserFetch: false, aiReferral: false, browserAgent: false },
       'meta-ai': { aiCrawler: true, searchEngineCrawler: false, aiUserFetch: true, aiReferral: true, browserAgent: false },
       phind: { aiCrawler: false, searchEngineCrawler: false, aiUserFetch: false, aiReferral: true, browserAgent: false },

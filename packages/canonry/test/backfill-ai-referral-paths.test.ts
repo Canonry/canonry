@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
   gaAiReferrals,
-  migrate,
   projects,
 } from '@canonry/canonry-db'
 import { eq } from 'drizzle-orm'
@@ -19,8 +19,7 @@ describe('backfillAiReferralPaths', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-backfill-ai-paths-'))
     dbPath = path.join(tmpDir, 'canonry.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
 
     const now = new Date().toISOString()
     db.insert(projects).values({

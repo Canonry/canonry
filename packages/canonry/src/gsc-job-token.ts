@@ -1,17 +1,20 @@
-import { commitGoogleTokenRefresh, refreshAccessToken } from '@canonry/canonry-integration-google'
+import { commitGoogleTokenRefresh, refreshAccessToken, type GoogleClient } from '@canonry/canonry-integration-google'
 import { saveConfigPatch, type CanonryConfig, type GoogleConnectionConfigEntry } from './config.js'
 import { getGoogleConnection, patchGoogleConnection } from './google-config.js'
 
 /** Scheduled syncs and inspections share the live server's Google config. */
 export async function gscJobAccessToken(
   opts: { config: CanonryConfig; saveConfigPatch?: (patch: Partial<CanonryConfig>) => void },
-  connection: GoogleConnectionConfigEntry, clientId: string, clientSecret: string,
+  connection: GoogleConnectionConfigEntry, client: GoogleClient, assertRunning?: () => void,
 ): Promise<string> {
   const expiresAt = Date.parse(connection.tokenExpiresAt ?? '')
   if (connection.accessToken && expiresAt > Date.now() + 5 * 60 * 1000) return connection.accessToken
 
   const before = { ...connection }
-  const tokens = await refreshAccessToken(clientId, clientSecret, before.refreshToken!)
+  // The run is checked before each attempt, so no retry goes out after a
+  // cancel, and again once the refresh answers.
+  const tokens = await refreshAccessToken(client, before.refreshToken!, { beforeRequest: assertRunning })
+  assertRunning?.()
   const { config } = opts
   const current = getGoogleConnection(config, before.domain, 'gsc')
   return commitGoogleTokenRefresh(before, current, tokens, patch => {

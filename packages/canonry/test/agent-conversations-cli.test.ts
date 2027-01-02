@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -5,25 +6,24 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { agentConversations } from '../src/commands/agent-conversations.js'
 import { CliError } from '../src/cli-error.js'
 import { invokeCli } from './cli-test-utils.js'
-const client = vi.hoisted(() => ({
+const client = {
   listAgentConversations: vi.fn(), createAgentConversation: vi.fn(), getAgentConversation: vi.fn(), resumeAgentConversation: vi.fn(), deleteAgentConversation: vi.fn(),
   listAgentProviders: vi.fn(), getAgentTranscript: vi.fn(), resetAgentTranscript: vi.fn(), listAgentMemory: vi.fn(), setAgentMemory: vi.fn(), forgetAgentMemory: vi.fn(), streamPost: vi.fn(),
-}))
-vi.mock('../src/client.js', () => ({ createApiClient: () => client }))
+}
+mockApiClient(() => client)
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); process.exitCode = 0 })
 
 let configDir: string
-const savedEnv = { ...process.env }
 beforeAll(() => {
   configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-agent-cli-errors-'))
   fs.writeFileSync(path.join(configDir, 'config.yaml'), `apiUrl: http://127.0.0.1:9\ndatabase: ${path.join(configDir, 'data.db')}\napiKey: cnry_agent_cli_errors\nproviders: {}\n`)
-  process.env.CANONRY_CONFIG_DIR = configDir
-  process.env.CANONRY_TELEMETRY_DISABLED = '1'
-  process.env.CANONRY_DISABLE_UPDATE_CHECK = '1'
-  process.env.CANONRY_NO_AUTO_SKILLS_SYNC = '1'
+  vi.stubEnv('CANONRY_CONFIG_DIR', configDir)
+  vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
+  vi.stubEnv('CANONRY_DISABLE_UPDATE_CHECK', '1')
+  vi.stubEnv('CANONRY_NO_AUTO_SKILLS_SYNC', '1')
 })
 afterAll(() => {
-  process.env = savedEnv
+  vi.unstubAllEnvs()
   fs.rmSync(configDir, { recursive: true, force: true })
 })
 it.each(['json', 'jsonl'] as const)('CLI %s matches the API result without adding display fields', async format => {

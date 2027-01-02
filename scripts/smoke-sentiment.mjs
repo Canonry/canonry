@@ -1,16 +1,16 @@
 /** Run with tsx after installing the built tarball outside this checkout.
- * The only source import seeds synthetic rows; all behavior uses installed binaries.
+ * The only source import seeds synthetic rows; all behavior uses the installed package.
  * Live mode is explicitly bounded by the separate source-free preload.
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
-import { mkdtemp, mkdir, readFile, writeFile, rm, realpath, access } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm, realpath, access, copyFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { seedSentimentSmoke, SMOKE_ADMIN, SMOKE_READ, SMOKE_SCOPED } from './sentiment-smoke-seed.js'
+import { seedReportSmoke, seedSentimentSmoke, SMOKE_ADMIN, SMOKE_READ, SMOKE_SCOPED } from './sentiment-smoke-seed.js'
 
 const args = process.argv.slice(2)
 const option = name => args[args.indexOf(name) + 1]
@@ -97,6 +97,7 @@ async function connect(transport, era) {
 function stable(value) { const cloned = JSON.parse(JSON.stringify(value)); delete cloned.generatedAt; return cloned }
 try {
   seedSentimentSmoke(database, { queryClass, absentSubject, previousPeriod: true, datedCrawls: true })
+  if (!live) seedReportSmoke(database)
   if (!live) {
     provider = createServer(async (request, response) => {
       try {
@@ -127,6 +128,18 @@ try {
     const config = { apiUrl: base, apiKey: token, database, port, host: '127.0.0.1', basePath: '/smoke/', telemetry: false, updateCheck: false, providers: {}, sentiment: { enabled: true, model: 'jev-1.13.0', maxConcurrency: 1, maxAttempts: 2, maxRequestsPerMinute: 6, maxInputTokensPerMinute: 150000 } }
     await writeFile(path.join(configDir, 'config.yaml'), JSON.stringify(config), { mode: 0o600 })
     configs[name] = { ...baseEnv, CANONRY_CONFIG_DIR: configDir }
+  }
+  if (!live) {
+    // Exercise the public JS export separately from the CLI's direct server import.
+    const dir = await mkdtemp(path.join(isolatedHome, 'consumer-'))
+    const script = path.join(dir, 'consumer.mjs')
+    await copyFile(new URL('../test/fixtures/packaged-runtime.mjs', import.meta.url), script)
+    await symlink(path.resolve(installedRoot, '../..'), path.join(dir, 'node_modules'), 'junction')
+    const db = path.join(dir, 'consumer.sqlite')
+    seedSentimentSmoke(db)
+    const result = await run(script, [db], configs.admin)
+    assert.equal(result.code, 0, result.stderr)
+    mark('installed library loads config independently and starts the server on demand')
   }
   // The key remains in process memory/environment only; neither logs nor YAML contain it.
   const apiKey = live ? (await readFile(option('--live-key-file'), 'utf8')).trim() : 'synthetic-typesafe-key'
@@ -163,6 +176,15 @@ try {
     await wait(500)
   }
   mark('installed tarball serves non-root /smoke/ path')
+  if (!live) {
+    const report = await apiRead('history', 'visibility-report', { queryClass: 'unknown', limit: 5 })
+    const [population] = report.populations
+    assert.equal(population.queries.items.length, 5)
+    assert.equal(population.summary.answerCount, 300)
+    assert.equal(population.summary.citationCoverage.numerator, 150)
+    assert.equal(population.summary.mentionCoverage.numerator, 100)
+    mark('installed visibility report worker reads a full sweep and returns a single page')
+  }
   const before = await http('simple')
   assert.equal(before.state, 'disabled'); assert.equal(before.score.favorableRate, null)
   const settings = await http('simple', '/settings'); assert.equal(settings.enabled, false)

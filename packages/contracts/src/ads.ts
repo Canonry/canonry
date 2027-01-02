@@ -1,3 +1,4 @@
+import { integerParameter } from './decimal-integer.js'
 import { z } from 'zod'
 import { fraction } from './ratio-unit.js'
 import { runStatusSchema } from './run.js'
@@ -1170,7 +1171,7 @@ export const adsUnresolvedOperationListQuerySchema = z.object({
       .max(3)
       .refine((states) => new Set(states).size === states.length, 'state values must be unique'),
   ),
-  limit: z.coerce.number().int().min(1).max(200).default(100),
+  limit: integerParameter(z.number().int().min(1).max(200).default(100)),
   cursor: z.string().min(1).max(1000).optional(),
 })
 export type AdsUnresolvedOperationListQuery = z.infer<typeof adsUnresolvedOperationListQuerySchema>
@@ -1199,7 +1200,7 @@ export type AdsOperationReconcileResponse = z.infer<typeof adsOperationReconcile
  */
 export const adsLiveDeliveryQuerySchema = z.object({
   campaignId: z.string().min(1).max(200).optional(),
-  lookbackDays: z.coerce.number().int().min(1).max(30).default(7),
+  lookbackDays: integerParameter(z.number().int().min(1).max(30).default(7)),
 })
 export type AdsLiveDeliveryQuery = z.infer<typeof adsLiveDeliveryQuerySchema>
 

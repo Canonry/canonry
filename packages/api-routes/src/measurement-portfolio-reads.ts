@@ -30,8 +30,10 @@ import {
   brandKeyFromText,
   effectiveDomains,
   findOwnedUrlPrefix,
+  fitCompactPage,
   hostMatchesAnyDomain,
   hostOf,
+  integerInput,
   measurementChangesQuerySchema,
   measurementChangesResponseSchema,
   measurementDataQualityQuerySchema,
@@ -76,6 +78,7 @@ import {
 import {
   createMeasurementOverviewEvaluator,
   normalizeMeasurementLocation,
+  type MeasurementMetricReason,
   type MeasurementOverview,
   type MeasurementOverviewEvaluator,
   type MeasurementRate,
@@ -134,7 +137,7 @@ function parseLimitQuery<T>(
   schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false; error: { issues: unknown } } },
   message: string,
 ): T {
-  const candidate = { ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }) }
+  const candidate = { ...raw, ...(raw.limit === undefined ? {} : { limit: integerInput(raw.limit) }) }
   const parsed = schema.safeParse(candidate)
   if (!parsed.success) throw validationError(message, { issues: parsed.error.issues })
   return parsed.data
@@ -166,7 +169,7 @@ function runIdentity(run: Pick<RunRow, 'measurementExecutionIdentity'>): string 
   return run.measurementExecutionIdentity?.checksum ?? null
 }
 
-function metricReason(reason: MeasurementRate['reason']): MeasurementMetricUnavailableReason {
+function metricReason(reason: MeasurementMetricReason): MeasurementMetricUnavailableReason {
   switch (reason) {
     case 'identity-ambiguous': return 'identity_ambiguous'
     case 'no-population': return 'no_population'
@@ -914,35 +917,11 @@ function compactPortfolioPage(
       } satisfies PortfolioCursor)).toString('base64url') : null,
     }
   }
-  const fits = (page: MeasurementPortfolioSummaryResponse) => JSON.stringify(page, null, 2).length <= 18_000
-  // A terminal full page has no cursor and may fit when shorter pages do not.
-  const initialComplete = build(requested, initialSummaryLimit)
-  if (fits(initialComplete)) return measurementPortfolioSummaryResponseSchema.parse(initialComplete)
-  const minimum = Math.min(1, requested)
-  // Find a summary size that leaves room for at least one whole selected row.
-  // The summary cap is four, so this needs at most three serializations.
-  let summaryLow = 0
-  let summaryHigh = initialSummaryLimit
-  let summaryLimit = 0
-  while (summaryLow <= summaryHigh) {
-    const candidate = Math.floor((summaryLow + summaryHigh) / 2)
-    if (fits(build(minimum, candidate))) { summaryLimit = candidate; summaryLow = candidate + 1 }
-    else summaryHigh = candidate - 1
-  }
-  const complete = build(requested, summaryLimit)
-  if (fits(complete)) return measurementPortfolioSummaryResponseSchema.parse(complete)
-  let page = build(minimum, summaryLimit)
-  if (!fits(page)) throw validationError('One portfolio row or its metadata exceeds the compact page budget. Read a narrower scope without compact=true.')
-  // Page sizes are at most 50: logarithmic whole-page sizing replaces repeated
-  // per-row serialization of all seven lists.
-  let low = minimum + 1
-  let high = requested
-  while (low <= high) {
-    const count = Math.floor((low + high) / 2)
-    const candidate = build(count, summaryLimit)
-    if (fits(candidate)) { page = candidate; low = count + 1 }
-    else high = count - 1
-  }
+  const page = fitCompactPage(requested, initialSummaryLimit, (count, summaries) => {
+    const candidate = build(count, summaries)
+    return JSON.stringify(candidate, null, 2).length <= 18_000 ? candidate : undefined
+  })
+  if (page === undefined) throw validationError('One portfolio row or its metadata exceeds the compact page budget. Read a narrower scope without compact=true.')
   return measurementPortfolioSummaryResponseSchema.parse(page)
 }
 

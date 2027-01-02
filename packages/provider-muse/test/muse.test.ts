@@ -281,9 +281,17 @@ test('HTTP 200 failed responses surface the error code and retry only a throttle
     if (calls === 1) return fakeResponse({ status: 'failed', error: { code: 'rate_limit_exceeded', message: 'Slow down' }, output: [] })
     return fakeResponse({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] })
   })
-  const raw = await museAdapter.executeTrackedQuery(helloQuery, config)
-  expect(museAdapter.normalizeResult(raw).answerText).toBe('ok')
-  expect(calls).toBe(2)
+  // An application-level throttle has no Retry-After. Drive the adapter's
+  // jittered retry without blocking the worker for a random interval.
+  vi.useFakeTimers()
+  try {
+    const pending = museAdapter.executeTrackedQuery(helloQuery, config)
+    await vi.runAllTimersAsync()
+    expect(museAdapter.normalizeResult(await pending).answerText).toBe('ok')
+    expect(calls).toBe(2)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('healthcheck and generateText omit web search', async () => {

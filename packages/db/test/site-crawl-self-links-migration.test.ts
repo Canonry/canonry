@@ -1,90 +1,29 @@
 import { test, expect, onTestFinished } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import crypto from 'node:crypto'
-import { sql } from 'drizzle-orm'
-import { createClient, migrate, projects, runs, siteCrawlAttempts, siteCrawlEdges } from '../src/index.js'
-import { dropSiteCrawlSelfLinks } from '../src/migrate.js'
+import { createClient, migrate, MIGRATION_VERSIONS } from '../src/index.js'
+import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 
-// v132 clears stored self-links. The crawl engine already leaves them out of a
-// page's inbound and outbound metrics, so keeping them made the edge tables
-// disagree with the page rows built by the same crawl: a self-loop landed in
-// BOTH neighbour lists, and every self-linking page read one link higher in
-// each direction than its own tiles.
+test('v132 removes stored self-links and preserves both directions of a real link on retry', () => {
+  const db = createClient(':memory:')
+  onTestFinished(() => db.$client.close())
+  migrate(db, MIGRATION_VERSIONS.filter(m => m.version < 132))
+  const now = '2026-07-01T00:00:00.000Z'
+  const common = { project_id: 'p', run_id: 'r', created_at: now, updated_at: now }
+  insertLegacyProject(db, { id: 'p', createdAt: now })
+  insertLegacyRow(db, 'runs', { id: 'r', project_id: 'p', kind: 'site-audit', status: 'completed', created_at: now })
+  insertLegacyRow(db, 'site_crawl_attempts', { ...common, id: 'attempt', attempt_number: 1, state: 'completed' })
+  for (const [from, to] of [['a', 'a'], ['a', 'b'], ['b', 'a']]) {
+    insertLegacyRow(db, 'site_crawl_edges', {
+      ...common, id: `${from}-${to}`, edge_key: `${from}-${to}`, attempt_id: 'attempt', relation: 'anchor',
+      source_node_key: from, source_url: `https://example.com/${from}`,
+      target_node_key: to, target_url: `https://example.com/${to}`,
+    })
+  }
+  const keys = () => db.$client.prepare('SELECT edge_key FROM site_crawl_edges ORDER BY edge_key').pluck().all()
+  const through132 = MIGRATION_VERSIONS.filter(m => m.version <= 132)
+  migrate(db, through132)
+  expect(keys()).toEqual(['a-b', 'b-a'])
 
-function freshDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-self-links-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
+  db.$client.exec('DELETE FROM _migrations WHERE version = 132')
   migrate(db)
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  return db
-}
-
-function seedEdges(db: ReturnType<typeof createClient>) {
-  const projectId = crypto.randomUUID()
-  const runId = crypto.randomUUID()
-  const attemptId = crypto.randomUUID()
-  const now = new Date().toISOString()
-  db.insert(projects).values({
-    id: projectId, name: `p-${projectId.slice(0, 8)}`, displayName: 'p',
-    canonicalDomain: 'example.com', country: 'US', language: 'en',
-    createdAt: now, updatedAt: now,
-  }).run()
-  db.insert(runs).values({
-    id: runId, projectId, kind: 'site-audit', status: 'completed',
-    trigger: 'manual', createdAt: now,
-  }).run()
-  db.insert(siteCrawlAttempts).values({
-    id: attemptId, projectId, runId, attemptNumber: 1, state: 'completed',
-    createdAt: now, updatedAt: now,
-  }).run()
-  const edge = (edgeKey: string, from: string, to: string) => ({
-    id: crypto.randomUUID(), projectId, runId, attemptId, edgeKey,
-    sourceNodeKey: from, sourceUrl: `https://example.com/${from}`,
-    targetNodeKey: to, targetUrl: `https://example.com/${to}`,
-    relation: 'anchor', internal: true, followable: true,
-    occurrences: 1, followableOccurrences: 1, nofollowOccurrences: 0,
-    anchors: [], createdAt: now, updatedAt: now,
-  })
-  db.insert(siteCrawlEdges).values([
-    edge('a-b', 'a', 'b'),
-    edge('b-a', 'b', 'a'),
-    // The page links to itself, with no anchor text. This is the row that made
-    // /aeo-vs-seo-for-nyc-businesses read 4 inbound against a page row of 3.
-    edge('a-a', 'a', 'a'),
-  ]).run()
-  return { runId }
-}
-
-test('clears stored self-links and leaves every real link alone', () => {
-  const db = freshDb()
-  seedEdges(db)
-  expect(db.select().from(siteCrawlEdges).all()).toHaveLength(3)
-
-  dropSiteCrawlSelfLinks(db)
-
-  const remaining = db.select().from(siteCrawlEdges).all()
-  expect(remaining.map((row) => row.edgeKey).sort()).toEqual(['a-b', 'b-a'])
-  expect(remaining.every((row) => row.sourceUrl !== row.targetUrl)).toBe(true)
-})
-
-test('is idempotent, so a re-run removes nothing further', () => {
-  const db = freshDb()
-  seedEdges(db)
-  dropSiteCrawlSelfLinks(db)
-  const afterFirst = db.select().from(siteCrawlEdges).all().map((row) => row.edgeKey).sort()
-
-  expect(() => dropSiteCrawlSelfLinks(db)).not.toThrow()
-  expect(db.select().from(siteCrawlEdges).all().map((row) => row.edgeKey).sort()).toEqual(afterFirst)
-})
-
-test('leaves no self-link behind after a full migrate', () => {
-  const db = freshDb()
-  seedEdges(db)
-  dropSiteCrawlSelfLinks(db)
-  migrate(db)
-
-  const selfLinks = db.all(sql`SELECT count(*) AS n FROM site_crawl_edges WHERE source_url = target_url`) as Array<{ n: number }>
-  expect(selfLinks[0]!.n).toBe(0)
+  expect(keys()).toEqual(['a-b', 'b-a'])
 })

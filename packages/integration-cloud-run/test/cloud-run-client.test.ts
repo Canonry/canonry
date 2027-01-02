@@ -6,33 +6,23 @@ import {
 } from '../src/index.js'
 
 describe('buildCloudRunLogFilter', () => {
-  it('builds a selective Cloud Logging filter for one Cloud Run service', () => {
-    const filter = buildCloudRunLogFilter({
-      serviceName: 'canonry-web',
+  it('intersects service, location and time limits with grouped, escaped filters', () => {
+    expect(buildCloudRunLogFilter({
+      serviceName: 'web"quoted',
       location: 'us-central1',
       startTime: '2026-04-30T10:00:00.000Z',
       endTime: '2026-04-30T11:00:00.000Z',
-    })
-
-    expect(filter).toBe(
-      'resource.type="cloud_run_revision"'
-      + ' AND resource.labels.service_name="canonry-web"'
-      + ' AND resource.labels.location="us-central1"'
-      + ' AND timestamp >= "2026-04-30T10:00:00.000Z"'
-      + ' AND timestamp < "2026-04-30T11:00:00.000Z"',
-    )
-  })
-
-  it('escapes filter values and can add user-agent narrowing clauses', () => {
-    const filter = buildCloudRunLogFilter({
-      serviceName: 'web"quoted',
       userAgentSubstrings: ['GPTBot/', 'ClaudeBot/'],
       requestUrlSubstrings: ['ainyc.ai'],
-    })
-
-    expect(filter).toContain('resource.labels.service_name="web\\"quoted"')
-    expect(filter).toContain('(httpRequest.userAgent:"GPTBot/" OR httpRequest.userAgent:"ClaudeBot/")')
-    expect(filter).toContain('(httpRequest.requestUrl:"ainyc.ai")')
+    })).toBe(
+      'resource.type="cloud_run_revision"'
+      + ' AND resource.labels.service_name="web\\"quoted"'
+      + ' AND resource.labels.location="us-central1"'
+      + ' AND timestamp >= "2026-04-30T10:00:00.000Z"'
+      + ' AND timestamp < "2026-04-30T11:00:00.000Z"'
+      + ' AND (httpRequest.userAgent:"GPTBot/" OR httpRequest.userAgent:"ClaudeBot/")'
+      + ' AND (httpRequest.requestUrl:"ainyc.ai")',
+    )
   })
 })
 
@@ -96,19 +86,6 @@ describe('normalizeCloudRunLogEntry', () => {
       },
     })
   })
-
-  it.each([
-    ['no httpRequest', { textPayload: 'application log' }],
-    ['missing requestUrl', { httpRequest: { requestMethod: 'GET' } }],
-    ['invalid requestUrl', { httpRequest: { requestUrl: 'not a URL' } }],
-  ])('drops request log entries with %s', (_description, entry) => {
-    expect(normalizeCloudRunLogEntry({
-      insertId: 'log-line',
-      timestamp: '2026-04-30T12:00:00.123Z',
-      resource: { type: 'cloud_run_revision', labels: {} },
-      ...entry,
-    })).toBeNull()
-  })
 })
 
 describe('listCloudRunTrafficEvents', () => {
@@ -127,8 +104,14 @@ describe('listCloudRunTrafficEvents', () => {
     fetchSpy.mockImplementation(async (_input: string | URL | Request, init?: RequestInit) => {
       bodies.push(JSON.parse(init?.body as string))
       const body = bodies[bodies.length - 1] as { pageToken?: string }
+      const log = { timestamp: '2026-04-30T12:00:00.123Z', resource: { type: 'cloud_run_revision', labels: {} } }
       return new Response(JSON.stringify({
         entries: [
+          ...(body.pageToken ? [] : [
+            { ...log, insertId: 'app', textPayload: 'application log' },
+            { ...log, insertId: 'missing', httpRequest: { requestMethod: 'GET' } },
+            { ...log, insertId: 'invalid', httpRequest: { requestUrl: 'not a URL' } },
+          ]),
           {
             insertId: body.pageToken ? 'page-2' : 'page-1',
             timestamp: body.pageToken ? '2026-04-30T12:01:00.000Z' : '2026-04-30T12:00:00.000Z',
@@ -148,7 +131,9 @@ describe('listCloudRunTrafficEvents', () => {
     const result = await listCloudRunTrafficEvents('token-123', {
       gcpProjectId: 'sample-project',
       serviceName: 'web',
+      location: 'us-central1',
       startTime: '2026-04-30T12:00:00.000Z',
+      endTime: '2026-04-30T13:00:00.000Z',
       maxPages: 2,
       pageSize: 100,
     })
@@ -167,11 +152,16 @@ describe('listCloudRunTrafficEvents', () => {
       orderBy: 'timestamp asc',
       pageSize: 100,
     })
-    expect((bodies[0] as { filter: string }).filter).toContain('resource.type="cloud_run_revision"')
+    const filter = 'resource.type="cloud_run_revision"'
+      + ' AND resource.labels.service_name="web"'
+      + ' AND resource.labels.location="us-central1"'
+      + ' AND timestamp >= "2026-04-30T12:00:00.000Z"'
+      + ' AND timestamp < "2026-04-30T13:00:00.000Z"'
+    expect(bodies).toMatchObject([{ filter }, { filter }])
     expect(bodies[1]).toMatchObject({ pageToken: 'next-page' })
     expect(result.events.map((event) => event.path)).toEqual(['/one', '/two'])
-    expect(result.rawEntryCount).toBe(2)
-    expect(result.skippedEntryCount).toBe(0)
+    expect(result.rawEntryCount).toBe(5)
+    expect(result.skippedEntryCount).toBe(3)
     expect(result.nextPageToken).toBeUndefined()
   })
 

@@ -33,7 +33,10 @@ function normalizeTimestamp(value: string | undefined): string | null {
 
 function toStarRating(value: number | undefined): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
-  const rounded = Math.round(value)
+  return boundedStars(Math.round(value))
+}
+
+function boundedStars(rounded: number): number | null {
   return rounded >= 1 && rounded <= 5 ? rounded : null
 }
 

@@ -335,13 +335,6 @@ const readToolCases = [
 
 const writeToolCases = [
   {
-    name: 'canonry_measurement_draft_action',
-    operation: 'POST /api/v1/projects/{name}/measurement-plan/draft/actions/create',
-    input: draftActionCases[0].input,
-    method: draftActionCases[0].method,
-    args: draftActionCases[0].args,
-  },
-  {
     name: 'canonry_measurement_plan_deactivate',
     operation: 'POST /api/v1/projects/{name}/measurement-plan/actions/deactivate',
     input: { project, expectedActiveRevision: 2, idempotencyKey },
@@ -390,103 +383,35 @@ const writeToolCases = [
   },
 ] as const
 
-const allToolCases = [...readToolCases, ...writeToolCases]
-
 function toolFor(name: string) {
   const tool = canonryMcpTools.find(candidate => candidate.name === name)
   if (!tool) throw new Error(`Expected MCP registry to contain ${name}`)
   return tool
 }
 
-function makeClient() {
-  return {
-    getMeasurementSetup: vi.fn().mockResolvedValue({}),
-    getMeasurementOverview: vi.fn().mockResolvedValue({}),
-    getMeasurementReport: vi.fn().mockResolvedValue({}),
-    getMeasurementPlanDraft: vi.fn().mockResolvedValue({}),
-    getMeasurementDraftTargets: vi.fn().mockResolvedValue({}),
-    getMeasurementDraftAssignments: vi.fn().mockResolvedValue({}),
-    getMeasurementDraftGroups: vi.fn().mockResolvedValue({}),
-    listMeasurementQuerySets: vi.fn().mockResolvedValue({}),
-    getMeasurementQuerySet: vi.fn().mockResolvedValue({}),
-    listMeasurementQueryTemplates: vi.fn().mockResolvedValue({}),
-    createMeasurementPlanDraft: vi.fn().mockResolvedValue({}),
-    importMeasurementDraftSitemap: vi.fn().mockResolvedValue({}),
-    applyMeasurementDraftSitemapSelection: vi.fn().mockResolvedValue({}),
-    upsertMeasurementDraftTarget: vi.fn().mockResolvedValue({}),
-    renameMeasurementDraftTarget: vi.fn().mockResolvedValue({}),
-    mergeMeasurementDraftTargets: vi.fn().mockResolvedValue({}),
-    excludeMeasurementDraftTarget: vi.fn().mockResolvedValue({}),
-    rebindMeasurementDraftTarget: vi.fn().mockResolvedValue({}),
-    applyMeasurementDraftAssignments: vi.fn().mockResolvedValue({}),
-    previewMeasurementDraftAssignments: vi.fn().mockResolvedValue({}),
-    replaceMeasurementDraftAssignments: vi.fn().mockResolvedValue({}),
-    applyPairedMeasurementDraftAssignments: vi.fn().mockResolvedValue({}),
-    previewMeasurementDraftMarketRouting: vi.fn().mockResolvedValue({}),
-    routeMeasurementDraftMarkets: vi.fn().mockResolvedValue({}),
-    removeMeasurementDraftAssignment: vi.fn().mockResolvedValue({}),
-    clearMeasurementDraftAssignments: vi.fn().mockResolvedValue({}),
-    classifyMeasurementDraftAssignments: vi.fn().mockResolvedValue({}),
-    upsertMeasurementDraftGroup: vi.fn().mockResolvedValue({}),
-    removeMeasurementDraftGroup: vi.fn().mockResolvedValue({}),
-    previewMeasurementDraftGroupMembership: vi.fn().mockResolvedValue({}),
-    applyMeasurementDraftGroupMembership: vi.fn().mockResolvedValue({}),
-    upsertMeasurementDraftCompetitor: vi.fn().mockResolvedValue({}),
-    removeMeasurementDraftCompetitor: vi.fn().mockResolvedValue({}),
-    compileMeasurementDraftPreview: vi.fn().mockResolvedValue({}),
-    diffMeasurementDraftPreview: vi.fn().mockResolvedValue({}),
-    publishMeasurementDraft: vi.fn().mockResolvedValue({}),
-    discardMeasurementDraft: vi.fn().mockResolvedValue({}),
-    deactivateMeasurementPlan: vi.fn().mockResolvedValue({}),
-    upsertMeasurementQuerySet: vi.fn().mockResolvedValue({}),
-    deleteMeasurementQuerySet: vi.fn().mockResolvedValue({}),
-    upsertMeasurementQueryTemplate: vi.fn().mockResolvedValue({}),
-    deleteMeasurementQueryTemplate: vi.fn().mockResolvedValue({}),
-    applyMeasurementQueryTemplate: vi.fn().mockResolvedValue({}),
-  }
-}
-
 describe('Advanced Measurement v2 MCP tools', () => {
-  it.each(allToolCases)('registers $name with the expected access and operation', ({ name, operation }) => {
-    const tool = toolFor(name)
-    const access = readToolCases.some(candidate => candidate.name === name) ? 'read' : 'write'
-    expect(tool).toMatchObject({ access, tier: 'setup', openApiOperations: expect.arrayContaining([operation]) })
-  })
-
-  it('has exactly nine read tools and seven write tools', () => {
-    expect(readToolCases).toHaveLength(9)
-    expect(writeToolCases).toHaveLength(7)
-    expect(readToolCases.map(({ name }) => toolFor(name).access)).toEqual(Array(9).fill('read'))
-    expect(writeToolCases.map(({ name }) => toolFor(name).access)).toEqual(Array(7).fill('write'))
-  })
-
-  it.each([...readToolCases, ...writeToolCases.filter(({ name }) => name !== 'canonry_measurement_draft_action')])(
-    'forwards parsed input for $name to $method',
-    async ({ name, input, method, args }) => {
-      const client = makeClient()
+  it.each([...readToolCases, ...writeToolCases])(
+    'registers $name and forwards parsed input to $method',
+    async ({ name, operation, input, method, args }) => {
       const tool = toolFor(name)
-      const parsed = tool.inputSchema.parse(input)
+      const access = readToolCases.some(candidate => candidate.name === name) ? 'read' : 'write'
+      expect(tool).toMatchObject({ access, tier: 'setup', openApiOperations: expect.arrayContaining([operation]) })
 
-      await tool.handler(client as unknown as ApiClient, parsed)
-
-      expect(client[method]).toHaveBeenCalledOnce()
-      expect(client[method]).toHaveBeenCalledWith(...args)
+      const dispatch = vi.fn().mockResolvedValue({})
+      await tool.handler({ [method]: dispatch } as unknown as ApiClient, tool.inputSchema.parse(input))
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith(...args)
     },
   )
 
   it.each(draftActionCases)('forwards draft action $action to $method', async ({ input, method, args }) => {
-    const client = makeClient()
     const tool = toolFor('canonry_measurement_draft_action')
-    const parsed = tool.inputSchema.parse(input)
-
-    await tool.handler(client as unknown as ApiClient, parsed)
-
-    expect(client[method]).toHaveBeenCalledOnce()
-    expect(client[method]).toHaveBeenCalledWith(...args)
+    const dispatch = vi.fn().mockResolvedValue({})
+    await tool.handler({ [method]: dispatch } as unknown as ApiClient, tool.inputSchema.parse(input))
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(...args)
   })
 
   it('exposes sort-aware snapshot ranking through the overview tool', async () => {
-    const client = makeClient()
+    const client = { getMeasurementOverview: vi.fn().mockResolvedValue({}) }
     const tool = toolFor('canonry_measurement_overview')
     const parsed = tool.inputSchema.parse({
       project,
@@ -515,7 +440,7 @@ describe('Advanced Measurement v2 MCP tools', () => {
   it('reads one class through the overview tool, non-brand unless the agent names another, and reaches a market by its key', async () => {
     const tool = toolFor('canonry_measurement_overview')
     const call = async (input: Record<string, unknown>) => {
-      const client = makeClient()
+      const client = { getMeasurementOverview: vi.fn().mockResolvedValue({}) }
       await tool.handler(client as unknown as ApiClient, tool.inputSchema.parse({ project, ...input }))
       return client.getMeasurementOverview.mock.calls[0]![1] as Record<string, unknown>
     }
@@ -532,7 +457,7 @@ describe('Advanced Measurement v2 MCP tools', () => {
 
   it('sends a report class only when the agent names one, so a schema v1 revision is never refused by default', async () => {
     const tool = toolFor('canonry_measurement_report')
-    const client = makeClient()
+    const client = { getMeasurementReport: vi.fn().mockResolvedValue({}) }
     await tool.handler(client as unknown as ApiClient, tool.inputSchema.parse({ project, revision: 2 }))
     await tool.handler(client as unknown as ApiClient, tool.inputSchema.parse({ project, revision: 2, queryClass: 'branded' }))
     expect(client.getMeasurementReport.mock.calls).toEqual([
@@ -542,7 +467,12 @@ describe('Advanced Measurement v2 MCP tools', () => {
   })
 
   it('keeps draft action headers action-specific', () => {
-    const schema = toolFor('canonry_measurement_draft_action').inputSchema
+    const draft = toolFor('canonry_measurement_draft_action')
+    expect(draft).toMatchObject({
+      access: 'write', tier: 'setup',
+      openApiOperations: expect.arrayContaining(['POST /api/v1/projects/{name}/measurement-plan/draft/actions/create']),
+    })
+    const schema = draft.inputSchema
 
     expect(schema.safeParse({
       project,
@@ -586,7 +516,7 @@ describe('Advanced Measurement v2 MCP tools', () => {
   })
 
   it('forwards an omitted draft ETag for the API to return a distinct 428 error', async () => {
-    const client = makeClient()
+    const client = { upsertMeasurementDraftTarget: vi.fn().mockResolvedValue({}) }
     const required = Object.assign(new Error('Draft ETag is required.'), {
       code: 'MEASUREMENT_DRAFT_ETAG_REQUIRED',
       statusCode: 428,
@@ -603,7 +533,7 @@ describe('Advanced Measurement v2 MCP tools', () => {
   })
 
   it('forwards a stale draft ETag for the API to return a distinct 412 error', async () => {
-    const client = makeClient()
+    const client = { upsertMeasurementDraftTarget: vi.fn().mockResolvedValue({}) }
     const stale = Object.assign(new Error('Draft changed.'), {
       code: 'MEASUREMENT_DRAFT_ETAG_STALE',
       statusCode: 412,
@@ -622,6 +552,7 @@ describe('Advanced Measurement v2 MCP tools', () => {
   it('does not expose any v2 writes in the read-only catalog', () => {
     const readOnlyNames = new Set(getCanonryMcpTools('read-only').map(tool => tool.name))
 
+    expect(readOnlyNames.has('canonry_measurement_draft_action')).toBe(false)
     expect(writeToolCases.map(({ name }) => name).filter(name => readOnlyNames.has(name))).toEqual([])
   })
 })

@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { aggregateSentiment, sentimentEvidencePageSchema, sentimentSummarySchema, type SentimentOutcome } from '@canonry/canonry-contracts'
 import { sentimentFixtureSummary } from '../../contracts/test/fixtures/sentiment.js'
@@ -6,19 +7,23 @@ import { CRITICIZED_PROPERTIES_TITLE } from '../src/commands/sentiment.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 import { CliError, printCliError } from '../src/cli-error.js'
 
-const client = vi.hoisted(() => ({
+const client = {
   getSentiment: vi.fn(), getSentimentSettings: vi.fn(), configureSentiment: vi.fn(), getSentimentEvidence: vi.fn(),
   compareSentiment: vi.fn(), previewSentimentBackfill: vi.fn(), submitSentimentBackfill: vi.fn(), listSentimentJobs: vi.fn(), getSentimentJob: vi.fn(),
-}))
-vi.mock('../src/client.js', () => ({ createApiClient: () => client }))
+}
+mockApiClient(() => client)
 afterEach(() => vi.restoreAllMocks())
 
 async function invoke(argv: string[], data: unknown, method: keyof typeof client, format: 'json' | 'jsonl' | 'text' = 'json') {
   client[method].mockResolvedValue(data)
   const log = vi.spyOn(console, 'log').mockImplementation(() => {})
   log.mockClear()
-  await dispatchRegisteredCommand(['sentiment', ...argv], format, SENTIMENT_CLI_COMMANDS)
-  return log.mock.calls.map(call => call.join(' ')).join('\n')
+  try {
+    await dispatchRegisteredCommand(['sentiment', ...argv], format, SENTIMENT_CLI_COMMANDS)
+    return log.mock.calls.map(call => call.join(' ')).join('\n')
+  } finally {
+    log.mockRestore()
+  }
 }
 
 /** A branded property breakdown row aggregated from exact outcomes, as the server builds it. */
@@ -219,7 +224,6 @@ describe('sentiment CLI transport contract', () => {
   })
   it('only prints No evaluative answers for a completed zero-judgment selection', async () => {
     for (const state of ['complete', 'processing', 'canceled'] as const) {
-      vi.restoreAllMocks()
       const data = { ...sentimentFixtureSummary, state, coverage: { ...sentimentFixtureSummary.coverage, judged: 0 } }
       expect((await invoke(['demo'], data, 'getSentiment', 'text')).includes('No evaluative answers')).toBe(state === 'complete')
     }

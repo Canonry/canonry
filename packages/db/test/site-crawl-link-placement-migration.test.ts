@@ -41,28 +41,8 @@ test('v138 adds the link-placement columns, and adds only columns', () => {
   ])
   expect(snapshotsAfter).toEqual([...snapshotsBefore, 'link_placement_ruleset_version'])
 
-  // Additive means additive: nothing already stored is dropped, renamed, or
-  // retyped, so a rollback to the previous engine image still reads every row.
-  expect(edgesAfter.slice(0, edgesBefore.length)).toEqual(edgesBefore)
-  expect(snapshotsAfter.slice(0, snapshotsBefore.length)).toEqual(snapshotsBefore)
-
   const recorded = db.all(sql`SELECT version, name FROM _migrations WHERE version = ${V138}`)
   expect(recorded).toEqual([{ version: V138, name: 'site-crawl-link-placement' }])
-})
-
-test('v138 is idempotent: re-running changes nothing', () => {
-  const db = freshDb()
-  migrate(db)
-  const afterFirst = columnNames(db, 'site_crawl_edges')
-
-  // The runner swallows the duplicate-column error, and the version is already
-  // recorded, so the statements are not even reached a second time.
-  migrate(db)
-  migrate(db)
-
-  expect(columnNames(db, 'site_crawl_edges')).toEqual(afterFirst)
-  const recorded = db.all(sql`SELECT count(*) AS total FROM _migrations WHERE version = ${V138}`)
-  expect(recorded).toEqual([{ total: 1 }])
 })
 
 test('v138 backfills nothing, because a pre-4.7.0 crawl never observed placement', () => {

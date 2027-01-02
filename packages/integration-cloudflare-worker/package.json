@@ -18,6 +18,10 @@
   },
   "dependencies": {
     "@canonry/canonry-contracts": "workspace:*",
-    "@canonry/canonry-integration-traffic": "workspace:*"
+    "@canonry/canonry-integration-traffic": "workspace:*",
+    "esbuild": "0.28.2",
+    "http-message-sig": "0.4.0",
+    "structured-headers": "2.1.1",
+    "web-bot-auth": "0.3.0"
   }
 }

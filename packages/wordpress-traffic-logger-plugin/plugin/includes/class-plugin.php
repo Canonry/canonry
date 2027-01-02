@@ -23,7 +23,7 @@ declare(strict_types=1);
 namespace Canonry\TrafficLogger;
 
 final class Plugin {
-    public const VERSION = '1.2.0';
+    public const VERSION = '1.2.1';
 
     // Schema 2 (plugin 0.3.0) replaced the per-site IP hash with the raw
     // client IP. Schema 3 (plugin 1.1.1) removes the retired browser-beacon
@@ -225,7 +225,10 @@ final class Plugin {
      * fall back to RETENTION_DEFAULT.
      */
     public static function retentionDays(): int {
-        $raw = get_option(self::RETENTION_OPTION, null);
+        return self::normalizeRetention(get_option(self::RETENTION_OPTION, null));
+    }
+
+    public static function normalizeRetention($raw): int {
         if ($raw === null || $raw === '' || !is_numeric($raw)) {
             return self::RETENTION_DEFAULT;
         }

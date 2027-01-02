@@ -20,7 +20,8 @@ export interface AnswerServiceHttpRequest {
   method: 'POST' | 'GET'
   /** Path under the descriptor's fixed base URL, starting with `/`. */
   path: string
-  body?: Record<string, unknown>
+  /** A JSON object, or a JSON array for a vendor that takes a list of tasks. */
+  body?: Record<string, unknown> | readonly Record<string, unknown>[]
   /** Extra non-secret headers (an API version, an accept type). Auth is added by the factory. */
   headers?: Readonly<Record<string, string>>
 }
@@ -94,6 +95,13 @@ export interface AnswerServiceDefinition {
   isTerminalEvent?: (event: SseEvent) => boolean
   /** The vendor's error message from an error body, for the failure text. */
   errorMessage?: (body: unknown) => string | null
+  /** Why a key check answered with HTTP 200 still refused the account, for a vendor that reports refusals that way. */
+  keyCheckProblem?: (body: unknown) => string | null
+  /**
+   * Whether an HTTP error status means that the engine refused the query, not
+   * that the service failed. The call then throws `PromptRefusedError`.
+   */
+  isPromptRefusal?: (status: number) => boolean
   /**
    * Job-based profiles (submit, then poll). Typed now so a job service fits
    * without redesign; the shared factory refuses `execution: 'job'` until the

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { calendarRecurrenceSchema } from './schedule.js'
+import { hasOneScheduleTiming, oneScheduleTimingMessage } from './schedule-timing.js'
 import { providerModelsSchema, providerNameSchema, locationContextSchema, type LocationContext } from './provider.js'
 import { notificationEventSchema } from './notification.js'
 import {
@@ -40,12 +41,6 @@ const configScheduleObjectSchema = z.object({
    */
   enabled: z.boolean().optional(),
 })
-
-function hasOneScheduleTiming(schedule: { preset?: string; cron?: string; recurrence?: unknown }): boolean {
-  return [schedule.preset, schedule.cron, schedule.recurrence].filter(value => value !== undefined).length === 1
-}
-
-const oneScheduleTimingMessage = { message: 'Exactly one of "preset", "cron", or "recurrence" must be provided' }
 
 export const configScheduleSchema = configScheduleObjectSchema
   .refine(hasOneScheduleTiming, oneScheduleTimingMessage)

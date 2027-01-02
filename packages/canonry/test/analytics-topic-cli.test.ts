@@ -1,11 +1,10 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrandMetricsDto } from '@canonry/canonry-contracts'
 
 const mockGetAnalyticsMetrics = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ getAnalyticsMetrics: mockGetAnalyticsMetrics }),
-}))
+mockApiClient(() => ({ getAnalyticsMetrics: mockGetAnalyticsMetrics }))
 
 const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
 const { OPERATOR_CLI_COMMANDS } = await import('../src/cli-commands/operator.js')

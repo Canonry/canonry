@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
-import { and, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNotNull, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core'
 import { addLikelyFakeAgentHits, correctBackgroundCallJourneys, mergeSplitJourneyVisitors, repairAiReferralArrivalsOnStartup, writeUnrecognizedAgentBuckets, type BackgroundCallJourneyCorrection, type SplitVisitorMerge } from '@canonry/canonry-api-routes'
 import {
@@ -14,6 +14,7 @@ import {
   TrafficSourceTypes,
   UNRECORDED_TRAFFIC_PATH,
   VerificationStatuses,
+  WEB_BOT_AUTH_MANIFEST_PREFIX,
   type NormalizedTrafficRequest,
 } from '@canonry/canonry-contracts'
 import type { DatabaseClient, RawEventSampleEventType } from '@canonry/canonry-db'
@@ -80,6 +81,9 @@ export const TRAFFIC_RECLASSIFY_START_DELAY_MS = 30_000
 const HOUR_MS = 3_600_000
 /** Every rule id this version defines. */
 const RULE_IDS: ReadonlySet<string> = new Set(DEFAULT_AI_CRAWLER_RULES.map(rule => rule.id))
+const SIGNATURE_ONLY_BROWSERS = new Set(DEFAULT_AI_CRAWLER_RULES
+  .filter(rule => rule.browser && rule.signatureAgent && rule.userAgentPatterns.length === 0)
+  .map(rule => rule.id))
 /**
  * The browser-agent request rules stored AI user fetch counts follow
  * (`countsAsAiUserFetchHit`). Each completed pass records them in its state,
@@ -88,7 +92,9 @@ const RULE_IDS: ReadonlySet<string> = new Set(DEFAULT_AI_CRAWLER_RULES.map(rule 
  */
 const BROWSER_AGENT_REQUEST_RULES = {
   version: BROWSER_AGENT_REQUEST_RULES_VERSION,
-  botIds: sortedUnique(BROWSER_AGENT_BOT_IDS),
+  // Only UA rules can change which previously stored hits were page loads.
+  // Adding a signature-only browser must not reset existing agents' trends.
+  botIds: sortedUnique(BROWSER_AGENT_BOT_IDS.filter(id => !SIGNATURE_ONLY_BROWSERS.has(id))),
 }
 const BROWSER_AGENT_REQUEST_RULES_KEY = 'browserAgentRequestRules'
 
@@ -249,8 +255,8 @@ export function trafficClassificationFingerprint(): string {
   })).digest('hex')
 }
 
-// Classification reads a request's user agent, path and address, never its
-// time. Stored traffic keeps no address, so no replay can verify an IP.
+// Stored traffic keeps neither addresses nor raw signatures. Replay can
+// classify user agents but cannot establish new operator verification.
 const STORED_REQUEST_TIME = new Date(0).toISOString()
 
 function probeRequest(userAgent: string, path: string): NormalizedTrafficRequest {
@@ -750,6 +756,11 @@ function rekeyCrawlerHour(tx: Tx, key: HourlyKey, userAgent: string, rekey: Craw
   // the sampled user agent with today's, since.
   const row = tx.select().from(table).where(hourlyRow(table, key)).get()
   if (!row || row.sampledUserAgent !== userAgent) return
+  // A Web Bot Auth signer owns the identity even when the UA names a
+  // different crawler. Never re-key a signed hour from that sampled UA.
+  const manifests = crawlerVerificationManifestsHourly
+  if (row.verificationStatus === VerificationStatuses.verified && tx.select({ id: manifests.manifestId }).from(manifests)
+    .where(and(hourlyRow(manifests, row), like(manifests.manifestId, `${WEB_BOT_AUTH_MANIFEST_PREFIX}%`))).get()) return
   let move: { kind: 'self' }
     | { kind: 'crawler', to: ClassifiedCrawler, keepVerification: boolean }
     | { kind: 'user-fetch', verdict: Extract<Verdict, { kind: 'user-fetch' }> }
@@ -843,8 +854,8 @@ function rekeyCrawlerHour(tx: Tx, key: HourlyKey, userAgent: string, rekey: Craw
  * back to the unrecognized agents under the name ingest gives it, or stays
  * where it is when ingest names nothing (a static file). A row moves whole, by
  * its one sampled user agent, and stays verified only on a move between two
- * rules that check the same published list. Crawler samples are relabeled the
- * same way.
+ * rules that check the same published list. A signed identity is independent
+ * of its user agent, so its hours and samples always stay put.
  *
  * Hours stay as they are when they keep no sampled user agent, or sit under a
  * bot id this version defines no rule for: a newer release wrote them, and
@@ -951,6 +962,8 @@ type SampleRelabel =
 function crawlerSampleRelabel(details: Record<string, unknown>, sample: { userAgent: string, pathNormalized: string }, rekey: CrawlerMove, ctx: PassContext): SampleRelabel | null {
   const label = asRecord(details.crawler)
   if (!label) return null
+  const manifestId = asRecord(label.verificationManifest)?.id
+  if (typeof manifestId === 'string' && manifestId.startsWith(WEB_BOT_AUTH_MANIFEST_PREFIX)) return null
   const keepsVerification = rekey.kind === 'crawler' && rulesShareVerificationList(String(label.botId), rekey.to.botId)
   if (label.verificationStatus === VerificationStatuses.verified && !keepsVerification && !ctx.allowVerificationLoss) return null
   switch (rekey.kind) {

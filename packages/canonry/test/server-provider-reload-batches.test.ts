@@ -4,7 +4,8 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stringify } from 'yaml'
-import { auditLog, createClient, migrate, projects, providerBatches, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, projects, providerBatches, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { ProviderBatchStatuses, ProviderDispatchModes, RunKinds, RunStatuses, type ProviderBatchStatus, type SettingsDto } from '@canonry/canonry-contracts'
 import { claudeAdapter } from '@canonry/canonry-provider-claude'
 import { createServer } from '../src/server.js'
@@ -49,8 +50,7 @@ beforeEach(() => {
     apiUrl: 'http://localhost:4100', database: path.join(directory, 'data.db'), apiKey: 'cnry_pending_batch_fixture',
     agent: { mode: 'disabled' }, providers: { claude: { apiKey: 'original-batch-key', model: 'claude-sonnet-4-20250514', batch: { enabled: true } } },
   }
-  db = createClient(config.database)
-  migrate(db)
+  db = createTestDatabase(config.database)
   save(config.providers)
   vi.spyOn(claudeAdapter, 'listModels').mockResolvedValue([])
 })

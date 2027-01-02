@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { stringify } from 'yaml'
 import type { CanonryConfig, WebAnalyticsConnectionConfigEntry } from '../src/config.js'
 import { createWebAnalyticsCredentialStore } from '../src/web-analytics-config.js'
 
@@ -64,5 +68,24 @@ describe('createWebAnalyticsCredentialStore', () => {
     state.failWrites = true
     expect(() => store.delete('project-1', 'amplitude')).toThrow('config.yaml could not be written')
     expect(store.list('project-1').map(entry => entry.credentials.apiKey)).toEqual(['account-a'])
+  })
+
+  it('still knows a project is connected once the config file is edited or broken under the running server', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'canonry-web-analytics-'))
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+    const path = join(folder, 'config.yaml')
+    const file = (...connections: WebAnalyticsConnectionConfigEntry[]) => ({ apiUrl: 'http://127.0.0.1:4100', database: ':memory:', apiKey: 'cnry_test', webAnalytics: { connections } })
+    writeFileSync(path, stringify(file(connection('account-a'))))
+    const store = createWebAnalyticsCredentialStore(file(connection('account-a')), () => undefined, path)
+    // Another process connected a second project in the file.
+    const other = { ...connection('account-c'), projectId: 'project-2' }
+    writeFileSync(path, stringify(file(connection('account-a'), other)))
+    expect(['project-1', 'project-2', 'project-3'].map(id => store.hasConnection(id))).toEqual([true, true, false])
+
+    for (const [text, refusal] of [[stringify(file(connection('account-b'))), 'connection changed'], [stringify(file()), 'connection changed'], ['webAnalytics: [', 'Cannot read web analytics settings']]) {
+      writeFileSync(path, text!)
+      expect(() => store.list('project-1')).toThrow(refusal)
+      expect([store.hasConnection('project-1'), store.hasConnection('project-3')]).toEqual([true, false])
+    }
   })
 })

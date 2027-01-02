@@ -14,12 +14,14 @@ import {
   isEmbed,
   loginWithApiKey,
   loginWithPassword,
+  openLocalSession,
   setupDashboardPassword,
   setupWithToken,
   setOnAuthExpired,
   signInWithAccount,
   chatGptStartUrl,
   type ApiAccountSession,
+  type ApiSessionState,
 } from '../../api.js'
 import { AccountProvider, type ApiKeyAccess, type SignedInAccount } from '../../contexts/account-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
@@ -33,6 +35,14 @@ import { Button } from '../ui/button.js'
 import { Card, CardContent, CardDescription, CardHeader } from '../ui/card.js'
 
 const SESSION_RECHECK_MS = 60_000
+
+/**
+ * A local session lasts twelve hours. One that ends sooner was taken by another
+ * Canonry server on this machine: browsers share a cookie across ports. Two
+ * dashboards renewing at once would sign each other out without end, so an
+ * early loss waits for the person.
+ */
+const LOCAL_RENEWAL_MIN_AGE_MS = 60 * 60_000
 
 /**
  * The setup card's description. The password signs in from any browser that
@@ -55,7 +65,7 @@ export const SETUP_ROOT_KEY_COPY = {
  * older shared-password screens, which apply only to an install that has no
  * accounts at all — and which the server refuses once any account exists.
  */
-type AuthState = 'checking' | 'ready' | 'setup' | 'login' | 'account-login' | 'api-key-error'
+type AuthState = 'checking' | 'ready' | 'setup' | 'login' | 'account-login' | 'api-key-error' | 'local-signed-out'
 type SharedLoginMethod = 'password' | 'api-key'
 
 /** The access an embedded dashboard has: the Embed proxy's read-only project key. */
@@ -83,6 +93,9 @@ export function AuthGate() {
   // must not retry it.
   const [setupToken] = useState(() => new URLSearchParams(window.location.search).get('token'))
   const setupTokenAttemptedRef = useRef(false)
+  // Whether the last session answer let this browser in without a password.
+  const localAccessRef = useRef(false)
+  const localOpenedAtRef = useRef(0)
   const [setupRootKey, setSetupRootKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -226,6 +239,7 @@ export function AuthGate() {
         }
 
         const session = legacyResult.value
+        localAccessRef.current = session.localAccess === true
         if (session.authenticated && isEmbed()) {
           // An embedded dashboard reaches the engine only through the Embed proxy,
           // which injects a project-scoped read-only key the browser never sees
@@ -243,13 +257,13 @@ export function AuthGate() {
           // no key and no account grants the install's full-access default.
           setApiKeyPending(true)
           void hydrateApiKey('api-key-error', true)
+        } else if (session.localAccess && !setupToken) {
+          void openLocally()
         } else if (session.setupRequired && setupToken && !setupTokenAttemptedRef.current) {
           // A setup link with a one-time token signs in without the password
           // form (#1176). The gate stays on "Connecting…" until the mint
           // answers, then shows the dashboard or the form.
           setupTokenAttemptedRef.current = true
-          setApiKey(null)
-          setApiKeyPending(false)
           void trySetupToken(setupToken)
         } else {
           setApiKey(null)
@@ -292,7 +306,10 @@ export function AuthGate() {
       }
       fetchSession()
         .then((session) => {
-          if (!session.authenticated) {
+          localAccessRef.current = session.localAccess === true
+          if (!session.authenticated && session.localAccess) {
+            renewLocally()
+          } else if (!session.authenticated) {
             setSessionExpired(true)
             setApiKey(null)
             setAuthState(session.setupRequired ? 'setup' : 'login')
@@ -304,13 +321,32 @@ export function AuthGate() {
         })
     }, SESSION_RECHECK_MS)
 
-    // Immediate auth expiry handler (triggered by apiFetch on 401/403)
-    setOnAuthExpired(() => {
+    const showSignIn = () => {
       setSessionExpired(true)
       setAccount(null)
       setApiKey(null)
       setApiKeyPending(false)
       setAuthState(accountsInUse ? 'account-login' : 'login')
+    }
+    // Immediate auth expiry handler (triggered by apiFetch on 401/403)
+    setOnAuthExpired(() => {
+      if (!localAccessRef.current) {
+        showSignIn()
+        return
+      }
+      // Ask again first: a password or named accounts may have been set since.
+      setAuthState('checking')
+      Promise.all([fetchAccountSession(), fetchSession()])
+        .then(([accounts, session]) => {
+          if (applyAccountSession(accounts)) return
+          localAccessRef.current = session.localAccess === true
+          if (!session.localAccess) showSignIn()
+          // A session the server still calls valid is not renewed, so a refused key cannot loop.
+          else if (session.authenticated) setAuthState('local-signed-out')
+          else renewLocally()
+        })
+        // There is no password to ask for, so offer another try.
+        .catch(() => { setAuthState('local-signed-out') })
     })
 
     return () => {
@@ -319,48 +355,59 @@ export function AuthGate() {
     }
   }, [authState, accountsInUse, explicitBrowserApiKey])
 
-  // Mint the session with the first-run setup token from the URL, if one was
-  // printed there (#1176). Success signs in like a completed password setup;
-  // failure falls back to the password form, which stays the way in.
-  const trySetupToken = async (token: string) => {
-     const stripTokenFromUrl = () => {
-       const url = new URL(window.location.href)
-       url.searchParams.delete('token')
-       window.history.replaceState(null, '', url)
-     }
-     try {
-       const session = await setupWithToken(token)
-       if (!session.authenticated) {
-         throw new Error('Setup failed')
-       }
-       stripTokenFromUrl()
-       setSessionExpired(false)
-       setApiKey(null)
-       setApiKeyPending(true)
-       setAuthState('checking')
-       try {
-         const currentApiKey = await fetchCurrentApiKey()
-         setApiKey(currentApiKey)
-         setApiKeyPending(false)
-         setAuthState('ready')
-       } catch (err) {
-         // Stay fail-closed. The existing retry reloads the authenticated
-         // session and verifies access without creating another password.
-         setError(err instanceof Error ? err.message : 'Could not verify API key access')
-         setAuthState('api-key-error')
-       }
-     } catch (err) {
-       // The link is spent, expired, or not usable from here. The password
-       // form is still the way in; say so instead of failing the page.
-       stripTokenFromUrl()
-       setError(err instanceof ApiError && err.statusCode === 401
-         ? 'This setup link has already been used or is no longer valid. Create a dashboard password to continue.'
-         : err instanceof Error ? err.message : 'Setup failed')
-       setApiKey(null)
-       setApiKeyPending(false)
-       setAuthState('setup')
-     }
-   }
+  // Sign in without the password form, then verify access as every other
+  // sign-in does. When the server refuses, the form is still the way in.
+  const signInWithoutPassword = async (mint: () => Promise<ApiSessionState>, onRefused: (err: unknown) => void) => {
+    setAuthState('checking')
+    setApiKey(null)
+    try {
+      const session = await mint()
+      if (!session.authenticated) throw new Error('Setup failed')
+    } catch (err) {
+      setApiKeyPending(false)
+      onRefused(err)
+      return
+    }
+    setSessionExpired(false)
+    setApiKeyPending(true)
+    try {
+      setApiKey(await fetchCurrentApiKey())
+      setApiKeyPending(false)
+      setAuthState('ready')
+    } catch (err) {
+      // Stay fail-closed. The existing retry reloads the authenticated
+      // session and verifies access.
+      setError(err instanceof Error ? err.message : 'Could not verify API key access')
+      setAuthState('api-key-error')
+    }
+  }
+
+  // The dashboard on this computer, while no password is set.
+  const openLocally = () => {
+    localOpenedAtRef.current = Date.now()
+    return signInWithoutPassword(openLocalSession, err => {
+      setError(err instanceof Error ? err.message : 'Setup failed')
+      setAuthState('setup')
+    })
+  }
+
+  const renewLocally = () => {
+    if (Date.now() - localOpenedAtRef.current < LOCAL_RENEWAL_MIN_AGE_MS) setAuthState('local-signed-out')
+    else void openLocally()
+  }
+
+  // The first-run setup token from the URL, if one was printed there (#1176).
+  const trySetupToken = (token: string) => signInWithoutPassword(() => setupWithToken(token), err => {
+    // A used or old link still opens the dashboard where no password is needed.
+    if (localAccessRef.current) {
+      void openLocally()
+      return
+    }
+    setError(err instanceof ApiError && err.statusCode === 401
+      ? 'This setup link has already been used or is no longer valid. Create a dashboard password to continue.'
+      : err instanceof Error ? err.message : 'Setup failed')
+    setAuthState('setup')
+  })
 
   const handleSetup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -589,6 +636,16 @@ export function AuthGate() {
                 >
                   Try again
                 </Button>
+              </CardContent>
+            </>
+          ) : authState === 'local-signed-out' ? (
+            <>
+              <CardHeader>
+                <h1 className="text-heading-24 text-primary">You were signed out</h1>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <p className="supporting-copy">Another Canonry dashboard may be open in this browser.</p>
+                <Button type="button" className="w-full" onClick={() => { void openLocally() }}>Open dashboard</Button>
               </CardContent>
             </>
           ) : authState === 'account-login' ? (

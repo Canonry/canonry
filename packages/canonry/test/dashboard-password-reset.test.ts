@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse, stringify } from 'yaml'
-import { createClient, migrate, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { users } from '@canonry/canonry-db'
 import { DASHBOARD_CLI_COMMANDS } from '../src/cli-commands/dashboard.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 import { clearDashboardPassword, getConfigPath, loadConfig, saveConfigPatch } from '../src/config.js'
@@ -135,8 +136,7 @@ describe('canonry dashboard reset-password', () => {
   }
 
   function createNamedAccount() {
-    const db = createClient(baseConfig().database)
-    migrate(db)
+    const db = createTestDatabase(baseConfig().database)
     db.insert(users).values({
       id: 'user_sam', name: 'Sam', nameKey: 'sam', passwordHash: 'scrypt$1$fixture', role: 'admin',
       createdAt: new Date().toISOString(),
@@ -154,7 +154,7 @@ describe('canonry dashboard reset-password', () => {
       namedAccounts: false,
       nextSteps: [
         expect.stringMatching(/^Restart the server .*old password/),
-        expect.stringMatching(/create the new password right away.*port forwarder/),
+        expect.stringMatching(/set the new password right away.*port forwarder/),
       ],
     })
     expect(onDisk()).toEqual(baseConfig())
@@ -168,7 +168,7 @@ describe('canonry dashboard reset-password', () => {
     expect(lines[0]).toBe(`Dashboard password cleared from ${getConfigPath()}.`)
     expect(lines.slice(1)).toEqual([
       expect.stringMatching(/^Restart the server .*old password/),
-      expect.stringMatching(/create the new password right away.*port forwarder/),
+      expect.stringMatching(/set the new password right away.*port forwarder/),
     ])
   })
 

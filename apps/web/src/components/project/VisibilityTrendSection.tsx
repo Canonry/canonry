@@ -1,5 +1,5 @@
 import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentResolvedSource } from './SentimentSection.js'
-import { CITATION_NOT_MEASURED_REASON, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
+import { CITATION_NOT_MEASURED_REASON, ownValue, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -46,7 +46,7 @@ import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { Disclosure } from '../shared/Disclosure.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { excludedAnswersFlag, formatSweepInstant, type CoverageSignal } from '../../lib/format-helpers.js'
-import { fetchAnalyticsMetrics, isDashboardManagedSweeps } from '../../api.js'
+import { fetchAnalyticsMetrics, isDashboardManagedSweeps, isEmbed } from '../../api.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 import { DataTablePagination, useClientTable } from '../shared/DataTableControls.js'
 import { useVisibilityReportFirstPage } from '../../queries/use-visibility-report-first-page.js'
@@ -56,7 +56,6 @@ import {
   buildSelectedTrendRows,
   citationMeasuredInWindow,
   competitorFrameKey,
-  CITED_KEY,
   formatBucketDateLabel,
   formatBucketDateTick,
   formatBucketDayRange,
@@ -66,8 +65,6 @@ import {
   isPerplexityPreset,
   joinWithAnd,
   latestProviderRate,
-  MENTION_SHARE_KEY,
-  MENTIONED_KEY,
   metricWindowChange,
   modelChangeRows,
   normalizeProviderKey,
@@ -75,6 +72,7 @@ import {
   plottedMetricRates,
   pointQuerySetShift,
   providerCitationNotMeasured,
+  providerDataKey,
   providerDisplayName,
   querySetChanges,
   querySetMovePhrase,
@@ -407,6 +405,11 @@ function QueryProperties({ targetKeys, labels }: { targetKeys: string[]; labels:
   </details>
 }
 
+// Older visibility reports can predate the saved snapshot IDs.
+function sourceSnapshotIds(row: Partial<Pick<VisibilityReportQueryRow, 'sourceSnapshotIds'>>): string[] {
+  return row.sourceSnapshotIds ?? []
+}
+
 function QueryResultGroup({ group, queryClass, advanced, targetLabels, marketHeading, onViewAnswers }: {
   group: VisibilityQueryGroup
   queryClass: 'branded' | 'non-brand' | 'unknown'
@@ -423,7 +426,7 @@ function QueryResultGroup({ group, queryClass, advanced, targetLabels, marketHea
   return <tbody data-query-key={group.queryKey}>
     {marketHeading ? <tr><th colSpan={4} className="border-t border-default py-4 text-left"><h3 className="text-heading-16 text-heading">{marketHeading}</h3></th></tr> : null}
     <tr className="measurement-result-heading"><th scope="rowgroup" colSpan={4}>
-      <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="break-words text-heading-16 text-heading">{group.query}</h3><div className="text-label-14"><SentimentQueryScore showLabel queryId={first.queryId} sourceSnapshotIds={group.rows.flatMap(row => row.sourceSnapshotIds ?? [])} queryClass={queryClass === 'unknown' ? null : queryClass} location={sharedLocation ? first.location : undefined} /></div></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="break-words text-heading-16 text-heading">{group.query}</h3><div className="text-label-14"><SentimentQueryScore showLabel queryId={first.queryId} sourceSnapshotIds={group.rows.flatMap(sourceSnapshotIds)} queryClass={queryClass === 'unknown' ? null : queryClass} location={sharedLocation ? first.location : undefined} /></div></div>
       <div className="flex flex-wrap items-center gap-x-5 text-label-14 text-secondary">
         {advanced && sharedTargets ? <QueryProperties targetKeys={first.targetKeys} labels={targetLabels} /> : null}
         {sharedLocation ? <span>{locationLabel(first.location)}</span> : null}
@@ -435,7 +438,7 @@ function QueryResultGroup({ group, queryClass, advanced, targetLabels, marketHea
         {(!row.model || row.model !== openRouterRouteModel(row.provider)) && <span className="block break-words text-label-14 text-secondary" title={row.model ?? undefined}>{row.model ? (openRouterRouteModel(row.provider) ? formatModelName(row.model) : row.model) : 'Model not recorded'}</span>}
         {advanced && !sharedTargets ? <div className="mt-1 text-label-14 text-secondary"><QueryProperties targetKeys={row.targetKeys} labels={targetLabels} /></div> : null}
         {!sharedLocation ? <span className="mt-1 block text-label-14 text-secondary">{locationLabel(row.location)}</span> : null}
-        <SentimentAnswerOutcome showLabel showSubjects={advanced} queryId={row.queryId} sourceSnapshotIds={row.sourceSnapshotIds ?? []} queryClass={queryClass === 'unknown' ? null : queryClass} provider={row.provider} model={row.model} location={row.location} />
+        <SentimentAnswerOutcome showLabel showSubjects={advanced} queryId={row.queryId} sourceSnapshotIds={sourceSnapshotIds(row)} queryClass={queryClass === 'unknown' ? null : queryClass} provider={row.provider} model={row.model} location={row.location} />
       </td>
       <td><span className="measurement-result-mobile-label" aria-hidden="true">Mentioned</span><QueryResultRate value={row.mentionCoverage} signal="mentioned" singleAnswer={row.answerCount === 1} /></td>
       <td><span className="measurement-result-mobile-label" aria-hidden="true">Cited</span><QueryResultRate value={row.citationCoverage} signal="cited" singleAnswer={row.answerCount === 1} row={row} targetLabels={targetLabels} /></td>
@@ -773,8 +776,9 @@ export function VisibilityReportView({ report, isRefreshing = false, onSelection
       const results = answer.closest<HTMLDetailsElement>('details[data-query-results]')
       if (results) results.open = true
     }
-    answers[0]!.focus({ preventScroll: true })
-    answers[0]!.scrollIntoView?.({ block: 'start' })
+    const first: Pick<HTMLElement, 'focus'> & Partial<Pick<HTMLElement, 'scrollIntoView'>> = answers[0]!
+    first.focus({ preventScroll: true })
+    first.scrollIntoView?.({ block: 'start' })
     focusedQueryKey.current = answerFocusKey
   }, [answerFocusKey, isRefreshing])
   const { selection } = report
@@ -797,7 +801,7 @@ export function VisibilityReportView({ report, isRefreshing = false, onSelection
       trigger.row.provider === answerSelection.provider && trigger.row.model === answerSelection.model
       && trigger.row.location === answerSelection.location
     ))
-    if (matches && trigger?.element.isConnected) trigger.element.focus()
+    if (matches && trigger.element.isConnected) trigger.element.focus()
     else reportElement.current?.querySelector<HTMLElement>(`details[data-query-results="${selectedPopulation.queryClass}"] > summary`)?.focus()
     onSelectionChange({ measurementQueryKey: undefined, measurementAnswer: undefined })
   }
@@ -806,7 +810,7 @@ export function VisibilityReportView({ report, isRefreshing = false, onSelection
     {[selectedPopulation].map(population => {
       const queryGroups = groupVisibilityQueryRows(population.queries.items, selection.scope.kind === 'property' && !selection.market && population.queryClass === 'non-brand' ? new Map(report.scopeOptions.filter(option => option.kind === 'market').map(option => [option.id, option.label])) : undefined)
       const answers = answerPage(population)
-      const answerQuestion = answers.items[0]?.query ?? population.queries.items.find(row => row.queryKey === queryKey)?.query
+      const answerQuestion = answers.items.at(0)?.query ?? population.queries.items.find(row => row.queryKey === queryKey)?.query
       const aggregateScope = selection.mode === 'advanced' && selection.scope.kind !== 'property'
       const classNoun = REPORT_CLASS_NOUN[population.queryClass]
       const comparisonCaption = reportComparisonCaption(population.comparison, displayedSweepAt(selection, population))
@@ -1108,32 +1112,18 @@ function spokenPointChange(change: PointChange): string {
   return change.direction === 'none' ? 'no change over the period' : `${pointChangeWords(change)} over the period`
 }
 
-function isOverallSeries(key: string): boolean {
-  return key === CITED_KEY || key === MENTIONED_KEY || key === MENTION_SHARE_KEY
-}
-
-function seriesLabel(key: string): string {
-  if (key === CITED_KEY) return 'Cited'
-  if (key === MENTIONED_KEY) return 'Mentioned'
-  if (key === MENTION_SHARE_KEY) return 'Mention share'
-  return providerDisplayName(key)
-}
-
-function seriesColor(key: string, index: number): string {
-  if (key === CITED_KEY) return CHART_TONE.positive // emerald
-  if (key === MENTIONED_KEY) return CHART_SERIES_COLORS[1]! // blue
-  if (key === MENTION_SHARE_KEY) return MENTION_SHARE_COLOR
-  return providerSeriesColor(normalizeProviderKey(key), index)
+function seriesColor(metric: MetricChoice, provider: string | null, index: number): string {
+  if (provider !== null) return providerSeriesColor(normalizeProviderKey(provider), index)
+  if (metric === 'cited') return CHART_TONE.positive
+  if (metric === 'mentioned') return CHART_SERIES_COLORS[1]!
+  return MENTION_SHARE_COLOR
 }
 
 type MetricsBucket = BrandMetricsDto['buckets'][number]
-type ProviderMetricBucket = MetricsBucket['byProvider'][string]
 type MentionShareScope = MetricsBucket['mentionShare']['scope']
 
 interface TooltipPayloadItem {
   name?: string | number
-  dataKey?: string | number
-  value?: string | number | null
   color?: string
 }
 
@@ -1155,9 +1145,9 @@ function spokenMetricLabel(metric: MetricChoice, scope: MentionShareScope): stri
 }
 
 /** The title's ⓘ: what each metric counts, in one line apiece. */
-function trendTitleHelp(scope: MentionShareScope): string {
-  return 'Mentioned = share of answers that name you. Cited = share that link to your site. '
-    + `Mention share = your share of tracked-brand mentions in ${scope === 'non-brand' ? 'non-brand answers' : 'all answers'}.`
+function trendTitleHelp(scope?: MentionShareScope): string {
+  const coverage = 'Mentioned = share of answers that name you. Cited = share that link to your site.'
+  return scope ? `${coverage} Mention share = your share of tracked-brand mentions in ${mentionShareScopeLabel(scope)}.` : coverage
 }
 
 /**
@@ -1191,7 +1181,7 @@ function providerMetricCount(
   provider: string,
   metric: Exclude<MetricChoice, 'mentionShare'>,
 ): PointMetric | null {
-  const row = (bucket.byProvider as Record<string, ProviderMetricBucket | undefined>)[provider]
+  const row = ownValue(bucket.byProvider, provider)
   return row ? metricCounts(row, metric) : null
 }
 
@@ -1410,11 +1400,10 @@ function WhatChanged({
   const providers = [...new Set(modelRows.map(row => row.provider))]
     .sort((a, b) => providerDisplayName(a).localeCompare(providerDisplayName(b)))
   for (const provider of providers) {
-    const servedEntry = served[provider] as (typeof served)[string] | undefined
-    const latestServedIds = servedEntry?.latestServedModelIds ?? null
+    const latestServedIds = ownValue(served, provider)?.latestServedModelIds ?? null
     const rows = modelRows.filter(row => row.provider === provider)
     groups.push({
-      key: provider,
+      key: providerDataKey(provider),
       label: providerDisplayName(provider),
       rows: rows.map((row, index) => {
         const notice = noticeRows.get(provider) === row ? pointerNotices.get(provider)!.text : null
@@ -1631,22 +1620,21 @@ function TrendTooltip({
     )
   }
 
-  const items = mode === 'byProvider'
-    ? (payload ?? []).filter(item => item.dataKey !== undefined)
-    : [{ dataKey: metric === 'cited' ? CITED_KEY : MENTIONED_KEY }]
+  const items: TooltipPayloadItem[] = mode === 'byProvider' ? payload ?? [] : [{}]
   return (
     <div className="trend-tooltip">
       {head}
       {items.map((item, index) => {
-        const key = String(item.dataKey ?? item.name ?? '')
+        const provider = mode === 'byProvider' ? String(item.name ?? '') : null
         // The API's rate for this point, not the chart row, which is rounded to the axis.
-        const point = (mode === 'byProvider' ? providerMetricCount(bucket, key, metric) : null) ?? metricCounts(bucket, metric)
-        const color = item.color ?? seriesColor(key, index)
+        const point = provider === null ? metricCounts(bucket, metric) : providerMetricCount(bucket, provider, metric)
+        if (!point) return null
+        const color = item.color ?? seriesColor(metric, provider, index)
         return (
-          <div key={`${key}-${index}`} className="trend-tooltip-block">
+          <div key={provider ?? metric} className="trend-tooltip-block">
             <div className="trend-tooltip-row">
               <span className="trend-tooltip-swatch" style={{ backgroundColor: color }} aria-hidden="true" />
-              <span className="trend-tooltip-name">{seriesLabel(key)}</span>
+              <span className="trend-tooltip-name">{provider === null ? metricLabel(metric) : providerDisplayName(provider)}</span>
               <span className="trend-tooltip-value">{point.rate === null ? CITATION_NOT_MEASURED_TREND_COPY.value : formatPercent(point.rate)}</span>
               <span className="trend-tooltip-count">{pointCountText(point)}</span>
             </div>
@@ -1755,11 +1743,14 @@ export function VisibilityTrendSection({
   queryClassSplit?: boolean
 }) {
   const [window, setWindow] = useState<MetricsWindow>('all')
-  const [metric, setMetric] = useState<MetricChoice>('mentioned')
+  const [selectedMetric, setMetric] = useState<MetricChoice>('mentioned')
+  const embedded = isEmbed()
+  // The metrics API keeps mention share class-specific even on an all-query read.
+  const metric = embedded && selectedMetric === 'mentionShare' ? 'mentioned' : selectedMetric
   const [queryClass, setQueryClass] = useState<QueryClassFilter>('non-brand')
   // Mention share is non-brand by definition, so it reads the unsplit response
   // and the class toggle steps aside, as the series toggle does.
-  const showsClassControl = queryClassSplit && metric !== 'mentionShare'
+  const showsClassControl = !embedded && queryClassSplit && metric !== 'mentionShare'
   const requestedClass: QueryClassFilter = showsClassControl ? queryClass : 'all'
   // Default to the per-engine breakdown: the blended line hides that engines
   // disagree wildly (a brand cited heavily by one engine and ignored by
@@ -1772,6 +1763,9 @@ export function VisibilityTrendSection({
     // The class rides last, so the frame key and revision keep their places.
     queryKey: ['analytics-metrics', projectName, window, metricsFrameKey, analyticsRevision, requestedClass],
     queryFn: () => fetchAnalyticsMetrics(projectName, window, requestedClass),
+    // TanStack's structural sharing copies changed dictionaries by assignment,
+    // dropping a provider named __proto__ on refresh.
+    structuralSharing: false,
     staleTime: STATIC_VISIBILITY_STALE_MS,
   })
   const data = metricsQuery.data ?? null
@@ -1833,7 +1827,7 @@ export function VisibilityTrendSection({
   const buckets = data?.buckets ?? []
   // The top-level scope survives an empty response. Falling back to non-brand
   // here would relabel an empty, unclassifiable project as classifiable.
-  const mentionShareScope: MentionShareScope = buckets[buckets.length - 1]?.mentionShare.scope
+  const mentionShareScope: MentionShareScope = buckets.at(-1)?.mentionShare.scope
     ?? data?.mentionShareScope
     ?? 'pooled'
   // Mention share's scope is shown in the headline too, so a cropped chart
@@ -1841,9 +1835,7 @@ export function VisibilityTrendSection({
   const spokenLabel = spokenMetricLabel(metric, mentionShareScope)
   // The headline is the pooled rate of every answer, which no single engine
   // line matches, so in by-engine mode its dot takes no engine's color.
-  const headlineDotColor = byProviderMode
-    ? CHART_NEUTRAL.textDim
-    : metric === 'cited' ? CHART_TONE.positive : metric === 'mentionShare' ? MENTION_SHARE_COLOR : CHART_SERIES_COLORS[1]!
+  const headlineDotColor = byProviderMode ? CHART_NEUTRAL.textDim : seriesColor(metric, null, 0)
   // The x-axis KEY stays `startDate` (monotonic, and what the setup-change
   // reference lines are positioned by), but the tick a reader sees is resolved
   // back to the bucket's real first sweep. A key that has no bucket gets no
@@ -1878,6 +1870,11 @@ export function VisibilityTrendSection({
   const competitorCount = competitorDomains.length
 
   const trendDetails: ReactNode[] = []
+  if (embedded && !error) {
+    for (const { provider, mismatch } of substitutions) {
+      trendDetails.push(<>{providerDisplayName(provider)} answered with <ModelName state={mismatch.served} />. The check requested <ModelName state={mismatch.configured} />.</>)
+    }
+  }
   if (latestRate !== null && latestPlotted) trendDetails.push(<>Latest point: <strong>{bucketBase(latestPlotted, metric)}</strong></>)
   if (latestPlotted && windowChange !== null && shift && !sameQueries) trendDetails.push(notSameQueriesReason(shift, latestPlotted, basketChanges))
   // One point has no change figure to withhold, but it can still pool sweeps
@@ -1904,14 +1901,14 @@ export function VisibilityTrendSection({
     ...buckets.filter(bucket => basketChangesInBucket(bucket, basketChanges).length > 0).map(bucket => bucket.startDate),
   ])].sort()
 
-  // The figure names its class once. Without the class control the label shows
+  // Outside embeds, the figure names its class once. Without the class control the label shows
   // it ("Mentioned · all queries"), and mention share's label carries its scope;
   // only beside the control, where the label is the bare metric, does the value
   // add the class for a screen reader.
   const readout = latestRate !== null && latestPlotted && (
     <div className="visibility-trend-current">
       <span className="visibility-trend-current-dot" style={{ backgroundColor: headlineDotColor }} aria-hidden="true" />
-      <span className="visibility-trend-current-label">{spokenLabel}{!showsClassControl && metric !== 'mentionShare' ? ` · ${requestedClass} queries` : ''}</span>
+      <span className="visibility-trend-current-label">{spokenLabel}{!embedded && !showsClassControl && metric !== 'mentionShare' ? ` · ${requestedClass} queries` : ''}</span>
       <span className="visibility-trend-current-value">{formatPercent(latestRate)}{showsClassControl ? <span className="sr-only"> · {requestedClass} queries</span> : null}</span>
       {trend?.rows.length === 1 && <InfoTooltip text="This view has one measurement point. A trend needs at least two comparable points." placement="bottom" />}
       {pointChange !== null && (
@@ -1925,7 +1922,7 @@ export function VisibilityTrendSection({
 
   const controls = (
     <div className="visibility-trend-controls">
-      <SegmentedRadioGroup options={METRIC_OPTIONS} value={metric} onChange={setMetric} label="Metric" className="visibility-trend-metric-control" />
+      <SegmentedRadioGroup options={embedded ? METRIC_OPTIONS.filter(option => option.value !== 'mentionShare') : METRIC_OPTIONS} value={metric} onChange={setMetric} label="Metric" className="visibility-trend-metric-control" />
       {metric !== 'mentionShare' && (
         <SegmentedRadioGroup options={MODE_OPTIONS} value={mode} onChange={setMode} label="Series" />
       )}
@@ -1949,6 +1946,7 @@ export function VisibilityTrendSection({
         <p className="text-copy-14 text-secondary">
           {metric === 'mentionShare'
             ? `No answer-text brand mentions for you or tracked competitors in ${mentionShareScopeLabel(mentionShareScope)} in this window yet.`
+            : embedded ? 'No full checks for these queries in this period. Saved answers appear under Query evidence.'
             : requestedClass !== 'all'
               ? `No ${requestedClass} answers in this window.`
               : isDashboardManagedSweeps() ? MANAGED_SWEEPS_COPY : 'Run a check to start tracking citations and mentions over time.'}
@@ -1958,6 +1956,16 @@ export function VisibilityTrendSection({
       // Answers exist, but every one came from an engine without sources:
       // there is no cited point to draw, and a line at 0% would be a miss.
       body = <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED_TREND_COPY.window}</p>
+    } else if (embedded && rows.length === 1 && latestPlotted) {
+      body = <div className="space-y-2 text-copy-14 text-secondary">
+        {byProviderMode && series.length > 0 ? <ul className="flex flex-wrap gap-x-5 gap-y-1">
+          {series.map(provider => {
+            const point = providerMetricCount(latestPlotted, provider, metric)
+            return point && <li key={provider}>{providerDisplayName(provider)} · {spokenPoint(point, metric)}</li>
+          })}
+        </ul> : <p>{bucketBase(latestPlotted, metric)}</p>}
+        <p>This period has one data point. A trend needs two comparable points.</p>
+      </div>
     } else if (byProviderMode && series.length === 0) {
       body = (
         <p className="text-copy-14 text-secondary">
@@ -1983,10 +1991,10 @@ export function VisibilityTrendSection({
                   <li key={key} className="trend-legend-item">
                     <span
                       className="trend-legend-swatch"
-                      style={{ backgroundColor: seriesColor(key, i) }}
+                      style={{ backgroundColor: seriesColor(metric, key, i) }}
                       aria-hidden="true"
                     />
-                    <span className="trend-legend-name">{seriesLabel(key)}</span>
+                    <span className="trend-legend-name">{providerDisplayName(key)}</span>
                     {rate !== null
                       ? <span className="trend-legend-value">{formatPercent(rate)}</span>
                       : metric === 'cited' && providerCitationNotMeasured(data, key) && <span className="trend-legend-value">{CITATION_NOT_MEASURED_TREND_COPY.value}</span>}
@@ -2037,24 +2045,26 @@ export function VisibilityTrendSection({
                     ifOverflow="extendDomain"
                   />
                 ))}
-                {series.map((key, i) => (
-                  <Line
-                    key={key}
+                {series.map((key, i) => {
+                  const color = seriesColor(metric, byProviderMode ? key : null, i)
+                  const dataKey = byProviderMode ? providerDataKey(key) : key
+                  return <Line
+                    key={dataKey}
                     type="monotone"
-                    dataKey={key}
+                    dataKey={dataKey}
                     name={key}
-                    stroke={seriesColor(key, i)}
-                    strokeDasharray={key === MENTION_SHARE_KEY ? '5 4' : undefined}
-                    strokeWidth={isOverallSeries(key) ? 2.5 : 2}
+                    stroke={color}
+                    strokeDasharray={metric === 'mentionShare' ? '5 4' : undefined}
+                    strokeWidth={byProviderMode ? 2 : 2.5}
                     // A solid marker on every run/bucket point so the readings are visible.
-                    dot={key === MENTION_SHARE_KEY
-                      ? { r: 2.75, fill: 'var(--chart-tooltip-bg)', stroke: seriesColor(key, i), strokeWidth: 1.5 }
-                      : { r: 2.5, fill: seriesColor(key, i), strokeWidth: 0 }}
+                    dot={metric === 'mentionShare'
+                      ? { r: 2.75, fill: 'var(--chart-tooltip-bg)', stroke: color, strokeWidth: 1.5 }
+                      : { r: 2.5, fill: color, strokeWidth: 0 }}
                     activeDot={{ r: 4, strokeWidth: 2, stroke: ACTIVE_DOT_RING }}
-                    connectNulls={key !== MENTION_SHARE_KEY}
+                    connectNulls={metric !== 'mentionShare'}
                     isAnimationActive={false}
                   />
-                ))}
+                })}
               </ComposedChart>
             </ResponsiveContainer>
           </div>
@@ -2073,7 +2083,7 @@ export function VisibilityTrendSection({
           {/* A sibling of the heading, so the heading's name stays the title. */}
           <div className="inline-flex items-center">
             <h2 id={titleId} className="av-card-title">AI answers over time</h2>
-            <InfoTooltip text={trendTitleHelp(mentionShareScope)} />
+            <InfoTooltip text={trendTitleHelp(embedded ? undefined : mentionShareScope)} />
           </div>
           {latestPlotted ? <p className="av-card-meta">{formatBucketDateLabel(latestPlotted)}</p> : null}
         </div>
@@ -2106,7 +2116,7 @@ export function VisibilityTrendSection({
             queryName={queryName}
             sweepTimes={sweepTimes}
           />
-          <SubstitutionRows substitutions={substitutions} />
+          {!embedded && <SubstitutionRows substitutions={substitutions} />}
         </>
       ) : null}
     </div>

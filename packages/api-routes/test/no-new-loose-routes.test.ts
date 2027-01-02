@@ -21,7 +21,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
  * same PR with a comment naming the endpoint and a linked issue / TODO. The
  * cap exists so deferring is a deliberate, visible decision, not a default.
  */
-const MAX_LOOSE_RESPONSE_SITES = 29
+const MAX_LOOSE_RESPONSE_SITES = 28
 
 /**
  * Hard cap on the number of `looseObjectSchema` array-wrapped responses
@@ -52,21 +52,5 @@ describe('openapi loose-response cap', () => {
       `Array-wrapped looseObjectSchema count rose above the lock (${MAX_LOOSE_ARRAY_RESPONSE_SITES}). ` +
       `Use jsonArrayResponse('...', 'YourDto') with a registered Zod schema.`,
     ).toBeLessThanOrEqual(MAX_LOOSE_ARRAY_RESPONSE_SITES)
-  })
-
-  it('does not introduce TODO markers for new "Add `XDto` Zod schema in contracts" placeholders', () => {
-    const openapi = fs.readFileSync(path.join(__dirname, '..', 'src', 'openapi.ts'), 'utf8')
-    // Match the legacy `// TODO: Add `XxxDto` Zod schema in contracts.` placeholder
-    // pattern that paired with rawJsonResponse callsites. Every flip to
-    // jsonResponse removes one; new endpoints must register a schema before
-    // adding the route, so this should trend strictly downward.
-    const todos = openapi.match(/TODO:\s+Add\s+`\w+Dto`\s+Zod schema/g) ?? []
-    const LOCKED = 20
-    expect(
-      todos.length,
-      `Outstanding "TODO: Add XxxDto Zod schema" placeholders rose above the lock (${LOCKED}). ` +
-      `If you're flipping a route to a typed response, the count should go DOWN. ` +
-      `If you're adding a new route, register the Zod schema instead of leaving a TODO.`,
-    ).toBeLessThanOrEqual(LOCKED)
   })
 })

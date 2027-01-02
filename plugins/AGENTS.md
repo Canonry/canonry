@@ -63,6 +63,18 @@ Canonical sources for the two agent skills Canonry ships. Both are bundled into 
 
 **Keep both skills in sync with the codebase.** Both are co-equal — the analyst playbook ships alongside the operator playbook in every install.
 
+### Standalone marketplace skills
+
+`skills/marketplace/<name>/SKILL.md` contains optional, independently discoverable
+marketing workflows for repository-based skills installers. Keep these entrypoints
+small, self-contained, and keyword-specific. They use the same CLI or MCP
+connection and link to the canonical operator and analyst guides; they never
+grant access, install the runtime, or add a second copy of a server.
+They are not mirrored into the portable plugin or runtime's two bundled skills.
+Verify discovery with `npx skills add <repo-path> --list` and keep
+`docs/site/skills.md` current. Do not count development-only skills as marketing
+skills. The version rule for changes under `skills/` still applies.
+
 ### Layout
 
 Each skill is a directory tree:

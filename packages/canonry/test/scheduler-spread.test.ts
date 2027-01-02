@@ -1,24 +1,27 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, schedules } from '@canonry/canonry-db'
 
 /**
  * Background syncs start at a fixed offset after their cron minute, so every
  * project's hourly jobs do not hit DNS and Google in the same second. The cron
- * library is stubbed so a test can fire a minute by hand.
+ * library's schedule() is stubbed so a test can fire a minute by hand; the rest
+ * is real, as the scheduler asks it whether a cron can run before scheduling.
  */
 const cron = vi.hoisted(() => ({ tasks: new Map<string, () => void>() }))
-vi.mock('node-cron', () => ({
-  default: {
-    validate: () => true,
-    schedule: (expr: string, fire: () => void) => {
-      cron.tasks.set(`${expr}#${cron.tasks.size}`, fire)
-      return { stop: () => {}, destroy: () => {} }
+vi.mock('node-cron', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node-cron')>()
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      schedule: (expr: string, fire: () => void) => {
+        cron.tasks.set(`${expr}#${cron.tasks.size}`, fire)
+        return { stop: () => {}, destroy: () => {} }
+      },
     },
-  },
-}))
+  }
+})
 
 const { SCHEDULE_SPREAD_MS, Scheduler, scheduleSpreadMs } = await import('../src/scheduler.js')
 
@@ -34,17 +37,15 @@ describe('scheduleSpreadMs', () => {
 })
 
 describe('a spread scheduler', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   const synced: string[] = []
 
   beforeEach(() => {
     vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
     cron.tasks.clear()
     synced.length = 0
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduler-spread-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     const now = new Date().toISOString()
     db.insert(projects).values({
       id: 'proj_1', name: 'spread', displayName: 'Spread', canonicalDomain: 'spread.example',
@@ -58,7 +59,7 @@ describe('a spread scheduler', () => {
 
   afterEach(() => {
     vi.useRealTimers()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   const trafficTick = () => [...cron.tasks.entries()].find(([key]) => key.startsWith('0 * * * *'))![1]
@@ -83,6 +84,27 @@ describe('a spread scheduler', () => {
     expect(synced).toEqual(['spread:src_1'])
     await vi.advanceTimersByTimeAsync(SCHEDULE_SPREAD_MS)
     expect(synced).toEqual(['spread:src_1', 'spread:src_1'])
+  })
+
+  it('keeps a legacy combined refresh ahead of an Ads timer in the following minute', async () => {
+    const now = new Date().toISOString()
+    const legacy = { projectId: 'proj_1', timezone: 'UTC', createdAt: now, updatedAt: now }
+    db.insert(schedules).values([
+      { ...legacy, id: 'bundle', kind: 'data-refresh', cronExpr: '1 * * * *' },
+      { ...legacy, id: 'ads', kind: 'ads-sync', cronExpr: '2 * * * *' },
+    ]).run()
+    const scheduler = new Scheduler(db, {
+      onRunCreated: vi.fn(), onDataRefreshRequested: () => synced.push('combined'), onAdsSyncRequested: () => synced.push('ads'),
+    }, { spreadMs: SCHEDULE_SPREAD_MS })
+    scheduler.start()
+    for (const minute of [1, 2]) {
+      await vi.advanceTimersByTimeAsync(60_000)
+      const tick = [...cron.tasks.entries()].find(([key]) => key.startsWith(`${minute} * * * *#`))![1]
+      tick()
+    }
+    await vi.advanceTimersByTimeAsync(SCHEDULE_SPREAD_MS)
+    scheduler.stop()
+    expect(synced).toEqual(['combined', 'ads'])
   })
 
   it('cancels a waiting start when the scheduler stops', async () => {

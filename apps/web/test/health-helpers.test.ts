@@ -1,3 +1,4 @@
+import { onboardingSystemBlockReason } from '../src/lib/onboarding-telemetry.js'
 import { describe, it, expect } from 'vitest'
 import { buildSystemHealthCards, getLaunchBlockedReason, buildSetupModel, serviceStatusTooltip, systemHealthNeedingAttention } from '../src/lib/health-helpers.js'
 import type { HealthSnapshot, SettingsVm, SetupWizardVm } from '../src/view-models.js'
@@ -18,38 +19,6 @@ function makeSettings(overrides?: Partial<SettingsVm>): SettingsVm {
   } as SettingsVm
 }
 
-describe('getLaunchBlockedReason', () => {
-  it('returns undefined when all systems are healthy', () => {
-    expect(getLaunchBlockedReason(makeHealth(), makeSettings())).toBeUndefined()
-  })
-
-  it('blocks when API is not ok', () => {
-    const health = makeHealth({ apiStatus: { label: 'API', state: 'error', detail: 'unreachable' } })
-    expect(getLaunchBlockedReason(health, makeSettings())).toContain('API')
-  })
-
-  it('blocks when database is not configured', () => {
-    const health = makeHealth({
-      apiStatus: { label: 'API', state: 'ok', detail: 'v1', databaseConfigured: false },
-    })
-    expect(getLaunchBlockedReason(health, makeSettings())).toContain('database')
-  })
-
-  it('blocks when worker is not ok', () => {
-    const health = makeHealth({
-      workerStatus: { label: 'Worker', state: 'error', detail: 'down' },
-    })
-    expect(getLaunchBlockedReason(health, makeSettings())).toContain('worker')
-  })
-
-  it('blocks when no providers are configured', () => {
-    const settings = makeSettings({
-      providerStatuses: [{ name: 'gemini', state: 'needs-config', detail: '' }],
-    })
-    expect(getLaunchBlockedReason(makeHealth(), settings)).toContain('provider')
-  })
-})
-
 describe('serviceStatusTooltip', () => {
   it('combines detail and troubleshooting hint for failed checks', () => {
     expect(serviceStatusTooltip({
@@ -64,54 +33,54 @@ describe('serviceStatusTooltip', () => {
 describe('buildSetupModel', () => {
   const baseModel: SetupWizardVm = {
     healthChecks: [
-      { id: 'api', label: 'API', detail: '', state: 'pending' },
-      { id: 'worker', label: 'Worker', detail: '', state: 'pending' },
-      { id: 'providers', label: 'Providers', detail: '', state: 'pending' },
+      { id: 'api', label: 'API', detail: '', state: 'attention', guidance: '' },
+      { id: 'worker', label: 'Worker', detail: '', state: 'attention', guidance: '' },
+      { id: 'providers', label: 'Providers', detail: '', state: 'attention', guidance: '' },
     ],
+    projectDraft: { name: 'acme', canonicalDomain: 'acme.com', country: 'US', language: 'en' },
+    queryImportState: { mode: 'paste', queryCount: 0, preview: [] },
+    competitorDraft: { domains: [], notes: '' },
     launchState: {
+      ctaLabel: 'Launch',
       enabled: false,
       blockedReason: undefined,
       summary: '',
     },
   }
 
-  it('enables launch when all systems healthy', () => {
-    const result = buildSetupModel(baseModel, makeHealth(), makeSettings())
-    expect(result.launchState.enabled).toBe(true)
-    expect(result.launchState.blockedReason).toBeUndefined()
-  })
-
-  it('disables launch and sets reason when API is down', () => {
-    const health = makeHealth({ apiStatus: { label: 'API', state: 'error', detail: 'down' } })
-    const result = buildSetupModel(baseModel, health, makeSettings())
-    expect(result.launchState.enabled).toBe(false)
-    expect(result.launchState.blockedReason).toContain('API')
-  })
-
-  it('updates health check states from snapshot', () => {
-    const result = buildSetupModel(baseModel, makeHealth(), makeSettings())
-    const apiCheck = result.healthChecks.find(c => c.id === 'api')
-    const workerCheck = result.healthChecks.find(c => c.id === 'worker')
-    expect(apiCheck?.state).toBe('ready')
-    expect(workerCheck?.state).toBe('ready')
-  })
-
-  it('marks provider check as attention when none configured', () => {
-    const settings = makeSettings({
-      providerStatuses: [{ name: 'gemini', state: 'needs-config', detail: '' }],
-    })
-    const result = buildSetupModel(baseModel, makeHealth(), settings)
-    const provCheck = result.healthChecks.find(c => c.id !== 'api' && c.id !== 'worker')
-    expect(provCheck?.state).toBe('attention')
-  })
-
-  it('does not mutate the base model', () => {
-    const original = JSON.stringify(baseModel)
-    buildSetupModel(baseModel, makeHealth(), makeSettings())
-    expect(JSON.stringify(baseModel)).toBe(original)
+  it('gives the wizard and telemetry the same first actionable blocker across every service state', () => {
+    const original = structuredClone(baseModel)
+    const states = [true, false]
+    for (const apiReady of states) for (const databaseConfigured of [...states, undefined]) {
+      for (const workerReady of states) for (const providerReady of states) {
+        const health = makeHealth()
+        health.apiStatus.state = apiReady ? 'ok' : 'error'
+        health.apiStatus.databaseConfigured = databaseConfigured
+        health.workerStatus.state = workerReady ? 'ok' : 'error'
+        const settings = makeSettings()
+        if (!providerReady) settings.providerStatuses[0]!.state = 'needs-config'
+        const first = [
+          { blocked: !apiReady, label: 'API', code: 'api_unavailable' },
+          { blocked: databaseConfigured === false, label: 'database', code: 'database_unavailable' },
+          { blocked: !workerReady, label: 'worker', code: 'worker_unavailable' },
+          { blocked: !providerReady, label: 'provider', code: 'no_provider' },
+        ].find(step => step.blocked)
+        const input = { apiReady, databaseConfigured, workerReady, providerReady }
+        const result = buildSetupModel(baseModel, health, settings)
+        expect(onboardingSystemBlockReason(input)).toBe(first?.code)
+        expect(result.launchState.enabled).toBe(!first)
+        if (first) expect(result.launchState.blockedReason).toContain(first.label)
+        else expect(result.launchState.blockedReason).toBeUndefined()
+        expect(result.healthChecks.map(check => [check.id, check.state])).toEqual([
+          ['api', apiReady ? 'ready' : 'attention'],
+          ['worker', workerReady ? 'ready' : 'attention'],
+          ['providers', providerReady ? 'ready' : 'attention'],
+        ])
+      }
+    }
+    expect(baseModel).toEqual(original)
   })
 })
-
 
 describe('MCP system health', () => {
   it.each([

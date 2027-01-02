@@ -1,5 +1,6 @@
 import { runAgentReadinessAudit } from '@canonry/agent-readiness'
 import {
+  CitationStates,
   determineAnswerMentioned,
   hostMatchesDomain,
   hostOf,
@@ -21,7 +22,6 @@ import {
   validationError,
 } from '@canonry/canonry-contracts'
 import type {
-  GroundingSource,
   SnapshotAccuracy,
   SnapshotAuditDto,
   SnapshotProfileDto,
@@ -31,6 +31,7 @@ import type {
   SnapshotRequestDto,
 } from '@canonry/canonry-contracts'
 import type { ProviderName } from '@canonry/canonry-contracts'
+import { determineCitationState } from './citation-utils.js'
 import { fetchSiteText } from './site-fetch.js'
 import type { RegisteredProvider, ProviderRegistry } from './provider-registry.js'
 import { createLogger } from './logger.js'
@@ -313,7 +314,7 @@ export class SnapshotService {
               model: raw.model,
               mentioned: determineAnswerMentioned(normalized.answerText, [ctx.companyName], answerVisibilityDomains),
               // Search results the answer is not tied to never make a domain cited.
-              cited: citationMeasured && citesTargetDomain(normalized.citedDomains, normalized.groundingSources, ctx.domain),
+              cited: citationMeasured && determineCitationState(normalized, answerVisibilityDomains) === CitationStates.cited,
               describedAccurately: 'unknown' as const,
               accuracyNotes: null,
               incorrectClaims: [],
@@ -709,19 +710,6 @@ function buildFallbackRecommendedActions(audit: SnapshotAuditDto): string[] {
   ]
 
   return uniqueStrings([...weakestFactors, ...defaults]).slice(0, 4)
-}
-
-function citesTargetDomain(citedDomains: string[], groundingSources: GroundingSource[], targetDomain: string): boolean {
-  for (const domain of citedDomains) {
-    if (hostMatchesDomain(domain, targetDomain)) {
-      return true
-    }
-  }
-  for (const source of groundingSources) {
-    if (hostMatchesDomain(source.uri, targetDomain)) return true
-    if (source.title && hostMatchesDomain(source.title, targetDomain)) return true
-  }
-  return false
 }
 
 function extractCompetitorsFromResponse(ctx: {

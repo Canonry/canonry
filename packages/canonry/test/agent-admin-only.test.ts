@@ -9,7 +9,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { createClient, migrate, projects, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, users, type DatabaseClient } from '@canonry/canonry-db'
 import { AppError, describeError } from '@canonry/canonry-contracts'
 import { hashUserPassword, type AuthPrincipal } from '@canonry/canonry-api-routes'
 import { createServer } from '../src/server.js'
@@ -133,8 +134,7 @@ describe('every Aero route carries the administrator gate itself', () => {
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-agent-admin-route-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     const now = new Date().toISOString()
     db.insert(projects).values({
       id: 'proj_acme',
@@ -265,8 +265,7 @@ describe.each([
     vi.stubEnv('CANONRY_RESEARCH_ALLOW_VIEWERS', undefined)
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-agent-admin-server-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     app = await createServer({
       config: {

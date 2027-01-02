@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { AI_REFERRAL_ENGINE_DEFINITIONS, AppError } from '@canonry/canonry-contracts'
 import {
@@ -91,42 +92,60 @@ describe('normalizeWebAnalyticsReport', () => {
     expect(result.dailyTotals).toEqual(totals.map(day => ({ ...day, aiComplete: true })))
   })
 
-  it('keeps the same path on two sites as two pages, each under its bare host', () => {
+  it('merges private referral URLs by bare source while preserving distinct destination hosts', () => {
+    const date = '2026-11-28'
+    const referral = { date, signal: 'referrer' as const, landingPage: '/pricing' }
+    const sources = [
+      ['chatgpt.com/c/abc123?model=x&q=private', 'chatgpt.com'],
+      ['https://chatgpt.com/c/abc123#top', 'chatgpt.com'],
+      ['//chat.openai.com/share/xyz', 'chat.openai.com'],
+      ['www.perplexity.ai:8443/search?q=private', 'www.perplexity.ai'],
+      ['https://user:secret@chatgpt.com/c/abc', 'chatgpt.com'],
+      ['HTTPS://WWW.Perplexity.AI/Search?q=x', 'www.perplexity.ai'],
+      ['gemini.google.com.', 'gemini.google.com'],
+      ['android-app://com.openai.chatgpt/', 'com.openai.chatgpt'],
+      ['claude.ai', 'claude.ai'],
+      ['perplexity_ai', 'perplexity_ai'],
+    ] as const
     const result = normalizeWebAnalyticsReport(amplitudeDescriptor, range, {
-      dailyTotals: [{ date: '2026-11-28', count: 50 }],
+      dailyTotals: [{ date, count: 50 }],
       rows: [
-        { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', landingPage: 'https://www.example.com/pricing', count: 2 },
-        { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', landingPage: 'HTTPS://WWW.EXAMPLE.COM:8443/pricing?plan=pro', count: 1 },
-        { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', landingPage: 'https://shop.example.com/pricing', count: 3 },
-        { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', landingPage: '/pricing', count: 4 },
+        ...sources.map(([source], index) => ({ ...referral, source, landingPage: `/article-${index}`, count: 1 })),
+        { ...referral, source: 'chatgpt.com', landingPage: 'https://www.example.com/pricing', count: 2 },
+        { ...referral, source: 'https://chatgpt.com/c/private', landingPage: 'HTTPS://WWW.EXAMPLE.COM:8443/pricing?plan=pro', count: 1 },
+        { ...referral, source: 'chatgpt.com', landingPage: 'https://shop.example.com/pricing', count: 3 },
+        { ...referral, source: 'chatgpt.com', count: 4 },
       ],
       breakdownCapped: false,
     })
-    expect(result.rows.map(row => [row.host, row.landingPage, row.count])).toEqual([
-      ['', '/pricing', 4],
-      ['shop.example.com', '/pricing', 3],
-      ['www.example.com', '/pricing', 3],
+    expect(result.droppedRows).toBe(0)
+    expect(result.rows).toHaveLength(sources.length + 3)
+    const articles = result.rows.filter(row => row.landingPage !== '/pricing')
+    expect(articles.map(row => [row.landingPage, row.source]).sort()).toEqual(
+      sources.map(([, host], index) => [`/article-${index}`, host]).sort(),
+    )
+    expect(result.rows.filter(row => row.landingPage === '/pricing').map(row => [row.host, row.count])).toEqual([
+      ['', 4], ['shop.example.com', 3], ['www.example.com', 3],
     ])
   })
 
-  it.each([
-    ['a scheme-less URL with a private path and query', 'chatgpt.com/c/abc123?model=x&q=private', 'chatgpt.com'],
-    ['a full URL with a fragment', 'https://chatgpt.com/c/abc123#top', 'chatgpt.com'],
-    ['a protocol-relative URL', '//chat.openai.com/share/xyz', 'chat.openai.com'],
-    ['a port', 'www.perplexity.ai:8443/search?q=private', 'www.perplexity.ai'],
-    ['userinfo', 'https://user:secret@chatgpt.com/c/abc', 'chatgpt.com'],
-    ['upper case', 'HTTPS://WWW.Perplexity.AI/Search?q=x', 'www.perplexity.ai'],
-    ['a trailing dot', 'gemini.google.com.', 'gemini.google.com'],
-    ['an app link', 'android-app://com.openai.chatgpt/', 'com.openai.chatgpt'],
-    ['a bare host', 'claude.ai', 'claude.ai'],
-    ['a campaign tag', 'perplexity_ai', 'perplexity_ai'],
-  ])('stores only the bare host of %s', (_case, source, stored) => {
-    const result = normalizeWebAnalyticsReport(amplitudeDescriptor, range, {
-      dailyTotals: [{ date: '2026-11-28', count: 50 }],
-      rows: [{ date: '2026-11-28', signal: 'referrer', source, landingPage: '/a', count: 1 }],
-      breakdownCapped: false,
-    })
-    expect(result.rows.map(row => row.source)).toEqual([stored])
+  it('keeps the same referral total through combinations of URL decorations', () => {
+    const decoration = fc.tuple(
+      fc.constantFrom('', '//', 'https://', 'HTTPS://'), fc.constantFrom('', 'user:secret@'),
+      fc.constantFrom('chatgpt.com', 'CHATGPT.COM.'), fc.constantFrom('', ':8443'),
+      fc.constantFrom('', '/c/abc', '?q=private', '/share/x#secret'),
+    )
+    fc.assert(fc.property(fc.array(decoration, { minLength: 1, maxLength: 12 }), visits => {
+      const date = '2026-11-28'
+      const result = normalizeWebAnalyticsReport(amplitudeDescriptor, range, {
+        dailyTotals: [{ date, count: visits.length }],
+        rows: visits.map(parts => ({ date, source: parts.join(''), signal: 'referrer', landingPage: '/a', count: 1 })),
+        breakdownCapped: false,
+      })
+      expect(result.rows).toEqual([{
+        date, signal: 'referrer', source: 'chatgpt.com', host: '', landingPage: '/a', count: visits.length, engine: 'chatgpt',
+      }])
+    }), { seed: 4377, numRuns: 20 })
   })
 
   it('leaves a day unmeasured when it reports more AI referrals than total traffic', () => {

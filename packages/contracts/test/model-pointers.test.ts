@@ -579,6 +579,8 @@ describe('buildModelChangeNotice', () => {
   })
 
   it('names the engine the way the surface already labels it, when told to', () => {
+    expect(buildModelChangeNotice({ openai: { changeCount: 0 }, constructor: { changeCount: 0 } })!.text)
+      .toBe('No model updates are on record for ChatGPT and Constructor in this period.')
     const engineName = (provider: string) => (provider === 'openai' ? 'OpenAI' : provider)
     expect(buildModelChangeNotice({ openai: { changeCount: 0 } }, { engineName })!.text)
       .toBe('No model updates are on record for OpenAI in this period.')

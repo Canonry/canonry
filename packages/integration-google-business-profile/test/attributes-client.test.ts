@@ -15,40 +15,15 @@ const CAPTURED_HOTEL_RESPONSE = {
   ],
 }
 
-describe('countAttributes', () => {
-  it('counts the set attributes (getAttributes returns only set ones)', () => {
-    expect(countAttributes([
-      { name: 'attributes/a', valueType: 'BOOL', values: [true], unsetValues: [], uris: [] },
-      { name: 'attributes/b', valueType: 'URL', values: [], unsetValues: [], uris: ['https://x'] },
-    ])).toBe(2)
-    expect(countAttributes([])).toBe(0)
-  })
-})
-
-describe('hashAttributes', () => {
-  it('is stable across attribute order', () => {
-    const a = hashAttributes([
-      { name: 'attributes/a', valueType: 'BOOL', values: [true], unsetValues: [], uris: [] },
-      { name: 'attributes/b', valueType: 'URL', values: [], unsetValues: [], uris: ['https://x'] },
-    ])
-    const b = hashAttributes([
-      { name: 'attributes/b', valueType: 'URL', values: [], unsetValues: [], uris: ['https://x'] },
-      { name: 'attributes/a', valueType: 'BOOL', values: [true], unsetValues: [], uris: [] },
-    ])
-    expect(a).toBe(b)
-  })
-
-  it('changes when a value changes', () => {
-    const a = hashAttributes([{ name: 'attributes/a', valueType: 'BOOL', values: [true], unsetValues: [], uris: [] }])
-    const b = hashAttributes([{ name: 'attributes/a', valueType: 'BOOL', values: [false], unsetValues: [], uris: [] }])
-    expect(a).not.toBe(b)
-  })
-
-  it('changes when an explicit REPEATED_ENUM unset value changes', () => {
-    const a = hashAttributes([{ name: 'attributes/a', valueType: 'REPEATED_ENUM', values: ['cash'], unsetValues: ['check'], uris: [] }])
-    const b = hashAttributes([{ name: 'attributes/a', valueType: 'REPEATED_ENUM', values: ['cash'], unsetValues: ['credit_card'], uris: [] }])
-    expect(a).not.toBe(b)
-  })
+it('ignores attribute order but detects changes in positive and explicitly unset values', () => {
+  const access = { name: 'attributes/access', valueType: 'BOOL', values: [true], unsetValues: [], uris: [] }
+  const payments = { name: 'attributes/payments', valueType: 'REPEATED_ENUM', values: ['cash'], unsetValues: ['check'], uris: [] }
+  const link = { name: 'attributes/url', valueType: 'URL', values: [], unsetValues: [], uris: ['https://example.com/'] }
+  const original = hashAttributes([access, payments, link])
+  expect(hashAttributes([link, access, payments])).toBe(original)
+  expect(hashAttributes([{ ...access, values: [false] }, payments, link])).not.toBe(original)
+  expect(hashAttributes([access, { ...payments, unsetValues: ['credit_card'] }, link])).not.toBe(original)
+  expect(hashAttributes([access, payments, { ...link, uris: ['https://example.com/contact'] }])).not.toBe(original)
 })
 
 describe('getAttributes', () => {
@@ -64,18 +39,12 @@ describe('getAttributes', () => {
   it('normalizes the real BOOL + URL response into flat values/uris', async () => {
     fetchSpy.mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify(CAPTURED_HOTEL_RESPONSE) })
     const out = await getAttributes('tok', 'locations/10000000000000000001')
+    expect(countAttributes(out)).toBe(3)
     expect(out).toEqual([
       { name: 'attributes/welcomes_lgbtq', valueType: 'BOOL', values: [true], unsetValues: [], uris: [] },
       { name: 'attributes/url_text_messaging', valueType: 'URL', values: [], unsetValues: [], uris: ['sms:+13105550123'] },
       { name: 'attributes/url_instagram', valueType: 'URL', values: [], unsetValues: [], uris: ['https://www.instagram.com/harborline.example/'] },
     ])
-  })
-
-  it('calls the Business Information host on the /attributes sub-collection', async () => {
-    fetchSpy.mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ name: 'locations/1/attributes' }) })
-    await getAttributes('tok', 'locations/1')
-    const url = String(fetchSpy.mock.calls[0]![0])
-    expect(url).toBe('https://mybusinessbusinessinformation.googleapis.com/v1/locations/1/attributes')
   })
 
   it('flattens REPEATED_ENUM set/unset values and ENUM values', async () => {
@@ -114,7 +83,10 @@ describe('getAttributes', () => {
 
   it('returns [] when the location has no set attributes', async () => {
     fetchSpy.mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ name: 'locations/1/attributes' }) })
-    expect(await getAttributes('tok', 'locations/1')).toEqual([])
+    const out = await getAttributes('tok', 'locations/1')
+    expect(String(fetchSpy.mock.calls[0]![0])).toBe('https://mybusinessbusinessinformation.googleapis.com/v1/locations/1/attributes')
+    expect(out).toEqual([])
+    expect(countAttributes(out)).toBe(0)
   })
 
   it('returns [] on 404 (no attributes resource for this location)', async () => {

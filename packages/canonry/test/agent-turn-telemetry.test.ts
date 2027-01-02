@@ -1,9 +1,11 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agentProviderCooldowns, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { agentProviderCooldowns, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { agentProvidersResponseDtoSchema, AppError } from '@canonry/canonry-contracts'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
 import { createAssistantMessageEventStream, createProvider, type Api, type AssistantMessage, type Model } from '@earendil-works/pi-ai'
@@ -17,13 +19,9 @@ import type { CanonryConfig } from '../src/config.js'
 // it ended, who started it, the model, and the model calls, tool calls,
 // tokens and cost the turn's own responses reported.
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
-const turnEvents = () => telemetry.trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')
+const turnEvents = () => trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')
 
 /** USD per million tokens, so a turn on this model has a known price. */
 const PRICE = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }
@@ -83,13 +81,11 @@ let scripted: ReturnType<typeof scriptAnthropic>
 let config: CanonryConfig
 
 beforeEach(async () => {
-  telemetry.trackEvent.mockReset()
   // A frozen clock: every turn here takes no time.
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-10-09T12:00:00.000Z'))
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-turn-telemetry-'))
-  db = createClient(path.join(directory, 'data.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'data.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   config = { apiKey: 'test', providers: { claude: { apiKey: 'test' } } } as CanonryConfig
@@ -110,6 +106,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await app?.close()
   scripted.restore()
+  if (db?.$client.open) db.$client.close()
   vi.useRealTimers()
   fs.rmSync(directory, { recursive: true, force: true })
 })
@@ -291,8 +288,7 @@ describe('Aero turn outcome', () => {
     // Reopen the real on-disk database and mount the same public API on a new registry.
     await app.close()
     db.$client.close()
-    db = createClient(path.join(directory, 'data.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(directory, 'data.db'))
     registry = new SessionRegistry({ db, client: {} as ApiClient, config })
     app = Fastify()
     registerAgentRoutes(app, { db, sessionRegistry: registry })

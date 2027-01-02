@@ -1,3 +1,4 @@
+import { waitForState } from './wait-for-state.js'
 import React from 'react'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -180,7 +181,7 @@ test('gives an opted-in viewer the direct query test without exposing discovery 
   const run = screen.getByRole('button', { name: RESEARCH_COPY.runAction }) as HTMLButtonElement
   await waitFor(() => expect(run.disabled).toBe(false))
   fireEvent.click(run)
-  await waitFor(() => expect(requests.some(request => request.method === 'POST')).toBe(true))
+  await waitForState(() => expect(requests.some(request => request.method === 'POST')).toBe(true))
   expect(requests.find(request => request.method === 'POST')?.body).toMatchObject({
     runs: [{ queries: ['Which AEO platform fits an agency?'], location: null }],
   })
@@ -595,7 +596,7 @@ test.each([true, false])('pauses Confirm while a sweep is queued or running (swe
   } else {
     expect(screen.queryByText(sweepActiveMessage)).toBeNull()
     fireEvent.click(confirm)
-    await waitFor(() => expect(commits).toHaveLength(1))
+    await waitForState(() => expect(commits).toHaveLength(1))
   }
 })
 
@@ -1245,7 +1246,7 @@ test.each(['research', 'discovery'] as const)('tracks a selected saved %s result
     body: { expectedWorkspaceVersion: workspaceVersion, additions: [{ input: sourceInput, audience: source === 'research' ? { marketKeys: ['new-york'] } : { targetKeys: ['acme'] }, ...(source === 'research' ? {} : { contexts: [selectedContext] }) }], removals: [] },
   }])
   fireEvent.click(screen.getByRole('button', { name: 'Confirm changes' }))
-  await waitFor(() => expect(writes).toHaveLength(2))
+  await waitForState(() => expect(writes).toHaveLength(2))
   expect(writes[1]).toEqual({
     path: '/api/v1/projects/demo/query-tracking/commit',
     body: { ...(writes[0]!.body as Record<string, unknown>), previewToken, reviewedAt: reviewed.reviewedAt },

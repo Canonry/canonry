@@ -1,14 +1,16 @@
+import type { GA4PropertiesDto, GaConnectResponse } from '@canonry/canonry-contracts'
 import { postApiV1ProjectsByNameSchedulePreview } from '@canonry/canonry-api-client'
 import type { ChatGptModelListDto, ChatGptStatusDto, ProjectPatchRequest } from '@canonry/canonry-contracts'
 import type { SchedulePreviewRequest, SchedulePreviewDto } from '@canonry/canonry-contracts'
 import type { GscReportDto, GscReportParams, GscSiteDto } from '@canonry/canonry-contracts'
 import type { AgentConversation, AgentConversationList, AgentConversationDelete, ProviderCatalogEntryDto, ProviderConnectionSettingsDto, ProviderConnectionTestResultDto, ProviderConnectionsUnavailableDto, ProviderSettingsUpdateRequest, ProviderReloadResponseDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
-import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, RunKinds } from '@canonry/canonry-contracts'
+import { isLoopbackHostname, mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, INTEGRATION_SCHEDULES_HEADER, KNOWN_SCHEDULE_KINDS, RunKinds, SCHEDULE_KINDS_HEADER } from '@canonry/canonry-contracts'
+import { extractApiErrorInfo } from './lib/extract-error-message.js'
 import type { InstalledBuild } from './lib/installed-update.js'
 import type { ProjectOverviewSummaryDto } from '@canonry/canonry-contracts'
 import { recordUiApiResult, trackUiAction } from './lib/ui-telemetry.js'
-import type { ApiKeyDto, CalendarRecurrence, SchedulableRunKind, EmbedClientConfig, ErrorCode, GroundingSource, ProjectOverviewDto, ScheduleDto, NotificationDto, GscCoverageSummaryDto, GscCoverageSnapshotDto, GscPerformanceDailyDto, IndexingRequestResultDto, MetricsWindow, BrandMetricsDto, GA4AiReferralDailyDto, GA4AiReferralHistoryEntry, GA4ChannelBreakdownDto, GA4ChannelBucketDto, GA4SessionHistoryEntry, GA4SocialReferralHistoryEntry, GaTrafficResponse, InsightDto, ResultsExportFormat, CitationVisibilityResponse, BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto, TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse, DiscoveryRunRequest, DiscoverySessionDto, DiscoverySessionDetailDto, DiscoveryPromotePreview, DiscoveryPromoteRequest, DiscoveryPromoteResult, ProjectDto, ProjectCreateRequest, ProjectUpsertRequest, QueryDto, CompetitorDto, LocationContext, GoogleConnectionDto, GoogleOAuthStartResponse, GscUrlInspectionDto, GscDeindexedRowDto, BingUrlInspectionDto, BingCoverageSummaryDto, BingKeywordStatsDto, BingStatusDto, BingConnectResponseDto, BingSetSiteResponseDto, BingSitesResponseDto, BingSubmitSitemapResponseDto, GscSearchDataDto, GscPerformanceResponseDto, GscPerformanceOrderBy, SiteAuditRunRequest, SiteAuditRunResponseDto, GscSitemapDto, GscSitemapListResponseDto, GscSubmitSitemapsResponseDto, GscDiscoverSitemapsResponseDto, OnboardingTelemetryEvent, TelemetryEventAcceptedDto, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
+import type { GoogleSettingsSummaryDto, ApiKeyDto, CalendarRecurrence, SchedulableRunKind, EmbedClientConfig, ErrorCode, GroundingSource, ProjectOverviewDto, ScheduleDto, NotificationDto, GscCoverageSummaryDto, GscCoverageSnapshotDto, GscPerformanceDailyDto, IndexingRequestResultDto, MetricsWindow, BrandMetricsDto, GA4AiReferralDailyDto, GA4AiReferralHistoryEntry, GA4ChannelBreakdownDto, GA4ChannelBucketDto, GA4SessionHistoryEntry, GA4SocialReferralHistoryEntry, GaTrafficResponse, InsightDto, ResultsExportFormat, CitationVisibilityResponse, BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto, TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse, DiscoveryRunRequest, DiscoverySessionDto, DiscoverySessionDetailDto, DiscoveryPromotePreview, DiscoveryPromoteRequest, DiscoveryPromoteResult, ProjectDto, ProjectCreateRequest, ProjectUpsertRequest, QueryDto, CompetitorDto, LocationContext, GoogleConnectionDto, GoogleOAuthStartResponse, GscUrlInspectionDto, GscDeindexedRowDto, BingUrlInspectionDto, BingCoverageSummaryDto, BingKeywordStatsDto, BingStatusDto, BingConnectResponseDto, BingOAuthStartResponse, BingSettingsUpdateRequest, BingSetSiteResponseDto, BingSitesResponseDto, BingSubmitSitemapResponseDto, GscSearchDataDto, GscPerformanceResponseDto, GscPerformanceOrderBy, SiteAuditRunRequest, SiteAuditRunResponseDto, GscSitemapDto, GscSitemapListResponseDto, GscSubmitSitemapsResponseDto, GscDiscoverSitemapsResponseDto, OnboardingTelemetryEvent, TelemetryEventAcceptedDto, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import {
   createClient as createHeyClient,
   // Projects + queries + competitors + locations + runs + apply + settings + telemetry
@@ -65,6 +67,7 @@ import {
   postApiV1ProjectsByNameGoogleConnect,
   getApiV1ProjectsByNameGoogleConnections,
   deleteApiV1ProjectsByNameGoogleConnectionsByType,
+  postApiV1ProjectsByNameGoogleConnectionsByTypeReuse,
   getApiV1ProjectsByNameGoogleProperties,
   putApiV1ProjectsByNameGoogleConnectionsByTypeProperty,
   putApiV1ProjectsByNameGoogleConnectionsByTypeSitemap,
@@ -92,6 +95,7 @@ import {
   postApiV1ProjectsByNameDiscoverSessionsByIdPromote,
   // Bing
   postApiV1ProjectsByNameBingConnect,
+  postApiV1ProjectsByNameBingOauthConnect,
   deleteApiV1ProjectsByNameBingDisconnect,
   getApiV1ProjectsByNameBingStatus,
   getApiV1ProjectsByNameBingSites,
@@ -106,6 +110,7 @@ import {
   getApiV1ProjectsByNameBingPerformance,
   // GA4
   getApiV1ProjectsByNameGaStatus,
+  getApiV1ProjectsByNameGaProperties,
   postApiV1ProjectsByNameGaConnect,
   deleteApiV1ProjectsByNameGaDisconnect,
   postApiV1ProjectsByNameGaSync,
@@ -188,15 +193,12 @@ export class ApiError extends Error {
  * is `undefined`; callers validate the details they expect.
  */
 export function apiErrorDetails(error: unknown): Record<string, unknown> | undefined {
-  if (error instanceof ApiError) return error.details
-  if (typeof error !== 'object' || error === null) return undefined
-  const envelope = (error as { error?: unknown }).error
-  const details = typeof envelope === 'object' && envelope !== null
-    ? (envelope as { details?: unknown }).details
-    : (error as { details?: unknown }).details
-  return typeof details === 'object' && details !== null && !Array.isArray(details)
-    ? details as Record<string, unknown>
-    : undefined
+  return extractApiErrorInfo(error, 'Request failed').details
+}
+
+function responseError(response: Response, body: unknown): ApiError {
+  const info = extractApiErrorInfo(body, `API ${response.status}: ${response.statusText}`)
+  return new ApiError(info.message, response.status, info.code as ErrorCode | undefined, info.details)
 }
 
 declare global {
@@ -307,10 +309,18 @@ export function appendEmbedRenderToken(url: string): string {
     : `${parsed.pathname}${parsed.search}${parsed.hash}`
 }
 
-function requestWithUrl(request: Request, url: string): Request {
-  const init: RequestInit & { duplex?: 'half' } = {
+/**
+ * Copy a request to another address. The body is copied as bytes, never as the
+ * `request.body` stream, which many browsers can't send: Firefox before 162 has
+ * no `Request.body`, Safari before 27.3 refuses a stream, and Chrome sends one
+ * only over HTTP/2.
+ */
+async function requestWithUrl(request: Request, url: string): Promise<Request> {
+  const canHaveBody = request.method !== 'GET' && request.method !== 'HEAD'
+  return new Request(url, {
     method: request.method,
     headers: request.headers,
+    body: canHaveBody ? await request.arrayBuffer() : undefined,
     cache: request.cache,
     credentials: request.credentials,
     integrity: request.integrity,
@@ -320,12 +330,7 @@ function requestWithUrl(request: Request, url: string): Request {
     referrer: request.referrer,
     referrerPolicy: request.referrerPolicy,
     signal: request.signal,
-  }
-  if (request.body) {
-    init.body = request.body
-    init.duplex = 'half'
-  }
-  return new Request(url, init)
+  })
 }
 
 /**
@@ -507,12 +512,7 @@ export function getPublicBase(): string {
   return ''
 }
 
-/** True for localhost, 127.x.x.x and ::1: the dashboard is open on the computer running it. */
-export function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
-  if (normalized === 'localhost' || normalized === '::1') return true
-  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)
-}
+export { isLoopbackHostname }
 
 export function resolveLocalGooglePublicUrl(location: Pick<Location, 'protocol' | 'hostname' | 'port'>, basePath?: string): string | undefined {
   if (location.protocol !== 'http:' && location.protocol !== 'https:') return undefined
@@ -612,7 +612,12 @@ heyClient.interceptors.response.use((res, req) => {
   return res
 })
 
-heyClient.interceptors.request.use((req) => {
+heyClient.interceptors.request.use((req, opts) => {
+  // Cover direct SDK and React Query reads without changing schedule cache keys.
+  if (opts.url === '/api/v1/projects/{name}/schedules') {
+    req.headers.set(INTEGRATION_SCHEDULES_HEADER, 'true')
+    req.headers.set(SCHEDULE_KINDS_HEADER, KNOWN_SCHEDULE_KINDS)
+  }
   const url = appendEmbedRenderToken(req.url)
   return url === req.url ? req : requestWithUrl(req, url)
 })
@@ -647,29 +652,7 @@ export async function invokeWeb<T>(call: () => Promise<SdkResult>): Promise<T> {
     throw result.error ?? new Error('API request failed before receiving a response')
   }
   if (result.error !== undefined && result.error !== null) {
-    const status = result.response.status
-    let message = `API ${status}: ${result.response.statusText}`
-    let code: ErrorCode | undefined
-    let details: Record<string, unknown> | undefined
-    if (typeof result.error === 'object' && result.error !== null) {
-      const inner = (result.error as { error?: unknown }).error
-      if (typeof inner === 'string') {
-        message = inner
-      } else if (inner && typeof inner === 'object') {
-        const obj = inner as { message?: string; code?: string; details?: Record<string, unknown> }
-        if (obj.message) message = obj.message
-        if (obj.code) code = obj.code as ErrorCode
-        if (obj.details) details = obj.details
-      } else {
-        const flat = result.error as { message?: string; code?: string; details?: Record<string, unknown> }
-        if (flat.message) message = flat.message
-        if (flat.code) code = flat.code as ErrorCode
-        if (flat.details) details = flat.details
-      }
-    } else if (typeof result.error === 'string') {
-      message = result.error
-    }
-    throw new ApiError(message, status, code, details)
+    throw responseError(result.response, result.error)
   }
   if (result.response.status === 204) return undefined as T
   return result.data as T
@@ -695,26 +678,12 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   })
   if (!res.ok) {
     const bodyText = await res.text()
-    let message = `API ${res.status}: ${res.statusText}`
-    let code: ErrorCode | undefined
-    let details: Record<string, unknown> | undefined
+    let body: unknown
     if (bodyText) {
       try {
-        const parsed = JSON.parse(bodyText) as {
-          error?: string | { message?: string; code?: string; details?: Record<string, unknown> }
-          message?: string
-        }
-        if (typeof parsed.error === 'string') {
-          message = parsed.error
-        } else if (parsed.error?.message) {
-          message = parsed.error.message
-          code = parsed.error.code as ErrorCode | undefined
-          details = parsed.error.details
-        } else if (parsed.message) {
-          message = parsed.message
-        }
+        body = JSON.parse(bodyText)
       } catch {
-        message = bodyText
+        body = bodyText
       }
     }
     // Only 401 forces logout — see the heyClient interceptor above for the full
@@ -724,7 +693,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     if (res.status === 401 && !path.startsWith('/session') && !path.startsWith('/auth/')) {
       handleAuthExpired()
     }
-    throw new ApiError(message, res.status, code, details)
+    throw responseError(res, body)
   }
   if (res.status === 204) {
     return undefined as T
@@ -825,6 +794,8 @@ export interface ApiTimelineEntry {
   runs: ApiTimelineRunEntry[]
   providerRuns?: Record<string, ApiTimelineRunEntry[]>
   modelRuns?: Record<string, ApiTimelineRunEntry[]>
+  /** Exact identities for ambiguous modelRuns keys, including a model literally named "unknown". */
+  modelRunIdentities?: Record<string, { provider: string; model: string | null }>
 }
 
 export function fetchProjects(): Promise<ApiProject[]> {
@@ -1101,9 +1072,7 @@ export interface ApiSettings {
   providerConnectionsUnavailable?: ProviderConnectionsUnavailableDto
   /** Credential-free adapter metadata, including routed connections and answer-service profiles. */
   providerCatalog: ProviderCatalogEntryDto[]
-  google: {
-    configured: boolean
-  }
+  google: GoogleSettingsSummaryDto
   bing: {
     configured: boolean
   }
@@ -1116,6 +1085,8 @@ export function fetchSettings(): Promise<ApiSettings> {
 export interface ApiSessionState {
   authenticated: boolean
   setupRequired?: boolean
+  /** No password is set and this browser runs on the server's own machine, so the dashboard opens without one. */
+  localAccess?: boolean
 }
 
 // /session* routes are not in the OpenAPI spec — keep on raw apiFetch.
@@ -1148,6 +1119,11 @@ export function setupWithToken(token: string): Promise<ApiSessionState> {
     method: 'POST',
     body: JSON.stringify({ token }),
   })
+}
+
+/** Sign in without a password. The server accepts it only while `/session` answers `localAccess`. */
+export function openLocalSession(): Promise<ApiSessionState> {
+  return apiFetch('/session/local', { method: 'POST' })
 }
 
 export function loginWithPassword(password: string): Promise<ApiSessionState> {
@@ -1330,6 +1306,7 @@ export function previewSchedule(project: string, body: SchedulePreviewRequest): 
 }
 
 export function saveSchedule(project: string, body: {
+  kind?: SchedulableRunKind
   preset?: string
   cron?: string
   recurrence?: CalendarRecurrence
@@ -1342,17 +1319,17 @@ export function saveSchedule(project: string, body: {
     putApiV1ProjectsByNameSchedule({
       client: heyClient,
       path: { name: project },
-      body: body as never,
+      body,
     }),
   )
 }
 
-export async function removeSchedule(project: string, expectedUpdatedAt?: string): Promise<void> {
+export async function removeSchedule(project: string, expectedUpdatedAt?: string, kind?: SchedulableRunKind): Promise<void> {
   await invokeWeb<unknown>(() =>
     deleteApiV1ProjectsByNameSchedule({
       client: heyClient,
       path: { name: project },
-      query: expectedUpdatedAt === undefined ? undefined : { expectedUpdatedAt },
+      query: { expectedUpdatedAt, kind },
     }),
   )
 }
@@ -1464,6 +1441,13 @@ export function googleConnect(project: string, type: 'gsc' | 'ga4' | 'gbp'): Pro
       path: { name: project },
       body: { type, ...(publicUrl ? { publicUrl } : {}) } as never,
     }),
+  )
+}
+
+/** Connects this website with the Google account another project already uses. */
+export function reuseGoogleSignIn(project: string, type: 'gsc' | 'ga4', fromProject: string): Promise<ApiGoogleConnection> {
+  return invokeWeb<ApiGoogleConnection>(() =>
+    postApiV1ProjectsByNameGoogleConnectionsByTypeReuse({ client: heyClient, path: { name: project, type }, body: { fromProject } }),
   )
 }
 
@@ -1816,6 +1800,13 @@ export function bingConnect(project: string, apiKey?: string): Promise<BingConne
   )
 }
 
+/** Starts a sign-in to Bing. The answer holds the address to open, never a token. */
+export function bingSignIn(project: string): Promise<BingOAuthStartResponse> {
+  return invokeWeb<BingOAuthStartResponse>(() =>
+    postApiV1ProjectsByNameBingOauthConnect({ client: heyClient, path: { name: project } }),
+  )
+}
+
 export function bingDisconnect(project: string): Promise<void> {
   return invokeWeb<void>(() =>
     deleteApiV1ProjectsByNameBingDisconnect({ client: heyClient, path: { name: project } }),
@@ -1936,9 +1927,10 @@ export function fetchBingPerformance(project: string): Promise<ApiBingKeywordSta
   )
 }
 
-export function updateBingApiKey(apiKey: string): Promise<{ configured: boolean }> {
+/** Saves this server's Bing API key, its own OAuth client, or both. */
+export function updateBingSettings(update: BingSettingsUpdateRequest): Promise<{ configured: boolean }> {
   return invokeWeb<{ configured: boolean }>(() =>
-    putApiV1SettingsBing({ client: heyClient, body: { apiKey } }),
+    putApiV1SettingsBing({ client: heyClient, body: update }),
   )
 }
 
@@ -2040,8 +2032,14 @@ export function triggerGaSync(project: string, days?: number): Promise<ApiGaSync
   )
 }
 
-export function connectGa(project: string, body: { propertyId: string; keyJson: string }): Promise<{ connected: boolean; propertyId: string; clientEmail: string }> {
-  return invokeWeb<{ connected: boolean; propertyId: string; clientEmail: string }>(() =>
+export function fetchGaProperties(project: string): Promise<GA4PropertiesDto> {
+  return invokeWeb<GA4PropertiesDto>(() =>
+    getApiV1ProjectsByNameGaProperties({ client: heyClient, path: { name: project } }),
+  )
+}
+
+export function connectGa(project: string, body: { propertyId: string; keyJson?: string }): Promise<GaConnectResponse> {
+  return invokeWeb<GaConnectResponse>(() =>
     postApiV1ProjectsByNameGaConnect({
       client: heyClient,
       path: { name: project },

@@ -2,12 +2,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   agentJourneyEvents,
   aiUserFetchEventsHourly,
   createClient,
   crawlerEventsHourly,
-  migrate,
   projects,
   rawEventSamples,
   trafficSources,
@@ -29,8 +29,7 @@ describe('stored traffic pass query plans', () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-reclassify-plan-'))
-    db = createClient(path.join(directory, 'canonry.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(directory, 'canonry.db'))
     db.transaction((tx) => {
       for (const id of ['one', 'two']) {
         tx.insert(projects).values({

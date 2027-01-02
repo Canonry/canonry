@@ -62,23 +62,6 @@ const NEW_TABLES: SQLiteTable[] = [
   measurementOperationReceipts,
 ]
 
-test('every v122+ migration applies on a database at v121 and is a no-op on re-run', () => {
-  const db = freshDb('canonry-measurement-v2-upgrade-')
-  migrate(db, MIGRATION_VERSIONS.filter(version => version.version <= BASELINE))
-  seedProject(db)
-  seedLegacyPlanVersion(db)
-
-  migrate(db)
-  // A second boot must not re-run anything or fail on an already-created table.
-  migrate(db)
-
-  const applied = db.all(sql.raw('SELECT version FROM _migrations ORDER BY version')) as Array<{ version: number }>
-  expect(applied.map(row => row.version)).toEqual(MIGRATION_VERSIONS.map(version => version.version))
-  for (const table of NEW_TABLES) {
-    expect(columnInfo(db, getTableName(table)).length, `${getTableName(table)} was not created`).toBeGreaterThan(0)
-  }
-})
-
 test('the upgrade backfills schema_version = 1 on every historic revision', () => {
   const db = freshDb('canonry-measurement-v2-backfill-')
   migrate(db, MIGRATION_VERSIONS.filter(version => version.version <= BASELINE))
@@ -86,7 +69,9 @@ test('the upgrade backfills schema_version = 1 on every historic revision', () =
   seedLegacyPlanVersion(db)
 
   migrate(db)
-
+  migrate(db)
+  expect(db.$client.prepare('SELECT version FROM _migrations ORDER BY version').pluck().all())
+    .toEqual(MIGRATION_VERSIONS.map(m => m.version))
   const row = db.select().from(measurementPlanVersions).get()
   expect(row).toMatchObject({
     schemaVersion: 1,

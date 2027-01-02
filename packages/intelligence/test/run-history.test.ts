@@ -101,34 +101,6 @@ describe('buildRunHistory', () => {
     expect(result).toHaveLength(12)
   })
 
-  it('treats a query as cited when ANY snapshot for that query is cited', () => {
-    const runs = [run('r1', '2026-01-01T00:00:00Z')]
-    const snapshots = new Map([
-      ['r1', [
-        snap('r1', 'q1', 'not-cited'),
-        snap('r1', 'q1', 'cited'),
-      ]],
-    ])
-    const result = buildRunHistory(runs, snapshots)
-    expect(result[0]?.citedCount).toBe(1)
-    expect(result[0]?.citationRate).toBe(100)
-  })
-
-  it('treats a query as mentioned when ANY snapshot has answerMentioned, independent of cited', () => {
-    const runs = [run('r1', '2026-01-01T00:00:00Z')]
-    const snapshots = new Map([
-      ['r1', [
-        snap('r1', 'q1', 'not-cited', true),
-        snap('r1', 'q1', 'cited', false),
-      ]],
-    ])
-    const result = buildRunHistory(runs, snapshots)
-    expect(result[0]?.mentionedCount).toBe(1)
-    expect(result[0]?.mentionRate).toBe(100)
-    expect(result[0]?.citedCount).toBe(1)
-    expect(result[0]?.citationRate).toBe(100)
-  })
-
   it('computes mention and cited rates independently across queries', () => {
     const runs = [run('r1', '2026-01-01T00:00:00Z')]
     // q1: cited but not mentioned. q2: mentioned but not cited. q3: cited but

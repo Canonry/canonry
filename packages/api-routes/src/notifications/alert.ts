@@ -8,6 +8,7 @@ import type {
   RatingWebhookPayload,
   ReviewWebhookPayload,
   SentimentWebhookPayload,
+  SearchConsoleIssueWebhookPayload,
   SiteHealthIssueWebhookPayload,
   UnrecognizedAgentWebhookPayload,
   WebhookPayload,
@@ -36,6 +37,7 @@ export const AlertFieldLabels = {
   next: 'Next',
   alsoOpen: 'Also open',
   fixed: 'Fixed',
+  scheduleOff: 'Schedule off',
   event: 'Event',
   run: 'Run',
   changes: 'Changes',
@@ -86,6 +88,7 @@ export type AnyNotificationPayload =
   | RatingWebhookPayload
   | UnrecognizedAgentWebhookPayload
   | SiteHealthIssueWebhookPayload
+  | SearchConsoleIssueWebhookPayload
   | SentimentWebhookPayload
 
 const HEALTH_EVENTS: ReadonlySet<NotificationEvent> = new Set([
@@ -145,6 +148,9 @@ function healthView(payload: HealthWebhookPayload): AlertView {
     timestamp: health.checkedAt,
   }
 
+  // Closed by a schedule somebody turned off, so never shown as fixed. One schedule can close several checks with the same words.
+  const scheduleOff = [...new Set((health.scheduleOff ?? []).map(check => check.summary))]
+
   if (recovered) {
     const fixed = fixedLines(health.cleared ?? [])
     if (website) {
@@ -158,11 +164,22 @@ function healthView(payload: HealthWebhookPayload): AlertView {
       // body already names what resolved, so no "Fixed" list repeats it.
       const eased = health.summary.startsWith(HEALTH_NO_LONGER_URGENT)
       const several = (health.cleared?.length ?? 0) > 1
+      const resolved = eased ? health.summary.slice(HEALTH_NO_LONGER_URGENT.length).trim() : health.summary
       return {
         ...base,
-        severity: AlertSeverities.success,
+        severity: scheduleOff.length > 0 ? AlertSeverities.info : AlertSeverities.success,
         title: `${project.name}: ${eased || several ? 'No longer urgent' : 'Urgent problem fixed'}`,
-        body: firstSentence(eased ? health.summary.slice(HEALTH_NO_LONGER_URGENT.length) : health.summary) ?? 'The urgent problem is resolved.',
+        body: (scheduleOff.length > 0 ? resolved : firstSentence(resolved)) ?? 'The urgent problem is resolved.',
+        fields: [],
+      }
+    }
+    if (scheduleOff.length > 0) {
+      return {
+        ...base,
+        severity: AlertSeverities.info,
+        // The website check reports on its own, so this never says that nothing is wrong.
+        title: `${project.name}: Alerts closed`,
+        body: [...fixed, ...scheduleOff].join(' '),
         fields: [],
       }
     }
@@ -211,6 +228,7 @@ function healthView(payload: HealthWebhookPayload): AlertView {
   }
   const fixed = fixedLines(health.cleared ?? [])
   if (fixed.length > 0) fields.push({ label: AlertFieldLabels.fixed, value: fixed.map(line => `• ${line}`).join('\n') })
+  if (scheduleOff.length > 0) fields.push({ label: AlertFieldLabels.scheduleOff, value: scheduleOff.map(line => `• ${line}`).join('\n') })
 
   const label = website ? 'Website down' : copy.label
   return {
@@ -392,6 +410,30 @@ function siteHealthView(payload: SiteHealthIssueWebhookPayload): AlertView {
   }
 }
 
+function searchConsoleIssueView(payload: SearchConsoleIssueWebhookPayload): AlertView {
+  const { project, issues } = payload
+  // Google's text, which can quote the page: no chat mention or link may come out of it.
+  const quoted = (text: string, max?: number) => snippet(text, max).replace(/</g, '‹').replace(/>/g, '›').replace(/\]\(/g, '] (')
+  const pages = (count: number) => `${count} page${count === 1 ? '' : 's'}`
+  const line = (issue: SearchConsoleIssueWebhookPayload['issues'][number]): string => {
+    const type = issue.richResultType ? ` (${quoted(issue.richResultType, 60)})` : ''
+    const total = issue.affectedPages > issue.newPages ? `, ${issue.affectedPages} in all` : ''
+    const example = issue.examples[0] ? `, e.g. ${snippet(issue.examples[0], 120)}` : ''
+    return `${quoted(issue.message)}${type}: ${pages(issue.newPages)} new${total}${example}`
+  }
+  const single = issues.length === 1 ? issues[0]! : null
+  return {
+    severity: issues.some(issue => issue.severity === 'ERROR') ? AlertSeverities.critical : AlertSeverities.warning,
+    category: CANONRY_ALERT_CATEGORY,
+    title: `${project.name}: ${single ? 'new structured data problem' : `${issues.length} new structured data problems`}`,
+    body: `Google named problems that were not known before.\n${single ? line(single) : bulletList(issues.map(line))}`,
+    fields: [{ label: AlertFieldLabels.next, value: `cnry google rich-result-issues ${shellQuote(project.name)}` }],
+    url: payload.dashboardUrl,
+    footer: project.canonicalDomain,
+    ...(payload.run.finishedAt ? { timestamp: payload.run.finishedAt } : {}),
+  }
+}
+
 /**
  * Answers a sweep's sentiment newly rates unfavorable. Each line names the
  * engine, the query, its class and the Property, what the answer was before,
@@ -430,6 +472,7 @@ export function toAlertView(payload: AnyNotificationPayload): AlertView {
   if (payload.event === 'review.rating-dropped') return ratingView(payload as RatingWebhookPayload)
   if (payload.event === 'traffic.agent.discovered') return unrecognizedAgentView(payload as UnrecognizedAgentWebhookPayload)
   if (payload.event === 'site-health.issue.new') return siteHealthView(payload as SiteHealthIssueWebhookPayload)
+  if (payload.event === 'search-console.issue.new') return searchConsoleIssueView(payload as SearchConsoleIssueWebhookPayload)
   if (payload.event === 'sentiment.unfavorable') return sentimentView(payload as SentimentWebhookPayload)
   return runView(payload as WebhookPayload | InsightWebhookPayload)
 }

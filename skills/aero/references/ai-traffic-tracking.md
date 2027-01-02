@@ -79,6 +79,13 @@ source's count changed; the server-fitted `aiUserFetchHits` trend and the
 analytics change already leave earlier hours out. Compare browser-agent counts
 only from that point on.
 
+Grok Bot follows the same browser counting rules. It can present as Chrome.
+In `traffic pages --engine grok`, report `traffic.webBotAuthCoverage` with
+verified fetches. Empty counts stay null unless one source spans the window.
+Even with `full` coverage, unsigned visits may be missing. Look for
+`web-bot-auth` in the request's `trustReasons`.
+Keep these signed agent requests separate from xAI crawls and human referrals.
+
 ## Check the instrument before you report a zero
 
 A zero means nothing until you know the instrument could have seen it. Work
@@ -138,11 +145,11 @@ through these in order and say which one applies.
    requests from an IP that asked for one within 10 minutes, or a user agent
    unlike OpenAI's or Mistral's published string) are left out of AI user
    fetch hits and counted as
-   `totals24h.aiUserFetchLikelyFakeHits`. Claude-Agent and Google-Agent load
+   `totals24h.aiUserFetchLikelyFakeHits`. Browser agents load
    pages like a browser, so the settings files and sign-in endpoints a web
    app's pages load by themselves are not probes for them. `cnry traffic
    samples <p> --kind ai-user-fetch` shows each sample's `trust` and
-   `trustReasons`, and for those two agents its `requestKind`; text output
+   `trustReasons`, and for browser agents its `requestKind`; text output
    marks the requests that were not counted `not counted`. Quote `verified`
    and `likely_real` requests and pages that returned 200, for browser agents
    only `requestKind: page` samples; treat `unknown` as unconfirmed.
@@ -202,8 +209,8 @@ Read `cnry traffic agent-journeys <p> --since <date> --until <date>`, then
 are `canonry_traffic_agent_journeys` and `canonry_traffic_agent_journey`.
 Report the recorded request sequence and HTTP errors. Separate trust (each
 sequence's `trustLevels`; `--trust verified|likely_real|unknown`) from request
-correlation: IP/UA grouping is inferred, and requests without an IP are
-unlinked. Likely fake requests are counted in `coverage.likelyFakeRequests`,
+correlation. Grouping by IP and user agent is inferred. Requests missing either
+stay unlinked. Likely fake requests are counted in `coverage.likelyFakeRequests`,
 never listed; the count is null with a Property filter. Preserve source gaps and daily caps. For an Advanced
 Property, use `--target-key` and report current-plan URL attribution and revision.
 Do not infer clicks, a user's prompt, business outcomes or off-site browsing.

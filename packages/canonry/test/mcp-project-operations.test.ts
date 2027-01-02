@@ -4,7 +4,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
-import { apiKeys, createClient, migrate, projects, queries, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, queries, runs } from '@canonry/canonry-db'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { createCanonryMcpServer } from '../src/mcp/server.js'
 import { invokeCli } from './cli-test-utils.js'
@@ -12,7 +13,7 @@ import { invokeCli } from './cli-test-utils.js'
 async function startProjectApi() {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'canonry-project-tools-'))
   const database = path.join(directory, 'projects.db')
-  const db = createClient(database)
+  const db = createTestDatabase(database)
   const app = Fastify()
   onTestFinished(async () => {
     await app.close()
@@ -20,7 +21,6 @@ async function startProjectApi() {
     vi.unstubAllEnvs()
     rmSync(directory, { recursive: true, force: true })
   })
-  migrate(db)
   const apiKey = 'cnry_project_parity'
   const createdAt = '2026-10-01T00:00:00.000Z'
   db.insert(apiKeys).values({

@@ -6,10 +6,8 @@ import {
   type NormalizedTrafficRequest,
 } from '@canonry/canonry-contracts'
 import {
-  browserAgentRequestKind,
   BrowserAgentRequestKinds,
   buildTrafficProbeReport,
-  classifyAiUserFetch,
   extractAgentJourneyRequests,
   type BrowserAgentRequestKind,
 } from '../src/index.js'
@@ -148,16 +146,13 @@ function session(userAgent: string, overrides: Partial<NormalizedTrafficRequest>
   }))
 }
 
-describe('browserAgentRequestKind', () => {
-  it.each(BROWSER_REQUESTS)('reads $id ($method $path) as $kind', ({ method, path, queryString, kind }) => {
-    expect(browserAgentRequestKind({ method, path, queryString: queryString ?? null })).toBe(kind)
-  })
-})
-
 describe.each(BROWSER_AGENTS)('$botId, a hosted browser', ({ botId, operator, userAgent }) => {
-  it('counts only its page loads as AI user fetches; the rest is counted apart', () => {
-    const report = buildTrafficProbeReport(session(userAgent))
+  it('labels each request and counts only page loads as AI user fetches', () => {
+    const report = buildTrafficProbeReport(session(userAgent), { sampleLimit: BROWSER_REQUESTS.length })
 
+    expect(report.samples.map(sample => [sample.eventId, sample.aiUserFetch?.requestKind])).toEqual(
+      BROWSER_REQUESTS.map(row => [row.id, row.kind]),
+    )
     expect(report.totals).toMatchObject({
       aiUserFetchHits: ofKind(page).length,
       aiUserFetchBrowserNonPageHits: ofKind(action).length + ofKind(resource).length,
@@ -233,9 +228,10 @@ describe.each(BROWSER_AGENTS)('$botId, a hosted browser', ({ botId, operator, us
       request({ eventId: 'sign-out', path: '/.auth/logout', userAgent, status: 302 }),
       request({ eventId: 'signed-out', path: '/.auth/logout/complete', userAgent }),
     ]
-    expect(azure.map(event => classifyAiUserFetch(event)?.trust)).toEqual(Array(azure.length).fill('unknown'))
-
-    const report = buildTrafficProbeReport(azure)
+    const report = buildTrafficProbeReport(azure, { sampleLimit: azure.length })
+    expect(report.samples.map(sample => [sample.eventId, sample.aiUserFetch?.trust])).toEqual(
+      azure.map(event => [event.eventId, 'unknown']),
+    )
     expect(report.totals).toMatchObject({ aiUserFetchHits: 5, aiUserFetchBrowserNonPageHits: 7, aiUserFetchLikelyFakeHits: 0 })
     expect(extractAgentJourneyRequests(azure).map(row => row.sourceEventId))
       .toEqual(['page', 'sign-in', 'sign-in-callback', 'sign-out', 'signed-out'])
@@ -249,9 +245,9 @@ describe.each(BROWSER_AGENTS)('$botId, a hosted browser', ({ botId, operator, us
       request({ eventId: 'page', path: '/', userAgent, observedAt: '2026-11-11T10:05:00.000Z' }),
       request({ eventId: 'script', path: '/app.js', userAgent, observedAt: '2026-11-11T10:05:01.000Z' }),
     ]
-    expect(classifyAiUserFetch(scan[2]!)).toMatchObject({ trust: 'likely_fake', trustReasons: ['scanner-path', 'ip-outside-published-list'] })
-
-    const report = buildTrafficProbeReport(scan)
+    const report = buildTrafficProbeReport(scan, { sampleLimit: scan.length })
+    expect(report.samples.find(sample => sample.eventId === 'sign-in-probe')?.aiUserFetch)
+      .toMatchObject({ trust: 'likely_fake', trustReasons: ['scanner-path', 'ip-outside-published-list'] })
     expect(report.totals).toMatchObject({ aiUserFetchHits: 0, aiUserFetchBrowserNonPageHits: 0, aiUserFetchLikelyFakeHits: 5 })
     expect(report.aiUserFetchLikelyFakeHourly.map(bucket => [bucket.reason, bucket.hits])).toEqual([['scanner-burst', 2], ['scanner-path', 3]])
     expect(extractAgentJourneyRequests(scan)).toEqual([])

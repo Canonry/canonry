@@ -1,19 +1,13 @@
 import Fastify from 'fastify'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, expect, test } from 'vitest'
 import type { WebflowConnectionRecord } from '@canonry/canonry-contracts'
-import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects } from '@canonry/canonry-db'
 import recording from '../../integration-webflow/test/fixtures/disposable-site.json' with { type: 'json' }
+import { useWebflowProvider } from './webflow-provider.js'
 import { apiRoutes, hashApiKey } from '../src/index.js'
 
-const providerFetch = vi.hoisted(() => vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>())
-vi.mock('../src/guarded-fetch.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/guarded-fetch.js')>()
-  return {
-    ...actual,
-    createGuardedFetch: (options?: Parameters<typeof actual.createGuardedFetch>[0]) =>
-      options?.honorErrorRedirect ? providerFetch : actual.createGuardedFetch(options),
-  }
-})
+const providerFetch = useWebflowProvider()
 
 const project = 'webflow-blog'
 const projectId = 'webflow-blog-project'
@@ -36,8 +30,7 @@ afterEach(async () => {
 })
 
 async function client() {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: projectId, name: project, canonicalDomain: 'blog.example', displayName: 'Blog', country: 'US', language: 'en',
     createdAt: now, updatedAt: now,

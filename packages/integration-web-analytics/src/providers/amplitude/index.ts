@@ -36,6 +36,15 @@ interface RangeSegmentation {
   cappedDates: Set<string>
 }
 
+/** Keep the source total intact when the page breakdown is capped. */
+function amplitudeUnattributedCount(source: number, pages: number): number {
+  return Math.max(0, source - pages)
+}
+
+function amplitudeDayComplete(referrer: boolean, utm: boolean, capped: boolean): boolean {
+  return referrer && utm && !capped
+}
+
 function total(byDate: ReadonlyMap<string, number>): number {
   let sum = 0
   for (const count of byDate.values()) sum += count
@@ -134,7 +143,7 @@ async function fetchAiReferrals(connection: WebAnalyticsConnection, range: WebAn
       }
     }
     for (const [date, sourceCount] of source.byDate) {
-      const remainder = sourceCount - (counted.get(date) ?? 0)
+      const remainder = amplitudeUnattributedCount(sourceCount, counted.get(date) ?? 0)
       if (remainder > 0) rows.push({ date, signal, source: source.label, landingPage: WEB_ANALYTICS_OTHER_LANDING_PAGES, count: remainder })
     }
   }
@@ -149,7 +158,7 @@ async function fetchAiReferrals(connection: WebAnalyticsConnection, range: WebAn
   const dailyTotals = totals.dates.map((date) => {
     let count = 0
     for (const byDate of totals.series.values()) count += byDate.get(date) ?? 0
-    const aiComplete = referrerDates.has(date) && utmDates.has(date) && !incompleteDates.has(date)
+    const aiComplete = amplitudeDayComplete(referrerDates.has(date), utmDates.has(date), incompleteDates.has(date))
     return { date, count, aiComplete }
   })
 

@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   canonicalMeasurementPlanV2Json,
   TrafficSourceStatuses,
@@ -15,15 +13,14 @@ import {
   type TrafficEventsResponse,
   type TrafficSourceStatus,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
   apiKeys,
   crawlerEventsHourly,
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   MIGRATION_VERSIONS,
   projects,
   trafficSources,
@@ -37,7 +34,6 @@ const NOW = '2026-10-05T12:00:00.000Z'
 const DAY_MS = 86_400_000
 const READ_KEY = 'cnry_traffic_analytics_reader'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
@@ -115,21 +111,22 @@ async function readAnalytics(name: string, period?: number): Promise<TrafficAnal
   return body
 }
 
-beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(new Date(NOW))
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-analytics-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   seedKey(READ_KEY)
   app = Fastify()
   app.register(apiRoutes, { db })
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(NOW))
+})
+
+afterEach(() => {
   vi.useRealTimers()
 })
 
@@ -541,11 +538,14 @@ describe('GET /projects/:name/traffic/analytics', () => {
       { status: 299, sessionsOrHits: 1 },
       { status: 400, sessionsOrHits: 2 },
     ]
-    arrivals.forEach((row, index) => seedReferral(projectId, sourceId, { ...row, landingPathNormalized: `/landing-${index}` }))
+    // Keep the page that differs from the framework directory by one character.
+    arrivals.forEach((row, index) => seedReferral(projectId, sourceId, {
+      ...row, landingPathNormalized: index === 0 ? '/anext/static/guide' : `/landing-${index}`,
+    }))
     for (const status of [301, 302, 303, 307, 308]) {
       seedReferral(projectId, sourceId, { status, sessionsOrHits: 7, paidSessionsOrHits: 7, landingPathNormalized: `/hop-${status}` })
     }
-    seedReferral(projectId, sourceId, { landingPathNormalized: '/_next/static/app.js', sessionsOrHits: 100, organicSessionsOrHits: 100 })
+    seedReferral(projectId, sourceId, { landingPathNormalized: '/_next/static/guide', sessionsOrHits: 100, organicSessionsOrHits: 100 })
     seedReferral(projectId, sourceId, { landingPathNormalized: '/favicon.svg', status: 301, sessionsOrHits: 100, paidSessionsOrHits: 100 })
     const { activity } = await readAnalytics('referral-signals')
     expect(activity!.referralArrivals).toEqual({ current: 23, prior: 0, deltaPct: null })

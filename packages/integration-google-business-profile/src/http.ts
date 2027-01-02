@@ -54,13 +54,15 @@ function extractQuotaLimitValue(body: unknown): number | null {
  * handles the actual loop / backoff math.
  */
 function isRetryable(err: unknown): boolean {
-  if (!(err instanceof GbpApiError)) return false
-  if (err.status === 429) {
+  return err instanceof GbpApiError && canRetryGbpStatus(err.status, err.quotaLimitValue)
+}
+
+function canRetryGbpStatus(status: number, quota: number | null): boolean {
+  if (status === 429) {
     // 0-QPM access gate: project not approved; retrying just burns time.
-    return err.quotaLimitValue !== 0
+    return quota !== 0
   }
-  if (err.status === 503) return true
-  return false
+  return status === 503
 }
 
 /**

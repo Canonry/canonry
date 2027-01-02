@@ -128,14 +128,16 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async input => {
       const { showAnswerMentions } = await import('../commands/answer-mentions.js')
-      const { answerMentionsQuerySchema } = await import('@canonry/canonry-contracts')
+      const { answerMentionsQuerySchema, parseDecimalInteger } = await import('@canonry/canonry-contracts')
       const project = requireProject(input, 'answer-mentions', ANSWER_MENTIONS_USAGE)
       const option = (key: string) => getString(input.values, key)
+      const limit = option('limit')
+      const offset = option('offset')
       const parsed = answerMentionsQuerySchema.safeParse({
         queryClass: option('query-class'), queryContains: option('query-contains'), brand: option('brand'),
         provider: option('provider'), targetKey: option('target'), marketKey: option('market'), window: option('window'),
-        limit: option('limit') === undefined ? undefined : Number(option('limit')),
-        offset: option('offset') === undefined ? undefined : Number(option('offset')),
+        limit: limit === undefined ? undefined : parseDecimalInteger(limit),
+        offset: offset === undefined ? undefined : parseDecimalInteger(offset),
       })
       if (!parsed.success) throw usageError('Invalid answer mention filters', {
         message: 'Invalid answer mention filters',

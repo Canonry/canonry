@@ -1,10 +1,9 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { auditLog, createClient, measurementPlans, measurementPlanVersions, migrate, parseJsonColumn, projects } from '@canonry/canonry-db'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, createClient, measurementPlans, measurementPlanVersions, parseJsonColumn, projects } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
@@ -32,16 +31,12 @@ const initialProject = {
   },
 }
 
-let tmpDir: string
 let db: ReturnType<typeof createClient>
 let app: ReturnType<typeof Fastify>
 let aliasCallbacks: string[]
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-patch-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-  aliasCallbacks = []
+beforeAll(async () => {
+  db = createTestDatabase()
   app = Fastify()
   app.register(apiRoutes, {
     db,
@@ -52,10 +47,10 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  db.$client.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  aliasCallbacks = []
 })
 
 async function seed(name = 'patch-project') {

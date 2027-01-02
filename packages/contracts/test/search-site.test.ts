@@ -24,6 +24,8 @@ describe('default inspection sitemap', () => {
 
   it('resolves historical numeric properties from the project and refuses invalid URL prefixes', () => {
     expect(defaultSearchSitemapUrl('1234', 'http://example.com/tenant')).toBe('http://example.com/tenant/sitemap.xml')
+    expect(isSitemapOwnedByProperty('https://-other.com/sitemap.xml', '1234', 'project..com')).toBe(false)
+    expect(isSitemapOwnedByProperty('https://www.example.com/sitemap.xml', '1234', 'https://Example.com/tenant')).toBe(true)
     expect(defaultSearchSitemapUrl('ftp://example.com', 'example.com')).toBeNull()
   })
 })

@@ -1,14 +1,13 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type { VisibilityCompareDto, VisibilityStatsDto } from '@canonry/canonry-contracts'
 
 const mockGetVisibilityStats = vi.fn()
 const mockGetVisibilityCompare = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getVisibilityStats: mockGetVisibilityStats,
-    getVisibilityCompare: mockGetVisibilityCompare,
-  }),
+mockApiClient(() => ({
+  getVisibilityStats: mockGetVisibilityStats,
+  getVisibilityCompare: mockGetVisibilityCompare,
 }))
 
 /** Capture process.stdout.write (jsonl path) AND console.log (text/json path). */

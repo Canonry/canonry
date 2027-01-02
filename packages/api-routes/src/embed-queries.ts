@@ -1,6 +1,7 @@
 import type { FastifyRequest } from 'fastify'
 import {
   EMBED_QUERY_LIMIT_HEADER,
+  EMBED_QUERY_TEXT_MAX,
   EMBED_QUERIES_WRITE_SCOPE,
   WILDCARD_SCOPE,
   embedQueryLimitReached,
@@ -55,6 +56,10 @@ export function assertEmbedQueryChange(mutation: QueryTrackingMutation): void {
       && addition.queryClass === undefined)
     && mutation.removals.every(removal => removal.queryId !== undefined && removal.audience === undefined)
   if (!plain) throw forbidden('An embedded dashboard can add or remove one query at a time.')
+  const input = mutation.additions[0]?.input
+  if (input?.source === 'manual' && input.text.trim().length > EMBED_QUERY_TEXT_MAX) {
+    throw forbidden(`Embedded queries must be ${EMBED_QUERY_TEXT_MAX} characters or fewer.`)
+  }
 }
 
 /** Embedded editing covers simple projects. An advanced portfolio stays with the agency. */

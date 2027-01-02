@@ -11,6 +11,7 @@ import {
   brandLabelFromDomain,
   effectiveBrandNames,
   expandQueryTemplate,
+  integerInput,
   MEASUREMENT_PAGE_DEFAULT_LIMIT,
   MEASUREMENT_PAGE_MAX_LIMIT,
   MIN_DOMAIN_BRAND_KEY_LENGTH,
@@ -506,8 +507,8 @@ interface PageQuery {
 
 function pageLimit(value: string | number | undefined): number {
   if (value === undefined) return MEASUREMENT_PAGE_DEFAULT_LIMIT
-  const parsed = Number(value)
-  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MEASUREMENT_PAGE_MAX_LIMIT) {
+  const parsed = integerInput(value)
+  if (typeof parsed !== 'number' || !Number.isSafeInteger(parsed) || parsed < 1 || parsed > MEASUREMENT_PAGE_MAX_LIMIT) {
     throw validationError(`"limit" must be an integer between 1 and ${MEASUREMENT_PAGE_MAX_LIMIT}`)
   }
   return parsed

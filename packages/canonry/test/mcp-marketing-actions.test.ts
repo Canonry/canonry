@@ -2,7 +2,8 @@ import Fastify from 'fastify'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
-import { apiKeys, createClient, googleAdsConnections, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, googleAdsConnections, projects } from '@canonry/canonry-db'
 import { ApiClient } from '../src/client.js'
 import { resolveEffectiveAuthorization } from '../src/mcp/cli.js'
 import { createCanonryMcpServer } from '../src/mcp/server.js'
@@ -18,10 +19,9 @@ const account = {
 }
 
 async function setup() {
-  const db = createClient(':memory:')
+  const db = createTestDatabase()
   const app = Fastify()
   onTestFinished(async () => { await app.close(); db.$client.close() })
-  migrate(db)
   for (const name of [project, 'other']) {
     db.insert(projects).values({
       id: name, name, displayName: name, canonicalDomain: name + '.example',

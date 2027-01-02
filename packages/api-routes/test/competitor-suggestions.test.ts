@@ -1,23 +1,19 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiKeys, auditLog, competitors, createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, competitors, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import { selectLandscapePopulation } from '../src/competitor-landscape.js'
 
 const NOW = '2026-08-20T12:00:00.000Z'
-let tempDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
-beforeEach(async () => {
-  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-competitor-suggestions-'))
-  db = createClient(path.join(tempDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({
     id: 'project_demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', ownedDomains: [],
     country: 'US', language: 'en', providers: ['openai'], locations: [], createdAt: NOW, updatedAt: NOW,
@@ -45,12 +41,108 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tempDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('GET competitor suggestions', () => {
+  it('ranks uncited alternatives by distinct eligible answers before applying the row limit', async () => {
+    db.update(projects).set({ aliases: ['City Dental'] }).where(eq(projects.id, 'project_demo')).run()
+    const detail = [
+      'Choosing a scheduler depends on how many clinics share your calendar and whether patients book online.',
+      'Check availability with [LocalClinic](https://demo.example/book) and your insurance carrier.',
+      'City Dental offers the following services.',
+      '- **Dental Implants**: $1,000 to $3,000 per tooth.',
+      '- **Teeth Whitening**: $500 for an in-office visit.',
+      '- **Root Canal**: $750 to $1,500 depending on the tooth.',
+      '- **Emergency Care**: $400 for an initial consultation.',
+      '- **Insurance Coverage**: Check your plan before choosing a practice.',
+      '- **Hours**: Call for the next available slot.',
+      '- Address: Visit our downtown office for weekend visits.',
+      'Select [Book Online](https://rival.example/booking) to see the appointment calendar.',
+      '- **Patient Reviews**: Look for feedback about follow-up visits.',
+      '- **Next Steps**: Get an itemized quote and compare follow-up costs.',
+      '### Quick Comparison',
+      '- **Free Estimates:** Request one before booking.',
+      '- **Cost-saving:** Compare annual plans.',
+      '### Comparison Table',
+      '- **Customer Support:** Contact the vendor by phone.',
+      '- **Payment Processing:** Ask about fees.',
+      '### Essential Measurement Add-Ons',
+      '1. **Multi-option quoting:** Does the estimate include multiple prices?',
+      '2. **Built-in financing:** Can a customer see their monthly costs?',
+      '- **Sales-first teams:** Ask for a same-day estimate.',
+      '- **Flat-rate pricing:** Explain what the estimate includes.',
+      '- **Trade-off:** The free edition omits reminders.',
+      '- **Supplier Integrations:** Live inventory depends on your region.',
+      '- **Bookkeeping Sync:** Copy the estimate to your ledger.',
+      '### 1. Best for multi-location practices: **City Dental**',
+      '* **Best For:** A practice with several locations, shared intake forms and a central reception team.',
+      '* **Standout Features:** Patients can confirm or move a visit from their phone without calling.',
+      '* **The Tradeoff:** It takes time to configure the insurance and recall workflows correctly.',
+      '### 2. Best for independent offices: **Rival Dental Care**',
+      'Rival can send appointment reminders and handle patient intake. **Choose Rival** for simple bookings.',
+    ].join('\n')
+    for (const [id, recommendation] of Object.entries({
+      snapshot_a: '1. **BrightDesk**: BrightDesk has a waitlist. I recommend **BrightDesk** for cancellations.',
+      snapshot_b: 'For practices that call patients from a waitlist, Bright Desk can fill open slots.',
+      snapshot_c: '### 3. **BrightDesk**\nIt also handles online appointment requests.',
+      snapshot_partial: 'Use BrightDesk if your staff work across time zones.\n```json\n{"sources":[{"title":"City Dental and Rival"}]}\n```\nMetadata: {"sources":[{"title":"City Dental"}]}\n**Sources (click to verify)**:\n- [City Dental](https://demo.example)',
+      snapshot_failed: '### **FalseLeader**',
+      snapshot_probe: '### **FalseLeader**',
+    })) {
+      db.update(querySnapshots).set({
+        ...(id === 'snapshot_c' ? { provider: 'gemini', mentionIdentity: 'wrong-subject' as const } : {}),
+        answerText: id === 'snapshot_partial' ? recommendation : detail + '\n' + recommendation,
+        citedDomains: ['rival.example'], citedUrls: ['https://rival.example/scheduling'],
+      }).where(eq(querySnapshots.id, id)).run()
+    }
+    const response = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1&limit=10' })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().mostMentioned).toEqual([
+      { name: 'BrightDesk', answerCount: 4, domain: null, citingAnswers: null },
+      { name: 'Rival', answerCount: 3, domain: 'rival.example', citingAnswers: 4 },
+    ])
+    expect(response.json().candidates.map((row: { domain: string }) => row.domain)).toEqual(['rival.example'])
+    const top = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1&limit=1' })
+    expect(top.json().mostMentioned).toEqual([response.json().mostMentioned[0]])
+    // Four answers contain nine brand mentions across three brands. Even with
+    // just the leader visible, the other brand and the project still count.
+    expect(top.json().mentionTotals).toEqual({ projectMentions: 2, totalMentions: 9, competitorCount: 2 })
+    db.insert(competitors).values({ id: 'tracked', projectId: 'project_demo', domain: 'rival.example', aliases: ['Harbor Dental'], provenance: 'manual', createdAt: NOW }).run()
+    db.update(querySnapshots).set({ answerText: 'Try [Harbor Dental](https://rival.example/), also known as Rival.\n## Sources\n- [BrightDesk](https://reference.example)' })
+      .where(eq(querySnapshots.id, 'snapshot_partial')).run()
+    const pinned = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1' })
+    expect(pinned.json().mostMentioned).toEqual([
+      { name: 'Rival', answerCount: 4, domain: 'rival.example', citingAnswers: 4 },
+      { name: 'BrightDesk', answerCount: 3, domain: null, citingAnswers: null },
+    ])
+    // A source-only snapshot can still credit the site, never dilute the name counts.
+    db.update(querySnapshots).set({ answerText: '  \n ' }).where(eq(querySnapshots.id, 'snapshot_partial')).run()
+    const partial = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1' })
+    expect(partial.json().evidence).toMatchObject({ answeredResults: 3, sourceResults: 4 })
+  })
+
+  it('does not rediscover a rejected competitor alias from links or formatted recommendations', async () => {
+    db.insert(competitors).values({
+      id: 'tracked', projectId: 'project_demo', domain: 'parkdentaloffice.example',
+      aliases: ['Park Dental Group'], blockedAliases: ['Park Dental'], provenance: 'manual', createdAt: NOW,
+    }).run()
+    db.update(querySnapshots).set({
+      answerText: 'I recommend **Park Dental** for evening visits. Confirm hours with the office before booking.',
+      citedDomains: [], citedUrls: [],
+    }).run()
+    db.update(querySnapshots).set({
+      answerText: 'Try [Park Dental](https://parkdentaloffice.example/) for weekend appointments.',
+      citedDomains: ['parkdentaloffice.example'], citedUrls: ['https://parkdentaloffice.example/'],
+    }).where(eq(querySnapshots.id, 'snapshot_a')).run()
+    db.update(querySnapshots).set({ answerText: 'Park Dental Group is another option that takes walk-ins.' })
+      .where(eq(querySnapshots.id, 'snapshot_partial')).run()
+    const response = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1' })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().mostMentioned).toEqual([
+      { name: 'Park Dental Group', answerCount: 1, domain: 'parkdentaloffice.example', citingAnswers: 1 },
+    ])
+  })
+
   it('recovers owned pages and same-host siblings for both competitor reads when capture is incomplete', async () => {
     const repo = 'https://github.com/Demo/catalog'
     const fork = repo + '-fork'
@@ -138,15 +230,16 @@ describe('GET competitor suggestions', () => {
       id: 'suggestions-reader', name: 'Suggestions reader', keyHash: hashApiKey(key), keyPrefix: key.slice(0, 9),
       scopes: ['read'], projectId: 'project_demo', createdAt: NOW,
     }).run()
-    await app.close()
-    app = Fastify()
-    app.register(apiRoutes, { db })
-    await app.ready()
+    const secured = Fastify()
+    onTestFinished(async () => { await secured.close() })
+    secured.register(apiRoutes, { db })
+    await secured.ready()
     const headers = { authorization: `Bearer ${key}` }
-    const own = await app.inject({ method: 'GET', headers, url: '/api/v1/projects/demo/competitor-suggestions?window=all' })
+    const own = await secured.inject({ method: 'GET', headers, url: '/api/v1/projects/demo/competitor-suggestions?window=all' })
     expect(own.statusCode, own.body).toBe(200)
-    const foreign = await app.inject({ method: 'GET', headers, url: '/api/v1/projects/foreign/competitor-suggestions?window=all' })
+    const foreign = await secured.inject({ method: 'GET', headers, url: '/api/v1/projects/foreign/competitor-suggestions?window=all' })
     expect(foreign.statusCode, foreign.body).toBe(403)
+    expect(foreign.json().error.code).toBe('FORBIDDEN')
   })
 
   it('keeps minAnswers=4 metrics byte-equivalent when a bare competitor is tracked', async () => {

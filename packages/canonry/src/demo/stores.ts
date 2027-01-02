@@ -2,13 +2,14 @@ import { and, eq } from 'drizzle-orm'
 import { assessConversionTrackingIntegrity } from '@canonry/canonry-intelligence'
 import { bingConnections, googleConnections, type DatabaseClient } from '@canonry/canonry-db'
 import type { ApiRoutesOptions } from '@canonry/canonry-api-routes'
+import { DEMO_JOURNEY_KEY_SECRET } from './traffic.js'
 import { DEMO_GA4_PROPERTY_ID, type DemoSeedContext } from './types.js'
 
 function refuseMutation(): never { throw new Error('The public demo stores are view only.') }
 
 /** Synthetic connection metadata, with no usable provider credential. */
 export function demoReadOptions(db: DatabaseClient, context: DemoSeedContext): Pick<ApiRoutesOptions,
-  'googleConnectionStore' | 'googleStateSecret' | 'bingConnectionStore' | 'ga4CredentialStore' | 'googleMarketingCredentialStore' | 'getBacklinksStatus' | 'listCachedReleases' | 'assessConversionTrackingIntegrity'> {
+  'googleConnectionStore' | 'googleStateSecret' | 'journeyKeySecret' | 'bingConnectionStore' | 'ga4CredentialStore' | 'googleMarketingCredentialStore' | 'getBacklinksStatus' | 'listCachedReleases' | 'assessConversionTrackingIntegrity'> {
   const mapGoogle = (row: typeof googleConnections.$inferSelect) => ({
     domain: row.domain, connectionType: row.connectionType as 'gsc' | 'ga4' | 'gbp',
     propertyId: row.propertyId, createdByProjectId: row.createdByProjectId,
@@ -18,6 +19,8 @@ export function demoReadOptions(db: DatabaseClient, context: DemoSeedContext): P
     // Required to register stored Google readers. No OAuth callbacks are
     // allowed, and no Google client id, secret, token, or transport is wired.
     googleStateSecret: 'public-demo-no-oauth-callbacks',
+    // Agent requests reads it as "recording is on"; every write stays refused.
+    journeyKeySecret: DEMO_JOURNEY_KEY_SECRET,
     googleConnectionStore: {
       listConnections: domain => db.select().from(googleConnections).where(eq(googleConnections.domain, domain)).all().map(mapGoogle),
       getConnection: (domain, type) => {

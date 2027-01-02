@@ -46,10 +46,15 @@ function request(
 }
 
 export const marketingDispatch: readonly NativeDispatchCase[] = [
+  request('canonry_bing_sign_in', { project }, 'POST', 'bing/oauth/connect', null,
+    { authUrl: 'https://www.bing.com/webmasters/oauth/authorize?state=signed', redirectUri: 'http://canonry.localhost:4100/api/v1/bing/callback' }),
   request('canonry_bing_url_children', { project, url, page: 0 }, 'GET', 'bing/url-children', null,
     { url, page: 0, rows: [] }, [['page', '0'], ['url', url]]),
   request('canonry_bing_links', { project, url, page: 3 }, 'GET', 'bing/links', null,
     { url, page: 3, totalPages: 4, rows: [{ url: 'https://referrer.org/', count: null, anchorText: 'a job' }] }, [['page', '3'], ['url', url]]),
+  request('canonry_bing_link_history', { project, status: 'lost', limit: 5 }, 'GET', 'bing/link-history', null,
+    { firstSyncedAt: timestamp, syncedAt: timestamp, linkedPages: 1, waitingPages: 0, live: 0, lost: 1, months: [{ month: '2026-11', gained: 0, lost: 1 }], total: 1, limit: 5, offset: 0,
+      links: [{ url, sourceUrl: 'https://referrer.org/', anchorText: null, firstSeenAt: null, lastSeenAt: timestamp, lostAt: timestamp }] }, [['limit', '5'], ['status', 'lost']]),
   request('canonry_bing_fetched_urls', { project, url }, 'GET', 'bing/fetched-urls', null,
     { rows: [], details: { url, date: timestamp, status: 'OK', headers: null, document: '<title>Apply</title>' } }, [['url', url]]),
   request('canonry_bing_inspect_url', { project, url }, 'POST', 'bing/inspect-url', { url }, { ...inspection, inIndex: false }),
@@ -58,6 +63,10 @@ export const marketingDispatch: readonly NativeDispatchCase[] = [
     { summary, results: [{ url, sent: true, status: 'success', submittedAt: timestamp }], quota: { dailyQuota: 20, monthlyQuota: 100 } }),
   request('canonry_bing_disconnect', approved, 'DELETE', 'bing/disconnect', null, null, [], { project, disconnected: true }),
   request('canonry_google_disconnect', { ...approved, type: 'gsc' }, 'DELETE', 'google/connections/gsc', null, null, [], { project, type: 'gsc', disconnected: true }),
+  request('canonry_google_sign_ins', { project, type: 'ga4' }, 'GET', 'google/connections/ga4/sign-ins', null,
+    { signIns: [{ project: 'other', websites: ['other.example'] }] }),
+  request('canonry_google_reuse_sign_in', { project, type: 'ga4', fromProject: 'other' }, 'POST', 'google/connections/ga4/reuse', { fromProject: 'other' },
+    { id: 'conn', connectionType: 'ga4', domain: 'example.com', scopes: [], createdAt: timestamp, updatedAt: timestamp }),
   request('canonry_gsc_set_sitemap', { ...approved, sitemapUrl }, 'PUT', 'google/connections/gsc/sitemap', { sitemapUrl },
     { id: 'conn', connectionType: 'gsc', domain: 'example.com', sitemapUrl, scopes: [], createdAt: timestamp, updatedAt: timestamp }),
   request('canonry_gsc_inspect', { project, url }, 'POST', 'google/gsc/inspect', { url }, { ...inspection, verdict: 'PASS' }),
@@ -66,7 +75,18 @@ export const marketingDispatch: readonly NativeDispatchCase[] = [
   request('canonry_gsc_inspect_sitemap', { project, sitemapUrl }, 'POST', 'google/gsc/inspect-sitemap', { sitemapUrl }, run),
   request('canonry_gsc_request_indexing', { ...approved, urls: [url] }, 'POST', 'google/indexing/request', { urls: [url] },
     { summary, results: [{ url, type: 'URL_UPDATED', sent: true, status: 'success', notifiedAt: timestamp }] }),
-  request('canonry_ga_disconnect', approved, 'DELETE', 'ga/disconnect', null, null, [], { project, disconnected: true }),
+  // The route's 204 does not say whether a shared sign-in stayed, so this one reads the status after it.
+  ...[
+    { status: { connected: false, propertyId: null, authMethod: null }, result: { project, disconnected: true, remaining: null } },
+    {
+      status: { connected: true, propertyId: '123', authMethod: 'oauth' },
+      result: { project, disconnected: false, remaining: { authMethod: 'oauth', propertyId: '123' } },
+    },
+  ].map(({ status, result }): NativeDispatchCase => {
+    const removed = request('canonry_ga_disconnect', approved, 'DELETE', 'ga/disconnect', null, null, [], result)
+    const read = request('canonry_ga_disconnect', approved, 'GET', 'ga/status', null, { ...status, clientEmail: null, lastSyncedAt: null })
+    return { ...removed, caseId: `canonry_ga_disconnect, ${status.connected ? 'sign-in left' : 'nothing left'}`, requests: [...removed.requests, ...read.requests] }
+  }),
   request('canonry_ads_disconnect', approved, 'DELETE', 'ads/connection', null, { disconnected: false }),
   request('canonry_google_ads_select', { ...approved, selection: googleAds }, 'PUT', 'google-ads/selection', googleAds, selectedAds),
   request('canonry_gtm_select', { ...approved, selection: gtm }, 'PUT', 'gtm/selection', gtm, selectedGtm),

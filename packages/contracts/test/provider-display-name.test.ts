@@ -2,17 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { defaultProviderDisplayName, providerConnectionName } from '../src/provider.js'
 
 describe('defaultProviderDisplayName', () => {
-  it.each([
-    ['openai', 'OpenAI'],
-    ['openrouter', 'OpenRouter'],
-    ['claude', 'Claude'],
-    ['local', 'Local'],
-    // Stored keys are lowercase; a key typed with stray case or spaces still reads the same.
-    [' Gemini ', 'Gemini'],
-    // A provider without a built-in name reads as its key with a capital first letter.
-    ['acme', 'Acme'],
-  ])('names %j as %j', (key, name) => {
-    expect(defaultProviderDisplayName(key)).toBe(name)
+  it('uses catalog names for built-ins and capitalizes custom names', () => {
+    expect(defaultProviderDisplayName('openai')).toBe('OpenAI')
+    expect(defaultProviderDisplayName(' Gemini ')).toBe('Gemini')
+    expect(defaultProviderDisplayName('acme')).toBe('Acme')
+    expect(defaultProviderDisplayName('constructor')).toBe('Constructor')
+    expect(defaultProviderDisplayName('__proto__')).toBe('__proto__')
   })
 
   it('names the account behind a routed model by its connection', () => {

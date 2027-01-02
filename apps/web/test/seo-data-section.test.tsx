@@ -1,3 +1,4 @@
+import { waitForState } from './wait-for-state.js'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useEffect } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -208,7 +209,7 @@ test('SEO opens on comparable ranking trends and keeps detail reads pinned to th
   expect(screen.getByRole('button', { name: /^About this chart\..*Reading from Oct 20/ })).toBeTruthy()
   expect(within(screen.getByRole('table', { name: /Estimated organic traffic per refresh/ })).getByRole('cell').textContent).toEqual('98.4')
   expect(reads.filter(url => url.pathname.endsWith('/trends')).map(url => Object.fromEntries(url.searchParams))).toEqual([{ profileId: 'simple', days: '180' }, { profileId: 'simple', days: '30' }])
-  await waitFor(() => expect(aeroContexts.at(-1)).toEqual({ view: 'seo', seoProfileId: 'simple', seoTrend: { days: 30, metric: 'estimatedOrganicTraffic' } }))
+  await waitForState(() => expect(aeroContexts.at(-1)).toEqual({ view: 'seo', seoProfileId: 'simple', seoTrend: { days: 30, metric: 'estimatedOrganicTraffic' } }))
   await openEvidence('Latest rankings')
   const chartData = await screen.findByRole('table', { name: 'Organic positions in the top 20' })
   const countsByPosition = within(chartData).getAllByRole('row').slice(1)
@@ -232,7 +233,7 @@ test('SEO opens on comparable ranking trends and keeps detail reads pinned to th
   const profileSelect = screen.getByRole('combobox', { name: 'SEO profile' })
   profileSelect.focus()
   fireEvent.change(profileSelect, { target: { value: 'advanced' } })
-  await waitFor(() => expect(router.state.location.search.seoProfileId).toBe('advanced'))
+  await waitForState(() => expect(router.state.location.search.seoProfileId).toBe('advanced'))
   expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'SEO profile' }))
   expect(router.state.location.search.seoTrendDays).toBeUndefined()
   const rankedTimeline = await screen.findByRole('table', { name: /Organic position per refresh.*mot clé français/ })
@@ -244,7 +245,7 @@ test('SEO opens on comparable ranking trends and keeps detail reads pinned to th
   expect(within(alternateTimeline).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['21', '11', '1'])
   expect(document.activeElement).toBe(keyword)
   expect(reads.find(url => url.pathname.endsWith('/trends') && url.searchParams.has('keyword'))?.searchParams.get('keyword')).toBe('autre recherche')
-  await waitFor(() => expect(aeroContexts.at(-1)).toEqual({ view: 'seo', seoProfileId: 'advanced', seoTrend: { days: 180, metric: 'rankOrganic', keyword: 'autre recherche' } }))
+  await waitForState(() => expect(aeroContexts.at(-1)).toEqual({ view: 'seo', seoProfileId: 'advanced', seoTrend: { days: 180, metric: 'rankOrganic', keyword: 'autre recherche' } }))
   await openEvidence('Searches you rank for')
   const advancedTable = await screen.findByRole('table', { name: 'Searches you rank for, from the selected refresh' })
   expect(within(advancedTable).getByText('mot clé français')).not.toBeNull()
@@ -382,7 +383,7 @@ test('organic research reads saved evidence and filters gap pages without starti
     for (const [value, direction] of [[sort, 'ascending'], [`-${sort}`, 'descending']]) {
       button.focus()
       fireEvent.click(button)
-      await waitFor(() => expect(reads.at(-1)!.searchParams.get('sort')).toBe(value))
+      await waitForState(() => expect(reads.at(-1)!.searchParams.get('sort')).toBe(value))
       expect(button.closest('th')?.getAttribute('aria-sort')).toBe(direction)
       expect(document.activeElement).toBe(button)
     }
@@ -393,13 +394,13 @@ test('organic research reads saved evidence and filters gap pages without starti
   expect(within(gaps).getByRole('link', { name: 'https://rival.com/ranking', hidden: true })).not.toBeNull()
   expect(Object.fromEntries(reads.find(url => url.pathname.endsWith('/keyword-gaps'))!.searchParams)).toEqual({ profileId: 'research', runId: 'saved-research', limit: '25', offset: '0' })
   fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-  await waitFor(() => expect(reads.at(-1)!.searchParams.get('offset')).toBe('25'))
+  await waitForState(() => expect(reads.at(-1)!.searchParams.get('offset')).toBe('25'))
   for (const [label, sort] of [['Search', 'keyword'], ['Comparison', 'kind'], ['Your rank', 'target-rank'], ['Competitor rank', 'competitor-rank'], ['Rank gap', 'rank-gap'], ['Monthly searches', 'volume']]) {
     const button = within(gaps).getByRole('button', { name: label, exact: true })
     for (const [value, direction] of [[sort, 'ascending'], [`-${sort}`, 'descending']]) {
       button.focus()
       fireEvent.click(button)
-      await waitFor(() => expect(reads.at(-1)!.searchParams.get('sort')).toBe(value))
+      await waitForState(() => expect(reads.at(-1)!.searchParams.get('sort')).toBe(value))
       expect(Object.fromEntries(reads.at(-1)!.searchParams)).toEqual({ profileId: 'research', runId: 'saved-research', limit: '25', offset: '0', sort: value })
       expect(button.closest('th')?.getAttribute('aria-sort')).toBe(direction)
       expect(document.activeElement).toBe(button)
@@ -437,7 +438,7 @@ test('research profile editor saves explicit comparison domains and respects nar
   fireEvent.change(comparisons, { target: { value: 'rival.com\nsecond.com' } })
   fireEvent.change(within(form).getByRole('spinbutton', { name: /^Result limit/ }), { target: { value: '50' } })
   fireEvent.click(within(form).getByRole('button', { name: 'Save profile' }))
-  await waitFor(() => expect(writes).toHaveLength(1))
+  await waitForState(() => expect(writes).toHaveLength(1))
   expect(writes[0]).toMatchObject({ capabilities: research.capabilities, limit: 50, scope: { kind: 'project' }, competitors: [{ kind: 'domain', value: 'rival.com', includeSubdomains: true }, { kind: 'domain', value: 'second.com', includeSubdomains: true }] })
   await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
   await openProfileEditor('Edit profile')
@@ -604,7 +605,7 @@ test('profile editing clears unsupported datasets when Advanced scope narrows an
   expect(dataset('Search demand').checked).toBe(true)
   expect(within(form).getByText('This scope supports explicit keyword metrics only.')).not.toBeNull()
   fireEvent.click(within(form).getByRole('button', { name: 'Save profile' }))
-  await waitFor(() => expect(writes).toHaveLength(1))
+  await waitForState(() => expect(writes).toHaveLength(1))
   expect(writes[0]).toMatchObject({ capabilities: ['keyword-metrics'], keywords: ['example keyword'], scope: { kind: 'property', key: 'property-docs', expectedPlanRevision: 7 } })
   await waitFor(() => expect(document.activeElement?.textContent).toBe(`SEO profile: ${simple.name}`))
   expect(screen.queryByRole('form', { name: 'Edit SEO profile' })).toBeNull()
@@ -649,7 +650,7 @@ test.each(['project', 'path Property'])('a new keyword-only profile for %s saves
   fireEvent.change(within(form).getByRole('textbox', { name: /^Searches/ }), { target: { value: 'solar installer\nhome solar cost' } })
   fireEvent.change(within(form).getByRole('spinbutton', { name: /^Provider location code/ }), { target: { value: '2840' } })
   fireEvent.click(within(form).getByRole('button', { name: 'Save profile' }))
-  await waitFor(() => expect(writes).toHaveLength(1))
+  await waitForState(() => expect(writes).toHaveLength(1))
   expect(writes[0]).toMatchObject({
     name: 'Keyword research', capabilities: ['keyword-metrics'], targets: [], keywords: ['solar installer', 'home solar cost'], locationCode: 2840, languageCode: 'en',
     scope: scopeLabel === 'path Property' ? { kind: 'property', key: 'docs', expectedPlanRevision: 7 } : { kind: 'project' },
@@ -741,7 +742,7 @@ test('an unavailable saved profile never silently falls back to another scope', 
   })
   const { client } = await mount('deleted-profile')
   await screen.findByRole('heading', { name: 'Profile unavailable' })
-  await waitFor(() => expect(client.isFetching()).toBe(0))
+  await waitForState(() => expect(client.isFetching()).toBe(0))
   expect(reads.some(path => path.endsWith('/overview'))).toBe(false)
   expect(screen.queryByRole('button', { name: 'Refresh now' })).toBeNull()
 })
@@ -760,7 +761,7 @@ test.each([404, 503])('an unavailable refresh (%s) keeps navigation and waits fo
   })
   const { client, router } = await mount(simple.id, 'missing')
   await screen.findByRole('button', { name: 'Retry' })
-  await waitFor(() => expect(client.isFetching()).toBe(0))
+  await waitForState(() => expect(client.isFetching()).toBe(0))
   expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'SEO profile' }).value).toBe(simple.id)
   expect(router.state.location.search.seoRunId).toBe('missing')
   expect(reads.some(url => url.pathname.endsWith('/overview'))).toBe(false)
@@ -817,7 +818,7 @@ test.each(['advanced', 'simple'])('a historical link preserves its refresh ident
     expect(within(history).getByRole('button', { name: 'View latest data' })).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Activity', exact: true, hidden: true })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Refresh now' })).toBeNull()
-    await waitFor(() => expect(reads.find(url => url.pathname.endsWith('/overview'))?.searchParams.get('runId')).toBe('historic'))
+    await waitForState(() => expect(reads.find(url => url.pathname.endsWith('/overview'))?.searchParams.get('runId')).toBe('historic'))
   }
 })
 
@@ -955,18 +956,18 @@ test('market rankings lead with the refresh, then server counts by outcome and t
 
   // Opening a region puts it in the URL and reads its markets.
   fireEvent.click(within(regionTable).getByRole('link', { name: 'Desert Metro' }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ seoProfileId: 'markets', seoRegion: 'desert' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ seoProfileId: 'markets', seoRegion: 'desert' }))
   fireEvent.click(await screen.findByRole('link', { name: 'All markets' }))
-  await waitFor(() => expect(router.state.location.search.seoRegion).toBeUndefined())
+  await waitForState(() => expect(router.state.location.search.seoRegion).toBeUndefined())
   await router.navigate({ to: '/projects/$projectName/seo-data', params: { projectName: 'example' }, search: { seoProfileId: 'markets', seoRegion: 'coast' } })
   const trail = await screen.findByRole('navigation', { name: 'Market rankings scope' })
   expect(within(trail).getByText('Coast Metro').getAttribute('aria-current')).toBe('page')
   const marketTable = screen.getByRole('table', { name: 'Google rank by market' })
   expect(within(marketTable).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['Harbor, Coast', 'Bayside, Coast'])
   expect(screen.getByText('3 queries · 1 failed')).not.toBeNull()
-  await waitFor(() => expect(lastRead('/market-rankings')).toMatchObject({ regionKey: 'coast', outcome: 'needs-work' }))
+  await waitForState(() => expect(lastRead('/market-rankings')).toMatchObject({ regionKey: 'coast', outcome: 'needs-work' }))
   fireEvent.click(within(marketTable).getByRole('link', { name: 'Harbor, Coast' }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ seoRegion: 'coast', seoMarket: 'harbor' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ seoRegion: 'coast', seoMarket: 'harbor' }))
 })
 
 test('queries open on what needs work, closest to page 1, and every filter, order and search is an API read kept in the URL', async () => {
@@ -1014,22 +1015,22 @@ test('queries open on what needs work, closest to page 1, and every filter, orde
   expect(within(open(partial!, 'lofts with parking')).getByText('Results checked').nextElementSibling!.textContent).toBe('Top 30 of 50')
 
   fireEvent.click(within(table).getByRole('button', { name: 'Google rank' }))
-  await waitFor(() => expect(lastRead('/market-rankings')).toMatchObject({ sort: '-rank', outcome: 'needs-work' }))
+  await waitForState(() => expect(lastRead('/market-rankings')).toMatchObject({ sort: '-rank', outcome: 'needs-work' }))
   expect(within(table).getByRole('button', { name: 'Google rank' }).closest('th')!.getAttribute('aria-sort')).toBe('descending')
   fireEvent.change(show, { target: { value: 'failed' } })
-  await waitFor(() => expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'failed', sort: '-rank', offset: '0' }))
+  await waitForState(() => expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'failed', sort: '-rank', offset: '0' }))
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a query' }), { target: { value: 'nothing like this' } })
   await screen.findByRole('heading', { name: 'No queries match' })
   expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'failed', q: 'nothing like this' })
   expect(announced()).toContain('No queries match')
   // The investigation is in the URL, without a history entry per change.
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ seoProfileId: 'markets', seoShow: 'failed', seoSort: '-rank', seoQ: 'nothing like this' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ seoProfileId: 'markets', seoShow: 'failed', seoSort: '-rank', seoQ: 'nothing like this' }))
   expect(router.history.length).toBe(historyLength)
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
   await screen.findByRole('table', { name: 'Queries: All' })
   expect(lastRead('/market-rankings')).toEqual({ profileId: 'markets', runId: 'saved-markets', sort: '-rank', limit: '10', offset: '0' })
   expect(screen.getByRole<HTMLInputElement>('searchbox', { name: 'Find a query' }).value).toBe('')
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ seoShow: 'all', seoSort: '-rank' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ seoShow: 'all', seoSort: '-rank' }))
   expect('seoQ' in router.state.location.search).toBe(false)
   // Filtering re-renders the view in place; the region table above it stays a single table.
   expect(screen.getAllByRole('table', { name: 'Google rank by region' })).toHaveLength(1)
@@ -1045,12 +1046,12 @@ test('a saved link reopens the same filter, order and search, and a new filter s
   expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Ranking filter' }).value).toBe('rival-ahead')
   expect(screen.getByRole<HTMLInputElement>('searchbox', { name: 'Find a query' }).value).toBe('harbor')
   fireEvent.click(screen.getAllByRole('button', { name: 'Next' }).at(-1)!)
-  await waitFor(() => expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'rival-ahead', offset: '10' }))
+  await waitForState(() => expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'rival-ahead', offset: '10' }))
   fireEvent.change(screen.getByRole('combobox', { name: 'Ranking filter' }), { target: { value: 'failed' } })
-  await waitFor(() => expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'failed', offset: '0' }))
+  await waitForState(() => expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'failed', offset: '0' }))
   // Returning to the earlier filter starts over too, rather than reopening its old page.
   fireEvent.change(screen.getByRole('combobox', { name: 'Ranking filter' }), { target: { value: 'rival-ahead' } })
-  await waitFor(() => expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'rival-ahead', offset: '0' }))
+  await waitForState(() => expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'rival-ahead', offset: '0' }))
   expect(screen.getByText('1 to 3 of 25 queries')).not.toBeNull()
 })
 
@@ -1103,7 +1104,7 @@ test('market-rankings refresh history counts searches, and editing the profile k
   expect(within(form).getByRole<HTMLButtonElement>('button', { name: 'Add target' }).disabled).toBe(true)
   fireEvent.change(within(form).getByRole('textbox', { name: 'Profile name' }), { target: { value: 'Markets by metro' } })
   fireEvent.click(within(form).getByRole('button', { name: 'Save profile' }))
-  await waitFor(() => expect(writes).toHaveLength(1))
+  await waitForState(() => expect(writes).toHaveLength(1))
   expect(writes[0]).toMatchObject({ name: 'Markets by metro', capabilities: ['market-rankings'], targets: markets.targets, rankings: markets.rankings })
   await waitFor(() => expect(form.isConnected).toBe(false))
   await openProfileEditor('New profile')
@@ -1178,7 +1179,7 @@ test('SEO overview shows rank distribution, ranked searches preview with AI Visi
   const posBtn = within(table).getByRole('button', { name: 'Position', exact: true })
   posBtn.focus()
   fireEvent.click(posBtn)
-  await waitFor(() => expect(reads.filter(url => url.pathname.endsWith('/ranked-keywords')).at(-1)!.searchParams.get('sort')).toBe('rank'))
+  await waitForState(() => expect(reads.filter(url => url.pathname.endsWith('/ranked-keywords')).at(-1)!.searchParams.get('sort')).toBe('rank'))
   expect(posBtn.closest('th')?.getAttribute('aria-sort')).toBe('ascending')
   expect(document.activeElement).toBe(posBtn)
 
@@ -1187,5 +1188,5 @@ test('SEO overview shows rank distribution, ranked searches preview with AI Visi
   const pagesTable = await screen.findByRole('table', { name: 'Ranking pages grouped from saved searches' })
   expect(reads.filter(url => url.pathname.endsWith('/ranked-keywords')).at(-1)!.searchParams.get('includePages')).toBe('true')
   fireEvent.click(within(pagesTable).getByRole('button', { name: /example\.com\/platform/ }))
-  await waitFor(() => expect(reads.filter(url => url.pathname.endsWith('/ranked-keywords')).at(-1)!.searchParams.get('q')).toBe('https://example.com/platform'))
+  await waitForState(() => expect(reads.filter(url => url.pathname.endsWith('/ranked-keywords')).at(-1)!.searchParams.get('q')).toBe('https://example.com/platform'))
 })

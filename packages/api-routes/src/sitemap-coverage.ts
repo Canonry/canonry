@@ -52,8 +52,13 @@ function sitemapHost(url: string): string {
   }
 }
 
+interface SitemapVerdict {
+  state: SitemapState
+  statusLabel: string
+}
+
 /** Search Console's verdict as the dashboard has always worded it. */
-export function googleSitemapState(row: { isPending: boolean; errors: number | null; warnings: number | null }): { state: SitemapState; statusLabel: string } {
+export function googleSitemapState(row: { isPending: boolean; errors: number | null; warnings: number | null }): SitemapVerdict {
   if (row.isPending) return { state: 'pending', statusLabel: 'Processing' }
   if ((row.errors ?? 0) > 0) return { state: 'errors', statusLabel: 'Errors' }
   if ((row.warnings ?? 0) > 0) return { state: 'warnings', statusLabel: 'Warnings' }

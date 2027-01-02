@@ -8,6 +8,7 @@ import {
   gscDailyTotals,
 } from '@canonry/canonry-db'
 import {
+  parseDecimalInteger,
   GA_SEARCH_LANDING_DEFAULT_LIMIT,
   GA_SEARCH_LANDING_DEFAULT_WINDOW,
   GA_SEARCH_LANDING_MAX_LIMIT,
@@ -228,9 +229,9 @@ export interface GaSearchLandingPagesQuery {
   offset?: string | number
 }
 
-function parseInteger(value: string | number | undefined, fallback: number): number {
+function parseInteger(value: string | number | undefined, fallback: number): number | null {
   if (value === undefined || value === '') return fallback
-  return typeof value === 'number' ? value : Number(value)
+  return typeof value === 'number' ? value : parseDecimalInteger(value)
 }
 
 /** Stored GA4 metrics as they go on the wire: CTR at fraction wire precision. */
@@ -268,11 +269,11 @@ export function buildGaSearchLandingPages(
 ): GaSearchLandingPagesResponse {
   const window = parseWindowIn(query.window, WINDOW_SETS.gaSearchLanding, { fallback: GA_SEARCH_LANDING_DEFAULT_WINDOW })
   const limit = parseInteger(query.limit, GA_SEARCH_LANDING_DEFAULT_LIMIT)
-  if (!Number.isInteger(limit) || limit < 1 || limit > GA_SEARCH_LANDING_MAX_LIMIT) {
+  if (limit === null || !Number.isSafeInteger(limit) || limit < 1 || limit > GA_SEARCH_LANDING_MAX_LIMIT) {
     throw validationError(`"limit" must be an integer between 1 and ${GA_SEARCH_LANDING_MAX_LIMIT}`)
   }
   const offset = parseInteger(query.offset, 0)
-  if (!Number.isInteger(offset) || offset < 0) {
+  if (offset === null || !Number.isSafeInteger(offset) || offset < 0) {
     throw validationError('"offset" must be a non-negative integer')
   }
 

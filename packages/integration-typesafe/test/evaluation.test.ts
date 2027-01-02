@@ -125,16 +125,21 @@ describe('stance-only, separately scoped release gates', () => {
     expect(other.releaseEligible).toBe(false)
     expect(other.frozenEvaluatorDefinitionId).toBe(FROZEN)
     expect(other.blockers).toContain(`The evaluator definition ID must equal the frozen definition hash ${FROZEN}.`)
-    const mixedRows = rows.map((row, index) => index === 0 ? { ...row, prediction: { ...row.prediction, evaluatorDefinitionId: 'older-definition' } } : index === 1 ? { ...row, prediction: { ...row.prediction, returnedModel: 'jev-2.0.0' } } : index === 2 ? { ...row, prediction: { ...row.prediction, returnedModel: null } } : row)
-    const mixed = evaluateSentimentCorpus(mixedRows, { evaluatorDefinitionId: FROZEN, developmentGroups: [] })
+    rows[0].prediction.evaluatorDefinitionId = 'older-definition'
+    rows[1].prediction.returnedModel = 'jev-2.0.0'
+    rows[2].prediction.returnedModel = null
+    // A missing model invalidates the stance above but is valid for an
+    // absent subject filtered out before dispatch in the same corpus.
+    const excluded = rows[3]
+    excluded.adjudication = { ...excluded.adjudication, correctSubject: false, judgeable: false, outcome: 'subject-not-mentioned' }
+    excluded.prediction = { ...excluded.prediction, outcome: 'subject-not-mentioned', evidence: [], evidenceSupported: null, returnedModel: null }
+    const mixed = evaluateSentimentCorpus(rows, { evaluatorDefinitionId: FROZEN, developmentGroups: [] })
     expect(mixed.releaseEligible).toBe(false)
     expect(mixed.blockers).toEqual([
       `Example ${rows[0].id} was not scored with the frozen evaluator definition.`,
       `Example ${rows[1].id} must record jev-1.13.0 as the model that returned its prediction.`,
       `Example ${rows[2].id} must record jev-1.13.0 as the model that returned its prediction.`,
     ])
-    const preDispatch = rows.map((row, index) => index === 0 ? { ...row, adjudication: { ...row.adjudication, correctSubject: false, judgeable: false, outcome: 'subject-not-mentioned' as const }, prediction: { ...row.prediction, outcome: 'subject-not-mentioned' as const, evidence: [], evidenceSupported: null, returnedModel: null } } : row)
-    expect(evaluateSentimentCorpus(preDispatch, { evaluatorDefinitionId: FROZEN, developmentGroups: [] }).blockers.filter(blocker => blocker.includes(rows[0].id))).toEqual([])
   })
   it('keeps a known absent subject out of judged denominators and penalizes a fabricated unfavorable stance', () => {
     const absent = example('absent', 'unfavorable', 'unfavorable')

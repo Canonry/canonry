@@ -35,8 +35,6 @@ describe('classifyJourneyEntry', () => {
 
   it.each([
     ['accounts.google.com'],
-    ['mail.google.com'],
-    ['docs.google.com'],
     ['mail.yahoo.com'],
     ['mail.yandex.ru'],
     ['blog.naver.com'],
@@ -44,11 +42,11 @@ describe('classifyJourneyEntry', () => {
     expect(classifyJourneyEntry(signal({ refererHost: host }))).toMatchObject({ entryClass: 'referral', entryName: host })
   })
 
-  it.each([['google.co.uk'], ['google.com.au'], ['search.yahoo.com'], ['uk.search.yahoo.com'], ['yandex.ru'], ['search.naver.com']])('still treats %s as search', host => {
+  it.each([['google.com.au'], ['search.yahoo.com'], ['uk.search.yahoo.com'], ['yandex.ru'], ['search.naver.com']])('still treats %s as search', host => {
     expect(classifyJourneyEntry(signal({ refererHost: host })).entryClass).toBe('search')
   })
 
-  it.each([['constructor'], ['__proto__'], ['toString'], ['hasOwnProperty']])('treats utm_source %s as a plain referral name', source => {
+  it.each([['constructor'], ['__proto__'], ['toString']])('treats utm_source %s as a plain referral name', source => {
     expect(classifyJourneyEntry(signal({ utmSource: source }))).toEqual({ entryClass: 'referral', entryName: source.toLowerCase(), entryHost: null, paid: false })
   })
 

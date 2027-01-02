@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { BATCH_ITEM_SENT_DESCRIPTION, batchItemErrorCodeSchema } from './batch-item-errors.js'
-import { gscPeriodComparisonSchema } from './google.js'
+import { localBlockReasonSchema } from './discoverability.js'
+import { gscPeriodComparisonSchema, isSignInReturnAddress } from './google.js'
 import { fraction, percent } from './ratio-unit.js'
 import { linearTrendSchema } from './statistics.js'
 
@@ -25,6 +26,13 @@ export const bingUrlInspectionDtoSchema = z.object({
   documentSize: z.number().nullable().optional(),
   anchorCount: z.number().nullable().optional(),
   discoveryDate: z.string().nullable().optional(),
+  /**
+   * Whether the site's own robots.txt, meta robots tag or X-Robots-Tag header
+   * blocks this page for the engine's crawler. Null when it was not checked or
+   * could not be read, never "not blocked". Not the engine's verdict.
+   */
+  localBlocked: z.boolean().nullable().optional(),
+  localBlockReason: localBlockReasonSchema.nullable().optional(),
 })
 export type BingUrlInspectionDto = z.infer<typeof bingUrlInspectionDtoSchema>
 
@@ -125,6 +133,52 @@ export const bingConnectRequestSchema = z.union([
 ])
 export type BingConnectRequest = z.infer<typeof bingConnectRequestSchema>
 
+/** Browser hand-off for a sign-in to Bing Webmaster Tools. No token is returned. */
+export const bingOAuthStartResponseSchema = z.object({
+  authUrl: z.string().url(),
+  redirectUri: z.string().url(),
+}).strict()
+export type BingOAuthStartResponse = z.infer<typeof bingOAuthStartResponseSchema>
+
+/** How a connection reaches Bing: a person's API key, or their sign-in. */
+export const bingAuthMethodSchema = z.enum(['api-key', 'oauth'])
+export const BingAuthMethods = bingAuthMethodSchema.enum
+export type BingAuthMethod = z.infer<typeof bingAuthMethodSchema>
+
+/** What a connection calls Bing with. An API key goes first, though connecting one way drops the other. */
+export function bingAuthMethod(hasApiKey: boolean, hasSignIn: boolean): BingAuthMethod | null {
+  if (hasApiKey) return BingAuthMethods['api-key']
+  return hasSignIn ? BingAuthMethods.oauth : null
+}
+
+/**
+ * The Bing app that a connection signed in with: the instance's own OAuth
+ * client (`own`), or Canonry's (`canonry`), which only reads and whose secret
+ * stays with Canonry's sign-in service.
+ */
+export const bingAppSchema = z.enum(['own', 'canonry'])
+export const BingApps = bingAppSchema.enum
+export type BingApp = z.infer<typeof bingAppSchema>
+
+/** Whether people can sign in with Canonry's own Bing app here, or what stops them. */
+export const bingOneClickSchema = z.enum(['ready', 'needs-safe-address', 'off'])
+export const BingOneClickStates = bingOneClickSchema.enum
+export type BingOneClick = z.infer<typeof bingOneClickSchema>
+
+/** One-click sign-in needs the sign-in service, and an address of this instance that the service may return to. */
+export function bingOneClick(hasService: boolean, safeAddress: boolean): BingOneClick {
+  if (!hasService) return BingOneClickStates.off
+  return safeAddress ? BingOneClickStates.ready : BingOneClickStates['needs-safe-address']
+}
+
+/** The message that the page after a Bing sign-in posts to the window that opened it. */
+export const BING_OAUTH_COMPLETE_MESSAGE = 'canonry:bing-oauth-complete'
+
+/** Whether the sign-in service may send a Bing sign-in back here. */
+export function isBingSignInReturnAddress(url: string): boolean {
+  return isSignInReturnAddress(url, '/bing/callback')
+}
+
 export { searchSiteUrlSchema as bingSiteUrlSchema, searchSiteUrl as bingProjectSiteUrl } from './url-normalize.js'
 
 /**
@@ -139,6 +193,10 @@ export const bingStatusDtoSchema = z.object({
   connected: z.boolean(),
   domain: z.string(),
   siteUrl: z.string().nullable(),
+  authMethod: bingAuthMethodSchema.nullable().optional()
+    .describe('How the connection reaches Bing. Null without a connection; older servers omit it.'),
+  bingApp: bingAppSchema.nullable().optional()
+    .describe('The Bing app that a sign-in used: own (saved in Settings) or canonry (built in, read-only). Null without a sign-in.'),
   createdAt: z.string().nullable(),
   updatedAt: z.string().nullable(),
 })
@@ -588,3 +646,36 @@ export const bingKeywordResearchResponseDtoSchema = z.object({
   })),
 })
 export type BingKeywordResearchResponseDto = z.infer<typeof bingKeywordResearchResponseDtoSchema>
+
+export const bingLinkStatusSchema = z.enum(['live', 'lost'])
+export type BingLinkStatus = z.infer<typeof bingLinkStatusSchema>
+
+/**
+ * `GET /projects/:name/bing/link-history`: links to the site as each sync saw them.
+ * Bing itself shows only today's list, so this is the only record of a lost link.
+ */
+export const bingLinkHistoryDtoSchema = z.object({
+  firstSyncedAt: z.string().nullable().describe('When Canonry first read the list. Null when it never did: unknown, never zero links.'),
+  syncedAt: z.string().nullable().describe('When the list of linked pages was last read.'),
+  linkedPages: z.number().int().nonnegative().describe('Pages of the site Bing lists with links now.'),
+  waitingPages: z.number().int().nonnegative().describe('Of those, pages whose full list of links Canonry does not have: not read yet, refused, or not named by Bing.'),
+  live: z.number().int().nonnegative(),
+  lost: z.number().int().nonnegative(),
+  months: z.array(z.object({
+    month: z.string(),
+    gained: z.number().int().nonnegative(),
+    lost: z.number().int().nonnegative(),
+  })).describe('Links that appeared in or left Bing\'s list per month (UTC), oldest first. Links already there on the first read are not gains.'),
+  total: z.number().int().nonnegative().describe('Links matching the filters.'),
+  limit: z.number().int(),
+  offset: z.number().int(),
+  links: z.array(z.object({
+    url: z.string().describe('Page of the site.'),
+    sourceUrl: z.string().describe('Page that links to it.'),
+    anchorText: z.string().nullable(),
+    firstSeenAt: z.string().nullable().describe('Null when the link was already there on the first read.'),
+    lastSeenAt: z.string(),
+    lostAt: z.string().nullable().describe('First read without the link. Null while Bing lists it.'),
+  })).describe('Latest change first.'),
+})
+export type BingLinkHistoryDto = z.infer<typeof bingLinkHistoryDtoSchema>

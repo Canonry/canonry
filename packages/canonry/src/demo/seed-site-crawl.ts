@@ -1,5 +1,5 @@
 import {
-  deriveSiteHealthState, factorStatusFromScore, placementLinkDecision, roundPreservingTotal, SiteCrawlFetchStates,
+  compareText, deriveSiteHealthState, factorStatusFromScore, placementLinkDecision, roundPreservingTotal, SiteCrawlFetchStates,
   SiteCrawlIndexabilityReasons, SiteCrawlIndexabilityStates, type SiteCrawlAuditFactorDto,
 } from '@canonry/canonry-contracts'
 import {
@@ -359,8 +359,8 @@ export function buildDemoSiteCrawl(input: DemoSiteCrawlInput): DemoSiteCrawl {
   // Same sample order the production layout reads: root, then link score, then key.
   const order = [...pages].sort((left, right) => Number(right.nodeKey === ROOT_PATH) - Number(left.nodeKey === ROOT_PATH)
     || right.linkScoreNormalized! - left.linkScoreNormalized!
-    || (left.nodeKey < right.nodeKey ? -1 : 1))
-  const layoutEdges = [...edges].sort((left, right) => right.occurrences - left.occurrences || (left.edgeKey < right.edgeKey ? -1 : 1))
+    || compareText(left.nodeKey, right.nodeKey))
+  const layoutEdges = [...edges].sort((left, right) => right.occurrences - left.occurrences || compareText(left.edgeKey, right.edgeKey))
   const layoutInput: SiteCrawlGraphLayoutInput = {
     rootNodeKey: ROOT_PATH, totalNodes: pages.length, totalEdges: edges.length,
     totalTemplateEdges: edges.filter(edge => edge.isTemplate).length,

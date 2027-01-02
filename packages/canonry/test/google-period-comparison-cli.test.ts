@@ -1,10 +1,9 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const gscPerformanceDaily = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ gscPerformanceDaily }),
-}))
+mockApiClient(() => ({ gscPerformanceDaily }))
 
 const { googlePerformanceDaily } = await import('../src/commands/google.js')
 

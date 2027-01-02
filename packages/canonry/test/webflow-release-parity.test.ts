@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { WEBFLOW_PUBLISH_SCOPE } from '@canonry/canonry-contracts'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -6,10 +7,7 @@ import { createCanonryMcpServer } from '../src/mcp/server.js'
 import { invokeCli } from './cli-test-utils.js'
 
 let api: ApiClient
-vi.mock('../src/client.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/client.js')>(),
-  createApiClient: () => api,
-}))
+mockApiClient(() => api)
 
 afterEach(() => vi.unstubAllGlobals())
 

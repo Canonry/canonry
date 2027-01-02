@@ -188,7 +188,6 @@ test('does not show a view-only user provider state or administrator settings', 
   expect(screen.getByRole('button', { name: /Ask Aero about citypoint/i })).toBeTruthy()
 })
 
-
 test('managed sweeps hides the Aero sweep shortcut while retaining read shortcuts', async () => {
   window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: true } }
   await renderWithProviderReadiness({
@@ -1109,7 +1108,6 @@ test('Stop preserves a partial answer and offers an explicit retry', async () =>
   expect(prompt).toHaveBeenCalledTimes(1)
 })
 
-
 test('new conversation preserves history; reopen and explicit delete use distinct controls', async () => {
   const { input } = await openAeroWithSavedWriteScope(true)
   const archived = { id: 'old', title: 'London Property diagnosis', active: false, modelProvider: 'openai', modelId: 'test', createdAt: '2026-09-21T10:00:00Z', updatedAt: '2026-09-21T10:00:00Z' }
@@ -1249,7 +1247,7 @@ async function renderPreview({ reducedMotion = true } = {}) {
   return { ...rendered, fetchMock, requestedUrls, expectNoLiveCalls }
 }
 
-test('the demo preview shows the bar with no provider check and no operator controls', async () => {
+test('demo conversations load once, play locally and reset without operator requests', async () => {
   const { requestedUrls, expectNoLiveCalls } = await renderPreview()
   expect(screen.queryByRole('status')).toBeNull()
   expect(requestedUrls()).toEqual([])
@@ -1266,12 +1264,6 @@ test('the demo preview shows the bar with no provider check and no operator cont
   expect(site.getAttribute('href')).toBe('https://canonry.ai')
   expect(site.getAttribute('target')).toBe('_blank')
   expect(site.getAttribute('rel')).toBe('noopener noreferrer')
-  expectNoLiveCalls()
-})
-
-test('a demo starter plays its scripted answer, shows the tool once and completes', async () => {
-  const { requestedUrls, expectNoLiveCalls } = await renderPreview()
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
   fireEvent.click(await screen.findByRole('button', { name: 'Status' }))
 
   await screen.findByText('The latest check completed on all three engines.')
@@ -1293,6 +1285,10 @@ test('a demo starter plays its scripted answer, shows the tool once and complete
   fireEvent.click(screen.getByRole('button', { name: 'Top insights' }))
   await screen.findByText('Three medium insights lead the list.')
   expect(requestedUrls()).toEqual([PREVIEW_URL])
+  fireEvent.click(screen.getByRole('button', { name: /New conversation/i }))
+  expect(screen.queryByText('The latest check completed on all three engines.')).toBeNull()
+  expect(screen.queryByText('Three medium insights lead the list.')).toBeNull()
+  expect(screen.getByText(/See how Aero answers about/)).toBeTruthy()
   expectNoLiveCalls()
 })
 
@@ -1332,28 +1328,25 @@ test('the demo never sends free text', async () => {
   expectNoLiveCalls()
 })
 
-test('New conversation in the demo clears the page only', async () => {
-  const { expectNoLiveCalls } = await renderPreview()
+// Load the preview through the real query client before controlling the
+// scripted thinking, tool and typing delays. Keep the network on real timers.
+async function startDemoTool() {
   fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Status' }))
-  await screen.findByText('The latest check completed on all three engines.')
-
-  fireEvent.click(screen.getByRole('button', { name: /New conversation/i }))
-  expect(screen.queryByText('The latest check completed on all three engines.')).toBeNull()
-  expect(screen.getByText(/See how Aero answers about/)).toBeTruthy()
-  expectNoLiveCalls()
-})
+  const starter = await screen.findByRole('button', { name: 'Status' })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  await act(async () => { fireEvent.click(starter) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+  expect(screen.getByText('Checking the latest check.')).toBeTruthy()
+  expect(screen.getByText('Getting project overview (composite)…')).toBeTruthy()
+}
 
 test('Stop in the demo keeps the partial answer and says nothing was left running', async () => {
   const { expectNoLiveCalls } = await renderPreview({ reducedMotion: false })
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Status' }))
-
-  await screen.findByText('Checking the latest check.')
-  expect(screen.getByText('Getting project overview (composite)…')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Stop Aero' }))
-
-  expect(await screen.findByText('Stopped. The sample answer so far is kept.')).toBeTruthy()
+  await startDemoTool()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop Aero' })) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+  expect(screen.getByText('Stopped. The sample answer so far is kept.')).toBeTruthy()
   expect(screen.queryByText(/dispatched/)).toBeNull()
   expect(screen.getByText('Checking the latest check.')).toBeTruthy()
   // The pill stays on the collapsed header.
@@ -1365,13 +1358,12 @@ test('Stop in the demo keeps the partial answer and says nothing was left runnin
 
 test('with motion the demo shows the tool running, then types the answer to completion', async () => {
   await renderPreview({ reducedMotion: false })
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Status' }))
-
-  expect(await screen.findByText('Getting project overview (composite)…')).toBeTruthy()
+  await startDemoTool()
   expect(screen.getByText('step 1')).toBeTruthy()
-  await screen.findByText('The latest check completed on all three engines.', {}, { timeout: 4000 })
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop Aero' })).toBeNull())
+  expect(screen.queryByText('The latest check completed on all three engines.')).toBeNull()
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+  expect(screen.getByText('The latest check completed on all three engines.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Stop Aero' })).toBeNull()
   const header = screen.getByRole('button', { name: /^1 step/ })
   expect(header.textContent).toBe('1 step640ms')
   fireEvent.click(header)
@@ -1381,10 +1373,8 @@ test('with motion the demo shows the tool running, then types the answer to comp
 
 test('unmounting the demo bar stops playback', async () => {
   const { unmount } = await renderPreview({ reducedMotion: false })
+  await startDemoTool()
   const abort = vi.spyOn(AbortController.prototype, 'abort')
-  fireEvent.click(screen.getByRole('button', { name: /Ask Aero about citypoint/i }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Status' }))
-  await screen.findByText('Checking the latest check.')
   unmount()
   expect(abort).toHaveBeenCalled()
 })

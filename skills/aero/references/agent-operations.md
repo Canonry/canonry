@@ -72,6 +72,8 @@ guide. If links or resources are unavailable, continue with help.
   - analytics: the gaps bucket `citationNotMeasured[]` and sources'
     `citationNotMeasuredAnswers`;
   - visibility compare: `excludedNotMeasured`.
+- Health leaves answers written without a web search out of both rates and
+  counts them in `excludedNoRetrievalPairs`. A null rate has no eligible answer.
 - Preserve project, time window, provider, requested/served model, location,
   sample size, and query class when comparing evidence. Use server-returned
   metrics; do not invent a score from incompatible populations.
@@ -237,7 +239,7 @@ Opaque escaped payloads containing secret assignments are omitted when safe
 partial masking cannot be guaranteed; correlate their retained error codes and IDs.
 
 File-backed hosts retain runtime logs in SQLite across restarts, bounded to
-10,000 events and seven days. In-memory hosts report `retention: "process"`.
+100,000 events and seven days. In-memory hosts report `retention: "process"`.
 Filter by `actor`, `requestId`, `runId`, `projectId`, `module`, `level`, or an
 inclusive `since`/`until` interval. Keep filters unchanged when resuming an
 opaque cursor; retention eviction can invalidate it. Inspect `retentionPolicy`,

@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
 
 // Mock the API client so the GA command handlers run against canned DTOs and
@@ -8,14 +9,14 @@ const gaStatusMock = vi.fn()
 const gaTrafficMock = vi.fn()
 const gaAttributionTrendMock = vi.fn()
 const gaSyncMock = vi.fn()
+const gaDisconnectMock = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    gaStatus: gaStatusMock,
-    gaTraffic: gaTrafficMock,
-    gaAttributionTrend: gaAttributionTrendMock,
-    gaSync: gaSyncMock,
-  }),
+mockApiClient(() => ({
+  gaStatus: gaStatusMock,
+  gaDisconnect: gaDisconnectMock,
+  gaTraffic: gaTrafficMock,
+  gaAttributionTrend: gaAttributionTrendMock,
+  gaSync: gaSyncMock,
 }))
 
 function captureLog(): { logs: string[]; restore: () => void } {
@@ -169,5 +170,22 @@ describe('ga jsonl degrades to json for object/composite reads', () => {
 
     expect(humanOut).toContain('GA4 for "p"')
     expect(() => JSON.parse(humanOut)).toThrow()
+
+    // A disconnect says so only when nothing is left. A shared sign-in can stay, and the project still reads through it.
+    const { gaDisconnect } = await import('../src/commands/ga.js')
+    const nothingLeft = { project: 'p', disconnected: true, remaining: null }
+    const signInLeft = { project: 'p', disconnected: false, remaining: { authMethod: 'oauth', propertyId: '123' } }
+    for (const [status, result, said] of [
+      [{ connected: false, propertyId: null, authMethod: null }, nothingLeft, /^GA4 disconnected from project "p"\.$/],
+      [{ connected: true, propertyId: '123', authMethod: 'oauth' }, signInLeft,
+        /^Removed the GA4 service account of project "p"\.\nThe project still reads property 123 through the Google sign-in/],
+    ] as const) {
+      gaStatusMock.mockReset().mockImplementation(async () => {
+        expect(gaDisconnectMock).toHaveBeenLastCalledWith('p')
+        return status
+      })
+      for (const format of ['json', 'jsonl']) expect(JSON.parse(await run(() => gaDisconnect('p', format)))).toEqual(result)
+      expect(await run(() => gaDisconnect('p'))).toMatch(said)
+    }
   })
 })

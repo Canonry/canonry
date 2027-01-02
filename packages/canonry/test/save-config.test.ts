@@ -161,6 +161,26 @@ test('atomic config replacement preserves the prior config and cleans its tempor
   expect(fs.readdirSync(tmpDir)).toEqual(['config.yaml'])
 })
 
+test('a Google token patch leaves unreadable settings intact and succeeds after repair', () => {
+  const config = baseConfig({ dashboardPasswordHash: 'saved-hash', providers: { gemini: { apiKey: 'saved-key' } } })
+  const google: CanonryConfig['google'] = { connections: [{
+    domain: 'hotel.example', connectionType: 'gbp', accessToken: 'refreshed', refreshToken: 'original',
+    createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+  }] }
+  const refresh = () => saveConfigPatch({ google }, { configPath: getConfigPath() })
+  for (const damaged of [undefined, stringify(config) + 'google: [\n', stringify([config]), '', stringify({ apiUrl: config.apiUrl })]) {
+    if (damaged !== undefined) fs.writeFileSync(getConfigPath(), damaged)
+    expect(refresh).toThrow(expect.objectContaining({
+      code: 'CONFLICT', details: { reason: 'config-invalid' },
+    }))
+    if (damaged === undefined) expect(fs.existsSync(getConfigPath())).toBe(false)
+    else expect(fs.readFileSync(getConfigPath(), 'utf8')).toBe(damaged)
+  }
+  fs.writeFileSync(getConfigPath(), stringify(config))
+  refresh()
+  expect(readOnDisk()).toEqual({ ...config, google })
+})
+
 test('saveConfig merges targeted provider update without clobbering database', () => {
   // Simulate production config on disk
   const prodConfig = baseConfig({
@@ -349,6 +369,33 @@ test.each([undefined, null, [], ['site-audit'], ['answer-visibility', 'site-audi
   fs.writeFileSync(getConfigPath(), original)
   expect(loadConfig().dashboard?.managedRunKinds).toEqual(managedRunKinds)
   saveConfigPatch(loadConfig())
+  expect(fs.readFileSync(getConfigPath(), 'utf8')).toBe(original)
+})
+
+test('saves keep integration timers out of the list parsed by 7.172.0 without losing dashboard settings', () => {
+  const dashboard = {
+    extension: { label: 'preserve' }, managedSweeps: true,
+    managedRunKinds: ['site-audit', 'ga-sync'], managedIntegrationKinds: ['web-analytics-sync'],
+  }
+  fs.writeFileSync(getConfigPath(), stringify({ ...baseConfig(), dashboard }))
+  const snapshot = loadConfig()
+  const expected = { ...dashboard, managedRunKinds: ['site-audit'], managedIntegrationKinds: ['web-analytics-sync', 'ga-sync'] }
+  saveConfigPatch({}, { configPath: getConfigPath() })
+  expect(loadConfigRaw()?.dashboard).toEqual(expected)
+  saveConfig(snapshot)
+  expect(loadConfig().dashboard).toEqual(expected)
+
+  const edited = { ...expected, managedIntegrationKinds: ['gtm-sync'] }
+  fs.writeFileSync(getConfigPath(), stringify({ ...baseConfig(), dashboard: edited }))
+  saveConfigPatch(snapshot, { configPath: getConfigPath() })
+  expect(loadConfigRaw()?.dashboard).toEqual(edited)
+})
+
+test.each([{ managedIntegrationKinds: ['answer-visibility'] }, { managedIntegrationKinds: 'gtm-sync' }])('rejects invalid managedIntegrationKinds=%j without changing shared YAML', ({ managedIntegrationKinds }) => {
+  const original = stringify({ ...baseConfig(), dashboard: { managedRunKinds: ['ga-sync'], managedIntegrationKinds } })
+  fs.writeFileSync(getConfigPath(), original)
+  saveConfigPatch({})
+  expect(loadConfig).toThrow(expect.objectContaining({ code: 'CONFIG_INVALID', message: expect.stringContaining('dashboard.managedIntegrationKinds') }))
   expect(fs.readFileSync(getConfigPath(), 'utf8')).toBe(original)
 })
 

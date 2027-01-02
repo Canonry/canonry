@@ -30,7 +30,7 @@ canonry web-analytics sync <project> --days 90
 canonry web-analytics ai-referrals <project> --window 30d
 ```
 
-The sync then runs every day in the data refresh (the last 30 days).
+Scheduled syncs refresh the last 30 days. Use the combined data refresh or add a dedicated `web-analytics-sync` schedule.
 
 In an Advanced portfolio, connect each Property's own Amplitude project with `--target-key <property>`; each keeps its own counts. One Amplitude project that tracks several Properties is connected once, without `--target-key`, and `ai-referrals --target-key <property>` reads each Property's pages through its URL matchers ([Advanced portfolios](../web-analytics.md#advanced-portfolios)).
 

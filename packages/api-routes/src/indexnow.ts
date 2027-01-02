@@ -3,6 +3,7 @@ import { desc, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { indexNowSubmissions, projects } from '@canonry/canonry-db'
 import {
+  parseDecimalInteger,
   compareText,
   defaultIndexNowKeyFileUrl,
   describeError,
@@ -323,10 +324,11 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
     const project = resolveProject(app.db, request.params.name)
     let limit = DEFAULT_SUBMISSIONS_LIMIT
     if (request.query.limit !== undefined) {
-      limit = Number(request.query.limit)
-      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SUBMISSIONS_LIMIT) {
+      const parsed = parseDecimalInteger(request.query.limit)
+      if (parsed === null || parsed < 1 || parsed > MAX_SUBMISSIONS_LIMIT) {
         throw validationError(`limit must be a whole number from 1 to ${MAX_SUBMISSIONS_LIMIT}.`)
       }
+      limit = parsed
     }
     const rows = app.db.select().from(indexNowSubmissions)
       .where(eq(indexNowSubmissions.projectId, project.id))

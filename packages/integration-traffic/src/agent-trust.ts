@@ -12,7 +12,7 @@ import type { AiCrawlerRule } from './types.js'
  * Bump when the scanner checks below change, so stored agent traffic is
  * assessed again under the new rules (`traffic-reclassify.ts`).
  */
-export const AGENT_TRUST_RULES_VERSION = 3
+export const AGENT_TRUST_RULES_VERSION = 4
 
 /**
  * Path segments a user-triggered fetch has no reason to request. `cgi-bin` is
@@ -61,20 +61,13 @@ const REASON_ORDER: readonly AgentTrustReason[] = [
   AgentTrustReasons['scanner-path'],
   AgentTrustReasons['scanner-burst'],
   AgentTrustReasons['unusual-user-agent'],
+  AgentTrustReasons['web-bot-auth'],
   AgentTrustReasons['ip-in-published-list'],
   AgentTrustReasons['ip-outside-published-list'],
   AgentTrustReasons['no-ip'],
   AgentTrustReasons['no-published-list'],
   AgentTrustReasons['documented-user-agent'],
 ]
-// An IP missing from a published list is never on its own evidence of a fake:
-// some operators publish rotating snapshots of single addresses, and every
-// vendored list lags the operator's real egress.
-const FAKE_REASONS: ReadonlySet<AgentTrustReason> = new Set([
-  AgentTrustReasons['scanner-path'],
-  AgentTrustReasons['scanner-burst'],
-  AgentTrustReasons['unusual-user-agent'],
-])
 
 export interface AgentTrustAssessment {
   trust: AgentTrust
@@ -86,8 +79,8 @@ export interface AgentTrustInput {
   userAgent: string
   /** Raw request path; the query string is ignored. */
   path: string
-  /** `manifest` is set only when a published list was consulted for this request. */
-  verification: { verified: boolean; manifest: TrafficVerificationManifest | null }
+  /** The IP list consulted or the verified Web Bot Auth signer and key. */
+  verification: { verified: boolean; manifest: TrafficVerificationManifest | null; webBotAuth?: true }
   /** Whether the operator publishes an IP list for this agent at all. */
   listPublished: boolean
 }
@@ -160,8 +153,7 @@ export function sortAgentTrustReasons(reasons: Iterable<AgentTrustReason>): Agen
 
 /**
  * The verdict for a request whose client asked for scanner paths in the same
- * burst (`findScannerBursts`). A verified request keeps its verdict: the IP
- * belongs to the operator, so a probe through it came from one of its users.
+ * burst (`findScannerBursts`). Verified requests keep their verdict.
  * A request already judged likely fake keeps its own reasons.
  */
 export function withScannerBurst<T extends AgentTrustAssessment>(assessment: T): T {
@@ -173,23 +165,23 @@ export function withScannerBurst<T extends AgentTrustAssessment>(assessment: T):
   }
 }
 
-function ipReason(input: AgentTrustInput): AgentTrustReason {
-  if (input.verification.verified) return AgentTrustReasons['ip-in-published-list']
-  // A manifest is returned only when a list was actually consulted.
-  if (input.verification.manifest) return AgentTrustReasons['ip-outside-published-list']
-  return input.listPublished ? AgentTrustReasons['no-ip'] : AgentTrustReasons['no-published-list']
+function verificationReason(verified: boolean, signed: boolean, hasManifest: boolean, listPublished: boolean): AgentTrustReason {
+  if (verified) return signed ? AgentTrustReasons['web-bot-auth'] : AgentTrustReasons['ip-in-published-list']
+  if (hasManifest) return AgentTrustReasons['ip-outside-published-list']
+  return listPublished ? AgentTrustReasons['no-ip'] : AgentTrustReasons['no-published-list']
 }
 
 /**
  * Per-request trust, independent of how requests were batched, so every
- * source and transport reaches the same verdict for the same request. An IP
- * in the published list wins. Otherwise any fake signal makes the request
+ * source and transport reaches the same verdict for the same request. A
+ * verified signature or IP wins. Otherwise any fake signal makes the request
  * likely fake. A request that could not be checked
  * but carries the operator's exact published user agent is likely real.
  * Everything else is unknown.
  */
 export function assessAgentTrust(input: AgentTrustInput): AgentTrustAssessment {
-  const reasons = new Set<AgentTrustReason>([ipReason(input)])
+  const { verified, webBotAuth, manifest } = input.verification
+  const reasons = new Set<AgentTrustReason>([verificationReason(verified, webBotAuth === true, manifest !== null, input.listPublished)])
   const documented = input.rule.documentedUserAgents
   if (documented && documented.length > 0) {
     reasons.add(documented.some(pattern => pattern.test(input.userAgent.trim()))
@@ -197,12 +189,16 @@ export function assessAgentTrust(input: AgentTrustInput): AgentTrustAssessment {
       : AgentTrustReasons['unusual-user-agent'])
   }
   if (isScannerPath(input.path, { browser: input.rule.browser === true })) reasons.add(AgentTrustReasons['scanner-path'])
-  return { trust: trustFor(reasons), trustReasons: sortAgentTrustReasons(reasons) }
+  const trustReasons = sortAgentTrustReasons(reasons)
+  return { trust: trustFor(trustReasons), trustReasons }
 }
 
-function trustFor(reasons: ReadonlySet<AgentTrustReason>): AgentTrust {
-  if (reasons.has(AgentTrustReasons['ip-in-published-list'])) return AgentTrustLevels.verified
-  for (const reason of reasons) if (FAKE_REASONS.has(reason)) return AgentTrustLevels.likely_fake
-  const unchecked = reasons.has(AgentTrustReasons['no-ip']) || reasons.has(AgentTrustReasons['no-published-list'])
-  return unchecked && reasons.has(AgentTrustReasons['documented-user-agent']) ? AgentTrustLevels.likely_real : AgentTrustLevels.unknown
+function trustFor(reasons: readonly AgentTrustReason[]): AgentTrust {
+  if (reasons.includes(AgentTrustReasons['web-bot-auth']) || reasons.includes(AgentTrustReasons['ip-in-published-list'])) return AgentTrustLevels.verified
+  // An IP missing from a published list is never on its own evidence of a fake:
+  // operator snapshots rotate, and a vendored list can lag real egress.
+  if (reasons.includes(AgentTrustReasons['scanner-path']) || reasons.includes(AgentTrustReasons['scanner-burst'])
+    || reasons.includes(AgentTrustReasons['unusual-user-agent'])) return AgentTrustLevels.likely_fake
+  const unchecked = reasons.includes(AgentTrustReasons['no-ip']) || reasons.includes(AgentTrustReasons['no-published-list'])
+  return unchecked && reasons.includes(AgentTrustReasons['documented-user-agent']) ? AgentTrustLevels.likely_real : AgentTrustLevels.unknown
 }

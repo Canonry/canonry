@@ -24,6 +24,7 @@ import {
   type OutcomeReasonCode,
 } from '@canonry/canonry-contracts'
 import { GoogleMarketingRuntimeError, type GoogleMarketingRuntime } from './google-marketing-runtime.js'
+import { syncRunInState } from './sync-claim.js'
 import { googleRunFailure, runFailure, startRunOutcome, withOutcomeReason, type RunOutcome } from './sync-outcome.js'
 
 const RUNTIME_FAILURE_REASONS: Record<GoogleMarketingRuntimeError['code'], OutcomeReasonCode> = {
@@ -98,7 +99,7 @@ function requireSyncRun(
     eq(runs.kind, kind),
   )).get()
   if (!run) throw withOutcomeReason(new Error(`Run ${runId} is not a ${kind} run for this project.`), OutcomeReasonCodes.NOT_FOUND)
-  if (run.status !== RunStatuses.queued) {
+  if (run.status !== RunStatuses.queued || run.startedAt !== null || run.finishedAt !== null) {
     throw withOutcomeReason(
       new Error(`Run ${runId} is ${run.status}; only queued Google Marketing runs can start.`),
       OutcomeReasonCodes.OPERATION_IN_PROGRESS,
@@ -119,12 +120,7 @@ function markFailed(
     status: RunStatuses.failed,
     error: serializeRunError({ message: safeErrorMessage(error) }),
     finishedAt: new Date().toISOString(),
-  }).where(and(
-    eq(runs.id, runId),
-    eq(runs.projectId, projectId),
-    eq(runs.kind, kind),
-    eq(runs.status, expectedStatus),
-  )).run()
+  }).where(syncRunInState(runId, projectId, kind, expectedStatus)).run()
 }
 
 function claimSyncRun(
@@ -135,12 +131,7 @@ function claimSyncRun(
   startedAt: string,
 ): boolean {
   const claim = db.update(runs).set({ status: RunStatuses.running, startedAt, error: null })
-    .where(and(
-      eq(runs.id, runId),
-      eq(runs.projectId, projectId),
-      eq(runs.kind, kind),
-      eq(runs.status, RunStatuses.queued),
-    )).run()
+    .where(syncRunInState(runId, projectId, kind, RunStatuses.queued)).run()
   return claim.changes === 1
 }
 
@@ -222,12 +213,7 @@ export async function executeGoogleAdsMarketingSync(
         status: RunStatuses.completed,
         finishedAt,
         error: null,
-      }).where(and(
-        eq(runs.id, runId),
-        eq(runs.projectId, projectId),
-        eq(runs.kind, RunKinds['google-ads-sync']),
-        eq(runs.status, RunStatuses.running),
-      )).run()
+      }).where(syncRunInState(runId, projectId, RunKinds['google-ads-sync'], RunStatuses.running)).run()
       if (terminalClaim.changes !== 1) {
         throw withOutcomeReason(
           new Error(`Run ${runId} was no longer running when Google Ads evidence was ready.`),
@@ -356,12 +342,7 @@ export async function executeGtmMarketingSync(
         status: RunStatuses.completed,
         finishedAt,
         error: null,
-      }).where(and(
-        eq(runs.id, runId),
-        eq(runs.projectId, projectId),
-        eq(runs.kind, RunKinds['gtm-sync']),
-        eq(runs.status, RunStatuses.running),
-      )).run()
+      }).where(syncRunInState(runId, projectId, RunKinds['gtm-sync'], RunStatuses.running)).run()
       if (terminalClaim.changes !== 1) {
         throw withOutcomeReason(
           new Error(`Run ${runId} was no longer running when GTM evidence was ready.`),

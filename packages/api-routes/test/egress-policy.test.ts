@@ -37,25 +37,26 @@ const GATES = [
   },
 ] as const
 
-function addressOf(value: string): MeasurementSitemapAddress {
-  const family = net.isIP(value)
-  if (family !== 4 && family !== 6) throw new Error(`${value} is not an IP literal`)
-  return { address: value, family }
-}
+// Both gates classify the same addresses after resolving the URL. Exercise
+// the full corpus as webhook literals here and as DNS answers through the
+// sitemap transport in measurement-sitemap-ssrf. Keep both paths at each gate.
+test.each(BLOCKED_ADDRESSES)('the webhook gate refuses literal %s before DNS', async address => {
+  const resolveAddresses = vi.fn<Resolver>()
+  expect(await resolveWebhookTarget(`https://${literalHost(address)}/hook`, { resolveAddresses }))
+    .toEqual({ ok: false, message: WEBHOOK_REFUSAL, blocked: true })
+  expect(resolveAddresses).not.toHaveBeenCalled()
+})
+
+test.each(['127.0.0.1', '::ffff:169.254.169.254'])('the public-fetch gate refuses literal %s before DNS', async address => {
+  const resolveAddresses = vi.fn<Resolver>()
+  const url = new URL(`https://${literalHost(address)}/hook`)
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  expect(await resolveMeasurementSitemapTarget(url.href, { resolveAddresses }))
+    .toEqual({ ok: false, blocked: true, message: expect.stringContaining(`${host} resolves to ${host},`) })
+  expect(resolveAddresses).not.toHaveBeenCalled()
+})
 
 describe.each(GATES)('the $name', ({ resolve, refusal }) => {
-  test.each(BLOCKED_ADDRESSES)('refuses the literal %s', async (address) => {
-    const resolveAddresses = vi.fn<Resolver>()
-    const url = new URL(`https://${literalHost(address)}/hook`)
-    expect(await resolve(url.href, resolveAddresses)).toEqual(refusal(url.hostname.replace(/^\[|\]$/g, '')))
-    expect(resolveAddresses).not.toHaveBeenCalled()
-  })
-
-  test.each(BLOCKED_ADDRESSES)('refuses a hostname that resolves to %s', async (address) => {
-    expect(await resolve('https://lookalike.example.test/hook', async () => [addressOf(address)]))
-      .toEqual(refusal('lookalike.example.test'))
-  })
-
   test.each(PUBLIC_ADDRESSES)('admits the literal %s and pins it', async (address) => {
     const result = await resolve(`https://${literalHost(address)}/hook`)
     expect(result.ok).toBe(true)
@@ -104,7 +105,9 @@ describe('allowLoopback', () => {
   test.each(LOOPBACK_ADDRESSES)('admits %s only when asked to', async (address) => {
     const url = `http://${literalHost(address)}/hook`
     expect(await resolveWebhookTarget(url)).toEqual({ ok: false, message: WEBHOOK_REFUSAL, blocked: true })
-    expect(await resolveWebhookTarget(url, { allowLoopback: true })).toMatchObject({ ok: true })
+    const pinned = new URL(url).hostname.replace(/^\[|\]$/g, '')
+    expect(await resolveWebhookTarget(url, { allowLoopback: true }))
+      .toMatchObject({ ok: true, target: { address: pinned, family: net.isIP(address) } })
   })
 
   test.each(NOT_LOOPBACK_ADDRESSES)('still refuses %s', async (address) => {

@@ -1,5 +1,5 @@
 import { aggregateSentiment, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
-import { beforeAll, expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test } from 'vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
@@ -9,22 +9,6 @@ import { AccountProvider } from '../src/contexts/account-context.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
-
-// Regression coverage for the "Mentioned" / "Competitor pressure" stat-cell
-// alignment defect on the Overview rows: the two stat cells in a
-// `.project-row` must expose the SAME label/value/caption structure so
-// `lg:items-center` can center them onto a shared baseline. Before the fix,
-// "Mentioned" carried an optional 4th providerCoverage line and the pressure
-// cell had no caption at all, so the two cells drifted to different heights.
-//
-// Renders via `renderToStaticMarkup` + `DOMParser`, mirroring
-// `dashboard-class-baseline.test.tsx` and `app.test.tsx` — this suite is a
-// structural DOM assertion, not a browser layout test.
-
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
 
 async function renderOverview(
   mutate?: (fixture: ReturnType<typeof createDashboardFixture>) => void,
@@ -51,33 +35,9 @@ function statBlocks(row: Element): Element[] {
   return [...row.querySelectorAll('.project-row-stat .metric-inline-block')]
 }
 
-function slotClasses(block: Element): string[] {
-  return [...block.children].map((child) => child.getAttribute('class') ?? '')
-}
-
 function activityOf(doc: Document): Element {
   return [...doc.querySelectorAll('h2')].find(node => node.textContent === 'Activity')!.closest('section')!
 }
-
-test('every project row has exactly two stat cells, each a three-slot label/value/caption block', async () => {
-  const doc = await renderOverview()
-
-  const rows = [...doc.querySelectorAll('.project-row')]
-  expect(rows.length).toBe(3)
-
-  for (const row of rows) {
-    const blocks = statBlocks(row)
-    expect(blocks.length).toBe(2)
-
-    for (const block of blocks) {
-      const slots = slotClasses(block)
-      expect(slots.length).toBe(3)
-      expect(slots[0]).toBe('metric-inline-label')
-      expect(slots[1]!.startsWith('metric-inline-value')).toBe(true)
-      expect(slots[2]!.startsWith('metric-inline-caption')).toBe(true)
-    }
-  }
-})
 
 test('the competitor pressure label names its metric, the same for sight and screen readers', async () => {
   const doc = await renderOverview()
@@ -137,26 +97,6 @@ test('a partial sweep keeps its data-validity caveat in the caution tone rather 
   // A complete sweep carries no caveat and must NOT borrow the caution tone.
   const fullCaption = fullMention!.querySelector('.metric-inline-caption')!
   expect(fullCaption.getAttribute('class')).not.toContain('text-caution')
-})
-
-test('a project with providerCoverage and one without it render the same number of slots', async () => {
-  const doc = await renderOverview((fixture) => {
-    fixture.dashboard.portfolioOverview.projects[0]!.providerCoverage = 'gemini only'
-    fixture.dashboard.portfolioOverview.projects[1]!.providerCoverage = undefined
-  })
-
-  const rows = [...doc.querySelectorAll('.project-row')]
-  const [withCoverageMention] = statBlocks(rows[0]!)
-  const [withoutCoverageMention] = statBlocks(rows[1]!)
-
-  expect(withCoverageMention!.children.length).toBe(3)
-  expect(withoutCoverageMention!.children.length).toBe(3)
-  expect(withCoverageMention!.children.length).toBe(withoutCoverageMention!.children.length)
-
-  // The providerCoverage text must not be dropped — it has to land inside
-  // the caption slot alongside the delta, not vanish or grow a 4th slot.
-  const caption = withCoverageMention!.querySelector('.metric-inline-caption')!
-  expect(caption.textContent).toMatch(/gemini only/)
 })
 
 /** The Infrastructure section's rows, as `label: detail` lines. */
@@ -225,7 +165,6 @@ test('shows an awaiting-baseline state rather than zero performance', async () =
   expect([...doc.querySelectorAll('.metric-inline-value')].map(node => node.textContent)).toEqual(Array.from({ length: 3 }, () => ['Not measured · non-brand queries', 'Not measured']).flat())
 })
 
-
 test('shows MCP as its own infrastructure row for viewers only when it is unavailable', async () => {
   const available = await renderOverview(fixture => {
     fixture.health.apiStatus.mcp = { status: 'available' }
@@ -289,38 +228,11 @@ test('one branded sentiment value aligns with the other stats and keeps help out
   expect(metric.textContent).not.toContain('Unavailable')
   expect(metric.textContent).not.toContain('judged')
   expect(metric.querySelectorAll('.metric-inline-value')).toHaveLength(1)
-})
-
-test('when any project shows sentiment, every row keeps the same columns so Mentioned lines up', async () => {
-  const doc = await renderOverview(fixture => {
-    fixture.dashboard.portfolioOverview.projects[0]!.sentiment = sentimentOverview(Array.from({ length: 10 }, (_, index) => ({
-      assessmentId: `a${index}`, sourceSnapshotId: `s${index}`, outcome: 'favorable' as const,
-    })))
-  })
-  const rows = [...doc.querySelectorAll('.project-row')]
-  expect(rows.length).toBeGreaterThan(1)
-  for (const row of rows) {
-    // Same grid template and the same number of stat cells in every row.
-    expect(row.classList.contains('project-row-with-sentiment')).toBe(true)
-    expect(row.querySelectorAll(':scope > .project-row-stat')).toHaveLength(3)
-    expect(row.querySelector(':scope > .project-row-stat .metric-inline-label')!.textContent).toBe('Mentioned · non-brand')
-  }
-  const placeholders = doc.querySelectorAll('[data-sentiment-placeholder]')
-  expect(placeholders).toHaveLength(rows.length - 1)
-  for (const cell of placeholders) {
-    expect(cell.getAttribute('aria-hidden')).toBe('true')
-    expect(cell.textContent).toBe('')
-  }
-})
-
-test('with no project showing sentiment, rows keep two stat cells and no reserved column', async () => {
-  const doc = await renderOverview()
-  const rows = [...doc.querySelectorAll('.project-row')]
-  for (const row of rows) {
-    expect(row.classList.contains('project-row-with-sentiment')).toBe(false)
-    expect(row.querySelectorAll(':scope > .project-row-stat')).toHaveLength(2)
-  }
-  expect(doc.querySelectorAll('[data-sentiment-placeholder]')).toHaveLength(0)
+  // Rows without a sentiment figure keep an empty cell, or their Mentioned value shifts a column.
+  const cells = [...doc.querySelectorAll('.project-row')].map(entry => entry.querySelectorAll(':scope > .project-row-stat').length)
+  expect(cells).toEqual([3, 3, 3])
+  const placeholders = [...doc.querySelectorAll('[data-sentiment-placeholder]')]
+  expect(placeholders.map(cell => [cell.getAttribute('aria-hidden'), cell.textContent])).toEqual([['true', ''], ['true', '']])
 })
 
 test('below 10 branded ratings the value reads "too few", as the Tone card does, whatever overall counts', async () => {

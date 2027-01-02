@@ -8,6 +8,7 @@ import {
   conflict,
   unknownOutcome,
   GBP_REVIEWS_WRITE_SCOPE,
+  GBP_REVIEWER_MATCH_HEADER,
   gbpReviewReplyRequestSchema,
   gbpReviewReplyLookupSchema,
   gbpReviewReplyAttemptSchema,
@@ -184,7 +185,7 @@ export async function gbpLocalPostsRoutes(
   app.get<{
     Params: { name: string }
     Querystring: { accountName?: string; locationName?: string }
-  }>('/projects/:name/gbp/reviews/live', async (request) => {
+  }>('/projects/:name/gbp/reviews/live', async (request, reply) => {
     readGrant(request)
     const project = resolveProject(app.db, request.params.name)
     const location = selected(
@@ -206,11 +207,14 @@ export async function gbpLocalPostsRoutes(
           : location.placeId
             ? `https://www.google.com/maps/search/?api=1&query=Google&query_place_id=${encodeURIComponent(location.placeId)}`
             : null
+      reply.header('vary', GBP_REVIEWER_MATCH_HEADER)
       return {
         accountName: location.accountName,
         locationName: location.locationName,
         profileUrl,
         complete: true as const,
+        // Older CLIs print live JSON verbatim but refuse the new request field.
+        ...(request.headers[GBP_REVIEWER_MATCH_HEADER] === 'true' ? { supportsReviewerMatch: true as const } : {}),
         checkedAt: new Date().toISOString(),
         reviews: listing.reviews,
       }
@@ -313,7 +317,8 @@ export async function gbpLocalPostsRoutes(
       if (saved(key)) return replay()
       if (review.replyComment !== null || review.replyUpdateTime !== null ||
           review.updateTime !== body.expectedUpdateTime || review.starRating !== body.expectedStarRating ||
-          review.comment !== body.expectedComment)
+          review.comment !== body.expectedComment ||
+          (body.expectedReviewerName !== undefined && review.reviewerName !== body.expectedReviewerName))
         throw conflict('The review changed or was answered. Refresh live reviews before replying.', {
           reason: 'gbp-review-stale',
         })

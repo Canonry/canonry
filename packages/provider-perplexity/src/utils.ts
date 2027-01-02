@@ -1,13 +1,4 @@
-import { withRetry as sharedWithRetry, isRetryableHttpError, retryAfterDelayMs, describeError } from '@canonry/canonry-contracts'
-
-/** Longest `Retry-After` wait worth holding a sweep slot for. */
-const MAX_RETRY_AFTER_WAIT_MS = 65_000
-
-function isRetryableProviderError(err: unknown): boolean {
-  if (!isRetryableHttpError(err)) return false
-  const asked = retryAfterDelayMs(err)
-  return asked === null || asked <= MAX_RETRY_AFTER_WAIT_MS
-}
+import { withRetry as sharedWithRetry, isRetryableProviderError, retryAfterDelayMs, describeError } from '@canonry/canonry-contracts'
 
 /**
  * Provider-flavored `withRetry` — pre-binds the shared retry helper (in

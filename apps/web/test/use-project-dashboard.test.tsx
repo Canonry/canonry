@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, onTestFinished, test } from 'vitest'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { waitForState } from './wait-for-state.js'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 
@@ -63,6 +64,7 @@ function standardResponse(path: string, runs = [run('run-1', 'alpha', '2026-01-0
 }
 
 afterEach(() => {
+  cleanup()
   delete window.__CANONRY_CONFIG__
 })
 
@@ -79,7 +81,7 @@ describe('useProjectDashboard', () => {
 
     const { result } = renderHook(() => useProjectDashboard('alpha'), { wrapper: Wrapper })
 
-    await waitFor(() => expect(result.current.project?.name).toBe('alpha'))
+    await waitForState(() => expect(result.current.project?.name).toBe('alpha'))
     expect(paths.some(path => /\/overview(?:\?|$)/.test(path))).toBe(false)
     expect(paths.some(path => /\/(?:queries|timeline)(?:\?|$)/.test(path))).toBe(false)
     expect(paths.some(path => /^\/api\/v1\/runs\//.test(path))).toBe(false)
@@ -102,7 +104,7 @@ describe('useProjectDashboard', () => {
       { wrapper: Wrapper },
     )
 
-    await waitFor(() => {
+    await waitForState(() => {
       expect(result.current.project?.name).toBe('alpha')
       expect(result.current.overviewLoading).toBe(false)
     })
@@ -123,11 +125,11 @@ describe('useProjectDashboard', () => {
       ({ evidence }: { evidence: boolean }) => useProjectDashboard('alpha', { evidence }),
       { initialProps: { evidence: false }, wrapper: Wrapper },
     )
-    await waitFor(() => expect(result.current.project?.name).toBe('alpha'))
+    await waitForState(() => expect(result.current.project?.name).toBe('alpha'))
     expect(paths.some(path => /\/(?:queries|timeline)(?:\?|$)/.test(path))).toBe(false)
 
     rerender({ evidence: true })
-    await waitFor(() => expect(result.current.evidenceLoading).toBe(false))
+    await waitForState(() => expect(result.current.evidenceLoading).toBe(false))
     expect(paths.some(path => /\/queries(?:\?|$)/.test(path))).toBe(true)
     expect(paths.some(path => /\/timeline(?:\?|$)/.test(path))).toBe(true)
     expect(paths.some(path => /^\/api\/v1\/runs\/run-1(?:\?|$)/.test(path))).toBe(true)
@@ -161,13 +163,13 @@ describe('useProjectDashboard', () => {
     onTestFinished(() => client.clear())
     const { result } = renderHook(() => useProjectDashboard('alpha', { evidence: true }), { wrapper: Wrapper })
 
-    await waitFor(() => expect(result.current.latestVisibilityRevision).toBe('2026-01-01T00:00:00.000Z:old'))
-    await waitFor(() => expect(paths.some(path => /\/runs\/old(?:\?|$)/.test(path))).toBe(true))
+    await waitForState(() => expect(result.current.latestVisibilityRevision).toBe('2026-01-01T00:00:00.000Z:old'))
+    await waitForState(() => expect(paths.some(path => /\/runs\/old(?:\?|$)/.test(path))).toBe(true))
     generation = 1
     await act(async () => { await result.current.refetch() })
 
-    await waitFor(() => expect(result.current.latestVisibilityRevision).toBe('2026-03-01T00:00:00.000Z:new-a,new-b'))
-    await waitFor(() => {
+    await waitForState(() => expect(result.current.latestVisibilityRevision).toBe('2026-03-01T00:00:00.000Z:new-a,new-b'))
+    await waitForState(() => {
       expect(paths.some(path => /\/runs\/new-a(?:\?|$)/.test(path))).toBe(true)
       expect(paths.some(path => /\/runs\/new-b(?:\?|$)/.test(path))).toBe(true)
     })
@@ -185,7 +187,7 @@ describe('useProjectDashboard', () => {
     onTestFinished(() => client.clear())
     const { result } = renderHook(() => useProjectDashboard('alpha'), { wrapper: Wrapper })
 
-    await waitFor(() => expect(result.current.project?.name).toBe('alpha'))
+    await waitForState(() => expect(result.current.project?.name).toBe('alpha'))
     await act(async () => { await result.current.refetch() })
     expect(paths.some(path => /\/(?:overview|queries|timeline)(?:\?|$)/.test(path))).toBe(false)
     expect(paths.some(path => /^\/api\/v1\/runs\//.test(path))).toBe(false)
@@ -204,11 +206,11 @@ describe('useProjectDashboard', () => {
       ({ name }: { name: string }) => useProjectDashboard(name, { overview: true }),
       { initialProps: { name: 'alpha' }, wrapper: Wrapper },
     )
-    await waitFor(() => expect(result.current.project?.name).toBe('alpha'))
+    await waitForState(() => expect(result.current.project?.name).toBe('alpha'))
 
     rerender({ name: 'beta' })
-    await waitFor(() => expect(result.current.project?.name).toBe('beta'))
-    await waitFor(() => expect(paths.some(path => /^\/api\/v1\/projects\/beta\/overview/.test(path))).toBe(true))
+    await waitForState(() => expect(result.current.project?.name).toBe('beta'))
+    await waitForState(() => expect(paths.some(path => /^\/api\/v1\/projects\/beta\/overview/.test(path))).toBe(true))
     expect(result.current.latestVisibilityRevision).toBe('2026-01-01T00:00:00.000Z:beta-run')
   })
 
@@ -226,7 +228,7 @@ describe('useProjectDashboard', () => {
     onTestFinished(() => client.clear())
     const { result } = renderHook(() => useProjectDashboard('alpha', { evidence: true }), { wrapper: Wrapper })
 
-    await waitFor(() => expect(result.current.isError).toBe(true))
+    await waitForState(() => expect(result.current.isError).toBe(true))
     expect(result.current.evidenceLoading).toBe(false)
     expect(result.current.commandCenter).toBeNull()
   })
@@ -246,7 +248,7 @@ describe('useProjectDashboard', () => {
       () => useProjectDashboard('alpha', { overview: true, evidence: true }),
       { wrapper: Wrapper },
     )
-    await waitFor(() => {
+    await waitForState(() => {
       expect(result.current.overviewLoading).toBe(false)
       expect(result.current.evidenceLoading).toBe(false)
     })
@@ -276,9 +278,9 @@ describe('useProjectDashboard', () => {
     onTestFinished(() => client.clear())
     const { result } = renderHook(() => useProjectDashboard('alpha', { overview: true }), { wrapper: Wrapper })
 
-    await waitFor(() => expect(result.current.overviewError).toBe(true))
+    await waitForState(() => expect(result.current.overviewError).toBe(true))
     await act(async () => { await result.current.refetch() })
-    await waitFor(() => expect(result.current.overviewError).toBe(false))
+    await waitForState(() => expect(result.current.overviewError).toBe(false))
     expect(overviewAttempts).toBeGreaterThanOrEqual(2)
   })
 })

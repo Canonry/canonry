@@ -134,8 +134,8 @@ export function resolveRunDispatchModes(input: RunDispatchInput): RunDispatchRes
         : null
 
   const batchable = new Set((input.batchEligibleProviders ?? []).map(normalizeProviderName))
-  const modes: RunDispatchModes = {}
-  const ineligible: Partial<Record<string, ProviderBatchIneligibilityReason>> = {}
+  const modes = Object.create(null) as RunDispatchModes
+  const ineligible = Object.create(null) as Partial<Record<string, ProviderBatchIneligibilityReason>>
   for (const provider of requested) {
     if (runLevel) {
       ineligible[provider] = runLevel

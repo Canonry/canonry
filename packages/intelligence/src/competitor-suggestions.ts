@@ -19,8 +19,12 @@ import {
   type CompetitorIdentityInput,
   type CompetitorSuggestion,
   type CompetitorSuggestionReason,
+  type MentionedCompetitor,
 } from '@canonry/canonry-contracts'
+import { rankMentionedCompetitors } from './most-mentioned-competitors.js'
 import { groupStoredCompetitorClassifications, type CompetitorLandscapeSurfaceClass } from './competitor-landscape-history.js'
+
+export { mentionRankingAnswerBody } from './most-mentioned-competitors.js'
 
 export interface CompetitorSuggestionAnswer {
   id: string
@@ -46,6 +50,7 @@ export interface BuildCompetitorSuggestionsOptions {
   tracked: readonly CompetitorIdentityInput[]
   claimedCompetitorAdds: ReadonlySet<string>
   marketKeys?: ReadonlyMap<string, readonly string[]>
+  mentionRanking?: { limit: number; ownNames: readonly string[] }
 }
 
 interface MutableCandidate {
@@ -71,11 +76,25 @@ interface MutableCandidate {
 function candidateReason(candidate: MutableCandidate, options: BuildCompetitorSuggestionsOptions): CompetitorSuggestionReason | null {
   if (candidate.tracked) return null
   if (candidate.reason) return candidate.reason
-  if (options.claimedCompetitorAdds.has(candidate.domain)) return CompetitorSuggestionReasons['claimed-by-alias']
-  if (candidate.hostForms.size > 1) return CompetitorSuggestionReasons['shared-host']
-  if (candidate.surfaceClass !== 'unknown' && candidate.surfaceClass !== 'direct-competitor') return CompetitorSuggestionReasons['non-competitor-surface']
-  if (candidate.naming.size < options.minAnswers) return candidate.naming.size === 0 ? CompetitorSuggestionReasons['not-named'] : CompetitorSuggestionReasons['below-min-answers']
-  if (candidate.paired.size === 0 && candidate.surfaceClass !== 'direct-competitor') return CompetitorSuggestionReasons['unpaired-name']
+  return evidenceExclusion(
+    options.claimedCompetitorAdds.has(candidate.domain), candidate.hostForms.size,
+    candidate.surfaceClass, candidate.naming.size, candidate.paired.size, options.minAnswers,
+  )
+}
+
+function evidenceExclusion(
+  claimed: boolean,
+  hosts: number,
+  surface: CompetitorSuggestion['surfaceClass'],
+  named: number,
+  paired: number,
+  minAnswers: number,
+): CompetitorSuggestionReason | null {
+  if (claimed) return CompetitorSuggestionReasons['claimed-by-alias']
+  if (hosts > 1) return CompetitorSuggestionReasons['shared-host']
+  if (surface !== 'unknown' && surface !== 'direct-competitor') return CompetitorSuggestionReasons['non-competitor-surface']
+  if (named < minAnswers) return named === 0 ? CompetitorSuggestionReasons['not-named'] : CompetitorSuggestionReasons['below-min-answers']
+  if (paired === 0 && surface !== 'direct-competitor') return CompetitorSuggestionReasons['unpaired-name']
   return null
 }
 
@@ -135,6 +154,9 @@ function candidateDto(candidate: MutableCandidate, options: BuildCompetitorSugge
  */
 export async function buildCompetitorSuggestions(options: BuildCompetitorSuggestionsOptions): Promise<{
   candidates: CompetitorSuggestion[]
+  mostMentioned?: MentionedCompetitor[]
+  competitorMentions?: number
+  competitorCount?: number
   unresolvedNames: Array<{ name: string; answerCount: number }>
   answeredResults: number
   sourceResults: number
@@ -164,8 +186,9 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
     await yieldToEventLoop()
     const resolvedNameKeys = new Set<string>()
     resolvedNameKeysByAnswer.set(answer.id, resolvedNameKeys)
-    const prose = answerProseForMentions(answer.answerText)
-    if (prose) answeredResults++
+    // Use the landscape's saved-answer population, including source-only
+    // snapshots only in the source count.
+    if (answer.answerText?.trim()) answeredResults++
     const urls = answer.citedUrls ?? []
     const hosts = prefixes.length ? externalCitedDomains(answer.citedDomains, urls, prefixes) : answer.citedDomains
     const sourceValues = [...hosts, ...urls]
@@ -336,7 +359,10 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
   const unresolvedNames = [...unresolved.values()]
     .map(entry => ({ name: entry.name, answerCount: entry.answers.size }))
     .sort((left, right) => right.answerCount - left.answerCount || left.name.localeCompare(right.name))
-  return { candidates: result, unresolvedNames, answeredResults, sourceResults }
+  const ranking = options.mentionRanking
+    ? await rankMentionedCompetitors(options, options.mentionRanking, result, classifications, yieldToEventLoop)
+    : undefined
+  return { candidates: result, unresolvedNames, answeredResults, sourceResults, ...ranking }
 }
 
 function unwrapClass(value: CompetitorLandscapeSurfaceClass | CompetitorSuggestionClassification | undefined): CompetitorLandscapeSurfaceClass | undefined {

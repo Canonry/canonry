@@ -18,17 +18,77 @@ before starting one, read [CAMPAIGN.md](CAMPAIGN.md).
 
 ## Authoring gate
 
-Before adding any test, answer four questions; a missing answer means do not
+Canonry tests protect business logic, exact calculations, stored data, input
+validation, permissions and observable product behavior. Name the wrong
+result a test would catch. Find the existing owner and extend that scenario,
+table or property first. A new `it` needs an input, state, permission or
+transition the existing test cannot reach. A refactor can reuse adequate coverage.
+Each expanded table row counts toward the [project budget](../../../docs/testing.md#test-budgets).
+Review any increase with the distinct failure it catches.
+
+Choose the cheapest check that can actually catch the failure.
+
+- State the rule independently of the implementation. Check `pnpm proof:inventory`
+  for an existing proof first. For any pure decision over whole numbers, strings
+  or flags — including auth/scope gates, state-transition actions, cookie/origin
+  policies, capacity caps, revocation guards, thresholds, and labels inside HTTP
+  routes or stateful workflows — extract it as a top-level function and
+  [add a proof](../../../docs/testing.md#formal-verification). Retire examples
+  the proof covers. The runner rejects a registry contract that allows two
+  answers, so it needs no separate fault run; a new or changed model does. Keep
+  one caller-side runtime test covering wiring, `await` ordering, invalid
+  values, and a negative control that fails if the call site drops or flips the
+  guard.
+  For histories, SQL and JSX, bind the proof to the actual loop, emitted
+  query or rendered control: a copied function proves nothing about production.
+- For a finite domain enumerate its meaningful states. For larger domains
+  prefer a seeded `fast-check` property with a small budget, realistic
+  inputs, and explicit regressions. A sample is not a proof.
+- For SQL, transport or UI behavior, use a single stored history, request or
+  render per scenario. Assert exact identities, totals and exclusions.
+  Reset all state before reuse. A rollback leaves caches, timers, settings,
+  other connections and background tasks untouched.
+- Before retiring examples, identify the surviving assertion and a change
+  to production logic that breaks it. Count expensive operations saved.
+  Putting the same calls in a loop only changes the reported test count.
+  See [invariants and proofs](../../../docs/testing.md#invariants-and-proofs).
+
+Run each expensive operation once per distinct scenario. Share a seeded
+database or server only when state can be reset between cases. Assert
+related fields on the same response. Keep separate calls for a transition,
+concurrency, or a materially different input. Avoid one test per constant,
+fixture row, flag or layer when they all exercise the same behavior.
+
+For a test diff, compare the number of database setups, server starts,
+requests, renders and isolated workers before and after. Count from the
+changed code and existing timing evidence. Do not start another full run
+to gather counts. In the handoff identify the regression, the existing
+test extended and why any extra work needs a separate scenario. Reject a
+second fixture that only checks another field of the same result. For each
+security, scope or guard refusal, pair the exact code and an allowed control
+for the same input in one scenario. Follow transitions on one history.
+
+Product tests must not start Git, npm, pnpm, builds or linters, mirror
+workflows, or simulate infrastructure outages. Hooks and release jobs own
+their checks. Existing root tooling checks are opt-in for work on the
+tools themselves. Keep them out of product verification.
+
+Before adding any test, answer five questions; a missing answer means do not
 add it yet:
 
-1. What observable behavior, invariant, or independent contract does it protect?
-2. What credible regression makes it fail?
-3. Why does existing coverage not already catch that failure? Each contract has
-   one primary test owner at the strongest boundary; another layer needs its
-   own distinct risk, such as a transport or lifecycle failure the owner cannot
-   reach. Prefer extending a table-driven case or shared fixture over a
-   near-duplicate test; consolidate duplicated setup in the same change.
-4. Does it need a production seam (export, flag, wrapper, injection hook) that no
+1. Does this change add or alter a pure decision (auth/scope guard,
+   state-transition action, cookie/origin policy, cap, eligibility rule,
+   threshold, or label — even inside an HTTP route or stateful class)? If yes,
+   extract it as a top-level pure function, prove it in `scripts/proofs/`, and
+   pair it with one caller-side negative-control test instead of enumerating
+   cases in Vitest.
+2. What observable behavior, invariant, or independent contract does it protect?
+3. What credible regression makes it fail?
+4. What input, state, permission or transition is missing from existing coverage?
+   Keep each contract at its strongest boundary. Another layer needs a distinct
+   risk, such as a transport or lifecycle failure the owner cannot reach.
+   Consolidate repeated setup in the same change.
+5. Does it need a production seam (export, flag, wrapper, injection hook) that no
    production caller needs? If yes, move the test to the real boundary instead.
 
 Then check the test against every [junk pattern](#junk-patterns); a match fails
@@ -97,9 +157,9 @@ speculative inventory. Hunt for the [junk patterns](#junk-patterns).
 
 ## Retention bar
 
-Keep a test when it independently enforces a public API, plugin SDK, protocol,
-config, migration, storage, security, platform, default, prompt-byte, generated
-cross-language, package, release, or architecture contract. Also keep:
+Keep a product test when it independently enforces a public API, plugin SDK,
+protocol, config, migration, storage, security, default, prompt-byte, or
+cross-language data contract. Also keep:
 
 - call ordering when order is observable behavior;
 - regressions with a credible failure mode;
@@ -140,8 +200,10 @@ to increase deletion counts.
 
 Never edit source or tests while Vitest is running in the checkout. Follow
 the root and scoped `AGENTS.md` files and [Canonry's testing guide](../../../docs/testing.md).
-During local iteration, defer all test execution, including baseline and fault probes.
-Run tests only after changes are finalized and ready for push or review.
+During local iteration, defer all test execution, including baseline checks.
+Run focused tests only on finished changes. Reserve `pnpm verify`, full suites,
+workspace lint, workspace typechecks and full builds for the FINAL commit before
+an upstream push. One agent coordinates validation and shares the results.
 
 1. Before running tests, identify the observable contract, its primary owner,
    and the credible regression the selected tests should catch. For routine
@@ -154,8 +216,7 @@ Run tests only after changes are finalized and ready for push or review.
    that a TypeScript or Vitest typechecking gate actually includes the test.
 3. At final validation for regression repairs, run the finalized test against
    pre-fix code and the repaired code. Prove the intended failure and the passing repair.
-   During read-only audits, prefer
-   temporary in-memory transforms over editing tracked source for fault probes.
+   Keep audits read-only. Never run mutation testing locally. Reserve it for scheduled cloud CI.
    A green baseline alone does not demonstrate regression detection.
 4. For removed source greps or plan assertions, run the executable script or
    dry-run that owns the real contract.
@@ -164,7 +225,7 @@ Run tests only after changes are finalized and ready for push or review.
    change. Follow `CONTRIBUTING.md`: outside code contributions require full
    workspace results before opening a PR; owner changes use affected checks.
 6. Inspect `git diff --numstat`; report production/tooling separately from
-   tests and test support. Report local tests, fault probes, and CI separately.
+   tests and test support. Report local tests, pre-fix controls and CI separately.
 7. After audit edits to tests or production, obtain an independent preservation
    review comparing removed coverage with the remaining owner-boundary proof.
    Do not land a cleanup that lost its only contract test.

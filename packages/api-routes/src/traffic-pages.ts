@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { FastifyInstance } from 'fastify'
 import { and, desc, eq, gte, inArray, lt, lte, notInArray, sql, type SQL } from 'drizzle-orm'
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
@@ -49,6 +50,8 @@ import {
   TrafficSourceTypes,
   validationError,
   VerificationStatuses,
+  WebBotAuthCoverages,
+  type WebBotAuthCoverage,
   type CloudflareQueueDrainSummary,
   type TrafficPageEntry,
   type TrafficPagesClassCounts,
@@ -67,6 +70,7 @@ import {
 import { aiReferralOlderCountUntil } from './ai-referral-arrivals.js'
 import { countableReferralCondition, referralLandedCondition } from './ai-referral-status.js'
 import { aiUserFetchOlderCountUntil } from './ai-user-fetch-counting.js'
+import { workerReportsWebBotAuth } from './cloudflare-worker-version.js'
 import {
   cursorDigest,
   decodePageCursor,
@@ -121,13 +125,13 @@ type TrafficFigures = Pick<TrafficPageEntry,
 /** Without `engine` every figure is measured. */
 const EVERY_KIND: OperatorTrafficKinds = { aiCrawler: true, searchEngineCrawler: true, aiUserFetch: true, aiReferral: true, browserAgent: true }
 
-/**
- * The published figures: a count where `kinds` says rows of its kind can be
- * read, and null where the engine's operator runs nothing of that kind, so
- * an unmeasured figure never reads as 0.
- */
+// A delayed or archived hit establishes its own count. Only coverage can
+// establish zero, independently for each page, total and redirect count.
+function measured(covered: boolean, value: number): number | null {
+  return covered || value > 0 ? value : null
+}
+
 function publishedFigures(counts: TrafficCounts, kinds: OperatorTrafficKinds): TrafficFigures {
-  const measured = (kind: boolean, value: number) => (kind ? value : null)
   return {
     aiCrawlerHits: measured(kinds.aiCrawler, counts.aiCrawlerHits),
     aiCrawlerVerifiedHits: measured(kinds.aiCrawler, counts.aiCrawlerVerifiedHits),
@@ -207,7 +211,7 @@ function readTrafficPagesCursor(raw: string): { since: string; until: string; ev
  * offsets would then skip or repeat rows, so the cursor carries this and a
  * page that differs is refused. A sync time alone changes nothing here.
  */
-function evidenceOf(pages: PageAggregate[], scan: CitedPagesScan, basis: TrafficPagesQueryClassBasis): string {
+function evidenceOf(pages: PageAggregate[], scan: CitedPagesScan, basis: TrafficPagesQueryClassBasis, signatureCoverage: WebBotAuthCoverage | undefined): string {
   return cursorDigest([
     pages.map((page) => [
       page.path, page.aiCrawlerHits, page.aiCrawlerVerifiedHits, page.searchEngineCrawlerHits, page.aiUserFetchHits,
@@ -216,6 +220,8 @@ function evidenceOf(pages: PageAggregate[], scan: CitedPagesScan, basis: Traffic
     ]),
     scan.latestRun?.id ?? null, scan.runCount, scan.sweepsWithPages, scan.classTotals ?? null,
     scan.answersPagesNotCaptured, scan.answersPagesIncomplete, basis,
+    // Keep prior cursors intact unless signature coverage changes the figures.
+    ...(signatureCoverage ? [signatureCoverage] : []),
   ])
 }
 
@@ -319,28 +325,50 @@ function operatorCountingChangedAt(
   }
 }
 
-/**
- * The selected sources, as `trafficRecordedThrough` selects them: the one
- * asked for in any status, or every source of the project that should be
- * reporting (not archived or paused).
- */
+/** Archived and paused sources may still have rows in the requested window. */
 function selectedSources(db: DatabaseClient, projectId: string, sourceId: string | null) {
   return db.select({
     id: trafficSources.id,
     sourceType: trafficSources.sourceType,
+    status: trafficSources.status,
     configJson: trafficSources.configJson,
     lastSyncedAt: trafficSources.lastSyncedAt,
+    lastWorkerVersion: trafficSources.lastWorkerVersion,
+    webBotAuthCoverageStartedAt: trafficSources.webBotAuthCoverageStartedAt,
     createdAt: trafficSources.createdAt,
     queueBacklogCount: trafficSources.queueBacklogCount,
     queueBacklogObservedAt: trafficSources.queueBacklogObservedAt,
   }).from(trafficSources).where(sourceId !== null
     ? and(eq(trafficSources.projectId, projectId), eq(trafficSources.id, sourceId))
-    : and(
-        eq(trafficSources.projectId, projectId),
-        notInArray(trafficSources.status, [TrafficSourceStatuses.archived, TrafficSourceStatuses.paused]),
-      )).all()
+    : eq(trafficSources.projectId, projectId)).all()
 }
 type SelectedSource = ReturnType<typeof selectedSources>[number]
+
+function signedWorkerCoverage(connected: boolean, supported: boolean, firstReport: number | null, synced: number, through: number, since: number, until: number, settled: number): WebBotAuthCoverage {
+  if (!connected || !supported || firstReport === null || !(firstReport < until && synced >= since)) return 'unmeasured'
+  return firstReport <= since && through >= settled ? 'full' : 'partial'
+}
+
+function bestSignatureCoverage(full: boolean, partial: boolean): WebBotAuthCoverage {
+  return full ? 'full' : partial ? 'partial' : 'unmeasured'
+}
+
+// A late first report on one source cannot supply the missing end of
+// another. Keep the strongest bounds observed on a single Worker.
+// Today is still filling, so delivery only has to reach 00:00 UTC today.
+function signatureCoverageOf(workers: SelectedSource[], queueUnread: ReadonlyMap<string, number>, since: number, until: number, nowMs: number): WebBotAuthCoverage {
+  const settled = Math.max(since, Math.min(until, Math.floor(nowMs / DAY_MS) * DAY_MS))
+  const states = new Set(workers.map(source => {
+    const synced = syncedMsOf(source)
+    return signedWorkerCoverage(
+      source.status === TrafficSourceStatuses.connected,
+      workerReportsWebBotAuth(source.lastWorkerVersion),
+      source.webBotAuthCoverageStartedAt === null ? null : Date.parse(source.webBotAuthCoverageStartedAt),
+      synced, queueUnread.get(source.id) ?? synced, since, until, settled,
+    )
+  }))
+  return bestSignatureCoverage(states.has(WebBotAuthCoverages.full), states.has(WebBotAuthCoverages.partial))
+}
 
 const syncedMsOf = (source: SelectedSource) => {
   const pulledAt = trafficSourcePullWatermark(source)
@@ -444,12 +472,12 @@ function queueTakenThrough(db: DatabaseClient, projectId: string, source: Select
  * as "every request before it was read". A queue never pulled is in
  * `neverSyncedReadFrom`.
  */
-function queuePullUnreadFrom(db: DatabaseClient, projectId: string, sources: readonly SelectedSource[]): number[] {
-  return sources
+function queuePullUnreadFrom(db: DatabaseClient, projectId: string, sources: readonly SelectedSource[]): Map<string, number> {
+  return new Map(sources
     .filter((source) => source.sourceType === TrafficSourceTypes.cloudflare
       && source.configJson.deliveryMode === CloudflareTrafficDeliveryModes['queue-pull']
       && Number.isFinite(syncedMsOf(source)))
-    .map((source) => queueTakenThrough(db, projectId, source, syncedMsOf(source)) - QUEUE_PULL_LATE_MS)
+    .map((source) => [source.id, queueTakenThrough(db, projectId, source, syncedMsOf(source)) - QUEUE_PULL_LATE_MS]))
 }
 
 /** Hours are UTC, so a bound is taken only in a form that names one instant (`isIsoInstant`). */
@@ -600,21 +628,20 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
 
     // A misspelled source would read as a source with no traffic.
     const sourceId = optionalQueryString(query, 'sourceId')
-    if (sourceId !== null) {
-      const source = app.db
-        .select({ id: trafficSources.id })
-        .from(trafficSources)
-        .where(and(eq(trafficSources.projectId, project.id), eq(trafficSources.id, sourceId)))
-        .get()
-      if (!source) throw notFound('Traffic source', sourceId)
-    }
+    const selected = selectedSources(app.db, project.id, sourceId)
+    if (sourceId !== null && selected.length === 0) throw notFound('Traffic source', sourceId)
 
     const engineParam = optionalQueryString(query, 'engine')
     const engineParsed = engineParam === null ? null : aiReferralEngineSchema.safeParse(engineParam)
     if (engineParsed && !engineParsed.success) throw validationError(`"engine" must be one of: ${aiReferralEngineSchema.options.join(', ')}`)
     const engine = engineParsed?.data ?? null
     const identity = engine === null ? null : ANSWER_ENGINE_IDENTITIES[engine]
-    const kinds = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator)
+    const workers = selected.filter(source => source.sourceType === TrafficSourceTypes.cloudflare)
+    // Read signed history even for an archived source. Decide whether we
+    // can publish zeros after reading the Queue watermarks below.
+    const unsigned = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator, { crawler: false, userFetch: false })
+    const signed = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator)
+    const readable = workers.length > 0 ? signed : unsigned
     const ofOperator = (column: SQLiteColumn): SQL[] => identity === null ? [] : [ofOperatorNamed(column, identity.operator)]
 
     // Cited answers: the same window, every query class at once. Read before
@@ -695,9 +722,9 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       ...ofOperator(crawlerEventsHourly.operator),
     ]
     if (sourceId !== null) crawlerScope.push(eq(crawlerEventsHourly.sourceId, sourceId))
-    if (!kinds.aiCrawler) crawlerScope.push(inArray(crawlerEventsHourly.botId, [...SEARCH_ENGINE_CRAWLER_BOT_IDS]))
-    if (!kinds.searchEngineCrawler) crawlerScope.push(aiCrawler)
-    const crawlerRows = !kinds.aiCrawler && !kinds.searchEngineCrawler ? [] : app.db
+    if (!readable.aiCrawler) crawlerScope.push(inArray(crawlerEventsHourly.botId, [...SEARCH_ENGINE_CRAWLER_BOT_IDS]))
+    if (!readable.searchEngineCrawler) crawlerScope.push(aiCrawler)
+    const crawlerRows = !readable.aiCrawler && !readable.searchEngineCrawler ? [] : app.db
       .select({
         path: crawlerEventsHourly.pathNormalized,
         hits: sumAll(crawlerEventsHourly.hits),
@@ -733,7 +760,7 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       ...ofOperator(aiUserFetchEventsHourly.operator),
     ]
     if (sourceId !== null) userFetchScope.push(eq(aiUserFetchEventsHourly.sourceId, sourceId))
-    const userFetchRows = !kinds.aiUserFetch ? [] : app.db
+    const userFetchRows = !readable.aiUserFetch ? [] : app.db
       .select({
         path: aiUserFetchEventsHourly.pathNormalized,
         hits: sumAll(aiUserFetchEventsHourly.hits),
@@ -761,7 +788,7 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
     // page's referrer). Hops are every row minus the landed ones, so a hop to
     // a file is still a hop. Paid and organic are split over arrivals only,
     // as the events read splits them: a hop's paid tags are no paid visit.
-    const referralRows = !kinds.aiReferral ? [] : app.db
+    const referralRows = !readable.aiReferral ? [] : app.db
       .select({
         path: aiReferralEventsHourly.landingPathNormalized,
         hits: sumAll(aiReferralEventsHourly.sessionsOrHits),
@@ -829,15 +856,22 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
     // no watermark, and misses its traffic from where it should have begun.
     // A queue's next pull can still bring requests from before its last one.
     const recorded = trafficRecordedThrough(app.db, project.id, sourceId)
-    const sources = selectedSources(app.db, project.id, sourceId)
+    // Keep the same reporting scope as trafficRecordedThrough.
+    const sources = sourceId !== null ? selected : selected.filter(source =>
+      source.status !== TrafficSourceStatuses.archived && source.status !== TrafficSourceStatuses.paused)
     const neverSynced = neverSyncedReadFrom(sources).filter((fromMs) => fromMs < windowEnd)
+    const queueUnread = queuePullUnreadFrom(app.db, project.id, sources)
     const unreadFrom = [
       ...(recorded.allThroughMs === null ? [] : [hourStart(recorded.allThroughMs)]),
-      ...[...neverSynced, ...queuePullUnreadFrom(app.db, project.id, sources)].map((fromMs) => (Number.isFinite(fromMs) ? hourStart(fromMs) : windowStart)),
+      ...[...neverSynced, ...queueUnread.values()].map((fromMs) => (Number.isFinite(fromMs) ? hourStart(fromMs) : windowStart)),
     ]
     const partialFromMs = unreadFrom.length === 0 ? null : Math.max(windowStart, Math.min(...unreadFrom))
 
-    const evidence = evidenceOf(matching, scan, basis)
+    const webBotAuthCoverage = isDeepStrictEqual(signed, unsigned)
+      ? undefined
+      : signatureCoverageOf(workers, queueUnread, windowStart, windowEnd, nowMs)
+    const kinds = webBotAuthCoverage === WebBotAuthCoverages.full ? signed : unsigned
+    const evidence = evidenceOf(matching, scan, basis, webBotAuthCoverage)
     if (cursor && cursor.evidence !== evidence) {
       const pinnedMs = pagingUntilMs(windowStart, windowEnd, partialFromMs, nowMs)
       const pinned = pinnedMs === null ? null : new Date(pinnedMs).toISOString()
@@ -928,6 +962,7 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       },
       traffic: {
         ...publishedFigures(totals, kinds),
+        webBotAuthCoverage,
         coverageStart: firstHours[0] ?? null,
         recordedThrough: recorded.anyThroughMs === null ? null : new Date(recorded.anyThroughMs).toISOString(),
         allSourcesRecordedThrough: recorded.allThroughMs === null ? null : new Date(recorded.allThroughMs).toISOString(),

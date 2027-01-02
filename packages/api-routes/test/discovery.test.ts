@@ -3,8 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   auditLog,
@@ -13,7 +14,6 @@ import {
   discoveryProbes,
   discoverySessions,
   domainClassifications,
-  migrate,
   projects,
   queries,
   runs,
@@ -43,8 +43,7 @@ import type {
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-discovery-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   return { app, db, tmpDir }
@@ -1611,7 +1610,7 @@ describe('discovery routes', () => {
 
     const response = await app.inject({
       method: 'GET',
-      url: '/api/v1/projects/harbor-iq/discover/sessions',
+      url: '/api/v1/projects/harbor-iq/discover/sessions?limit=1e2',
     })
     expect(response.statusCode).toBe(200)
     const sessions = response.json() as DiscoverySessionDto[]
@@ -2422,13 +2421,10 @@ describe('POST /discover/sessions/:id/promote', () => {
       id: sessionId,
       projectId,
       status: 'completed',
-      // Legacy fixture: entries deliberately lack `competitorType` to exercise
-      // the unknown-normalization fallback. Cast bypasses the typed schema so
-      // we can land malformed JSON like an older row would have.
-      competitorMap: [
+      competitorMap: sql`${JSON.stringify([
         { domain: 'halopanel.test', hits: 3 },
         { domain: 'solarplot.test', hits: 2 },
-      ] as DiscoveryCompetitorMapEntry[],
+      ])}`,
       createdAt: new Date().toISOString(),
     }).run()
 
@@ -2619,6 +2615,9 @@ describe('GET /discover/sessions/:id/harvest', () => {
       expect(denied.statusCode).toBe(403)
       expect(denied.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
     }
+    const malformed = await app.inject({ method: 'GET', url: url + '?minProbeHits=2.5', headers: bearer('operator') })
+    expect(malformed.statusCode).toBe(400)
+    expect(malformed.json().error.code).toBe('VALIDATION_ERROR')
     expect(embedQueries).not.toHaveBeenCalled()
 
     for (const headers of [bearer('operator'), cookie('admin')]) {
@@ -2656,6 +2655,7 @@ describe('GET /discover/sessions/:id/harvest', () => {
     })
     expect(response.statusCode).toBe(200)
     const harvest = response.json() as DiscoveryHarvestDto
+    expect(harvest.minProbeHits).toBe(1)
     expect(harvest.provider).toBe('gemini')
     expect(harvest.anchorApplied).toBe(true)
     // Admitted: the recurring buyer-intent query (2 probes) ranks first; the
@@ -2918,10 +2918,10 @@ describe('executeDiscovery seed hygiene', () => {
       id: runId, projectId, kind: 'aeo-discover-probe', status: 'queued', trigger: 'manual', createdAt: now,
     }).run()
 
-    let seedInput: { buyerDescription?: string } | null = null
+    let seedBuyerDescription: string | undefined
     const deps: DiscoveryDeps = {
       async seed(input) {
-        seedInput = input
+        seedBuyerDescription = input.buyerDescription
         return {
           candidates: [
             'harbor iq reviews', // branded: phrase match on brand name
@@ -2964,7 +2964,7 @@ describe('executeDiscovery seed hygiene', () => {
     // Branded candidates never reach the denominator: 4 raw candidates from
     // the model, 2 branded, seedCountRaw records 2.
     expect(result.seedCountRaw).toBe(2)
-    expect(seedInput?.buyerDescription).toBe('solar sales managers comparing quoting tools')
+    expect(seedBuyerDescription).toBe('solar sales managers comparing quoting tools')
 
     const sessionRow = db.select().from(discoverySessions).get()!
     expect(sessionRow.seedCountRaw).toBe(2)

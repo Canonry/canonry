@@ -347,8 +347,20 @@ export function deriveRetrievalStatus(input: {
   observability: RetrievalObservability
   completion: Pick<Completion, 'status'>
 }): RetrievalStatus {
-  if (input.sources.length > 0 || input.searchEventCount > 0 || (input.reportedSearchCount ?? 0) > 0) return RetrievalStatuses.used
-  return input.observability === 'events' && input.completion.status === CompletionStatuses.complete
+  return retrievalFromEvidence(
+    input.sources.length, input.searchEventCount, input.reportedSearchCount, input.observability, input.completion.status,
+  )
+}
+
+function retrievalFromEvidence(
+  sourceCount: number,
+  searchEventCount: number,
+  reportedSearchCount: number | null,
+  observability: RetrievalObservability,
+  completion: CompletionStatus,
+): RetrievalStatus {
+  if (sourceCount > 0 || searchEventCount > 0 || (reportedSearchCount ?? 0) > 0) return RetrievalStatuses.used
+  return observability === 'events' && completion === CompletionStatuses.complete
     ? RetrievalStatuses['not-used']
     : RetrievalStatuses.unknown
 }

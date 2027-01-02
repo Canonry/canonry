@@ -8,6 +8,7 @@ import {
   isReadOnlyKey,
   notFound,
   validationError,
+  WILDCARD_SCOPE,
   type ApiKeyDto,
   type CreatedApiKeyDto,
 } from '@canonry/canonry-contracts'
@@ -67,6 +68,22 @@ function toApiKeyDto(
  */
 function projectNameById(db: FastifyInstance['db']): Map<string, string> {
   return new Map(db.select().from(projects).all().map(p => [p.id, p.name]))
+}
+
+/** A narrow issuer must name the new key's grants. Revocation compares the grants already on file. */
+function keyScopeDecision(
+  held: readonly string[],
+  target: readonly string[],
+  issuing: boolean,
+): 'explicit-scopes-required' | 'broader' | 'allowed' {
+  if (held.includes(WILDCARD_SCOPE)) return 'allowed'
+  if (issuing && target.length === 0) return 'explicit-scopes-required'
+  const granted = new Set(held)
+  return target.some(scope => scope === WILDCARD_SCOPE || !granted.has(scope)) ? 'broader' : 'allowed'
+}
+
+function keyProjectAllowed(bound: string | null, target: string | null): boolean {
+  return bound === null || bound === target
 }
 
 export async function keysRoutes(app: FastifyInstance) {
@@ -133,7 +150,7 @@ export async function keysRoutes(app: FastifyInstance) {
     // unscoped key (projectId omitted) or a sibling-scoped one would let a
     // scoped key escalate out of its own boundary.
     const requesterProjectId = request.apiKey?.projectId
-    if (requesterProjectId && projectId !== requesterProjectId) {
+    if (!keyProjectAllowed(requesterProjectId || null, projectId ?? null)) {
       throw forbidden('A project-scoped key can only mint keys scoped to its own project.')
     }
 
@@ -155,18 +172,16 @@ export async function keysRoutes(app: FastifyInstance) {
     // Scope attenuation: a non-wildcard caller cannot escalate privilege by
     // minting a wildcard key or granting scopes it does not itself hold.
     const callerScopes = request.principal?.scopes ?? request.apiKey?.scopes
-    const callerHasWildcard = !callerScopes || callerScopes.includes('*')
-    if (!callerHasWildcard && (!scopes || scopes.length === 0)) {
-      throw forbidden('A narrow API key must specify explicit scopes within its own permissions.')
-    }
-    const effectiveScopes = scopes ?? ['*']
-    if (!callerHasWildcard) {
-      const held = new Set(callerScopes)
-      const disallowed = effectiveScopes.filter(scope => scope === '*' || !held.has(scope))
-      if (disallowed.length > 0) {
+    if (callerScopes) {
+      const decision = keyScopeDecision(callerScopes, scopes ?? [], true)
+      if (decision === 'explicit-scopes-required') {
+        throw forbidden('A narrow API key must specify explicit scopes within its own permissions.')
+      }
+      if (decision !== 'allowed') {
         throw forbidden('Cannot create an API key with scopes broader than the authenticating key.')
       }
     }
+    const effectiveScopes = scopes ?? [WILDCARD_SCOPE]
 
     app.db.transaction((tx) => {
       tx.insert(apiKeys).values({
@@ -229,19 +244,16 @@ export async function keysRoutes(app: FastifyInstance) {
     }
 
     const requesterProjectId = request.apiKey?.projectId
-    if (requesterProjectId && row.projectId !== requesterProjectId) {
+    if (!keyProjectAllowed(requesterProjectId || null, row.projectId)) {
       throw forbidden('A project-scoped key can only revoke keys scoped to its own project.')
     }
 
     // Scope attenuation on revoke: a narrow delegate key cannot revoke a key
     // that holds broader scopes (such as the install's root `['*']` key).
     const callerScopes = request.principal?.scopes ?? request.apiKey?.scopes
-    if (callerScopes && !callerScopes.includes('*')) {
-      const held = new Set(callerScopes)
-      const targetScopes = Array.isArray(row.scopes) ? row.scopes : []
-      if (targetScopes.some(scope => scope === '*' || !held.has(scope))) {
-        throw forbidden('Cannot revoke an API key with scopes broader than the authenticating key.')
-      }
+    const targetScopes = Array.isArray(row.scopes) ? row.scopes : []
+    if (callerScopes && keyScopeDecision(callerScopes, targetScopes, false) !== 'allowed') {
+      throw forbidden('Cannot revoke an API key with scopes broader than the authenticating key.')
     }
 
     // Idempotent: already revoked → return as-is, no second audit entry.

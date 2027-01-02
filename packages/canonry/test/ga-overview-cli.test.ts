@@ -1,11 +1,10 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GaOverviewResponse, GaOverviewValues } from '@canonry/canonry-contracts'
 
 const mockGaOverview = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ gaOverview: mockGaOverview }),
-}))
+mockApiClient(() => ({ gaOverview: mockGaOverview }))
 
 const { gaOverview } = await import('../src/commands/ga.js')
 

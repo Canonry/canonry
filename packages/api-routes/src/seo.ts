@@ -3,10 +3,10 @@ import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { SeoRepository, competitors, currentSeoTaskCondition, currentSeoTasks, projects, queries, runs, seoJobs, seoProfiles, seoTasks, type DatabaseClient, type SeoJobRow, type SeoTaskRow } from '@canonry/canonry-db'
 import {
-  AppError, RunKinds, RunStatuses, RunTriggers, SEO_MARKET_RANKING_MAX_SEARCHES, SEO_PROJECT_MARKET_KEY, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, SeoAdapterOutcomes, SeoAvailability, SeoCapabilities, SeoKeywordGapKinds, SeoKeywordGapModes, SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoSearchTexts, SeoTargetKinds, UserRoles,
-  compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, compareMarketRankingsBy, compareText, countMarketRankings, countSeoKeywordGaps, countSeoRankedKeywordBands, domainBeyond20, effectiveDomains, groupMarketRankings, marketRankingRow, matchesMarketRankingFilter, matchesMarketRankingText, matchesMeasurementTargetUrl, matchesSeoKeywordGapText, matchesSeoRankedKeywordBand, matchesSeoRankedKeywordText, normalizeHostname, normalizeQueryText, missingDependency, notFound, queryClassSchema, registrableDomain, seoEstimateUnusable, seoNothingToFetch, seoPlanRevisionStale, seoRunCostCapExceeded, seoSearchTextForQuery, summarizeSeoRankedKeywordPages, validationError,
+  AppError, FeatureNames, OutcomeReasonCodes, RunKinds, RunStatuses, RunTriggers, SEO_MARKET_RANKING_MAX_SEARCHES, SEO_PROJECT_MARKET_KEY, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, SeoAdapterOutcomes, SeoAvailability, SeoCapabilities, SeoKeywordGapKinds, SeoKeywordGapModes, SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoSearchTexts, SeoTargetKinds, UserRoles, classifyOutcomeError,
+  compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, compareMarketRankingsBy, compareText, countMarketRankings, countSeoKeywordGaps, countSeoRankedKeywordBands, domainBeyond20, effectiveDomains, groupMarketRankings, integerInput, marketRankingRow, matchesMarketRankingFilter, matchesMarketRankingText, matchesMeasurementTargetUrl, matchesSeoKeywordGapText, matchesSeoRankedKeywordBand, matchesSeoRankedKeywordText, normalizeHostname, normalizeQueryText, missingDependency, notFound, queryClassSchema, registrableDomain, seoNothingToFetch, seoPlanRevisionStale, seoSearchTextForQuery, summarizeSeoRankedKeywordPages, validationError,
   seoProfileInputSchema, seoSyncInputSchema, seoRefreshIntentInputSchema, seoEvidenceQuerySchema, seoCompetitorQuerySchema, seoKeywordGapQuerySchema, seoRankedKeywordQuerySchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoReconcileInputSchema, seoTrendsQuerySchema,
-  type MeasurementPlanV2, type SeoAdapter, type SeoAdapterRequest, type SeoCapability, type SeoCompetitorList, type SeoCompetitorQuery, type SeoContext, type SeoEvidenceQuery, type SeoKeywordGapList, type SeoKeywordGapQuery, type SeoMarketRanking, type SeoMarketRankingContext, type SeoMarketRankingList, type SeoMarketRankingQuery, type SeoMarketRankingSearchMarket, type SeoMarketRankingSummary, type SeoMarketRankingSummaryQuery, type SeoOverview, type SeoProfile, type SeoProfileInput, type SeoQuote, type SeoRankedKeyword, type SeoRankedKeywordList, type SeoRankedKeywordPreview, type SeoRankedKeywordQuery, type SeoResults, type SeoRun, type SeoRunDetail, type SeoRunStatus, type SeoScopeSelection, type SeoStatus, type SeoOperatorTask, type SeoReconcileResult,
+  type MeasurementPlanV2, type OutcomeReasonCode, type SeoAdapter, type SeoAdapterRequest, type SeoCapability, type SeoCompetitorList, type SeoCompetitorQuery, type SeoContext, type SeoEvidenceQuery, type SeoKeywordGapList, type SeoKeywordGapQuery, type SeoMarketRanking, type SeoMarketRankingContext, type SeoMarketRankingList, type SeoMarketRankingQuery, type SeoMarketRankingSearchMarket, type SeoMarketRankingSummary, type SeoMarketRankingSummaryQuery, type SeoOverview, type SeoProfile, type SeoProfileInput, type SeoQuote, type SeoRankedKeyword, type SeoRankedKeywordList, type SeoRankedKeywordPreview, type SeoRankedKeywordQuery, type SeoResults, type SeoRun, type SeoRunDetail, type SeoRunStatus, type SeoScopeSelection, type SeoStatus, type SeoOperatorTask, type SeoReconcileResult,
 } from '@canonry/canonry-contracts'
 import { requireAdminSession, requireScope, requireOperator } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
@@ -15,6 +15,8 @@ import { planScopeOptions } from './measurement-scope-options.js'
 import { createPlanPinLookup } from './plan-competitors.js'
 import { readQueryClasses } from './query-class-read.js'
 import { domainTop10, primaryDomainIntelligence, readSeoTrends } from './seo-trends.js'
+import { withFeatureOutcome } from './feature-outcome.js'
+import { claimSeoOutcome, readSeoOutcome, seoFailureReason } from './seo-outcome.js'
 
 export interface SeoConnection { id: string; label: string; adapter: SeoAdapter }
 export interface SeoPolicy { maxRunCostMicros: number; accountDailyLimitMicros: number; accountMonthlyLimitMicros: number; projectMonthlyLimitMicros: number }
@@ -187,6 +189,16 @@ function scopeReason(capabilities: SeoCapability[]): string {
   return capabilities.includes(SeoCapabilities['ranked-keywords'])
     ? `Supports explicit keyword metrics${markets ? ', market rankings' : ''} and exact-host ranked keywords. Use project scope for domain intelligence, competitor discovery and keyword gaps.`
     : `Supports explicit keyword metrics${markets ? ' and market rankings' : ' only'}. Use project scope for domain research; path and entity Properties cannot be replaced by whole-domain data.`
+}
+
+/** Emit one terminal SEO refresh's outcome from route code; non-terminal jobs emit nothing. */
+export function emitSeoJobOutcome(app: Pick<FastifyInstance, 'db' | 'emitOutcome'>, jobId: string): void {
+  try {
+    const outcome = readSeoOutcome(app.db, jobId)
+    if (outcome && claimSeoOutcome(jobId)) app.emitOutcome({ event: 'feature.completed', properties: outcome })
+  } catch {
+    // Outcome telemetry is best effort and never changes a response.
+  }
 }
 
 /** Both run surfaces share cancellation semantics and write one truthful audit receipt. */
@@ -390,27 +402,25 @@ function taskRequests(profile: SeoProfileInput, rankings: MarketRankingPlan): Se
   })
 }
 
-/** Price a profile's bounded task set under the host policy. Local configuration only; no provider I/O. */
+/** Plan and check a profile's bounded task set. Local configuration only; no provider I/O and no price. */
 function planSeoTasks(opts: SeoRoutesOptions, input: SeoProfileInput, rankings: MarketRankingPlan = NO_MARKET_RANKINGS) {
   const runtime = opts.getSeoRuntime?.() ?? null
   const connection = runtime?.connections.find(connection => connection.id === input.connectionId)
   if (!runtime || !opts.onSeoRunRequested) throw missingDependency('SEO execution is not configured on this host.')
   if (!connection) throw validationError('This SEO connection is unavailable. Select a connection listed in SEO context.')
   if (input.capabilities.some(capability => !connection.adapter.capabilities.includes(capability))) throw validationError('The selected SEO connection does not support every requested capability. Select capabilities listed for this connection in SEO context.')
-  let planned: Array<{ request: SeoAdapterRequest; reservedMicros: number; catalogRevision: string }>
-  try { planned = taskRequests(input, rankings).map(request => { const estimate = connection.adapter.estimate(request); return { request, reservedMicros: estimate.maxCostMicros, catalogRevision: estimate.catalogRevision } }) } catch (error) {
+  const requests = taskRequests(input, rankings)
+  try { requests.forEach(request => connection.adapter.validate(request)) } catch (error) {
     if (error instanceof AppError && error.code === 'VALIDATION_ERROR') throw error
     throw validationError('The SEO provider could not prepare this request. Check its input requirements or contact the host operator.')
   }
-  const total = planned.reduce((sum, task) => sum + task.reservedMicros, 0)
-  if (!planned.length) throw seoNothingToFetch()
-  if (planned.some(task => !Number.isSafeInteger(task.reservedMicros) || task.reservedMicros <= 0) || !Number.isSafeInteger(total)) throw seoEstimateUnusable()
-  if (total > runtime.policy.maxRunCostMicros) throw seoRunCostCapExceeded(planned.length)
-  const intentHash = hash(JSON.stringify({ provider: connection.adapter.provider, account: connection.adapter.accountKey, policy: runtime.policy, tasks: planned.map(task => ({ request: task.request, estimate: { maxCostMicros: task.reservedMicros, catalogRevision: task.catalogRevision } })) }))
+  if (!requests.length) throw seoNothingToFetch()
+  const intentHash = hash(JSON.stringify({ provider: connection.adapter.provider, account: connection.adapter.accountKey, policy: runtime.policy, requests }))
+  const planned = requests.map(request => ({ request }))
   return { ...runtime, connection, planned, intentHash }
 }
 
-/** The account, month and project budgets one admission reserves against. */
+/** The account's day and month budgets and the project's month budget that a refresh spends from. */
 function budgetBuckets(account: string, projectId: string, policy: SeoPolicy, now: string) {
   return [
     { scope: `account-day:${account}`, period: now.slice(0, 10), limit: policy.accountDailyLimitMicros },
@@ -441,6 +451,8 @@ export interface ScheduledSeoRefreshOutcome {
   status: 'started' | 'replayed' | 'skipped'
   runId: string
   reason?: string
+  /** Why a skipped occurrence did not start, for telemetry. */
+  reasonCode?: OutcomeReasonCode
   /** The unexpected error behind a generic reason, for the host's log only. */
   detail?: string
 }
@@ -449,7 +461,7 @@ export interface ScheduledSeoRefreshOutcome {
  * Start one refresh per saved SEO profile for a schedule occurrence.
  *
  * The schedule is the standing approval, so there is no intent token; the
- * host's SEO policy still bounds every reservation exactly as for a manual
+ * host's SEO policy still bounds its spending exactly as for a manual
  * refresh. The idempotency key names the schedule, the occurrence and the
  * profile, so a repeated fire of the same occurrence returns the earlier
  * receipt instead of paying again. A refresh that cannot be admitted (no
@@ -463,13 +475,13 @@ export function startScheduledSeoRefreshes(
 ): ScheduledSeoRefreshOutcome[] {
   const repository = new SeoRepository(db)
   const principalId = `schedule:${input.scheduleId}`
-  const recordSkipped = (profileId: string | null, reason: string, detail?: string): ScheduledSeoRefreshOutcome => {
+  const recordSkipped = (profileId: string | null, reason: string, reasonCode: OutcomeReasonCode, detail?: string): ScheduledSeoRefreshOutcome => {
     const runId = crypto.randomUUID(); const now = new Date().toISOString()
     db.insert(runs).values({ id: runId, projectId: input.projectId, kind: RunKinds['seo-sync'], status: RunStatuses.failed, trigger: RunTriggers.scheduled, createdAt: now, finishedAt: now, error: skippedRefreshReason(profileId, reason) }).run()
-    return { profileId, status: 'skipped', runId, reason, ...(detail ? { detail } : {}) }
+    return { profileId, status: 'skipped', runId, reason, reasonCode, ...(detail ? { detail } : {}) }
   }
   const saved = db.select().from(seoProfiles).where(eq(seoProfiles.projectId, input.projectId)).orderBy(asc(seoProfiles.id)).all().map(profileDto)
-  if (!saved.length) return [recordSkipped(null, 'Save an SEO profile first.')]
+  if (!saved.length) return [recordSkipped(null, 'Save an SEO profile first.', OutcomeReasonCodes.VALIDATION)]
   return saved.map(profile => {
     const idempotencyKey = `schedule:${input.scheduleId}:${input.occurrence}:${profile.id}`
     const prior = db.select().from(seoJobs).where(and(eq(seoJobs.projectKey, input.projectId), eq(seoJobs.idempotencyKey, idempotencyKey))).get()
@@ -483,8 +495,9 @@ export function startScheduledSeoRefreshes(
       if (id === requestedId) opts.onSeoRunRequested?.(id)
       return { profileId: profile.id, status: id === requestedId ? 'started' : 'replayed', runId: id }
     } catch (error) {
-      if (error instanceof AppError) return recordSkipped(profile.id, error.message)
-      return recordSkipped(profile.id, 'The SEO refresh could not be admitted.', error instanceof Error ? error.message : String(error))
+      const reasonCode = seoFailureReason(error) ?? classifyOutcomeError(error).reasonCode
+      if (error instanceof AppError) return recordSkipped(profile.id, error.message, reasonCode)
+      return recordSkipped(profile.id, 'The SEO refresh could not be admitted.', reasonCode, error instanceof Error ? error.message : String(error))
     }
   })
 }
@@ -519,9 +532,13 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     }
     return app.db.select().from(seoJobs).where(and(eq(seoJobs.projectId, projectId), isNotNull(seoJobs.runId), query.profileId ? eq(seoJobs.profileId, query.profileId) : undefined, evidenceOnly ? inArray(seoJobs.status, [SeoRunStatuses.completed, SeoRunStatuses.partial]) : undefined)).orderBy(desc(seoJobs.createdAt), sql`seo_jobs.rowid DESC`).get() ?? null
   }
-  const queryInput = (value: unknown): SeoEvidenceQuery => {
-    const raw = (value ?? {}) as Record<string, unknown>
-    const parsed = seoEvidenceQuerySchema.safeParse({ ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }), ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }) })
+  const evidenceInput = (raw: Record<string, unknown>) => ({
+    ...raw,
+    ...(raw.limit === undefined ? {} : { limit: integerInput(raw.limit) }),
+    ...(raw.offset === undefined ? {} : { offset: integerInput(raw.offset) }),
+  })
+  const queryInput = (raw: Record<string, unknown>): SeoEvidenceQuery => {
+    const parsed = seoEvidenceQuerySchema.safeParse(evidenceInput(raw))
     if (!parsed.success) throw validationError('Invalid SEO evidence selection.')
     return parsed.data
   }
@@ -545,11 +562,14 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     if (!parsed.success) throw validationError('Provide a verified upstream receipt and reconciliation note.')
     const task = app.db.select().from(seoTasks).where(eq(seoTasks.id, request.params.id)).get()
     if (!task) throw notFound('SEO task', request.params.id)
+    const beforeStatus = app.db.select({ status: seoJobs.status }).from(seoJobs).where(eq(seoJobs.id, task.jobId)).get()?.status
     app.db.transaction(tx => {
       repository.reconcile(task.id, parsed.data)
       writeAuditLog(tx, { actor: 'api', action: 'seo.task.reconciled', entityType: 'seo-task', entityId: task.id })
     })
     opts.onSeoRunRequested?.(task.jobId)
+    const afterStatus = app.db.select({ status: seoJobs.status }).from(seoJobs).where(eq(seoJobs.id, task.jobId)).get()?.status
+    if (afterStatus && afterStatus !== beforeStatus) emitSeoJobOutcome(app, task.jobId)
     return { id: task.id, status: app.db.select().from(seoTasks).where(eq(seoTasks.id, task.id)).get()!.status } satisfies SeoReconcileResult
   })
   type Params = { name: string; id: string }
@@ -597,7 +617,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     const signature = crypto.createHmac('sha256', intentSecret).update(payload).digest('base64url')
     return { token: `${payload}.${signature}`, expiresAt, profileId: saved.id, profileRevision: saved.revision, taskCount: planned.planned.length, targets: saved.targets, capabilities: saved.capabilities, availability: SeoAvailability.ready, reason: null } satisfies SeoQuote
   })
-  app.post<{ Params: Params; Body: unknown }>('/projects/:name/seo/sync', { config: { paidRead: true, writeScope: SEO_RUN_SCOPE } }, async (request, reply) => {
+  app.post<{ Params: Params; Body: unknown }>('/projects/:name/seo/sync', { config: { paidRead: true, writeScope: SEO_RUN_SCOPE } }, async (request, reply) => withFeatureOutcome(app, { feature: FeatureNames.seo, operation: 'sync' }, async (settle) => {
     requireScope(request, SEO_RUN_SCOPE); requireAdminSession(request)
     const project = resolveProject(app.db, request.params.name)
     const parsed = seoSyncInputSchema.safeParse(request.body)
@@ -610,6 +630,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     if (existing) {
       if (existing.principalId !== actor(request)) throw validationError('This refresh intent belongs to a different initiating credential.')
       if (!existing.runId) throw notFound('SEO run', existing.id)
+      settle(null)
       return runSummary(existing)
     }
     const [payload, signature, extra] = input.quoteToken.split('.')
@@ -628,9 +649,10 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     const now = new Date().toISOString(); const account = runtime.connection.adapter.accountKey; const requestedId = crypto.randomUUID()
     const id = repository.admit({ id: requestedId, projectId: project.id, profileId: saved.id, profileRevision: saved.revision, profile: saved, scopeSnapshot, requestHash, idempotencyKey: input.idempotencyKey, principalId: actor(request), accountKey: account, now, buckets: budgetBuckets(account, project.id, runtime.policy, now), tasks: runtime.planned.map(task => { const id = crypto.randomUUID(); return { ...task, id, request: { ...task.request, tag: id } } }) }, tx => writeAuditLog(tx, { projectId: project.id, actor: 'api', action: 'seo.sync.requested', entityType: 'run', entityId: requestedId }))
     const accepted = job(project.id, id)
+    settle(null)
     if (id === requestedId) opts.onSeoRunRequested?.(id)
     return reply.status(id === requestedId ? 202 : 200).send(runSummary(accepted))
-  })
+  }, seoFailureReason))
   app.get<{ Params: Params; Querystring: { profileId?: string } }>('/projects/:name/seo/runs', async request => {
     const project = resolveProject(app.db, request.params.name)
     if (request.query.profileId) profile(project.id, request.query.profileId)
@@ -647,7 +669,9 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     requireScope(request, SEO_RUN_SCOPE); requireAdminSession(request)
     const project = resolveProject(app.db, request.params.name); const row = job(project.id, request.params.id)
     cancelSeoRefresh(app.db, project.id, row.id)
-    return runSummary(job(project.id, row.id))
+    const cancelled = job(project.id, row.id)
+    emitSeoJobOutcome(app, cancelled.id)
+    return runSummary(cancelled)
   })
   app.get<{ Params: Params; Querystring: SeoEvidenceQuery }>('/projects/:name/seo/overview', async request => {
     const project = resolveProject(app.db, request.params.name); const query = queryInput(request.query); const latest = selected(project.id, query); const row = selected(project.id, query, true); const rows = row ? tasks(row.id) : []; const results = resultRows(rows)
@@ -666,7 +690,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
   })
   app.get<{ Params: Params; Querystring: { profileId?: string; days?: string; keyword?: string } }>('/projects/:name/seo/trends', async request => {
     const query = request.query
-    const parsed = seoTrendsQuerySchema.safeParse({ ...query, days: query.days === undefined ? undefined : Number(query.days) })
+    const parsed = seoTrendsQuerySchema.safeParse({ ...query, days: integerInput(query.days) })
     if (!parsed.success) throw validationError('Select an SEO profile, a trend window of 30, 90 or 180 days, and an optional keyword of up to 512 characters.')
     const project = resolveProject(app.db, request.params.name)
     const saved = profile(project.id, parsed.data.profileId)
@@ -680,9 +704,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
   app.get<{ Params: Params; Querystring: SeoRankedKeywordQuery }>('/projects/:name/seo/ranked-keywords', async request => {
     const raw = (request.query ?? {}) as Record<string, unknown>
     const parsed = seoRankedKeywordQuerySchema.safeParse({
-      ...raw,
-      ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }),
-      ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }),
+      ...evidenceInput(raw),
       ...(raw.includePages === undefined ? {} : { includePages: raw.includePages === true || raw.includePages === 'true' }),
     })
     if (!parsed.success) throw validationError('Invalid SEO ranked-keyword selection.')
@@ -709,8 +731,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     } satisfies SeoRankedKeywordList
   })
   app.get<{ Params: Params; Querystring: SeoCompetitorQuery }>('/projects/:name/seo/competitors', async request => {
-    const raw = request.query as Record<string, unknown>
-    const parsed = seoCompetitorQuerySchema.safeParse({ ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }), ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }) })
+    const parsed = seoCompetitorQuerySchema.safeParse(evidenceInput(request.query))
     if (!parsed.success) throw validationError('Invalid SEO competitor selection.')
     const query = parsed.data; const row = selected(resolveProject(app.db, request.params.name).id, query, true)
     const items = row ? resultRows(tasks(row.id)).competitors : []
@@ -719,8 +740,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     return { runId: row?.id ?? null, items: items.slice(offset, offset + limit), total: items.length, limit, offset } satisfies SeoCompetitorList
   })
   app.get<{ Params: Params; Querystring: SeoKeywordGapQuery }>('/projects/:name/seo/keyword-gaps', async request => {
-    const raw = request.query as Record<string, unknown>
-    const parsed = seoKeywordGapQuerySchema.safeParse({ ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }), ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }) })
+    const parsed = seoKeywordGapQuerySchema.safeParse(evidenceInput(request.query))
     if (!parsed.success) throw validationError('Invalid SEO keyword-gap selection.')
     const query = parsed.data; const row = selected(resolveProject(app.db, request.params.name).id, query, true)
     const items = (row ? resultRows(tasks(row.id)).keywordGaps : []).filter(item =>
@@ -732,8 +752,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     return { runId: row?.id ?? null, items: items.slice(offset, offset + limit), total: items.length, limit, offset } satisfies SeoKeywordGapList
   })
   app.get<{ Params: Params; Querystring: SeoMarketRankingQuery }>('/projects/:name/seo/market-rankings', async request => {
-    const raw = (request.query ?? {}) as Record<string, unknown>
-    const parsed = seoMarketRankingQuerySchema.safeParse({ ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }), ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }) })
+    const parsed = seoMarketRankingQuerySchema.safeParse(evidenceInput(request.query))
     if (!parsed.success) throw validationError('Invalid SEO evidence selection.')
     const query = parsed.data; const row = selected(resolveProject(app.db, request.params.name).id, query, true)
     const items = (row ? resultRows(tasks(row.id)).marketRankings.map(marketRankingRow) : [])

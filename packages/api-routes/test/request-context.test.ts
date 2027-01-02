@@ -1,6 +1,4 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { readdirSync, readFileSync } from 'node:fs'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import { getRequestContext, registerRequestContext, sanitizeRequestContext } from '../src/request-context.js'
@@ -93,14 +91,13 @@ describe('request-scoped audit context', () => {
     expect(getRequestContext()).toBeUndefined()
   })
 
-  it('keeps all audit inserts behind the central enrichment helper', () => {
-    const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src')
-    const files = fs.readdirSync(sourceRoot, { recursive: true })
-      .filter((entry): entry is string => typeof entry === 'string' && entry.endsWith('.ts'))
-    const bypasses = files.filter(file => {
-      if (file === 'helpers.ts') return false
-      return fs.readFileSync(path.join(sourceRoot, file), 'utf8').includes('insert(auditLog)')
-    })
-    expect(bypasses).toEqual([])
+  it('keeps every audit insert behind the enrichment helper, in source that git can diff', () => {
+    const root = new URL('../src/', import.meta.url)
+    const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.ts'))
+    const source = new Map(files.map(file => [file, readFileSync(new URL(file, root), 'utf8')]))
+    // A direct insert records no credential, request or session, so nobody can tell who made the change.
+    expect(files.filter(file => /\binsert\(\s*auditLog\s*\)/.test(source.get(file)!))).toEqual(['helpers.ts'])
+    // One NUL byte makes git treat the file as binary and hides its diff from review.
+    expect(files.filter(file => source.get(file)!.includes('\0'))).toEqual([])
   })
 })

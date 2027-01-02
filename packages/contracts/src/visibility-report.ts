@@ -16,7 +16,7 @@ export type VisibilityReportMode = z.output<typeof visibilityReportModeSchema>
 export const visibilityReportResolvedModeSchema = z.enum(['simple', 'advanced'])
 export type VisibilityReportResolvedMode = z.output<typeof visibilityReportResolvedModeSchema>
 
-/** `all` is a request for three independent populations, never a pooled one. */
+/** `all` requests three independent populations. Simple engine totals are separate. */
 export const visibilityReportQueryClassSchema = z.enum(['branded', 'non-brand', 'unknown', 'all'])
 export type VisibilityReportQueryClass = z.output<typeof visibilityReportQueryClassSchema>
 
@@ -404,7 +404,7 @@ export const visibilityReportBreakdownRowSchema = z.object({
 }).strict()
 export type VisibilityReportBreakdownRow = z.output<typeof visibilityReportBreakdownRowSchema>
 
-/** Engine totals use the same frozen, class-filtered answer population as the headline. */
+/** Engine totals use the frozen answer slots in the requested population. */
 export const visibilityReportProviderBreakdownSchema = z.object({
   provider: nonBlankIdSchema,
   queryCount: z.number().int().nonnegative(),
@@ -553,6 +553,8 @@ export const visibilityReportResponseSchema = z.object({
   scopeOptions: z.array(visibilityReportScopeOptionSchema),
   filterOptions: visibilityReportFilterOptionsSchema,
   populations: z.array(visibilityReportPopulationSchema).min(1),
+  /** Engine coverage across all queries for a selected Simple sweep with queryClass=all. */
+  allQueryProviders: z.array(visibilityReportProviderBreakdownSchema).optional(),
 }).strict().superRefine((value, ctx) => {
   const expected = value.selection.queryClass === 'all'
     ? ['branded', 'non-brand', 'unknown']

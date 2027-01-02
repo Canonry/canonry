@@ -4,6 +4,7 @@ import path from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { UNRECORDED_TRAFFIC_PATH } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   agentJourneyCaptureDays,
   agentJourneyEvents,
@@ -16,7 +17,6 @@ import {
   journeyEvents,
   journeyVisitors,
   journeyVisits,
-  migrate,
   migrationsTable,
   projects,
   rawEventSamples,
@@ -24,7 +24,7 @@ import {
   trafficSources,
   unrecognizedAgentEventsHourly,
 } from '@canonry/canonry-db'
-import { BROWSER_AGENT_BOT_IDS, BROWSER_AGENT_REQUEST_RULES_VERSION } from '@canonry/canonry-integration-traffic'
+import { BROWSER_AGENT_REQUEST_RULES_VERSION } from '@canonry/canonry-integration-traffic'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 import { reclassifyStoredTraffic, reclassifyStoredTrafficIfRulesChanged, startTrafficReclassification } from '../src/traffic-reclassify.js'
 
@@ -53,8 +53,7 @@ type Db = ReturnType<typeof createClient>
 type Owner = { projectId?: string, sourceId?: string }
 
 function harness(file = ':memory:'): Db {
-  const db = createClient(file)
-  migrate(db)
+  const db = createTestDatabase(file)
   onTestFinished(() => {
     db.$client.close()
   })
@@ -517,25 +516,35 @@ describe('reclassifyStoredTraffic, crawler hours ingest files elsewhere today', 
       verificationStatus: 'verified', verificationManifest: AMAZONBOT_LIST, matchedUserAgent: AMZN_SEARCHBOT,
     }
     crawlerSample(db, 'amzn', AMZN_SEARCHBOT, amazonbotLabel)
+    // The same UA on a signed request does not establish the crawler identity.
+    const signer = { source: 'https://you.com', version: '5hbjTA0RjjhxRRquk32fSeRWfTgAdSHCZMK1afI1qvI' }
+    const signed = { ...signer, id: `web-bot-auth:${signer.source}:${signer.version}` }
+    const signedHour = { tsHour: HOUR, botId: 'you-youbot', verificationStatus: 'verified', pathNormalized: '/docs', status: 200, hits: 2 }
+    crawlerHour(db, { ...signedHour, operator: 'You.com', sampledUserAgent: AMZN_SEARCHBOT, manifest: signed })
+    const signedLabel = { botId: 'you-youbot', verificationStatus: 'verified', verificationManifest: signed, matchedUserAgent: AMZN_SEARCHBOT }
+    crawlerSample(db, 'signed', AMZN_SEARCHBOT, signedLabel)
 
     const held = await reclassifyStoredTraffic(db, { now: NOW })
 
-    expect(held.crawlers).toEqual({ ...NO_CRAWLER_CHANGES, examined: 1, heldVerified: 1, heldVerifiedHits: 6 })
+    expect(held.crawlers).toEqual({ ...NO_CRAWLER_CHANGES, examined: 2, heldVerified: 1, heldVerifiedHits: 6 })
     expect(crawlerRows(db)).toEqual([
       { tsHour: HOUR, botId: 'amazonbot', verificationStatus: 'verified', pathNormalized: '/docs', status: 200, hits: 6 },
+      signedHour,
     ])
-    expect(provenanceRows(db)).toEqual(['amazonbot verified /docs amazonbot#v1 6'])
+    expect(provenanceRows(db)).toEqual(['amazonbot verified /docs amazonbot#v1 6', `you-youbot verified /docs ${signed.id} 2`])
     expect(sampleCrawler(db, 'amzn')).toEqual(amazonbotLabel)
 
     const preview = await reclassifyStoredTraffic(db, { now: NOW, dryRun: true, allowVerificationLoss: true })
     const result = await reclassifyStoredTraffic(db, { now: NOW, allowVerificationLoss: true })
 
-    expect(result.crawlers).toEqual({ ...NO_CRAWLER_CHANGES, examined: 1, moved: 1, movedHits: 6, unverifiedHits: 6, samplesRelabeled: 1, byBot: { 'amzn-searchbot': 6 } })
+    expect(result.crawlers).toEqual({ ...NO_CRAWLER_CHANGES, examined: 2, moved: 1, movedHits: 6, unverifiedHits: 6, samplesRelabeled: 1, byBot: { 'amzn-searchbot': 6 } })
     expect(result).toEqual({ ...preview, dryRun: false })
     expect(crawlerRows(db)).toEqual([
       { tsHour: HOUR, botId: 'amzn-searchbot', verificationStatus: 'claimed_unverified', pathNormalized: '/docs', status: 200, hits: 6 },
+      signedHour,
     ])
-    expect(provenanceRows(db)).toEqual([])
+    expect(provenanceRows(db)).toEqual([`you-youbot verified /docs ${signed.id} 2`])
+    expect(sampleCrawler(db, 'signed')).toEqual(signedLabel)
     expect(sampleCrawler(db, 'amzn')).toEqual({
       ...amazonbotLabel, botId: 'amzn-searchbot', product: 'Amzn-SearchBot', purpose: 'search',
       verificationStatus: 'claimed_unverified', verificationManifest: null,
@@ -806,7 +815,9 @@ describe('reclassifyStoredTrafficIfRulesChanged', () => {
       .map(row => [row.id, row.until]))
     const rerunAfter = (resultJson: Record<string, unknown>) => db.update(trafficReclassificationState)
       .set({ fingerprint: 'older-rules', resultJson }).where(eq(trafficReclassificationState.id, 'default')).run()
-    const recorded = { version: BROWSER_AGENT_REQUEST_RULES_VERSION, botIds: [...BROWSER_AGENT_BOT_IDS].sort() }
+    // The same UA-based count as before Web Bot Auth. Adding Grok Bot
+    // cannot have changed how existing browser agents' hours were counted.
+    const recorded = { version: BROWSER_AGENT_REQUEST_RULES_VERSION, botIds: ['claude-agent', 'google-agent'] }
 
     // An older version ran the last pass, so its state records no request rules.
     db.insert(trafficReclassificationState).values({ id: 'default', fingerprint: 'older-rules', completedAt: CREATED, resultJson: {} }).run()

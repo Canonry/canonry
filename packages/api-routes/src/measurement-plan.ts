@@ -12,6 +12,7 @@ import {
   measurementPlanPublishRequestSchema,
   measurementPlanRevisionConflict,
   notFound,
+  parseDecimalInteger,
   parseStoredMeasurementPlanAnyVersion,
   validationError,
   type MeasurementPlan,
@@ -518,10 +519,10 @@ export async function measurementPlanRoutes(app: FastifyInstance, opts: Measurem
 
   app.get<{ Params: { name: string; revision: string } }>('/projects/:name/measurement-plan/versions/:revision', async request => {
     const project = resolveProject(app.db, request.params.name)
-    if (!/^[1-9]\d*$/.test(request.params.revision)) {
+    const revision = parseDecimalInteger(request.params.revision)
+    if (revision === null || !/^[1-9]\d*$/.test(request.params.revision)) {
       throw notFound('Measurement plan revision', request.params.revision)
     }
-    const revision = Number(request.params.revision)
     const row = app.db.select().from(measurementPlanVersions).where(and(
       eq(measurementPlanVersions.projectId, project.id),
       eq(measurementPlanVersions.revision, revision),

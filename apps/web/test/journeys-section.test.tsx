@@ -354,14 +354,15 @@ test('agent visits open and page through the SDK with the server window and coun
 })
 
 test('Advanced Property, source and trust filters reach list and detail without treating market as known', async () => {
+  const grok = { ...detail.journey, operator: 'xAI', product: 'Grok Bot', agentId: 'xai-grok-browser' }
   const properties = [{ key: 'hotel', label: 'Hotel' }, { key: 'cafe', label: 'Cafe' }]
   const reads = responses(url => {
     const scope: AgentJourneyContext['scope'] = { ...context.scope, mode: 'advanced', planRevision: 8, attribution: 'current-plan-url', targetKey: url.searchParams.get('targetKey'), sourceId: url.searchParams.get('sourceId'), trust: 'verified' }
     // The API has no likely fake count for a Property.
     const coverage = { ...context.coverage, likelyFakeRequests: url.searchParams.has('targetKey') ? null : 3 }
     return json(url.pathname.endsWith('/request-one')
-      ? { ...detail, scope, coverage, properties, events: [{ ...detail.events[0]!, targetKey: 'cafe', attribution: 'matched' }] }
-      : { ...journeys, scope, coverage, properties })
+      ? { ...detail, journey: grok, scope, coverage, properties, events: [{ ...detail.events[0]!, trustReasons: ['web-bot-auth'], targetKey: 'cafe', attribution: 'matched' }] }
+      : { ...journeys, journeys: [grok], scope, coverage, properties })
   })
   await mount('/projects/example/journeys?journeyView=agents')
   await screen.findByRole('table', { name: 'Agent visits' })
@@ -379,17 +380,18 @@ test('Advanced Property, source and trust filters reach list and detail without 
   expect(screen.getByText('Trust:')).not.toBeNull()
   // A site-wide count would read as this Property's, so it is hidden.
   expect(screen.queryByText('Fake, not shown')).toBeNull()
-  fireEvent.click(await screen.findByRole('button', { name: /ChatGPT-User visit/ }))
-  const requests = await screen.findByRole('table', { name: 'ChatGPT-User recorded requests' })
+  fireEvent.click(await screen.findByRole('button', { name: /Grok Bot visit/ }))
+  const requests = await screen.findByRole('table', { name: 'Grok Bot recorded requests' })
   expect(within(requests).getByText('Cafe')).not.toBeNull()
+  expect(screen.getByText(/Web Bot Auth signature verified with xAI's public key/)).not.toBeNull()
   const request = lastRead(reads, '/request-one')!
   expect(Object.fromEntries(request.searchParams)).toMatchObject({ sourceId: 'edge', trust: 'verified', targetKey: 'cafe', since: context.windowStart, until: context.windowEnd })
   expect(request.searchParams.has('marketKey')).toBe(false)
   fireEvent.click(screen.getByText('About this data'))
   expect(screen.getByText('Property attribution uses URL matches in plan revision 8.')).not.toBeNull()
   expect(screen.getByText(/do not show the person's task, market/)).not.toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Only ChatGPT-User' }))
-  await waitFor(() => expect(reads.at(-1)?.searchParams.get('agentId')).toBe('chatgpt-user'))
+  fireEvent.click(screen.getByRole('button', { name: 'Only Grok Bot' }))
+  await waitFor(() => expect(reads.at(-1)?.searchParams.get('agentId')).toBe('xai-grok-browser'))
   expect(reads.at(-1)?.searchParams.get('offset')).toBe('0')
 })
 

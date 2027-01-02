@@ -1,17 +1,15 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import {
-  canonicalMeasurementPlanV2Json, parseMeasurementRunManifestV1, runPreviewDtoSchema,
+  canonicalMeasurementPlanV2Json, describeMeasurementExecutionIdentity, parseMeasurementRunManifestV1, runPreviewDtoSchema,
   RunKinds, RunTriggers, type RunPreviewDto,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, auditLog, createClient, measurementPlanDrafts, measurementPlans, measurementPlanVersions,
-  migrate, projects, queries, runs,
+  apiKeys, auditLog, measurementPlanDrafts, measurementPlans, measurementPlanVersions,
+ projects, queries, runs,
 } from '@canonry/canonry-db'
 import { apiRoutes, queueRunIfProjectIdle } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -23,25 +21,23 @@ const READ = 'cnry_sweep_preview_read'
 const WRITE = 'cnry_sweep_preview_write'
 const EMPTY_DRAFT = JSON.stringify({ defaultContext: { providers: ['openai'], locations: [] }, targets: [], assignments: [], groups: [] })
 
-async function harness() {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-preview-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+async function harness(providers = ['openai', 'gemini']) {
+  const db = createTestDatabase()
   const dispatched: string[] = []
   const requestErrors: string[] = []
-  let available = ['openai', 'gemini']
+  let available = providers
   const app = Fastify()
   app.addHook('onError', async (_request, _reply, error) => { requestErrors.push(error.message) })
   app.register(apiRoutes, {
     db, getRunnableProviderNames: () => available,
-    getEffectiveProviderModels: () => ({ openai: 'gpt-5', gemini: 'gemini-2.5-flash' }),
+    getEffectiveProviderModels: () => ({ openai: 'gpt-5', gemini: 'gemini-2.5-flash', ['__proto__']: 'custom-default' }),
     onRunCreated: (id: string) => { dispatched.push(id) },
   })
   await app.ready()
-  onTestFinished(async () => { await app.close(); fs.rmSync(directory, { recursive: true, force: true }) })
+  onTestFinished(async () => { await app.close(); db.$client.close() })
   for (const name of ['northstar', 'other']) db.insert(projects).values({
     id: name, name, displayName: 'Northstar', canonicalDomain: 'northstar.example',
-    country: 'US', language: 'en', providers: ['openai', 'gemini'],
+    country: 'US', language: 'en', providers,
     locations: [HARBOR_CONTEXT], defaultLocation: HARBOR_CONTEXT.label,
     createdAt: AT, updatedAt: AT,
   }).run()
@@ -60,7 +56,7 @@ async function harness() {
 
 describe('stored manual sweep preview', () => {
   it('projects saved Simple defaults and classes without dispatching or writing, then launches with the same location', async () => {
-    const { db, preview, launch, dispatched } = await harness()
+    const { db, preview, launch, dispatched } = await harness(['openai', 'gemini', 'constructor', '__proto__'])
     const response = await preview()
     expect(response.statusCode, response.body).toBe(200)
     const body = runPreviewDtoSchema.parse(response.json())
@@ -71,12 +67,14 @@ describe('stored manual sweep preview', () => {
         { queryClass: 'branded', queryCount: 1, assignmentCount: null },
         { queryClass: 'unknown', queryCount: 0, assignmentCount: null },
       ],
-      requestCount: 6, expectedRequestCount: 6,
+      requestCount: 12, expectedRequestCount: 12,
       engines: [
+        { provider: '__proto__', models: ['custom-default'], requestCount: 3, expectedRequestCount: 3, available: true },
+        { provider: 'constructor', models: [], requestCount: 3, expectedRequestCount: 3, available: true },
         { provider: 'gemini', models: ['gemini-2.5-flash'], requestCount: 3, expectedRequestCount: 3, available: true },
         { provider: 'openai', models: ['gpt-5'], requestCount: 3, expectedRequestCount: 3, available: true },
       ],
-      locations: [{ location: HARBOR_CONTEXT.label, requestCount: 6 }],
+      locations: [{ location: HARBOR_CONTEXT.label, requestCount: 12 }],
       admission: { refused: false, retryAfter: null, providers: {} }, activeRunId: null, canStart: true, blockedReason: null,
     })
     expect(db.select().from(runs).all()).toEqual([])
@@ -101,11 +99,14 @@ describe('stored manual sweep preview', () => {
   })
 
   it('deduplicates equivalent Advanced requests while retaining every assignment and its frozen class', async () => {
-    const { db, preview, launch } = await harness()
+    const { db, preview, launch, setAvailable, requestErrors } = await harness()
+    setAvailable(['openai', 'gemini', 'constructor'])
     const base = measurementPlanV2Fixture()
+    const nearby = base.executionNodes[0]!
+    nearby.context.providers = ['openai', 'constructor']
     const reusedNode = 'exec-nearby-reused'
     const plan = measurementPlanV2Fixture({
-      executionNodes: [...base.executionNodes, { ...base.executionNodes[0]!, stableKey: reusedNode }],
+      executionNodes: [...base.executionNodes, { ...nearby, stableKey: reusedNode }],
       assignments: base.assignments.map(assignment => assignment.targetKey === 'bayside'
         ? { ...assignment, executionNodeKey: reusedNode, queryClass: 'branded' }
         : assignment),
@@ -115,8 +116,11 @@ describe('stored manual sweep preview', () => {
     db.insert(measurementPlans).values({ projectId: 'northstar', activeVersionId: 'v4', createdAt: AT, updatedAt: AT }).run()
     // Advanced measures frozen assignments even after the live query library changes.
     db.delete(queries).where(eq(queries.projectId, 'northstar')).run()
-    const body = (await preview()).json<RunPreviewDto>()
+    const response = await preview()
+    expect(response.statusCode, [response.body, ...requestErrors].join('\n')).toBe(200)
+    const body = response.json<RunPreviewDto>()
     expect(body).toMatchObject({ mode: 'advanced', revision: 4, queryCount: 2, assignmentCount: 3, requestCount: 4, expectedRequestCount: 4, canStart: true })
+    expect(body.engines).toContainEqual({ provider: 'constructor', models: [], requestCount: 1, expectedRequestCount: 1, available: true })
     expect(body.queryClasses).toEqual([
       { queryClass: 'non-brand', queryCount: 1, assignmentCount: 1 },
       { queryClass: 'branded', queryCount: 2, assignmentCount: 2 },
@@ -126,6 +130,7 @@ describe('stored manual sweep preview', () => {
     expect(started.statusCode, started.body).toBe(201)
     const row = db.select().from(runs).where(eq(runs.id, started.json().id)).get()!
     expect(row.measurementPlanVersionId).toBe('v4')
+    expect(describeMeasurementExecutionIdentity(row.measurementExecutionIdentity!)).toBe('constructor, gemini on gemini-2.5-flash, openai on gpt-5')
     expect(parseMeasurementRunManifestV1(row.measurementManifest).expectedSlots).toHaveLength(4)
     expect(row.location).toBeNull()
   })

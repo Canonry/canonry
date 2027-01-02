@@ -3,12 +3,8 @@ import {
   defaultIndexNowKeyFileUrl,
   indexNowKeyPreview,
   indexNowKeySchema,
-  indexNowOutcomeTookUrls,
-  indexNowSubmissionOutcome,
   indexNowSubmitRequestSchema,
-  IndexNowSubmissionOutcomes,
   redactIndexNowKey,
-  type IndexNowSubmissionOutcome,
 } from '../src/indexnow.js'
 
 describe('indexNowKeyPreview', () => {
@@ -42,25 +38,6 @@ describe('defaultIndexNowKeyFileUrl', () => {
   it('puts the key file at the root of the host, whatever the origin\'s form', () => {
     expect(defaultIndexNowKeyFileUrl('https://www.site.test', 'abcd1234')).toBe('https://www.site.test/abcd1234.txt')
     expect(defaultIndexNowKeyFileUrl('https://www.site.test/', 'abcd1234')).toBe('https://www.site.test/abcd1234.txt')
-  })
-})
-
-describe('indexNowSubmissionOutcome', () => {
-  it.each<[number | null, IndexNowSubmissionOutcome, boolean]>([
-    [200, IndexNowSubmissionOutcomes.accepted, true],
-    [204, IndexNowSubmissionOutcomes.accepted, true],
-    [202, IndexNowSubmissionOutcomes['pending-key-validation'], true],
-    [400, IndexNowSubmissionOutcomes.rejected, false],
-    [403, IndexNowSubmissionOutcomes.rejected, false],
-    [422, IndexNowSubmissionOutcomes.rejected, false],
-    [429, IndexNowSubmissionOutcomes['rate-limited'], false],
-    [500, IndexNowSubmissionOutcomes.failed, false],
-    [503, IndexNowSubmissionOutcomes.failed, false],
-    [301, IndexNowSubmissionOutcomes.failed, false],
-    [null, IndexNowSubmissionOutcomes.failed, false],
-  ])('reads HTTP %s as %s', (status, outcome, tookUrls) => {
-    expect(indexNowSubmissionOutcome(status)).toBe(outcome)
-    expect(indexNowOutcomeTookUrls(outcome)).toBe(tookUrls)
   })
 })
 

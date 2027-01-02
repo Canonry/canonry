@@ -22,7 +22,7 @@ Connect a live source or import access-log files:
 | --- | --- |
 | Google Cloud Run | `cnry traffic connect cloud-run acme --gcp-project <id> --start-from-now` |
 | WordPress | The Canonry Traffic Logger plugin, then `cnry traffic connect wordpress acme --url https://acme.example --username <user> --app-password-file <path>` |
-| Vercel | `cnry traffic connect vercel acme --project-id <id> --team-id <id> --token-file <path>` |
+| Vercel | `cnry traffic connect vercel acme --project-id <id> --team-id <id> --token-file <path>`. Add `--private-path /checkout` for each part of the site whose addresses hold booking or account codes |
 | Cloudflare | `cnry traffic connect cloudflare acme` writes a Worker, with direct push or Queue pull delivery. With `--deploy --zone-id <id> --confirm-route --confirm-fail-open` it also deploys it, and you then attach the route by hand |
 | nginx or Apache access logs | `cnry traffic import acme --file /var/log/nginx/access.log` reads Combined logs, plain text or gzip |
 
@@ -83,7 +83,7 @@ To match the page report, set `--since` to `window.since` and `--until` to one h
 
 ## Count only verified crawlers
 
-`aiCrawlerHits` includes requests with a known bot user agent whose IP could not be verified. The bot can be real or an imitator. Use the already-computed `aiCrawlerVerifiedHits` column for only requests that matched the operator's published IP ranges:
+`aiCrawlerHits` includes requests that identify as a known bot by name alone. Anyone can copy that name. Use `aiCrawlerVerifiedHits` to count only hits that matched the operator's published IP ranges or passed [Web Bot Auth verification on Cloudflare](../cloudflare-traffic-setup.md#web-bot-auth).
 
 ```bash
 cnry traffic pages acme --format json |

@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { skippedProviderRunError, type ProviderAccountStreak, type RunAdmissionDto, type RunDetailDto } from '@canonry/canonry-contracts'
 
@@ -10,13 +11,11 @@ const mockGetProject = vi.fn()
 const mockGetLatestRun = vi.fn()
 const mockTriggerRun = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getProject: mockGetProject,
-    getStatus: async () => ({ projects: [] }),
-    getLatestRun: mockGetLatestRun,
-    triggerRun: mockTriggerRun,
-  }),
+mockApiClient(() => ({
+  getProject: mockGetProject,
+  getStatus: vi.fn().mockResolvedValue({ projects: [] }),
+  getLatestRun: mockGetLatestRun,
+  triggerRun: mockTriggerRun,
 }))
 
 const { showStatus } = await import('../src/commands/status.js')

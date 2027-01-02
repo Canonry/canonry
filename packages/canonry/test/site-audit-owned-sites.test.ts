@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, runs, siteAuditSnapshots, siteCrawlPages, siteCrawlSnapshots } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs, siteAuditSnapshots, siteCrawlPages, siteCrawlSnapshots } from '@canonry/canonry-db'
 
 // Tested at the event boundary, like execute-site-audit.test.ts: the engine's
 // own suite covers crawling a second host; Canonry owns which hosts it asks
@@ -91,14 +89,11 @@ async function emitTwoSites(rootUrl: string, options: { onEvent?: (event: unknow
 }
 
 describe('Agent Readiness scans of more than one owned site', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   let projectId: string
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-owned-sites-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     db.insert(projects).values({
       id: projectId, name: 'p', displayName: 'P', canonicalDomain: 'example.com', ownedDomains: ['apartments.example.com'],
@@ -115,7 +110,7 @@ describe('Agent Readiness scans of more than one owned site', () => {
   })
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   function seedRun(): string {

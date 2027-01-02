@@ -1,12 +1,40 @@
 # Google Search Console Setup
 
-Canonry integrates with Google Search Console (GSC) via **OAuth 2.0** to pull search performance data, inspect URL indexing status, and submit pages for indexing. This is separate from the GA4 integration (which uses a service account).
+Canonry integrates with Google Search Console (GSC) via **OAuth 2.0** to pull search performance data, inspect URL indexing status, and submit pages for indexing. [Google Analytics](google-analytics-setup.md) is a separate connection. It uses the same one-click Google sign-in, your own Google app or a service account.
 
 You can complete the entire setup via the **web dashboard** or the **CLI** — both are documented below.
 
 ---
 
-## Prerequisites
+## Quick path: sign in with Google
+
+Canonry has its own Google app, so you need no Google Cloud project. Choose **Sign in with Google** in project setup, global **Settings**, or your project’s Search Console report. To have an AI agent do it, open **Use your AI agent or your own Google Cloud project** and copy the prompt. From the CLI, run `canonry google connect <project>`, with `--type ga4` for Analytics.
+
+**More websites, one Google account.** Once one website is connected, other projects show **Use the same Google account** beside Search Console and Google Analytics, in setup and in Settings. Choose it, then pick the property: there is no new sign-in. Canonry stores no email address, so it names the account by the websites that use it. Each website keeps its own connection, so disconnecting one leaves the others working. Removing Canonry in your Google account ends all of them. This needs an administrator. From the CLI:
+
+```bash
+canonry google sign-ins <project>
+canonry google connect <project> --from-project <other-project>
+```
+
+Add `--type ga4` for Analytics.
+
+One-click sign-in works where Canonry is open at an `https` address, or at `http://localhost` on the computer that runs it. At an `https` address, a page first names your server, so you can check that it is yours.
+
+The sign-in passes through `connect.canonry.ai`, which holds the secret of Canonry's Google app. It hands Google's tokens to your server and does not save them. Its host, Google Cloud, keeps performance records of some requests for up to 30 days, without tokens. The [privacy page](https://canonry.ai/privacy) has the details. Your server asks it for a new token about once an hour of use. Your Search Console and Analytics data goes from Google straight to your server. To turn this off, set `CANONRY_GOOGLE_SIGN_IN_SERVICE=off` in the server's environment.
+
+The same sign-in connects [Google Analytics](google-analytics-setup.md), each with its own approval. It can only read. Use your own Google app, set up in the steps below, when you want to:
+
+- submit sitemaps or request indexing
+- connect Google Business Profile, Google Ads or Tag Manager
+- open Canonry over plain `http` from another computer
+- have no Canonry server in the sign-in
+
+An app saved in Settings is used for every new sign-in. A project that already used the built-in sign-in keeps it, and still syncs, until you connect it again. `canonry google status <project>` shows which one a project uses.
+
+---
+
+## Prerequisites for your own Google app
 
 - A Google Cloud project
 - A site verified in [Google Search Console](https://search.google.com/search-console)
@@ -74,16 +102,16 @@ This means you'd need to register a separate redirect URI for **each project** y
 
 ## Step 3 — Configure Canonry with OAuth Credentials
 
-This is a one-time setup that tells canonry your Google OAuth app credentials. You need to do this before connecting any project to GSC.
+This is a one-time setup that tells canonry your Google OAuth app credentials.
 
 ### Web UI
 
 1. Go to **Settings** (gear icon in the sidebar)
-2. Find the **Google Search Console** card
-3. Enter your **Client ID** and **Client Secret**
-4. Click **Configure Google OAuth** (or **Update OAuth app** if already configured)
+2. Find **Your own Google app** and choose **Add your app** (or **Update app**)
+3. Enter your **Client ID** and **Client secret**
+4. Click **Save Google OAuth app**
 
-The card shows "Ready" when credentials are saved.
+The row shows **Configured** when credentials are saved. The same form is in project setup, under **Use your AI agent or your own Google Cloud project**.
 
 ### CLI
 
@@ -111,15 +139,17 @@ canonry bootstrap
 ### MCP
 
 1. Call `canonry_gsc_connect` with the project name and open the returned
-   `authUrl` in your browser to grant Google access.
+   `authUrl` in your browser to grant Google access. Without a saved Google app
+   this is the [built-in sign-in](#quick-path-sign-in-with-google).
 2. With an instance administrator credential, call `canonry_gsc_properties`.
    Pass the exact `siteUrl` you want to `canonry_gsc_set_property`.
 3. Check the saved selection with `canonry_google_connections_list`.
-4. Fill the stored data with `canonry_gsc_sync`: `full: true` reads the 16
-   months Search Console keeps, `days` (1 to 180) a shorter window. It waits
-   for the sync and returns what it stored (`syncSummary`).
+4. Fill the stored data with `canonry_gsc_sync`. The first sync reads the 16
+   months Search Console keeps, and `full: true` reads them again later. `days`
+   (1 to 180) reads a shorter window. It waits for the sync and returns what it
+   stored (`syncSummary`).
 
-Projects with the same connection domain share their selected property. Selecting a different property or disconnecting clears the previous property's stored Search Console data for all of them. A new sync fills the data for the selected property. Wait for active syncs and sitemap inspections to finish before switching.
+Projects with the same connection domain share their selected property. Selecting a different property or disconnecting puts the previous property's stored Search Console data away for all of them, and selecting that property again brings it back. The next sync fills the data for the selected property, including days missed while it was away (Google keeps 16 months). Moving a very large property's data (over a million rows) can pause the server for a minute or more. Wait for active syncs and sitemap inspections to finish before switching.
 
 ### Web UI
 
@@ -154,7 +184,7 @@ Select a website for scheduled sync and indexing. For a social or video profile,
 
 1. Open **Search engines → Google → Setup & Configuration**.
 2. Select the website under **Property URL**.
-3. Choose **Save property**. Switching websites clears saved Search Console history for projects sharing that connection.
+3. Choose **Save property**. Switching websites puts the previous website's saved history away for projects sharing that connection. It returns when you select that website again.
 
 ### CLI
 
@@ -252,6 +282,28 @@ canonry google report <project> --site-url 'sc-creator-profile:tiktok.com/user/x
 
 See Google's [Search Analytics reference](https://developers.google.com/webmaster-tools/v1/searchanalytics/query) and [platform property guide](https://developers.google.com/search/blog/2026/12/search-console-api-ai-platforms).
 
+### Structured data problems
+
+Google checks the structured data on each page it inspects and names what is wrong, such as a missing field or an invalid date. A sitemap inspection stores those problems. List them with the pages they affect:
+
+```bash
+canonry google inspect-sitemap <project> --wait
+canonry google rich-result-issues <project>
+```
+
+- The read uses stored inspections and makes no request to Google. The API is `GET /api/v1/projects/{name}/google/gsc/rich-result-issues`. The MCP tool is `canonry_gsc_rich_result_issues`.
+- An `ERROR` keeps the page out of that rich result. A `WARNING` does not.
+- `pagesUnknown` counts pages whose latest inspection does not say. Such a page is not clean: it keeps the problems it last had.
+- After a fix, the problem stays listed until Google crawls the page again and a later inspection reads that crawl.
+
+To hear about new problems, add a webhook that lists `search-console.issue.new`:
+
+```bash
+canonry notify add <project> --webhook <url> --events search-console.issue.new
+```
+
+A finished sitemap inspection sends at most one message per webhook. The project's first inspection sends nothing. A problem that stays is sent once, and again only if it returns after a newer Google crawl without it. [Webhook rules and payload](../skills/canonry/references/canonry-cli.md#notifications).
+
 ### Web UI
 
 The **Search Console** tab on each project page provides:
@@ -264,8 +316,18 @@ The **Search Console** tab on each project page provides:
 
 ### CLI
 
+A sync goes back to the last day it collected when that is more than 30 days
+ago, so days missed while disconnected are filled. It reads about a month at a
+time: from that day on to today, then further back. A long sync that stops part
+way therefore leaves no gap in the stored days. Each report for a month can hold
+up to 1,000,000 rows. Over that limit the read fails before replacing that
+dataset. Retry with fewer days, such as `--days 7`, which also reads fewer days
+at a time.
+
+For a separate Search Console cadence, use `canonry schedule set <project> --kind gsc-sync --preset daily`. While enabled, it takes over the Search Console sync from the combined `data-refresh`.
+
 ```bash
-# Sync search analytics data (default: last 28 days)
+# Sync search analytics data (default: last 30 days)
 canonry google sync <project>
 canonry google sync <project> --days 90 --full --wait
 
@@ -278,6 +340,18 @@ canonry google performance <project> --limit 2000 --offset 2000
 # Top pages ranked by clicks (aggregated in SQL, one row per page)
 canonry google top-pages <project>
 canonry google top-pages <project> --start 2026-06-01 --end 2026-06-30 --limit 20
+
+# Google AI, Discover, News, image and video impressions per month, or per day.
+# Each sync stores them. The first one reads back 16 months (AI: to May 18, 2026,
+# when Google's AI data starts), and Canonry keeps the days after Google drops them.
+# IMPR/DAY and CHANGE compare months of different length and partly read months.
+canonry google surfaces <project>
+canonry google surfaces <project> --start 2026-11-01 --daily
+
+# The same AI impressions per page, one month beside the month before.
+# --sort lost puts the pages that lost the most per day first.
+canonry google ai-pages <project> --sort lost
+canonry google ai-pages <project> --month 2026-11
 
 # Totals per search query for a window (one row per query, clicks desc).
 # `position` is weighted by impressions and `days` counts the dates the query
@@ -301,6 +375,9 @@ canonry google inspect-sitemap <project> --wait
 # View inspection history
 canonry google inspections <project>
 canonry google inspections <project> --url https://example.com/page
+
+# Structured data problems Google names, with the pages they affect
+canonry google rich-result-issues <project>
 
 # Find deindexed pages
 canonry google deindexed <project>
@@ -329,6 +406,26 @@ The OAuth tokens are missing or expired beyond recovery.
 canonry google disconnect <project>
 canonry google connect <project>
 ```
+
+### `The Google sign-in ended`
+
+Google ended the connection. Run the command from the message: `canonry google connect <project>`. Canonry keeps the saved history and the property.
+
+Projects with the same domain share one connection. If the message says that another project made the connection, run the command with the name of that project.
+
+### `The stored Google credentials are no longer valid`
+
+Google refused the Google app that is saved in Canonry. The app changed, or its client secret is wrong.
+
+1. Save the correct client ID and secret, as in [Step 3](#step-3--configure-canonry-with-oauth-credentials).
+2. Run the command from the message: `canonry google connect <project>`.
+
+### The connection stops after seven days
+
+Your Google app is External and its status is **Testing**. Google ends each connection to such an app after seven days.
+
+1. Open [Audience](https://console.cloud.google.com/auth/audience) and choose **Publish app**.
+2. Connect again with `canonry google connect <project>`.
 
 ### `redirect_uri_mismatch` error during OAuth
 
@@ -367,8 +464,8 @@ minutes for the change to propagate, then retry:
   https://console.developers.google.com/apis/api/indexing.googleapis.com/overview?project=YOUR_PROJECT_ID
   ```
 
-The dashboard banner deep-links straight to the enable page with your project number
-already filled in. The 403 does **not** log you out — a Google permission error is not
+The dashboard banner, the CLI message and `canonry doctor` link straight to the enable
+page, with your project number already filled in. The 403 does **not** log you out — a Google permission error is not
 a canonry session error, so your dashboard session stays valid while you fix it.
 
 ### `Indexing API returned 403`

@@ -7,10 +7,14 @@ import {
   AdsCampaignBiddingTypes,
   AdsOperationStates,
   MIN_PCT_BASE,
+  GBP_REVIEWER_MATCH_HEADER,
+  INTEGRATION_SCHEDULES_HEADER,
+  SCHEDULE_KINDS_HEADER,
   OPERATIONAL_LOG_FIELDS_HEADER,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
   SOURCE_BREAKDOWN_MAX_LAST_SWEEPS,
+  googleMarketingSnapshotPageQuerySchema,
   gscReportParamsSchema,
   gaSearchLandingWindowSchema,
   gaSyncOnlySchema,
@@ -223,7 +227,7 @@ const agentJourneyParameters: OpenApiParameter[] = [
   { name: 'until', in: 'query', description: 'Inclusive timestamp or UTC date (end of day). Defaults to now. Pin both bounds from the list when opening detail.', schema: stringSchema },
   { name: 'sourceId', in: 'query', description: 'Project-owned source. Sequences never link across sources.', schema: stringSchema },
   { name: 'agentId', in: 'query', description: 'Classified user-triggered agent ID.', schema: stringSchema },
-  { name: 'trust', in: 'query', description: 'Keep requests at this agent trust level. verified: IP in the operator\'s published list. likely_real: no IP check was possible but the user agent matches the operator\'s published string. unknown: anything else that was not judged likely fake. Likely fake requests are counted in coverage.likelyFakeRequests, never listed. Trust does not verify session continuity.', schema: { type: 'string', enum: ['verified', 'likely_real', 'unknown'] } },
+  { name: 'trust', in: 'query', description: 'Keep requests at this agent trust level. Verified requests match a published IP range or have a valid Web Bot Auth signature. likely_real: no IP check was possible but the user agent matches the operator\'s published string. unknown: anything else that was not judged likely fake. Likely fake requests are counted in coverage.likelyFakeRequests, never listed. Trust does not verify session continuity.', schema: { type: 'string', enum: ['verified', 'likely_real', 'unknown'] } },
   { name: 'targetKey', in: 'query', description: 'Keep requests attributed to this Property using current-plan URL matchers. Market, query, and model attribution are unavailable.', schema: stringSchema },
   { name: 'limit', in: 'query', description: 'Page size: sequences on list, requests on detail. Defaults to 50 and 100 respectively.', schema: { type: 'integer', minimum: 1, maximum: 200 } },
   { name: 'offset', in: 'query', description: 'Items to skip, default 0.', schema: { type: 'integer', minimum: 0 } },
@@ -402,12 +406,7 @@ const googleMarketingContainerIdParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
-const googleMarketingSnapshotCursorParameter: OpenApiParameter = {
-  name: 'cursor',
-  in: 'query',
-  description: 'Opaque cursor returned by the preceding Google Marketing snapshot page.',
-  schema: stringSchema,
-}
+const googleMarketingSnapshotParameters = schemaQueryParameters(googleMarketingSnapshotPageQuerySchema, 'Google Marketing')
 
 const googleAdsMetricsWindowParameter: OpenApiParameter = {
   name: 'window',
@@ -434,6 +433,13 @@ const locationQueryParameter: OpenApiParameter = {
   name: 'location',
   in: 'query',
   description: 'Filter by location label. Use an empty value to request locationless results.',
+  schema: stringSchema,
+}
+
+const excludeBacklinkCrawlersParameter: OpenApiParameter = {
+  name: 'excludeCrawlers',
+  in: 'query',
+  description: 'Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.',
   schema: stringSchema,
 }
 
@@ -1783,7 +1789,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
-      { name: 'compact', in: 'query', description: 'Byte-bounded whole-row page; omits optional heavy detail with explicit metadata. Default false for compatibility.', schema: { type: 'boolean' } },
+      { name: 'compact', in: 'query', description: 'Return whole rows within 18,000 UTF-16 code units of formatted JSON. Metadata identifies omitted details. Default false for compatibility.', schema: { type: 'boolean' } },
       { name: 'scope', in: 'query', required: true, description: 'Reporting scope. group is every query of the group\'s Properties; market is only the market\'s own queries.', schema: { type: 'string', enum: ['all', 'group', 'market', 'property'] } },
       { name: 'groupKey', in: 'query', description: 'Group stable key, required when scope is "group".', schema: stringSchema },
       { name: 'marketKey', in: 'query', description: 'Market stable key (a frozen reporting scope), required when scope is "market" and refused (400) with any other scope.', schema: stringSchema },
@@ -1862,14 +1868,14 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/visibility-report',
     summary: 'Read a consistently scoped AI visibility report',
-    description: 'Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. All classes returns separate populations, never a pooled rate. Market scopes select frozen execution edges; groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.',
+    description: 'Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. With queryClass=all, a selected Simple sweep also returns engine coverage across all queries in allQueryProviders. Market scopes select frozen execution edges. Groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.',
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
       { name: 'mode', in: 'query', description: 'Auto selects the current project measurement mode.', schema: { type: 'string', enum: ['auto', 'simple', 'advanced'], default: 'auto' } },
       { name: 'scope', in: 'query', description: 'A project, property collection, frozen market edge set, or property.', schema: { type: 'string', enum: ['project', 'group', 'market', 'property'], default: 'project' } },
       { name: 'scopeKey', in: 'query', description: 'Stable scope key. Required for non-project scopes.', schema: stringSchema },
-      { name: 'queryClass', in: 'query', description: 'All returns independent populations, never pooled coverage.', schema: { type: 'string', enum: ['non-brand', 'branded', 'unknown', 'all'], default: 'non-brand' } },
+      { name: 'queryClass', in: 'query', description: 'All returns separate populations and, for a selected Simple sweep, engine totals across all queries.', schema: { type: 'string', enum: ['non-brand', 'branded', 'unknown', 'all'], default: 'non-brand' } },
       ...Object.entries({ provider: 'Exact answer engine.', model: 'Exact observed model.', location: 'Exact location label, or none for no location.', from: 'Inclusive ISO start time.', to: 'Inclusive ISO end time.', runId: 'Exact official measured run, independent of browser drawer state.', queryKey: 'Exact query-context key for answer detail.', queryId: 'Tracked query identity for answer detail; mutually exclusive with queryKey.', cursor: 'Opaque page cursor. Reuse with the identical selection.', search: 'Query list search only. Does not change summary or trend denominators.' }).map(([name, description]) => ({ name, in: 'query' as const, description, schema: stringSchema })),
       { name: 'revision', in: 'query', description: 'Exact frozen measurement revision.', schema: { type: 'integer', minimum: 1 } },
       { name: 'limit', in: 'query', description: 'Maximum query or answer rows per page.', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
@@ -1879,6 +1885,7 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid selection. mode=simple without runId on a project with an active v2 plan is 400; use mode advanced or omit mode.'),
       404: errorResponse('Project, scope, revision, or run not found.'),
       409: errorResponse('The evidence changed while paging.'),
+      429: errorResponse('The large visibility report queue is full. Retry shortly.'),
     },
   },
   {
@@ -1913,7 +1920,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
-      { name: 'compact', in: 'query', description: 'Byte-bounded whole-row page of pageList, default weakest-properties. Other initial lists are bounded summaries. Default false for compatibility.', schema: { type: 'boolean' } },
+      { name: 'compact', in: 'query', description: 'Return whole rows of pageList (default weakest-properties) within 18,000 UTF-16 code units of formatted JSON. Other initial lists are bounded summaries. Default false for compatibility.', schema: { type: 'boolean' } },
       { name: 'cursor', in: 'query', description: 'nextCursor from the preceding compact page; keep every selection unchanged.', schema: stringSchema },
       { name: 'list', in: 'query', description: 'Compact page selection identity; enumerate this list only and omit sibling row lists. observed-names and cited-domains require answers=not-mentioned. Keep unchanged across cursors.', schema: { type: 'string', enum: ['weakest-properties', 'strongest-mentions', 'weakest-mentions', 'excluded-mentions', 'markets', 'observed-names', 'cited-domains'] } },
       { name: 'answers', in: 'query', description: 'Competitor evidence population. not-mentioned excludes every answer naming any targeted Property.', schema: { type: 'string', enum: ['all', 'not-mentioned'] } },
@@ -1922,7 +1929,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'provider', in: 'query', description: 'Restrict to one answer provider.', schema: stringSchema },
       { name: 'location', in: 'query', description: 'Restrict to one execution location label.', schema: stringSchema },
       { name: 'runId', in: 'query', description: 'Read this completed or partial active-revision run, including a named spot check.', schema: stringSchema },
-      { name: 'limit', in: 'query', description: 'Compact selected-list page size: auto-sized up to 50 by default; the byte budget may return fewer whole rows. Raw reads default to 4 Property rows and never cap markets.', schema: { type: 'integer', minimum: 1, maximum: 50 } },
+      { name: 'limit', in: 'query', description: 'Compact selected-list page size: auto-sized up to 50 by default; the formatted JSON limit may reduce the number of whole rows. Raw reads default to 4 Property rows and never cap markets.', schema: { type: 'integer', minimum: 1, maximum: 50 } },
       { name: 'includeNestedMarkets', in: 'query', description: 'Return every market in scope at every level. Defaults to false: one level (every top-level market, or every direct child of the selected group).', schema: { type: 'boolean' } },
     ],
     responses: {
@@ -2970,7 +2977,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/competitor-suggestions',
     summary: 'Suggest competitors from stored evidence',
-    description: 'Returns evidence-backed competitor candidates from stored answer text and same-answer cited domains. This is a stored-evidence read: it never calls a provider, discovery, live classification, or write path. A cited domain without answer naming is excluded as a source, and queryClass defaults to non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets; groupKey selects one market.',
+    description: 'Returns competitor candidates backed by saved answers and sources. Simple projects also return mostMentioned, ranked by distinct answers before the limit. A name can appear without a known site, in which case domain and citingAnswers are null. mentionTotals counts the project and all detected competitors once per brand per answer before limit and minAnswers. The tracked comparison stays separate. No provider calls or writes. The default query class is non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets. Use groupKey to select one market.',
     tags: ['competitors'],
     parameters: [
       nameParameter,
@@ -3635,7 +3642,7 @@ const routeCatalog: OpenApiOperation[] = [
       },
     },
     responses: {
-      200: jsonResponse('Google settings updated.', 'IntegrationSettingsSummaryDto'),
+      200: jsonResponse('Google settings updated.', 'GoogleSettingsSummaryDto'),
       400: errorResponse('Invalid Google settings.'),
       501: errorResponse('Google settings updates are not supported.'),
     },
@@ -3990,24 +3997,18 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/settings/bing',
     summary: 'Update Bing settings',
+    description: 'Save an API key, the OAuth client that people sign in through, or both. What the request leaves out stays.',
     tags: ['settings'],
     requestBody: {
       required: true,
       content: {
         'application/json': {
-          schema: {
-            type: 'object',
-            required: ['apiKey'],
-            properties: {
-              apiKey: stringSchema,
-            },
-          },
+          schema: { $ref: '#/components/schemas/BingSettingsUpdateRequest' },
         },
       },
     },
     responses: {
-      // TODO: Add `BingSettingsDto` Zod schema in contracts.
-      200: rawJsonResponse('Bing settings updated.', looseObjectSchema),
+      200: jsonResponse('Bing settings updated.', 'BingSettingsSummaryDto'),
       400: errorResponse('Invalid Bing settings.'),
       501: errorResponse('Bing settings updates are not supported.'),
     },
@@ -4057,9 +4058,15 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/schedule',
     summary: 'Create or update a schedule',
-    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes.',
+    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.',
     tags: ['schedules'],
-    parameters: [nameParameter, scheduleKindQueryParameter],
+    parameters: [
+      nameParameter, scheduleKindQueryParameter,
+      {
+        name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: stringSchema,
+        description: 'MCP adapters that preserve explicit schedule enablement send "true" to support resuming a paused refresh.',
+      },
+    ],
     requestBody: {
       required: true,
       content: {
@@ -4101,7 +4108,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Schedule updated.', 'ScheduleDto'),
       201: jsonResponse('Schedule created.', 'ScheduleDto'),
       400: errorResponse('Invalid payload (e.g. sourceId missing for kind=traffic-sync, providers set for kind=traffic-sync, or siteAudit set for a kind other than site-audit).'),
-      409: errorResponse('The schedule changed since the caller loaded it.'),
+      409: errorResponse('The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.'),
     },
   },
   {
@@ -4109,7 +4116,17 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/schedules',
     summary: 'List schedules',
     tags: ['schedules'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      {
+        name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: { type: 'string' },
+        description: 'Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.',
+      },
+      {
+        name: SCHEDULE_KINDS_HEADER, in: 'header', required: false, schema: { type: 'string' },
+        description: 'Comma-separated schedule kinds the client knows. Integration kinds added after 7.200.0, such as social-stats-sync, are listed only when named here.',
+      },
+    ],
     responses: {
       200: jsonArrayResponse('Schedules returned.', 'ScheduleDto'),
     },
@@ -4436,6 +4453,27 @@ const routeCatalog: OpenApiOperation[] = [
       500: errorResponse('OAuth configuration is incomplete.'),
     },
   },
+  {
+    method: 'get',
+    path: '/api/v1/bing/callback',
+    summary: 'Handle the Bing OAuth callback',
+    description: 'Bing sends the browser here after a sign-in. The page says what happened.',
+    tags: ['bing'],
+    auth: false,
+    parameters: [
+      { name: 'code', in: 'query', description: 'OAuth authorization code.', schema: stringSchema },
+      { name: 'state', in: 'query', description: 'Signed OAuth state payload.', schema: stringSchema },
+      { name: 'error', in: 'query', description: 'OAuth error code.', schema: stringSchema },
+    ],
+    responses: {
+      200: { description: 'The sign-in was saved, or the person cancelled it.', content: { 'text/html': { schema: stringSchema } } },
+      400: { description: 'The sign-in is invalid, expired, replaced or refused, its account does not have the selected site, or no Bing OAuth client is saved.', content: { 'text/html': { schema: stringSchema } } },
+      403: { description: 'The sign-in may not change this connection.', content: { 'text/html': { schema: stringSchema } } },
+      409: { description: 'A Bing sync or page inspection of the domain is in progress.', content: { 'text/html': { schema: stringSchema } } },
+      500: { description: 'Canonry could not save the sign-in.', content: { 'text/html': { schema: stringSchema } } },
+      502: { description: 'Bing could not be reached or was too busy.', content: { 'text/html': { schema: stringSchema } } },
+    },
+  },
   // Google Ads + Tag Manager are a separate, read-only product surface from
   // OpenAI Ads. Every live discovery/sync call requires an administrator user
   // or explicitly scoped API key with `google-marketing.read-live`; mutations
@@ -4574,7 +4612,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/google-ads/snapshots',
     summary: 'List sanitized Google Ads snapshots',
     tags: ['google-ads'],
-    parameters: [nameParameter, limitQueryParameter, googleMarketingSnapshotCursorParameter],
+    parameters: [nameParameter, ...googleMarketingSnapshotParameters],
     responses: {
       200: jsonResponse('Google Ads snapshot page returned.', 'GoogleAdsStoredSnapshotPage'),
       400: errorResponse('Invalid snapshot cursor or limit.'),
@@ -4719,7 +4757,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/gtm/snapshots',
     summary: 'List sanitized GTM snapshots',
     tags: ['gtm'],
-    parameters: [nameParameter, limitQueryParameter, googleMarketingSnapshotCursorParameter],
+    parameters: [nameParameter, ...googleMarketingSnapshotParameters],
     responses: {
       200: jsonResponse('GTM snapshot page returned.', 'GtmStoredSnapshotPage'),
       400: errorResponse('Invalid snapshot cursor or limit.'),
@@ -4884,8 +4922,43 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse('Google auth URL returned.', 'GoogleOAuthStartResponse'),
-      400: errorResponse('Invalid Google connection request.'),
-      403: errorResponse('Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.'),
+      400: errorResponse('Invalid Google connection request, or another project with the same domain made the connection.'),
+      403: errorResponse('Selecting a Search Console or GA4 property, or authorizing a connection that another project uses or a deleted or moved project left, requires an instance administrator.'),
+      429: errorResponse('Too many pending OAuth starts.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/google/connections/{type}/sign-ins',
+    summary: 'List Google sign-ins of other websites that this project can use',
+    description: 'Search Console (`gsc`) and Analytics (`ga4`) only. Reads saved connections and never calls Google. No email address is stored, so each sign-in is named by the websites that use it.',
+    tags: ['google'],
+    parameters: [nameParameter, googleTypeParameter],
+    responses: {
+      200: jsonResponse('Google sign-ins returned.', 'GoogleReusableSignInList'),
+      400: errorResponse('The source is not gsc or ga4.'),
+      403: errorResponse('Requires an instance administrator.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/google/connections/{type}/reuse',
+    summary: 'Connect with the Google sign-in of another project',
+    description: 'Search Console (`gsc`) and Analytics (`ga4`) only. Gives this website its own connection with the Google account that `fromProject` uses. Then choose its property. Disconnecting one website leaves the other connected.',
+    tags: ['google'],
+    parameters: [nameParameter, googleTypeParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { type: 'object', required: ['fromProject'], properties: { fromProject: stringSchema } } } },
+    },
+    responses: {
+      200: jsonResponse('Google connection saved.', 'GoogleConnectionDto'),
+      400: errorResponse('The other project has no Google sign-in for this source or is the same website, or another project made this connection.'),
+      403: errorResponse('Requires an instance administrator, or Google ended the other sign-in.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('A Google connection changed meanwhile, or a Search Console sync or inspection is in progress.'),
+      502: errorResponse('Google could not renew the sign-in.'),
     },
   },
   {
@@ -4897,7 +4970,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       204: { description: 'Google connection deleted.' },
       400: errorResponse('The connection belongs to another project or shared Business Profile deletion needs confirmation.'),
-      403: errorResponse('Removing a shared connection requires an instance administrator.'),
+      403: errorResponse('Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
       409: errorResponse('A Search Console sync or inspection is in progress.'),
     },
@@ -4982,6 +5055,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Google sitemap updated.', 'GoogleConnectionDto'),
       400: errorResponse('Invalid sitemap request.'),
+      403: errorResponse('Changing a connection that another project made or uses requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -5067,6 +5141,43 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/google/gsc/surfaces',
+    summary: 'Get stored Google AI, Discover, News, image and video impressions per day and month',
+    description: 'Clicks and impressions the Search Console sync stored for the reports beside web results (no call to Google, no writes). Scope generativeAi covers Google AI on web (AI Overviews and AI Mode together), webMultimodal and discover. Scope overall covers webMultimodal, discover, googleNews, news, image and video, AI included. `months` adds the days up per calendar month, with `complete` and a per-day average that compares months of different length. Google leaves out days without impressions: a day inside `coverage` without a row had none, and a day outside it is unknown, never zero. Overall web results are not here: read them from gsc/performance/daily. Stored days are kept after Google drops them at 16 months. AI data starts on May 18, 2026.',
+    tags: ['google'],
+    parameters: [
+      nameParameter,
+      { name: 'startDate', in: 'query', description: 'Inclusive first day (YYYY-MM-DD, Pacific time). Omit for the first stored day.', schema: stringSchema },
+      { name: 'endDate', in: 'query', description: 'Inclusive last day (YYYY-MM-DD, Pacific time). Omit for the last stored day.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Stored impressions and clicks per report.', 'GscSurfacesDto'),
+      400: errorResponse('Invalid date or range.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/google/gsc/ai-pages',
+    summary: 'Get stored Google AI impressions per page and month',
+    description: 'Google AI clicks and impressions of each page in one calendar month beside the month before, as the Search Console sync stored them (no call to Google, no writes). A page that had impressions in only one of the two months has zero in the other. `month` and `previousMonth` say which days were added up: compare impressionsPerDay, or its change, when either is incomplete. A null range means that month was not read, never zero. sort=lost puts the pages that lost the most impressions per day first.',
+    tags: ['google'],
+    parameters: [
+      nameParameter,
+      { name: 'type', in: 'query', description: 'web (AI Overviews and AI Mode, the default), webMultimodal or discover.', schema: { type: 'string', enum: ['web', 'webMultimodal', 'discover'] } },
+      { name: 'month', in: 'query', description: 'YYYY-MM. Omit for the latest stored month.', schema: stringSchema },
+      { name: 'sort', in: 'query', description: 'impressions (default) or lost.', schema: { type: 'string', enum: ['impressions', 'lost'] } },
+      { name: 'limit', in: 'query', description: 'Rows, 1 to 1000, default 100.', schema: stringSchema },
+      { name: 'offset', in: 'query', description: 'Zero-based row offset.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Stored AI impressions per page.', 'GscAiPagesDto'),
+      400: errorResponse('Invalid type, month, sort, limit or offset.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/google/gsc/top-pages',
     summary: 'Get top GSC pages ranked by clicks',
     description: 'One row per page, aggregated in SQL and ranked by summed clicks descending. The rows are a RANKING built from the dimensioned search-data table; `totals` is NOT their sum. Google withholds rare queries (summed clicks under-count) and fans one impression across every query/page/country/device combination (summed impressions over-count), so `totals` is read from the un-dimensioned property-level daily table and labelled `totalsSource: property-daily`. It is null when that table has no rows in the window.',
@@ -5142,6 +5253,18 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/google/gsc/rich-result-issues',
+    summary: 'List rich result problems',
+    description: "The rich result (structured data) problems each page last had, from its saved URL inspections, one entry per problem with the pages it affects. Reads stored inspections and never calls Google. `pagesUnknown` counts pages whose latest inspection does not say: the problems they last had stay listed, under the older `inspectedAt`.",
+    tags: ['google'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Rich result problems returned.', 'GscRichResultIssuesDto'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/google/gsc/deindexed',
     summary: 'List GSC deindexed pages',
     tags: ['google'],
@@ -5202,6 +5325,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Discovered sitemaps and queued run returned.', 'GscDiscoverSitemapsResponseDto'),
       400: errorResponse('Invalid sitemap discovery request.'),
+      403: errorResponse('Changing a connection that another project made or uses requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -5253,6 +5377,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Indexing request results returned.', 'IndexingRequestResponseDto'),
       400: errorResponse('Invalid indexing request.'),
+      403: errorResponse('The Google sign-in ended, or Google refuses the Google app: details.reason is gsc-reconnect and details.remediation says how to repair it.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -5288,7 +5413,7 @@ const routeCatalog: OpenApiOperation[] = [
   },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-posts', summary: 'Read one bounded page of Local Posts', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }, { name: 'pageToken', in: 'query', required: false, description: 'Opaque next-page token; omission starts the scan.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPostList'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-post', summary: 'Read one exact Local Post', tags: ['gbp'], parameters: [nameParameter, { name: 'postName', in: 'query', required: true, description: 'Exact existing Google post resource.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPost'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
-  { method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/live', summary: 'Read a complete bounded review baseline without changing it', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLiveReviews'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
+  { method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/live', summary: 'Read a complete bounded review baseline without changing it', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }, { name: GBP_REVIEWER_MATCH_HEADER, in: 'header', required: false, description: 'Send true to request confirmation that replies support expectedReviewerName.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLiveReviews'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
   {
     method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/attempt',
     summary: 'Read one saved Google review reply attempt without contacting Google',
@@ -5384,7 +5509,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       204: { description: 'Disconnected.' },
       400: errorResponse('The connection belongs to another project or shared Business Profile deletion needs confirmation.'),
-      403: errorResponse('Removing a shared connection requires an instance administrator.'),
+      403: errorResponse('Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -6312,6 +6437,21 @@ const routeCatalog: OpenApiOperation[] = [
     },
   },
   {
+    method: 'post',
+    path: '/api/v1/projects/{name}/bing/oauth/connect',
+    summary: 'Start a sign-in to Bing Webmaster Tools',
+    description: 'Returns the address where a person signs in to Bing. Bing then sends the browser to the callback, which saves the connection. Without your own OAuth client, the built-in read-only one signs in at an https address or http://localhost.',
+    tags: ['bing'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Bing sign-in address returned.', 'BingOAuthStartResponse'),
+      400: errorResponse('Signing in to Bing is not set up, or another project owns this connection.'),
+      403: errorResponse('Authorizing a shared Bing connection requires an install administrator.'),
+      404: errorResponse('Project not found.'),
+      429: errorResponse('Too many pending OAuth starts.'),
+    },
+  },
+  {
     method: 'delete',
     path: '/api/v1/projects/{name}/bing/disconnect',
     summary: 'Disconnect Bing Webmaster Tools',
@@ -6442,6 +6582,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing inspection result returned.', 'BingUrlInspectionDto'),
       400: errorResponse('Invalid inspection request.'),
       404: errorResponse('Project or connection not found.'),
+      409: errorResponse('RUN_CANCELLED: the inspection was cancelled before Bing answered (details.reason cancelled, details.runId). Nothing was stored.'),
       502: errorResponse('Bing throttled the inspection or failed on its own side; it may pass on a retry.'),
     },
   },
@@ -6617,7 +6758,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing accepted the sitemap.', 'BingSubmitSitemapResponseDto'),
       400: errorResponse('Invalid sitemap URL, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused the sitemap, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused the sitemap, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6726,7 +6867,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Pages for the query returned.', 'BingQueryPagesResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6739,7 +6880,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Queries for the page returned.', 'BingPageQueriesResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6752,7 +6893,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Query history returned.', 'BingQueryHistoryResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6765,7 +6906,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('URL traffic returned.', 'BingUrlTrafficResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6778,7 +6919,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Child URL details returned.', 'BingUrlChildrenResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6791,7 +6932,27 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Inbound links returned.', 'BingLinksResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/bing/link-history',
+    summary: 'Get stored links to the site, with when each appeared and was lost',
+    description: 'Links from other sites as each Bing sync saw them (no call to Bing, no writes). Bing itself shows only today\'s list. A link that left the list has `lostAt`, the first read without it, and loses that again if it returns. A null `firstSeenAt` means the link was already there on the first read. Bing lists a sample and often none for smaller sites, so check the linking page before acting on a lost link. A null `syncedAt` means the list was never read, not that there are no links.',
+    tags: ['bing'],
+    parameters: [
+      nameParameter,
+      { name: 'status', in: 'query', description: 'live or lost. Omit for both.', schema: { type: 'string', enum: ['live', 'lost'] } },
+      { name: 'since', in: 'query', description: 'Only links that appeared or were lost on or after this day (YYYY-MM-DD, UTC).', schema: stringSchema },
+      { name: 'url', in: 'query', description: 'Only links to this page of the site.', schema: stringSchema },
+      { name: 'limit', in: 'query', description: 'Rows.', schema: stringSchema },
+      { name: 'offset', in: 'query', description: 'Zero-based row offset.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Stored links returned.', 'BingLinkHistoryDto'),
+      400: errorResponse('Invalid status, since, limit or offset.'),
+      404: errorResponse('Project not found.'),
     },
   },
   {
@@ -6804,7 +6965,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Fetch as Bingbot results returned.', 'BingFetchedUrlsResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6817,7 +6978,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Keyword research returned.', 'BingKeywordResearchResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -7791,8 +7952,8 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       // TODO: Add `GaConnectResponse` Zod schema in contracts.
       200: rawJsonResponse('GA4 connection established.', looseObjectSchema),
-      400: errorResponse('Invalid GA4 connection request.'),
-      403: errorResponse('Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time.'),
+      400: errorResponse('Invalid GA4 connection request. details.reason is ga4-reconnect when the Google sign-in ended or Google refuses the Google app.'),
+      403: errorResponse('Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time. If the Google Analytics Data API is off, it is ga4-api-disabled and details.enableUrl opens the page that enables it.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7800,10 +7961,13 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'delete',
     path: '/api/v1/projects/{name}/ga/disconnect',
     summary: 'Disconnect Google Analytics 4',
+    description: 'Removes the service account of the project and the Google sign-in of its domain. A sign-in that another project with the same domain made stays: disconnect it from that project. A sign-in that the caller may not remove stays too. GET /api/v1/projects/{name}/ga/status shows the property that the project still reads, if any.',
     tags: ['ga4'],
     parameters: [nameParameter],
     responses: {
-      204: { description: 'GA4 connection deleted.' },
+      204: { description: 'Everything that the caller may remove is gone. A shared Google sign-in can stay.' },
+      400: errorResponse('The project has no connection of its own. Another project with the same domain made the Google sign-in.'),
+      403: errorResponse('Only a Google sign-in is left, and another project uses it or a deleted or moved project left it. Removing it requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -7829,7 +7993,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('GA4 properties returned.', 'GA4PropertiesDto'),
       400: errorResponse('No OAuth GA4 connection for this project.'),
-      403: errorResponse('Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery.'),
+      403: errorResponse('Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery: details.reason is ga4-api-disabled when the Google Analytics Admin API is off (details.enableUrl opens the page that enables it) and ga4-reconnect when the Google sign-in ended or Google refuses the Google app.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7954,7 +8118,9 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('GA4 sync completed.', 'GA4SyncResponseDto'),
       400: errorResponse('GA4 is not connected.'),
+      403: errorResponse('Google refused the sync. details.reason is ga4-api-disabled when the Google Analytics Data API is off (details.enableUrl opens the page that enables it), ga4-reconnect when the Google sign-in ended or Google refuses the Google app, and ga4-upstream-auth when Google rejected the credential. With a reason, details.runId is the failed run.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.'),
     },
   },
   {
@@ -8171,6 +8337,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Sync completed for every provider asked.', 'WebAnalyticsSyncResponse'),
       400: errorResponse('Invalid request, unknown provider, no connection to sync, or refused credentials.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: a run was cancelled during the sync (details.reason cancelled), or a newer sync of its connection started (details.reason superseded, details.supersededBy). That run, details.runId, stored nothing. CONFLICT: a stored connection no longer matches its source (details.reason web-analytics-connection-changed); reconnect it. The server\'s own scheduled refresh also gets CONFLICT, with no details.reason, when it is no longer current before its next connection starts. details.completed lists the connections that synced.'),
       429: errorResponse('The provider rate limit held through every retry.'),
       502: errorResponse('The provider could not be reached or answered with an error.'),
     },
@@ -8194,6 +8361,128 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Stored AI-referral counts returned.', 'WebAnalyticsAiReferralsResponse'),
       400: errorResponse('Invalid range, limit, provider or Property; no provider connected; several providers or Property connections and none named; or no connection covers the Property.'),
       404: errorResponse('Project not found.'),
+    },
+  },
+
+  // Social stats: the project's own posts and their numbers (Facebook first).
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/social-stats/connect',
+    summary: 'Connect a social account whose own posts a project tracks',
+    description: 'Checks that the key works and belongs to accountId, then stores it in the host\'s config.yaml (never the database). Nothing is published: Canonry only reads. A project can connect several accounts. Connecting the same account again replaces its key and Property and keeps its posts. Facebook takes a Page access token with read_insights and pages_read_engagement as accessToken, and appSecret when the Meta app requires proof of it.',
+    tags: ['social-stats'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['platform', 'accountId', 'credentials'],
+            additionalProperties: false,
+            properties: {
+              platform: { type: 'string', description: 'The platform the account is on. Only facebook for now.' },
+              accountId: { type: 'string', description: 'The platform\'s id for the account: a Facebook Page id.' },
+              targetKey: { type: 'string', description: 'Stable key of the Property the account belongs to. Omit for the whole project.' },
+              credentials: { type: 'object', additionalProperties: stringSchema, description: 'Secrets by name. Facebook: accessToken, and optionally appSecret.' },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Connected; the key was checked with the platform.', 'SocialStatsConnectResponse'),
+      400: errorResponse('Invalid request, a platform Canonry cannot read, unknown Property, wrong or missing credential names, a refused key or one of another account, or credential storage unavailable.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).'),
+      429: errorResponse('The platform\'s rate limit is used up.'),
+      502: errorResponse('The platform could not be reached or answered with an error.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/social-stats/connections/{platform}/{accountId}',
+    summary: 'Disconnect a social account from a project',
+    description: 'Removes the account\'s stored key. Its posts and readings stay, because platforms give no past numbers back; deleting the project deletes them. Idempotent: disconnected is false when the account was not connected.',
+    tags: ['social-stats'],
+    parameters: [
+      nameParameter,
+      { name: 'platform', in: 'path', required: true, description: 'The platform the account is on.', schema: stringSchema },
+      { name: 'accountId', in: 'path', required: true, description: 'The platform\'s id for the account.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Disconnected.', 'SocialStatsDisconnectResponse'),
+      400: errorResponse('Unknown platform.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/social-stats/status',
+    summary: 'Connected social accounts, last sync and stored posts',
+    description: 'One entry per connected account. Secrets are never returned. Stored data only.',
+    tags: ['social-stats'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Accounts returned.', 'SocialStatsStatusResponse'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/social-stats/sync',
+    summary: 'Read connected social accounts\' posts and their numbers',
+    description: 'Runs one social-stats-sync run per account and waits for it. Every post in the window is stored with its totals as that UTC day\'s reading; a second sync on the same day replaces the day\'s reading, except for a number the platform left out. Without days, an account\'s first sync reads posts of the last 365 days and later ones the last 90, or back to the newest stored post when that is older. Omit platform and accountId to sync every account. A failure carries the failed run id in details.runId and the accounts that synced in details.completed.',
+    tags: ['social-stats'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              platform: { type: 'string', description: 'Sync only this platform\'s accounts.' },
+              accountId: { type: 'string', description: 'Sync only this account.' },
+              days: { type: 'integer', minimum: 1, maximum: 730, description: 'Read posts published in the last N days.' },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Every account asked for synced.', 'SocialStatsSyncResponse'),
+      400: errorResponse('Invalid request, no connected account matches, or a refused key (details.reason social-stats-reconnect or social-stats-permission).'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: the run was cancelled, or its account disconnected, during the sync (details.reason); it stored nothing. CONFLICT: the accounts in config.yaml cannot be read, or a scheduled refresh is no longer current.'),
+      429: errorResponse('The platform\'s rate limit is used up.'),
+      502: errorResponse('The platform could not be reached or answered with an error.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/social-stats/posts',
+    summary: 'Read stored social posts and their numbers',
+    description: 'Stored data only: no platform call. Newest post first, each with its latest reading; history=true adds one reading per synced UTC day. Counts are totals since the post went out, so the growth between two days is the difference between their readings. null is a number the platform did not give, never zero. Posts of an account that was disconnected are included unless targetKey is set.',
+    tags: ['social-stats'],
+    parameters: [
+      nameParameter,
+      { name: 'platform', in: 'query', description: 'Only this platform.', schema: stringSchema },
+      { name: 'accountId', in: 'query', description: 'Only this account.', schema: stringSchema },
+      { name: 'targetKey', in: 'query', description: 'Only the accounts connected for this Property.', schema: stringSchema },
+      { name: 'startDate', in: 'query', description: 'Inclusive UTC publish date (YYYY-MM-DD).', schema: stringSchema },
+      { name: 'endDate', in: 'query', description: 'Inclusive UTC publish date (YYYY-MM-DD).', schema: stringSchema },
+      { name: 'limit', in: 'query', description: 'Posts returned, default 100. total counts them all.', schema: { type: 'integer', minimum: 1, maximum: 1000 } },
+      { name: 'history', in: 'query', description: 'true adds every stored reading of each post.', schema: { type: 'string', enum: ['true', 'false'] } },
+    ],
+    responses: {
+      200: jsonResponse('Stored posts returned.', 'SocialStatsPostsResponse'),
+      400: errorResponse('Invalid query, unknown Property, or no account connected and no post stored.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('The accounts in config.yaml cannot be read (details.reason social-stats-config-invalid).'),
     },
   },
 
@@ -8285,7 +8574,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/health/latest',
     summary: 'Get latest health snapshot',
     description:
-      'Returns the latest health snapshot. Always 200 once the project exists: when no snapshot exists yet (newly-created project, or only failed runs), the response carries `status: "no-data"` with `reason: "no-runs-yet"` and zeroed metrics. Real snapshots carry `status: "ready"`. Cited rates are out of the pairs whose sources were checked (`totalPairs` minus `citationNotMeasuredPairs`: answers of an engine that returns no sources, such as a local model) and are null when none was. Snapshots stored before that count existed read as stored.',
+      'Returns the latest health snapshot. Always 200 once the project exists: when no snapshot exists yet (newly-created project, or only failed runs), the response carries `status: "no-data"` with `reason: "no-runs-yet"` and zeroed metrics. Real snapshots carry `status: "ready"`. Cited rates are out of the pairs whose sources were checked (`totalPairs` minus `citationNotMeasuredPairs`: answers of an engine that returns no sources, such as a local model) and are null when none was. Answers written without a web search leave both rates and are counted in `excludedNoRetrievalPairs`; a rate is null when no answer is left. Snapshots stored before those counts existed read as stored.',
     tags: ['intelligence'],
     parameters: [nameParameter],
     responses: {
@@ -9004,6 +9293,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
+      excludeBacklinkCrawlersParameter,
       { name: 'release', in: 'query', description: 'Release id filter.', schema: stringSchema },
       { name: 'source', in: 'query', description: 'Stored source. Common Crawl is active; bing-webmaster is historical-only.', schema: stringSchema },
     ],
@@ -9021,6 +9311,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
+      excludeBacklinkCrawlersParameter,
       { name: 'release', in: 'query', description: 'Release id filter.', schema: stringSchema },
       { name: 'limit', in: 'query', description: 'Max results (1-500).', schema: stringSchema },
       { name: 'offset', in: 'query', description: 'Pagination offset.', schema: stringSchema },
@@ -9054,7 +9345,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
-      { name: 'excludeCrawlers', in: 'query', description: 'When "1"/"true", count linking domains excluding crawler/proxy hosts (matches the dashboard). Default off.', schema: stringSchema },
+      excludeBacklinkCrawlersParameter,
     ],
     responses: {
       200: jsonResponse('Per-source availability returned.', 'BacklinkSourcesResponse'),
@@ -9136,6 +9427,7 @@ const routeCatalog: OpenApiOperation[] = [
               token: { ...stringSchema, description: 'Vercel personal access token. Stored in `~/.canonry/config.yaml`, never the DB or response.' },
               environment: { type: 'string', enum: ['production', 'preview'], description: 'Which deployment environment\'s request logs to pull. Default: `production`.' },
               displayName: stringSchema,
+              privatePaths: { type: 'array', maxItems: 50, items: stringSchema, description: 'Path prefixes whose detail is never stored, such as `/checkout`: a request below one is kept as `/checkout/*`, with only `utm_*` left of its query. The longest prefix wins. Omitted on a reconnect, the stored list stays; an empty list clears it. Applies to requests pulled from then on.' },
             },
           },
         },
@@ -9153,7 +9445,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/traffic/connect/cloudflare',
     summary: 'Connect a Cloudflare Worker traffic source',
     description:
-      'Creates or updates a Cloudflare `direct-push` or `queue-pull` traffic source and returns a secret-free ES-module Worker plus Wrangler configuration. Direct bearer/HMAC credentials and the Queue API token remain in Canonry\'s local credential store; none appears in source, TOML, DB config, response, or MCP output. Reconnect is idempotent by source mode. A different mode is staged paused when another project traffic source is active, and requires the explicit activation operation after deployment. Wrangler deploys the Worker without a route; the operator attaches the exact site route manually with Request limit failure mode set to Fail open.',
+      'Creates or updates a Cloudflare `direct-push` or `queue-pull` traffic source and returns a secret-free ES-module Worker plus Wrangler configuration. The Worker verifies Web Bot Auth for supported agents without changing site access. Regenerate and redeploy existing Workers to enable it. Direct bearer/HMAC credentials and the Queue API token remain in Canonry\'s local credential store; none appears in source, TOML, DB config, response, or MCP output. Reconnect is idempotent by source mode. A different mode is staged paused when another project traffic source is active, and requires the explicit activation operation after deployment. Wrangler deploys the Worker without a route; the operator attaches the exact site route manually with Request limit failure mode set to Fail open.',
     tags: ['traffic'],
     parameters: [nameParameter],
     requestBody: {
@@ -9175,7 +9467,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/traffic/cloudflare/ingest',
     summary: 'Ingest a batch of Cloudflare Worker events',
     description:
-      'Direct-push protocol endpoint. The customer Worker sends selected edge-event batches authenticated by a per-source bearer and HMAC-SHA256 over `${timestamp}.${canonicalJson(payload)}`; object keys are sorted recursively before signing. The global cnry_* bearer does not apply. Headers: `Authorization: Bearer <per-source-token>`, `X-Canonry-Timestamp` (unix seconds), `X-Canonry-Signature` (hex HMAC), `X-Canonry-Source-Id`, and `X-Canonry-Worker-Version`. Authentication completes before project resolution and every auth/path/source mismatch returns the same 401. Accepted event ids are claimed durably in the same transaction as shared crawler, user-fetch, and paid/organic referral rollups.',
+      'Direct-push protocol endpoint. The customer Worker sends selected edge-event batches authenticated by a per-source bearer and HMAC-SHA256 over `${timestamp}.${canonicalJson(payload)}`; object keys are sorted recursively before signing. Optional webBotAuth records the signing origin and key thumbprint verified by the Worker. The global cnry_* bearer does not apply. Headers: `Authorization: Bearer <per-source-token>`, `X-Canonry-Timestamp` (unix seconds), `X-Canonry-Signature` (hex HMAC), `X-Canonry-Source-Id`, and `X-Canonry-Worker-Version`. Authentication completes before project resolution and every auth/path/source mismatch returns the same 401. Accepted event ids are claimed durably in the same transaction as shared crawler, user-fetch, and paid/organic referral rollups.',
     tags: ['traffic'],
     auth: false,
     parameters: [nameParameter],
@@ -9203,7 +9495,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/traffic/import',
     summary: 'Import AI traffic from web server access-log lines',
     description:
-      'Reads raw access-log lines in nginx `combined` / Apache Combined Log Format into the project\'s `generic-log` traffic source, created on the first import (staged when another source records the project\'s traffic, connected or in error after a failed sync; activate it to import). Every parsed line goes through the same classifier and IP verification as live sources. Lines with AI evidence (crawlers, AI user fetches, AI referrals, unrecognized agents) are stored in the same hourly rollups; Canonry self traffic and lines without AI evidence are counted in no rollup, though the pages a visitor sees after arriving from an AI engine are kept in their journey, as a live source keeps them. Each line\'s fingerprint is claimed in the project\'s import ledger in the same transaction, so importing a file again, or an overlapping rotated file, never counts a request twice (`linesDuplicate`). Requests another of the project\'s sources (not a log import) already counted, in a UTC hour it has rollups for and at or before its `lastSyncedAt`, are left to that source (`linesCoveredByOtherSource`); in turn, a pulled source that later syncs or backfills over the span of an hour the log read leaves those requests to the log. A request that reads no line creates no source (`sourceId` null when the project has none). Lines that cannot be read are counted by reason (`issueCounts`) and skipped, never failing the request. At most 5,000 lines and 1 MiB of text per request; send a longer file in parts, keeping lines that share a timestamp in one request so identical lines keep their fingerprints. The source\'s `lastSyncedAt` becomes the newest request time read, never later than the import (`recordedThrough`); a line timed more than a day ahead is skipped (`future-timestamp`).',
+      'Reads raw access-log lines in nginx `combined` / Apache Combined Log Format into the project\'s `generic-log` traffic source, created on the first import (staged when another source records the project\'s traffic, connected or in error after a failed sync; activate it to import). Every parsed line goes through the shared classifier and IP verification. Access logs lack the signed request data needed for Web Bot Auth. Lines with AI evidence (crawlers, AI user fetches, AI referrals, unrecognized agents) are stored in the same hourly rollups; Canonry self traffic and lines without AI evidence are counted in no rollup, though the pages a visitor sees after arriving from an AI engine are kept in their journey, as a live source keeps them. Each line\'s fingerprint is claimed in the project\'s import ledger in the same transaction, so importing a file again, or an overlapping rotated file, never counts a request twice (`linesDuplicate`). Requests another of the project\'s sources (not a log import) already counted, in a UTC hour it has rollups for and at or before its `lastSyncedAt`, are left to that source (`linesCoveredByOtherSource`); in turn, a pulled source that later syncs or backfills over the span of an hour the log read leaves those requests to the log. A request that reads no line creates no source (`sourceId` null when the project has none). Lines that cannot be read are counted by reason (`issueCounts`) and skipped, never failing the request. At most 5,000 lines and 1 MiB of text per request; send a longer file in parts, keeping lines that share a timestamp in one request so identical lines keep their fingerprints. The source\'s `lastSyncedAt` becomes the newest request time read, never later than the import (`recordedThrough`); a line timed more than a day ahead is skipped (`future-timestamp`).',
     tags: ['traffic'],
     parameters: [nameParameter],
     requestBody: {
@@ -9443,7 +9735,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/traffic/agent-journeys',
     summary: 'List observed agent request sequences',
-    description: 'Stored user-triggered agent requests only. Source-local IP+UA continuity is inferred, never a confirmed user session; requests without an IP stay unlinked. Thirty-minute idle gaps split sequences. Each request carries a trust level (verified, likely_real or unknown) with its reasons, independent of correlation; likely fake requests are never listed and coverage.likelyFakeRequests counts them (null with a Property selector). Both portfolio modes work; Advanced attribution uses the current plan and retained URLs. Bounds and selectors are read identity; pagination is tuning. Refuses selections exceeding 20,000 requests before Property/trust filtering. No provider calls or writes; requires administrator session authority and excludes embeds.',
+    description: 'Stored user-triggered agent requests only. Correlation requires a source-local IP and user agent. Requests missing either stay unlinked, even with a verified signature. Thirty-minute idle gaps split sequences. Each request carries a trust level (verified, likely_real or unknown) with its reasons, independent of correlation; likely fake requests are never listed and coverage.likelyFakeRequests counts them (null with a Property selector). Both portfolio modes work; Advanced attribution uses the current plan and retained URLs. Bounds and selectors are read identity; pagination is tuning. Refuses selections exceeding 20,000 requests before Property/trust filtering. No provider calls or writes; requires administrator session authority and excludes embeds.',
     tags: ['traffic'],
     parameters: agentJourneyParameters,
     responses: { 200: jsonResponse('Agent request sequences with scope and capture limits.', 'AgentJourneysResponse'), 400: errorResponse('Invalid or oversized selection.'), 403: errorResponse('Agent journeys are unavailable to this principal.'), 404: errorResponse('Project or source not found.') },
@@ -9452,7 +9744,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/traffic/agent-journeys/{journeyId}',
     summary: 'Read an observed agent request timeline',
-    description: 'Use the list window and selectors to keep the same scope. The ID anchors a stored event and remains resolvable after late arrivals change the head of its sequence. Requests are ordered by timestamp then event ID; same-time order is not causal. Property and trust selectors retain matching requests only. HTTP outcomes do not establish business success. Same authority, read limit, retention and coverage as the list.',
+    description: 'Use the list window and selectors to keep the same scope. The ID anchors a stored event and remains resolvable after late arrivals change the head of its sequence. Events are sorted by timestamp and then event ID. For a verified Web Bot Auth signature, verificationManifest.source holds the signing origin and version holds the key thumbprint. Property and trust selectors retain matching requests only. HTTP outcomes do not establish business success. Same authority, read limit, retention and coverage as the list.',
     tags: ['traffic'],
     parameters: [...agentJourneyParameters, { name: 'journeyId', in: 'path', required: true, description: 'Event anchor from the agent journey list.', schema: stringSchema }],
     responses: { 200: jsonResponse('Chronological retained requests and source limitations.', 'AgentJourneyDetailResponse'), 400: errorResponse('Invalid or oversized selection.'), 403: errorResponse('Agent journeys are unavailable to this principal.'), 404: errorResponse('Project, source, or journey not found in this selection.') },
@@ -9548,7 +9840,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/traffic/pages',
     summary: 'Per page: AI crawler hits, AI user fetches, AI referral arrivals and cited answers',
     description:
-      'One row per page path of the project\'s own sites over one window: AI crawler hits (verified ones apart), classic search-engine crawler hits (counted apart, never as AI crawling), AI user fetches, AI referral arrivals split into organic, paid (ad clicks) and unknown, Location-redirect hops per kind (never in the figures beside them), and the answers that cite the page, split into non-brand, branded and unclassified. Both halves read the same whole UTC hours (`window`, `until` exclusive): the hourly rollups of those hours, and the completed or partial sweeps created in them, never probes or spot checks. A cited link and a stored path join on one page key: no host, query or fragment, number, long hex and UUID segments as `:id`, no trailing slash, escaped one way however a link or log wrote it (`/café` and `/cafe%CC%81` are `/caf%C3%A9`, `/%7Eteam` is `/~team`). A cited link joins when its host was the project\'s own for the sweep that answered: the sites a published plan froze for its sweeps, the project\'s domains now for any other sweep. Mentions are a separate signal and are not in this read. Traffic rows keep no host, so an Advanced portfolio\'s Property, Target and market cannot be split here (`scope.unavailableDimensions`). Cited answers count every location\'s answers together. `engine` narrows both halves to one answer engine. Stored rows only: no provider calls or writes.',
+      'One row per page path of the project\'s own sites over one window: AI crawler hits (verified ones apart), classic search-engine crawler hits (counted apart, never as AI crawling), AI user fetches, AI referral arrivals split into organic, paid (ad clicks) and unknown, Location-redirect hops per kind (never in the figures beside them), and the answers that cite the page, split into non-brand, branded and unclassified. Both halves read the same whole UTC hours (`window`, `until` exclusive): the hourly rollups of those hours, and the completed or partial sweeps created in them, never probes or spot checks. A cited link and a stored path join on one page key: no host, query or fragment, number, long hex and UUID segments as `:id`, no trailing slash, escaped one way however a link or log wrote it (`/café` and `/cafe%CC%81` are `/caf%C3%A9`, `/%7Eteam` is `/~team`). A cited link joins when its host was the project\'s own for the sweep that answered: the sites a published plan froze for its sweeps, the project\'s domains now for any other sweep. Mentions are a separate signal and are not in this read. Traffic rows keep no host, so an Advanced portfolio\'s Property, Target and market cannot be split here (`scope.unavailableDimensions`). Cited answers count every location\'s answers together. `engine` narrows both halves to one answer engine. For signature-only figures, `traffic.webBotAuthCoverage` describes the observed window. Partial or unmeasured windows keep empty counts null. Even full coverage can miss unsigned visits. Stored rows only: no provider calls or writes.',
     tags: ['traffic'],
     parameters: [
       nameParameter,
@@ -9559,7 +9851,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'path', in: 'query', description: 'A page and the pages under it: `/faq` matches `/faq` and `/faq/x`, never `/faqs`; case counts. Written as row paths are (`/blog/2024` reads as `/blog/:id`, `/café` as `/caf%C3%A9`).', schema: stringSchema },
       { name: 'pathClass', in: 'query', description: '`all` (default) or a comma-separated list of path classes: content, sitemap, robots, asset, other.', schema: stringSchema },
       { name: 'sort', in: 'query', description: 'Row order, largest first: cited (default; non-brand cited answers first), arrivals (organic arrivals; paid clicks never move a page up), user-fetches or crawls. Ties by path.', schema: { type: 'string', enum: ['cited', 'arrivals', 'user-fetches', 'crawls'] } },
-      { name: 'engine', in: 'query', description: 'Both halves narrowed to one answer engine. Traffic counts the rows of its operator, the company the traffic rules name for each bot and referrer (OpenAI for chatgpt), each in the figure it is in without `engine` (Googlebot stays a search-engine crawler under gemini); a figure the operator runs nothing of is null, never 0. Cited answers count the answers of its sweep providers (chatgpt: openai, cdp:chatgpt and cloro:chatgpt; gemini: gemini and cloro:gemini; perplexity and claude: the provider of that name; meta-ai: muse), in the sweeps that hold one. An engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com) has no sweep in scope, and every `citedAnswers` is null. `scope.engine` names the operator and providers. Part of the cursor: a cursor pages only reads with the same engine.', schema: { type: 'string', enum: [...aiReferralEngineSchema.options] } },
+      { name: 'engine', in: 'query', description: 'Both halves narrowed to one answer engine. Traffic counts the rows of its operator, the company the traffic rules name for each bot and referrer (OpenAI for chatgpt), each in the figure it is in without `engine` (Googlebot stays a search-engine crawler under gemini); a figure the operator runs nothing of is null, never 0. Cited answers count the answers of its sweep providers (chatgpt: openai, cdp:chatgpt, cloro:chatgpt and dataforseo:chatgpt; gemini: gemini, cloro:gemini and dataforseo:gemini; perplexity and claude: the provider of that name; meta-ai: muse and cloro:meta-ai), in the sweeps that hold one. An engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com) has no sweep in scope, and every `citedAnswers` is null. `scope.engine` names the operator and providers. Part of the cursor: a cursor pages only reads with the same engine.', schema: { type: 'string', enum: [...aiReferralEngineSchema.options] } },
       { name: 'limit', in: 'query', description: 'Rows per page (default 100, max 1000). Tuning only: the cursor does not depend on it.', schema: { type: 'integer', minimum: 1, maximum: 1000 } },
       { name: 'cursor', in: 'query', description: 'The previous page\'s `nextCursor`, with the same filters. It keeps the first page\'s window; `since` and `until` may be left out. Once the traffic or sweeps in the window change, its answers would be classed another way, or a change to the project\'s own sites moves a cited page, a later page is a 400 with `details.reason: evidence-changed`: read the first page again. To page while sources sync, read the first page again with `since` set to `window.since` and `until` set to `pagingUntil`.', schema: stringSchema },
     ],

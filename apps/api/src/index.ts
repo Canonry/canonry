@@ -2,7 +2,7 @@ import { buildApp } from './app.js'
 import { loadApiEnv } from './plugins/env.js'
 
 const env = loadApiEnv(process.env)
-const app = buildApp(env)
+const { app } = await buildApp(env)
 
 try {
   await app.listen({

@@ -16,11 +16,12 @@
  *
  * The key names the SHARED resource, not the caller:
  *
- *     bing:<hash of api key>     one Bing account, every project on it
+ *     bing:<hash of account>     one Bing account, every project on it
  *     gsc:<propertyId>           Google meters URL Inspection per property
  *
  * so two Bing accounts on one instance still run independently, while every
- * project on one account queues behind the same clock.
+ * project on one account queues behind the same clock. A sign-in whose account
+ * has no site counts as an account of its own (`bingSignInAccountKey`).
  *
  * Only the WAIT is serialised, never the request. A worker takes its start slot
  * and then runs free, so concurrency is unaffected — this bounds how often a

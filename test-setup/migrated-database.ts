@@ -1,6 +1,6 @@
 /**
- * A migrated empty database, captured once per run and replayed into each
- * test's own empty database.
+ * A migrated empty database, captured once per run. New fixtures clone a
+ * verified image. Already-open empty connections use the SQL replay below.
  *
  * Most tests open a fresh SQLite database and call `migrate(db)`, which runs
  * every migration from the first version, one transaction each (about 0.2 s).
@@ -14,12 +14,18 @@
  * downgrade and repair tests), or a connection inside a transaction. Each
  * test still owns its database; only the script is shared.
  */
+import { readFileSync } from 'node:fs'
 import type Database from 'better-sqlite3'
+
+export interface DatabaseFixture {
+  image: string
+  sql: string
+  memoryPragmas: string
+}
 
 declare module 'vitest' {
   export interface ProvidedContext {
-    /** SQL from `buildReplayScript()`; absent when no global setup ran. */
-    canonryMigratedDatabase?: string
+    canonryMigratedDatabase?: DatabaseFixture
   }
 }
 
@@ -187,7 +193,8 @@ function isEmptyDatabase(sqlite: Sqlite | undefined): sqlite is Sqlite {
  * `migrate()` that replays `script` into an empty database when given the
  * default version list, and runs the real migrations otherwise.
  */
-export function replayingMigrate(actual: MigrateModule, script: string): MigrateModule['migrate'] {
+export function replayingMigrate(actual: MigrateModule, fixture: DatabaseFixture): MigrateModule['migrate'] {
+  let script: string | undefined
   // A full migration ends with foreign keys on: every version that turns them
   // off for a table rebuild turns them back on. The replay leaves them as the
   // connection had them, so it restores that end state explicitly.
@@ -199,7 +206,7 @@ export function replayingMigrate(actual: MigrateModule, script: string): Migrate
       return
     }
     try {
-      sqlite.exec(script)
+      sqlite.exec(script ??= readFileSync(fixture.sql, 'utf8'))
     } catch (error) {
       if (sqlite.inTransaction) sqlite.exec('ROLLBACK')
       throw error

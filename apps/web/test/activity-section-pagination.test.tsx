@@ -140,7 +140,7 @@ async function openAiLandingPages() {
   await waitFor(() => expect(row.open).toBe(true))
 }
 
-test('shows 25 landing-page rows per page and paginates the rest', async () => {
+test('paginates landing pages in groups of 25 and resets to the first page after sorting', async () => {
   renderPanel(makeLandingPages(60))
   await openAiLandingPages()
 
@@ -175,6 +175,11 @@ test('shows 25 landing-page rows per page and paginates the rest', async () => {
   expect(screen.getByText('/page-059')).toBeTruthy()
   expect(screen.queryByText('/page-049')).toBeNull()
   expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(true)
+
+  // Re-sorting (click the "Landing page" header) snaps back to page 1.
+  fireEvent.click(screen.getByRole('button', { name: 'Landing page' }))
+  await waitFor(() => expect(screen.getByText('Page 1 of 3')).toBeTruthy())
+  expect(screen.getByText('1 to 25 of 60 rows')).toBeTruthy()
 })
 
 test('renders no pagination controls when there are 25 or fewer rows', async () => {
@@ -188,21 +193,6 @@ test('renders no pagination controls when there are 25 or fewer rows', async () 
   expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Previous' })).toBeNull()
   expect(screen.queryByText(/Page \d+ of/)).toBeNull()
-})
-
-test('changing the sort resets to page 1', async () => {
-  renderPanel(makeLandingPages(60))
-  await openAiLandingPages()
-
-  // Jump to page 2.
-  await waitFor(() => expect(screen.getByText('Page 1 of 3')).toBeTruthy())
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-  await waitFor(() => expect(screen.getByText('Page 2 of 3')).toBeTruthy())
-
-  // Re-sorting (click the "Landing page" header) snaps back to page 1.
-  fireEvent.click(screen.getByRole('button', { name: 'Landing page' }))
-  await waitFor(() => expect(screen.getByText('Page 1 of 3')).toBeTruthy())
-  expect(screen.getByText('1 to 25 of 60 rows')).toBeTruthy()
 })
 
 test('middle-truncates long URLs while preserving the full value for filtering and accessibility', async () => {

@@ -1,13 +1,9 @@
-import { test, expect, onTestFinished } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { test, expect } from 'vitest'
 import { eq, and } from 'drizzle-orm'
 import { sql } from 'drizzle-orm'
+import { createSchemaFixture } from './fixture.js'
 import {
-  createClient,
   migrate,
-  MIGRATION_VERSIONS,
   projects,
   adsConnections,
   adsCampaigns,
@@ -19,19 +15,7 @@ import {
   adsOperationSteps,
 } from '../src/index.js'
 
-function createTempDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ads-test-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
-  return { db, tmpDir }
-}
-
-function cleanup(tmpDir: string) {
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-}
-
-function seedProject(db: ReturnType<typeof createTempDb>['db'], id = 'proj_1', name = 'test-project') {
+function seedProject(db: ReturnType<typeof createSchemaFixture>, id = 'proj_1', name = 'test-project') {
   const now = new Date().toISOString()
   db.run(sql`
     INSERT INTO projects
@@ -55,7 +39,7 @@ const ACTIVATION_MANIFEST = {
   },
 }
 
-function seedActivationKeys(db: ReturnType<typeof createTempDb>['db']) {
+function seedActivationKeys(db: ReturnType<typeof createSchemaFixture>) {
   // This helper also seeds databases intentionally stopped at version 101.
   // Keep the insert on the legacy column set so current Drizzle schema fields
   // (such as delegated_user_id from v154) cannot leak into the historical
@@ -70,7 +54,7 @@ function seedActivationKeys(db: ReturnType<typeof createTempDb>['db']) {
 }
 
 function seedActivationOperation(
-  db: ReturnType<typeof createTempDb>['db'],
+  db: ReturnType<typeof createSchemaFixture>,
   id = 'op_activate_1',
   operationKey = 'weekend:activate:1',
 ) {
@@ -89,7 +73,7 @@ function seedActivationOperation(
   }).run()
 }
 
-function seedAdsRows(db: ReturnType<typeof createTempDb>['db'], projectId = 'proj_1') {
+function seedAdsRows(db: ReturnType<typeof createSchemaFixture>, projectId = 'proj_1') {
   db.insert(adsConnections).values({
     id: 'conn_1',
     projectId,
@@ -146,8 +130,7 @@ function seedAdsRows(db: ReturnType<typeof createTempDb>['db'], projectId = 'pro
 }
 
 test('migration creates the ads tables and rows round-trip with typed JSON columns', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
   seedProject(db)
   seedAdsRows(db)
 
@@ -171,10 +154,7 @@ test('migration creates the ads tables and rows round-trip with typed JSON colum
 })
 
 test('migration 100 preserves existing ads rows and defaults conversion settings to an empty list', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ads-v100-test-'))
-  onTestFinished(() => cleanup(tmpDir))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db, MIGRATION_VERSIONS.filter((migration) => migration.version <= 99))
+  const db = createSchemaFixture(99)
   seedProject(db)
 
   db.run(sql.raw(`INSERT INTO ads_connections
@@ -198,8 +178,7 @@ test('migration 100 preserves existing ads rows and defaults conversion settings
 })
 
 test('one connection per project is enforced', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
   seedProject(db)
   seedAdsRows(db)
 
@@ -215,8 +194,7 @@ test('one connection per project is enforced', () => {
 })
 
 test('ads operation receipts enforce one key and round-trip typed reconciliation metadata', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
   seedProject(db)
   db.insert(adsOperations).values({
     id: 'op_1', projectId: 'proj_1', operationKey: 'weekend:campaign:1', requestHash: 'abc',
@@ -245,10 +223,7 @@ test('ads operation receipts enforce one key and round-trip typed reconciliation
 })
 
 test('migration 101 preserves operation receipts and defaults reconciliation state safely', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ads-v101-test-'))
-  onTestFinished(() => cleanup(tmpDir))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db, MIGRATION_VERSIONS.filter((migration) => migration.version <= 100))
+  const db = createSchemaFixture(100)
   seedProject(db)
 
   db.run(sql.raw(`INSERT INTO ads_operations
@@ -273,8 +248,7 @@ test('migration 101 preserves operation receipts and defaults reconciliation sta
 })
 
 test('activation grants and ordered operation steps round-trip with native JSON', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
   seedProject(db)
   seedActivationKeys(db)
   seedActivationOperation(db)
@@ -369,8 +343,7 @@ test('activation grants and ordered operation steps round-trip with native JSON'
 })
 
 test('activation grant and step identity and closed-state constraints fail loud', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
   seedProject(db)
   seedActivationKeys(db)
   seedActivationOperation(db)
@@ -387,7 +360,7 @@ test('activation grant and step identity and closed-state constraints fail loud'
     approvedAt: NOW,
     createdAt: NOW,
     updatedAt: NOW,
-  }
+  } as const
 
   db.insert(adsActivationGrants).values({ id: 'grant_1', ...approvedGrant }).run()
   expect(() => db.insert(adsActivationGrants).values({
@@ -398,7 +371,7 @@ test('activation grant and step identity and closed-state constraints fail loud'
   expect(() => db.insert(adsActivationGrants).values({
     id: 'grant_invalid_state',
     ...approvedGrant,
-    state: 'maybe',
+    state: sql`'maybe'`,
   }).run()).toThrow(/CHECK/i)
   expect(() => db.insert(adsActivationGrants).values({
     id: 'grant_invalid_hash',
@@ -433,7 +406,7 @@ test('activation grant and step identity and closed-state constraints fail loud'
     state: 'pending',
     createdAt: NOW,
     updatedAt: NOW,
-  }
+  } as const
   db.insert(adsOperationSteps).values({ id: 'step_1', ...pendingStep }).run()
   expect(() => db.insert(adsOperationSteps).values({
     id: 'step_duplicate_ordinal',
@@ -449,7 +422,7 @@ test('activation grant and step identity and closed-state constraints fail loud'
     id: 'step_invalid_entity_type',
     ...pendingStep,
     ordinal: 1,
-    entityType: 'file',
+    entityType: sql`'file'`,
     entityId: 'file_1',
   }).run()).toThrow(/CHECK/i)
   expect(() => db.insert(adsOperationSteps).values({
@@ -457,7 +430,7 @@ test('activation grant and step identity and closed-state constraints fail loud'
     ...pendingStep,
     ordinal: 1,
     entityId: 'ad_other',
-    state: 'maybe',
+    state: sql`'maybe'`,
   }).run()).toThrow(/CHECK/i)
   expect(() => db.insert(adsOperationSteps).values({
     id: 'step_invalid_timestamp',
@@ -485,10 +458,7 @@ test('activation grant and step identity and closed-state constraints fail loud'
 })
 
 test('migration 102 preserves legacy receipts and adds approval activation storage', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ads-v102-test-'))
-  onTestFinished(() => cleanup(tmpDir))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db, MIGRATION_VERSIONS.filter((migration) => migration.version <= 101))
+  const db = createSchemaFixture(101)
   seedProject(db)
   seedActivationKeys(db)
   seedActivationOperation(db, 'op_legacy_activation', 'weekend:activate:legacy')
@@ -533,8 +503,7 @@ test('migration 102 preserves legacy receipts and adds approval activation stora
 })
 
 test('a bound activation receipt cannot be deleted outside the project cascade', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
   seedProject(db)
   seedActivationKeys(db)
   seedActivationOperation(db)
@@ -584,8 +553,7 @@ test('a bound activation receipt cannot be deleted outside the project cascade',
 })
 
 test('insights upsert on (project, level, entity, date) replaces instead of duplicating', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
   seedProject(db)
   seedAdsRows(db)
 
@@ -610,8 +578,7 @@ test('insights upsert on (project, level, entity, date) replaces instead of dupl
 })
 
 test('deleting a project cascades through connection, entities, and insights', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
   seedProject(db)
   seedAdsRows(db)
   db.insert(adsInsightsDaily).values({
@@ -630,8 +597,7 @@ test('deleting a project cascades through connection, entities, and insights', (
 })
 
 test('deleting a campaign cascades to its ad groups and ads', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
+  const db = createSchemaFixture()
   seedProject(db)
   seedAdsRows(db)
 

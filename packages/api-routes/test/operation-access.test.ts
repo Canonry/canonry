@@ -1,9 +1,6 @@
 import Fastify from 'fastify'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { describe, expect, it } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { buildOpenApiDocument } from '../src/openapi.js'
 import { LIVE_READ_OPERATIONS, READ_SEMANTIC_OPERATIONS, STORED_READ_OPERATIONS, WRITE_OPERATIONS } from '@canonry/canonry-contracts'
 import { apiRoutes, canonicalRouteTemplate } from '../src/index.js'
@@ -33,8 +30,9 @@ const paidReadRoutes = [
 ]
 
 describe('OpenAPI operation access metadata', () => {
+  const document = buildOpenApiDocument() as { paths: Record<string, Record<string, { 'x-canonry-access'?: string }>> }
+
   it('declares access for every operation and marks provider routes live', () => {
-    const document = buildOpenApiDocument() as { paths: Record<string, Record<string, { 'x-canonry-access'?: string }>> }
     const operations = Object.entries(document.paths).flatMap(([path, methods]) =>
       Object.entries(methods).map(([method, operation]) => ({ path, method, operation })),
     )
@@ -46,7 +44,6 @@ describe('OpenAPI operation access metadata', () => {
   })
 
   it('keeps explicit live and semantic tables in both directions with the OpenAPI map', () => {
-    const document = buildOpenApiDocument() as { paths: Record<string, Record<string, unknown>> }
     const operations = new Set(Object.entries(document.paths).flatMap(([path, methods]) =>
       Object.keys(methods).map(method => `${method.toUpperCase()} ${path}`),
     ))
@@ -74,7 +71,6 @@ describe('OpenAPI operation access metadata', () => {
   // provider), never left to the POST default of write. The query-tracking
   // preview was missed that way: stored-only clients refused a pure preview.
   it('classifies every POST preview by its effect, never as a write', () => {
-    const document = buildOpenApiDocument() as { paths: Record<string, Record<string, { 'x-canonry-access'?: string }>> }
     const previews = Object.entries(document.paths).flatMap(([path, methods]) =>
       Object.entries(methods)
         .filter(([method]) => method === 'post' && /preview/.test(path))
@@ -88,7 +84,6 @@ describe('OpenAPI operation access metadata', () => {
   })
 
   it('classifies every OpenAPI GET in an explicit access set', () => {
-    const document = buildOpenApiDocument() as { paths: Record<string, Record<string, unknown>> }
     const explicit = new Set([...LIVE_READ_OPERATIONS, ...WRITE_OPERATIONS, ...STORED_READ_OPERATIONS])
     const gets = Object.entries(document.paths).flatMap(([path, methods]) =>
       Object.keys(methods).filter(method => method.toLowerCase() === 'get').map(method => `${method.toUpperCase()} ${path}`),
@@ -97,9 +92,7 @@ describe('OpenAPI operation access metadata', () => {
   })
 
   it('checks semantic and paid-read tables against actual registered route config', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-access-routes-'))
-    const db = createClient(path.join(tmp, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase()
     const app = Fastify()
     const semantic: string[] = []
     const paidReads: string[] = []
@@ -123,14 +116,14 @@ describe('OpenAPI operation access metadata', () => {
       expect(paidReads.every(operation => LIVE_READ_OPERATIONS.has(operation))).toBe(true)
     } finally {
       await app.close()
-      fs.rmSync(tmp, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   it('keeps access metadata when the API is mounted below a proxy prefix', () => {
-    const document = buildOpenApiDocument({ routePrefix: '/canonry/api/v1' }) as { paths: Record<string, Record<string, { 'x-canonry-access'?: string }>> }
-    expect(document.paths['/canonry/api/v1/projects/{name}/google/properties']?.get?.['x-canonry-access']).toBe('live')
-    expect(document.paths['/canonry/api/v1/projects/{name}/measurement-plan/compile-preview']?.post?.['x-canonry-access']).toBe('stored')
+    const prefixed = buildOpenApiDocument({ routePrefix: '/canonry/api/v1' }) as { paths: Record<string, Record<string, { 'x-canonry-access'?: string }>> }
+    expect(prefixed.paths['/canonry/api/v1/projects/{name}/google/properties']?.get?.['x-canonry-access']).toBe('live')
+    expect(prefixed.paths['/canonry/api/v1/projects/{name}/measurement-plan/compile-preview']?.post?.['x-canonry-access']).toBe('stored')
   })
 
   it('canonicalizes exact configured prefixes without matching an unrelated path segment', () => {

@@ -6,6 +6,7 @@ import {
   normalizeServedModel,
   registrableDomain,
   describeError,
+  uncachedInputTokens,
   usageCount,
   RetrievalContracts,
   RetrievalStatuses,
@@ -21,6 +22,7 @@ import type {
   GroundingSource,
   RetrievalContract,
   RetrievalStatus,
+  RetrievedSource,
 } from './types.js'
 
 const DEFAULT_MODEL = 'gpt-5.4'
@@ -130,6 +132,8 @@ export function buildTrackedQueryRequest(input: OpenAITrackedQueryInput): Tracke
     // search-required-v1: web_search is the only tool, so requiring a tool
     // call requires a search. See OPENAI_RETRIEVAL_CONTRACT.
     tool_choice: 'required',
+    // Every page the search used, cited or not. OpenAI leaves it out unless asked.
+    include: ['web_search_call.action.sources'],
     input: input.query,
   } satisfies OpenAI.Responses.ResponseCreateParamsNonStreaming
 
@@ -187,6 +191,7 @@ export function normalizeResult(raw: OpenAIRawResult): OpenAINormalizedResult {
     citedDomains,
     groundingSources,
     searchQueries,
+    retrievedSources: parsed.retrievedSources,
     retrievalStatus: useParsed ? parsed.retrievalStatus : raw.retrievalStatus,
   }
 }
@@ -205,6 +210,7 @@ export function reparseStoredResult(rawResponse: Record<string, unknown>): OpenA
     citedDomains: extractCitedDomainsFromSources(groundingSources),
     groundingSources,
     searchQueries,
+    retrievedSources: extractRetrievedSourcesFromRaw(rawResponse),
     retrievalStatus: extractRetrievalStatusFromRaw(rawResponse),
   }
 }
@@ -229,10 +235,12 @@ function extractRetrievalStatusFromRaw(rawResponse: Record<string, unknown>): Re
   const searched = output.some(item =>
     item !== null && typeof item === 'object' && (item as { type?: unknown }).type === 'web_search_call',
   )
+  return openaiRetrieval(searched, typeof rawResponse.status === 'string' ? rawResponse.status : undefined)
+}
+
+function openaiRetrieval(searched: boolean, status: string | undefined): RetrievalStatus {
   if (searched) return RetrievalStatuses.used
-  if (typeof rawResponse.status === 'string' && rawResponse.status !== 'completed') {
-    return RetrievalStatuses.unknown
-  }
+  if (status !== undefined && status !== 'completed') return RetrievalStatuses.unknown
   return RetrievalStatuses['not-used']
 }
 
@@ -336,6 +344,41 @@ function extractSearchQueriesFromRaw(rawResponse: Record<string, unknown>): stri
   return [...queries]
 }
 
+/**
+ * Pages the searches listed, and pages the model opened or searched within,
+ * each URL once per kind. Null when that is not known: no output to read, or a
+ * search without `sources`, as in every answer stored before Canonry asked for them.
+ * Docs: https://developers.openai.com/api/docs/guides/tools-web-search
+ */
+function extractRetrievedSourcesFromRaw(rawResponse: Record<string, unknown>): RetrievedSource[] | null {
+  if (!hasParsedResponseContent(rawResponse)) return null
+  const output = rawResponse.output as Array<{
+    type?: string
+    status?: string
+    action?: { type?: string; url?: unknown; query?: unknown; queries?: unknown; sources?: unknown } | null
+  } | null>
+  const found = new Map<string, RetrievedSource>()
+  const add = (uri: unknown, kind: RetrievedSource['kind'], query: string | null) => {
+    if (typeof uri !== 'string' || !uri || found.has(`${kind} ${uri}`)) return
+    found.set(`${kind} ${uri}`, { uri, title: '', kind, query })
+  }
+
+  for (const item of output) {
+    if (item?.type !== 'web_search_call' || item.status === 'failed') continue
+    const action = item.action
+    if (action?.type === 'open_page' || action?.type === 'find_in_page') {
+      add(action.url, 'page-read', null)
+      continue
+    }
+    if (!Array.isArray(action?.sources)) return null
+    // One call can run several searches and lists their pages together.
+    const queries = Array.isArray(action.queries) ? action.queries as unknown[] : [action.query]
+    const query = queries.length === 1 && typeof queries[0] === 'string' && queries[0] ? queries[0] : null
+    for (const source of action.sources as Array<{ url?: unknown } | null>) add(source?.url, 'search-result', query)
+  }
+  return [...found.values()]
+}
+
 function extractAnswerTextFromRaw(rawResponse: Record<string, unknown>): string {
   try {
     const output = rawResponse.output as Array<{
@@ -381,7 +424,7 @@ function extractUsageFromRaw(rawResponse: Record<string, unknown>): ProviderUsag
   const cachedInputTokens = usageCount(usage.input_tokens_details?.cached_tokens)
   const output = Array.isArray(rawResponse.output) ? rawResponse.output as Array<{ type?: unknown }> : []
   return {
-    inputTokens: Math.max(0, inputTokens - cachedInputTokens),
+    inputTokens: uncachedInputTokens(inputTokens, cachedInputTokens),
     cachedInputTokens,
     cacheWriteTokens: 0,
     outputTokens: usageCount(usage.output_tokens),

@@ -6,7 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { apiKeys, createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 
 // A competitor's names change while a sweep is still recording answers,
@@ -66,8 +67,7 @@ describe('a sweep that outlives a competitor names change', () => {
     const port = (endpoint.server.address() as AddressInfo).port
 
     const dbPath = path.join(tmpDir, 'data.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),
@@ -102,6 +102,7 @@ describe('a sweep that outlives a competitor names change', () => {
     else process.env.CANONRY_CONFIG_DIR = origConfigDir
     if (origTelemetryDisabled === undefined) delete process.env.CANONRY_TELEMETRY_DISABLED
     else process.env.CANONRY_TELEMETRY_DISABLED = origTelemetryDisabled
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

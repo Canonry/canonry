@@ -10,7 +10,8 @@ import {
   type ProviderAdapter,
 } from '@canonry/canonry-contracts'
 import { buildMeasurementRunManifest } from '@canonry/canonry-api-routes'
-import { createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { JobRunner } from '../src/job-runner.js'
 import { resetSharedProviderExecutionGates } from '../src/provider-execution-gate.js'
@@ -40,7 +41,7 @@ afterEach(() => { resetSharedProviderExecutionGates() })
 
 test.each(['Simple', 'Advanced'] as const)('%s sweeps save the answers they plan before the first call, leaving out an engine they skip', async kind => {
   resetSharedProviderExecutionGates()
-  const db = createClient(':memory:'); migrate(db)
+  const db = createTestDatabase();
   try {
     const projectId = 'northstar'; const runId = 'sweep'
     db.insert(projects).values({ id: projectId, name: 'northstar', displayName: 'Northstar', aliases: ['Northstar'], canonicalDomain: 'example.com',

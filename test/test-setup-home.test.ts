@@ -35,31 +35,43 @@ test('each test file gets a throwaway home, but corepack downloads stay outside 
   expect(isInside(home, corepackHome(process.env, home))).toBe(false)
 })
 
-// Runs a one-test file under the shared setup in a separate Vitest whose temp
-// directory is `tmp`, and returns the home and config directories it used.
+// Exercise two fresh browser contexts in one process, and the ordinary
+// Node fork path when the caller has supplied a config directory.
 function runUnderSetup(env: Record<string, string | undefined>) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-setup-fixture-'))
   tempDirs.push(root)
   const tmp = path.join(root, 'tmp')
-  const record = path.join(root, 'seen.json')
+  const record = path.join(root, 'seen.jsonl')
+  const browser = !env.CANONRY_CONFIG_DIR
   fs.mkdirSync(tmp)
   fs.writeFileSync(path.join(root, 'vitest.config.mjs'), `export default ${JSON.stringify({
     cacheDir: path.join(root, 'cache'),
-    test: { globals: true, include: ['fixture.test.mjs'], setupFiles: [setupFile] },
+    server: { fs: { allow: [root, repoRoot] } },
+    test: {
+      globals: true, include: ['*.test.mjs'], setupFiles: [setupFile],
+      ...(browser ? { pool: 'vmForks', environment: 'jsdom', maxWorkers: 1 } : {}),
+    },
   })}\n`)
   fs.writeFileSync(path.join(root, 'fixture.test.mjs'), [
     "import fs from 'node:fs'",
     "import os from 'node:os'",
     "import path from 'node:path'",
     "test('writes into its home and config directories', () => {",
+    ...(browser ? [
+      "  expect(document.body.textContent).toBe('')",
+      "  document.body.textContent = 'previous file'",
+      "  expect(process.env.FIXTURE_LEAK).toBeUndefined()",
+      "  process.env.FIXTURE_LEAK = 'previous file'",
+    ] : []),
     "  fs.writeFileSync(path.join(os.homedir(), 'note.txt'), 'x')",
     "  fs.writeFileSync(path.join(process.env.CANONRY_CONFIG_DIR, 'config.yaml'), 'apiUrl: http://localhost:4100\\n')",
-    `  fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ home: os.homedir(), config: process.env.CANONRY_CONFIG_DIR }))`,
+    `  fs.appendFileSync(${JSON.stringify(record)}, JSON.stringify({ pid: process.pid, home: os.homedir(), config: process.env.CANONRY_CONFIG_DIR }) + '\\n')`,
     '})',
     // A file's own afterAll, like a server closing, still finds its directories.
     "afterAll(() => fs.writeFileSync(path.join(os.homedir(), 'closed.txt'), 'x'))",
     '',
   ].join('\n'))
+  if (browser) fs.copyFileSync(path.join(root, 'fixture.test.mjs'), path.join(root, 'second.test.mjs'))
   const childEnv: Record<string, string> = {}
   for (const [key, value] of Object.entries({ ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, ...env })) {
     if (value !== undefined && !key.startsWith('VITEST')) childEnv[key] = value
@@ -69,16 +81,22 @@ function runUnderSetup(env: Record<string, string | undefined>) {
   })
   const output = `${result.stdout}${result.stderr}`
   if (!fs.existsSync(record)) throw new Error(`The fixture did not run (exit ${result.status}):\n${output}`)
-  const seen = JSON.parse(fs.readFileSync(record, 'utf8')) as { home: string, config: string }
+  const seen = fs.readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line) as { pid: number, home: string, config: string })
   const leftovers = fs.readdirSync(tmp).filter(name => /^canonry-test-(?:home|config)-/.test(name))
   return { status: result.status, output, tmp, seen, leftovers }
 }
 
-test('the setup removes the home and config directories it created when the test file finishes', () => {
+test('a reused browser worker gets a clean page, environment, home and config per file', () => {
   const run = runUnderSetup({ CANONRY_CONFIG_DIR: undefined })
   expect(run.status, run.output).toBe(0)
-  expect(path.dirname(run.seen.home)).toBe(run.tmp)
-  expect(path.dirname(run.seen.config)).toBe(run.tmp)
+  expect(run.seen).toHaveLength(2)
+  expect(run.seen[0].pid).toBe(run.seen[1].pid)
+  expect(run.seen[0].home).not.toBe(run.seen[1].home)
+  expect(run.seen[0].config).not.toBe(run.seen[1].config)
+  for (const { home, config } of run.seen) {
+    expect(path.dirname(home)).toBe(run.tmp)
+    expect(path.dirname(config)).toBe(run.tmp)
+  }
   expect(run.leftovers).toEqual([])
 }, 60_000)
 
@@ -87,7 +105,7 @@ test('the setup keeps a CANONRY_CONFIG_DIR it did not create', () => {
   tempDirs.push(callerConfig)
   const run = runUnderSetup({ CANONRY_CONFIG_DIR: callerConfig })
   expect(run.status, run.output).toBe(0)
-  expect(run.seen.config).toBe(callerConfig)
+  expect(run.seen[0].config).toBe(callerConfig)
   expect(fs.readFileSync(path.join(callerConfig, 'config.yaml'), 'utf8')).toBe('apiUrl: http://localhost:4100\n')
   expect(run.leftovers).toEqual([])
 }, 60_000)

@@ -76,6 +76,7 @@ once to grant the full `webmasters` scope required for sitemap submission.
 cnry google inspect <project> <url>              # inspect specific URL
 cnry google inspections <project>                # inspection history
 cnry google inspections <project> --url <url>    # filter by URL
+cnry google rich-result-issues <project>         # structured data problems Google names
 cnry google deindexed <project>                  # pages that lost indexing
 ```
 
@@ -86,7 +87,8 @@ cnry google request-indexing <project> <url>
 ```
 
 **Requirements:**
-- "Web Search Indexing API" enabled in the GCP project
+- Your own Google app, saved in Settings, and the project connected with it. Canonry's built-in Google sign-in is read-only and cannot request indexing or submit sitemaps. `cnry google status <project>` shows "Sign-in: built in, read-only" for it
+- "Web Search Indexing API" enabled in that app's Google Cloud project
 - OAuth connection set up in canonry (`cnry settings` shows Google connection)
 - The URL has eligible `JobPosting` or livestream `BroadcastEvent` structured data
 
@@ -98,9 +100,13 @@ The bulk `--all-unindexed` flag uses stored inspection results on the project do
 
 ### One-time setup
 
-An administrator can use `canonry_bing_connect` with the Bing key saved in
-Canonry Settings, then `canonry_bing_set_site` with the approved site URL.
-From the CLI, run these commands.
+`canonry_bing_sign_in` (CLI: `cnry bing connect <project> --sign-in`) returns an
+address for the operator to open. It needs no key and no setup, and it only reads.
+If `canonry_bing_status` then shows no site, select one with `canonry_bing_set_site`.
+
+To submit URLs or sitemaps, connect with an API key or the instance's own OAuth
+client (see `canonry-cli.md`). An administrator can use `canonry_bing_connect` with
+the key saved in Canonry Settings. From the CLI, run these commands.
 
 ```bash
 cnry bing connect <project> --use-saved-key

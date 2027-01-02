@@ -1,4 +1,4 @@
-import { buildModelChangeNotice, formatPercent, formatSignedPointDelta, queryClassFilterSchema, type ModelPointerChangeDisclosure, type ProviderMetric, type QueryClassFilter, type WindowRateChange } from '@canonry/canonry-contracts'
+import { buildModelChangeNotice, formatPercent, formatSignedPointDelta, ownValue, queryClassFilterSchema, type ModelPointerChangeDisclosure, type ProviderMetric, type QueryClassFilter, type WindowRateChange } from '@canonry/canonry-contracts'
 import { createApiClient, type BrandMetricsDto, type GapAnalysisDto, type SourceBreakdownDto } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
@@ -150,13 +150,13 @@ function printMetrics(data: BrandMetricsDto): void {
 
   // Per-provider timeline — parity with the dashboard's per-provider trend.
   // `?? {}` guards legacy/partial rows that predate the per-bucket breakdown.
-  const providersInBuckets = [...new Set(data.buckets.flatMap(b => Object.keys(b.byProvider ?? {})))].sort()
+  const providersInBuckets = [...new Set(data.buckets.flatMap((b: Partial<BrandMetricsDto['buckets'][number]>) => Object.keys(b.byProvider ?? {})))].sort()
   if (data.buckets.length > 0 && providersInBuckets.length > 0) {
     console.log(`\n  By Provider Timeline (dates in UTC):`)
     for (const provider of providersInBuckets) {
       console.log(`    ${provider}:`)
       for (const bucket of data.buckets) {
-        const metric = bucket.byProvider?.[provider]
+        const metric = ownValue(bucket.byProvider, provider)
         if (!metric) continue // provider absent from this bucket
         console.log(`      ${bucketDates(bucket).padEnd(BUCKET_DATE_WIDTH)}  ${citedBar(metric)}`)
       }
@@ -212,7 +212,7 @@ function printMetrics(data: BrandMetricsDto): void {
       const rawIds = served.latestServedModelIds.length > 0
         ? served.latestServedModelIds.join(', ')
         : formatModelEvidence(served.latestObservation.state)
-      const substituted = mismatch[provider]
+      const substituted = ownValue(mismatch, provider)
       const note = substituted ? ` (not the ${formatModelEvidence(substituted.configured)} you selected)` : ''
       console.log(`    ${provider}: ${rawIds} at ${served.latestObservation.observedAt}${note}`)
       for (const event of served.events) {
@@ -223,7 +223,11 @@ function printMetrics(data: BrandMetricsDto): void {
   }
 }
 
-/** The citation figure inputs; an older server omits `citationNotMeasured` and sends a numeric rate. */
+/** A legacy server omits the checked base. An explicit zero must survive. */
+function citationDenominator(total: number, measured: number | undefined): number {
+  return measured ?? total
+}
+
 /**
  * A cited rate with its base, both as the server sent them: the base is the
  * answers whose sources were checked (`citedTotal`). An engine that returns no
@@ -235,7 +239,7 @@ function citedFigure(metric: ProviderMetric, rateWidth = 0): string {
     return `not measured (${metric.total} ${metric.total === 1 ? 'answer' : 'answers'} without sources)`
   }
   const excluded = metric.citationNotMeasured > 0 ? `, ${metric.citationNotMeasured} not measured` : ''
-  return `${formatPercent(metric.citationRate).padStart(rateWidth)} (${metric.cited}/${metric.citedTotal ?? metric.total}${excluded})`
+  return `${formatPercent(metric.citationRate).padStart(rateWidth)} (${metric.cited}/${citationDenominator(metric.total, metric.citedTotal)}${excluded})`
 }
 
 /** One timeline row's rate and bar; a point with no checked answer has neither. */
@@ -315,15 +319,6 @@ function formatModelEvidence(state: BrandMetricsDto['modelAttribution'][string][
   }
 }
 
-/**
- * The runs a query's citation consistency is out of, as the server sent it:
- * those where an answer's sources were checked. An older server sends no
- * `citedTotalRuns`; its base was every run.
- */
-function citedRunBase(consistency: GapAnalysisDto['cited'][number]['consistency']): number {
-  return consistency.citedTotalRuns ?? consistency.totalRuns
-}
-
 function printGaps(data: GapAnalysisDto): void {
   // An older server omits the lane; none of its queries was set apart.
   const notMeasured = data.citationNotMeasured ?? []
@@ -335,8 +330,9 @@ function printGaps(data: GapAnalysisDto): void {
     console.log(`\n  Opportunity Gaps (competitors cited, you're not):`)
     for (const q of data.gap) {
       const competitors = q.competitorsCiting.join(', ')
-      const cons = citedRunBase(q.consistency) > 0
-        ? ` [cited ${q.consistency.citedRuns}/${citedRunBase(q.consistency)} runs]`
+      const base = citationDenominator(q.consistency.totalRuns, q.consistency.citedTotalRuns)
+      const cons = base > 0
+        ? ` [cited ${q.consistency.citedRuns}/${base} runs]`
         : ''
       console.log(`    • ${q.query}${cons}`)
       console.log(`      Competitors: ${competitors}`)
@@ -346,8 +342,9 @@ function printGaps(data: GapAnalysisDto): void {
   if (data.cited.length > 0) {
     console.log(`\n  Cited Queries:`)
     for (const q of data.cited) {
-      const cons = citedRunBase(q.consistency) > 0
-        ? ` [${q.consistency.citedRuns}/${citedRunBase(q.consistency)} runs]`
+      const base = citationDenominator(q.consistency.totalRuns, q.consistency.citedTotalRuns)
+      const cons = base > 0
+        ? ` [${q.consistency.citedRuns}/${base} runs]`
         : ''
       console.log(`    ✓ ${q.query} (${q.providers.join(', ')})${cons}`)
     }

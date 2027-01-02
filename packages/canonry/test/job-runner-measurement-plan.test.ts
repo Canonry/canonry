@@ -1,8 +1,5 @@
-import { describe, expect, onTestFinished, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import {
   buildMeasurementRunManifestV1,
@@ -15,11 +12,11 @@ import {
   type MeasurementRunManifestV1,
   type MeasurementRunScopeRequest,
 } from '@canonry/canonry-contracts'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -52,10 +49,7 @@ function buildEnv(options: {
   scope?: MeasurementRunScopeRequest | null
   providerModels?: Record<string, string>
 } = { providers: ['openai'] }): Env {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-plan-run-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
 
   const now = '2026-08-01T00:00:00.000Z'
   const projectId = crypto.randomUUID()
@@ -350,7 +344,18 @@ describe('expected slots that never ran', () => {
     expect(env.db.select().from(runs).where(eq(runs.id, env.runId)).get()!.status).toBe('failed')
   })
 
-  test('a complete plan run is still completed', async () => {
+  test('dispatches a plan only with both its revision and its frozen manifest', async () => {
+    for (const damage of [{ measurementManifest: null }, { measurementPlanVersionId: null }]) {
+      const broken = buildEnv()
+      broken.db.update(runs).set(damage).where(eq(runs.id, broken.runId)).run()
+      const attempted: RecordedCall[] = []
+      await new JobRunner(broken.db, registryFor(attempted, [{ name: 'openai' }])).executeRun(broken.runId, broken.projectId)
+      expect(attempted).toEqual([])
+      expect(broken.db.select().from(runs).where(eq(runs.id, broken.runId)).get()).toMatchObject({
+        status: 'failed', error: 'MEASUREMENT_PLAN_INCOMPLETE: missing run revision or manifest',
+      })
+    }
+
     const env = buildEnv({ providers: ['openai'] })
     const calls: RecordedCall[] = []
 

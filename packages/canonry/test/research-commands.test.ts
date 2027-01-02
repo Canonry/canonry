@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AnswerEvidence, ResearchRunDetailDto } from '@canonry/canonry-contracts'
 
@@ -6,9 +7,7 @@ const listResearchRuns = vi.fn()
 const getResearchRun = vi.fn()
 const getProject = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ startResearchRun, listResearchRuns, getResearchRun, getProject }),
-}))
+mockApiClient(() => ({ startResearchRun, listResearchRuns, getResearchRun, getProject }))
 
 const { researchRun, researchShow } = await import('../src/commands/research.js')
 const { RESEARCH_CLI_COMMANDS } = await import('../src/cli-commands/research.js')
@@ -128,7 +127,6 @@ describe('research commands', () => {
       location: { label: 'New York', city: 'New York', region: 'NY', country: 'US' },
     }))
   })
-
 
   it('accepts only market or property destinations and rejects template provenance missing its paired version', async () => {
     const run = RESEARCH_CLI_COMMANDS.find(command => command.path.join(' ') === 'research run')!

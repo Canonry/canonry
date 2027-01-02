@@ -5,15 +5,15 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, runs, gbpDailyMetrics, gbpKeywordImpressions, gbpLocations } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, gbpDailyMetrics, gbpKeywordImpressions, gbpLocations } from '@canonry/canonry-db'
 import { AppError, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import { googleRoutes } from '../src/google.js'
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbp-perf-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   let lastSyncCall: { runId: string; projectId: string; opts: unknown } | null = null
 

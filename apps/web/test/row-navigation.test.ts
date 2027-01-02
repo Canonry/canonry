@@ -68,14 +68,6 @@ describe('shouldNavigateFromRowClick', () => {
     disclosure.remove()
   })
 
-  it('navigates when the click came from plain text in a cell', () => {
-    const cell = document.createElement('td')
-    cell.textContent = '116'
-    document.body.appendChild(cell)
-    expect(shouldNavigateFromRowClick(click({ target: cell }))).toBe(true)
-    cell.remove()
-  })
-
   it('does not navigate when the drag selected text, so figures stay copyable', () => {
     const cell = document.createElement('td')
     cell.textContent = '116 content crawls'

@@ -56,57 +56,42 @@ function saveButton() {
   return screen.getByRole('button', { name: 'Save scan settings' }) as HTMLButtonElement
 }
 
-test('the heading carries its explanation in a sibling tooltip and the select offers every budget', () => {
-  renderSection(null)
+function expectSavedBudget(choice: string, custom?: string) {
+  expect(budgetSelect().value).toBe(choice)
+  const input = screen.queryByRole('spinbutton', { name: 'Custom page budget' }) as HTMLInputElement | null
+  expect(input?.value).toBe(custom)
+  expect(saveButton().disabled).toBe(true)
+  expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true)
+}
 
+test('an unset budget opens on Full site and a saved preset settles without a project refetch', async () => {
+  const { onSave } = renderSection(undefined)
+
+  expectSavedBudget('full')
   expect(screen.getByRole('heading', { level: 2, name: 'Agent Readiness audit scans' })).not.toBeNull()
   expect(within(section()).getByRole('button', { name: HELP })).not.toBeNull()
   const options = within(budgetSelect()).getAllByRole('option') as HTMLOptionElement[]
   expect(options.map(option => [option.value, option.textContent])).toEqual(OPTIONS)
-})
-
-test.each([
-  { saved: null, choice: 'full', custom: null },
-  // An unset field from the server is the full site, as the server formats it.
-  { saved: undefined, choice: 'full', custom: null },
-  { saved: 100, choice: '100', custom: null },
-  { saved: 2_500, choice: '2500', custom: null },
-  { saved: 10_000, choice: '10000', custom: null },
-  { saved: 750, choice: 'custom', custom: '750' },
-  { saved: 50_000, choice: 'custom', custom: '50000' },
-])('a saved budget of $saved shows as $choice', ({ saved, choice, custom }) => {
-  renderSection(saved)
-
-  expect(budgetSelect().value).toBe(choice)
-  const input = screen.queryByRole('spinbutton', { name: 'Custom page budget' }) as HTMLInputElement | null
-  expect(input?.value ?? null).toBe(custom)
-  // Nothing has changed yet, so there is nothing to save or cancel.
-  expect(saveButton().disabled).toBe(true)
-  expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true)
-})
-
-test('choosing a preset saves that number and the form settles on it', async () => {
-  const { onSave } = renderSection(null)
 
   fireEvent.change(budgetSelect(), { target: { value: '2500' } })
   expect(saveButton().disabled).toBe(false)
   fireEvent.click(saveButton())
 
-  await waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith({ siteAuditMaxPages: 2_500 }))
   expect((await screen.findByRole('status')).textContent).toBe('Scan settings saved.')
-  expect(budgetSelect().value).toBe('2500')
-  expect(saveButton().disabled).toBe(true)
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({ siteAuditMaxPages: 2_500 })
+  expectSavedBudget('2500')
 })
 
 test('choosing Full site saves null, which clears a saved budget', async () => {
   const { onSave } = renderSection(2_500)
+  expectSavedBudget('2500')
 
   fireEvent.change(budgetSelect(), { target: { value: 'full' } })
   fireEvent.click(saveButton())
 
-  await waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith({ siteAuditMaxPages: null }))
   await screen.findByRole('status')
-  expect(budgetSelect().value).toBe('full')
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({ siteAuditMaxPages: null })
+  expectSavedBudget('full')
 })
 
 test('a custom number must be a whole number from 1 to 50,000 before it can be saved', async () => {
@@ -156,20 +141,18 @@ test('a custom number equal to the saved budget is not a change, and one matchin
   fireEvent.click(saveButton())
   await waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith({ siteAuditMaxPages: 10_000 }))
   await screen.findByRole('status')
-  expect(budgetSelect().value).toBe('10000')
-  expect(screen.queryByRole('spinbutton', { name: 'Custom page budget' })).toBeNull()
+  expectSavedBudget('10000')
 })
 
 test('Cancel restores the saved budget', () => {
-  renderSection(750)
+  renderSection(50_000)
+  expectSavedBudget('custom', '50000')
 
   fireEvent.change(budgetSelect(), { target: { value: '100' } })
   expect(screen.queryByRole('spinbutton', { name: 'Custom page budget' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-  expect(budgetSelect().value).toBe('custom')
-  expect((screen.getByRole('spinbutton', { name: 'Custom page budget' }) as HTMLInputElement).value).toBe('750')
-  expect(saveButton().disabled).toBe(true)
+  expectSavedBudget('custom', '50000')
 })
 
 test('a background project refetch does not clobber an edit, and a new stored value shows once idle', () => {
@@ -181,7 +164,7 @@ test('a background project refetch does not clobber an edit, and a new stored va
 
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   rerender(100)
-  expect(budgetSelect().value).toBe('100')
+  expectSavedBudget('100')
 })
 
 test('the section is busy while saving and a refused save keeps the draft with the error', async () => {
@@ -203,59 +186,37 @@ test('the section is busy while saving and a refused save keeps the draft with t
   expect(saveButton().disabled).toBe(false)
 })
 
+// The same read-only view formats every budget. Exercise each access path
+// with a different saved value instead of crossing roles with every label.
 test.each([
-  { label: 'a viewer', account: { name: 'viewer', role: 'viewer' as const }, apiKey: undefined, managed: false },
-  { label: 'a read-only key', account: null, apiKey: { ...PROJECT_WRITER, readOnly: true }, managed: false },
-  { label: 'a project writer when Agent Readiness audit scans are managed', account: null, apiKey: PROJECT_WRITER, managed: true },
-])('$label reads the saved budget without a control to change it', ({ account, apiKey, managed }) => {
-  if (managed) window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
-  for (const [saved, text] of [
-    [null, 'Page budget: Full site (up to 50,000 pages)'],
-    [100, 'Page budget: 100 pages (quick look)'],
-    [2_500, 'Page budget: 2,500 pages'],
-    [750, 'Page budget: 750 pages'],
-    [1, 'Page budget: 1 page'],
-  ] as const) {
-    renderSection(saved, { account, apiKey })
-    expect(section().textContent).toBe(`Agent Readiness audit scans${text}`)
-    expect(screen.queryByRole('combobox')).toBeNull()
-    expect(screen.queryByRole('button', { name: /Save|Cancel/ })).toBeNull()
-    cleanup()
-  }
-})
-
-test.each([
-  { label: 'embed', config: { embed: { enabled: true } } },
-  { label: 'public demo', config: { demo: { enabled: true, readOnly: true, sampleData: true } } },
-])('the $label shows the saved budget and nothing editable', ({ config }) => {
-  window.__CANONRY_CONFIG__ = config
-  renderSection(10_000)
-
-  expect(section().textContent).toBe('Agent Readiness audit scans' + 'Page budget: 10,000 pages')
+  { label: 'a viewer', saved: 1, text: '1 page', account: { name: 'viewer', role: 'viewer' as const } },
+  { label: 'a read-only key', saved: 750, text: '750 pages', apiKey: { ...PROJECT_WRITER, readOnly: true } },
+  { label: 'a managed project writer', saved: 100, text: '100 pages (quick look)', apiKey: PROJECT_WRITER,
+    config: { dashboard: { managedRunKinds: ['site-audit' as const] } } },
+  { label: 'an embed', saved: 2_500, text: '2,500 pages', config: { embed: { enabled: true } } },
+  { label: 'a public demo', saved: 10_000, text: '10,000 pages', config: { demo: { enabled: true, readOnly: true, sampleData: true } } },
+])('$label reads the saved budget without a control to change it', ({ saved, text, config, account, apiKey }) => {
+  if (config) window.__CANONRY_CONFIG__ = config
+  renderSection(saved, { account, apiKey })
+  expect(section().textContent).toBe(`Agent Readiness audit scansPage budget: ${text}`)
   expect(screen.queryByRole('combobox')).toBeNull()
   expect(screen.queryByRole('spinbutton')).toBeNull()
   expect(screen.queryByRole('button', { name: /Save|Cancel/ })).toBeNull()
 })
 
 test.each([
-  { label: 'a project writer', account: null, apiKey: PROJECT_WRITER, managed: false },
+  { label: 'a project writer when only AI sweeps are managed', account: null, apiKey: PROJECT_WRITER, managed: false },
   { label: 'an administrator when Agent Readiness audit scans are managed', account: { name: 'admin', role: 'admin' as const }, apiKey: undefined, managed: true },
   { label: 'an install without accounts when Agent Readiness audit scans are managed', account: null, apiKey: undefined, managed: true },
 ])('$label can change the budget', async ({ account, apiKey, managed }) => {
-  if (managed) window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
+  window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: managed ? ['site-audit'] : ['answer-visibility'] } }
   const { onSave } = renderSection(null, { account, apiKey })
+  expectSavedBudget('full')
 
   fireEvent.change(budgetSelect(), { target: { value: '100' } })
   fireEvent.click(saveButton())
   await waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith({ siteAuditMaxPages: 100 }))
 })
-
-test('a managed answer-visibility deployment alone leaves a project writer able to change it', () => {
-  window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['answer-visibility'] } }
-  renderSection(null, { apiKey: PROJECT_WRITER })
-  expect(budgetSelect().value).toBe('full')
-})
-
 
 describe('sites scanned', () => {
   function renderSites(
@@ -273,8 +234,8 @@ describe('sites scanned', () => {
   const sites = () => screen.getByRole('group', { name: 'Sites scanned' })
   const tick = (name: string) => within(sites()).getByRole('checkbox', { name }) as HTMLInputElement
 
-  test('the main domain is always scanned and each owned domain is a tick, the saved ones ticked', () => {
-    renderSites({ canonicalDomain: 'example.com', ownedDomains: ['apartments.example.com', 'https://www.example.org/'], siteAuditDomains: ['apartments.example.com'] })
+  test('saves only changes to owned sites, normalizing their hosts and keeping the main domain checked', async () => {
+    const onSave = renderSites({ canonicalDomain: 'example.com', ownedDomains: ['apartments.example.com', 'https://www.example.org/'], siteAuditDomains: ['apartments.example.com'] })
 
     const main = tick('example.com')
     expect(main.checked).toBe(true)
@@ -285,10 +246,6 @@ describe('sites scanned', () => {
     expect(tick('example.org').checked).toBe(false)
     expect(within(sites()).getByText('Add a site you own under Project settings, Owned domains.')).not.toBeNull()
     expect(screen.getByText('One budget covers every site scanned.')).not.toBeNull()
-  })
-
-  test('saving a changed tick sends the sites with the budget; an unchanged one sends the budget alone', async () => {
-    const onSave = renderSites({ canonicalDomain: 'example.com', ownedDomains: ['apartments.example.com', 'example.org'], siteAuditDomains: ['apartments.example.com'] })
 
     expect(saveButton().disabled).toBe(true)
     fireEvent.click(tick('example.org'))

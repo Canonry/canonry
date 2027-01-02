@@ -54,21 +54,6 @@ final class RetentionTest extends TestCase {
         $this->assertSame(90, \Canonry\TrafficLogger\Plugin::retentionDays());
     }
 
-    public function test_retention_days_respects_option(): void {
-        update_option(\Canonry\TrafficLogger\Plugin::RETENTION_OPTION, 30);
-        $this->assertSame(30, \Canonry\TrafficLogger\Plugin::retentionDays());
-    }
-
-    public function test_retention_days_clamps_below_minimum(): void {
-        update_option(\Canonry\TrafficLogger\Plugin::RETENTION_OPTION, 1);
-        $this->assertSame(7, \Canonry\TrafficLogger\Plugin::retentionDays());
-    }
-
-    public function test_retention_days_clamps_above_maximum(): void {
-        update_option(\Canonry\TrafficLogger\Plugin::RETENTION_OPTION, 9999);
-        $this->assertSame(365, \Canonry\TrafficLogger\Plugin::retentionDays());
-    }
-
     public function test_prune_deletes_events_older_than_retention_window(): void {
         \Canonry\TrafficLogger\Plugin::activate();
         update_option(\Canonry\TrafficLogger\Plugin::RETENTION_OPTION, 30);

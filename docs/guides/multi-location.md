@@ -130,10 +130,10 @@ Other reads that take a location:
 | Muse | An approximate `user_location` on the `web_search` tool |
 | Gemini | A location clause added to the prompt text |
 | Local models | A location sentence added to the prompt text |
-| Exa, Cloro | Country only. City and region are not sent |
+| Exa, Cloro, DataForSEO | Country only. City and region are not sent |
 | OpenRouter, Parallel, ChatGPT (Browser) | Not sent |
 
-Canonry stores an answer with `location: null` when the location did not reach it in full: Exa, Cloro, Parallel and OpenRouter answers, and answers from the first four engines when they ran no search. In a sweep without a measurement plan, ChatGPT (Browser) answers keep the sweep's location label, so `locationApplied` counts them. Canonry does not send them the location: the answer follows the browser's own location.
+Canonry stores an answer with `location: null` when the location did not reach it in full: Exa, Cloro, DataForSEO, Parallel and OpenRouter answers, and answers from the first four engines when they ran no search. In a sweep without a measurement plan, ChatGPT (Browser) answers keep the sweep's location label, so `locationApplied` counts them. Canonry does not send them the location: the answer follows the browser's own location.
 
 Each provider decides how much a location changes its search. Read the [provider guides](../providers/README.md) for the exact request each adapter sends.
 

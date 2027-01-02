@@ -17,6 +17,7 @@ import {
   MEASUREMENT_PAGE_DEFAULT_LIMIT,
   MEASUREMENT_PLAN_V2_SCHEMA_VERSION,
   MEASUREMENT_OVERVIEW_DEFAULT_SORT,
+  integerInput,
   measurementOverviewQuerySchema,
   measurementOverviewResponseSchema,
   measurementOverviewSortSchema,
@@ -192,7 +193,7 @@ export function createMeasurementOverviewCache(
 function parseOverviewQuery(raw: Record<string, unknown>): MeasurementOverviewQuery {
   const candidate = {
     ...raw,
-    ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }),
+    ...(raw.limit === undefined ? {} : { limit: integerInput(raw.limit) }),
     ...(raw.compact === 'true' || raw.compact === 'false' ? { compact: raw.compact === 'true' } : {}),
   }
   const parsed = measurementOverviewQuerySchema.safeParse(candidate)

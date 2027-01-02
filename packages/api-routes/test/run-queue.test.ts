@@ -1,5 +1,6 @@
-import { describe, it, expect, onTestFinished } from 'vitest'
-import { createClient, migrate, projects, runs, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { describe, it, expect } from 'vitest'
+import { projects, runs, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import { eq } from 'drizzle-orm'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { queueRunIfProjectIdle, type QueueRunParams } from '../src/run-queue.js'
@@ -21,9 +22,7 @@ function seedProject(db: DatabaseClient, id: string, name: string) {
 }
 
 function projectDb() {
-  const db = createClient(':memory:')
-  onTestFinished(() => { db.$client.close() })
-  migrate(db)
+  const db = createSchemaFixture()
   seedProject(db, projectId, 'test-project')
   return db
 }

@@ -334,6 +334,8 @@ export const projectOverviewMentionCoverageSchema = z.object({
 export type ProjectOverviewMentionCoverageDto = z.output<typeof projectOverviewMentionCoverageSchema>
 
 export interface ProjectOverviewDto {
+  /** Next enabled, project-wide AI Visibility check. Older servers omit this field. */
+  nextVisibilityCheckAt?: string | null
   /** Frozen favorable scores retain separate branded and non-brand populations. */
   sentiment?: SentimentOverview
   /** Non-brand is the headline; branded and unknown retain separate denominators.
@@ -495,18 +497,20 @@ const projectOverviewHealthSchema = z.object({
   projectId: z.string(),
   runId: z.string().nullable(),
   overallCitedRate: fraction().nullable(),
-  overallMentionRate: fraction(),
+  overallMentionRate: fraction().nullable(),
   totalPairs: z.number().int().nonnegative(),
   citedPairs: z.number().int().nonnegative(),
   citationNotMeasuredPairs: z.number().int().nonnegative(),
+  excludedNoRetrievalPairs: z.number().int().nonnegative(),
   mentionedPairs: z.number().int().nonnegative(),
   providerBreakdown: z.record(z.string(), z.object({
     citedRate: fraction().nullable(),
-    mentionRate: fraction(),
+    mentionRate: fraction().nullable(),
     cited: z.number().int().nonnegative(),
     mentioned: z.number().int().nonnegative(),
     total: z.number().int().nonnegative(),
     citationNotMeasured: z.number().int().nonnegative(),
+    excludedNoRetrieval: z.number().int().nonnegative(),
   })),
   createdAt: z.string(),
   status: z.enum(['ready', 'no-data']),
@@ -620,6 +624,7 @@ export type ProjectOverviewWhatChangedDto = z.output<typeof projectOverviewWhatC
 
 /** Runtime and OpenAPI schema for the agent-first composite overview. */
 export const projectOverviewDtoSchema = z.object({
+  nextVisibilityCheckAt: z.string().datetime().nullable().optional(),
   sentiment: sentimentOverviewSchema.optional(),
   mentionCoverage: projectOverviewMentionCoverageSchema.optional(),
   project: projectDtoSchema,

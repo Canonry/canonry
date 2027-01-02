@@ -5,7 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { OnboardingTelemetryEvent } from '@canonry/canonry-contracts'
-import { apiKeys, auditLog, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import { telemetryRoutes } from '../src/telemetry.js'
@@ -111,8 +112,7 @@ describe('telemetry settings authorization', () => {
   async function buildAuthenticatedApp() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-telemetry-auth-'))
     dirs.push(dir)
-    const db = createClient(path.join(dir, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(dir, 'test.db'))
     let configuredEnabled = true
     const app = Fastify()
     await app.register(apiRoutes, {

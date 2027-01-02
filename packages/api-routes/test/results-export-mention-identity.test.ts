@@ -13,8 +13,9 @@ import {
   type SentimentOutcome,
   type VisibilityCompareDto,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs,
+ measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs,
   simpleMeasurementDefinitions, SentimentRepository, type DatabaseClient,
 } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
@@ -45,8 +46,7 @@ let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 
 beforeEach(async () => {
-  db = createClient(':memory:')
-  migrate(db)
+  db = createTestDatabase()
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()

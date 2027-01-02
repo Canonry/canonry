@@ -7,7 +7,9 @@ import {
   escapeRegExp,
   finalizeLocationTreatment,
   IncompleteAnswerError,
+  PromptRefusedError,
   ProviderKinds,
+  parseBasicCredential,
   resolveLocationTreatment,
   routeSelection,
   type AnswerServiceDescriptor,
@@ -62,6 +64,9 @@ function profileOf(descriptor: AnswerServiceDescriptor, providerName: string): A
 
 function configProblem(descriptor: AnswerServiceDescriptor, config: ProviderConfig): string | null {
   if (!config.apiKey?.trim()) return `Missing ${descriptor.displayName} API key`
+  if (descriptor.auth.scheme === 'basic' && !parseBasicCredential(config.apiKey)) {
+    return `${descriptor.displayName} needs its API login and password as login:password`
+  }
   if (config.baseUrl) return `${descriptor.displayName} uses a fixed endpoint; remove the base URL`
   return null
 }
@@ -143,7 +148,7 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
         events = [...error.events]
         ended = 'aborted'
         requestId = error.requestId
-        bytes = events.reduce((total, event) => total + event.data.length, 0)
+        bytes = error.bytes
       }
       parsed = enforceStreamCompletion(definition.parseEvents(events, { profile, headerRequestId: requestId, ended }), ended)
       raw = { events: events.map(event => ({ event: event.event, data: event.data })), ended }
@@ -162,6 +167,18 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
       throw new IncompleteAnswerError(incompleteMessage(descriptor, parsed), evidence, parsed.answerText, stored.raw, { resumable: false })
     }
     return rawQueryResult({ evidence, answerText: parsed.answerText ?? '', raw: stored.raw })
+  }
+
+  // A refused query is not a failure of the service (`isPromptRefusal`).
+  async function executeTrackedQuery(input: TrackedQueryInput, config: ProviderConfig): Promise<RawQueryResult> {
+    try {
+      return await execute(input, config)
+    } catch (error) {
+      if (error instanceof AnswerServiceHttpError && definition.isPromptRefusal?.(error.status)) {
+        throw new PromptRefusedError(error.message, { cause: error })
+      }
+      throw error
+    }
   }
 
   function normalize(raw: RawQueryResult): NormalizedQueryResult {
@@ -186,13 +203,15 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
       return { ok: true, verified: false, provider: config.provider, message: `${descriptor.displayName} key saved, not verified: the service documents no free key check.` }
     }
     try {
-      await requestKeyCheck(descriptor, { method: keyCheck.method, path: keyCheck.path }, {
+      const { body } = await requestKeyCheck(descriptor, { method: keyCheck.method, path: keyCheck.path }, {
         apiKey: config.apiKey ?? '',
         timeoutMs: 15_000,
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
         ...(options.sleep ? { sleep: options.sleep } : {}),
         ...(signal ? { signal } : {}),
-      })
+      }, definition.errorMessage)
+      const refused = definition.keyCheckProblem?.(body)
+      if (refused) return { ok: false, provider: config.provider, message: refused }
       return { ok: true, provider: config.provider, message: `${descriptor.displayName} connected` }
     } catch (error) {
       return { ok: false, provider: config.provider, message: error instanceof AnswerServiceHttpError ? error.message : describeError(error) }
@@ -236,7 +255,7 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
       return { ok: true, provider: config.provider, message: 'Configuration valid' }
     },
     healthcheck,
-    executeTrackedQuery: execute,
+    executeTrackedQuery,
     normalizeResult: normalize,
   }
   return connection

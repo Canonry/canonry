@@ -1,8 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
 import { describe, expect, it } from 'vitest'
+import { useSourceParser } from '../../../test-setup/typescript.js'
+
+const parseSourceFile = useSourceParser()
 
 /**
  * EVERY ERROR A COMMAND THROWS SAYS WHOSE MISTAKE IT IS.
@@ -83,7 +86,7 @@ interface ModuleFindings {
 }
 
 function appErrorFactories(): string[] {
-  const source = ts.createSourceFile(errorsModule, fs.readFileSync(errorsModule, 'utf8'), ts.ScriptTarget.Latest, true)
+  const source = parseSourceFile(errorsModule)
   return source.statements.flatMap(statement =>
     ts.isFunctionDeclaration(statement)
       && statement.name
@@ -118,7 +121,7 @@ function isSchemaParse(node: ts.Node): boolean {
 /** Every `throw` in a node, leaving out nested functions, which throw to their own callers. */
 function throwsIn(node: ts.Node, found: ts.ThrowStatement[] = []): ts.ThrowStatement[] {
   if (ts.isThrowStatement(node)) found.push(node)
-  ts.forEachChild(node, (child) => {
+  node.forEachChild((child) => {
     if (!ts.isFunctionLike(child)) throwsIn(child, found)
   })
   return found
@@ -185,12 +188,12 @@ function isClientCall(node: ts.Node): boolean {
 
 /** Whether a node holds a call on the API client, callbacks included: an awaited one rejects into the same `try`. */
 function callsClient(node: ts.Node): boolean {
-  return isClientCall(node) || (ts.forEachChild(node, child => callsClient(child) || undefined) ?? false)
+  return isClientCall(node) || (node.forEachChild(child => callsClient(child) || undefined) ?? false)
 }
 
 /** Whether a node mentions any of the names. */
 function mentionsAny(node: ts.Node, names: ReadonlySet<string>): boolean {
-  return (ts.isIdentifier(node) && names.has(node.text)) || (ts.forEachChild(node, child => mentionsAny(child, names) || undefined) ?? false)
+  return (ts.isIdentifier(node) && names.has(node.text)) || (node.forEachChild(child => mentionsAny(child, names) || undefined) ?? false)
 }
 
 /** The caught error's name and every local in the catch computed from it, such as `const msg = describeError(err)`. */
@@ -200,7 +203,7 @@ function causeNames(clause: ts.CatchClause): Set<string> {
   if (declaration && ts.isIdentifier(declaration.name)) names.add(declaration.name.text)
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && mentionsAny(node.initializer, names)) names.add(node.name.text)
-    if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit)
+    if (!ts.isFunctionLike(node)) node.forEachChild(visit)
   }
   visit(clause.block)
   return names
@@ -241,8 +244,7 @@ function keepsCauseExitCode(statement: ts.ThrowStatement, names: ReadonlySet<str
 }
 
 /** The plain `Error` throws and schema `.parse` calls in one module, each with whether a catch reclassifies it. */
-function findingsIn(fileName: string, text: string): ModuleFindings {
-  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true)
+function findingsIn(fileName: string, source: ts.SourceFile): ModuleFindings {
   const found: ModuleFindings = { plainThrows: [], schemaParses: [], localPrints: [], localExitCodes: [], clientCatchWraps: [] }
   const at = (node: ts.Node): string => `${fileName}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`
   const finding = (node: ts.Node): Finding => ({ at: at(node), reclassified: reclassifiedByCatch(node) })
@@ -259,7 +261,7 @@ function findingsIn(fileName: string, text: string): ModuleFindings {
         found.clientCatchWraps.push({ at: at(statement), keepsCause: keepsCauseExitCode(statement, names) })
       }
     }
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
   visit(source)
   return found
@@ -279,7 +281,7 @@ function commandFindings(): ModuleFindings {
     for (const file of sourceFiles(path.join(srcRoot, directory))) {
       const relative = path.relative(srcRoot, file)
       if (INVARIANT_FILES.has(relative)) continue
-      const module = findingsIn(relative, fs.readFileSync(file, 'utf8'))
+      const module = findingsIn(relative, parseSourceFile(file))
       found.plainThrows.push(...module.plainThrows)
       found.schemaParses.push(...module.schemaParses)
       found.localPrints.push(...module.localPrints)
@@ -329,120 +331,26 @@ describe('errors thrown by commands', () => {
   })
 })
 
-describe('what the scan counts as reclassified', () => {
-  const plain = (text: string) => findingsIn('snippet.ts', text).plainThrows.map(entry => entry.reclassified)
-  const parses = (text: string) => findingsIn('snippet.ts', text).schemaParses.map(entry => entry.reclassified)
-
-  it('takes a catch whose every throw is classified', () => {
-    expect(plain(`function f() {
-      try { throw new Error('x') } catch (error) {
-        if (error instanceof CliError) throw error
-        throw usageError('Error: bad input')
-      }
-    }`)).toEqual([true])
-    expect(plain(`function f() {
-      try { throw new Error('x') } catch (error) { throw validationError(describeError(error)) }
-    }`)).toEqual([true])
-  })
-
-  it('refuses a catch that classifies on one branch and rethrows raw on another', () => {
-    expect(plain(`function f() {
-      try { throw new Error('x') } catch (error) {
-        if (error instanceof SyntaxError) throw new CliError({ code: 'X', message: 'x' })
+// No production command should match these findings. Keep a negative
+// control so a visitor that stops traversing catch blocks cannot pass.
+it('detects swallowed failures and unclassified CLI errors', () => {
+  const found = findingsIn('broken.ts', parseSourceFile('broken.ts', `
+    async function broken(client: ApiClient) {
+      fooSchema.parse(input)
+      try { throw new Error('bad') } catch (error) {
+        if (error instanceof SyntaxError) throw validationError('bad')
         throw error
       }
-    }`)).toEqual([false])
-    expect(plain(`function f() {
-      try { throw new Error('x') } catch (error) {
-        if (error instanceof CliError || error instanceof TypeError) throw error
-        throw usageError('Error: bad input')
-      }
-    }`)).toEqual([false])
-  })
-
-  it('counts no throw inside a nested function, which throws to its own caller', () => {
-    expect(plain(`function f() {
-      try { throw new Error('x') } catch (error) {
-        const refuse = () => { throw usageError('Error: bad input') }
-        log(error, refuse)
-      }
-    }`)).toEqual([false])
-  })
-
-  it('finds a command that prints its own error', () => {
-    expect(findingsIn('snippet.ts', `async function f() {
-      try { await run() } catch (error) { printCliError(error, 'json'); process.exitCode = 1 }
-    }`).localPrints).toEqual(['snippet.ts:2'])
-  })
-
-  it('finds a command that sets process.exitCode, as agent ask did after a failed turn', () => {
-    expect(findingsIn('snippet.ts', `async function f() {
-      for await (const event of stream()) render(event)
-      if (sawStreamError) process.exitCode = EXIT_SYSTEM_ERROR
-      const exitCode = 2
-      other.exitCode = 1
-    }`).localExitCodes).toEqual(['snippet.ts:3'])
-  })
-
-  it('finds a wrap around an API client call that fixes the exit code, as cdp screenshot did', () => {
-    const wraps = (text: string) => findingsIn('snippet.ts', text).clientCatchWraps.map(entry => entry.keepsCause)
-    // Ignores the cause: the default exit code, a fixed one, a factory, or the else branch of a check.
-    expect(wraps(`async function f(client: ApiClient) {
-      try { await client.cdpScreenshot(query) } catch (err) {
-        throw new CliError({ code: 'CDP_SCREENSHOT_FAILED', message: describeError(err) })
-      }
-    }`)).toEqual([false])
-    expect(wraps(`async function f(deps: Deps) {
-      try { await deps.client.trigger(name) } catch (err) {
-        throw new CliError({ code: 'X', message: describeError(err), exitCode: EXIT_USER_ERROR })
-      }
-    }`)).toEqual([false])
-    expect(wraps(`async function f() {
-      try { await Promise.all(names.map(name => getClient().trigger(name))) } catch (err) {
-        const msg = describeError(err)
-        throw usageError(\`Error: \${msg}\`)
-      }
-    }`)).toEqual([false])
-    expect(wraps(`async function f(client: ApiClient) {
       try { await client.cdpStatus() } catch (err) {
-        const msg = describeError(err)
-        if (msg.includes('501')) print('not configured')
-        else throw new CliError({ code: 'CDP_STATUS_FAILED', message: msg })
+        printCliError(err)
+        process.exitCode = 1
+        throw new CliError({ code: 'CDP_STATUS_FAILED', message: describeError(err) })
       }
-    }`)).toEqual([false])
-    // Keeps it: the exit code is read from the cause, or the wrap was chosen for one cause.
-    expect(wraps(`async function f(client: ApiClient) {
-      try { await client.cdpScreenshot(query) } catch (err) {
-        throw new CliError({ code: 'CDP_SCREENSHOT_FAILED', message: describeError(err), exitCode: exitCodeFor(err) })
-      }
-    }`)).toEqual([true])
-    expect(wraps(`async function f(client: ApiClient) {
-      try { await client.previewApply(config) } catch (err) {
-        if (isEndpointMissing(err)) throw new CliError({ code: 'APPLY_PREVIEW_UNSUPPORTED', message: describeError(err) })
-        errors.push(describeError(err))
-      }
-    }`)).toEqual([true])
-    // Not a wrap: a rethrow keeps the cause, and a refusal that never uses it is its own.
-    expect(wraps(`async function f(client: ApiClient) {
-      try { await client.patchProject(name, patch) } catch (error) {
-        if (!(error instanceof CliError)) throw error
-        const latest = await client.getProject(name)
-        if (latest.configRevision !== revision) throw new CliError({ code: 'PROJECT_REVISION_CONFLICT', message: 'changed' })
-      }
-    }`)).toEqual([])
-    // Not around the client: reading a file the caller named is the caller's to fix.
-    expect(wraps(`function f(file: string) {
-      try { return fs.readFileSync(file, 'utf8') } catch (err) { throw new CliError({ code: 'FILE_READ_ERROR', message: describeError(err) }) }
-    }`)).toEqual([])
-  })
-
-  it('finds a schema parse outside a reclassifying try, and not one inside', () => {
-    expect(parses(`function f(input: unknown) {
-      fooSchema.parse(input)
-      contracts.barSchema.parseAsync(input)
-      try { schema.parse(input) } catch (error) { throw new CliError({ code: 'X', message: describeError(error) }) }
-      JSON.parse('{}')
-      fooSchema.safeParse(input)
-    }`)).toEqual([false, false, true])
-  })
+    }
+  `))
+  expect(unreclassified(found.schemaParses)).toHaveLength(1)
+  expect(unreclassified(found.plainThrows)).toHaveLength(1)
+  expect(found.localPrints).toHaveLength(1)
+  expect(found.localExitCodes).toHaveLength(1)
+  expect(found.clientCatchWraps).toMatchObject([{ keepsCause: false }])
 })

@@ -98,6 +98,21 @@ describe('answer service streams', () => {
     const incomplete = error as IncompleteAnswerError
     expect(incomplete.evidence.completion.status).toBe('partial')
     expect(incomplete.answerText).toBe('Acme is')
+    expect(incomplete.evidence.rawTruncated).toBe(false)
+
+    // Multibyte data can cross the byte cap even when its decoded length is small.
+    const chunk = new TextEncoder().encode(sse([['delta', { text: 'Acme is', context: '🚲'.repeat(MAX_STORED_RAW_BYTES / 4) }]]))
+    const interrupted = createFakeAnswerServiceAdapter({
+      fetchImpl: async () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(chunk) },
+        pull(controller) { controller.error(new Error('Interrupted after the first event')) },
+      }), { headers: { 'content-type': 'text/event-stream' } }),
+    })
+    await expect(routeOf(interrupted, 'stream').executeTrackedQuery(INPUT, config('stream'))).rejects.toMatchObject({
+      answerText: 'Acme is',
+      evidence: { completion: { status: 'partial' }, rawTruncated: true },
+      rawResponse: { truncated: true, originalBytes: chunk.byteLength },
+    })
   })
 })
 

@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import crypto from 'node:crypto'
-import { createClient, migrate, projects, gbpLocations, gbpReviewRatings, notifications, reviewWebhookDeliveries, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, gbpLocations, gbpReviewRatings, notifications, reviewWebhookDeliveries, type DatabaseClient } from '@canonry/canonry-db'
 import type { GbpReviewsAccess, ReviewDeliveryState, ReviewWebhookPayload } from '@canonry/canonry-contracts'
 import { GBP_REVIEWS_CHECK_BY_ID } from '../src/doctor/checks/gbp-reviews.js'
 import { ALL_CHECKS } from '../src/doctor/registry.js'
@@ -13,7 +11,6 @@ import type { GoogleConnectionStore } from '../src/google.js'
 const check = GBP_REVIEWS_CHECK_BY_ID['gbp.reviews.access']!
 const project: ProjectInfo = { id: 'p1', name: 'hotels', canonicalDomain: 'hotels.example.com', displayName: 'Hotels' }
 
-let tmpDir: string
 let db: DatabaseClient
 
 function seedLocation(opts: {
@@ -72,16 +69,14 @@ function ctx(overrides: Partial<DoctorContext> = {}): DoctorContext {
 }
 
 beforeEach(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-gbp-reviews-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: project.id, name: project.name, displayName: project.displayName, canonicalDomain: project.canonicalDomain,
     country: 'US', language: 'en', createdAt: now, updatedAt: now,
   }).run()
 })
-afterEach(() => { fs.rmSync(tmpDir, { recursive: true, force: true }) })
+afterEach(() => { db.$client.close() })
 
 describe('gbp.reviews.access', () => {
   it('is registered', () => {

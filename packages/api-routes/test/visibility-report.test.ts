@@ -1,10 +1,15 @@
+/// <reference lib="es2024.promise" />
+
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
+import type { Worker } from 'node:worker_threads'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   type AnswerMentionsResponse,
   snapshotListResponseSchema,
@@ -23,13 +28,12 @@ import {
   type VisibilityReportRate,
   type VisibilityReportResponse,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   competitors,
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -48,10 +52,9 @@ const SECOND = '2026-09-02T12:00:00.000Z'
 const THIRD = '2026-09-03T12:00:00.000Z'
 const READ_KEY = 'cnry_visibility_reader'
 
-let directory: string
+const projectId = crypto.randomUUID()
 let db: DatabaseClient
 let app: FastifyInstance
-let projectId: string
 
 function reportUrl(query = ''): string {
   return `/api/v1/projects/northstar/visibility-report${query ? `?${query}` : ''}`
@@ -228,12 +231,8 @@ function seedSimpleRun(
   }).run()
 }
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-visibility-report-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
-  projectId = crypto.randomUUID()
-  db.insert(projects).values({
+function seedProject(client: DatabaseClient) {
+  client.insert(projects).values({
     id: projectId,
     name: 'northstar',
     displayName: 'Northstar',
@@ -241,8 +240,8 @@ beforeEach(async () => {
     country: 'US', language: 'en',
     createdAt: FIRST, updatedAt: FIRST,
   }).run()
-  db.insert(competitors).values({ id: crypto.randomUUID(), projectId, domain: 'challenger.example', createdAt: FIRST }).run()
-  db.insert(apiKeys).values({
+  client.insert(competitors).values({ id: crypto.randomUUID(), projectId, domain: 'challenger.example', createdAt: FIRST }).run()
+  client.insert(apiKeys).values({
     id: crypto.randomUUID(),
     name: 'visibility reader',
     keyHash: hashApiKey(READ_KEY),
@@ -251,15 +250,207 @@ beforeEach(async () => {
     projectId,
     createdAt: FIRST,
   }).run()
+}
+
+let sharedDb: DatabaseClient
+const sharedApp = Fastify()
+beforeAll(async () => {
+  sharedDb = createTestDatabase()
+  seedProject(sharedDb)
+  sharedApp.register(apiRoutes, { db: sharedDb })
+  await sharedApp.ready()
+})
+beforeEach(() => {
+  db = sharedDb
+  app = sharedApp
+  sharedDb.$client.exec('SAVEPOINT report_case')
+})
+afterEach(() => { sharedDb.$client.exec('ROLLBACK TO report_case; RELEASE report_case') })
+afterAll(async () => {
+  await sharedApp.close()
+  sharedDb.$client.close()
+})
+
+// A worker must see committed rows on a separate connection. Give it its own
+// file and host so pending requests and reader lifetime remain isolated.
+function useWorkerDatabase() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-visibility-report-'))
+  const disk = createTestDatabase(path.join(directory, 'test.db'))
+  onTestFinished(async () => {
+    if (app !== sharedApp) await app.close()
+    disk.$client.close()
+    fs.rmSync(directory, { recursive: true, force: true })
+  })
+  seedProject(disk)
+  db = disk
+}
+
+it('isolates large reports, bounds admission and refreshes the read snapshot after a worker crash', async () => {
+  useWorkerDatabase()
   app = Fastify()
   app.register(apiRoutes, { db })
   await app.ready()
-})
+  const frozen = plan()
+  const versionId = seedVersion(1, frozen)
+  activate(versionId)
+  const pinned = seedAdvancedRun({ versionId, frozenPlan: frozen, createdAt: SECOND })
+  db.transaction(() => {
+    for (let i = 0; i < 70; i++) {
+      seedAdvancedRun({ versionId, frozenPlan: frozen, createdAt: new Date(Date.parse(FIRST) + i * 60_000).toISOString() })
+    }
+  })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
+  const logError = vi.spyOn(app.log, 'error')
+  // Terminate the actual reader before it can reply. Serving the request on
+  // the main thread instead would hide the crash and block unrelated work.
+  const crash = (worker: Worker) => { void worker.terminate() }
+  process.once('worker', crash)
+  try {
+    expect(await report(`runId=${pinned}`)).toMatchObject({ status: 500, body: { error: { code: 'INTERNAL_ERROR' } } })
+  } finally {
+    process.off('worker', crash)
+  }
+  expect(logError).toHaveBeenCalledWith(
+    expect.objectContaining({ reason: 'worker-exit', exitCode: expect.any(Number), projectId }),
+    'Visibility report worker unavailable',
+  )
+  logError.mockClear()
+
+  const selection = 'scope=property&scopeKey=harbor&queryClass=non-brand'
+  const results = await Promise.all(Array.from({ length: 18 }, () => report(selection)))
+  expect(results.filter(r => r.status === 429)).toEqual([
+    expect.objectContaining({ body: { error: { code: 'QUOTA_EXCEEDED', message: expect.any(String), details: { limit: 16 } } } }),
+  ])
+  expect(results.filter(r => r.status === 200)).toHaveLength(17)
+  expect(await report('scope=property&scopeKey=removed')).toMatchObject({
+    status: 400, body: { error: { code: 'VALIDATION_ERROR', details: { reason: 'retired-scope', kind: 'property', key: 'removed' } } },
+  })
+  const latest = seedAdvancedRun({ versionId, frozenPlan: frozen, createdAt: THIRD })
+  expect(await report(selection)).toMatchObject({
+    status: 200, body: { selection: { run: { id: latest } } },
+  })
+  expect(logError).not.toHaveBeenCalled()
+
+  // An unexpected worker exception must be logged server-side without leaking internals to the caller.
+  db.update(runs).set({
+    measurementManifest: {
+      schemaVersion: 1,
+      expectedSlots: [{ executionId: 'missing-exec', provider: 'openai', queryText: 'broken' }],
+    },
+  }).where(eq(runs.id, pinned)).run()
+  const corrupt = await report(`runId=${pinned}`)
+  expect(corrupt.status).toBe(500)
+  expect(corrupt.body).toEqual({
+    error: { code: 'INTERNAL_ERROR', message: 'Could not read the visibility report.' },
+  })
+  expect(logError).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId,
+      cause: expect.objectContaining({
+        name: 'Error',
+        message: expect.stringContaining('measurement manifest is corrupt'),
+        stack: expect.any(String),
+      }),
+    }),
+    'Visibility report worker read failed',
+  )
+}, 30_000)
+
+it('hijacks closed queued responses without sending an empty 200 and frees aborted TCP slots', async () => {
+  useWorkerDatabase()
+  const frozen = plan()
+  const versionId = seedVersion(1, frozen)
+  activate(versionId)
+  db.transaction(() => {
+    for (let i = 0; i < 70; i++) {
+      seedAdvancedRun({ versionId, frozenPlan: frozen, createdAt: new Date(Date.parse(FIRST) + i * 60_000).toISOString() })
+    }
+  })
+
+  const server = Fastify()
+  const logError = vi.spyOn(server.log, 'error')
+  const undefinedPayloads: number[] = []
+  let abortQueued: (() => void) | undefined
+  let closeStreamClient: (() => void) | undefined
+  const activeQueued = Promise.withResolvers<void>()
+  const streamClosedOnLiveSocket = Promise.withResolvers<void>()
+  const serverClosedAborted = Promise.withResolvers<void>()
+  server.addHook('onSend', async (_request, reply, payload) => {
+    if (payload === undefined) undefinedPayloads.push(reply.statusCode)
+    return payload
+  })
+  server.addHook('preHandler', async (request, reply) => {
+    if (request.headers['x-role'] === 'active') setImmediate(() => activeQueued.resolve())
+    if (request.headers['x-role'] === 'close-stream') {
+      // Simulate a response closing while the underlying socket stays live (e.g. HTTP/2 stream reset).
+      // Without reply.hijack(), Fastify sends an empty 200 (payload === undefined) through onSend.
+      setImmediate(() => {
+        reply.raw.emit('close')
+        setImmediate(() => streamClosedOnLiveSocket.resolve())
+      })
+    }
+    if (request.headers['x-role'] === 'aborted') {
+      reply.raw.once('close', () => serverClosedAborted.resolve())
+      setImmediate(() => abortQueued?.())
+    }
+  })
+  server.register(apiRoutes, { db })
+  await server.listen({ host: '127.0.0.1', port: 0 })
+  try {
+    const address = server.server.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+    const pathUrl = '/api/v1/projects/northstar/visibility-report?scope=property&scopeKey=harbor&queryClass=non-brand'
+    const get = (extraHeaders: Record<string, string> = {}) => new Promise<number>((resolve, reject) => {
+      const req = http.get({
+        host: '127.0.0.1', port, path: pathUrl,
+        headers: { authorization: `Bearer ${READ_KEY}`, ...extraHeaders },
+      }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode ?? 0))
+      })
+      req.on('error', reject)
+    })
+    const active = get({ 'x-role': 'active' })
+    await activeQueued.promise
+
+    // 1. Response stream closes while socket is still open: reply.hijack() must suppress empty 200 / onSend.
+    const streamReset = new Promise<void>((resolve) => {
+      const req = http.get({
+        host: '127.0.0.1', port, path: pathUrl,
+        headers: { authorization: `Bearer ${READ_KEY}`, 'x-role': 'close-stream' },
+      }, (res) => {
+        res.resume()
+        res.on('end', () => resolve())
+      })
+      closeStreamClient = () => req.destroy()
+      req.on('error', () => resolve())
+      req.on('close', () => resolve())
+    })
+    await streamClosedOnLiveSocket.promise
+    expect(undefinedPayloads).toEqual([])
+    closeStreamClient?.()
+    await streamReset
+
+    // 2. TCP client aborts while queued behind active: its waiting slot is released.
+    const aborted = new Promise<void>((resolve) => {
+      const req = http.get({
+        host: '127.0.0.1', port, path: pathUrl,
+        headers: { authorization: `Bearer ${READ_KEY}`, 'x-role': 'aborted' },
+      })
+      abortQueued = () => req.destroy()
+      req.on('error', () => resolve())
+      req.on('close', () => resolve())
+    })
+    await Promise.all([aborted, serverClosedAborted.promise])
+
+    const statuses = await Promise.all([active, ...Array.from({ length: 16 }, () => get())])
+    expect(statuses).toEqual(Array(17).fill(200))
+    expect(undefinedPayloads).toEqual([])
+    expect(logError).not.toHaveBeenCalled()
+  } finally {
+    await server.close()
+  }
+}, 30_000)
 
 async function snapshotHistory(suffix = '') {
   const response = await app.inject({
@@ -521,7 +712,7 @@ it('counts shared answers once and applies mention filters to the same frozen Pr
 })
 
 describe('visibility report route', () => {
-  it('keeps overview non-brand coverage separate from branded recall and ignores newer unfinished and probe sweeps', async () => {
+  it('keeps class summaries separate while counting all answers per engine on the latest eligible Simple sweep', async () => {
     const tracked = [
       { queryId: 'category-a', queryText: 'Best category service' },
       { queryId: 'category-b', queryText: 'Find a nearby service' },
@@ -544,7 +735,7 @@ describe('visibility report route', () => {
       db.insert(simpleMeasurementDefinitions).values({ runId: id, projectId, definition, checksum: crypto.createHash('sha256').update(canonicalSimpleMeasurementDefinitionJson(definition)).digest('hex'), capturedAt }).run()
       db.insert(querySnapshots).values(tracked.map(query => ({
         id: crypto.randomUUID(), runId: id, queryId: query.queryId, queryText: query.queryText, provider: 'openai', model: 'test-model',
-        citationState: 'not-cited', answerMentioned: id !== 'complete' || query.queryId === 'brand',
+        citationState: 'not-cited' as const, answerMentioned: id !== 'complete' || query.queryId === 'brand',
         answerText: id !== 'complete' || query.queryId === 'brand' ? 'Northstar is recommended.' : 'An alternative is recommended.',
         citedDomains: [], createdAt: capturedAt,
       }))).run()
@@ -559,6 +750,14 @@ describe('visibility report route', () => {
     // The old field remains byte-compatible for callers that still ask for it.
     expect(overview.scores.mention.value).toBe('33.3%')
     expect(overview.queryCounts).toMatchObject({ totalQueries: 3, mentionedQueries: 1 })
+
+    // One branded hit and two other answers, including the one past the page limit.
+    const all = await read<VisibilityReportResponse>('visibility-report', 'queryClass=all&limit=1')
+    expect(all.allQueryProviders).toEqual([{
+      provider: 'openai', queryCount: 3, answerCount: 3,
+      mentionCoverage: { numerator: 1, denominator: 3, rate: 1 / 3 },
+      citationCoverage: { numerator: 0, denominator: 3, rate: 0 },
+    }])
   })
 
   it('reports zero measured answers for saved Advanced assignments until their first sweep', async () => {
@@ -761,7 +960,7 @@ describe('visibility report route', () => {
       .toEqual({ id: spotCheck, explicit: true })
   })
 
-  it('still reads pre-plan planless sweeps in mode simple on a v2 project', async () => {
+  it('allows Simple mode on an Advanced project only while pre-plan history exists or a date window is explicit', async () => {
     seedSimpleRun('simple-before-plan', FIRST, true)
     const frozenPlan = plan()
     const version = seedVersion(1, frozenPlan)
@@ -789,14 +988,8 @@ describe('visibility report route', () => {
       expect(result.status).toBe(200)
       expect((result.body as VisibilityReportResponse).selection.run.id).toBe(advancedRun)
     }
-  })
 
-  it('refuses mode simple on a v2 project with no planless sweep instead of answering not measured', async () => {
-    const frozenPlan = plan()
-    const version = seedVersion(1, frozenPlan)
-    const advancedRun = seedAdvancedRun({ versionId: version, frozenPlan, createdAt: SECOND })
-    activate(version)
-
+    db.delete(runs).where(eq(runs.id, 'simple-before-plan')).run()
     const refused = await report('mode=simple&queryClass=non-brand')
     expect(refused.status).toBe(400)
     expect(refused.body).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
@@ -854,94 +1047,62 @@ describe('visibility report route', () => {
     expect(unknown.observedCompetitors).toEqual([{ name: 'Observed Alternative', answerCount: 1 }])
   })
 
-  it('treats an empty frozen Simple answer as a measured non-mention', async () => {
-    seedSimpleRun('simple-empty-answer', SECOND, true)
+  it('counts empty, wrong-subject and citation-only Simple answers as measured non-mentions', async () => {
+    seedSimpleRun('simple-empty-answer', FIRST, true)
+    seedSimpleRun('simple-namesake', SECOND, true)
+    seedSimpleRun('simple-chips', THIRD, true)
     db.update(querySnapshots).set({ answerText: '', answerMentioned: true })
       .where(eq(querySnapshots.runId, 'simple-empty-answer')).run()
-
-    const result = await report('mode=simple&runId=simple-empty-answer&queryClass=non-brand')
-    expect(result.status).toBe(200)
-    expect((result.body as VisibilityReportResponse).populations[0]!.summary.mentionCoverage)
-      .toEqual({ numerator: 0, denominator: 1, rate: 0 })
-  })
-
-  it('reads frozen Simple project and competitor mentions from the answer prose, not its citation chips', async () => {
+    // As the sentiment completion stores it: the name still matches the text.
+    db.update(querySnapshots).set({ answerMentioned: false, mentionIdentity: 'wrong-subject' })
+      .where(eq(querySnapshots.runId, 'simple-namesake')).run()
     // Shape of an OpenAI web-search answer: both brands appear only in the
     // inline source chips, which are citations.
-    seedSimpleRun('simple-chips', SECOND, true)
     db.update(querySnapshots).set({
       answerText: 'Rates start at $40 an hour. ([northstar.example](https://northstar.example/pricing?utm_source=chatgpt.com), [Challenger](https://challenger.example/rates?utm_source=chatgpt.com))',
       answerMentioned: true,
     }).where(eq(querySnapshots.runId, 'simple-chips')).run()
 
-    const result = await report('mode=simple&runId=simple-chips&queryClass=non-brand')
-    expect(result.status).toBe(200)
-    const population = (result.body as VisibilityReportResponse).populations[0]!
-    expect(population.summary.mentionCoverage).toEqual({ numerator: 0, denominator: 1, rate: 0 })
-    const challenger = population.competitors.find(row => row.domain === 'challenger.example')!
+    const body = await read<VisibilityReportResponse>('visibility-report', 'mode=simple&queryClass=non-brand')
+    const nonBrand = population(body, 'non-brand')
+    const miss = { numerator: 0, denominator: 1, rate: 0 }
+    expect(nonBrand.trend.map(point => [point.runId, point.mentionCoverage])).toEqual([
+      ['simple-empty-answer', miss], ['simple-namesake', miss], ['simple-chips', miss],
+    ])
+    expect(nonBrand.summary.mentionCoverage).toEqual(miss)
+    const challenger = nonBrand.competitors.find(row => row.domain === 'challenger.example')!
     expect(challenger.mentionCoverage).toEqual({ numerator: 0, denominator: 1, rate: 0 })
     expect(challenger.citationCoverage).toEqual({ numerator: 1, denominator: 1, rate: 1 })
   })
 
-  it('does not count a frozen Simple name match that sentiment judged wrong-subject', async () => {
-    // As the sentiment completion stores it: the name still matches the text.
-    seedSimpleRun('simple-namesake', SECOND, true)
-    db.update(querySnapshots).set({ answerMentioned: false, mentionIdentity: 'wrong-subject' })
-      .where(eq(querySnapshots.runId, 'simple-namesake')).run()
+  it('keeps a Simple series comparable across alias changes until its model changes', async () => {
+    const aliases = ['Northstar']
+    const competitor = { domain: 'challenger.example', label: 'Challenger', aliases: ['Challenger', 'Challenger Labs'] }
+    seedSimpleRun('first', FIRST, true)
+    seedSimpleRun('repeat', SECOND, true)
+    seedSimpleRun('qualified', THIRD, true, 'simple-pin', aliases)
+    seedSimpleRun('auto-name', '2026-09-04T12:00:00.000Z', true, 'simple-pin', aliases, competitor)
+    const stored = new Map(db.select().from(simpleMeasurementDefinitions).all().map(row => [row.runId, row.definition]))
+    expect(stored.get('repeat')!.identity.qualifiedAliases).toBeUndefined()
+    expect(stored.get('qualified')!.identity.qualifiedAliases).toEqual(['Northstar'])
+    expect(stored.get('qualified')!.competitors?.[0]?.aliases).toEqual(['Challenger'])
+    expect(stored.get('auto-name')!.competitors?.[0]?.aliases).toEqual(['Challenger', 'Challenger Labs'])
 
-    const result = await report('mode=simple&runId=simple-namesake&queryClass=non-brand')
-    expect(result.status).toBe(200)
-    expect((result.body as VisibilityReportResponse).populations[0]!.summary.mentionCoverage)
-      .toEqual({ numerator: 0, denominator: 1, rate: 0 })
-  })
-
-  it('compares semantically identical frozen simple captures and breaks only at a requested-model change', async () => {
-    seedSimpleRun('simple-first', FIRST, true)
-    seedSimpleRun('simple-second', SECOND, true)
-    seedSimpleRun('simple-model-change', THIRD, true, 'simple-pin-v2')
-
-    const result = await report('mode=simple&queryClass=non-brand')
-    expect(result.status).toBe(200)
-    const trend = (result.body as VisibilityReportResponse).populations[0]!.trend
-    expect(trend.map(point => point.continuity)).toEqual([
-      { state: 'first', comparedRunId: null },
-      { state: 'comparable', comparedRunId: 'simple-first' },
-      { state: 'model-changed', comparedRunId: 'simple-second' },
+    const body = await read<VisibilityReportResponse>('visibility-report', 'mode=simple&queryClass=non-brand')
+    const nonBrand = population(body, 'non-brand')
+    expect(nonBrand.trend.map(point => [point.runId, point.continuity])).toEqual([
+      ['first', { state: 'first', comparedRunId: null }],
+      ['repeat', { state: 'comparable', comparedRunId: 'first' }],
+      ['qualified', { state: 'comparable', comparedRunId: 'repeat' }],
+      ['auto-name', { state: 'comparable', comparedRunId: 'qualified' }],
     ])
-  })
+    expect(nonBrand.comparison).toMatchObject({ state: 'available', previousRun: { id: 'qualified' } })
 
-  it('keeps simple captures that differ only in their sentiment-only qualified aliases on one definition', async () => {
-    seedSimpleRun('simple-first', FIRST, true)
-    seedSimpleRun('simple-qualified', SECOND, true, 'simple-pin', ['Northstar'])
-    const stored = db.select().from(simpleMeasurementDefinitions).all()
-    expect(stored.map(row => row.definition.identity.qualifiedAliases)).toEqual([undefined, ['Northstar']])
-
-    const result = await report('mode=simple&queryClass=non-brand')
-    expect(result.status).toBe(200)
-    const population = (result.body as VisibilityReportResponse).populations[0]!
-    expect(population.trend.map(point => point.continuity)).toEqual([
-      { state: 'first', comparedRunId: null },
-      { state: 'comparable', comparedRunId: 'simple-first' },
-    ])
-    expect(population.trend.map(point => point.runId)).toEqual(['simple-first', 'simple-qualified'])
-  })
-
-  it('compares sweeps whose frozen competitors differ only in their names, as auto-detected names do after each sweep', async () => {
-    seedSimpleRun('simple-first', FIRST, true)
-    seedSimpleRun('simple-auto-name', SECOND, true, 'simple-pin', undefined, {
-      domain: 'challenger.example', label: 'Challenger', aliases: ['Challenger', 'Challenger Labs'],
-    })
-    const stored = db.select().from(simpleMeasurementDefinitions).all()
-    expect(stored.map(row => row.definition.competitors?.[0]?.aliases)).toEqual([['Challenger'], ['Challenger', 'Challenger Labs']])
-
-    const result = await report('mode=simple&queryClass=non-brand')
-    expect(result.status).toBe(200)
-    const population = (result.body as VisibilityReportResponse).populations[0]!
-    expect(population.trend.map(point => point.continuity)).toEqual([
-      { state: 'first', comparedRunId: null },
-      { state: 'comparable', comparedRunId: 'simple-first' },
-    ])
-    expect(population.comparison).toMatchObject({ state: 'available', previousRun: { id: 'simple-first' } })
+    seedSimpleRun('new-model', '2026-09-05T12:00:00.000Z', true, 'simple-pin-v2', aliases, competitor)
+    const changed = await read<VisibilityReportResponse>('visibility-report', 'mode=simple&queryClass=non-brand')
+    const latest = population(changed, 'non-brand')
+    expect(latest.trend.at(-1)?.continuity).toEqual({ state: 'model-changed', comparedRunId: 'auto-name' })
+    expect(latest.comparison).toMatchObject({ state: 'unavailable', reason: 'model-changed' })
   })
 
   it('rejects malformed selection cursors and missing scope keys, while a scoped read-only key can read only its own project', async () => {
@@ -1005,9 +1166,16 @@ describe('visibility report hierarchy scopes', () => {
     expect(body.populations[0]!.summary).toEqual((before.body as VisibilityReportResponse).populations[0]!.summary)
     expect(body.scopeOptions.find(scope => scope.id === 'submarket')?.parentGroupIds).toEqual(['metro'])
 
-    const historical = await report('revision=1&scope=group&scopeKey=submarket&queryClass=non-brand')
+    const submarket = 'scope=group&scopeKey=submarket&queryClass=non-brand'
+    const historical = await report(`revision=1&limit=1&${submarket}`)
     expect(historical.status).toBe(200)
     expect((historical.body as VisibilityReportResponse).scopeOptions.find(scope => scope.id === 'submarket')?.parentGroupIds).toBeUndefined()
+
+    const rounded = await report(`revision=1.00000000000000001&limit=1.00000000000000001&${submarket}`)
+    expect(rounded).toMatchObject({
+      status: 400,
+      body: { error: { code: 'VALIDATION_ERROR', details: { issues: [{ path: ['revision'] }, { path: ['limit'] }] } } },
+    })
   })
 
   it('returns explicit frozen group parents and every property membership without inferred hierarchy', async () => {
@@ -1246,17 +1414,17 @@ describe('visibility report citation coverage with incomplete source capture', (
     // none of this row's Properties.
     expect(market.queries.items.find(row => row.provider === 'gemini')!.uncheckedSources)
       .toEqual({ answers: 1, citedAnswers: 0, citedTargetKeys: [] })
+
+    await checkMeasurementReads(nonBrand.summary.outcomes)
   })
 
-  it('reports the same checked rate on the Advanced overview, portfolio and changes reads', async () => {
-    seedCaptureSeries()
+  async function checkMeasurementReads(outcomes: VisibilityReportResponse['populations'][number]['summary']['outcomes']) {
     const checked = { state: 'available', value: 0.5, numerator: 1, denominator: 2, unchecked: 1 }
     const baysideChecked = { state: 'available', value: 0, numerator: 0, denominator: 2, unchecked: 1 }
-    const report = population(await read<VisibilityReportResponse>('visibility-report', 'queryClass=non-brand'), 'non-brand')
 
     const overview = await read<MeasurementOverviewResponse>('measurement-overview', 'scope=all&queryClass=non-brand')
     expect(overview.metrics.citationCoverage).toEqual(checked)
-    expect(overview.outcomes).toEqual(report.summary.outcomes)
+    expect(overview.outcomes).toEqual(outcomes)
     const harbor = overview.properties.items.find(row => row.targetKey === 'harbor')!
     expect(harbor.citationCoverage).toEqual(checked)
     expect(overview.properties.items.find(row => row.targetKey === 'bayside')!.citationCoverage).toEqual(baysideChecked)
@@ -1288,7 +1456,7 @@ describe('visibility report citation coverage with incomplete source capture', (
       denominatorChanged: true,
       citationCoverage: { state: 'available', current: checked },
     })
-  })
+  }
 
   it('never lets a link captured only on an unchecked answer decide a Property outcome, on either surface', async () => {
     const frozenPlan = capturePlan()
@@ -1407,21 +1575,17 @@ describe('visibility report multi-location Simple sweeps', () => {
     db.insert(simpleMeasurementDefinitions).values({ runId: id, projectId, definition, checksum: crypto.createHash('sha256').update(canonicalSimpleMeasurementDefinitionJson(definition)).digest('hex'), capturedAt }).run()
     db.insert(querySnapshots).values(TRACKED.map(query => ({
       id: crypto.randomUUID(), runId: id, queryId: query.queryId, queryText: query.queryText, provider: 'openai', model: 'test-model',
-      citationState: 'not-cited', answerMentioned: mentioned.includes(query.queryId),
+      citationState: 'not-cited' as const, answerMentioned: mentioned.includes(query.queryId),
       answerText: mentioned.includes(query.queryId) ? 'Northstar is recommended.' : 'An alternative is recommended.',
       citedDomains: [], location: location.label, createdAt: capturedAt,
     }))).run()
   }
 
-  function seedTwoSweeps(): void {
+  it('partitions each sweep by location and retains the last measured sweep when a location is skipped', async () => {
     seedLocationRun('sweep1-berlin', FIRST, BERLIN, [])
     seedLocationRun('sweep1-munich', FIRST, MUNICH, ['category-a'])
     seedLocationRun('sweep2-berlin', SECOND, BERLIN, ['category-a'])
     seedLocationRun('sweep2-munich', SECOND, MUNICH, ['category-a', 'category-b'])
-  }
-
-  it('reads an all-locations sweep as one result and compares it with the sweep before it, not a sibling', async () => {
-    seedTwoSweeps()
     const whole = await read<VisibilityReportResponse>('visibility-report', 'queryClass=non-brand')
     expect(whole.selection.run.id).toBe('sweep2-munich')
     // Berlin 1 of 2 plus Munich 2 of 2: one sweep of two locations, two queries, four answers.
@@ -1438,10 +1602,7 @@ describe('visibility report multi-location Simple sweeps', () => {
     expect(overview.mentionCoverage?.populations.find(row => row.queryClass === 'non-brand')).toMatchObject({
       queryCount: 2, answerCount: 4, mentionCoverage: { numerator: 3, denominator: 4, rate: 0.75 },
     })
-  })
 
-  it('reads one location from its own runs, whichever sibling has the newest id', async () => {
-    seedTwoSweeps()
     const berlin = await read<VisibilityReportResponse>('visibility-report', 'queryClass=non-brand&location=Berlin')
     expect(berlin.selection.run.id).toBe('sweep2-berlin')
     expect(population(berlin, 'non-brand').summary).toMatchObject({ queryCount: 2, answerCount: 2, mentionCoverage: { numerator: 1, denominator: 2, rate: 0.5 } })
@@ -1452,16 +1613,16 @@ describe('visibility report multi-location Simple sweeps', () => {
     })
     const munich = await read<VisibilityReportResponse>('visibility-report', 'queryClass=non-brand&location=Munich')
     expect(population(munich, 'non-brand').summary).toMatchObject({ mentionCoverage: { numerator: 2, denominator: 2, rate: 1 } })
-  })
+    const parts = [berlin, munich].map(report => population(report, 'non-brand').summary.mentionCoverage)
+    expect(population(whole, 'non-brand').summary.mentionCoverage.numerator)
+      .toBe(parts.reduce((sum, part) => sum + part.numerator!, 0))
 
-  it('keeps the latest sweep that measured a location when a newer sweep skipped it', async () => {
-    seedTwoSweeps()
     seedLocationRun('sweep3-berlin', THIRD, BERLIN, ['category-a', 'category-b'])
-    const munich = await read<VisibilityReportResponse>('visibility-report', 'queryClass=non-brand&location=Munich')
-    expect(munich.selection.run.id).toBe('sweep2-munich')
-    expect(population(munich, 'non-brand').summary).toMatchObject({ answerCount: 2, mentionCoverage: { numerator: 2, denominator: 2, rate: 1 } })
-    const overview = await read<ProjectOverviewDto>('overview', 'location=Munich')
-    expect(overview.mentionCoverage?.populations.find(row => row.queryClass === 'non-brand')).toMatchObject({
+    const stillMunich = await read<VisibilityReportResponse>('visibility-report', 'queryClass=non-brand&location=Munich')
+    expect(stillMunich.selection.run.id).toBe('sweep2-munich')
+    expect(population(stillMunich, 'non-brand').summary).toMatchObject({ answerCount: 2, mentionCoverage: { numerator: 2, denominator: 2, rate: 1 } })
+    const scoped = await read<ProjectOverviewDto>('overview', 'location=Munich')
+    expect(scoped.mentionCoverage?.populations.find(row => row.queryClass === 'non-brand')).toMatchObject({
       answerCount: 2, mentionCoverage: { numerator: 2, denominator: 2, rate: 1 },
     })
     // Unfiltered, the newest sweep is the Berlin-only one.

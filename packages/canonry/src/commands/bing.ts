@@ -1,5 +1,6 @@
-import type { BingSearchComparisonDto, BingSubmitResultDto, BingTrafficResponseDto, RunDetailDto } from '@canonry/canonry-contracts'
-import { describeError, formatPercent, formatRunErrorOneLine, shellQuote } from '@canonry/canonry-contracts'
+import type { BingSearchComparisonDto, BingSubmitResultDto, BingTrafficResponseDto, BingUrlInspectionDto, RunDetailDto } from '@canonry/canonry-contracts'
+import { BingApps, BingAuthMethods, describeError, formatPercent, formatRunErrorOneLine, localBlockLabel, shellQuote } from '@canonry/canonry-contracts'
+import { BING_OAUTH_AUTHORIZE_URL } from '@canonry/canonry-integration-bing'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { type ApiClient, createApiClient } from '../client.js'
 import { type CliExitCode, CliError, errorCodeFor, exitCodeFor, isMachineFormat, mostSevereExitCode, usageError } from '../cli-error.js'
@@ -40,10 +41,12 @@ async function waitForRunStatus(
 
     if (config.failureStatuses.includes(current.status)) {
       process.stderr.write('\n')
+      // The run says why it failed and what to do, such as signing in to Bing again.
+      const message = [config.failureMessage, current.error && formatRunErrorOneLine(current.error)].filter(Boolean).join(' ')
       throw new CliError({
         code: config.failureCode,
-        message: config.failureMessage,
-        displayMessage: config.failureMessage,
+        message,
+        displayMessage: message,
         details: { runId, status: current.status, ...(config.details ?? {}) },
       })
     }
@@ -58,19 +61,40 @@ async function waitForRunStatus(
   })
 }
 
-export async function bingConnect(project: string, opts?: { apiKey?: string; useSavedKey?: boolean; format?: string }): Promise<void> {
+/** A person has to finish this in a browser, so it ends with the address to open. */
+async function startBingSignIn(project: string, format?: string): Promise<void> {
+  const { authUrl, redirectUri } = await getClient().bingSignIn(project)
+  if (isMachineFormat(format)) {
+    printJson({ project, authUrl, redirectUri })
+    return
+  }
+
+  console.log('\nOpen this URL in your browser to sign in to Bing Webmaster Tools:\n')
+  console.log(`  ${authUrl}\n`)
+  console.log(`Redirect URI: ${redirectUri}`)
+  // Your own OAuth client sends the browser straight to Bing. Canonry's goes through its sign-in service first.
+  console.log(new URL(authUrl).origin === new URL(BING_OAUTH_AUTHORIZE_URL).origin
+    ? '(The OAuth client in Bing Webmaster Tools must have exactly this Redirect URI)\n'
+    : '(Canonry\'s own Bing app, read-only. There is nothing to set up in Bing.)\n')
+  console.log(`After you sign in, run \`canonry bing status ${shellQuote(project)}\` to see the selected site.`)
+}
+
+export async function bingConnect(project: string, opts?: { apiKey?: string; useSavedKey?: boolean; signIn?: boolean; format?: string }): Promise<void> {
   const apiKey = opts?.apiKey
-  if (apiKey && opts?.useSavedKey) throw usageError('Pass only one of --api-key and --use-saved-key.')
-  if (!apiKey && !opts?.useSavedKey) {
+  if ([apiKey, opts?.useSavedKey, opts?.signIn].filter(Boolean).length > 1) {
+    throw usageError('Pass only one of --api-key, --use-saved-key and --sign-in.')
+  }
+  if (!apiKey && !opts?.useSavedKey && !opts?.signIn) {
     throw new CliError({
       code: 'BING_API_KEY_REQUIRED',
-      message: 'Pass --api-key <key> or --use-saved-key.',
-      displayMessage: 'Error: Pass --api-key <key> or --use-saved-key.',
+      message: 'Pass --api-key <key>, --use-saved-key or --sign-in.',
+      displayMessage: 'Error: Pass --api-key <key>, --use-saved-key or --sign-in.',
       details: {
         project,
       },
     })
   }
+  if (opts.signIn) return startBingSignIn(project, opts.format)
 
   const client = getClient()
   const result = await client.bingConnect(project, apiKey ? { apiKey } : { useSavedKey: true })
@@ -117,12 +141,13 @@ export async function bingStatus(project: string, format?: string): Promise<void
 
   if (!result.connected) {
     console.log(`No Bing connection for project "${project}".`)
-    console.log(`Run "canonry bing connect ${shellQuote(project)} --api-key <key>" to connect.`)
+    console.log(`Run "canonry bing connect ${shellQuote(project)} --sign-in" or "canonry bing connect ${shellQuote(project)} --api-key <key>" to connect.`)
     return
   }
 
   console.log(`Bing Webmaster Tools for "${project}":\n`)
   console.log(`  Site URL:     ${result.siteUrl ?? '(not set)'}`)
+  if (result.authMethod) console.log(`  Method:       ${result.authMethod === BingAuthMethods.oauth ? (result.bingApp === BingApps.canonry ? 'built-in sign-in, read-only' : 'sign-in') : 'API key'}`)
   console.log(`  Connected:    ${result.createdAt}`)
   console.log(`  Updated:      ${result.updatedAt}`)
 }
@@ -292,14 +317,7 @@ export async function bingInspections(project: string, opts: { url?: string; for
   const params: Record<string, string> = {}
   if (opts.url) params.url = opts.url
 
-  const rows = await client.bingInspections(project, Object.keys(params).length > 0 ? params : undefined) as Array<{
-    id: string
-    url: string
-    httpCode: number | null
-    inIndex: boolean | null
-    lastCrawledDate: string | null
-    inspectedAt: string
-  }>
+  const rows = await client.bingInspections(project, Object.keys(params).length > 0 ? params : undefined) as BingUrlInspectionDto[]
 
   if (opts.format === 'json') {
     printJson(rows)
@@ -316,13 +334,13 @@ export async function bingInspections(project: string, opts: { url?: string; for
 
   console.log(`Bing URL inspection history (${rows.length} records):\n`)
   const urlWidth = Math.min(50, Math.max(10, ...rows.map((r) => r.url.length)))
-  console.log(`  ${'URL'.padEnd(urlWidth)}  ${'INDEXED'.padEnd(9)}${'HTTP'.padEnd(6)}${'INSPECTED'.padEnd(22)}`)
-  console.log(`  ${'─'.repeat(urlWidth)}  ${'─'.repeat(9)}${'─'.repeat(6)}${'─'.repeat(22)}`)
+  console.log(`  ${'URL'.padEnd(urlWidth)}  ${'INDEXED'.padEnd(9)}${'HTTP'.padEnd(6)}${'BLOCKED'.padEnd(9)}${'INSPECTED'.padEnd(22)}`)
+  console.log(`  ${'─'.repeat(urlWidth)}  ${'─'.repeat(9)}${'─'.repeat(6)}${'─'.repeat(9)}${'─'.repeat(22)}`)
   for (const row of rows) {
     const url = row.url.length > urlWidth ? row.url.slice(0, urlWidth - 3) + '...' : row.url
     const indexed = row.inIndex === true ? 'Yes' : row.inIndex === false ? 'No' : '?'
     console.log(
-      `  ${url.padEnd(urlWidth)}  ${indexed.padEnd(9)}${String(row.httpCode ?? '?').padEnd(6)}${row.inspectedAt}`,
+      `  ${url.padEnd(urlWidth)}  ${indexed.padEnd(9)}${String(row.httpCode ?? '?').padEnd(6)}${localBlockLabel(row.localBlocked ?? null, row.localBlockReason ?? null).padEnd(9)}${row.inspectedAt}`,
     )
   }
 }
@@ -804,7 +822,7 @@ export async function bingSite(project: string, opts: { kind?: string; format?: 
   }
   console.log(`Bing site settings (as of ${result.syncedAt}):\n`)
   for (const snap of result.snapshots) {
-    const state = snap.status === 'ok' ? describeSnapshot(snap.kind, snap.payload) : snap.status === 'unauthorized' ? 'not readable with this key (owner-only)' : `could not be read: ${snap.error ?? 'unknown error'}`
+    const state = snap.status === 'ok' ? describeSnapshot(snap.kind, snap.payload) : snap.status === 'unauthorized' ? 'not readable with this account (owner-only)' : `could not be read: ${snap.error ?? 'unknown error'}`
     console.log(`  ${pad(snap.kind, 27)}${state}`)
     if (snap.status === 'ok' && Array.isArray(snap.payload)) {
       for (const item of snap.payload.slice(0, 10)) console.log(`    ${JSON.stringify(item)}`)
@@ -913,6 +931,27 @@ export async function bingLinks(project: string, opts: { url?: string; page?: nu
   console.log(opts.url ? `External pages linking to ${opts.url} (page ${result.page + 1} of ${result.totalPages}):\n` : `Pages with inbound links (page ${result.page + 1} of ${result.totalPages}):\n`)
   for (const row of result.rows) {
     console.log(opts.url ? `  ${row.url}${row.anchorText ? `  "${row.anchorText}"` : ''}` : `  ${pad(row.url, 70)}${row.count ?? '-'}`)
+  }
+}
+
+export async function bingLinkHistory(project: string, opts: { params: Record<string, string>; format?: string }): Promise<void> {
+  const result = await getClient().bingLinkHistory(project, opts.params)
+  if (printFormatted(opts.format, result, result.links.map((row) => ({ project, ...row })))) return
+  if (!result.syncedAt) {
+    console.log(`No Bing links stored yet. Run "canonry bing sync ${shellQuote(project)}" first.`)
+    return
+  }
+  console.log(`${result.live} live and ${result.lost} lost links to ${result.linkedPages} pages, since ${result.firstSyncedAt!.slice(0, 10)} (read ${result.syncedAt.slice(0, 10)}).`)
+  if (result.waitingPages > 0) console.log(`The full list is still missing for ${result.waitingPages} of these pages. Later syncs try again.`)
+  if (result.live + result.lost === 0) {
+    console.log('Bing lists no links. It often returns none for smaller sites.')
+    return
+  }
+  for (const { month, gained, lost } of result.months) console.log(`  ${month}  +${gained}  -${lost}`)
+  console.log(`\nShowing ${result.links.length} of ${result.total}:\n`)
+  for (const row of result.links) {
+    const change = row.lostAt ? `lost ${row.lostAt.slice(0, 10)}` : row.firstSeenAt ? `new ${row.firstSeenAt.slice(0, 10)}` : 'from the start'
+    console.log(`  ${pad(change, 17)}${row.sourceUrl} -> ${row.url}${row.anchorText ? `  "${row.anchorText}"` : ''}`)
   }
 }
 

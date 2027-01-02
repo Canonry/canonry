@@ -44,6 +44,16 @@ function fixture() {
   return { root, web, write, env, run, build, bundle }
 }
 
+test('incremental typecheck state leaves the bundle cached, while TypeScript configuration changes invalidate it', () => {
+  const f = fixture()
+  f.write('apps/web/tsconfig.json', '{"compilerOptions":{"strict":true}}')
+  f.build()
+  f.write('apps/web/tsconfig.tsbuildinfo', '{"version":"7.1.2"}')
+  expect(f.build()).toContain('(cached)')
+  f.write('apps/web/tsconfig.json', '{"compilerOptions":{"strict":true,"useDefineForClassFields":false}}')
+  expect(f.build()).not.toContain('(cached)')
+}, 30_000)
+
 test('interpolated environment changes invalidate the build without changing .env bytes', () => {
   const f = fixture()
   f.write('apps/web/.env', 'VITE_API_KEY=${CANONRY_BUILD_TEST_VALUE}\n')

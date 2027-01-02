@@ -5,8 +5,9 @@ import {
   buildSimpleMeasurementDefinition, canonicalMeasurementPlanV2Json, createSentimentEvaluationDefinition, sentimentClassifierInputSchema,
   sentimentComparisonSchema, sentimentSummarySchema, type SentimentClassifierOutput,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, createClient, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs,
+  apiKeys, measurementPlanVersions, projects, queries, querySnapshots, runs,
   sentimentAttempts, sentimentJobs, simpleMeasurementDefinitions, users, SentimentRepository, type DatabaseClient,
 } from '@canonry/canonry-db'
 import { apiRoutes, createUserSession, USER_SESSION_COOKIE_NAME } from '../src/index.js'
@@ -26,7 +27,7 @@ const headers = { authorization: 'Bearer cnry_boundary-root' }
 
 beforeEach(async () => {
   clock = NOW
-  db = createClient(':memory:'); migrate(db)
+  db = createTestDatabase();
   db.insert(projects).values({ id: 'p', name: 'p', displayName: 'Original', canonicalDomain: 'original.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
   for (const id of ['q-one', 'q-two']) db.insert(queries).values({ id, projectId: 'p', query: `Original ${id} reviews`, createdAt: NOW }).run()
   db.insert(apiKeys).values({ id: 'root', name: 'root', keyHash: hashApiKey('cnry_boundary-root'), keyPrefix: 'cnry_test', scopes: ['*'], createdAt: NOW }).run()

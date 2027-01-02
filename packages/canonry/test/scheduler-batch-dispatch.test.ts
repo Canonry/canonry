@@ -1,15 +1,11 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { canonicalMeasurementPlanJson, compileMeasurementPlan, type LocationContext } from '@canonry/canonry-contracts'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   providerBatches,
   queries,
@@ -42,10 +38,7 @@ function captureLogs(): LogEntry[] {
 }
 
 function harness(options: { planned: boolean }) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sched-batch-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
 
   const projectId = crypto.randomUUID()
   const queryId = crypto.randomUUID()

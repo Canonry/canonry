@@ -1,12 +1,11 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type { GscQueryTotalsDto } from '@canonry/canonry-contracts'
 
 const mockGscQueryTotals = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    gscQueryTotals: mockGscQueryTotals,
-  }),
+mockApiClient(() => ({
+  gscQueryTotals: mockGscQueryTotals,
 }))
 
 const { googleQueryTotals } = await import('../src/commands/google.js')

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
-import type {
-  QueryTrackingMutation,
-  QueryTrackingPreviewResponse,
-  QueryTrackingTrackedRow,
+import {
+  EMBED_QUERY_TEXT_MAX,
+  type QueryTrackingMutation,
+  type QueryTrackingPreviewResponse,
+  type QueryTrackingTrackedRow,
 } from '@canonry/canonry-contracts'
 import {
   postApiV1ProjectsByNameQueryTrackingCommit,
@@ -14,9 +15,6 @@ import { getApiV1ProjectsByNameQueryTrackingOptions } from '@canonry/canonry-api
 import { ApiError, heyClient, invokeWeb } from '../../api.js'
 import { invalidateQueryTrackingPublication } from '../../queries/query-invalidation.js'
 import { Button } from '../ui/button.js'
-
-/** The longest query the engine accepts. */
-const QUERY_MAX = 4_000
 
 export const EMBED_QUERIES_COPY = {
   heading: 'Queries',
@@ -143,6 +141,10 @@ export function EmbedQueriesSection({ projectName, limit }: { projectName: strin
   }
 
   async function addQuery(query: string, mode: 'add' | 'undo'): Promise<boolean> {
+    if (query.trim().length > EMBED_QUERY_TEXT_MAX) {
+      setMessage({ kind: 'error', text: `Shorten this query to ${EMBED_QUERY_TEXT_MAX} characters or fewer.` })
+      return false
+    }
     if (tracked.some(row => sameQuery(row.queryText, query))) {
       setMessage({ kind: 'error', text: EMBED_QUERIES_COPY.duplicate })
       return false
@@ -183,6 +185,8 @@ export function EmbedQueriesSection({ projectName, limit }: { projectName: strin
 
   async function onRemove(row: QueryTrackingTrackedRow, index: number) {
     if (busy !== null) return
+    if (row.queryText.trim().length > EMBED_QUERY_TEXT_MAX
+      && !window.confirm(`This query exceeds the ${EMBED_QUERY_TEXT_MAX}-character limit. You cannot undo its removal. Remove it?`)) return
     setBusy({ removing: row.queryId })
     setMessage(null)
     try {
@@ -242,7 +246,6 @@ export function EmbedQueriesSection({ projectName, limit }: { projectName: strin
             type="text"
             className="h-9 min-w-0 flex-1 rounded-md pointer-coarse:h-11 border border-default bg-surface px-3 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500 aria-disabled:opacity-50 aria-[invalid=true]:border-negative-500"
             placeholder={EMBED_QUERIES_COPY.placeholder}
-            maxLength={QUERY_MAX}
             value={draft}
             // Read-only rather than disabled, so focus stays put while saving or at the limit.
             readOnly={atLimit || busy !== null}
@@ -262,19 +265,24 @@ export function EmbedQueriesSection({ projectName, limit }: { projectName: strin
       ) : null}
 
       <div id={lineId} className="mt-2 min-h-5 text-label-14">
+        {editable && !error && !atLimit && message?.kind !== 'removed' ? (
+          <p className="text-secondary">For local results, include a city or service area in your query.</p>
+        ) : null}
         {error ? <p className="text-negative" role="alert">{error}</p> : null}
         <p className="text-secondary" role="status">
           {message?.kind === 'removed' ? (
             <>
               {EMBED_QUERIES_COPY.removed(message.query)}{' '}
-              <button
-                type="button"
-                className="inline-flex items-center text-link hover:underline pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500 disabled:opacity-50"
-                disabled={busy !== null || atLimit}
-                onClick={() => void onUndo(message.query)}
-              >
-                {busy === 'undo' ? EMBED_QUERIES_COPY.adding : EMBED_QUERIES_COPY.undo}
-              </button>
+              {message.query.trim().length <= EMBED_QUERY_TEXT_MAX ? (
+                <button
+                  type="button"
+                  className="inline-flex items-center text-link hover:underline pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500 disabled:opacity-50"
+                  disabled={busy !== null || atLimit}
+                  onClick={() => void onUndo(message.query)}
+                >
+                  {busy === 'undo' ? EMBED_QUERIES_COPY.adding : EMBED_QUERIES_COPY.undo}
+                </button>
+              ) : null}
             </>
           ) : message?.kind === 'added' ? (
             <span className="sr-only">{EMBED_QUERIES_COPY.added(message.query)}</span>

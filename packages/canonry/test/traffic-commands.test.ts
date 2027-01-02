@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
+import { describe, it, beforeAll, afterAll, beforeEach, afterEach, expect, vi } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -7,87 +7,273 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { parse } from 'yaml'
 import { agentJourneyDetailResponseSchema, agentJourneysResponseSchema } from '@canonry/canonry-contracts'
-import { createClient, migrate, apiKeys, runs, trafficSources, rawEventSamples, projects, agentJourneyEvents, aiUserFetchLikelyFakeHourly, crawlerEventsHourly, socialReferralEventsHourly } from '@canonry/canonry-db'
-import { createServer } from '../src/server.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, apiKeys, runs, trafficSources, rawEventSamples, projects, agentJourneyEvents, aiUserFetchLikelyFakeHourly, crawlerEventsHourly, socialReferralEventsHourly } from '@canonry/canonry-db'
+import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
 import { createCanonryMcpServer } from '../src/mcp/server.js'
 import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
 
-describe('traffic CLI commands', () => {
-  let tmpDir: string
-  let origConfigDir: string | undefined
-  let origStoredOnly: string | undefined
-  let client: ApiClient
-  let db: ReturnType<typeof createClient>
-  let close: () => Promise<void>
-  let serverUrl: string
+let tmpDir: string
+let origConfigDir: string | undefined
+let origStoredOnly: string | undefined
+let client: ApiClient
+let db: ReturnType<typeof createClient>
+let close: () => Promise<void>
+let serverUrl: string
 
-  beforeEach(async () => {
-    origStoredOnly = process.env.CANONRY_STORED_ONLY
-    delete process.env.CANONRY_STORED_ONLY
-    tmpDir = path.join(os.tmpdir(), `canonry-cli-traffic-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    process.env.CANONRY_CONFIG_DIR = tmpDir
+async function start() {
+  origStoredOnly = process.env.CANONRY_STORED_ONLY
+  delete process.env.CANONRY_STORED_ONLY
+  tmpDir = path.join(os.tmpdir(), `canonry-cli-traffic-${crypto.randomUUID()}`)
+  fs.mkdirSync(tmpDir, { recursive: true })
+  origConfigDir = process.env.CANONRY_CONFIG_DIR
+  process.env.CANONRY_CONFIG_DIR = tmpDir
 
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
+  const dbPath = path.join(tmpDir, 'data.db')
+  const configPath = path.join(tmpDir, 'config.yaml')
 
-    db = createClient(dbPath)
-    migrate(db)
+  db = createTestDatabase(dbPath)
 
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(),
-      name: 'test',
-      keyHash: hashed,
-      keyPrefix: apiKeyPlain.slice(0, 8),
-      createdAt: new Date().toISOString(),
-    }).run()
+  const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
+  const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
+  db.insert(apiKeys).values({
+    id: crypto.randomUUID(),
+    name: 'test',
+    keyHash: hashed,
+    keyPrefix: apiKeyPlain.slice(0, 8),
+    createdAt: new Date().toISOString(),
+  }).run()
 
-    const config = {
-      apiUrl: 'http://localhost:0',
-      publicUrl: 'https://canonry.test',
-      database: dbPath,
-      apiKey: apiKeyPlain,
-      providers: {},
-    }
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
+  const config = {
+    apiUrl: 'http://localhost:0',
+    publicUrl: 'https://canonry.test',
+    database: dbPath,
+    apiKey: apiKeyPlain,
+    providers: {},
+  }
+  fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
 
-    const app = await createServer({
-      config: config as Parameters<typeof createServer>[0]['config'],
-      configPath,
-      db,
-      logger: false,
+  const app = await createServer({
+    config: config as Parameters<typeof createServer>[0]['config'],
+    configPath,
+    db,
+    logger: false,
+  })
+  await app.listen({ host: '127.0.0.1', port: 0 })
+  await waitForServerRuntimeStartup(app)
+
+  const addr = app.server.address()
+  const port = typeof addr === 'object' && addr ? addr.port : 0
+  serverUrl = `http://127.0.0.1:${port}`
+  config.apiUrl = serverUrl
+  fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
+
+  close = () => app.close()
+  client = new ApiClient(serverUrl, apiKeyPlain)
+
+  await client.putProject('test-proj', {
+    displayName: 'Test Project',
+    canonicalDomain: 'example.com',
+    country: 'US',
+    language: 'en',
+  })
+}
+
+async function stop() {
+  await close()
+  db.$client.close()
+  vi.restoreAllMocks()
+  if (origStoredOnly === undefined) delete process.env.CANONRY_STORED_ONLY
+  else process.env.CANONRY_STORED_ONLY = origStoredOnly
+  if (origConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
+  else process.env.CANONRY_CONFIG_DIR = origConfigDir
+  fs.rmSync(tmpDir, { recursive: true, force: true })
+}
+
+// Credential writes change the running server's in-memory config and files.
+// They need separate installs even when their database changes could roll back.
+describe('traffic CLI credential persistence', () => {
+  beforeEach(start)
+  afterEach(stop)
+
+  it('connects Cloud Run without a key file when the server has a key for the requested target', async () => {
+    const args = [
+      'traffic', 'connect', 'cloud-run', 'test-proj', '--gcp-project', 'hosting-project',
+      '--service', 'web', '--location', 'us-east1', '--display-name', 'Website logs', '--start-from-now', '--format', 'json',
+    ]
+    const missing = await invokeCli(args)
+    expect(missing.exitCode).toBe(1)
+    const failure = parseJsonOutput(missing.stderr) as { error: { details: { dashboardPath: string } } }
+    expect(failure).toMatchObject({
+      error: { code: 'VALIDATION_ERROR', details: { reason: 'cloud-run-credential-required' } },
     })
-    await app.listen({ host: '127.0.0.1', port: 0 })
+    const handoff = new URL(failure.error.details.dashboardPath, 'https://dashboard.example')
+    expect(JSON.parse(handoff.searchParams.get('connectCloudRun')!)).toMatchObject({ displayName: 'Website logs', startFromNow: true })
 
-    const addr = app.server.address()
-    const port = typeof addr === 'object' && addr ? addr.port : 0
-    serverUrl = `http://127.0.0.1:${port}`
-    config.apiUrl = serverUrl
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    close = () => app.close()
-    client = new ApiClient(serverUrl, apiKeyPlain)
-
-    await client.putProject('test-proj', {
-      displayName: 'Test Project',
-      canonicalDomain: 'example.com',
-      country: 'US',
-      language: 'en',
+    const source = await client.trafficConnectCloudRun('test-proj', {
+      gcpProjectId: 'hosting-project', serviceName: 'web', location: 'us-east1',
+      keyJson: JSON.stringify({ client_email: 'logging@example.test', private_key: 'host-fixture-key' }),
     })
+    const connected = await invokeCli(args)
+    expect(connected.exitCode, connected.stderr).toBeUndefined()
+    expect(parseJsonOutput(connected.stdout)).toMatchObject({ id: source.id, displayName: 'Website logs', status: 'connected' })
+    expect((await client.trafficListSources('test-proj')).sources).toMatchObject([{ id: source.id, displayName: 'Website logs' }])
   })
 
-  afterEach(async () => {
-    await close()
+  it('connects Cloudflare and writes secret-free Worker artifacts', async () => {
+    const outputDirectory = path.join(tmpDir, 'cloudflare-worker')
+    const result = await invokeCli([
+      'traffic',
+      'connect',
+      'cloudflare',
+      'test-proj',
+      '--zone-id',
+      'zone_abc',
+      '--account-id',
+      'account_xyz',
+      '--output-dir',
+      outputDirectory,
+      '--format',
+      'json',
+    ])
+
+    expect(result.exitCode, result.stderr).toBeUndefined()
+    const summary = parseJsonOutput(result.stdout) as {
+      sourceId: string
+      deliveryMode: string
+      outputDirectory: string
+      files: { workerScript: string; wranglerConfig: string }
+      deployment: string
+    }
+    expect(summary.deliveryMode).toBe('direct-push')
+    expect(summary.outputDirectory).toBe(outputDirectory)
+    expect(summary.deployment).toBe('not-requested')
+    expect(summary.files.workerScript).toBe(path.join(outputDirectory, 'worker.js'))
+    expect(summary.files.wranglerConfig).toBe(path.join(outputDirectory, 'wrangler.toml'))
+
+    const configOnDisk = parse(fs.readFileSync(path.join(tmpDir, 'config.yaml'), 'utf-8')) as {
+      cloudflareTraffic?: {
+        connections?: Array<{
+          sourceId: string
+          deliveryMode: string
+          bearerToken: string
+          hmacSecret: string
+        }>
+      }
+    }
+    const credential = configOnDisk.cloudflareTraffic?.connections?.[0]
+    expect(credential?.sourceId).toBe(summary.sourceId)
+    expect(credential?.deliveryMode).toBe('direct-push')
+
+    const workerScript = fs.readFileSync(summary.files.workerScript, 'utf-8')
+    const wranglerToml = fs.readFileSync(summary.files.wranglerConfig, 'utf-8')
+    for (const output of [result.stdout, workerScript, wranglerToml]) {
+      expect(output).not.toContain(credential!.bearerToken)
+      expect(output).not.toContain(credential!.hmacSecret)
+    }
+    expect(workerScript).toContain('CANONRY_BEARER_TOKEN')
+    expect(workerScript).toContain('CANONRY_HMAC_SECRET')
+    expect(wranglerToml).toContain('CANONRY_DELIVERY_MODE')
+    expect(wranglerToml).toContain('CANONRY_BEARER_TOKEN')
+
+    const row = db.select().from(trafficSources).all()[0]
+    expect(row?.sourceType).toBe('cloudflare')
+    expect(row?.configJson).toMatchObject({ deliveryMode: 'direct-push' })
+  })
+
+  it('connects a page-view Cloudflare Worker end to end and rejects contradictory flags', async () => {
+    const conflicting = await invokeCli(['traffic', 'connect', 'cloudflare', 'test-proj', '--forward-page-views', '--no-forward-page-views', '--format', 'json'])
+    expect(conflicting.exitCode).toBe(1)
+    expect((parseJsonOutput(conflicting.stderr) as { error: { code: string } }).error.code).toBe('CLI_USAGE_ERROR')
+    expect(db.select().from(trafficSources).all()).toHaveLength(0)
+
+    const outputDirectory = path.join(tmpDir, 'page-view-worker')
+    const result = await invokeCli(['traffic', 'connect', 'cloudflare', 'test-proj', '--forward-page-views', '--output-dir', outputDirectory, '--format', 'json'])
+    expect(result.exitCode, result.stderr).toBeUndefined()
+    const summary = parseJsonOutput(result.stdout) as { forwardPageViews: boolean; workerVersion: string; files: { workerScript: string } }
+    expect(summary.forwardPageViews).toBe(true)
+    expect(summary.workerVersion).toMatch(/\+page-views$/)
+    expect(fs.readFileSync(summary.files.workerScript, 'utf-8')).toContain('function isPageView')
+    expect(db.select().from(trafficSources).all()[0]?.configJson).toMatchObject({ forwardPageViews: true })
+  })
+
+  it('lists exactly the persisted Cloud Run source after connecting with a service-account key', async () => {
+    const sources = async () => {
+      const result = await invokeCli(['traffic', 'sources', 'test-proj', '--format', 'json'])
+      expect(result.exitCode, result.stderr).toBeUndefined()
+      return (parseJsonOutput(result.stdout) as { sources: unknown[] }).sources
+    }
+    expect(await sources()).toEqual([])
+    const keyPath = path.join(tmpDir, 'sa-key.json')
+    fs.writeFileSync(
+      keyPath,
+      JSON.stringify({
+        client_email: 'sa@openclaw-nyc.iam.gserviceaccount.com',
+        private_key: '-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----',
+      }),
+      'utf-8',
+    )
+
+    const result = await invokeCli([
+      'traffic',
+      'connect',
+      'cloud-run',
+      'test-proj',
+      '--gcp-project',
+      'openclaw-nyc',
+      '--service',
+      'openclaw-nyc',
+      '--location',
+      'us-east1',
+      '--service-account-key',
+      keyPath,
+      '--format',
+      'json',
+    ])
+
+    expect(result.exitCode).toBeUndefined()
+    const dto = parseJsonOutput(result.stdout) as { id: string; status: string; config: Record<string, unknown> }
+    expect(dto.id).toBeTruthy()
+    expect(dto.status).toBe('connected')
+    expect(dto.config.gcpProjectId).toBe('openclaw-nyc')
+    expect(dto.config.serviceName).toBe('openclaw-nyc')
+
+    const rows = db.select().from(trafficSources).all()
+    expect(rows.length).toBe(1)
+    expect(rows[0].status).toBe('connected')
+
+    // Credentials persisted to ~/.canonry/config.yaml (CANONRY_CONFIG_DIR points at tmpDir)
+    const yaml = parse(fs.readFileSync(path.join(tmpDir, 'config.yaml'), 'utf-8')) as {
+      cloudRun?: { connections?: Array<{ projectName: string; projectId?: string; clientEmail: string }> }
+    }
+    expect(yaml.cloudRun?.connections?.[0]?.projectName).toBe('test-proj')
+    expect(yaml.cloudRun?.connections?.[0]?.projectId).toBe(rows[0].projectId)
+    expect(yaml.cloudRun?.connections?.[0]?.clientEmail).toBe('sa@openclaw-nyc.iam.gserviceaccount.com')
+    expect(await sources()).toEqual([expect.objectContaining({ id: dto.id, sourceType: 'cloud-run', status: 'connected' })])
+
+    // A project-wide source needs neither a specific service nor a region.
+    await client.putProject('whole-project', {
+      displayName: 'All services', canonicalDomain: 'other.example.com', country: 'US', language: 'en',
+    })
+    const minimal = await invokeCli([
+      'traffic', 'connect', 'cloud-run', 'whole-project', '--gcp-project', 'openclaw-nyc',
+      '--service-account-key', keyPath, '--format', 'json',
+    ])
+    expect(minimal.exitCode, minimal.stderr).toBeUndefined()
+    expect(parseJsonOutput(minimal.stdout)).toMatchObject({ sourceType: 'cloud-run', status: 'connected' })
+  })
+})
+
+describe('traffic CLI commands', () => {
+  beforeAll(start)
+  afterAll(stop)
+  beforeEach(() => { db.$client.exec('SAVEPOINT traffic_case') })
+  afterEach(() => {
+    // The CLI keeps --stored-only in its process environment until exit.
+    delete process.env.CANONRY_STORED_ONLY
     vi.restoreAllMocks()
-    if (origStoredOnly === undefined) delete process.env.CANONRY_STORED_ONLY
-    else process.env.CANONRY_STORED_ONLY = origStoredOnly
-    if (origConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
-    else process.env.CANONRY_CONFIG_DIR = origConfigDir
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.exec('ROLLBACK TO traffic_case; RELEASE traffic_case')
   })
 
   async function seedAgentRequests(mode: 'simple' | 'advanced'): Promise<string> {
@@ -128,8 +314,9 @@ describe('traffic CLI commands', () => {
     return project.id
   }
 
-  it.each(['simple', 'advanced'] as const)('preserves %s agent request evidence and uncertainty through CLI JSON, JSONL and paged text', async mode => {
-    await seedAgentRequests(mode)
+  it.each(['simple', 'advanced'] as const)('preserves %s agent evidence through CLI JSON, JSONL and paged text and enforces stored-only MCP scope', async mode => {
+    const projectId = await seedAgentRequests(mode)
+    await client.putProject('other-project', { displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en' })
     const targetKey = mode === 'advanced' ? 'booking' : undefined
     const query = { since: '2026-10-20', until: '2026-10-20', sourceId: 'agent-source', agentId: 'chatgpt-user', trust: 'unknown' as const, targetKey }
     const args = ['--since', query.since, '--until', query.until, '--source', query.sourceId, '--agent', query.agentId, '--trust', query.trust]
@@ -181,11 +368,8 @@ describe('traffic CLI commands', () => {
     } finally { listWrite.mockRestore() }
     const { journeys, ...listContext } = expected
     expect(streamed.trim().split('\n').map(line => JSON.parse(line))).toEqual([{ ...listContext, journey: journeys[0] }])
-  })
 
-  it.each(['simple', 'advanced'] as const)('reads %s agent journeys through stored-only MCP and preserves the API project boundary', async mode => {
-    const projectId = await seedAgentRequests(mode)
-    await client.putProject('other-project', { displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en' })
+    // Read the same history with a restricted key through the real MCP adapter.
     const key = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({ id: crypto.randomUUID(), name: 'agent-journey-reader', projectId, scopes: ['read'], keyHash: crypto.createHash('sha256').update(key).digest('hex'), keyPrefix: key.slice(0, 8), createdAt: new Date().toISOString() }).run()
     const scoped = new ApiClient(serverUrl, key, { skipProbe: true })
@@ -195,17 +379,15 @@ describe('traffic CLI commands', () => {
     await server.connect(serverTransport)
     await mcp.connect(clientTransport)
     try {
-      const targetKey = mode === 'advanced' ? 'booking' : undefined
-      const query = { since: '2026-10-20', until: '2026-10-20', sourceId: 'agent-source', agentId: 'chatgpt-user', trust: 'unknown' as const, targetKey }
       const result = await mcp.callTool({ name: 'canonry_traffic_agent_journeys', arguments: { project: 'test-proj', ...query } })
       expect(result.isError).not.toBe(true)
-      const listing = agentJourneysResponseSchema.parse(result.structuredContent)
-      expect(listing).toEqual(await scoped.trafficAgentJourneys('test-proj', query))
-      expect(listing.scope).toMatchObject({ mode, targetKey: targetKey ?? null, planRevision: mode === 'advanced' ? 1 : null, attribution: mode === 'advanced' ? 'current-plan-url' : 'project' })
-      const journeyId = listing.journeys[0]!.id
-      const detail = await mcp.callTool({ name: 'canonry_traffic_agent_journey', arguments: { project: 'test-proj', journeyId, ...query, limit: 1, offset: 2 } })
-      expect(detail.isError).not.toBe(true)
-      expect(agentJourneyDetailResponseSchema.parse(detail.structuredContent)).toEqual(await scoped.trafficAgentJourney('test-proj', journeyId, { ...query, limit: 1, offset: 2 }))
+      const mcpListing = agentJourneysResponseSchema.parse(result.structuredContent)
+      expect(mcpListing).toEqual(await scoped.trafficAgentJourneys('test-proj', query))
+      expect(mcpListing.scope).toMatchObject({ mode, targetKey: targetKey ?? null, planRevision: mode === 'advanced' ? 1 : null, attribution: mode === 'advanced' ? 'current-plan-url' : 'project' })
+      const journeyId = mcpListing.journeys[0]!.id
+      const mcpDetail = await mcp.callTool({ name: 'canonry_traffic_agent_journey', arguments: { project: 'test-proj', journeyId, ...query, limit: 1, offset: 2 } })
+      expect(mcpDetail.isError).not.toBe(true)
+      expect(agentJourneyDetailResponseSchema.parse(mcpDetail.structuredContent)).toEqual(await scoped.trafficAgentJourney('test-proj', journeyId, { ...query, limit: 1, offset: 2 }))
       const forbidden = await mcp.callTool({ name: 'canonry_traffic_agent_journeys', arguments: { project: 'other-project', ...query } })
       expect(forbidden.isError).toBe(true)
       expect(forbidden.structuredContent).toMatchObject({ error: { code: 'FORBIDDEN' } })
@@ -322,30 +504,6 @@ describe('traffic CLI commands', () => {
     expect(result.stderr).toMatch(/--gcp-project/)
   })
 
-  it('connects Cloud Run without a key file when the server has a key for the requested target', async () => {
-    const args = [
-      'traffic', 'connect', 'cloud-run', 'test-proj', '--gcp-project', 'hosting-project',
-      '--service', 'web', '--location', 'us-east1', '--display-name', 'Website logs', '--start-from-now', '--format', 'json',
-    ]
-    const missing = await invokeCli(args)
-    expect(missing.exitCode).toBe(1)
-    const failure = parseJsonOutput(missing.stderr) as { error: { details: { dashboardPath: string } } }
-    expect(failure).toMatchObject({
-      error: { code: 'VALIDATION_ERROR', details: { reason: 'cloud-run-credential-required' } },
-    })
-    const handoff = new URL(failure.error.details.dashboardPath, 'https://dashboard.example')
-    expect(JSON.parse(handoff.searchParams.get('connectCloudRun')!)).toMatchObject({ displayName: 'Website logs', startFromNow: true })
-
-    const source = await client.trafficConnectCloudRun('test-proj', {
-      gcpProjectId: 'hosting-project', serviceName: 'web', location: 'us-east1',
-      keyJson: JSON.stringify({ client_email: 'logging@example.test', private_key: 'host-fixture-key' }),
-    })
-    const connected = await invokeCli(args)
-    expect(connected.exitCode, connected.stderr).toBeUndefined()
-    expect(parseJsonOutput(connected.stdout)).toMatchObject({ id: source.id, displayName: 'Website logs', status: 'connected' })
-    expect((await client.trafficListSources('test-proj')).sources).toMatchObject([{ id: source.id, displayName: 'Website logs' }])
-  })
-
   it('reports a clear error when the key file cannot be read', async () => {
     const result = await invokeCli([
       'traffic',
@@ -359,83 +517,6 @@ describe('traffic CLI commands', () => {
     ])
     expect(result.exitCode).not.toBe(0)
     expect(result.stderr).toMatch(/failed to read --service-account-key/i)
-  })
-
-  it('connects Cloudflare and writes secret-free Worker artifacts', async () => {
-    const outputDirectory = path.join(tmpDir, 'cloudflare-worker')
-    const result = await invokeCli([
-      'traffic',
-      'connect',
-      'cloudflare',
-      'test-proj',
-      '--zone-id',
-      'zone_abc',
-      '--account-id',
-      'account_xyz',
-      '--output-dir',
-      outputDirectory,
-      '--format',
-      'json',
-    ])
-
-    expect(result.exitCode, result.stderr).toBeUndefined()
-    const summary = parseJsonOutput(result.stdout) as {
-      sourceId: string
-      deliveryMode: string
-      outputDirectory: string
-      files: { workerScript: string; wranglerConfig: string }
-      deployment: string
-    }
-    expect(summary.deliveryMode).toBe('direct-push')
-    expect(summary.outputDirectory).toBe(outputDirectory)
-    expect(summary.deployment).toBe('not-requested')
-    expect(summary.files.workerScript).toBe(path.join(outputDirectory, 'worker.js'))
-    expect(summary.files.wranglerConfig).toBe(path.join(outputDirectory, 'wrangler.toml'))
-
-    const configOnDisk = parse(fs.readFileSync(path.join(tmpDir, 'config.yaml'), 'utf-8')) as {
-      cloudflareTraffic?: {
-        connections?: Array<{
-          sourceId: string
-          deliveryMode: string
-          bearerToken: string
-          hmacSecret: string
-        }>
-      }
-    }
-    const credential = configOnDisk.cloudflareTraffic?.connections?.[0]
-    expect(credential?.sourceId).toBe(summary.sourceId)
-    expect(credential?.deliveryMode).toBe('direct-push')
-
-    const workerScript = fs.readFileSync(summary.files.workerScript, 'utf-8')
-    const wranglerToml = fs.readFileSync(summary.files.wranglerConfig, 'utf-8')
-    for (const output of [result.stdout, workerScript, wranglerToml]) {
-      expect(output).not.toContain(credential!.bearerToken)
-      expect(output).not.toContain(credential!.hmacSecret)
-    }
-    expect(workerScript).toContain('CANONRY_BEARER_TOKEN')
-    expect(workerScript).toContain('CANONRY_HMAC_SECRET')
-    expect(wranglerToml).toContain('CANONRY_DELIVERY_MODE')
-    expect(wranglerToml).toContain('CANONRY_BEARER_TOKEN')
-
-    const row = db.select().from(trafficSources).all()[0]
-    expect(row?.sourceType).toBe('cloudflare')
-    expect(row?.configJson).toMatchObject({ deliveryMode: 'direct-push' })
-  })
-
-  it('connects a page-view Cloudflare Worker end to end and rejects contradictory flags', async () => {
-    const conflicting = await invokeCli(['traffic', 'connect', 'cloudflare', 'test-proj', '--forward-page-views', '--no-forward-page-views', '--format', 'json'])
-    expect(conflicting.exitCode).toBe(1)
-    expect((parseJsonOutput(conflicting.stderr) as { error: { code: string } }).error.code).toBe('CLI_USAGE_ERROR')
-    expect(db.select().from(trafficSources).all()).toHaveLength(0)
-
-    const outputDirectory = path.join(tmpDir, 'page-view-worker')
-    const result = await invokeCli(['traffic', 'connect', 'cloudflare', 'test-proj', '--forward-page-views', '--output-dir', outputDirectory, '--format', 'json'])
-    expect(result.exitCode, result.stderr).toBeUndefined()
-    const summary = parseJsonOutput(result.stdout) as { forwardPageViews: boolean; workerVersion: string; files: { workerScript: string } }
-    expect(summary.forwardPageViews).toBe(true)
-    expect(summary.workerVersion).toMatch(/\+page-views$/)
-    expect(fs.readFileSync(summary.files.workerScript, 'utf-8')).toContain('function isPageView')
-    expect(db.select().from(trafficSources).all()[0]?.configJson).toMatchObject({ forwardPageViews: true })
   })
 
   it('requires a zone id and explicit route acknowledgement before Cloudflare deploy', async () => {
@@ -453,158 +534,35 @@ describe('traffic CLI commands', () => {
     expect(db.select().from(trafficSources).all()).toHaveLength(0)
   })
 
-  it('connects via service-account key file and persists creds + source row', async () => {
-    const keyPath = path.join(tmpDir, 'sa-key.json')
-    fs.writeFileSync(
-      keyPath,
-      JSON.stringify({
-        client_email: 'sa@openclaw-nyc.iam.gserviceaccount.com',
-        private_key: '-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----',
-      }),
-      'utf-8',
-    )
-
-    const result = await invokeCli([
-      'traffic',
-      'connect',
-      'cloud-run',
-      'test-proj',
-      '--gcp-project',
-      'openclaw-nyc',
-      '--service',
-      'openclaw-nyc',
-      '--location',
-      'us-east1',
-      '--service-account-key',
-      keyPath,
-      '--format',
-      'json',
-    ])
-
-    expect(result.exitCode).toBeUndefined()
-    const dto = parseJsonOutput(result.stdout) as { id: string; status: string; config: Record<string, unknown> }
-    expect(dto.id).toBeTruthy()
-    expect(dto.status).toBe('connected')
-    expect(dto.config.gcpProjectId).toBe('openclaw-nyc')
-    expect(dto.config.serviceName).toBe('openclaw-nyc')
-
-    const rows = db.select().from(trafficSources).all()
-    expect(rows.length).toBe(1)
-    expect(rows[0].status).toBe('connected')
-
-    // Credentials persisted to ~/.canonry/config.yaml (CANONRY_CONFIG_DIR points at tmpDir)
-    const yaml = parse(fs.readFileSync(path.join(tmpDir, 'config.yaml'), 'utf-8')) as {
-      cloudRun?: { connections?: Array<{ projectName: string; projectId?: string; clientEmail: string }> }
+  it('requires every connection parameter and exactly one credential source per backend', async () => {
+    const backends = [
+      { provider: 'wordpress', prefix: 'TRAFFIC_WP', required: [['--url', 'https://example.com'], ['--username', 'bot']], secret: '--app-password', value: 'pw' },
+      { provider: 'vercel', prefix: 'TRAFFIC_VERCEL', required: [['--project-id', 'prj_abc'], ['--team-id', 'team_xyz']], secret: '--token', value: 'vcp_test' },
+    ]
+    for (const { provider, prefix, required, secret, value } of backends) {
+      const command = ['traffic', 'connect', provider, 'test-proj']
+      const inline = [secret, value]
+      const file = [`${secret}-file`, path.join(tmpDir, 'missing-credential')]
+      const inputs = [...required, inline]
+      const expectRejection = async (args: string[][], flag: string, reason: string) => {
+        const input = [...command, ...args.flat()]
+        const result = await invokeCli([...input, '--format', 'json'])
+        const field = flag.slice(2).replaceAll('-', '_').toUpperCase()
+        expect(result.exitCode, result.stderr).toBe(1)
+        expect(parseJsonOutput(result.stderr)).toMatchObject({ error: { code: `${prefix}_${field}_${reason}` } })
+        if (flag === secret) {
+          const text = await invokeCli(input)
+          expect(text.stderr).toContain(`${secret}-file`)
+          if (reason === 'CONFLICT') expect(text.stderr).toMatch(/not both/i)
+          if (reason === 'FILE_READ_ERROR') expect(text.stderr).toMatch(/failed to read/i)
+        }
+      }
+      for (const missing of inputs) {
+        await expectRejection(inputs.filter(arg => arg !== missing), missing[0]!, 'REQUIRED')
+      }
+      await expectRejection([...inputs, file], secret, 'CONFLICT')
+      await expectRejection([...required, file], secret, 'FILE_READ_ERROR')
     }
-    expect(yaml.cloudRun?.connections?.[0]?.projectName).toBe('test-proj')
-    expect(yaml.cloudRun?.connections?.[0]?.projectId).toBe(rows[0].projectId)
-    expect(yaml.cloudRun?.connections?.[0]?.clientEmail).toBe('sa@openclaw-nyc.iam.gserviceaccount.com')
-  })
-
-  it('rejects traffic connect wordpress without --url', async () => {
-    const result = await invokeCli([
-      'traffic', 'connect', 'wordpress', 'test-proj',
-      '--username', 'bot',
-      '--app-password', 'pw',
-    ])
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toMatch(/--url/)
-  })
-
-  it('rejects traffic connect wordpress without --username', async () => {
-    const result = await invokeCli([
-      'traffic', 'connect', 'wordpress', 'test-proj',
-      '--url', 'https://example.com',
-      '--app-password', 'pw',
-    ])
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toMatch(/--username/)
-  })
-
-  it('rejects traffic connect wordpress without --app-password or --app-password-file', async () => {
-    const result = await invokeCli([
-      'traffic', 'connect', 'wordpress', 'test-proj',
-      '--url', 'https://example.com',
-      '--username', 'bot',
-    ])
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toMatch(/--app-password/)
-  })
-
-  it('rejects traffic connect wordpress when both --app-password and --app-password-file are passed', async () => {
-    const result = await invokeCli([
-      'traffic', 'connect', 'wordpress', 'test-proj',
-      '--url', 'https://example.com',
-      '--username', 'bot',
-      '--app-password', 'pw',
-      '--app-password-file', '/tmp/pw.txt',
-    ])
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toMatch(/not both/i)
-  })
-
-  it('reports a clear error when --app-password-file cannot be read', async () => {
-    const result = await invokeCli([
-      'traffic', 'connect', 'wordpress', 'test-proj',
-      '--url', 'https://example.com',
-      '--username', 'bot',
-      '--app-password-file', '/tmp/this-file-really-does-not-exist-wpxyzzy.txt',
-    ])
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toMatch(/failed to read --app-password-file/i)
-  })
-
-  it('rejects traffic connect vercel without --project-id', async () => {
-    const result = await invokeCli([
-      'traffic', 'connect', 'vercel', 'test-proj',
-      '--team-id', 'team_xyz',
-      '--token', 'vcp_test',
-    ])
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toMatch(/--project-id/)
-  })
-
-  it('rejects traffic connect vercel without --team-id', async () => {
-    const result = await invokeCli([
-      'traffic', 'connect', 'vercel', 'test-proj',
-      '--project-id', 'prj_abc',
-      '--token', 'vcp_test',
-    ])
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toMatch(/--team-id/)
-  })
-
-  it('rejects traffic connect vercel without --token or --token-file', async () => {
-    const result = await invokeCli([
-      'traffic', 'connect', 'vercel', 'test-proj',
-      '--project-id', 'prj_abc',
-      '--team-id', 'team_xyz',
-    ])
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toMatch(/--token/)
-  })
-
-  it('rejects traffic connect vercel when both --token and --token-file are passed', async () => {
-    const result = await invokeCli([
-      'traffic', 'connect', 'vercel', 'test-proj',
-      '--project-id', 'prj_abc',
-      '--team-id', 'team_xyz',
-      '--token', 'vcp_test',
-      '--token-file', '/tmp/token.txt',
-    ])
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toMatch(/not both/i)
-  })
-
-  it('reports a clear error when --token-file cannot be read', async () => {
-    const result = await invokeCli([
-      'traffic', 'connect', 'vercel', 'test-proj',
-      '--project-id', 'prj_abc',
-      '--team-id', 'team_xyz',
-      '--token-file', '/tmp/this-file-really-does-not-exist-vercelxyzzy.txt',
-    ])
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toMatch(/failed to read --token-file/i)
   })
 
   /**
@@ -727,36 +685,6 @@ describe('traffic CLI commands', () => {
     ])
     expect(result.exitCode).not.toBe(0)
     expect(result.stderr).toMatch(/not found/i)
-  })
-
-  it('lists no sources when none are connected (`traffic sources --format json`)', async () => {
-    const result = await invokeCli(['traffic', 'sources', 'test-proj', '--format', 'json'])
-    expect(result.exitCode).toBeUndefined()
-    const body = parseJsonOutput(result.stdout) as { sources: unknown[] }
-    expect(Array.isArray(body.sources)).toBe(true)
-    expect(body.sources.length).toBe(0)
-  })
-
-  it('lists the source after connect (`traffic sources --format json`)', async () => {
-    const keyPath = path.join(tmpDir, 'sa-key.json')
-    fs.writeFileSync(keyPath, JSON.stringify({
-      client_email: 'sa@openclaw-nyc.iam.gserviceaccount.com',
-      private_key: '-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----',
-    }), 'utf-8')
-    await invokeCli([
-      'traffic', 'connect', 'cloud-run', 'test-proj',
-      '--gcp-project', 'openclaw-nyc',
-      '--service-account-key', keyPath,
-    ])
-
-    const result = await invokeCli(['traffic', 'sources', 'test-proj', '--format', 'json'])
-    expect(result.exitCode).toBeUndefined()
-    const body = parseJsonOutput(result.stdout) as {
-      sources: Array<{ sourceType: string; status: string }>
-    }
-    expect(body.sources.length).toBe(1)
-    expect(body.sources[0].sourceType).toBe('cloud-run')
-    expect(body.sources[0].status).toBe('connected')
   })
 
   it('returns empty events with totals=0 when no events have been ingested (`traffic events`)', async () => {

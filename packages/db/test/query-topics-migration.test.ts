@@ -32,10 +32,6 @@ function addTopic(db: DatabaseClient, id: string, projectId: string, name: strin
 }
 
 describe('query topics (v230)', () => {
-  it('is registered under its name', () => {
-    expect(MIGRATION_VERSIONS.find(mv => mv.version === TOPICS_VERSION)?.name).toBe('query-topics')
-  })
-
   it('upgrades a database from before it, keeping its projects and queries as they were', () => {
     const db = tempDb(MIGRATION_VERSIONS.filter(mv => mv.version < TOPICS_VERSION))
     expect(tableNames(db)).toEqual([])

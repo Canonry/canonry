@@ -1,16 +1,14 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
-import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
+import { describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects } from '@canonry/canonry-db'
 import type { CanonryConfig } from '../src/config.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 const { createServer } = await import('../src/server.js')
 
@@ -20,8 +18,7 @@ describe('sync outcomes reported by the server', () => {
   it('reports a requested sync the server cannot start without a Google OAuth client, attributed to the request', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sync-outcome-server-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: 'key_1', name: 'test', keyHash: crypto.createHash('sha256').update(rawKey).digest('hex'),
@@ -79,6 +76,7 @@ describe('sync outcomes reported by the server', () => {
       ])
     } finally {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })

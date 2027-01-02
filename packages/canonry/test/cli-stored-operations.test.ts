@@ -34,6 +34,7 @@ describe('stored CLI operations through the generated client', () => {
     expect(request.headers.get('authorization')).toBe('Bearer cnry_test')
     expect(request.headers.get('x-canonry-stored-only')).toBe('1')
     const output = log.mock.calls.map(call => call.join(' ')).join('\n')
+    log.mockRestore()
     if (format === 'json') expect(JSON.parse(output)).toEqual(response)
     return { request, url: new URL(request.url), output }
   }
@@ -69,6 +70,23 @@ describe('stored CLI operations through the generated client', () => {
     expect(request.method).toBe('GET')
     expect(url.pathname).toBe(`/team/api/v1/projects/acme/${path}`)
     expect(Object.fromEntries(url.searchParams)).toEqual(query ?? {})
+  })
+
+  it('rejects rounded counts and empty offsets before stored reads, while allowing fractional ratios', async () => {
+    const mentions = ['answer-mentions', 'acme']
+    const assessment = ['traffic', 'referral-assessment', 'acme', '--start', '2026-10-01', '--end', '2026-10-31', '--ratio-threshold', '2.5']
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}))
+    const rounded = '1.0000000000000001'
+    await expect.soft(dispatchRegisteredCommand([...mentions, '--limit', rounded, '--offset='], 'json', REGISTERED_CLI_COMMANDS))
+      .rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', details: { issues: [{ path: ['limit'] }, { path: ['offset'] }] } })
+    await expect.soft(dispatchRegisteredCommand([...assessment, '--limit', rounded, '--burst-threshold', rounded], 'json', REGISTERED_CLI_COMMANDS))
+      .rejects.toMatchObject({ code: 'TRAFFIC_INVALID_ASSESSMENT', message: expect.stringMatching(/burstThreshold: .*limit:/) })
+    expect(fetch).not.toHaveBeenCalled()
+    fetch.mockRestore()
+    const page = await dispatch([...mentions, '--limit', '1', '--offset=0'], { rows: [] })
+    expect(Object.fromEntries(page.url.searchParams)).toMatchObject({ limit: '1', offset: '0' })
+    const report = await dispatch([...assessment, '--limit', '1', '--burst-threshold', '1'], { totals: {} })
+    expect(Object.fromEntries(report.url.searchParams)).toMatchObject({ limit: '1', burstThreshold: '1', ratioThreshold: '2.5' })
   })
 
   it.each(['compile-preview', 'diff-preview'])('sends the supplied plan only to %s without saving a draft or publishing', async operation => {

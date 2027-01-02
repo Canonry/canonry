@@ -2,6 +2,7 @@ import { and, eq, gte, lte } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { unrecognizedAgentEventsHourly } from '@canonry/canonry-db'
 import {
+  integerInput,
   formatValidationIssues,
   trafficUnrecognizedAgentsQuerySchema,
   validationError,
@@ -26,7 +27,7 @@ export async function trafficUnrecognizedAgentsRoutes(app: FastifyInstance): Pro
     requireAdminSession(request)
     const project = resolveProject(app.db, request.params.name)
     const input = { ...request.query }
-    if (input.limit !== undefined) input.limit = Number(input.limit)
+    if (input.limit !== undefined) input.limit = integerInput(input.limit)
     const parsed = trafficUnrecognizedAgentsQuerySchema.safeParse(input)
     if (!parsed.success) throw validationError(formatValidationIssues(parsed.error.issues), { issues: parsed.error.issues.map(({ path, message }) => ({ path, message })) })
     const query = parsed.data

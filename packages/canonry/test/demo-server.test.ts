@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createDemoServer } from '../src/demo-server.js'
-import { gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, trafficPagesResponseSchema, aiReferralEngineSchema, AiReferralEngines } from '@canonry/canonry-contracts'
+import { gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, trafficPagesResponseSchema, aiReferralEngineSchema } from '@canonry/canonry-contracts'
 
 const dir = mkdtempSync(join(tmpdir(), 'canonry-demo-integration-'))
 // The sample is seeded relative to this instant, so its dates stay fixed.
@@ -206,15 +206,15 @@ describe('populated demo integration', () => {
     expect(traffic.aiCrawlerHits + traffic.searchEngineCrawlerHits + traffic.redirectHops.aiCrawler + traffic.redirectHops.searchEngineCrawler).toBe(totals.crawlerHits)
     expect(traffic.aiReferralArrivals).toBe(totals.aiReferralLandedHits)
     expect(pages.pages.some(row => (row.citedAnswers?.nonBrand ?? 0) > 0) && pages.pages.some(row => (row.citedAnswers?.branded ?? 0) > 0)).toBe(true)
-    // One engine at a time. The demo seeds OpenAI's rows only, with the operator in lower case, so
-    // ChatGPT holds all of the traffic; its sweeps ask openai, gemini, claude and perplexity, one
-    // engine each, so the engines' cited answers add up to the unfiltered read's.
+    // One engine at a time. Each sample request and each sweep belongs to one engine, so the
+    // engines' traffic and cited answers add up to the unfiltered read's.
     expect(traffic.aiCrawlerHits).toBeGreaterThan(0)
+    expect(traffic.aiUserFetchHits).toBe(totals.aiUserFetchHits)
     const engines = await Promise.all(aiReferralEngineSchema.options.map(async engine =>
       trafficPagesResponseSchema.parse(await read(`traffic/pages?${window}&engine=${engine}`))))
-    expect(engines.find(body => body.filters.engine === AiReferralEngines.chatgpt)?.traffic).toMatchObject({
-      aiCrawlerHits: traffic.aiCrawlerHits, searchEngineCrawlerHits: null, aiUserFetchHits: traffic.aiUserFetchHits, aiReferralArrivals: traffic.aiReferralArrivals,
-    })
+    for (const kind of ['aiCrawlerHits', 'aiUserFetchHits', 'aiReferralArrivals'] as const) {
+      expect(engines.reduce((sum, body) => sum + (body.traffic[kind] ?? 0), 0), kind).toBe(traffic[kind])
+    }
     for (const cls of ['nonBrand', 'branded', 'unclassified'] as const) {
       expect(engines.reduce((sum, body) => sum + (body.citations.answers[cls] ?? 0), 0), cls).toBe(pages.citations.answers[cls] ?? 0)
     }
@@ -269,51 +269,45 @@ describe('populated demo integration', () => {
 })
 
 describe('demo traffic on a demo that has run for days', () => {
-  // The dashboard asks for the 24 hours before its own clock: the route's default window.
   const STARTED = new Date('2026-12-01T10:30:00.000Z')
   let demo: Awaited<ReturnType<typeof createDemoServer>>
   beforeAll(async () => { demo = await createDemoServer({ assetsDir: dir, now: STARTED }) }, 20000)
   afterEach(() => { vi.useRealTimers() })
   afterAll(async () => { await demo?.close() })
 
-  it('keeps the stored traffic in the day before the clock, moving it once an hour and leaving nothing behind', async () => {
+  it('keeps Server traffic, Journeys and Agent requests filled up to the clock and counting the same requests', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const read = async (name: string, path: string) => {
       const response = await demo.inject(`/api/v1/projects/${name}/${path}`)
       expect(response.statusCode, response.body).toBe(200)
       return response.json()
     }
-    type Totals = { crawlerHits: number; aiUserFetchHits: number; aiReferralHits: number }
-    const readAt = async (time: string, expected: { synced: string; firstHour: string; lastHour: string; window: Totals }) => {
+    for (const [time, synced] of [
+      // Still the hour it started in: the seeded traffic stands.
+      ['2026-12-01T10:50:00.000Z', STARTED.toISOString()],
+      // Two days on, the first read stores the hours the clock passed.
+      ['2026-12-03T10:45:00.000Z', '2026-12-03T10:45:00.000Z'],
+      // Later in the same hour, nothing moves. The next hour, it moves again.
+      ['2026-12-03T10:55:00.000Z', '2026-12-03T10:45:00.000Z'],
+      ['2026-12-03T11:05:00.000Z', '2026-12-03T11:05:00.000Z'],
+    ] as const) {
       vi.setSystemTime(new Date(time))
+      // The seven days up to the clock's hour.
+      const until = new Date(`${time.slice(0, 13)}:00:00.000Z`)
+      const week = `since=${new Date(until.getTime() - 7 * 86_400_000).toISOString()}&until=${until.toISOString()}`
       for (const name of ['summit-roofing', 'harbor-resorts']) {
-        // The default window holds 23 of the 24 hours: the oldest starts before it.
-        expect((await read(name, 'traffic/events')).totals, `${name} at ${time}`).toMatchObject(expected.window)
-        // Every hour stored since before the demo started: one day of rows per agent, however often they moved.
-        const all = await read(name, 'traffic/events?since=2026-11-29T00:00:00.000Z&groupBy=agent')
-        const agents = (all.groups.entries as Array<{ agent: string; hits: number; rows: number; firstHour: string; lastHour: string }>)
-          .map(({ agent, hits, rows, firstHour, lastHour }) => ({ agent, hits, rows, firstHour, lastHour }))
-          .sort((a, b) => a.agent.localeCompare(b.agent))
-        const hours = { rows: 24, firstHour: expected.firstHour, lastHour: expected.lastHour }
-        expect(agents, `${name} at ${time}`).toEqual([{ agent: 'chatgpt', hits: 48, ...hours }, { agent: 'chatgpt-user', hits: 36, ...hours }, { agent: 'gptbot', hits: 108, ...hours }])
+        const at = `${name} at ${time}`
+        const { totals } = await read(name, `traffic/events?${week}`)
+        // 3 + h % 4 crawler hits in each hour h since the epoch: 756 in any 168 hours, each stored once.
+        expect(totals.crawlerHits, at).toBe(756)
+        expect(totals.aiReferralLandedHits, at).toBeGreaterThan(0)
+        // No partial source: the page would warn that it sends no page views.
+        expect(await read(name, `journeys/summary?${week}`), at).toMatchObject({ aiVisits: totals.aiReferralLandedHits, partialSources: [] })
+        expect(totals.aiUserFetchHits, at).toBeGreaterThan(0)
+        expect(await read(name, `traffic/agent-journeys?${week}`), at).toMatchObject({ observedRequests: totals.aiUserFetchHits, coverage: { recordingEnabled: true } })
         const sources = (await read(name, 'traffic/sources')).sources as Array<{ lastSyncedAt: string; updatedAt: string }>
-        expect(sources.map(source => [source.lastSyncedAt, source.updatedAt]), `${name} at ${time}`).toEqual([[expected.synced, expected.synced]])
+        expect(sources.map(source => [source.lastSyncedAt, source.updatedAt]), at).toEqual([[synced, synced]])
       }
     }
-
-    // A day holds 108 crawler hits, 36 fetches and 48 referrals. An hour's
-    // counts depend on that hour: 3 + h % 4, 1 + h % 2 and 2, for h hours since
-    // the epoch. 2026-11-30T10:00 and 2026-12-02T10:00 (h = 498898, 498946)
-    // hold 5, 1 and 2; 2026-12-02T11:00 (h = 498947) holds 6, 2 and 2.
-    const withoutFiveOneTwo = { crawlerHits: 103, aiUserFetchHits: 35, aiReferralHits: 46 }
-    // Still the hour it started in: the seeded day stands.
-    await readAt('2026-12-01T10:50:00.000Z', { synced: STARTED.toISOString(), firstHour: '2026-11-30T10:00:00.000Z', lastHour: '2026-12-01T09:00:00.000Z', window: withoutFiveOneTwo })
-    // Two days on, the first read moves the sample to the day before its hour.
-    const moved = { synced: '2026-12-03T10:45:00.000Z', firstHour: '2026-12-02T10:00:00.000Z', lastHour: '2026-12-03T09:00:00.000Z', window: withoutFiveOneTwo }
-    await readAt('2026-12-03T10:45:00.000Z', moved)
-    // Later in the same hour, nothing moves.
-    await readAt('2026-12-03T10:55:00.000Z', moved)
-    // The next hour, it moves again.
-    await readAt('2026-12-03T11:05:00.000Z', { synced: '2026-12-03T11:05:00.000Z', firstHour: '2026-12-02T11:00:00.000Z', lastHour: '2026-12-03T10:00:00.000Z', window: { crawlerHits: 102, aiUserFetchHits: 34, aiReferralHits: 46 } })
   })
 })

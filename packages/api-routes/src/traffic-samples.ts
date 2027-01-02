@@ -1,7 +1,7 @@
 import { and, count, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { RawEventSampleEventTypes, rawEventSamples, type RawEventSampleEventType } from '@canonry/canonry-db'
-import { escapeLikePattern, TrafficSampleKinds, trafficSampleClassifierSchema, trafficSamplesQuerySchema, validationError, formatValidationIssues, type TrafficSampleKind, type TrafficSamplesResponse } from '@canonry/canonry-contracts'
+import { integerInput, escapeLikePattern, TrafficSampleKinds, trafficSampleClassifierSchema, trafficSamplesQuerySchema, validationError, formatValidationIssues, type TrafficSampleKind, type TrafficSamplesResponse } from '@canonry/canonry-contracts'
 import { requireAdminSession } from './auth.js'
 import { resolveProject } from './helpers.js'
 
@@ -19,7 +19,7 @@ export async function trafficSamplesRoutes(app: FastifyInstance): Promise<void> 
     requireAdminSession(request)
     const project = resolveProject(app.db, request.params.name)
     const input = { ...request.query }
-    for (const key of ['limit', 'offset']) if (input[key] !== undefined) input[key] = Number(input[key])
+    for (const key of ['limit', 'offset']) if (input[key] !== undefined) input[key] = integerInput(input[key])
     const parsed = trafficSamplesQuerySchema.safeParse(input)
     if (!parsed.success) throw validationError(formatValidationIssues(parsed.error.issues), { issues: parsed.error.issues.map(({ path, message }) => ({ path, message })) })
     const query = parsed.data

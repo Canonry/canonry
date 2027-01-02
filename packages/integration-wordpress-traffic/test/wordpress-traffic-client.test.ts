@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import fc from 'fast-check'
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 import {
   WordpressTrafficApiError,
   listWordpressTrafficEvents,
@@ -46,121 +47,45 @@ describe('normalizeWordpressTrafficEvent', () => {
     })
   })
 
-  it.each([
-    ['missing timestamp', { observed_at: '' }],
-    ['NaN id', { id: Number.NaN }],
-    ['positive infinite id', { id: Number.POSITIVE_INFINITY }],
-    ['negative infinite id', { id: Number.NEGATIVE_INFINITY }],
-    ['missing path', { path: '' }],
-  ])('returns null for an otherwise valid event with %s', (_description, invalidField) => {
-    expect(normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: null,
-      host: null,
-      path: '/valid',
-      query_string: null,
-      status: null,
-      user_agent: null,
-      remote_ip: null,
-      referer: null,
-      ...invalidField,
-    })).toBeNull()
+  const row = {
+    id: 1, observed_at: '2026-05-11T12:00:00.000Z', path: '/valid',
+    method: null, host: null, query_string: null, status: null, user_agent: null, remote_ip: null, referer: null,
+  }
+
+  it('requires a finite identity, timestamp and nonblank path independently', () => {
+    expect(normalizeWordpressTrafficEvent(row)?.path).toBe('/valid')
+    expect(normalizeWordpressTrafficEvent({ ...row, observed_at: '' })).toBeNull()
+    expect(normalizeWordpressTrafficEvent({ ...row, path: '' })).toBeNull()
+    expect(normalizeWordpressTrafficEvent({ ...row, path: '   ' })).toBeNull()
+    for (const id of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(normalizeWordpressTrafficEvent({ ...row, id })).toBeNull()
+    }
   })
 
-  it('omits the host from labels when the plugin did not capture it', () => {
-    const event = normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: 'GET',
-      host: null,
-      path: '/about',
-      query_string: null,
-      status: 200,
-      user_agent: 'Mozilla/5.0',
-      remote_ip: null,
-      referer: null,
-    })
+  it('trims optional evidence and keeps site identity independent of host and query', () => {
+    const anonymousId = '11111111-2222-5333-8444-555555555555'
+    const part = fc.integer({ min: 1, max: 1_000_000 })
+    fc.assert(fc.property(part, fc.boolean(), fc.boolean(), fc.boolean(), (id, hosted, identified, tagged) => {
+      const host = hosted ? 'example.com' : null
+      const path = `/blog/${id}`
+      const queryString = tagged ? 'utm_source=chatgpt' : null
+      const result = normalizeWordpressTrafficEvent({
+        ...row, id, host, path: `  ${path}  `, method: '  ', user_agent: '', query_string: queryString ?? '   ',
+      }, identified ? { anonymous_id: anonymousId } : undefined)
 
-    expect(event).not.toBeNull()
-    expect(event?.host).toBeNull()
-    expect(event?.requestUrl).toBe('/about')
-    expect(event?.providerResource.labels).toEqual({})
-  })
-
-  it('carries the stable WordPress anonymous id as a provider resource label', () => {
-    const event = normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: 'GET',
-      host: 'example.com',
-      path: '/about',
-      query_string: null,
-      status: 200,
-      user_agent: 'Mozilla/5.0',
-      remote_ip: null,
-      referer: null,
-    }, { anonymous_id: '11111111-2222-5333-8444-555555555555' })
-
-    expect(event?.providerResource.labels).toEqual({
-      host: 'example.com',
-      anonymousId: '11111111-2222-5333-8444-555555555555',
-    })
-  })
-
-  it('trims empty strings to null so blanks do not survive into the rollup', () => {
-    const event = normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: '  ',
-      host: 'example.com',
-      path: '/x',
-      query_string: '   ',
-      status: 200,
-      user_agent: '',
-      remote_ip: null,
-      referer: null,
-    })
-
-    expect(event?.method).toBeNull()
-    expect(event?.userAgent).toBeNull()
-    expect(event?.queryString).toBeNull()
-  })
-
-  it('trims surrounding whitespace on path and rejects whitespace-only paths', () => {
-    const trimmed = normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: 'GET',
-      host: 'example.com',
-      path: '  /blog  ',
-      query_string: null,
-      status: 200,
-      user_agent: 'GPTBot/1.2',
-      remote_ip: null,
-      referer: null,
-    })
-
-    expect(trimmed?.path).toBe('/blog')
-    expect(trimmed?.requestUrl).toBe('https://example.com/blog')
-
-    expect(normalizeWordpressTrafficEvent({
-      id: 1,
-      observed_at: '2026-05-11T12:00:00.000Z',
-      method: 'GET',
-      host: 'example.com',
-      path: '   ',
-      query_string: null,
-      status: 200,
-      user_agent: 'GPTBot/1.2',
-      remote_ip: null,
-      referer: null,
-    })).toBeNull()
+      expect(result).toMatchObject({
+        host, path, method: null, userAgent: null, queryString,
+        requestUrl: (hosted ? 'https://example.com' : '') + path + (tagged ? '?utm_source=chatgpt' : ''),
+      })
+      expect(result?.providerResource.labels).toEqual({
+        ...(hosted ? { host: 'example.com' } : {}), ...(identified ? { anonymousId } : {}),
+      })
+    }), { seed: 1519, numRuns: 16, examples: [[1, false, false, false], [2, true, true, false], [3, false, true, true]] })
   })
 })
 
 describe('listWordpressTrafficEvents', () => {
-  let fetchSpy: ReturnType<typeof vi.spyOn>
+  let fetchSpy: MockInstance<typeof fetch>
 
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch')
@@ -412,7 +337,8 @@ describe('listWordpressTrafficEvents', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('passes since/until ISO 8601 bounds through as query params on every page', async () => {
+  it('uses the same UTC millisecond bounds to request and validate every page', async () => {
+    const options = { baseUrl: 'https://example.com', username: 'u', applicationPassword: 'p' }
     const urls: string[] = []
     fetchSpy.mockImplementation(async (input) => {
       urls.push(String(input))
@@ -429,41 +355,56 @@ describe('listWordpressTrafficEvents', () => {
       }
       return new Response(JSON.stringify({
         events: [
-          { id: 2, observed_at: '2026-05-11T12:30:00.000Z', method: 'GET', host: 'x', path: '/b', query_string: null, status: 200, user_agent: 'a', remote_ip: null, referer: null },
+          { id: 2, observed_at: '2026-05-11T12:30:00.001Z', method: 'GET', host: 'x', path: '/b', query_string: null, status: 200, user_agent: 'a', remote_ip: null, referer: null },
         ],
         next_cursor: null,
         has_more: false,
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     })
 
-    await listWordpressTrafficEvents({
-      baseUrl: 'https://example.com',
-      username: 'u',
-      applicationPassword: 'p',
-      since: '2026-05-11T11:00:00.000Z',
-      until: '2026-05-11T13:00:00.000Z',
+    await expect.soft(listWordpressTrafficEvents({
+      ...options,
+      since: '2026-05-11T14:00:00+0200',
+      until: '2026-05-11T12:30:00.00123456789Z',
       maxPages: 5,
       pageSize: 100,
+    })).resolves.toMatchObject({ rawEntryCount: 2 })
+
+    // A nonempty interval between stored milliseconds has no matching rows.
+    const since = '2026-05-11T12:30:00.0010000000001Z'
+    const until = '2026-05-11T12:30:00.0010000000002Z'
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ events: [], next_cursor: null, has_more: false })))
+    await expect(listWordpressTrafficEvents({ ...options, since, until })).resolves.toMatchObject({ events: [], hasMore: false })
+    const empty = new URL(String(fetchSpy.mock.calls[2]![0]))
+    expect(empty.searchParams.get('since')).toBe('2026-05-11T12:30:00.002Z')
+    expect(empty.searchParams.get('until')).toBe('2026-05-11T12:30:00.002Z')
+
+    const orderError = { status: 400, message: 'since must be earlier than until' }
+    await expect(listWordpressTrafficEvents({ ...options, since: until, until: since })).rejects.toMatchObject(orderError)
+    await expect(listWordpressTrafficEvents({ ...options, since, until: '2026-05-11T14:30:00.00100000000010+02:00' })).rejects.toMatchObject(orderError)
+    await expect(listWordpressTrafficEvents({ ...options, since: '2026-02-30T12:00Z' })).rejects.toMatchObject({
+      status: 400, message: 'since must be a valid ISO 8601 timestamp',
     })
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
 
     expect(urls).toHaveLength(2)
     // Both pages carry the same window bounds; cursor advances on page 2.
     const u1 = new URL(urls[0]!)
-    expect(u1.searchParams.get('since')).toBe('2026-05-11T11:00:00.000Z')
-    expect(u1.searchParams.get('until')).toBe('2026-05-11T13:00:00.000Z')
+    expect(u1.searchParams.get('since')).toBe('2026-05-11T12:00:00.000Z')
+    expect(u1.searchParams.get('until')).toBe('2026-05-11T12:30:00.002Z')
     expect(u1.searchParams.get('cursor')).toBeNull()
 
     const u2 = new URL(urls[1]!)
-    expect(u2.searchParams.get('since')).toBe('2026-05-11T11:00:00.000Z')
-    expect(u2.searchParams.get('until')).toBe('2026-05-11T13:00:00.000Z')
+    expect(u2.searchParams.get('since')).toBe('2026-05-11T12:00:00.000Z')
+    expect(u2.searchParams.get('until')).toBe('2026-05-11T12:30:00.002Z')
     expect(u2.searchParams.get('cursor')).toBe('NEXT')
   })
 
   it.each([
-    ['an event before since', '2026-05-11T10:59:59.999Z'],
-    ['an event at until', '2026-05-11T13:00:00.000Z'],
-    ['an event with an invalid timestamp', 'not-a-timestamp'],
-  ])('rejects %s when bounded sync data violates the requested window', async (_description, observedAt) => {
+    ['an event before since', '2026-05-11T10:59:59.999Z', '2026-05-11T10:59:59.9990000000001Z'],
+    ['an event at until', '2026-05-11T13:00:00.000Z', '2026-05-11T11:00Z'],
+    ['an event with an invalid timestamp', 'not-a-timestamp', '2026-05-11T11:00Z'],
+  ])('rejects %s when bounded sync data violates the requested window', async (_description, observedAt, since) => {
     fetchSpy.mockImplementation(async () => (
       new Response(JSON.stringify({
         events: [
@@ -478,8 +419,8 @@ describe('listWordpressTrafficEvents', () => {
       baseUrl: 'https://example.com',
       username: 'u',
       applicationPassword: 'p',
-      since: '2026-05-11T11:00:00.000Z',
-      until: '2026-05-11T13:00:00.000Z',
+      since,
+      until: '2026-05-11 13:00:00',
     })).rejects.toMatchObject({
       name: 'WordpressTrafficApiError',
       status: 502,

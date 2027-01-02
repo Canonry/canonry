@@ -1,3 +1,4 @@
+import type { SiteCrawlGraphResponseDto } from '@canonry/canonry-contracts'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,6 +25,8 @@ const SAMPLE_RECORDS = {
   discoverySession: async ({ read }: Lookup) => (await read('discover/sessions'))[0]?.id,
   insight: async ({ read }: Lookup) => (await read('insights'))[0]?.id,
   trafficSource: async ({ read }: Lookup) => (await read('traffic/sources')).sources[0]?.id,
+  journeyVisitor: async ({ read }: Lookup) => (await read('journeys')).visitors[0]?.visitorKey,
+  agentJourney: async ({ read }: Lookup) => (await read('traffic/agent-journeys')).journeys[0]?.id,
   firstAnswerRun: async ({ read }: Lookup) => (await read('runs'))[0]?.id,
   lastAnswerRun: async ({ read }: Lookup) => (await read('runs')).at(-1)?.id,
   googleAdsSnapshot: async ({ read }: Lookup) => (await read('google-ads/snapshots')).snapshots[0]?.id,
@@ -67,12 +70,14 @@ const PATH_PARAMETERS: Record<string, RecordKind | 'project'> = {
   '/api/v1/projects/:name/google-ads/snapshots/:snapshotId': 'googleAdsSnapshot',
   '/api/v1/projects/:name/gtm/snapshots/:snapshotId': 'gtmSnapshot',
   '/api/v1/projects/:name/insights/:id': 'insight',
+  '/api/v1/projects/:name/journeys/:visitorKey': 'journeyVisitor',
   '/api/v1/projects/:name/measurement-plan/versions/:revision': 'planRevision',
   '/api/v1/projects/:name/measurement-query-sets/:setId': 'querySet',
   '/api/v1/projects/:name/research/runs/:runId': 'researchRun',
   '/api/v1/projects/:name/agent-readiness/runs/:runId': 'siteAuditRun',
   // The deprecated technical-aeo twin of every Agent Readiness read is allowlisted too.
   '/api/v1/projects/:name/technical-aeo/runs/:runId': 'siteAuditRun',
+  '/api/v1/projects/:name/traffic/agent-journeys/:journeyId': 'agentJourney',
   '/api/v1/projects/:name/traffic/sources/:id': 'trafficSource',
   '/api/v1/runs/:id': 'firstAnswerRun',
 }
@@ -177,4 +182,63 @@ describe('seeded demo route coverage', () => {
     expect([...unseeded].sort(), 'The sample gained or lost a record kind; update UNSEEDED_RECORDS').toEqual(UNSEEDED_RECORDS)
     expect(network).not.toHaveBeenCalled()
   }, 120_000)
+})
+
+const base = '/api/v1/projects/harbor-resorts/technical-aeo'
+
+async function graph(linkKind = 'all'): Promise<SiteCrawlGraphResponseDto> {
+  const response = await inject(`${base}/graph?linkKind=${linkKind}`)
+  expect(response.statusCode, response.body.slice(0, 200)).toBe(200)
+  return response.json<SiteCrawlGraphResponseDto>()
+}
+
+describe('public portfolio site map', () => {
+  it('connects every published property through content links and reports real page audit evidence', async () => {
+    const all = await graph()
+    expect(all.nodes.length).toBeGreaterThanOrEqual(500)
+    expect(all.totalNodes).toBe(all.nodes.length)
+    expect(all.totalEdges).toBe(all.edges.length)
+    expect(all.sampled).toBe(false)
+    expect(all.layout.state).toBe('ready')
+    const keys = new Set(all.nodes.map(node => node.nodeKey))
+    expect(keys.has(all.rootNodeKey!)).toBe(true)
+    expect(all.nodes.every(node => new URL(node.url).hostname === 'harbor-resorts.example')).toBe(true)
+    for (const market of ['key-west', 'coastal-maine', 'pacific-northwest']) {
+      expect(all.nodes.some(node => node.path === `/destinations/${market}/`)).toBe(true)
+      for (const property of ['resort', 'villas-2', 'villas-3', 'villas-4']) {
+        const prefix = `/destinations/${market}/${property}/`
+        const pages = all.nodes.filter(node => node.path.startsWith(prefix))
+        expect(pages.length, prefix).toBeGreaterThanOrEqual(30)
+        for (const section of ['rooms/', 'dining/', 'amenities/', 'offers/']) {
+          expect(pages.some(node => node.path === prefix + section), prefix + section).toBe(true)
+        }
+      }
+    }
+    expect(all.edges.every(edge => keys.has(edge.sourceNodeKey) && keys.has(edge.targetNodeKey))).toBe(true)
+    const reached = new Set([all.rootNodeKey!])
+    for (let prior = -1; prior !== reached.size;) {
+      prior = reached.size
+      for (const edge of all.edges) if (!edge.isTemplate && reached.has(edge.sourceNodeKey)) reached.add(edge.targetNodeKey)
+    }
+    expect(reached.size).toBe(all.nodes.length)
+
+    const content = await graph('content')
+    expect(all.totalTemplateEdges).toBeGreaterThan(100)
+    expect(content.nodes).toEqual(all.nodes)
+    expect(content.edges.every(edge => !edge.isTemplate)).toBe(true)
+    expect(content.edges.length).toBe(all.totalContentEdges)
+    const states = new Set(all.nodes.map(node => node.healthState))
+    expect(states).toEqual(new Set(['eligible', 'hidden', 'failed', 'redirect', 'resource']))
+    expect(all.nodes.every(node => Number.isFinite(node.x) && Number.isFinite(node.y))).toBe(true)
+    const room = all.nodes.find(node => node.path === '/destinations/key-west/resort/rooms/ocean-suite/')
+    expect(room).toBeDefined()
+    const detail = await inject(`${base}/crawl/pages/audit?nodeKey=${encodeURIComponent(room!.nodeKey)}`)
+    expect(detail.statusCode, detail.body.slice(0, 200)).toBe(200)
+    expect(detail.json()).toMatchObject({ state: 'ready', evidenceState: 'complete' })
+    expect(detail.json().factors.length).toBeGreaterThan(0)
+    const audit = await inject(`${base}/pages?limit=1`)
+    expect(audit.statusCode).toBe(200)
+    expect(audit.json().total).toBe(all.nodes.filter(node => node.auditState === 'success').length)
+    expect(network).not.toHaveBeenCalled()
+  })
 })

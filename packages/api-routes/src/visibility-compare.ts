@@ -2,6 +2,7 @@ import { buildMentionShare } from '@canonry/canonry-intelligence'
 import {
   answerProseForMentions,
   CitationStates,
+  compareText,
   compileBrandAliases,
   compileQueryClassifier,
   countsAsMention,
@@ -368,7 +369,7 @@ function countPeriod(
       mentionSnapshots: selected.filter(snapshot => snapshot.competitorMentions?.includes(competitor.domain)).length,
     }))
       .filter(row => row.mentionSnapshots > 0)
-      .sort((a, b) => b.mentionSnapshots - a.mentionSnapshots || (a.domain < b.domain ? -1 : 1))
+      .sort((a, b) => b.mentionSnapshots - a.mentionSnapshots || compareText(a.domain, b.domain))
     mentionShare = { ...mentionShare, breakdown: { ...mentionShare.breakdown,
       projectMentionSnapshots: selected.filter(snapshot => snapshot.answerMentioned === true).length,
       competitorMentionSnapshots: perCompetitor.reduce((total, competitor) => total + competitor.mentionSnapshots, 0),

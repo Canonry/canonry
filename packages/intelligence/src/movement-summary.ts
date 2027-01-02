@@ -72,6 +72,16 @@ export function buildMentionMovementSummary(
   )
 }
 
+interface BasketComparison {
+  comparable: boolean
+  querySetChanged: boolean
+}
+
+function compareBaskets(currentCount: number, added: number, removed: number): BasketComparison {
+  const querySetChanged = added > 0 || removed > 0
+  return { comparable: !querySetChanged && currentCount > 0, querySetChanged }
+}
+
 /**
  * Reports query-basket drift between the latest two sweeps. The movement
  * builders use `comparableQueryCount` (the set intersection) as their cohort.
@@ -104,12 +114,10 @@ export function buildMovementComparison(
   const comparableIds = intersection(currentIds, previousIds)
   const addedIds = difference(currentIds, previousIds)
   const removedIds = difference(previousIds, currentIds)
-  const querySetChanged = addedIds.size > 0 || removedIds.size > 0
 
   return {
     hasPreviousRun: true,
-    comparable: !querySetChanged && currentIds.size > 0,
-    querySetChanged,
+    ...compareBaskets(currentIds.size, addedIds.size, removedIds.size),
     previousRunAt: options.previousRunAt ?? null,
     currentQueryCount: currentIds.size,
     previousQueryCount: previousIds.size,

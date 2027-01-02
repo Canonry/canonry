@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
 
 // Mock the API client so the traffic command handlers run against canned DTOs
@@ -16,14 +17,12 @@ const trafficBackfillMock = vi.fn()
 const trafficResetMock = vi.fn()
 const getRunMock = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    trafficConnectCloudRun: trafficConnectCloudRunMock,
-    trafficSync: trafficSyncMock,
-    trafficBackfill: trafficBackfillMock,
-    trafficReset: trafficResetMock,
-    getRun: getRunMock,
-  }),
+mockApiClient(() => ({
+  trafficConnectCloudRun: trafficConnectCloudRunMock,
+  trafficSync: trafficSyncMock,
+  trafficBackfill: trafficBackfillMock,
+  trafficReset: trafficResetMock,
+  getRun: getRunMock,
 }))
 
 function captureLog(): { logs: string[]; restore: () => void } {

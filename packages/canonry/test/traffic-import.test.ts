@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -9,7 +10,8 @@ import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
-import { aiReferralEventsHourly, apiKeys, crawlerEventsHourly, createClient, migrate, projects, trafficLogImportHours, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { aiReferralEventsHourly, apiKeys, crawlerEventsHourly, projects, trafficLogImportHours, trafficSources } from '@canonry/canonry-db'
 import { TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH, TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH, TrafficSourceStatuses, TrafficSourceTypes, VerificationStatuses, shellQuote, type TrafficLogImportResponse } from '@canonry/canonry-contracts'
 import { AccessLogChunker } from '@canonry/canonry-integration-traffic'
 import { ApiClient } from '../src/client.js'
@@ -24,11 +26,8 @@ import {
   combinedLine,
 } from '../../integration-traffic/test/fixtures/access-log-fixture.js'
 
-const state = vi.hoisted(() => ({ client: undefined as unknown }))
-vi.mock('../src/client.js', async importOriginal => ({
-  ...await importOriginal(),
-  createApiClient: () => state.client,
-}))
+let activeClient: ApiClient
+mockApiClient(() => activeClient)
 const { addTrafficImportResponse, emptyTrafficImportSummary, readAccessLogLines, trafficImport } = await import('../src/commands/traffic-import.js')
 
 const DAY_MS = 86_400_000
@@ -74,8 +73,7 @@ afterEach(async () => {
 
 async function harness() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-traffic-import-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({
     id: 'project-site', name: 'site', displayName: 'Site', canonicalDomain: 'https://www.example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now,
@@ -96,7 +94,7 @@ async function harness() {
   const origin = `http://127.0.0.1:${address.port}`
   options.selfApiUrl = origin
   const api = new ApiClient(origin, TOKEN, { skipProbe: true })
-  state.client = api
+  activeClient = api
   const writeLog = (name: string, lines: string[], gzip = false) => {
     const file = path.join(dir, name)
     const text = `${lines.join('\n')}\n`

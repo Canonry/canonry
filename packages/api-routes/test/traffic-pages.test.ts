@@ -1,7 +1,10 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { buildMeasurementRunManifest } from '../src/measurement-report-adapter.js'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
@@ -10,7 +13,6 @@ import {
   createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -88,7 +90,7 @@ describe('GET /projects/:name/traffic/pages', () => {
   // Stored as a sweep stores it: the cited hosts, and the citation state the
   // engine and the project's domains at that moment give (never measured for
   // an engine without sources, cited when one link is the project's own).
-  function answer(runId: string, query: string | null, provider: string, citedUrls: string[], opts: { captureStatus?: 'complete' | 'partial' | null; citationState?: CitationState } = {}) {
+  function answer(runId: string, query: string | null, provider: string, citedUrls: string[], opts: { measurementExecutionId?: string; captureStatus?: 'complete' | 'partial' | null; citationState?: CitationState } = {}) {
     const citedDomains = [...new Set(citedUrls.flatMap((url) => citedUrlHost(url) ?? []))]
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()!
     const citesOwnSite = citedDomains.some((host) => hostMatchesAnyDomain(host, effectiveDomains(project)))
@@ -97,7 +99,8 @@ describe('GET /projects/:name/traffic/pages', () => {
       : citesOwnSite ? CitationStates.cited : CitationStates['not-cited']
     db.insert(querySnapshots).values({
       id: crypto.randomUUID(), runId, queryId: query === null ? null : queryIds[query]!, provider,
-      citationState: opts.citationState ?? citationState, retrievalStatus: 'retrieved',
+      measurementExecutionId: opts.measurementExecutionId,
+      citationState: opts.citationState ?? citationState, retrievalStatus: 'used',
       citedDomains, citedUrls, captureStatus: opts.captureStatus === undefined ? 'complete' : opts.captureStatus,
       answerMentioned: false, answerText: 'Several CRMs fit a small team.', createdAt: WRITTEN,
     }).run()
@@ -113,9 +116,8 @@ describe('GET /projects/:name/traffic/pages', () => {
   const zeroHops = { aiCrawler: 0, searchEngineCrawler: 0, aiUserFetch: 0, aiReferral: 0 }
   const noArrivals = { aiReferralArrivals: 0, aiReferralOrganicArrivals: 0, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0 }
 
-  beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+  beforeAll(async () => {
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     // The canonical domain as project upserts store it: a full URL with www.
     db.insert(projects).values({
@@ -133,7 +135,7 @@ describe('GET /projects/:name/traffic/pages', () => {
     await app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
 
   function seedSite() {
     // /pricing, stored once with and once without its trailing slash.
@@ -236,9 +238,9 @@ describe('GET /projects/:name/traffic/pages', () => {
     // The split is a partition of what the events read counts for the same window.
     const events = (await app.inject({ method: 'GET', url: `/api/v1/projects/acme/traffic/events?${WINDOW}` })).json()
     const { traffic } = body
-    expect(traffic.aiCrawlerHits + traffic.searchEngineCrawlerHits + traffic.redirectHops.aiCrawler + traffic.redirectHops.searchEngineCrawler)
+    expect(traffic.aiCrawlerHits! + traffic.searchEngineCrawlerHits! + traffic.redirectHops.aiCrawler! + traffic.redirectHops.searchEngineCrawler!)
       .toBe(events.totals.crawlerHits)
-    expect(traffic.aiUserFetchHits + traffic.redirectHops.aiUserFetch).toBe(events.totals.aiUserFetchHits)
+    expect(traffic.aiUserFetchHits! + traffic.redirectHops.aiUserFetch!).toBe(events.totals.aiUserFetchHits)
     expect(traffic.aiReferralArrivals).toBe(events.totals.aiReferralLandedHits)
     expect(traffic.redirectHops.aiReferral).toBe(events.totals.aiReferralRedirectedHits)
   })
@@ -455,7 +457,7 @@ describe('GET /projects/:name/traffic/pages', () => {
     // OpenAI runs no search-engine crawler, so that figure is not measured.
     const chatgpt = await readBody(`${WINDOW}&engine=chatgpt`)
     expect(chatgpt.filters.engine).toBe('chatgpt')
-    expect(chatgpt.scope.engine).toEqual({ label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt'] })
+    expect(chatgpt.scope.engine).toEqual({ label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt', 'dataforseo:chatgpt'] })
     expect(chatgpt.pages).toEqual([
       {
         path: '/pricing', pathClass: 'content',
@@ -487,7 +489,7 @@ describe('GET /projects/:name/traffic/pages', () => {
 
     // Gemini: Google's rows, Googlebot still a search engine, and gemini's answers in both sweeps.
     const gemini = await readBody(`${WINDOW}&engine=gemini`)
-    expect(gemini.scope.engine).toEqual({ label: 'Gemini', operator: 'Google', sweepProviders: ['gemini', 'cloro:gemini'] })
+    expect(gemini.scope.engine).toEqual({ label: 'Gemini', operator: 'Google', sweepProviders: ['gemini', 'cloro:gemini', 'dataforseo:gemini'] })
     expect(gemini.pages).toEqual([
       {
         path: '/pricing', pathClass: 'content',
@@ -512,6 +514,99 @@ describe('GET /projects/:name/traffic/pages', () => {
 
   it('leaves a half null, never 0, where nothing stands for the engine', async () => {
     seedEngines()
+    // A signature-only browser can have history on an archived Worker. A
+    // Cloud Run log in the same project cannot identify that browser.
+    db.insert(trafficSources).values({
+      id: 'signed', projectId, sourceType: 'cloudflare', displayName: 'Worker', status: 'paused', createdAt: WRITTEN, updatedAt: WRITTEN,
+    }).run()
+    async function grok(sourceId?: string) {
+      const scope = sourceId ? `&sourceId=${sourceId}` : ''
+      return (await readBody(`${WINDOW}&engine=grok${scope}`)).traffic.aiUserFetchHits
+    }
+    expect(await grok()).toBeNull()
+    // A lifetime first report alone cannot establish the current coverage period.
+    db.update(trafficSources).set({
+      status: 'connected', createdAt: SINCE, lastSyncedAt: hour(5), lastWorkerVersion: '1.2.0+page-views', webBotAuthFirstReportedAt: SINCE,
+    }).where(eq(trafficSources.id, 'signed')).run()
+    crawler('/shop', 'xai-grok-bot', 3, { operator: 'xAI', sourceId: 'signed' })
+    crawler('/pricing', 'xai-grok-bot', 1, { operator: 'xAI', sourceId: 'signed', tsHour: hour(5) })
+    const unknown = await readBody(`${WINDOW}&engine=grok&limit=1`)
+    expect(unknown.traffic.aiUserFetchHits).toBeNull()
+    expect(unknown.nextCursor).not.toBeNull()
+    db.update(trafficSources).set({
+      webBotAuthCoverageStartedAt: hour(4, 5), lastSyncedAt: '2026-10-04T05:01:00.000Z',
+    }).where(eq(trafficSources.id, 'signed')).run()
+    // A minute inside a month establishes neither empty fetches nor empty hops.
+    const month = await readBody(`since=${SINCE}&until=2026-10-30&engine=grok`)
+    expect(month.traffic.aiUserFetchHits).toBeNull()
+    expect(month.traffic).toMatchObject({ webBotAuthCoverage: 'partial', aiCrawlerHits: 4, redirectHops: { aiUserFetch: null } })
+    expect(month.pages.map(page => [page.aiUserFetchHits, page.redirectHops.aiUserFetch])).toEqual([[null, null], [null, null]])
+    const changed = await read(`engine=grok&limit=1&cursor=${encodeURIComponent(unknown.nextCursor!)}`)
+    expect(changed.statusCode).toBe(400)
+    expect(changed.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'evidence-changed' } } })
+    // The last hour requested ends exactly at the first report. Ordinary
+    // crawler counts stay measured even when signature-only fetches do not.
+    const earlier = `since=${SINCE}&until=${hour(4, 4)}&engine=grok&sourceId=signed`
+    const before = await readBody(earlier)
+    const unmeasured = { aiCrawlerHits: 3, aiUserFetchHits: null, redirectHops: { aiUserFetch: null } }
+    expect(before.traffic).toMatchObject({ ...unmeasured, webBotAuthCoverage: 'unmeasured' })
+    expect(before.pages).toMatchObject([{ path: '/shop', ...unmeasured }])
+    // Even a millisecond of missing coverage rules out a zero. Move the
+    // report back to the exact start while holding the delivery end fixed.
+    const reportAt = (at: string) => db.update(trafficSources).set({
+      webBotAuthCoverageStartedAt: at, lastSyncedAt: hour(8, 1),
+    }).where(eq(trafficSources.id, 'signed')).run()
+    reportAt('2026-10-01T00:00:00.001Z')
+    expect(await grok()).toBeNull()
+    reportAt(SINCE)
+    const covered = await readBody(`${WINDOW}&engine=grok&sourceId=signed`)
+    expect(covered.traffic).toMatchObject({ webBotAuthCoverage: 'full', aiUserFetchHits: 0, redirectHops: { aiUserFetch: 0 } })
+    expect(covered.pages.map(page => [page.aiUserFetchHits, page.redirectHops.aiUserFetch])).toEqual([[0, 0], [0, 0]])
+    // Today is still open: delivery through 00:00 UTC today is enough.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-10-07T17:16:00.000Z'))
+      const deliveredAt = (at: string) => db.update(trafficSources).set({ lastSyncedAt: at }).where(eq(trafficSources.id, 'signed')).run()
+      deliveredAt('2026-10-06T23:59:59.999Z')
+      expect(await grok()).toBeNull()
+      deliveredAt(hour(7, 0))
+      expect(await grok()).toBe(0)
+      // A window inside today still needs a delivery inside it.
+      const today = async () => (await readBody(`since=${hour(7, 10)}&engine=grok`)).traffic.aiUserFetchHits
+      expect(await today()).toBeNull()
+      deliveredAt(hour(7, 11))
+      expect(await today()).toBe(0)
+    } finally { vi.useRealTimers() }
+    db.update(trafficSources).set({ lastWorkerVersion: '1.1.0+page-views' }).where(eq(trafficSources.id, 'signed')).run()
+    expect((await readBody(`${WINDOW}&engine=grok`)).traffic).toMatchObject({ webBotAuthCoverage: 'unmeasured', aiUserFetchHits: null })
+    db.update(trafficSources).set({ status: 'archived', lastWorkerVersion: '1.2.0' }).where(eq(trafficSources.id, 'signed')).run()
+    expect(await grok()).toBeNull()
+    // A delayed event proves its own count, not zeros on other paths or hops.
+    userFetch('/delayed', 2, 200, hour(3), 'signed', { botId: 'xai-grok-browser', operator: 'xAI' })
+    const delayed = await readBody(earlier)
+    expect(delayed.traffic).toMatchObject({ aiUserFetchHits: 2, redirectHops: { aiUserFetch: null } })
+    expect(delayed.pages.find(row => row.path === '/shop')).toMatchObject(unmeasured)
+    expect((await readBody(`${earlier}&path=/shop`)).traffic).toMatchObject(unmeasured)
+    expect(await grok()).toBe(2)
+    expect(await grok('edge')).toBeNull()
+
+    // A reset advanced lastSyncedAt into the window but the last actual pull
+    // was before it. Only a new pull can establish a measured zero.
+    db.insert(trafficSources).values({
+      id: 'queue', projectId, sourceType: 'cloudflare', displayName: 'Worker queue', status: 'connected',
+      configJson: { deliveryMode: 'queue-pull', queueId: 'queue-1' }, lastWorkerVersion: '1.2.0',
+      createdAt: '2026-09-01T00:00:00.000Z', updatedAt: hour(5), lastSyncedAt: hour(5),
+      webBotAuthCoverageStartedAt: '2026-09-30T22:00:00.000Z',
+      queueBacklogCount: 0, queueBacklogObservedAt: '2026-09-30T23:00:00.000Z',
+    }).run()
+    expect(await grok('queue')).toBeNull()
+    // A pull at the end of the window can still leave half an hour pending.
+    db.update(trafficSources).set({ lastSyncedAt: hour(8, 1), queueBacklogObservedAt: hour(8, 1) }).where(eq(trafficSources.id, 'queue')).run()
+    expect((await readBody(`${WINDOW}&engine=grok&sourceId=queue`)).traffic).toMatchObject({ webBotAuthCoverage: 'partial', aiUserFetchHits: null })
+    const drained = '2026-10-08T01:30:00.000Z'
+    db.update(trafficSources).set({ lastSyncedAt: drained, queueBacklogObservedAt: drained }).where(eq(trafficSources.id, 'queue')).run()
+    expect(await grok('queue')).toBe(0)
+
     // A Microsoft row of a kind no rule gives Microsoft now (an AI crawler an older rule knew):
     // AI crawling is not measured for Copilot, so it adds no row and no figure.
     crawler('/legacy', 'microsoft-retired-bot', 4, { operator: 'Microsoft' })
@@ -545,6 +640,21 @@ describe('GET /projects/:name/traffic/pages', () => {
       aiReferralCountingChangedAt: null, aiUserFetchCountingChangedAt: null,
     })
     expect([deepseek.total, deepseek.pages]).toEqual([0, []])
+  })
+
+  it('counts the answers of both Meta AI routes under meta-ai: muse and cloro:meta-ai', async () => {
+    const run = sweep('2026-10-02T12:00:00.000Z')
+    // cloro's Meta AI route returns the answer meta.ai shows a visitor; Muse answers through the Meta Model API.
+    answer(run, NON_BRAND, 'cloro:meta-ai', ['https://acme.example/pricing'])
+    answer(run, NON_BRAND_2, 'muse', ['https://acme.example/home'])
+    const cited = (body: TrafficPagesResponse) => body.pages.map((row) => [row.path, row.citedAnswers]).sort()
+    const both = [['/home', { nonBrand: 1, branded: 0, unclassified: 0 }], ['/pricing', { nonBrand: 1, branded: 0, unclassified: 0 }]]
+
+    expect(cited(await readBody(WINDOW))).toEqual(both)
+    const metaAi = await readBody(`${WINDOW}&engine=meta-ai`)
+    expect(metaAi.scope.engine).toEqual({ label: 'Meta AI', operator: 'Meta', sweepProviders: ['muse', 'cloro:meta-ai'] })
+    expect(cited(metaAi)).toEqual(both)
+    expect(metaAi.citations).toMatchObject({ runCount: 1, answers: { nonBrand: 2, branded: 0, unclassified: 0 } })
   })
 
   it('binds the engine into the cursor, and refuses an engine it does not know', async () => {
@@ -807,9 +917,7 @@ describe('GET /projects/:name/traffic/pages', () => {
   })
 
   it('ranks pages by unclassified cited answers when the project cannot classify', async () => {
-    const planSweep = publishV1PlanSweep()
-    answer(planSweep, NON_BRAND, 'gemini', ['https://northstar.example/locations/harbor/'])
-    answer(planSweep, BRANDED, 'openai', ['https://northstar.example/locations/harbor'])
+    publishV1PlanSweep([NON_BRAND, BRANDED])
     // The project then lost its brand name and sites: nothing classes an answer, but
     // the plan's sweep still joins on the site the plan froze.
     db.update(projects).set({ displayName: '', canonicalDomain: '', ownedDomains: [] }).run()
@@ -1319,16 +1427,16 @@ describe('GET /projects/:name/traffic/pages', () => {
   })
 
   // A v1 plan published while northstar.example was the project's site, and a sweep of it.
-  function publishV1PlanSweep(): string {
+  function publishV1PlanSweep(basket: string[]) {
     db.update(projects).set({ canonicalDomain: 'https://northstar.example', ownedDomains: [], displayName: 'Northstar' }).run()
     const legacy = compileMeasurementPlan({
       schemaVersion: 1,
       targets: [{ stableKey: 'harbor', label: 'Harbor Homes', urls: [{ kind: 'prefix', host: 'northstar.example', pathPrefix: '/locations/harbor', pathCase: 'insensitive' }], aliases: ['Harbor Homes'] }],
       groups: [],
-      targetQuerySelections: [{ targetKey: 'harbor', queryIds: [queryIds[NON_BRAND]!] }],
+      targetQuerySelections: [{ targetKey: 'harbor', queryIds: basket.map(query => queryIds[query]!) }],
     }, {
       canonicalDomain: 'northstar.example', ownedDomains: [], brandNames: ['Northstar'],
-      trackedQueries: [{ id: queryIds[NON_BRAND]!, query: NON_BRAND }], locations: [], defaultContext: null, expectedSnapshots: 1,
+      trackedQueries: basket.map(query => ({ id: queryIds[query]!, query })), locations: [], defaultContext: null, expectedSnapshots: 1,
     })
     expect(legacy.effectiveOwnedHosts).toEqual(['northstar.example'])
     const versionId = crypto.randomUUID()
@@ -1337,13 +1445,16 @@ describe('GET /projects/:name/traffic/pages', () => {
     }).run()
     db.insert(measurementPlans).values({ projectId, activeVersionId: versionId, createdAt: WRITTEN, updatedAt: WRITTEN }).run()
     const planSweep = sweep('2026-10-03T00:00:00.000Z')
-    db.update(runs).set({ measurementPlanVersionId: versionId }).where(eq(runs.id, planSweep)).run()
-    return planSweep
+    const measurementManifest = buildMeasurementRunManifest(legacy, ['gemini'])
+    db.update(runs).set({ measurementPlanVersionId: versionId, measurementManifest }).where(eq(runs.id, planSweep)).run()
+    for (const slot of measurementManifest.expectedSlots) {
+      const page = slot.queryText === NON_BRAND ? '/locations/harbor/' : '/locations/harbor'
+      answer(planSweep, slot.queryText, slot.provider, ['https://northstar.example' + page], { measurementExecutionId: slot.executionId })
+    }
   }
 
   it('joins a v1 plan\'s sweeps on the sites that plan froze as the project\'s own', async () => {
-    const planSweep = publishV1PlanSweep()
-    answer(planSweep, NON_BRAND, 'gemini', ['https://northstar.example/locations/harbor/'])
+    publishV1PlanSweep([NON_BRAND])
     // Then the site moved: northstar.example is no longer one of the project's domains.
     db.update(projects).set({ canonicalDomain: 'https://www.northstar.com' }).run()
     crawler('/locations/harbor', 'openai-gptbot', 3)
@@ -1437,7 +1548,7 @@ describe('GET /projects/:name/traffic/pages', () => {
     const chatgpt = await readBody(`${WINDOW}&engine=chatgpt`)
     expect(chatgpt.scope).toEqual({
       mode: 'advanced', planRevision: 1, queryClassBasis: 'plan-assignments', unavailableDimensions: ['property', 'target', 'market'],
-      engine: { label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt'] },
+      engine: { label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt', 'dataforseo:chatgpt'] },
     })
     expect(rows(chatgpt)).toEqual([
       // openai's branded answer counts under both classes the plan assigns its query.
@@ -1468,6 +1579,22 @@ describe('GET /projects/:name/traffic/pages', () => {
     expect(claudeSite.citations).toMatchObject({ runCount: 1, citedHosts: [] })
     const copilotSite = await readBody(`${WINDOW}&engine=copilot&domain=northstar.example`)
     expect(rows(copilotSite)).toEqual([['/locations/harbor', null, 4, null, []]])
+    // Two partial Workers cannot establish full coverage by combining the
+    // first one's start with the second one's end. Verified hits still count.
+    const worker = {
+      projectId, sourceType: 'cloudflare', status: 'connected', lastWorkerVersion: '1.2.0',
+      createdAt: SINCE, updatedAt: WRITTEN,
+    } as const
+    db.insert(trafficSources).values([
+      { ...worker, id: 'early', displayName: 'Early', webBotAuthCoverageStartedAt: SINCE, lastSyncedAt: hour(3) },
+      { ...worker, id: 'late', displayName: 'Late', webBotAuthCoverageStartedAt: hour(5), lastSyncedAt: hour(8, 1) },
+    ]).run()
+    userFetch('/locations/harbor', 1, 200, hour(2), 'early', { botId: 'xai-grok-browser', operator: 'xAI' })
+    crawler('/locations/bayside', 'xai-grok-bot', 2, { operator: 'xAI', sourceId: 'late', tsHour: hour(6) })
+    const grok = await readBody(`${WINDOW}&engine=grok`)
+    expect(grok.scope).toMatchObject({ mode: 'advanced', planRevision: 1, unavailableDimensions: ['property', 'target', 'market'] })
+    expect(grok.traffic).toMatchObject({ webBotAuthCoverage: 'partial', aiUserFetchHits: 1, aiCrawlerHits: 2, redirectHops: { aiUserFetch: null } })
+    expect(grok.pages.map(row => [row.path, row.aiUserFetchHits])).toEqual([['/locations/harbor', 1], ['/locations/bayside', null]])
     // A site neither the plan nor the project owns is still refused under an engine.
     for (const engine of ['claude', 'copilot']) {
       const refused = await read(`${WINDOW}&engine=${engine}&domain=competitor.example`)

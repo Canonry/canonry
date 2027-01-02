@@ -1,13 +1,14 @@
 import crypto from 'node:crypto'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { gbpReviewRatings, gbpReviews } from '@canonry/canonry-db'
-import { businessProfileReviewsCover, describeError, isNegativeReviewRating } from '@canonry/canonry-contracts'
+import { gbpReviewRatings, gbpReviews, runs } from '@canonry/canonry-db'
+import { businessProfileReviewsCover, describeError, isNegativeReviewRating, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import type { GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess } from '@canonry/canonry-contracts'
 import { classifyReviewsError, listReviews } from '@canonry/canonry-integration-google-business-profile'
 import { getPlaceReviewSignals } from '@canonry/canonry-integration-google-places'
 import type { PlacesTierConfig } from './places-config.js'
 import { createLogger } from './logger.js'
+import { syncRunInState } from './sync-claim.js'
 
 const log = createLogger('GbpReviews')
 
@@ -217,6 +218,9 @@ export async function fetchLocationReviews(
     && ctx.places.tier === 'atmosphere'
     && !businessProfileReviewsCover(access.status, v4HasWorked)
     && placesReviewsDue(db, projectId, loc.locationName, ctx.now)
+    // The run may have been cancelled while waiting for Business Profile.
+    && db.select({ id: runs.id }).from(runs)
+      .where(syncRunInState(ctx.runId, projectId, RunKinds['gbp-sync'], RunStatuses.running)).get()
   ) {
     try {
       const signals = await getPlaceReviewSignals(loc.placeId, placesKey)

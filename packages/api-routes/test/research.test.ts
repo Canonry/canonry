@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createClient, measurementPlans, measurementPlanVersions, measurementQueryTemplates, migrate, projects, queries, researchRuns, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { measurementPlans, measurementPlanVersions, measurementQueryTemplates, projects, queries, researchRuns, runs } from '@canonry/canonry-db'
 import { eq } from 'drizzle-orm'
 import { canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, compileMeasurementPlan, ResearchRunStatuses } from '@canonry/canonry-contracts'
 import { apiRoutes, type ApiRoutesOptions } from '../src/index.js'
@@ -15,7 +16,7 @@ afterEach(() => cleanups.splice(0).forEach(fn => fn()))
 
 function harness(options: Partial<ApiRoutesOptions> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-research-'))
-  const db = createClient(path.join(dir, 'test.db')); migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'));
   const now = new Date().toISOString()
   for (const name of ['alpha', 'beta']) db.insert(projects).values({ id: name, name, displayName: name, canonicalDomain: `${name}.com`, country: 'US', language: 'en', providers: ['openai'], locations: [{ label: 'New York', city: 'New York', region: 'NY', country: 'US' }], defaultLocation: 'New York', createdAt: now, updatedAt: now }).run()
   const app = Fastify(); const requested: string[] = []
@@ -304,7 +305,7 @@ describe('research routes', () => {
     const v1VersionId = crypto.randomUUID()
     db.insert(measurementPlanVersions).values({
       id: v1VersionId, projectId: 'beta', revision: 1, canonicalJson: canonicalMeasurementPlanJson(v1Plan),
-      checksum: '3'.repeat(64), schemaVersion: 1, compiledChecksum: v1Plan.compiledChecksum, createdAt: now,
+      checksum: '3'.repeat(64), schemaVersion: 1, createdAt: now,
     }).run()
     db.insert(measurementPlans).values({ projectId: 'beta', activeVersionId: v1VersionId, createdAt: now, updatedAt: now }).run()
     const v1Freeform = await app.inject({ method: 'POST', url: '/api/v1/projects/beta/research/runs', payload: {
@@ -450,10 +451,13 @@ it('paginates the complete saved history without losing tied timestamps or cross
   let cursor: string | null = null
   let firstCursor: string | undefined
   do {
-    const response = await app.inject({ method: 'GET', url: '/api/v1/projects/alpha/research/runs?limit=20' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '') })
+    const page: string = cursor ? 'limit=50&cursor=' + encodeURIComponent(cursor) : 'limit=1e2'
+    const response = await app.inject({ method: 'GET', url: '/api/v1/projects/alpha/research/runs?' + page })
     expect(response.statusCode).toBe(200)
-    seen.push(...response.json().runs.map((run: { id: string }) => run.id))
-    cursor = response.json().nextCursor
+    const body = response.json<{ runs: { id: string }[]; nextCursor: string | null }>()
+    expect(body.runs).toHaveLength(cursor ? Math.min(50, 105 - seen.length) : 20)
+    seen.push(...body.runs.map(run => run.id))
+    cursor = body.nextCursor
     expect(cursor === null || typeof cursor === 'string').toBe(true)
     firstCursor ??= cursor ?? undefined
   } while (cursor)

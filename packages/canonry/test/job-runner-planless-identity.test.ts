@@ -1,10 +1,8 @@
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, test } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, competitors, queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { createClient, competitors, queries, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { fakeAdapter, type RecordedCall } from './fake-measurement-provider.js'
@@ -23,10 +21,7 @@ import { fakeAdapter, type RecordedCall } from './fake-measurement-provider.js'
  */
 
 function buildEnv() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-planless-identity-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   return db
 }
 

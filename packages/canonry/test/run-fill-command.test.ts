@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunCompletenessDto, RunFillDto, RunFillResponseDto } from '@canonry/canonry-contracts'
 
@@ -6,10 +7,7 @@ const client = {
   getRunCompleteness: vi.fn<(id: string) => Promise<RunCompletenessDto>>(),
   triggerRun: vi.fn(),
 }
-vi.mock('../src/client.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/client.js')>()),
-  createApiClient: () => client,
-}))
+mockApiClient(() => client)
 
 const { runCli } = await import('../src/cli.js')
 const { fillRun } = await import('../src/commands/run.js')

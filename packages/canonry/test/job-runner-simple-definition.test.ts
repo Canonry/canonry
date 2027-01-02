@@ -13,11 +13,10 @@ import {
   type RawQueryResult,
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   competitors,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -59,8 +58,7 @@ interface Fixture {
 }
 
 function buildDb(): DatabaseClient {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   return db
 }
 
@@ -663,13 +661,13 @@ test('a retired perplexity model reaches the adapter, frozen definition, and sna
     // config.yaml still says `sonar` (the old default); perplexity also has a stored
     // project override written before `sonar-*` names were resolved on write.
     db.update(projects).set({
-      providers: ['perplexity', 'openai'],
+      providers: ['perplexity', 'openai', 'constructor'],
       providerModels: { openai: 'gpt-project-actual', perplexity: 'sonar-pro' },
     }).where(eq(projects.id, fixture.projectId)).run()
 
     const calls: RecordedCall[] = []
     const registry = new ProviderRegistry()
-    for (const [name, model] of [['perplexity', 'sonar'], ['openai', 'gpt-registry-ignored']] as const) {
+    for (const [name, model] of [['perplexity', 'sonar'], ['openai', 'gpt-registry-ignored'], ['constructor', 'custom-default']] as const) {
       registry.register(fakeAdapter({ name, calls }), {
         provider: name,
         apiKey: 'k',
@@ -682,6 +680,7 @@ test('a retired perplexity model reaches the adapter, frozen definition, and sna
 
     await new JobRunner(db, registry).executeRun(fixture.runId, fixture.projectId)
 
+    expect(calls.filter(call => call.provider === 'constructor').map(call => call.model)).toEqual(['custom-default', 'custom-default'])
     const perplexityCalls = calls.filter(call => call.provider === 'perplexity')
     expect(perplexityCalls.map(call => call.model)).toEqual(['low', 'low'])
     const definition = db.select().from(simpleMeasurementDefinitions)
@@ -689,6 +688,7 @@ test('a retired perplexity model reaches the adapter, frozen definition, and sna
     expect(definition.engines).toEqual([
       { provider: 'perplexity', requestedModel: 'low' },
       { provider: 'openai', requestedModel: 'gpt-project-actual' },
+      { provider: 'constructor', requestedModel: 'custom-default' },
     ])
     const models = db.select({ provider: querySnapshots.provider, model: querySnapshots.model })
       .from(querySnapshots).where(eq(querySnapshots.runId, fixture.runId)).all()

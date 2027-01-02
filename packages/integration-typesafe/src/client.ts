@@ -50,6 +50,13 @@ function usageFrom(value: unknown): SentimentUsage {
   return { kind: 'unknown', inputTokens: null, outputTokens: null }
 }
 
+function jevHttpFailure(status: number, retryable: boolean): string {
+  if (status === 401 || status === 403) return 'provider-authorization'
+  if (status === 413) return 'provider-context-limit'
+  if (status === 429) return 'provider-rate-limit'
+  return retryable ? 'provider-unavailable' : 'provider-rejected'
+}
+
 function failure(code: string, message: string, retryable = false, retryAfterMs: number | null = null, usage: SentimentUsage = usageFrom(null), returnedModel: string | null = null): JevResult {
   return { ok: false, returnedModel, error: { code, message, retryable, retryAfterMs }, usage }
 }
@@ -82,10 +89,7 @@ async function fetchOnce(request: JevRequest, options: JevClientOptions): Promis
     if (!response.ok) {
       const statusError = { status: response.status, ...(response.status === 429 || response.status >= 500 ? { retryAfter: response.headers.get('retry-after') ?? undefined } : {}) }
       const retryable = isRetryableHttpError(statusError)
-      const code = response.status === 401 || response.status === 403 ? 'provider-authorization'
-        : response.status === 413 ? 'provider-context-limit'
-          : response.status === 429 ? 'provider-rate-limit'
-            : retryable ? 'provider-unavailable' : 'provider-rejected'
+      const code = jevHttpFailure(response.status, retryable)
       return failure(code, `TypeSafe returned HTTP ${response.status}.`, retryable, retryAfterDelayMs(statusError), usage)
     }
     const parsed = asRecord(body)

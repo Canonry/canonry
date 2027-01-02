@@ -8,25 +8,21 @@
  * start set.
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   chatgptLoginTransactions,
   chatgptPlanConnections,
-  createClient,
-  migrate,
   userExternalIdentities,
   userInvitations,
   users,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 import { CHATGPT_AERO_ERRORS, CHATGPT_ISSUER, LOGIN_FAILED_MESSAGE } from '@canonry/canonry-contracts'
-import { apiRoutes } from '../src/index.js'
+import { apiRoutes, hashUserPassword } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import {
   accountNameForEmail,
@@ -43,7 +39,10 @@ import { CHATGPT_SIGN_IN_COOKIE_NAME, safeReturnTo } from '../src/chatgpt-routes
 import { renderSignInPage } from '../src/oauth-pages.js'
 import { USER_SESSION_COOKIE_NAME } from '../src/user-session.js'
 
-// The admin account below pays one real scrypt derivation.
+// Each scenario needs the same existing password account. Keep a real digest
+// for the cases that verify password login after the external account links.
+let passwordHash: string
+beforeAll(async () => { passwordHash = await hashUserPassword('a-long-enough-password') })
 vi.setConfig({ testTimeout: 20_000 })
 
 const ROOT_KEY = 'cnry_chatgpt_root'
@@ -119,7 +118,6 @@ function fakeOpenAi() {
   return { state, fetch }
 }
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let openai: ReturnType<typeof fakeOpenAi>
@@ -261,9 +259,7 @@ beforeEach(async () => {
   // finds when it is built, and the seeded rows are stamped with the time.
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(START)
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatgpt-sign-in-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
   seedRootKey()
   openai = fakeOpenAi()
   settings = {
@@ -277,13 +273,16 @@ beforeEach(async () => {
   app = Fastify()
   await app.register(apiRoutes, { db, chatgptAccounts: accounts, dashboardPath: '/' })
   await app.ready()
-  await createPasswordAccount('arber', 'admin')
+  db.insert(users).values({
+    id: crypto.randomUUID(), name: 'arber', nameKey: 'arber', role: 'admin',
+    passwordHash, createdAt: new Date().toISOString(),
+  }).run()
 })
 
 afterEach(async () => {
   vi.useRealTimers()
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 describe('start', () => {

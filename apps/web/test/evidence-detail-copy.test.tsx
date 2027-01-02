@@ -115,6 +115,7 @@ test('a rescore updates the open check for the selected engine', async () => {
   let rescored = false
   onTestFinished(mockFetch(() => jsonResponse({ snapshots: [
     { ...answer, provider: 'openai', answerText: 'Another engine names Citypoint Dental.' },
+    ...(!rescored ? [{ ...answer, answerMentioned: false, answerText: 'Other spelling of the merged query.' }] : []),
     { ...answer, answerMentioned: !rescored },
   ] })))
   const refresh = renderDrawer({ ...row, runHistory: [first, old, latest] })
@@ -160,16 +161,25 @@ test('checks from one sweep keep separate answers by location', async () => {
   const [old, latest] = twoChecks()
   const places = ['Queens', 'Brooklyn']
   const row = {
-    ...savedAnswer(), sourceSnapshotId: null, sourceRunId: null, answerSnippet: '',
-    runHistory: [...places.map(location => ({ ...old, location })), { ...latest, location: 'Brooklyn' }],
+    ...savedAnswer(), sourceSnapshotId: null, sourceRunId: null, answerSnippet: '', answerMentioned: false, matchedTerms: [],
+    runHistory: [...places.map(location => ({ ...old, location })), { ...latest, location: 'Brooklyn', answerMentioned: false }],
   }
   onTestFinished(mockFetch(url => jsonResponse({
     snapshots: url.endsWith('/runs/run_new')
-      ? [pastAnswer(row, 'Brooklyn now requires appointments.', 'Brooklyn')]
+      ? [{ ...pastAnswer(row, 'Citypoint in Brooklyn now requires appointments.', 'Brooklyn'),
+          answerMentioned: false, mentionIdentity: 'wrong-subject', matchedTerms: ['Citypoint'] }]
       : places.map(place => pastAnswer(row, `Walk-ins welcome in ${place}.`, place)),
   })))
-  renderDrawer(row)
-  await screen.findByText('Brooklyn now requires appointments.')
+  const refresh = renderDrawer(row)
+  await screen.findByText(/in Brooklyn now requires appointments/)
+  expect(screen.getByText('Matched in answer')).toBeTruthy()
+  expect(screen.getByText(/The answer uses your name/)).toBeTruthy()
+  // A newer assessment of that same check replaces the fetched explanation.
+  refresh({
+    ...row, answerSnippet: 'Citypoint in Brooklyn now requires appointments.', answerMentioned: true,
+    runHistory: [...row.runHistory.slice(0, -1), { ...latest, location: 'Brooklyn', answerMentioned: true, mentionTransition: 'mentioned', visibilityTransition: 'lost' }],
+  })
+  expect(screen.getByText('Your brand or domain is mentioned in this answer')).toBeTruthy()
   fireEvent.click(screen.getAllByRole('button', { name: /^Check Nov 5/ })[1]!)
   await screen.findByText('Walk-ins welcome in Brooklyn.')
   expect(screen.getByRole('button', { name: /Check .*Brooklyn/, pressed: true })).toBeTruthy()
@@ -200,8 +210,9 @@ test('check chips name their day, and add the time when two checks share one', (
 test('a mentioned answer states its verdict once, in mention wording', () => {
   const dialog = renderModal({
     answerSnippet: 'Citypoint Dental takes same-day emergency appointments.',
-    answerMentioned: true,
-    visibilityState: VisibilityStates.visible,
+    answerMentioned: undefined,
+    mentionState: 'mentioned',
+    visibilityState: VisibilityStates['not-visible'],
     historyScope: 'provider',
     visibilityChangeLabel: 'Mentioned in the last 2 checks',
     // The summary the dashboard builds restates the verdict; the hero already says it.

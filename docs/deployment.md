@@ -55,19 +55,22 @@ Provider credentials are optional for bootstrap and Agent Readiness.
 
 ### First-run dashboard password
 
-The first time you open the dashboard, it asks you to create a dashboard
-password. Every password sign-in uses the install's root API key (`apiKey` in
-`config.yaml`), so setting the password gives full access to every project.
+On the machine that runs Canonry, the dashboard opens without a password. A
+dashboard that other machines can reach asks you to create one first. Every
+password sign-in uses the install's root API key (`apiKey` in `config.yaml`), so
+the password gives full access to every project. So does opening the dashboard
+while no password is set.
 
 - **On this machine:** with the default loopback bind, open
-  `http://127.0.0.1:4100` and create the password. No API key is needed,
-  unless the configuration names another way in (see the next item).
+  `http://127.0.0.1:4100`. No password or API key is needed, unless the
+  configuration names another way in (see the next item). Anyone who can use
+  this machine can open it too. To add a password, go to **Settings >
+  Dashboard password**; every browser needs it from then on.
   `canonry serve` also prints a one-time setup link with the first-run URL,
   for example `http://127.0.0.1:4100/setup?token=<...>`: opening it signs
-  you in without creating a password. The link works once, only from a
+  you in the same way. Its token works once, only from a
   request made directly on this machine, and only until a password is set;
   the token lives only while that server runs and is never written to disk.
-  To set a password later, sign out and use the first-run form again.
 - **From another machine or through a proxy:** the dashboard also asks for the
   root API key. This applies to every request when Canonry binds a non-loopback
   address (`--host 0.0.0.0`, Docker), and to any request that comes through a
@@ -79,8 +82,8 @@ password. Every password sign-in uses the install's root API key (`apiKey` in
   setup request and does not store it. Other API keys, including full-access
   keys from `canonry key create`, are refused.
 
-> **Create the password before you forward the port.** Without the root API
-> key, Canonry accepts the setup from any process that can connect to its
+> **Create the password before you forward the port.** While no password is
+> set, Canonry opens the dashboard for any process that can connect to its
 > loopback port. A TCP forwarder on the same machine (`ssh -R`, `socat`,
 > `kubectl port-forward`, `tailscale serve --tcp`, `ngrok tcp`) adds no header,
 > so Canonry cannot tell its remote clients from local ones. Create the
@@ -108,8 +111,9 @@ canonry dashboard reset-password
 
 The command removes the password from `config.yaml` and does not call the
 server. Restart Canonry afterward: a running server keeps the old password until
-it restarts. The dashboard then asks for a new password under the rules above,
-so stop any port forwarder first and create the password right away. If the
+it restarts. The rules above then apply again: on this machine the dashboard
+opens without a password, so stop any port forwarder first and set the new
+password right away. If the
 server uses another config directory, set `CANONRY_CONFIG_DIR` to it before you
 run the command. Installs with named accounts do not use this password: remove
 and recreate the account with `canonry user delete <name>` and `canonry user
@@ -255,13 +259,21 @@ dashboard:
 For containers, set
 `CANONRY_DASHBOARD_MANAGED_RUN_KINDS=answer-visibility,site-audit` and restart.
 Values must belong to `schedulableRunKindSchema`; an unknown kind refuses boot
-with the setting name. The list is deduplicated. Other schedulable kinds are
-accepted for configuration, but this release changes only sweep and scan UI.
+with the setting name. The server removes duplicates. A managed integration
+schedule hides its editing controls in the dashboard. API permissions still apply.
 
-Resolution order is the new environment list, the legacy environment boolean,
-the new YAML list, then the legacy YAML boolean. Blank environment values fall
-through. An empty YAML list disables management. Within each source, the new
-list replaces the legacy setting; it does not add to it.
+When sharing YAML with 7.172.0, keep the seven new kinds in
+`dashboard.managedIntegrationKinds`. For example, add
+`managedIntegrationKinds: [ga-sync, web-analytics-sync]` under `dashboard`.
+Older clients ignore this field. If you enter these kinds in `managedRunKinds`,
+start the updated server first. It moves them to the separate list in a writable
+config file. For read-only or symlinked files, use the separate list directly.
+The server combines both YAML lists unless an environment override is set.
+
+The environment list takes priority, followed by the legacy environment boolean.
+Blank environment values fall through to YAML. In YAML, `managedRunKinds`
+overrides `managedSweeps` and the server adds `managedIntegrationKinds`.
+To disable management in YAML, set both lists to `[]`.
 `CANONRY_DASHBOARD_MANAGED_SWEEPS=1` and `dashboard.managedSweeps: true` remain
 compatible aliases for `['answer-visibility']` only. The legacy environment
 value `0` still disables management unless the new environment list is set.
@@ -388,6 +400,16 @@ All dashboards use the bundled Geist fonts. They do not load Google Fonts or
 fonts from the host page. The `mode`, `bg`, `fg`, and `accent` theme keys remain
 available.
 
+### Embedded AI Visibility
+
+Embedded queries accept up to 300 characters after trimming. Include a city or
+service area in the question when local intent matters. The editor does not
+infer a location from the viewer’s browser.
+
+The Simple dashboard shows the next scheduled check in the viewer’s local time.
+The overview supplies only the future time of an enabled AI Visibility check.
+The embed cannot read or change schedule settings.
+
 ### Embedded query editing
 
 An embedded dashboard is read-only, with one exception. When the fronting proxy
@@ -472,7 +494,7 @@ examples below do.
 > `proxy_http_version 1.1;` and no `X-Forwarded-For`, or HAProxy without
 > `option forwardfor`. Through such a proxy, a visitor who sends
 > `Host: localhost` looks local to Canonry. If neither `publicUrl` nor a base
-> path is set, that visitor can create the password without the root API key.
+> path is set, that visitor can open the dashboard while no password is set.
 > Create the password before you open the proxy, or configure the proxy to
 > send `X-Forwarded-For`.
 

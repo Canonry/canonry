@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiUserFetchEventsHourly,
   aiUserFetchLikelyFakeHourly,
@@ -10,7 +11,6 @@ import {
   crawlerEventsHourly,
   crawlerVerificationManifestsHourly,
   createClient,
-  migrate,
   projects,
   rawEventSamples,
   trafficSources,
@@ -37,8 +37,7 @@ describe('backfill traffic-classification', () => {
     configDir = path.join(tmpDir, 'config')
     fs.mkdirSync(configDir, { recursive: true })
     dbPath = path.join(tmpDir, 'canonry.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
 
     originalConfigDir = process.env.CANONRY_CONFIG_DIR
     process.env.CANONRY_CONFIG_DIR = configDir

@@ -20,6 +20,7 @@ import {
   adsOperationDtoSchema,
   type AdsActivationManifest,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   adsActivationGrants,
   adsConnections,
@@ -27,8 +28,6 @@ import {
   adsOperationSteps,
   apiKeys,
   auditLog,
-  createClient,
-  migrate,
   projects,
 } from '@canonry/canonry-db'
 import { adsRoutes, type AdsOperator, type AdsOperatorEntityResult } from '../src/ads.js'
@@ -69,8 +68,7 @@ interface ActivationHarnessOptions {
 
 function buildHarness(options: ActivationHarnessOptions = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ads-activation-routes-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const projectId = 'project_activation'
   const now = new Date().toISOString()
   db.insert(projects).values({

@@ -1,15 +1,11 @@
 import { describe, expect, test } from 'vitest'
 import {
-  ConversionTrackingIntegrityStatuses,
   ConversionTrackingFindingCodes,
-  ConversionTrackingRuntimeObservations,
-  ConversionTrackingStaticCheckStates,
   GoogleAdsConnectionStates,
   GoogleAdsEffectiveGoalSources,
   GtmGoogleAdsTagAssessmentRecognitions,
   GtmGoogleAdsTagMappingSources,
   RunKinds,
-  deriveConversionTrackingIntegrityStatus,
   deriveGoogleAdsEffectiveGoalGraph,
   conversionTrackingContractSchema,
   conversionTrackingContractWriteRequestSchema,
@@ -353,34 +349,6 @@ describe('sanitized GTM Google Ads assessments', () => {
 })
 
 describe('conversion tracking evidence statuses', () => {
-  test('only upgrades when the static graph is consistent', () => {
-    expect(deriveConversionTrackingIntegrityStatus({
-      staticCheck: ConversionTrackingStaticCheckStates['not-run'],
-      runtimeVerificationRequired: true,
-      runtimeObservation: ConversionTrackingRuntimeObservations.observed,
-    })).toBe(ConversionTrackingIntegrityStatuses.configured)
-    expect(deriveConversionTrackingIntegrityStatus({
-      staticCheck: ConversionTrackingStaticCheckStates.consistent,
-      runtimeVerificationRequired: false,
-      runtimeObservation: ConversionTrackingRuntimeObservations['not-run'],
-    })).toBe(ConversionTrackingIntegrityStatuses['statically-consistent'])
-    expect(deriveConversionTrackingIntegrityStatus({
-      staticCheck: ConversionTrackingStaticCheckStates.consistent,
-      runtimeVerificationRequired: true,
-      runtimeObservation: ConversionTrackingRuntimeObservations['not-observed'],
-    })).toBe(ConversionTrackingIntegrityStatuses['runtime-unverified'])
-    expect(deriveConversionTrackingIntegrityStatus({
-      staticCheck: ConversionTrackingStaticCheckStates.consistent,
-      runtimeVerificationRequired: true,
-      runtimeObservation: ConversionTrackingRuntimeObservations.observed,
-    })).toBe(ConversionTrackingIntegrityStatuses.observed)
-    expect(deriveConversionTrackingIntegrityStatus({
-      staticCheck: ConversionTrackingStaticCheckStates.inconsistent,
-      runtimeVerificationRequired: true,
-      runtimeObservation: ConversionTrackingRuntimeObservations.observed,
-    })).toBe(ConversionTrackingIntegrityStatuses.configured)
-  })
-
   test('keeps optional GTM-facing conversion identifiers for strong static checks', () => {
     const base = {
       id: 'contract_1',
@@ -434,11 +402,11 @@ describe('conversion tracking evidence statuses', () => {
   })
 })
 
-test('Google marketing sync kinds enter run history but not recurring schedules', () => {
+test('Google marketing sync kinds support run history and recurring schedules', () => {
   expect(RunKinds['google-ads-sync']).toBe('google-ads-sync')
   expect(RunKinds['gtm-sync']).toBe('gtm-sync')
   expect(runKindSchema.safeParse(RunKinds['google-ads-sync']).success).toBe(true)
   expect(runKindSchema.safeParse(RunKinds['gtm-sync']).success).toBe(true)
-  expect(schedulableRunKindSchema.safeParse(RunKinds['google-ads-sync']).success).toBe(false)
-  expect(schedulableRunKindSchema.safeParse(RunKinds['gtm-sync']).success).toBe(false)
+  expect(schedulableRunKindSchema.safeParse(RunKinds['google-ads-sync']).success).toBe(true)
+  expect(schedulableRunKindSchema.safeParse(RunKinds['gtm-sync']).success).toBe(true)
 })

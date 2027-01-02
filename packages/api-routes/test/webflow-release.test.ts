@@ -1,6 +1,6 @@
 import { createWebflowClient, type WebflowConnection, type WebflowItem } from '@canonry/canonry-integration-webflow'
 import type { WebflowPublicHtmlDto } from '@canonry/canonry-contracts'
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { extractWebflowHtml } from '../src/webflow-seo-extract.js'
 import { publishWebflowItem, unpublishWebflowItem } from '../src/webflow-release.js'
 
@@ -78,8 +78,6 @@ function harness(options: { robotsHeader?: string; archived?: boolean; publicBod
   return { client, args, requests, itemPath, readPublic }
 }
 
-afterEach(() => vi.useRealTimers())
-
 describe('single Webflow CMS item release', () => {
   test.each(['stale revision', 'archived item'] as const)('rejects a %s before any provider write', async (reason) => {
     const { args, requests } = harness({ archived: reason === 'archived item' })
@@ -89,11 +87,11 @@ describe('single Webflow CMS item release', () => {
     expect(requests.filter(request => request.method !== 'GET')).toEqual([])
   })
 
-  test('publishes one locale and uses only public reads to recheck a stale body with the same title', async () => {
-    vi.useFakeTimers()
+  // The read-back scenarios use independent clients and histories. Their
+  // node:timers/promises waits can overlap without sharing a fake clock.
+  test.concurrent('publishes one locale and uses only public reads to recheck a stale body with the same title', async () => {
     const { args, requests, readPublic } = harness({ publicBodies: [oldBody, newBody], oldSlug: oldPath })
     const result = publishWebflowItem(args)
-    await vi.runAllTimersAsync()
 
     await expect(result).resolves.toMatchObject({
       submission: 'accepted', published: true, served: true, cmsLocaleId,
@@ -124,12 +122,10 @@ describe('single Webflow CMS item release', () => {
     })
   })
 
-  test('verifies public delivery when an edit intentionally retains the previous body', async () => {
-    vi.useFakeTimers()
+  test.concurrent('verifies public delivery when an edit intentionally retains the previous body', async () => {
     const appendedBody = oldBody + ' A new paragraph adds supporting detail.'
     const { args, requests } = harness({ stagedBody: appendedBody, publicBodies: [oldBody, appendedBody] })
     const result = publishWebflowItem(args)
-    await vi.runAllTimersAsync()
 
     await expect(result).resolves.toMatchObject({
       published: true, served: true, public: { attempts: 2, titleMatches: true, bodyMatches: true },
@@ -137,27 +133,23 @@ describe('single Webflow CMS item release', () => {
     expect(requests.filter(request => request.method === 'POST')).toHaveLength(1)
   })
 
-  test.each([
+  test.concurrent.each([
     { stale: 'longer previous title', opts: { oldTitle: name + ' for beginners', publicTitle: name + ' for beginners | Blog',
       stagedBody: oldBody, publicBodies: [oldBody, oldBody] }, titleMatches: false, bodyMatches: true },
     { stale: 'title', opts: { publicTitle: 'Old title' }, titleMatches: false, bodyMatches: true },
     { stale: 'body', opts: { publicBodies: [oldBody, oldBody] }, titleMatches: true, bodyMatches: false },
   ])('separates permanently stale public $stale from API publication', async ({ opts, titleMatches, bodyMatches }) => {
-    vi.useFakeTimers()
     const { args, requests } = harness(opts)
     const result = publishWebflowItem(args)
-    await vi.runAllTimersAsync()
 
     await expect(result).resolves.toMatchObject({ published: true, served: false,
       public: { status: 200, titleMatches, bodyMatches, attempts: 2 } })
     expect(requests.filter(request => request.method === 'POST')).toHaveLength(1)
   })
 
-  test.each(['old-publication-time', 'different-content'] as const)('requires the reviewed live revision despite an accepted provider response with %s', async (liveFault) => {
-    vi.useFakeTimers()
+  test.concurrent.each(['old-publication-time', 'different-content'] as const)('requires the reviewed live revision despite an accepted provider response with %s', async (liveFault) => {
     const { args, requests, readPublic } = harness({ liveFault, advanceLiveUpdated: true })
     const result = publishWebflowItem(args)
-    await vi.runAllTimersAsync()
 
     await expect(result).resolves.toMatchObject({ submission: 'accepted', published: false, served: false })
     expect(readPublic).not.toHaveBeenCalled()
@@ -173,11 +165,11 @@ describe('single Webflow CMS item release', () => {
   })
 
   test('verifies publication using the provider clock when the local clock is ahead', async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
     vi.setSystemTime('2026-11-14T12:05:00.000Z')
     const { args, requests } = harness({ publishTime: '2026-11-14T12:00:01.000Z' })
     const result = publishWebflowItem(args)
-    await vi.runAllTimersAsync()
 
     await expect(result).resolves.toMatchObject({
       submission: 'accepted', published: true, served: true, current: { lastPublished: '2026-11-14T12:00:01.000Z' },

@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { auditLog, competitors, createClient, migrate, notifications, projects, queries, querySnapshots, runs, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, competitors, notifications, projects, queries, querySnapshots, runs, schedules } from '@canonry/canonry-db'
 import { SchedulableRunKinds } from '@canonry/canonry-contracts'
 import { expect, test } from 'vitest'
 import { apiRoutes } from '../src/index.js'
@@ -23,8 +24,7 @@ const config = (name: string, overrides: Record<string, unknown> = {}) => ({
 
 test('apply preview returns redacted per-resource changes and rolls back all writes', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const callbacks = { projectCreated: 0, schedule: 0, upserted: 0, aliases: 0, competitorAliases: 0, autoAliasRescan: 0 }
   const app = Fastify()
   app.register(apiRoutes, {
@@ -135,8 +135,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
 
 test('previewing the current applied document reports no changes', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-current-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, allowLoopbackWebhooks: true })
   await app.ready()
@@ -160,8 +159,7 @@ test('previewing the current applied document reports no changes', async () => {
 
 test('preview reports omitted resource removals and measurement defaults without writing', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-omitted-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const callbacks = { projectUpserted: 0, schedule: 0 }
   const app = Fastify()
   app.register(apiRoutes, {
@@ -234,8 +232,7 @@ test('preview reports omitted resource removals and measurement defaults without
 
 test('preview and apply share the active planless sweep refusal', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-active-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
@@ -259,6 +256,55 @@ test('preview and apply share the active planless sweep refusal', async () => {
   }
 })
 
+test('apply refuses a schedule cron the scheduler never runs before any write, and applies one it runs', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'apply-unrunnable-cron-'))
+  const db = createTestDatabase(path.join(directory, 'test.db'))
+  let registered = 0
+  const app = Fastify()
+  app.register(apiRoutes, { db, skipAuth: true, onScheduleUpdated: () => { registered++ } })
+  await app.ready()
+  const step = 'Change a field so some time matches: the scheduler runs a cron only on days that match both its day of month and its day of week, and only at times that exist in its timezone.'
+  try {
+    // `validateCron` passed this, so apply saved it and the scheduler threw on it.
+    const refused = config('unrunnable-cron', { schedule: { cron: '0 0 1-7 * 1#5', timezone: 'UTC' } })
+    for (const url of ['/api/v1/apply/preview', '/api/v1/apply']) {
+      const response = await app.inject({ method: 'POST', url, payload: refused })
+      expect(response.statusCode, response.body).toBe(400)
+      expect(response.json()).toEqual({ error: {
+        code: 'VALIDATION_ERROR',
+        message: `Cron \`0 0 1-7 * 1#5\` never runs in UTC: no time matches all of its fields. ${step}`,
+        details: { reason: 'cron-never-runs', cron: '0 0 1-7 * 1#5', timezone: 'UTC', remediation: step },
+      } })
+    }
+    expect(db.select().from(projects).all()).toEqual([])
+    expect(db.select().from(schedules).all()).toEqual([])
+    expect(registered).toBe(0)
+
+    const applied = await app.inject({ method: 'POST', url: '/api/v1/apply', payload: config('unrunnable-cron', { schedule: { cron: '0 0 1-7 * 1', timezone: 'UTC' } }) })
+    expect(applied.statusCode, applied.body).toBe(200)
+    expect(db.select({ cronExpr: schedules.cronExpr, enabled: schedules.enabled }).from(schedules).all()).toEqual([{ cronExpr: '0 0 1-7 * 1', enabled: true }])
+    expect(registered).toBe(1)
+
+    // The scheduler never registers a paused schedule, so its cron may be one
+    // it cannot run: set with the pause, then kept by a config that leaves
+    // `enabled` out. Turning it on needs one it runs, and a calendar has none.
+    const apply = async (schedule: Record<string, unknown>) => {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/apply', payload: config('unrunnable-cron', { schedule: { timezone: 'UTC', ...schedule } }) })
+      return { code: response.statusCode, reason: response.json().error?.details?.reason, row: db.select({ cronExpr: schedules.cronExpr, enabled: schedules.enabled, recurrence: schedules.recurrence }).from(schedules).get() }
+    }
+    const paused = { cronExpr: '0 0 1-7 * 1#5', enabled: false, recurrence: null }
+    expect(await apply({ cron: paused.cronExpr, enabled: false })).toEqual({ code: 200, reason: undefined, row: paused })
+    expect(await apply({ cron: paused.cronExpr })).toEqual({ code: 200, reason: undefined, row: paused })
+    expect(await apply({ cron: paused.cronExpr, enabled: true })).toEqual({ code: 400, reason: 'cron-never-runs', row: paused })
+    const recurrence = { everyDays: 14, startDate: '2027-01-04', time: '09:00' }
+    expect(await apply({ recurrence, enabled: true })).toMatchObject({ code: 200, row: { enabled: true, recurrence } })
+  } finally {
+    await app.close()
+    db.$client.close()
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 const rejectedDocuments = [
   { providers: ['missing-provider'] },
   { schedule: { cron: 'not a cron', timezone: 'UTC' } },
@@ -268,8 +314,7 @@ const rejectedDocuments = [
 
 test.each(rejectedDocuments)('preview preserves the apply verdict for invalid configuration %j', async overrides => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'apply-preview-verdict-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, providerAdapters: [{ name: 'openai', displayName: 'OpenAI', mode: 'api', modelConfigurable: false, defaultModel: 'gpt-test', knownModels: [] }] })
   await app.ready()

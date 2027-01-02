@@ -312,29 +312,37 @@ export const DEFAULT_AI_CRAWLER_RULES: AiCrawlerRule[] = [
     // production logs. xAI has been less consistent than OpenAI/Anthropic
     // about publishing every UA variant they ship, so the rule lists each
     // token seen, as a literal: any other xAI or Grok name arrives as an
-    // unrecognized agent until it is added here. A separate `purpose:
-    // 'user-agent'` Grok rule can be added later if xAI ships a citation
-    // user-fetcher UA (the way OpenAI ships ChatGPT-User alongside GPTBot).
+    // unrecognized agent until it is added here.
     userAgentPatterns: [/xAI-Bot\//i, /Grok-Bot\//i, /GrokBot\//i],
   },
   {
-    // You.com authenticates YouBot with HTTP Message Signatures rather than a
-    // publisher IP manifest. Canonry does not verify signatures yet, so this
-    // official UA is classified but remains claimed_unverified.
+    // Grok's hosted browser can use a regular Chrome UA. Its identity is
+    // signature-only, independent of the crawler above.
+    // https://grok.com/bot-shopping-partner
+    id: 'xai-grok-browser',
+    operator: 'xAI',
+    product: 'Grok Bot',
+    purpose: 'user-agent',
+    browser: true,
+    signatureAgent: 'https://cursorusercontent.com',
+    userAgentPatterns: [],
+  },
+  {
+    // https://you.com/docs/youbot
     id: 'you-youbot',
     operator: 'You.com',
     product: 'YouBot',
     purpose: 'search',
+    signatureAgent: 'https://you.com',
     userAgentPatterns: [/YouBot\//i],
   },
   {
-    // Exa's search index for AI applications. Like YouBot it signs requests
-    // (Web Bot Auth) instead of publishing an IP list, so hits stay
-    // claimed_unverified.
+    // https://crawler.exa.ai/
     id: 'exa-searchbot',
     operator: 'Exa',
     product: 'ExaSearchBot',
     purpose: 'search',
+    signatureAgent: 'https://crawler.exa.ai',
     userAgentPatterns: [/ExaSearchBot\//i],
   },
   // Classic search-engine crawlers. Not strictly "AI" by training origin,
@@ -420,6 +428,10 @@ export const DEFAULT_AI_CRAWLER_RULES: AiCrawlerRule[] = [
     userAgentPatterns: [/Amzn-User\//i],
   },
 ]
+
+/** Fixed signing origins the edge Worker may consult, one per signed identity. */
+export const WEB_BOT_AUTH_AGENTS: readonly string[] = DEFAULT_AI_CRAWLER_RULES
+  .flatMap(rule => rule.signatureAgent ? [rule.signatureAgent] : [])
 
 /**
  * Bot IDs of the classic web search engines' crawlers (`searchEngine` rules).

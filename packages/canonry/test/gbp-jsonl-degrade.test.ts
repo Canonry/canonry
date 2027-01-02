@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
 
 // Mock the API client so these are pure output-format tests — no server, no DB.
@@ -19,9 +20,7 @@ const mocks = {
   setGbpLocationSelection: vi.fn(),
 }
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => mocks,
-}))
+mockApiClient(() => mocks)
 
 import {
   gbpSummary,

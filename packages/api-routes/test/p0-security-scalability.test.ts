@@ -6,10 +6,10 @@ import zlib from 'node:zlib'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   createClient,
-  migrate,
   projects,
   rawEventSamples,
   runs,
@@ -39,8 +39,7 @@ const tempDirs: string[] = []
 function createFixture(opts: { skipAuth?: boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-p0-api-'))
   tempDirs.push(dir)
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
 
   const app = Fastify()
   registerResponseCompression(app)
@@ -191,8 +190,7 @@ describe('P0 security and scalability regressions (api-routes)', () => {
   it('P3: throttled raw-event-sample retention skips redundant per-push deletes within 60 seconds', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-p0-retention-'))
     tempDirs.push(dir)
-    const db = createClient(path.join(dir, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(dir, 'test.db'))
     const now = '2026-12-01T12:00:00.000Z'
     const projectId = crypto.randomUUID()
     const sourceId = crypto.randomUUID()

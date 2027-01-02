@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiKeys, auditLog, createClient, dashboardSessions, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, dashboardSessions, type DatabaseClient } from '@canonry/canonry-db'
 import { hashSessionToken } from '@canonry/canonry-api-routes'
 import { createServer } from '../src/server.js'
 import { operationAccess } from '@canonry/canonry-contracts'
@@ -18,8 +19,7 @@ describe('legacy dashboard session operation boundary', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-session-access-'))
     vi.stubEnv('CANONRY_CONFIG_DIR', dir)
     const database = path.join(dir, 'test.db')
-    db = createClient(database)
-    migrate(db)
+    db = createTestDatabase(database)
     rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),

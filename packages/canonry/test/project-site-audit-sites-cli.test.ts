@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,18 +8,16 @@ import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { createClient, migrate, projects, siteCrawlRunRequests, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, siteCrawlRunRequests, type DatabaseClient } from '@canonry/canonry-db'
 import { ApiClient } from '../src/client.js'
 
 // The owned domains an Agent Readiness scan covers, through the real routes:
 // what `project update --site-audit-domain|--add-…|--remove-…` writes and
 // `project show` prints, and which sites a scan from the CLI or MCP covers.
 
-const state = vi.hoisted(() => ({ client: undefined as unknown }))
-vi.mock('../src/client.js', async importOriginal => ({
-  ...await importOriginal(),
-  createApiClient: () => state.client,
-}))
+let activeClient: ApiClient
+mockApiClient(() => activeClient)
 const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
 const { PROJECT_CLI_COMMANDS } = await import('../src/cli-commands/project.js')
 const { TECHNICAL_AEO_CLI_COMMANDS } = await import('../src/cli-commands/technical-aeo.js')
@@ -33,8 +32,7 @@ afterEach(async () => {
 
 async function harness() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-site-audit-sites-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const scanSites: Array<string[] | undefined> = []
   const app = Fastify()
   cleanup.push(async () => { await app.close(); db.$client.close(); fs.rmSync(dir, { recursive: true, force: true }) })
@@ -47,7 +45,7 @@ async function harness() {
   const address = app.server.address()
   if (!address || typeof address === 'string') throw new Error('Missing test address')
   const api = new ApiClient(`http://127.0.0.1:${address.port}`, 'cnry_test', { skipProbe: true })
-  state.client = api
+  activeClient = api
   await api.putProject(PROJECT, {
     displayName: 'Northwind', canonicalDomain: 'northwind.example', ownedDomains: ['homes.northwind.example', 'northwind-shop.example'],
     country: 'US', language: 'en',

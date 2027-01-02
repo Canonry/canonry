@@ -1,11 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
+import { describe, expect, it, vi } from 'vitest'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
+const trackEvent = captureTelemetryEvents()
 
 const { trackTrafficIngested, trackTrafficSynced } = await import('../src/traffic-telemetry.js')
 
-beforeEach(() => trackEvent.mockReset())
 
 describe('traffic.synced', () => {
   it('forwards the AI user-fetch count with the other aggregates, and the failure code on the envelope', () => {

@@ -6,6 +6,9 @@ Source of truth for `AGENTS.md` “Lint Guards (Critical)” summary. Lint runs 
 
 | Guard | Scope | Bans |
 |---|---|---|
+| `canonry-guards/no-duplicate-test` | App and package tests and helpers | Repeated zero-argument arrow callbacks with literal test titles in the same block, or duplicate primitive inputs and tuples in inline `it.each` tables. Extend the existing check. |
+| `canonry-guards/no-product-test-tools` | App and package tests and helpers | Starting Git, package managers, builds or linters via `child_process` with a recognizable command. Keep tool checks in release jobs or the opt-in tooling suite. |
+| `canonry-guards/no-fresh-test-migrations` | App and package tests and helpers outside `packages/db/test` and the standalone MCP gateway fixture | Importing `migrate` directly from `@canonry/canonry-db` without `MIGRATION_VERSIONS` for a historical upgrade. Use `createTestDatabase()` for a fresh SQLite fixture. |
 | `canonry-vocabulary/no-banned-metric-literal` | `packages/canonry/src/commands`, `…/cli-commands`, `packages/api-routes/src`, `apps/web/src`, `packages/contracts/src/visibility-display.ts` | Legacy/conflated AEO metric literals ("Vocabulary (Critical)" rule 7) |
 | `canonry-vocabulary/no-question-ui-copy` | `apps/web/src`, `packages/contracts/src/visibility-display.ts` | "question" in UI copy ("Query vs question") |
 | `canonry-vocabulary/no-retired-feature-name` | `apps/web/src`, `packages/contracts/src/visibility-display.ts` | The retired names Site Health, Technical AEO, technical audit and Page health, a bare "Agent Readiness scan", "site scan" and "Map site", in UI copy — the feature is Agent Readiness and one run is an Agent Readiness audit scan |
@@ -36,13 +39,12 @@ The rule cannot see a classifier that keeps only a boolean, never writes a class
 
 The guards that catch real defects here are the ones that compare two sources
 that must agree, and they have caught changes to AGENTS.md more than once:
-`db-dto-coverage` (a new table with no classification), `dashboard-class-baseline`
-(a className with no stylesheet selector), `codegen-drift` (a route whose SDK was
+`db-dto-coverage` (a new table with no classification), `codegen-drift` (a route whose SDK was
 not regenerated), `no-new-loose-routes`, `lint-guards`. When a change
 introduces a new pair that must stay in step, prefer a guard over a convention —
 see the "Lint Guards (Critical)" section of the root `AGENTS.md`.
 
 1. Build it with `createRestrictedSyntaxRule` from `eslint-rules/restricted-syntax.js` (same behavior as `no-restricted-syntax`, under an id you choose), or write a custom rule module in `eslint-rules/` when the check needs more than a selector.
 2. Register it in its namespace's plugin module (`eslint-rules/canonry-guards.js` or `eslint-rules/canonry-vocabulary.js`), then enable it in `.oxlintrc.json` with its `files` scope. Put any exemption in an `"off"` override directly after that block.
-3. Add the rule id to the coverage matrix in `test/lint-guards.test.ts`, plus any file it deliberately exempts, and add a violation of it to that test's `PROBE`. The test lints the probe at a representative path in each guarded tree and asserts each guard reports at error severity, and stays silent where exempt; it is what catches a clobbered or misscoped guard, since lint output cannot.
+3. Add the rule id to the coverage matrix in `test/lint-guards.test.ts`, plus any file it deliberately exempts, and add a violation of it to that test's `PROBE`. Run it with `pnpm test:tooling test/lint-guards.test.ts`. The test lints the probe at a representative path in each guarded tree and asserts each guard reports at error severity, and stays silent where exempt; it is what catches a clobbered or misscoped guard, since lint output cannot.
 4. If an AGENTS.md rule cites the guard, name the rule id there so the claim is checkable.

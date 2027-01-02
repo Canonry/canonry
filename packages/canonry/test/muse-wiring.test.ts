@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { apiKeys, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys } from '@canonry/canonry-db'
 import { initCommand } from '../src/commands/init.js'
 import { bootstrapCommand } from '../src/commands/bootstrap.js'
 import { loadConfig } from '../src/config.js'
@@ -53,8 +54,7 @@ it('local server registers configured Muse for settings and project writes', asy
   vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
   const database = path.join(dir, 'test.db')
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
-  const db = createClient(database)
-  migrate(db)
+  const db = createTestDatabase(database)
   db.insert(apiKeys).values({
     id: crypto.randomUUID(), name: 'test', keyHash: crypto.createHash('sha256').update(apiKey).digest('hex'),
     keyPrefix: apiKey.slice(0, 9), scopes: ['*'], createdAt: new Date().toISOString(),

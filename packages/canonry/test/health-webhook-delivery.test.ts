@@ -4,7 +4,8 @@ import type { AddressInfo } from 'node:net'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { verifyCanonryWebhook } from '@canonry/canonry-api-routes'
 import type { HealthWebhookPayload } from '@canonry/canonry-contracts'
-import { createClient, migrate, notifications, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { notifications, projects } from '@canonry/canonry-db'
 import { Notifier } from '../src/notifier.js'
 
 // Receiver deduplication must identify the health pass and destination, not a
@@ -46,9 +47,8 @@ it('delivers signed health identities unchanged on retry and separately per pass
   await new Promise<void>(resolve => receiver.listen(0, '127.0.0.1', resolve))
   onTestFinished(() => new Promise<void>(resolve => receiver.close(() => resolve())))
   const url = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`
-  const db = createClient(':memory:')
+  const db = createTestDatabase()
   onTestFinished(() => db.$client.close())
-  migrate(db)
   const createdAt = '2026-11-01T00:00:00.000Z'
   db.insert(projects).values({
     id: projectId, name: 'health', displayName: 'Health', canonicalDomain: 'health.example',

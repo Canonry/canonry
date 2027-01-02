@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as webflow from '../src/webflow.js'
 import type { WebflowConnectionRecord } from '@canonry/canonry-contracts'
 import { WebflowApiError } from '@canonry/canonry-integration-webflow'
 import { ALL_CHECKS } from '../src/doctor/registry.js'
 import { runChecks } from '../src/doctor/runner.js'
 import type { DoctorContext } from '../src/doctor/types.js'
 import { probeWebflowConnection, type WebflowConnectionStore } from '../src/webflow.js'
-
-vi.mock('../src/webflow.js', () => ({ probeWebflowConnection: vi.fn() }))
 
 const id = 'webflow.publish.connection'
 const now = '2026-12-07T00:00:00.000Z'
@@ -54,10 +53,10 @@ describe('Webflow publishing doctor check', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(now))
-    vi.mocked(probeWebflowConnection).mockReset()
+    vi.spyOn(webflow, 'probeWebflowConnection').mockRejectedValue(new Error('Unexpected Webflow probe'))
   })
 
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
   it.each([undefined, { ...record, projectId: 'deleted-project-id' }])(
     'skips a disconnected project before contacting Webflow (case %#)',

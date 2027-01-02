@@ -499,7 +499,11 @@ describe('canonry overview — human output', () => {
         { provider: 'gemini', citedRate: 0.5, cited: 1, total: 2, citationNotMeasured: 0 },
         { provider: 'local', citedRate: null, cited: 0, total: 3, citationNotMeasured: 3 },
       ],
-      providerScores: [{ provider: 'local', model: 'llama3', score: null, cited: 0, total: 3, citationNotMeasured: 3 }],
+      providerScores: [
+        { provider: 'gemini', model: null, score: 100, cited: 1, total: 1, citationNotMeasured: 0 },
+        { provider: 'gemini', model: 'unknown', score: 0, cited: 0, total: 1, citationNotMeasured: 0 },
+        { provider: 'local', model: 'llama3', score: null, cited: 0, total: 3, citationNotMeasured: 3 },
+      ],
       health: {
         id: 'h-1', projectId: 'p-1', runId: 'r-2',
         overallCitedRate: 0.5, overallMentionRate: 0.4, totalPairs: 5, citedPairs: 1, citationNotMeasuredPairs: 3, mentionedPairs: 2,
@@ -514,6 +518,8 @@ describe('canonry overview — human output', () => {
     expect(lines).toContain('  Queries mentioned: 2/3 (66.7%)')
     expect(lines).toContain('    gemini       1/2 (50.0%)')
     expect(lines).toContain('    local        not measured (3 answers without sources)')
+    expect(lines).toContain(`    ${'gemini (model unavailable)'.padEnd(28)} 1/1 (100%)`)
+    expect(lines).toContain(`    ${'gemini/unknown'.padEnd(28)} 0/1 (0%)`)
     expect(lines).toContain(`    ${'local/llama3'.padEnd(28)} not measured (3 answers without sources)`)
     expect(lines).toContain('  Health: 50.0% cited (1/2 pairs)')
     expect(lines).toContain('    2026-05-01 citations not measured (no answer carries sources)')

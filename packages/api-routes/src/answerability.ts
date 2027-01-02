@@ -75,7 +75,7 @@ import type { DoctorContext, ProjectInfo } from './doctor/types.js'
 import { countGbpDailyDays, readGbpDailySpan } from './gbp-daily-metrics.js'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { hasActiveMeasurementPlan } from './run-queue.js'
-import { nextRunFromSchedule } from './schedule-utils.js'
+import { nextRunFromSchedule, schedulerRefusal } from './schedule-utils.js'
 import { projectIntegrationRows, type StatusRoutesOptions } from './status.js'
 
 /**
@@ -137,7 +137,7 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
     label: 'Google Search Console',
     unit: AnswerabilityUnits.day,
     answers: 'Google organic search clicks, impressions, click-through rate and average position by query, page and day, plus page indexing and sitemaps.',
-    readWith: ['canonry_gsc_performance', 'canonry_gsc_performance_daily', 'canonry_gsc_query_totals', 'canonry_gsc_top_pages', 'canonry_gsc_coverage'],
+    readWith: ['canonry_gsc_performance', 'canonry_gsc_performance_daily', 'canonry_gsc_surfaces', 'canonry_gsc_query_totals', 'canonry_gsc_top_pages', 'canonry_gsc_coverage'],
     caveats: ['Search Console data arrives a few days late, so the newest days are not stored yet.', 'Days are Pacific time, as Google reports them.'],
   },
   'google-analytics': {
@@ -216,12 +216,15 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
 export const ANSWERABILITY_ADVANCED_AI_READS: readonly string[] = ['canonry_measurement_portfolio_summary', 'canonry_measurement_data_quality']
 
 const APPROVAL = 'needs approval'
+/** For an enabled schedule the scheduler cannot run. The schedule list shows it on, with nothing marked wrong; the doctor grades it. */
+const REPAIR_SCHEDULE = `Repair the schedule: canonry_doctor with check schedules.cron.runnable (${APPROVAL}) gives the cause and the command.`
 
 /** Every next step, by signal and need. Tests check each tool they name against the MCP catalog. */
 export const ANSWERABILITY_NEXT_STEPS = {
   'ai-answers': {
     setUp: () => 'Add tracked queries (canonry_queries_add), then run a check (canonry_run_trigger, ' + APPROVAL + ').',
     refresh: () => 'Run a check (canonry_run_trigger, ' + APPROVAL + '), or review the check schedule (canonry_schedules_list).',
+    repairSchedule: () => `${REPAIR_SCHEDULE} Then run a check (canonry_run_trigger, ${APPROVAL}).`,
   },
   sentiment: {
     setUp: () => 'An operator can turn sentiment on (canonry_sentiment_configure).',
@@ -236,7 +239,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
     refresh: () => `Sync GA4 (canonry_ga_sync, ${APPROVAL}).`,
   },
   bing: {
-    setUp: () => 'Connect Bing (canonry_bing_connect), then select the site (canonry_bing_set_site).',
+    setUp: () => 'Connect Bing (canonry_bing_sign_in, or canonry_bing_connect with a saved key), then select the site (canonry_bing_set_site).',
     refresh: () => `Sync Bing (canonry_bing_sync, ${APPROVAL}).`,
   },
   'server-traffic': {
@@ -252,6 +255,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
   'agent-readiness': {
     setUp: () => `Run a scan (canonry_agent_readiness_run, ${APPROVAL}).`,
     refresh: () => `Run a scan (canonry_agent_readiness_run, ${APPROVAL}).`,
+    repairSchedule: () => `${REPAIR_SCHEDULE} Then run a scan (canonry_agent_readiness_run, ${APPROVAL}).`,
   },
   'seo-estimates': {
     setUp: () => 'Save an SEO profile (canonry_seo_profile_set). A refresh is paid and needs approval.',
@@ -273,7 +277,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
     setUp: (project: string) => `Connect Tag Manager on the project's Conversions page, then select a container (\`canonry gtm select ${shellQuote(project)} --account <account-id> --container <container-id>\`).`,
     refresh: () => `Sync Tag Manager (canonry_gtm_sync, ${APPROVAL}).`,
   },
-} as const satisfies Record<AnswerabilitySignal, { setUp: (project: string) => string; refresh: (project: string) => string; refreshImported?: (project: string) => string }>
+} as const satisfies Record<AnswerabilitySignal, { setUp: (project: string) => string; refresh: (project: string) => string; refreshImported?: (project: string) => string; repairSchedule?: () => string }>
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -356,28 +360,45 @@ function checkPeriod(all: Span, inPeriod: Span): AnswerabilityPeriod {
 // Freshness of checks
 
 /**
+ * Whether the latest check's age makes it behind. A schedule that runs is
+ * judged by its missed checks instead, and one the scheduler cannot run counts
+ * as none. Proved in `scripts/proofs/http.mjs`.
+ */
+function staleByAge(runs: boolean, enabled: boolean, ageDays: number, limitDays: number | null): 'current' | 'cannot-run' | 'unscheduled' {
+  if (runs || limitDays === null || ageDays <= limitDays) return 'current'
+  return enabled ? 'cannot-run' : 'unscheduled'
+}
+
+/**
  * Why a series of checks is behind, or null when it is current. With an
  * enabled schedule, a check is behind once a scheduled one is a day past due
  * with nothing newer saved. Without one, after `unscheduledStaleDays`, or
- * never when that is null.
+ * never when that is null. An enabled schedule the scheduler cannot run (a
+ * stored cron or calendar it cannot read, a cron no time matches, an unknown
+ * zone) has no next run. `broken` marks one: the doctor grades it, and
+ * repairing it comes first.
  */
-function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): string | null {
+function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): { reason: string; broken: boolean } | null {
   const enabled = db.select().from(schedules)
     .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind), eq(schedules.enabled, true)))
     .all()
-  if (enabled.length > 0) {
-    for (const schedule of enabled) {
-      const since = latestOf([lastAt, instantOf(schedule.enabledAt), instantOf(schedule.createdAt)]) ?? lastAt
-      const due = nextRunFromSchedule(schedule, new Date(since))
-      if (due && now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {
-        return `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`
-      }
+  let runs = false
+  for (const schedule of enabled) {
+    const since = latestOf([lastAt, instantOf(schedule.enabledAt), instantOf(schedule.createdAt)]) ?? lastAt
+    const due = schedulerRefusal(schedule) ? null : nextRunFromSchedule(schedule, new Date(since))
+    if (!due) continue
+    runs = true
+    if (now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {
+      return { reason: `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`, broken: false }
     }
-    return null
   }
-  if (unscheduledStaleDays === null) return null
   const ageDays = Math.floor((now.getTime() - Date.parse(lastAt)) / DAY_MS)
-  return ageDays > unscheduledStaleDays ? `No ${noun} is scheduled, and the latest is ${plural(ageDays, 'day')} old (${dayOf(lastAt)}).` : null
+  const standing = staleByAge(runs, enabled.length > 0, ageDays, unscheduledStaleDays)
+  if (standing === 'current') return null
+  const age = `${plural(ageDays, 'day')} old (${dayOf(lastAt)})`
+  return standing === 'cannot-run'
+    ? { reason: `The enabled schedule cannot run, and the latest ${noun} is ${age}.`, broken: true }
+    : { reason: `No ${noun} is scheduled, and the latest is ${age}.`, broken: false }
 }
 
 // ---------------------------------------------------------------------------
@@ -533,7 +554,7 @@ function readAiAnswers(ctx: ReadContext): SignalRead {
       : { state: AnswerabilityStates.empty, reason: 'No check has finished yet.', nextStep: steps.refresh(), lastUpdatedAt: null }
   } else {
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['answer-visibility'], lastAt, ctx.now, ANSWERABILITY_UNSCHEDULED_STALE_DAYS)
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: stale.broken ? steps.repairSchedule() : steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   return {
     ...checksRead(ctx, graded, read, checkTime, scope, all),
@@ -693,7 +714,7 @@ function readAgentReadiness(ctx: ReadContext): SignalRead {
     graded = { state: AnswerabilityStates.empty, reason: 'No scan has finished yet.', nextStep: steps.setUp(), lastUpdatedAt: null }
   } else {
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['site-audit'], lastAt, ctx.now, ANSWERABILITY_UNSCHEDULED_STALE_DAYS, 'scan')
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: stale.broken ? steps.repairSchedule() : steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   return checksRead(ctx, graded, read, checkTime, null, all)
 }
@@ -716,7 +737,7 @@ function readSeoEstimates(ctx: ReadContext): SignalRead {
   } else {
     // Refreshes are paid and explicit, so only a missed scheduled one makes them behind.
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['seo-sync'], lastAt, ctx.now, null, 'refresh')
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   const scope = profiles > 0 ? `${plural(profiles, 'saved profile')}.` : null
   return checksRead(ctx, graded, read, finished, scope, all)

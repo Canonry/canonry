@@ -6,13 +6,10 @@
  */
 
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { describe, it, expect, onTestFinished } from 'vitest'
+import { describe, it, expect } from 'vitest'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   runs,
   queries,
@@ -23,14 +20,6 @@ import {
 } from '@canonry/canonry-db'
 import { IntelligenceService } from '../src/intelligence-service.js'
 
-function createTempDb(prefix: string) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-  return db
-}
-
 interface SeededRegression {
   projectId: string
   queryId: string
@@ -40,11 +29,16 @@ interface SeededRegression {
 
 function seedRegressionScenario(
   db: ReturnType<typeof createClient>,
-  opts: { gscImpressions?: number
-  gscDate?: string
-  skipAccurateGsc?: boolean; priorRegressions?: number } = {},
+  opts: {
+    gscImpressions?: number
+    gscDate?: string
+    skipAccurateGsc?: boolean
+    priorRegressions?: number
+    provider?: string
+  } = {},
 ): SeededRegression {
   const now = new Date()
+  const provider = opts.provider ?? 'gemini'
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -53,7 +47,7 @@ function seedRegressionScenario(
     canonicalDomain: 'sev.example.com',
     country: 'US',
     language: 'en',
-    providers: ['gemini'],
+    providers: [provider],
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   }).run()
@@ -89,7 +83,7 @@ function seedRegressionScenario(
     id: crypto.randomUUID(),
     runId: previousRunId,
     queryId,
-    provider: 'gemini',
+    provider,
     model: 'test',
     citationState: 'cited',
     citedDomains: ['sev.example.com'],
@@ -101,7 +95,7 @@ function seedRegressionScenario(
     id: crypto.randomUUID(),
     runId: currentRunId,
     queryId,
-    provider: 'gemini',
+    provider,
     model: 'test',
     citationState: 'not-cited',
     citedDomains: [],
@@ -162,9 +156,9 @@ function seedRegressionScenario(
       runId: oldRunId,
       type: 'regression',
       severity: 'high',
-      title: 'Lost gemini citation for "foo query"',
+      title: `Lost ${provider} citation for "foo query"`,
       query: 'foo query',
-      provider: 'gemini',
+      provider,
       recommendation: null,
       cause: null,
       dismissed: false,
@@ -187,20 +181,35 @@ function persistedSeverity(db: ReturnType<typeof createClient>, runId: string): 
 import { eq } from 'drizzle-orm'
 
 describe('IntelligenceService — regression severity tiering', () => {
-  it('persists "critical" when both high traffic and recurrence are present', () => {
-    const db = createTempDb('intel-sev-')
-    const { projectId, currentRunId } = seedRegressionScenario(db, {
-      gscImpressions: 500,
-      priorRegressions: 3,
+  it('counts recurrence only for the same query and provider, including routed models', () => {
+    const db = createSchemaFixture()
+    const provider = 'openrouter:openai/gpt-5:gemini'
+    const { projectId, previousRunId, currentRunId } = seedRegressionScenario(db, {
+      gscImpressions: 500, priorRegressions: 2, provider,
     })
+
+    // The same delimiter-joined text represents a different query with no prior losses.
+    const query = 'foo query:openrouter:openai/gpt-5'
+    const queryId = crypto.randomUUID()
+    const createdAt = new Date().toISOString()
+    db.insert(queries).values({ id: queryId, projectId, query, createdAt }).run()
+    const sibling = { queryId, provider: 'gemini', model: 'test', competitorOverlap: [], createdAt }
+    db.insert(querySnapshots).values([
+      { ...sibling, id: crypto.randomUUID(), runId: previousRunId, citationState: 'cited', citedDomains: ['sev.example.com'] },
+      { ...sibling, id: crypto.randomUUID(), runId: currentRunId, citationState: 'not-cited', citedDomains: [] },
+    ]).run()
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
 
-    expect(persistedSeverity(db, currentRunId)).toBe('critical')
+    expect(db.select({ query: insights.query, provider: insights.provider, severity: insights.severity })
+      .from(insights).where(eq(insights.runId, currentRunId)).orderBy(insights.query).all()).toEqual([
+      { query: 'foo query', provider, severity: 'critical' },
+      { query, provider: 'gemini', severity: 'low' },
+    ])
   })
 
   it('persists "high" when only one signal qualifies (high traffic, no history)', () => {
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, { gscImpressions: 500 })
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
@@ -209,7 +218,7 @@ describe('IntelligenceService — regression severity tiering', () => {
   })
 
   it('persists "medium" when traffic is moderate and no recurrence', () => {
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, { gscImpressions: 25 })
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
@@ -224,7 +233,7 @@ describe('IntelligenceService — regression severity tiering', () => {
     // would report zero impressions for every query and tier every regression
     // DOWN, which is the direction the fixed 100/10 thresholds are least able
     // to survive. 500 page-summed impressions must still reach "high".
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, {
       gscImpressions: 500,
       skipAccurateGsc: true,
@@ -236,7 +245,7 @@ describe('IntelligenceService — regression severity tiering', () => {
   })
 
   it('persists "low" when neither traffic nor recurrence qualify', () => {
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db, { gscImpressions: 0 })
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
@@ -248,7 +257,7 @@ describe('IntelligenceService — regression severity tiering', () => {
     // Scenario seeds a previous run with no prior regression — history is
     // available and reports "no recurrence", so we trust that signal even
     // without GSC traffic data.
-    const db = createTempDb('intel-sev-')
+    const db = createSchemaFixture()
     const { projectId, currentRunId } = seedRegressionScenario(db) // no GSC, prior run is clean
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
@@ -256,115 +265,84 @@ describe('IntelligenceService — regression severity tiering', () => {
     expect(persistedSeverity(db, currentRunId)).toBe('low')
   })
 
-  it('returns the tiered severity to the caller (so RunCoordinator/webhooks see it)', () => {
-    // RunCoordinator and dispatchInsightWebhooks classify by the AnalysisResult
-    // returned from analyzeAndPersist. If the return value still carried the
-    // legacy 'high' severity, persisted 'critical' regressions would never fire
-    // insight.critical webhooks and 'low' regressions would still announce as
-    // 'high' to Aero.
-    const db = createTempDb('intel-sev-')
-    const { projectId, currentRunId } = seedRegressionScenario(db, {
-      gscImpressions: 500,
-      priorRegressions: 3,
-    })
-
-    const result = new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
-
-    expect(result).not.toBeNull()
-    const regression = result!.insights.find(i => i.type === 'regression')
-    expect(regression).toBeDefined()
-    expect(regression!.severity).toBe('critical')
-    // The persisted row carries the same severity.
-    expect(persistedSeverity(db, currentRunId)).toBe('critical')
-
-    // One prior two-location group counts once, even with duplicate current
-    // group receipts. At eight locations, two qualifying old groups must
-    // remain inside the five-group window despite forty newer sibling rows.
+  it('returns and persists severity from the five sweep groups before the analyzed run', () => {
+    // The current sibling, a future regression and day six cannot promote
+    // one prior group. Earlier sweeps can have more locations than today.
     const scenarios = [
-      { locationCount: 2, priorGroups: 2, regressionDays: [2], expectedSeverity: 'high' },
-      { locationCount: 8, priorGroups: 5, regressionDays: [4, 5], expectedSeverity: 'critical' },
+      { historicalLocations: 2, regressionDays: [-1, 2, 6], expectedSeverity: 'high' },
+      { historicalLocations: 4, regressionDays: [4, 5], expectedSeverity: 'critical' },
     ]
     for (const scenario of scenarios) {
-      const groupedDb = createTempDb('intel-sev-group-')
-      const { projectId: groupedProject, queryId, previousRunId, currentRunId: groupedCurrent } = seedRegressionScenario(groupedDb, {
-        gscImpressions: 500,
-      })
-      groupedDb.update(projects).set({
-        locations: Array.from({ length: scenario.locationCount }, (_, i) => ({ label: `loc${i}`, city: 'Orlando', region: 'Florida', country: 'US' })),
-      }).where(eq(projects.id, groupedProject)).run()
-      groupedDb.update(runs).set({ location: 'loc0' }).where(eq(runs.id, previousRunId)).run()
-      groupedDb.update(runs).set({ location: 'loc0' }).where(eq(runs.id, groupedCurrent)).run()
-      const anchor = groupedDb.select().from(runs).where(eq(runs.id, groupedCurrent)).get()!
-      for (let day = 0; day <= scenario.priorGroups; day++) {
-        const at = new Date(Date.parse(anchor.createdAt) - day * 24 * 60 * 60_000).toISOString()
-        for (let location = 0; location < scenario.locationCount; location++) {
-          let groupedRunId: string
-          if (location === 0 && day === 0) groupedRunId = groupedCurrent
-          else if (location === 0 && day === 1) groupedRunId = previousRunId
-          else {
-            groupedRunId = crypto.randomUUID()
-            groupedDb.insert(runs).values({
-              id: groupedRunId, projectId: groupedProject, kind: 'answer-visibility',
-              status: 'completed', trigger: 'manual', location: `loc${location}`, createdAt: at, finishedAt: at,
-            }).run()
-          }
-          // Existing current/previous snapshots come from the real regression seed.
-          if (!(location === 0 && (day === 0 || day === 1))) groupedDb.insert(querySnapshots).values({
-            id: crypto.randomUUID(), runId: groupedRunId, queryId,
-            provider: 'gemini', model: 'test', citationState: 'cited',
-            citedDomains: ['sev.example.com'], competitorOverlap: [], createdAt: at,
-          }).run()
-          if (scenario.regressionDays.includes(day) || (day === 0 && location > 0)) groupedDb.insert(insights).values({
-            id: crypto.randomUUID(), projectId: groupedProject, runId: groupedRunId,
-            type: 'regression', severity: 'high', title: 'Earlier citation loss',
+      const db = createSchemaFixture()
+      const { projectId, queryId, previousRunId, currentRunId } = seedRegressionScenario(db, { gscImpressions: 500 })
+      db.update(projects).set({
+        locations: ['loc0', 'loc1'].map(label => ({ label, city: 'Orlando', region: 'Florida', country: 'US' })),
+      }).where(eq(projects.id, projectId)).run()
+      db.update(runs).set({ location: 'loc0' }).where(eq(runs.projectId, projectId)).run()
+      const anchor = db.select().from(runs).where(eq(runs.id, currentRunId)).get()!
+      const sweeps: (typeof runs.$inferInsert)[] = []
+      const observations: (typeof querySnapshots.$inferInsert)[] = []
+      const receipts: (typeof insights.$inferInsert)[] = []
+      for (let day = -1; day <= 6; day++) {
+        const at = new Date(Date.parse(anchor.createdAt) - day * 86_400_000).toISOString()
+        const locations = day > 1 ? scenario.historicalLocations : 2
+        for (let location = 0; location < locations; location++) {
+          if (location === 0 && (day === 0 || day === 1)) continue // existing pair
+          const runId = `sweep-${day}-loc${location}`
+          const lost = scenario.regressionDays.includes(day) || day === 0
+          sweeps.push({
+            id: runId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual',
+            location: `loc${location}`, createdAt: at, finishedAt: at,
+          })
+          observations.push({
+            id: crypto.randomUUID(), runId, queryId, provider: 'gemini', model: 'test',
+            citationState: lost ? 'not-cited' : 'cited', citedDomains: lost ? [] : ['sev.example.com'],
+            competitorOverlap: [], createdAt: at,
+          })
+          if (lost) receipts.push({
+            id: crypto.randomUUID(), projectId, runId, type: 'regression', severity: 'high', title: 'Citation loss',
             query: 'foo query', provider: 'gemini', dismissed: false, createdAt: at,
-          }).run()
+          })
         }
       }
-      const groupedResult = new IntelligenceService(groupedDb).analyzeAndPersist(groupedCurrent, groupedProject)
-      expect(groupedResult, `${scenario.locationCount} locations`).not.toBeNull()
-      expect(groupedResult!.regressions, `${scenario.locationCount} locations`).toEqual([{
-        query: 'foo query', provider: 'gemini', currentRunId: groupedCurrent, previousRunId,
-        previousCitationUrl: 'sev.example.com',
+      db.insert(runs).values(sweeps).run()
+      db.insert(querySnapshots).values(observations).run()
+      db.insert(insights).values(receipts).run()
+
+      const result = new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)!
+      const label = `${scenario.historicalLocations} historical locations`
+      const expected = { query: 'foo query', provider: 'gemini', type: 'regression', severity: scenario.expectedSeverity }
+      expect(result.regressions, label).toEqual([{
+        query: 'foo query', provider: 'gemini', currentRunId, previousRunId, previousCitationUrl: 'sev.example.com',
       }])
-      expect(groupedResult!.insights.filter(i => i.type === 'regression')
-        .map(({ query, provider, type, severity }) => ({ query, provider, type, severity })), `${scenario.locationCount} locations`).toEqual([
-        { query: 'foo query', provider: 'gemini', type: 'regression', severity: scenario.expectedSeverity },
-      ])
-      expect(groupedDb.select({
+      // The coordinator dispatches from the returned result, not a second DB read.
+      expect.soft(result.insights.filter(i => i.type === 'regression'), label).toMatchObject([expected])
+      expect.soft(db.select({
         projectId: insights.projectId, runId: insights.runId, query: insights.query,
         provider: insights.provider, type: insights.type, severity: insights.severity,
-      }).from(insights).where(eq(insights.runId, groupedCurrent)).all(), `${scenario.locationCount} locations`).toEqual([
-        { projectId: groupedProject, runId: groupedCurrent, query: 'foo query', provider: 'gemini', type: 'regression', severity: scenario.expectedSeverity },
+      }).from(insights).where(eq(insights.runId, currentRunId)).all(), label).toEqual([
+        { ...expected, projectId, runId: currentRunId },
       ])
-      expect(persistedSeverity(groupedDb, groupedCurrent), `${scenario.locationCount} locations`).toBe(scenario.expectedSeverity)
     }
   })
 
-  it('counts recurrence only across answer-visibility runs (ignores intervening gsc-sync runs)', () => {
-    // Without filtering by run kind, intervening sync runs would consume the
-    // recurrence-lookback budget and push prior visibility regressions out of
-    // the window — dropping severity from 'critical' to 'high'.
-    const db = createTempDb('intel-sev-')
-    const { projectId, currentRunId } = seedRegressionScenario(db, {
-      gscImpressions: 500,
-      priorRegressions: 3,
+  it('keeps empty sweeps and sync receipts out of the recurrence window', () => {
+    const db = createSchemaFixture()
+    const { projectId, currentRunId } = seedRegressionScenario(db, { gscImpressions: 500, priorRegressions: 2 })
+    // Either category alone could push both older regressions out of the
+    // five-sweep window. GBP syncs have real insights but no query snapshots.
+    const intervening = Array.from({ length: 8 }, (_, i) => {
+      const at = new Date(Date.now() - (25 + i) * 60 * 60_000).toISOString()
+      return {
+        id: crypto.randomUUID(), projectId, kind: i < 4 ? 'gbp-sync' : 'answer-visibility',
+        status: 'completed', createdAt: at, finishedAt: at,
+      }
     })
-    // Insert 4 gsc-sync runs between the previous visibility run (now-24h)
-    // and the first prior regression (now-48h). Without the kind filter the
-    // recurrence query would keep these and discard the 3 visibility regressions.
-    const baseTime = new Date()
-    for (let i = 0; i < 4; i++) {
-      const at = new Date(baseTime.getTime() - (25 + i) * 60 * 60_000).toISOString()
-      db.insert(runs).values({
-        id: crypto.randomUUID(),
-        projectId,
-        kind: 'gsc-sync',
-        status: 'completed',
-        createdAt: at,
-        finishedAt: at,
-      }).run()
-    }
+    db.insert(runs).values(intervening).run()
+    db.insert(insights).values(intervening.slice(0, 4).map((run, i) => ({
+      id: crypto.randomUUID(), projectId, runId: run.id, type: 'gbp-cta-gap', severity: 'medium',
+      title: 'Missing action', query: `locations/${i}`, provider: 'gbp', dismissed: false, createdAt: run.createdAt,
+    }))).run()
 
     new IntelligenceService(db).analyzeAndPersist(currentRunId, projectId)
 

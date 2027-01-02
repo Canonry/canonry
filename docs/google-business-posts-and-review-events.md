@@ -86,6 +86,18 @@ rendered image, so this proves the returned source identity rather than pixel
 identity of Google's final presentation. No live write was used to validate this
 change; production write eligibility remains untested.
 
+## Replies that use the reviewer’s name
+
+When the reply uses a name, set the `x-canonry-reviewer-match: true` header
+on the live reviews GET.
+The CLI does this automatically. Check for `supportsReviewerMatch: true`
+and copy the exact public `reviewerName` into `expectedReviewerName` in
+the approved reply request. An omitted field skips the check. An explicit
+`null` matches only a reviewer without a public name. A mismatch returns
+`gbp-review-stale` before the attempt is claimed. Refresh the review and
+obtain approval for the new reply. The attempt digest binds the name
+expectation without saving the name in the audit log.
+
 ## Engine-owned review events
 
 Review observation/baselines already belong to the engine's GBP sync. Reuse an

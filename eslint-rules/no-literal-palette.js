@@ -2,7 +2,6 @@
 // of truth for "what is a raw Tailwind palette utility". Imported by:
 //   - .oxlintrc.json                        (the enforced gate, via design-tokens.js)
 //   - apps/web/scripts/scan-raw-colors.mjs  (progress report)
-//   - apps/web/test/no-literal-palette.test.ts (behavior lock)
 //
 // Exported as a SOURCE STRING (not a RegExp) so each consumer builds its own
 // RegExp with the flags it needs: the rule uses non-global `.test()`, the

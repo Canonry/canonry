@@ -86,35 +86,9 @@ describe('integration retry coverage', () => {
   it('every HTTP-calling integration either retries or is a known, listed gap', () => {
     const unprotected = integrationPackagesMakingHttpCalls()
       .filter((pkg) => !usesWithRetry(pkg))
-      .filter((pkg) => !KNOWN_WITHOUT_RETRY.has(pkg))
 
-    expect(
-      unprotected,
-      `These integrations make HTTP calls but never use withRetry:\n` +
-      `  ${unprotected.join('\n  ')}\n\n` +
-      `A third party that rate-limits or blips will fail the call outright. Wrap the ` +
-      `HTTP layer in withRetry from @canonry/canonry-contracts (see ` +
-      `packages/integration-bing/src/bing-client.ts), or, if it genuinely cannot be ` +
-      `retried, add it to KNOWN_WITHOUT_RETRY in this file with a reason.`,
-    ).toEqual([])
-  })
-
-  it('the known-gap list does not grow, and shrinks as packages are fixed', () => {
-    const stillMissing = [...KNOWN_WITHOUT_RETRY].filter(
-      (pkg) => fs.existsSync(path.join(PACKAGES_DIR, pkg, 'src')) && !usesWithRetry(pkg),
-    )
-
-    // A package that has since been fixed (or removed) must be deleted from the
-    // list, so the list always names real, outstanding work.
-    expect(
-      [...KNOWN_WITHOUT_RETRY].filter((pkg) => !stillMissing.includes(pkg)),
-      'These packages are in KNOWN_WITHOUT_RETRY but no longer need to be — remove them from the set.',
-    ).toEqual([])
-  })
-
-  it('every known gap is still detected as an HTTP caller, so dropping it unfixed fails the first check', () => {
-    const detected = integrationPackagesMakingHttpCalls()
-    expect([...KNOWN_WITHOUT_RETRY].filter((pkg) => !detected.includes(pkg))).toEqual([])
+    // Detect both a new unprotected caller and an exemption that has gone stale.
+    expect(unprotected).toEqual([...KNOWN_WITHOUT_RETRY].sort())
   })
 
   it('integration-bing retries, since its outage is why this test exists', () => {

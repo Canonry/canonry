@@ -67,6 +67,14 @@ export const trafficProviderResourceSchema = z.object({
 })
 export type TrafficProviderResource = z.infer<typeof trafficProviderResourceSchema>
 
+/** Attested by a trusted edge adapter. Never copy this from visitor headers. */
+const webBotAuthEvidenceSchema = z.object({
+  agent: z.string().url().max(255),
+  keyId: z.string().regex(/^[\w-]{43}$/),
+}).strict()
+
+export const WEB_BOT_AUTH_MANIFEST_PREFIX = 'web-bot-auth:'
+
 export const normalizedTrafficRequestSchema = z.object({
   sourceType: trafficSourceTypeSchema,
   evidenceKind: z.literal(TrafficEvidenceKinds['raw-request']),
@@ -87,6 +95,7 @@ export const normalizedTrafficRequestSchema = z.object({
   responseSizeBytes: z.number().int().nullable(),
   providerResource: trafficProviderResourceSchema,
   providerLabels: z.record(z.string(), z.string()),
+  webBotAuth: webBotAuthEvidenceSchema.optional(),
 })
 export type NormalizedTrafficRequest = z.infer<typeof normalizedTrafficRequestSchema>
 
@@ -108,8 +117,8 @@ export type TrafficSourceAuthMode = z.infer<typeof trafficSourceAuthModeSchema>
 export const TrafficSourceAuthModes = trafficSourceAuthModeSchema.enum
 
 // Crawler verification tiers. See `packages/integration-traffic/AGENTS.md`:
-// a UA-only match stays `claimed_unverified` unless the source IP falls in the
-// operator's published range; `unknown_ai_like` is reserved for behavioral
+// A UA alone stays `claimed_unverified`. A valid Web Bot Auth signature or
+// a match on published IP ranges verifies the operator; `unknown_ai_like` is reserved for behavioral
 // heuristics.
 export const verificationStatusSchema = z.enum(['verified', 'claimed_unverified', 'unknown_ai_like'])
 export type VerificationStatus = z.infer<typeof verificationStatusSchema>
@@ -117,7 +126,7 @@ export const VerificationStatuses = verificationStatusSchema.enum
 
 /**
  * How far a user-triggered AI agent request's claimed identity holds up.
- * `verified` means the source IP is in the operator's published list. The
+ * `verified` means a valid Web Bot Auth signature or a published IP match. The
  * other levels come from heuristics over that IP check, the user agent and
  * the requested path. None of them identifies a user or proves a task.
  * `likely_fake` requests are counted separately and never added to AI agent
@@ -129,6 +138,8 @@ export const AgentTrustLevels = agentTrustSchema.enum
 
 /** Evidence behind an agent trust level. Several can apply to one request. */
 export const agentTrustReasonSchema = z.enum([
+  /** The edge verified a request signed by the operator. */
+  'web-bot-auth',
   /** The source IP is in the operator's published list. */
   'ip-in-published-list',
   /**
@@ -153,7 +164,7 @@ export type AgentTrustReason = z.infer<typeof agentTrustReasonSchema>
 export const AgentTrustReasons = agentTrustReasonSchema.enum
 
 /**
- * What a hosted browser agent's request was (Google-Agent, Claude-Agent),
+ * What a hosted browser agent's request was (Google-Agent, Claude-Agent, Grok Bot),
  * read from its method, path and query:
  * - `page`: a GET the agent made, opening a page, a document or a download.
  *   The only kind counted as an AI user fetch hit.
@@ -167,12 +178,12 @@ export type BrowserAgentRequestKind = z.infer<typeof browserAgentRequestKindSche
 export const BrowserAgentRequestKinds = browserAgentRequestKindSchema.enum
 
 /**
- * Exact bundled IP-range manifest used when a crawler or AI user-fetch event
+ * IP-range manifest or Web Bot Auth signing key used when a crawler or AI user-fetch event
  * was classified. Persisting this provenance keeps historical verification
  * results auditable after an operator publishes a newer range list.
  */
 export const trafficVerificationManifestSchema = z.object({
-  /** Stable identity: source + publisher version + canonical prefix-content digest. */
+  /** IP manifest digest or web-bot-auth:<signer origin>:<JWK thumbprint>. */
   id: z.string().min(1),
   source: z.string().min(1),
   version: z.string().min(1),
@@ -209,6 +220,21 @@ export type VercelTrafficEnvironment = z.infer<typeof vercelTrafficEnvironmentSc
 export const VercelTrafficEnvironments = vercelTrafficEnvironmentSchema.enum
 
 /**
+ * Path prefixes whose detail is never stored (`/checkout`, `/account`). A
+ * request below one is kept as `<prefix>/*`, without what its query string held
+ * apart from `utm_*`. "/" alone is refused: it would hide the whole site.
+ */
+export const trafficPrivatePathsSchema = z.array(
+  z.string().max(200, 'A private path can hold at most 200 characters')
+    .regex(/^(?:\/\.*[^\s?#*%;\\/.][^\s?#*%;\\/]*)+\/?$/, 'A private path must start with "/", name a part of the site, and hold no empty or dot segment, space, escape or "?", "#", "*", ";", "\\"'),
+).max(50, 'At most 50 private paths')
+
+/** One spelling per prefix: no trailing slash, no repeats. */
+export function normalizePrivatePaths(paths: readonly string[]): string[] {
+  return [...new Set(paths.map(path => path.replace(/\/+$/, '')))]
+}
+
+/**
  * Persisted in `traffic_sources.configJson` for `sourceType = 'vercel'`.
  * The Vercel API token lives in `~/.canonry/config.yaml`, never here.
  */
@@ -218,6 +244,8 @@ export const vercelTrafficSourceConfigSchema = z.object({
   /** Vercel team or account id: the org that owns the project. */
   teamId: z.string().min(1),
   environment: vercelTrafficEnvironmentSchema,
+  /** Prefixes stored without the detail below them. Absent on older rows: none. */
+  privatePaths: trafficPrivatePathsSchema.optional(),
 })
 export type VercelTrafficSourceConfig = z.infer<typeof vercelTrafficSourceConfigSchema>
 
@@ -287,6 +315,11 @@ export const trafficConnectVercelRequestSchema = z.object({
   /** Which deployment environment's request logs to pull. Default: `production`. */
   environment: vercelTrafficEnvironmentSchema.optional(),
   displayName: z.string().min(1).optional(),
+  /**
+   * Path prefixes stored without the detail below them. Omitted on a
+   * reconnect: the stored list stays. An empty list clears it.
+   */
+  privatePaths: trafficPrivatePathsSchema.optional(),
 })
 export type TrafficConnectVercelRequest = z.infer<typeof trafficConnectVercelRequestSchema>
 
@@ -458,6 +491,7 @@ export const cloudflareEdgeEventSchema = z.object({
   userAgent: z.string().nullable(),
   remoteIp: z.string().nullable(),
   referer: z.string().nullable(),
+  webBotAuth: webBotAuthEvidenceSchema.optional(),
   cf: z.object({
     verifiedBot: z.boolean().nullable(),
     botScore: z.number().int().nullable(),
@@ -507,7 +541,7 @@ export const cloudflareWorkerIngestResponseSchema = z.object({
   aiReferralBucketRows: z.number().int(),
   sampleRows: z.number().int(),
   /**
-   * Requests from browser agents (Google-Agent, Claude-Agent) other than page
+   * Requests from browser agents (Google-Agent, Claude-Agent, Grok Bot) other than page
    * loads: the files, data calls, prefetches and beacons their pages made, and
    * their actions (form posts, checkouts, API writes). No bucket holds them,
    * so the push reports them as a sync does.
@@ -528,7 +562,7 @@ export const trafficSyncResponseSchema = z.object({
   /** Requests that claimed a user-triggered agent but were judged likely fake; never in `aiUserFetchHits`. */
   aiUserFetchLikelyFakeHits: z.number().int().nonnegative(),
   /**
-   * Requests from browser agents (Google-Agent, Claude-Agent) other than page
+   * Requests from browser agents (Google-Agent, Claude-Agent, Grok Bot) other than page
    * loads: the files, data calls, prefetches and beacons their pages made, and
    * their actions (form posts, checkouts, API writes). Never in
    * `aiUserFetchHits`. Optional so a newer client reads an older API.
@@ -731,7 +765,7 @@ export const trafficLogImportResponseSchema = z.object({
   aiUserFetchHits: z.number().int().nonnegative(),
   /** Requests that claimed a user-triggered agent but were judged likely fake; never in `aiUserFetchHits`. */
   aiUserFetchLikelyFakeHits: z.number().int().nonnegative(),
-  /** Browser agents' (Google-Agent, Claude-Agent) requests other than page loads; never in `aiUserFetchHits`. */
+  /** Browser agents' (Google-Agent, Claude-Agent, Grok Bot) requests other than page loads; never in `aiUserFetchHits`. */
   aiUserFetchBrowserNonPageHits: z.number().int().nonnegative(),
   aiReferralHits: z.number().int().nonnegative(),
   /** Social requests, including redirects and later steps. Omitted when none matched or on older APIs. */
@@ -1089,7 +1123,7 @@ export const trafficEventsResponseSchema = z.object({
     aiReferralCountingChangedAt: z.string().nullable().optional(),
     /**
      * The end of the last hour, on the selected sources, whose hosted browser
-     * agent (Google-Agent, Claude-Agent) AI user fetches were counted under
+     * agent (Google-Agent, Claude-Agent, Grok Bot) AI user fetches were counted under
      * older rules, or null when none holds such an hour. From it on, those
      * agents count their page loads only. Earlier hours were counted
      * differently and can read high (every file, data call and beacon counted)
@@ -1289,7 +1323,7 @@ const sampleUserFetchSchema = z.object({
 export const trafficSampleClassifierSchema = z.object({
   crawler: sampleUserFetchSchema.extend({ purpose: z.string().nullish() }).nullable().default(null),
   aiUserFetch: sampleUserFetchSchema.extend({
-    /** Whether the agent is a hosted browser (Google-Agent, Claude-Agent); absent on samples stored before browsers were told apart. */
+    /** Whether the agent is a hosted browser (Google-Agent, Claude-Agent, Grok Bot); absent on samples stored before browsers were told apart. */
     browser: z.boolean().nullish().catch(null),
     /**
      * A browser agent's request kind, read at ingest from its method, path and

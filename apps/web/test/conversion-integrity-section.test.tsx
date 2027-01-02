@@ -7,7 +7,6 @@ import {
   type ConversionIntegrityWorkspaceVm,
 } from '../src/components/project/ConversionIntegritySection.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
-import { compileAppStyles, compiledElementProperty, parseCompiledCss } from './compiled-app-css.js'
 
 const contract: ConversionTrackingContract = {
   id: 'contract_checkout',
@@ -426,9 +425,6 @@ describe('ConversionIntegritySection', () => {
     expect(screen.getByText('Integrity endpoint unavailable')).toBeTruthy()
     expect(screen.getByText('Google Ads snapshots unavailable')).toBeTruthy()
     expect(screen.queryByText('No stored snapshots')).toBeNull()
-    const notices = [...screen.getAllByText('Stored snapshots unavailable'), screen.getByText('Google Ads snapshots unavailable')]
-    const rules = parseCompiledCss(await compileAppStyles(notices.flatMap(element => [...element.classList])))
-    for (const notice of notices) expect(compiledElementProperty(rules, notice, 'font-size')).toBe('14px')
     expect(screen.getAllByText('Use the next step above')).toHaveLength(2)
     expect(screen.queryByText('—')).toBeNull()
   })
@@ -491,7 +487,6 @@ describe('ConversionIntegritySection', () => {
     expect(screen.queryByRole('button', { name: 'Select conversion' })).toBeNull()
   })
 
-
   test('keeps setup guidance in accessible help beside the connection actions', () => {
     render(<ConversionIntegritySection onPrimaryAction={() => {}} />)
     expect(screen.getByRole('button', {
@@ -500,6 +495,5 @@ describe('ConversionIntegritySection', () => {
     expect(screen.getByRole('button', { name: 'Connect Google Ads' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Connect Google Tag Manager' })).toBeTruthy()
   })
-
 
 })

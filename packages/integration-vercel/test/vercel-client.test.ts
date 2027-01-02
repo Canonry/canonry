@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { VercelLogsApiError, listVercelTrafficEvents, normalizeVercelLogRow } from '../src/index.js'
 import type { VercelRequestLogRow } from '../src/index.js'
@@ -82,15 +83,20 @@ describe('normalizeVercelLogRow', () => {
     })
   })
 
-  it('uses the top-level statusCode when it is a valid HTTP status', () => {
-    expect(normalizeVercelLogRow({ ...favicon404Row, statusCode: 201 })?.status).toBe(201)
-  })
-
-  it('coerces an empty referer and empty query params to null', () => {
-    const event = normalizeVercelLogRow(favicon404Row)
-    expect(event?.referer).toBeNull()
-    expect(event?.queryString).toBeNull()
-    expect(event?.requestUrl).toBe('https://project-5umza.vercel.app/favicon.png')
+  it('prefers the top-level status, then the final populated timeline event, then null', () => {
+    const status = fc.integer({ min: 100, max: 599 })
+    const missing = fc.integer({ min: 0, max: 99 })
+    fc.assert(fc.property(fc.array(status, { maxLength: 5 }), fc.array(missing, { maxLength: 4 }), fc.option(status), (timeline, noise, top) => {
+      const events = [...timeline, ...noise].map(httpStatus => ({ httpStatus }))
+      const row = normalizeVercelLogRow({ ...favicon404Row, statusCode: top ?? 0, events })
+      expect(row).toMatchObject({
+        status: top ?? timeline.at(-1) ?? null,
+        referer: null, queryString: null, requestUrl: 'https://project-5umza.vercel.app/favicon.png',
+      })
+    }), {
+      seed: 1601, numRuns: 16,
+      examples: [[[200, 404], [], 201], [[200, 404], [0], null], [[], [0], null], [[100], [99], null]],
+    })
   })
 
   it('drops rows missing the request path, timestamp, or request id', () => {

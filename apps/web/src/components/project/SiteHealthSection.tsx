@@ -816,6 +816,7 @@ function PageInspector({
   outbound,
   inboundTruncated,
   outboundTruncated,
+  linksRemoved = false,
   audit,
   auditLoading,
   auditError,
@@ -834,6 +835,8 @@ function PageInspector({
   outbound: SiteCrawlEdgeDto[]
   inboundTruncated: boolean
   outboundTruncated: boolean
+  /** An old scan: its links are no longer stored. */
+  linksRemoved?: boolean
   audit: SiteCrawlPageAuditDto | undefined
   auditLoading: boolean
   auditError: unknown
@@ -866,7 +869,7 @@ function PageInspector({
   const visibleOutbound = showTemplateLinks ? outbound : outbound.filter((edge) => !edge.isTemplate)
   // Until the neighbour read lands there is no per-kind answer, so the tiles
   // stay on the crawl's own totals rather than briefly showing a zero.
-  const linkCountsKnown = !isLoading && !error
+  const linkCountsKnown = !isLoading && !error && !linksRemoved
   const hiddenInboundCount = inbound.length - visibleInbound.length
   const hiddenOutboundCount = outbound.length - visibleOutbound.length
   // The tiles read from exactly the lists the tables render, so the panel
@@ -947,6 +950,10 @@ function PageInspector({
         ) : error ? (
           <p className="rounded-md border border-negative bg-negative-soft px-4 py-3 text-copy-14 text-negative" role="alert">
             Page links could not be loaded.
+          </p>
+        ) : linksRemoved ? (
+          <p className="material-base px-3 py-4 text-copy-14 text-secondary">
+            Links are kept for recent scans only. Open a newer scan to see them.
           </p>
         ) : (
           <div className="grid gap-5 lg:grid-cols-2">
@@ -1445,13 +1452,6 @@ function ScanPhaseBar({ phase, pagesChecked }: {
   )
 }
 
-function shouldPollSiteAuditProgress(phase: SiteAuditProgressSnapshot['phase'] | undefined): boolean {
-  return phase !== 'completed'
-    && phase !== 'partial'
-    && phase !== 'failed'
-    && phase !== 'cancelled'
-}
-
 function isActiveSiteAuditPhase(phase: SiteAuditProgressSnapshot['phase'] | undefined): boolean {
   return phase === 'queued'
     || phase === 'discovering'
@@ -1464,6 +1464,16 @@ function isTerminalSiteAuditPhase(phase: SiteAuditProgressSnapshot['phase'] | un
     || phase === 'partial'
     || phase === 'failed'
     || phase === 'cancelled'
+}
+
+function deferScanEvidence(input: {
+  unpublished: boolean
+  active: boolean
+  pending: boolean
+  needsAuthority: boolean
+  failedRead: boolean
+}): boolean {
+  return input.unpublished || input.active || input.pending || (input.needsAuthority && input.failedRead)
 }
 
 function queryErrorCode(error: unknown): string | null {
@@ -1777,7 +1787,7 @@ export function SiteHealthSection({
       path: { name: projectName, runId: exactProgressRunId ?? '' },
     }),
     enabled: Boolean(exactProgressRunId),
-    refetchInterval: (query) => shouldPollSiteAuditProgress(query.state.data?.phase) ? 3_000 : false,
+    refetchInterval: (query) => isTerminalSiteAuditPhase(query.state.data?.phase) ? false : 3_000,
     // react-query suspends interval refetches while the window is unfocused or
     // occluded. A scan runs for minutes, so the operator often looks away;
     // without this the counters freeze on whatever they read at mount.
@@ -1797,14 +1807,13 @@ export function SiteHealthSection({
   // leave the view on provisional progress after the scan has finished.
   const activeRunWithoutPublishedMap = exactProgressTerminal ? null : activeRequestedRun
   const exactProgressPending = Boolean(exactProgressRunId && activeProgressQuery.isPending)
-  const exactProgressNeedsAuthority = Boolean(isInitialRunSelection && !requestedAuditRun)
-  const exactProgressUnavailable = Boolean(exactProgressNeedsAuthority && activeProgressQuery.isError)
-  const deferTerminalEvidence = Boolean(
-    activeRunWithoutPublishedMap
-    || exactProgressActive
-    || exactProgressPending
-    || exactProgressUnavailable,
-  )
+  const deferTerminalEvidence = deferScanEvidence({
+    unpublished: Boolean(activeRunWithoutPublishedMap),
+    active: exactProgressActive,
+    pending: exactProgressPending,
+    needsAuthority: isInitialRunSelection && !requestedAuditRun,
+    failedRead: activeProgressQuery.isError,
+  })
   const recoveryPhase = activeProgressQuery.data?.phase === 'failed' || activeProgressQuery.data?.phase === 'cancelled'
     ? activeProgressQuery.data.phase
     : unsuccessfulStatus
@@ -2556,6 +2565,7 @@ export function SiteHealthSection({
             outbound={neighborsQuery.data?.outbound ?? []}
             inboundTruncated={neighborsQuery.data?.inboundTruncated ?? false}
             outboundTruncated={neighborsQuery.data?.outboundTruncated ?? false}
+            linksRemoved={Boolean(neighborsQuery.data?.linksRemovedAt)}
             audit={pageAuditQuery.data}
             auditLoading={pageAuditQuery.isLoading && Boolean(selectedPage)}
             auditError={pageAuditQuery.error}
@@ -2708,6 +2718,7 @@ export function SiteHealthSection({
             outbound={neighborsQuery.data?.outbound ?? []}
             inboundTruncated={neighborsQuery.data?.inboundTruncated ?? false}
             outboundTruncated={neighborsQuery.data?.outboundTruncated ?? false}
+            linksRemoved={Boolean(neighborsQuery.data?.linksRemovedAt)}
             audit={pageAuditQuery.data}
             auditLoading={pageAuditQuery.isLoading && Boolean(selectedPage)}
             auditError={pageAuditQuery.error}

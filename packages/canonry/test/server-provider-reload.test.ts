@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse, stringify } from 'yaml'
-import { auditLog, createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, type DatabaseClient } from '@canonry/canonry-db'
 import { geminiAdapter } from '@canonry/canonry-provider-gemini'
 import { openaiAdapter } from '@canonry/canonry-provider-openai'
 import { cdpChatgptAdapter } from '@canonry/canonry-provider-cdp'
@@ -40,8 +41,7 @@ beforeEach(() => {
     apiKey: 'cnry_provider_reload_fixture', port: 4100,
     agent: { mode: 'disabled' }, providers: {},
   }
-  db = createClient(config.database)
-  migrate(db)
+  db = createTestDatabase(config.database)
   save({})
   vi.spyOn(geminiAdapter, 'listModels').mockResolvedValue([])
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Unexpected external request')))
@@ -53,6 +53,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
+  db.$client.close()
   fs.rmSync(directory, { recursive: true, force: true })
 })
 

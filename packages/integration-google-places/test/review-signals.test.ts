@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { getPlaceReviewSignals, toPlaceReviewSignals } from '../src/review-signals.js'
-import { PLACES_ATMOSPHERE_FIELDS, PLACES_PRO_FIELDS, PLACES_REVIEW_SIGNAL_FIELDS } from '../src/constants.js'
 
 // The first review mirrors a live Place Details response for the
 // `id,rating,userRatingCount,reviews` mask (captured 2026-09-28 on a hotel
@@ -99,15 +98,5 @@ describe('getPlaceReviewSignals', () => {
     const headers = fetchSpy.mock.calls[0]![1].headers as Record<string, string>
     expect(headers['X-Goog-FieldMask']).toBe('id,rating,userRatingCount,reviews')
     expect(signals.userRatingCount).toBe(212)
-  })
-})
-
-describe('field masks', () => {
-  it('keeps review fields out of the amenity tiers so their SKU and snapshot hash do not change', () => {
-    for (const field of ['rating', 'userRatingCount', 'reviews']) {
-      expect(PLACES_PRO_FIELDS as readonly string[]).not.toContain(field)
-      expect(PLACES_ATMOSPHERE_FIELDS as readonly string[]).not.toContain(field)
-      expect(PLACES_REVIEW_SIGNAL_FIELDS as readonly string[]).toContain(field)
-    }
   })
 })

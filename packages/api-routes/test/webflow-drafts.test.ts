@@ -1,18 +1,12 @@
 import Fastify from 'fastify'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
 import { type WebflowConnectionRecord } from '@canonry/canonry-contracts'
-import { auditLog, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, projects } from '@canonry/canonry-db'
+import { useWebflowProvider } from './webflow-provider.js'
 import { apiRoutes } from '../src/index.js'
 
-const provider = vi.hoisted(() => vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>())
-vi.mock('../src/guarded-fetch.js', async (load) => {
-  const original = await load<typeof import('../src/guarded-fetch.js')>()
-  return { ...original, createGuardedFetch: (options?: Parameters<typeof original.createGuardedFetch>[0]) =>
-    options?.honorErrorRedirect ? provider : original.createGuardedFetch(options) }
-})
+const provider = useWebflowProvider()
 
 const originalTime = '2026-03-01T01:00:00.000Z'
 const editTime = '2026-03-01T02:00:00.000Z'
@@ -55,12 +49,8 @@ afterEach(async () => {
 })
 
 async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit-summary' | 'wrong-image-name' | 'wrong-image-host' | 'wrong-image-alt' | 'hide-readback' = 'normal', published?: Item, availableFields = collection.fields, nonLocalized = false) {
-  const folder = mkdtempSync(join(tmpdir(), 'canonry-webflow-drafts-'))
-  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
-  const databasePath = join(folder, 'test.db')
-  const db = createClient(databasePath)
+  const db = createTestDatabase()
   cleanups.push(() => { db.$client.close() })
-  migrate(db)
   db.insert(projects).values({ id: 'test', name: 'test', displayName: 'Test', canonicalDomain: 'example.test',
     country: 'US', language: 'en', createdAt: originalTime, updatedAt: originalTime }).run()
   let connection: WebflowConnectionRecord = {

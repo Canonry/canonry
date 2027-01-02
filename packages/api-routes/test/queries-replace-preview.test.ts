@@ -4,7 +4,8 @@ import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { createClient, migrate, projects, queries, runs, querySnapshots } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, runs, querySnapshots } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 const cleanups: Array<() => void> = []
@@ -16,8 +17,7 @@ function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'queries-replace-preview-'))
   cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   return { app, db }

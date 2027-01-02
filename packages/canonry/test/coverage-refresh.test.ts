@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from '../src/config.js'
 import {
@@ -69,6 +70,7 @@ function spyExecutor(): CoverageRefreshDeps & { calls: Array<{ runId: string; pr
     calls,
     executeInspectSitemap: async (_db, runId, projectId) => {
       calls.push({ runId, projectId })
+      return true
     },
   }
 }
@@ -98,8 +100,7 @@ function inspectRuns(): Array<typeof runs.$inferSelect> {
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coverage-refresh-test-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   seedProject()
 })
 

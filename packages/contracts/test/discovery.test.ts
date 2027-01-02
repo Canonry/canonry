@@ -1,6 +1,6 @@
+import fc from 'fast-check'
 import { test, expect } from 'vitest'
 import {
-  RunKinds,
   runKindSchema,
 	  DiscoveryBuckets,
 	  DEFAULT_DISCOVERY_PROMOTE_BUCKETS,
@@ -10,7 +10,6 @@ import {
 	  discoveryBucketSchema,
 	  DiscoveryCompetitorTypes,
 	  discoveryCompetitorTypeSchema,
-  DiscoverySessionStatuses,
   discoverySessionStatusSchema,
   DISCOVERY_PROBE_CONCURRENCY_CAP,
   DISCOVERY_DEFAULT_PROBE_CONCURRENCY,
@@ -36,17 +35,13 @@ import {
   DISCOVERY_HARVEST_NOVELTY_THRESHOLD,
 } from '../src/index.js'
 
-test('RunKinds includes the two discovery kinds', () => {
-  expect(RunKinds['aeo-discover-seed']).toBe('aeo-discover-seed')
-  expect(RunKinds['aeo-discover-probe']).toBe('aeo-discover-probe')
+test('accepts both discovery run kinds', () => {
   expect(runKindSchema.parse('aeo-discover-seed')).toBe('aeo-discover-seed')
   expect(runKindSchema.parse('aeo-discover-probe')).toBe('aeo-discover-probe')
 })
 
 test('discoveryBucketSchema covers the three named buckets and rejects others', () => {
-  expect(DiscoveryBuckets.cited).toBe('cited')
-  expect(DiscoveryBuckets.aspirational).toBe('aspirational')
-  expect(DiscoveryBuckets['wasted-surface']).toBe('wasted-surface')
+  expect(discoveryBucketSchema.options).toEqual(['cited', 'aspirational', 'wasted-surface'])
   expect(() => discoveryBucketSchema.parse('unknown')).toThrow()
 })
 
@@ -55,7 +50,6 @@ test('discovery promote defaults are production-safe', () => {
     DiscoveryBuckets.cited,
     DiscoveryBuckets.aspirational,
   ])
-  expect(DEFAULT_DISCOVERY_PROMOTE_BUCKETS).not.toContain(DiscoveryBuckets['wasted-surface'])
   expect(DISCOVERY_PROMOTE_COMPETITOR_MIN_HITS).toBe(2)
   expect(DISCOVERY_PROMOTE_COMPETITOR_CAP).toBe(20)
 })
@@ -63,7 +57,6 @@ test('discovery promote defaults are production-safe', () => {
 test('discoveryCompetitorTypeSchema enumerates the classification categories', () => {
   for (const type of ['direct-competitor', 'ota-aggregator', 'editorial-media', 'other', 'unknown'] as const) {
     expect(discoveryCompetitorTypeSchema.parse(type)).toBe(type)
-    expect(DiscoveryCompetitorTypes[type]).toBe(type)
   }
   expect(() => discoveryCompetitorTypeSchema.parse('partner')).toThrow()
 })
@@ -72,18 +65,11 @@ test('default promote competitor types is direct-competitor only', () => {
   expect(DEFAULT_DISCOVERY_PROMOTE_COMPETITOR_TYPES).toEqual([
     DiscoveryCompetitorTypes['direct-competitor'],
   ])
-  // Aggregators, editorial media, `other`, and legacy `unknown` are excluded
-  // from the default promote — they require an explicit competitorTypes opt-in.
-  expect(DEFAULT_DISCOVERY_PROMOTE_COMPETITOR_TYPES).not.toContain(DiscoveryCompetitorTypes['ota-aggregator'])
-  expect(DEFAULT_DISCOVERY_PROMOTE_COMPETITOR_TYPES).not.toContain(DiscoveryCompetitorTypes['editorial-media'])
-  expect(DEFAULT_DISCOVERY_PROMOTE_COMPETITOR_TYPES).not.toContain(DiscoveryCompetitorTypes.other)
-  expect(DEFAULT_DISCOVERY_PROMOTE_COMPETITOR_TYPES).not.toContain(DiscoveryCompetitorTypes.unknown)
 })
 
 test('discoverySessionStatusSchema enumerates the lifecycle states', () => {
   for (const status of ['queued', 'seeding', 'probing', 'completed', 'failed'] as const) {
     expect(discoverySessionStatusSchema.parse(status)).toBe(status)
-    expect(DiscoverySessionStatuses[status]).toBe(status)
   }
   expect(() => discoverySessionStatusSchema.parse('cancelled')).toThrow()
 })
@@ -99,9 +85,9 @@ test('discoveryProbeDtoSchema parses a cited probe with cited domains', () => {
 test('discoveryProbeDtoSchema parses the answer-text mention signal (true and false)', () => {
   const mentioned = discoveryProbeDtoSchema.parse({
     id: 'probe_m', sessionId: 'sess_1', projectId: 'proj_1', query: 'q',
-    citationState: 'not-cited', answerMentioned: true, createdAt: '2026-05-11T12:00:00.000Z',
+    citationState: 'not-cited', answerMentioned: true, bucket: null, createdAt: '2026-05-11T12:00:00.000Z',
   })
-  expect(mentioned.answerMentioned).toBe(true)
+  expect(mentioned).toMatchObject({ answerMentioned: true, bucket: null })
   // cited as a source but NOT named in the answer text: the two signals are independent.
   const citedNotMentioned = discoveryProbeDtoSchema.parse({
     id: 'probe_c', sessionId: 'sess_1', projectId: 'proj_1', query: 'q',
@@ -126,23 +112,10 @@ test('discoveryProbeDtoSchema defaults citedDomains to empty array and answerMen
   expect(probe.answerMentioned).toBeNull()
 })
 
-test('discoveryProbeDtoSchema allows null bucket (not yet classified)', () => {
-  const probe = discoveryProbeDtoSchema.parse({
-    id: 'probe_3',
-    sessionId: 'sess_1',
-    projectId: 'proj_1',
-    query: 'pre-classification',
-    citationState: 'cited',
-    bucket: null,
-    createdAt: '2026-05-11T12:00:00.000Z',
-  })
-  expect(probe.bucket).toBeNull()
-})
-
 test('discoverySessionDtoSchema parses an in-flight session with pre/post dedup counts', () => {
   const input = {
     id: 'sess_1', projectId: 'proj_1', status: 'probing', icpDescription: 'Boutique destination hotel in Williamsburg', seedProvider: 'gemini',
-    seedCountRaw: 142, seedCount: 48, dedupThreshold: 0.85, probeCount: 12,
+    seedCountRaw: 142, seedCount: 48, seedBrandFilteredCount: 7, dedupThreshold: 0.85, probeCount: 12,
     competitorMap: [{ domain: 'harborinn.example.com', hits: 4, competitorType: 'direct-competitor' }], createdAt: '2026-05-11T12:00:00.000Z',
   }
   expect(discoverySessionDtoSchema.parse(input)).toEqual({ ...input, citedCount: null, aspirationalCount: null, wastedCount: null })
@@ -159,33 +132,40 @@ test('discoverySessionDtoSchema carries the seed-source diagnostic split (nullab
   expect(legacy).not.toHaveProperty('seedFromGroundingCount')
 })
 
-test('discoveryRunRequestSchema bounds probeConcurrency to 1..DISCOVERY_PROBE_CONCURRENCY_CAP', () => {
+test('discovery run controls enforce the paid probe caps independently of other overrides', () => {
   expect(DISCOVERY_PROBE_CONCURRENCY_CAP).toBe(8)
   expect(DISCOVERY_DEFAULT_PROBE_CONCURRENCY).toBe(1)
-
-  // Omitted — valid; the orchestrator applies the serial default of 1.
-  expect(discoveryRunRequestSchema.parse({}).probeConcurrency).toBeUndefined()
-  // In-range values pass.
-  expect(discoveryRunRequestSchema.parse({ probeConcurrency: 1 }).probeConcurrency).toBe(1)
-  expect(discoveryRunRequestSchema.parse({ probeConcurrency: 3 }).probeConcurrency).toBe(3)
-  expect(discoveryRunRequestSchema.parse({ probeConcurrency: 8 }).probeConcurrency).toBe(8)
-  // Out-of-range / non-integer values are rejected at the contract boundary.
-  expect(() => discoveryRunRequestSchema.parse({ probeConcurrency: 0 })).toThrow()
-  expect(() => discoveryRunRequestSchema.parse({ probeConcurrency: 9 })).toThrow()
-  expect(() => discoveryRunRequestSchema.parse({ probeConcurrency: 2.5 })).toThrow()
-})
-
-test('discoverySessionDtoSchema defaults bucket counts to null when unset', () => {
-  const session = discoverySessionDtoSchema.parse({
-    id: 'sess_queued',
-    projectId: 'proj_1',
-    status: 'queued',
-    competitorMap: [],
-    createdAt: '2026-05-11T12:00:00.000Z',
+  const hotel = 'Boutique destination hotel in Williamsburg'
+  const valid = fc.record({
+    icpDescription: fc.constant<string>(hotel),
+    maxProbes: fc.integer({ min: 1, max: 500 }),
+    probeConcurrency: fc.integer({ min: 1, max: 8 }),
+    dedupThreshold: fc.nat(100).map(hundredths => hundredths / 100),
+    locations: fc.constant<string[]>(['michigan', 'florida']),
   })
-  expect(session.citedCount).toBeNull()
-  expect(session.aspirationalCount).toBeNull()
-  expect(session.wastedCount).toBeNull()
+  const invalid = [
+    ['probeConcurrency', 0], ['probeConcurrency', 9], ['probeConcurrency', 2.5],
+    ['dedupThreshold', -0.1], ['dedupThreshold', 1.5], ['maxProbes', 0], ['maxProbes', 501],
+    ['maxProbes', 10_000], ['maxProbes', 3.5], ['locations', ['']], ['locations', ['michigan', '']],
+  ] as const
+  const request = (probeConcurrency: number, maxProbes: number, dedupThreshold: number) => ({
+    icpDescription: hotel, locations: ['michigan', 'florida'],
+    probeConcurrency, maxProbes, dedupThreshold,
+  })
+  fc.assert(fc.property(valid, fc.nat(invalid.length - 1), (control, index) => {
+    expect(discoveryRunRequestSchema.parse(control)).toEqual(control)
+    const [key, value] = invalid[index]!
+    const result = discoveryRunRequestSchema.safeParse({ ...control, [key]: value })
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues.map(issue => issue.path)).toEqual([
+        key === 'locations' ? [key, value.length - 1] : [key],
+      ])
+    }
+  }), {
+    seed: 500, numRuns: 16,
+    examples: invalid.map((_, i): [ReturnType<typeof request>, number] => [i === 0 ? request(8, 500, 1) : i === 1 ? request(1, 1, 0) : request(3, 60, 0.8), i]),
+  })
 })
 
 test('discoverySessionDetailDtoSchema embeds probes array', () => {
@@ -209,12 +189,7 @@ test('discoveryCompetitorMapEntrySchema requires positive hit count', () => {
   expect(() => discoveryCompetitorMapEntrySchema.parse({ domain: '', hits: 1 })).toThrow()
 })
 
-test('discoveryCompetitorMapEntrySchema defaults competitorType to unknown and accepts explicit types', () => {
-  // Legacy entries persisted before classification existed have no
-  // competitorType — they must still parse, defaulting to unknown.
-  expect(discoveryCompetitorMapEntrySchema.parse({ domain: 'legacy.com', hits: 3 }).competitorType).toBe(
-    'unknown',
-  )
+test('discoveryCompetitorMapEntrySchema validates explicit competitor types', () => {
   expect(
     discoveryCompetitorMapEntrySchema.parse({
       domain: 'rival.com',
@@ -227,41 +202,8 @@ test('discoveryCompetitorMapEntrySchema defaults competitorType to unknown and a
   ).toThrow()
 })
 
-test('discoveryRunRequestSchema accepts ICP override + dedupThreshold + maxProbes', () => {
-  const input = { icpDescription: 'Boutique destination hotel in Williamsburg', dedupThreshold: 0.8, maxProbes: 60 }
-  expect(discoveryRunRequestSchema.parse(input)).toEqual(input)
-})
-
-test('discoveryRunRequestSchema accepts empty object (use project defaults)', () => {
-  const req = discoveryRunRequestSchema.parse({})
-  expect(req.icpDescription).toBeUndefined()
-  expect(req.dedupThreshold).toBeUndefined()
-  expect(req.maxProbes).toBeUndefined()
-  expect(req.locations).toBeUndefined()
-})
-
-test('discoveryRunRequestSchema accepts a locations label override', () => {
-  const req = discoveryRunRequestSchema.parse({ locations: ['michigan', 'florida'] })
-  expect(req.locations).toEqual(['michigan', 'florida'])
-})
-
-test('discoveryRunRequestSchema rejects empty-string location labels', () => {
-  expect(() => discoveryRunRequestSchema.parse({ locations: [''] })).toThrow()
-  expect(() => discoveryRunRequestSchema.parse({ locations: ['michigan', ''] })).toThrow()
-})
-
-test('discoveryRunRequestSchema rejects out-of-range dedupThreshold', () => {
-  expect(() => discoveryRunRequestSchema.parse({ dedupThreshold: 1.5 })).toThrow()
-  expect(() => discoveryRunRequestSchema.parse({ dedupThreshold: -0.1 })).toThrow()
-})
-
-test('discoveryRunRequestSchema caps maxProbes at DISCOVERY_MAX_PROBES_CAP', () => {
-  expect(discoveryRunRequestSchema.parse({ maxProbes: 500 })).toEqual({ maxProbes: 500 })
-  for (const maxProbes of [501, 10_000]) {
-    const invalid = discoveryRunRequestSchema.safeParse({ maxProbes })
-    expect(invalid.success).toBe(false)
-    if (!invalid.success) expect(invalid.error.issues.map(issue => issue.path)).toEqual([['maxProbes']])
-  }
+test('an omitted discovery request leaves every project default untouched', () => {
+  expect(discoveryRunRequestSchema.parse({})).toEqual({})
 })
 
 test('queryProvenanceSchema accepts "cli" and "discovery:<sessionId>" shapes', () => {
@@ -340,47 +282,22 @@ test('seedCollapseWarning fires on a degenerate collapse with exact counts in th
   )
 })
 
-test('seedCollapseWarning pluralizes the canonical count', () => {
-  const warning = seedCollapseWarning({ seedCountRaw: 30, canonicalCount: 5, dedupThreshold: 0.85 })
-  expect(warning).toContain('into 5 canonical queries')
-})
-
-test('seedCollapseWarning ratio boundary is INCLUSIVE: at or below the floor warns, above does not', () => {
-  expect(DISCOVERY_SEED_COLLAPSE_RATIO).toBe(0.2)
-  // 1/10 = 0.1 < 0.2 — warns
-  expect(seedCollapseWarning({ seedCountRaw: 10, canonicalCount: 1, dedupThreshold: 0.95 })).not.toBeNull()
-  // 2/10 = 0.2, exactly at the floor — degenerate, warns (inclusive threshold)
-  expect(seedCollapseWarning({ seedCountRaw: 10, canonicalCount: 2, dedupThreshold: 0.95 })).not.toBeNull()
-  // 3/10 = 0.3, strictly above the floor — healthy
-  expect(seedCollapseWarning({ seedCountRaw: 10, canonicalCount: 3, dedupThreshold: 0.95 })).toBeNull()
-})
-
-test('seedCollapseWarning regression: exactly 6 of 30 (0.20 retention) warns', () => {
-  // The old `>=` comparison let a session at exactly the collapse ratio slip
-  // through unwarned. 6/30 is the observed real-world boundary case.
-  const warning = seedCollapseWarning({ seedCountRaw: 30, canonicalCount: 6, dedupThreshold: 0.95 })
-  expect(warning).not.toBeNull()
-  expect(warning).toContain('collapsed 30 raw candidates into 6 canonical queries')
-  // One canonical more (7/30 ≈ 0.233) clears the inclusive floor.
-  expect(seedCollapseWarning({ seedCountRaw: 30, canonicalCount: 7, dedupThreshold: 0.95 })).toBeNull()
-})
-
-test('seedCollapseWarning ignores seed sets below the minimum raw count', () => {
+test('warns when a large enough seed set retains at most one query in five', () => {
   expect(DISCOVERY_SEED_COLLAPSE_MIN_RAW).toBe(10)
-  // 1/9 is well under the ratio, but the set is too small to judge.
-  expect(seedCollapseWarning({ seedCountRaw: 9, canonicalCount: 1, dedupThreshold: 0.95 })).toBeNull()
-  expect(seedCollapseWarning({ seedCountRaw: 0, canonicalCount: 0, dedupThreshold: 0.95 })).toBeNull()
-})
-
-test('seedCollapseWarning stays quiet on a healthy dedup', () => {
-  expect(seedCollapseWarning({ seedCountRaw: 30, canonicalCount: 25, dedupThreshold: 0.95 })).toBeNull()
-  expect(
-    seedCollapseWarning({
-      seedCountRaw: 30,
-      canonicalCount: 30,
-      dedupThreshold: DISCOVERY_DEFAULT_DEDUP_THRESHOLD,
-    }),
-  ).toBeNull()
+  expect(DISCOVERY_SEED_COLLAPSE_RATIO).toBe(0.2)
+  const counts = fc.nat(500).chain(raw => fc.tuple(fc.constant(raw), fc.nat(raw)))
+  fc.assert(fc.property(counts, ([raw, kept]) => {
+    const warning = seedCollapseWarning({
+      seedCountRaw: raw, canonicalCount: kept, dedupThreshold: DISCOVERY_DEFAULT_DEDUP_THRESHOLD,
+    })
+    if (raw >= 10 && kept * 5 <= raw) {
+      expect(warning).toContain(`collapsed ${raw} raw candidates into ${kept} canonical ${kept === 1 ? 'query' : 'queries'}`)
+    } else expect(warning).toBeNull()
+  }), {
+    seed: 630, numRuns: 24,
+    // The former comparison missed exactly six of thirty.
+    examples: [[[0, 0]], [[9, 1]], [[10, 1]], [[10, 2]], [[10, 3]], [[30, 6]], [[30, 7]], [[30, 25]], [[30, 30]]],
+  })
 })
 
 test('discoverySessionDtoSchema carries the optional warning field', () => {
@@ -406,23 +323,23 @@ test('discoverySessionDtoSchema carries the optional warning field', () => {
 
 // ─── Probe fan-out harvest gate (issue #713) ─────────────────────────────────
 
-test('aggregateHarvestedQueries counts distinct probes, deduping within a probe', () => {
-  const candidates = aggregateHarvestedQueries([
-    { searchQueries: ['solar panel cost', 'Solar Panel Cost', 'best solar installer'] },
-    { searchQueries: ['solar panel cost', 'solar battery storage'] },
-    { searchQueries: [] },
-  ])
-  const byQuery = Object.fromEntries(candidates.map(c => [c.query, c.probeHits]))
-  // Same query twice in one probe → 1 hit; across two probes → 2 hits.
-  expect(byQuery['solar panel cost']).toBe(2)
-  expect(byQuery['best solar installer']).toBe(1)
-  expect(byQuery['solar battery storage']).toBe(1)
-  // Normalization collapses case so "Solar Panel Cost" is not a separate key.
-  expect(Object.keys(byQuery).sort()).toEqual([
-    'best solar installer',
-    'solar battery storage',
-    'solar panel cost',
-  ])
+test('a harvested query gets one vote per distinct probe despite repeated and corrupt answers', () => {
+  const queries = ['solar panel cost', 'best solar installer', 'solar battery storage']
+  const probes = fc.array(fc.subarray(queries), { maxLength: 8 })
+  fc.assert(fc.property(probes, votes => {
+    const rows = votes.map(items => ({
+      searchQueries: [123, null, { q: 'x' }, '', ...items.flatMap(q => [q, q.toUpperCase(), q.replaceAll(' ', '   ')])],
+    }))
+    const expected = queries.flatMap(query => {
+      const probeHits = votes.filter(items => items.includes(query)).length
+      return probeHits ? [{ query, probeHits }] : []
+    })
+    const byName = (a: { query: string }, b: { query: string }) => a.query.localeCompare(b.query)
+    expect(aggregateHarvestedQueries(rows).sort(byName)).toEqual(expected.sort(byName))
+  }), {
+    seed: 713, numRuns: 16,
+    examples: [[[['solar panel cost', 'best solar installer'], ['solar panel cost', 'solar battery storage'], []]]],
+  })
 })
 
 test('gateHarvestedSearchQueries admits clean buyer-intent and rejects each noise class once', () => {
@@ -699,15 +616,6 @@ test('isNavigationalHarvestQuery flags phone/address lookups but not local buyer
   expect(isNavigationalHarvestQuery('best solar installer reviews')).toBe(false)
 })
 
-test('aggregateHarvestedQueries skips non-string elements without throwing', () => {
-  // A corrupted / hand-edited raw_response can carry a non-string element; it
-  // must contribute no candidate rather than crash the harvest.
-  const candidates = aggregateHarvestedQueries([
-    { searchQueries: ['solar panel cost', 123, null, { q: 'x' }, 'best solar installer'] as unknown[] },
-  ])
-  expect(candidates.map(c => c.query).sort()).toEqual(['best solar installer', 'solar panel cost'])
-})
-
 // ---------------------------------------------------------------------------
 // filterBrandedSeedCandidates — seed hygiene (branded self-queries never reach
 // the paid probe loop, and never inflate seedCountRaw / the gate denominator)
@@ -805,17 +713,6 @@ test('discoveryRunRequestSchema accepts an optional buyerDescription', () => {
   )
   expect(discoveryRunRequestSchema.parse({}).buyerDescription).toBeUndefined()
   expect(() => discoveryRunRequestSchema.parse({ buyerDescription: '' })).toThrow()
-})
-
-test('discoverySessionDtoSchema carries the brand-filtered diagnostic count', () => {
-  const parsed = discoverySessionDtoSchema.parse({
-    id: 's1',
-    projectId: 'p1',
-    status: 'completed',
-    createdAt: '2026-07-02T00:00:00.000Z',
-    seedBrandFilteredCount: 7,
-  })
-  expect(parsed.seedBrandFilteredCount).toBe(7)
 })
 
 test('filterBrandedSeedCandidates normalizes raw URL-style configured domains to their host', () => {

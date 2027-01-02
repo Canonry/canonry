@@ -37,7 +37,7 @@ If no page is selected and the request is ambiguous, ask which page they mean.
 | Which URLs were discovered and audited? | `canonry_agent_readiness_pages`; filter audit/fetch/indexability state and follow its cursor |
 | How is the site organized? | `canonry_agent_readiness_structure` for one path level of one site |
 | Which sites did the scan cover, and how does each score? | `sites` on `canonry_agent_readiness_overview` and `canonry_agent_readiness_score` |
-| What links to/from this page? | `canonry_agent_readiness_link_neighbors`; inbound and outbound truncation are independent |
+| What links to/from this page? | `canonry_agent_readiness_link_neighbors`; inbound and outbound truncation are independent. `linksRemovedAt` means this old scan no longer keeps its links: use a newer scan, never report zero links |
 | What is around this page? | `canonry_agent_readiness_subgraph`; refocus or expand only as needed |
 | Can the root reach this page? | `canonry_agent_readiness_path` for a directed followable path |
 | Which editorial or template links exist? | `canonry_agent_readiness_links` with supported filters |

@@ -213,8 +213,19 @@ export async function listReviews(
     }
   } while (pageToken && page < maxPages)
   if (pageToken && !stoppedEarly) throw new Error('Review pagination is incomplete')
-  if (opts.strict && (new Set(reviews.map(row => row.reviewName)).size !== reviews.length || (totalReviewCount !== null && totalReviewCount !== reviews.length))) throw new Error('Review coverage is incomplete or changed during pagination')
+  if (opts.strict && !reviewCoverageComplete(reviews.length, new Set(reviews.map(row => row.reviewName)).size, totalReviewCount)) {
+    throw new Error('Review coverage is incomplete or changed during pagination')
+  }
   return { reviews, averageRating, totalReviewCount, stoppedEarly }
+}
+
+function reviewCoverageComplete(read: number, distinct: number, reported: number | null): boolean {
+  return distinct === read && (reported === null || reported === read)
+}
+
+function projectReviewsBlocked(status: number, reason: string | null, quota: number | null): boolean {
+  if (status === 429) return quota === 0
+  return status === 403 && (reason === 'SERVICE_DISABLED' || reason === 'API_DISABLED')
 }
 
 export type GbpReviewsAccess = 'ok' | 'unavailable' | 'error'
@@ -241,13 +252,13 @@ export interface GbpReviewsErrorClass {
  */
 export function classifyReviewsError(err: unknown): GbpReviewsErrorClass {
   if (err instanceof GbpApiError) {
+    const projectWide = projectReviewsBlocked(err.status, err.reason, err.quotaLimitValue)
     if (err.status === 403) {
       const reason = err.reason ?? 'PERMISSION_DENIED'
-      const projectWide = reason === 'SERVICE_DISABLED' || reason === 'API_DISABLED'
       return { access: 'unavailable', reason, projectWide }
     }
-    if (err.status === 429 && err.quotaLimitValue === 0) {
-      return { access: 'unavailable', reason: 'QUOTA_ZERO', projectWide: true }
+    if (projectWide) {
+      return { access: 'unavailable', reason: 'QUOTA_ZERO', projectWide }
     }
     if (err.status === 404) {
       return { access: 'unavailable', reason: 'NOT_FOUND', projectWide: false }

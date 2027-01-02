@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it, test } from 'vitest'
 import {
   buildCampaignSpendRankingQuery,
@@ -439,33 +440,32 @@ describe('GoogleAdsClient retry and errors', () => {
 })
 
 describe('bounded daily metric queries', () => {
-  it('builds a bounded campaign query with exact dates, deduplicated IDs, and primary/all metrics', () => {
-    const query = buildDailyCampaignMetricsQuery({
-      startDate: '2026-01-01',
-      endDate: '2026-03-31',
-      campaignIds: ['42', '7', '42'],
-      limit: 500,
+  it('bounds both daily reports and includes historical spend for explicitly selected campaigns', () => {
+    const ids = fc.uniqueArray(fc.integer({ min: 1, max: 99_999 }).map(String), { maxLength: 8 })
+    fc.assert(fc.property(ids, fc.integer({ min: 1, max: 90 }), fc.integer({ min: 1, max: 10_000 }), (selected, days, limit) => {
+      const startDate = '2026-01-01'
+      const endDate = new Date(Date.UTC(2026, 0, days)).toISOString().slice(0, 10)
+      // Expand a known set before dispatch. A removed campaign can still have spend.
+      const scope = selected.length ? { campaignIds: [...selected, ` ${selected[0]} `] } : {}
+      const options = { startDate, endDate, limit, ...scope }
+      const campaign = buildDailyCampaignMetricsQuery(options)
+      const conversion = buildDailyConversionMetricsQuery(options)
+      for (const query of [campaign, conversion]) {
+        expect(query).toContain(`segments.date BETWEEN '${startDate}' AND '${endDate}'`)
+        expect(query.endsWith(`LIMIT ${limit}`)).toBe(true)
+        expect(query.includes("campaign.status != 'REMOVED'")).toBe(selected.length === 0)
+        expect(query.match(/campaign\.id IN \([^)]+\)/g) ?? []).toEqual(selected.length ? [`campaign.id IN (${selected.join(', ')})`] : [])
+        expect(query.split(/[\s,]+/)).toEqual(expect.arrayContaining([
+          'metrics.conversions', 'metrics.all_conversions', 'metrics.conversions_value', 'metrics.all_conversions_value',
+        ]))
+      }
+      expect(campaign).toContain('metrics.cost_micros')
+      expect(conversion).not.toContain('metrics.cost_micros')
+      expect(conversion.split(/[\s,]+/)).toEqual(expect.arrayContaining(['segments.conversion_action', 'segments.conversion_action_name']))
+    }), {
+      seed: 4374, numRuns: 24,
+      examples: [[['42', '7'], 90, 500], [['111', '222'], 14, 1], [[], 14, 10_000], [['9007199254740993'], 1, 20]],
     })
-
-    expect(query).toContain("segments.date BETWEEN '2026-01-01' AND '2026-03-31'")
-    expect(query).toContain('campaign.id IN (42, 7)')
-    expect(query).toContain('metrics.cost_micros')
-    expect(query).toContain('metrics.conversions')
-    expect(query).toContain('metrics.all_conversions')
-    expect(query).toContain('metrics.conversions_value')
-    expect(query).toContain('LIMIT 500')
-  })
-
-  it('builds conversion-action daily rows without repeating spend metrics', () => {
-    const query = buildDailyConversionMetricsQuery({
-      startDate: '2026-08-01',
-      endDate: '2026-08-14',
-    })
-
-    expect(query).toContain('segments.conversion_action')
-    expect(query).toContain('segments.conversion_action_name')
-    expect(query).toContain('metrics.all_conversions_value')
-    expect(query).not.toContain('metrics.cost_micros')
   })
 
   it('rejects invalid, reversed, and overlong date windows before any request', () => {
@@ -498,25 +498,6 @@ describe('bounded daily metric queries', () => {
 })
 
 describe('campaign selection covers where the money went', () => {
-  test('the daily query keeps removed campaigns when scoped to explicit ids', () => {
-    // A campaign deleted mid-window still spent real money in it. Excluding
-    // REMOVED dropped that spend while coverage still read complete, and the
-    // filter is redundant anyway once campaign.id IN (...) scopes the query.
-    const scoped = buildDailyCampaignMetricsQuery({
-      startDate: '2026-08-01',
-      endDate: '2026-08-14',
-      campaignIds: ['111', '222'],
-    })
-    expect(scoped).not.toContain("campaign.status != 'REMOVED'")
-    expect(scoped).toContain('campaign.id IN (111, 222)')
-  })
-
-  test('the unscoped daily query still bounds itself to live campaigns', () => {
-    // Without an id filter there is nothing else bounding the scan.
-    const unscoped = buildDailyCampaignMetricsQuery({ startDate: '2026-08-01', endDate: '2026-08-14' })
-    expect(unscoped).toContain("campaign.status != 'REMOVED'")
-  })
-
   test('the ranking query aggregates by campaign and orders by spend', () => {
     const ranking = buildCampaignSpendRankingQuery({ startDate: '2026-08-01', endDate: '2026-08-14', limit: 50 })
     // No segments.date in the SELECT, or the API returns a row per campaign-day

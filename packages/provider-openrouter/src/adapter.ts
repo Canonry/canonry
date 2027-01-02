@@ -1,13 +1,17 @@
 import {
   asRecord, describeError, hostOf, isRetryableHttpError, normalizeServedModel,
   openRouterRouteModel, openRouterRouteName, OPENROUTER_MODEL_PATTERN, OPENROUTER_ROUTE_FAMILY, ProviderKinds, registrableDomain, RetrievalContracts,
-  RetrievalStatuses, redactKnownSecrets, redactLogString, retryAfterDelayMs, usageCount, withRetry,
+  RetrievalStatuses, redactKnownSecrets, redactLogString, retryAfterDelayMs, uncachedInputTokens, usageCount, withRetry,
   type GroundingSource, type ModelDefinition, type NormalizedQueryResult,
-  type ProviderAdapter, type ProviderConfig, type RawQueryResult, type TrackedQueryInput,
+  type ProviderAdapter, type ProviderConfig, type RawQueryResult, type RetrievalStatus, type TrackedQueryInput,
   type TrackedQueryRequest,
 } from '@canonry/canonry-contracts'
 
 const BASE_URL = 'https://openrouter.ai/api/v1'
+function textAnswerModel(output: readonly string[]): boolean {
+  return output.includes('text') && !output.includes('image') && !output.includes('audio')
+}
+
 function modelOf(config: ProviderConfig): string {
   const routeModel = openRouterRouteModel(config.provider)
   if (routeModel && config.model && routeModel !== config.model) throw new Error('OpenRouter route model cannot be overridden')
@@ -107,6 +111,10 @@ function sourcesOf(body: Record<string, unknown>): GroundingSource[] {
   return [...sources.values()]
 }
 
+function openRouterRetrieval(searchCount: number, sourceCount: number): RetrievalStatus {
+  return searchCount > 0 || sourceCount > 0 ? RetrievalStatuses.used : RetrievalStatuses.unknown
+}
+
 function parseResponse(body: Record<string, unknown>, model: string, provider = openRouterRouteName(model)): RawQueryResult {
   // Also exported as parseTrackedQueryResponse, which never passes fetchOnce.
   const failed = choiceFailure(body)
@@ -125,10 +133,10 @@ function parseResponse(body: Record<string, unknown>, model: string, provider = 
     provider, model, servedModel: normalizeServedModel(body.model), rawResponse: body,
     groundingSources, searchQueries: [],
     retrievalContract: RetrievalContracts['search-required-v1'],
-    retrievalStatus: searchCount > 0 || groundingSources.length ? RetrievalStatuses.used : RetrievalStatuses.unknown,
+    retrievalStatus: openRouterRetrieval(searchCount, groundingSources.length),
     ...(typeof choice?.finish_reason === 'string' ? { stopReason: choice.finish_reason } : {}),
     ...(usage ? { usage: {
-      inputTokens: Math.max(0, inputTokens - cached), cachedInputTokens: cached,
+      inputTokens: uncachedInputTokens(inputTokens, cached), cachedInputTokens: cached,
       cacheWriteTokens: 0, outputTokens, searchCount,
     } } : {}),
   }
@@ -227,7 +235,7 @@ export const openrouterAdapter: ProviderAdapter = {
       const output = architecture?.output_modalities
       // Sweeps need a text answer. A model that can also return images or audio
       // is an image, music or speech generator, not an answer engine.
-      if (Array.isArray(output) && (!output.includes('text') || output.includes('image') || output.includes('audio'))) return []
+      if (Array.isArray(output) && !textAnswerModel(output)) return []
       return [{ id: model.id, displayName: typeof model.name === 'string' ? model.name : model.id, tier: 'standard' as const, ...catalogMetadata(model) }]
     })
   },

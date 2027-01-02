@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { gatewayConfigSchema } from '@canonry/canonry-config'
 import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it } from 'vitest'
+import { holdPort } from '../../../packages/canonry/test/helpers/hold-port.js'
 import { createGateway } from '../src/server.js'
 
 const redirectUri = 'http://127.0.0.1:47001/callback'
@@ -16,19 +17,17 @@ afterEach(async () => {
 })
 
 /** These guards run before upstream contact; no engine or provider is replaced. */
-async function fixture(input: { clientName?: string; workspaceName?: string; workspaceOrigin?: string; enabled?: boolean; provisioned?: boolean; redirectUri?: string; extraRedirectUris?: string[]; applicationType?: 'web' | 'native' } = {}) {
+async function fixture(input: { clientName?: string; workspaceName?: string; workspaceOrigin?: string; enabled?: boolean; provisioned?: boolean; redirectUri?: string; extraRedirectUris?: string[]; applicationType?: 'web' | 'native'; offerSharedActions?: boolean } = {}) {
   const registeredRedirect = input.redirectUri ?? redirectUri
   const workspaceOrigin = input.workspaceOrigin ?? 'http://127.0.0.1:1'
-  const reservation = createServer()
-  await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
-  const address = reservation.address()
-  if (!address || typeof address === 'string') throw new Error('Missing ephemeral listener')
-  const port = address.port
+  const held = await holdPort()
+  running.push({ close: async () => { held.close() } })
+  const { port } = held
   const issuer = `http://127.0.0.1:${port}`
-  await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()))
   const directory = mkdtempSync(join(tmpdir(), 'canonry-gateway-browser-'))
   const config = gatewayConfigSchema.parse({
     issuer, port, development: true, databasePath: join(directory, 'gateway.sqlite'),
+    offerSharedActions: input.offerSharedActions,
     clients: [{
       client_id: 'browser-client', client_name: input.clientName ?? 'Synthetic browser client', redirect_uris: [registeredRedirect, ...(input.extraRedirectUris ?? [])],
       ...(input.applicationType ? { application_type: input.applicationType } : {}),
@@ -41,9 +40,10 @@ async function fixture(input: { clientName?: string; workspaceName?: string; wor
     }],
   })
   const gateway = createGateway(config, { vaultKey: randomBytes(32), cookieKeys: [randomBytes(32).toString('base64url')] })
+  held.server = gateway.server
   await new Promise<void>((resolve, reject) => {
     gateway.server.once('error', reject)
-    gateway.server.listen(port, '127.0.0.1', resolve)
+    gateway.server.listen(0, '127.0.0.1', resolve)
   })
   const cookies = new Map<string, string>()
   const request = async (path: string, init: RequestInit = {}) => {
@@ -353,6 +353,7 @@ describe('gateway browser authorization boundary', () => {
 
   const invalidAuthority: Array<{ patch: Record<string, string>; error: string }> = [
     { patch: { resource: 'https://unregistered.example/mcp' }, error: 'invalid_target' },
+    { patch: { scope: 'read write offline_access' }, error: 'invalid_scope' },
     { patch: { scope: 'read research.run' }, error: 'invalid_scope' },
   ]
   it.each(invalidAuthority)('refuses unauthorized OAuth authority: $error', async ({ patch, error }) => {
@@ -480,6 +481,8 @@ describe('workspace addresses', () => {
       const metadata = await built.request(`/.well-known/oauth-protected-resource/mcp/${id}`)
       expect(metadata.status).toBe(200)
       expect(await metadata.json()).toEqual({ resource: `${built.issuer}/mcp/${id}`, authorization_servers: [built.issuer], scopes_supported: ['read', 'offline_access'], bearer_methods_supported: ['header'], resource_name: 'Canonry' })
+      const actions = await built.request(`/.well-known/oauth-protected-resource/mcp/${id}/actions`)
+      expect(await actions.json()).toMatchObject({ resource: `${built.issuer}/mcp/${id}/actions`, scopes_supported: ['read', 'write', 'offline_access'] })
       const refused = await built.request(`/mcp/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
       expect(refused.status).toBe(401)
       expect(refused.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="${built.issuer}/.well-known/oauth-protected-resource/mcp/${id}"`)
@@ -495,7 +498,30 @@ describe('workspace addresses', () => {
 
   it('fills in the workspace its address names and connects that one, whatever the form sends', async () => {
     const workspace = await workspaceDiscovery()
-    const built = await fixture({ workspaceOrigin: workspace.origin })
+    const built = await fixture({ workspaceOrigin: workspace.origin, offerSharedActions: true })
+    const readOnly = await built.consent()
+    expect(readOnly.document).not.toContain('name="changes"')
+    const submit = (form: typeof shared, choice: string) => built.request(`${form.path}/start`, {
+      method: 'POST', headers: { origin: built.issuer, 'content-type': 'application/x-www-form-urlencoded' },
+      body: `csrf=${form.csrf}&tenant=synthetic&approve=yes&${choice}`,
+    })
+    const forged = await submit(readOnly, 'changes=yes')
+    expect(forged.status).toBe(403)
+    await forged.body?.cancel()
+    const shared = await built.consent({ scope: 'read write offline_access' })
+    for (const response of [
+      await submit(shared, 'changes=yes&changes=no'),
+      await submit(shared, 'approve=no&changes=yes'),
+    ]) {
+      expect(response.status).toBe(403)
+      await response.body?.cancel()
+    }
+    const unsupported = await submit(shared, 'changes=yes')
+    expect(unsupported.status).toBe(400)
+    expect(await unsupported.text()).toContain('Unable to connect')
+    const wrongPath = await built.authorize({ resource: `${built.issuer}/mcp/synthetic`, scope: 'read write' })
+    expect(new URL(wrongPath.headers.get('location')!, built.issuer).searchParams.get('error')).toBe('invalid_scope')
+    expect(workspace.requests).toHaveLength(0)
     const consent = await built.consent({ resource: `${built.issuer}/mcp/synthetic` })
     const field = JSDOM.fragment(consent.document).querySelector('#workspace')
     expect(field?.getAttribute('value')).toBe('synthetic')
@@ -512,6 +538,14 @@ describe('workspace addresses', () => {
     const authorize = new URL(refresh!.slice('0;url='.length))
     expect(authorize.origin).toBe(workspace.origin)
     expect(authorize.searchParams.get('resource')).toBe(`${workspace.origin}/api/v1/mcp`)
+    const noScope = await built.authorize({ resource: `${built.issuer}/mcp/synthetic/actions` })
+    expect(new URL(noScope.headers.get('location')!, built.issuer).searchParams.get('error')).toBe('invalid_scope')
+    const disabled = await built.consent({ resource: `${built.issuer}/mcp/synthetic/actions`, scope: 'read write' })
+    const blocked = await built.request(`${disabled.path}/start`, {
+      method: 'POST', headers: { origin: built.issuer, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrf: disabled.csrf, approve: 'yes' }),
+    })
+    expect(blocked.status).toBe(400)
     // An unregistered workspace's address gets the same answer as typing one, and no lookup.
     const unknown = await built.consent({ resource: `${built.issuer}/mcp/unregistered-workspace` })
     const denied = await built.request(`${unknown.path}/start`, {

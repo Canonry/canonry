@@ -119,6 +119,7 @@ export const WRITE_OPERATIONS: ReadonlySet<string> = new Set([
   'GET /api/v1/google/callback',
   'GET /api/v1/projects/{name}/google/callback',
   'GET /api/v1/google-marketing/callback',
+  'GET /api/v1/bing/callback',
   'GET /api/v1/projects/{name}/bing/coverage',
 ])
 
@@ -241,11 +242,15 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/telemetry',
   'GET /api/v1/projects/{name}/runs/{runId}/browser-diff',
   'GET /api/v1/projects/{name}/google/connections',
+  'GET /api/v1/projects/{name}/google/connections/{type}/sign-ins',
   'GET /api/v1/projects/{name}/google/gsc/performance',
+  'GET /api/v1/projects/{name}/google/gsc/surfaces',
+  'GET /api/v1/projects/{name}/google/gsc/ai-pages',
   'GET /api/v1/projects/{name}/google/gsc/performance/daily',
   'GET /api/v1/projects/{name}/google/gsc/top-pages',
   'GET /api/v1/projects/{name}/google/gsc/query-totals',
   'GET /api/v1/projects/{name}/google/gsc/inspections',
+  'GET /api/v1/projects/{name}/google/gsc/rich-result-issues',
   'GET /api/v1/projects/{name}/google/gsc/deindexed',
   'GET /api/v1/projects/{name}/google/gsc/coverage',
   'GET /api/v1/projects/{name}/google/gsc/coverage/history',
@@ -289,6 +294,7 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/projects/{name}/indexnow',
   'GET /api/v1/projects/{name}/indexnow/submissions',
   'GET /api/v1/projects/{name}/bing/keyword-demand',
+  'GET /api/v1/projects/{name}/bing/link-history',
   'GET /api/v1/projects/{name}/sitemaps',
   'GET /api/v1/projects/{name}/traffic/sources',
   'GET /api/v1/projects/{name}/traffic/status',
@@ -311,6 +317,8 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/web-analytics/providers',
   'GET /api/v1/projects/{name}/web-analytics/status',
   'GET /api/v1/projects/{name}/web-analytics/ai-referrals',
+  'GET /api/v1/projects/{name}/social-stats/status',
+  'GET /api/v1/projects/{name}/social-stats/posts',
   'GET /api/v1/projects/{name}/content/targets',
   'GET /api/v1/projects/{name}/content/sources',
   'GET /api/v1/projects/{name}/content/gaps',
@@ -375,14 +383,25 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
  * complete local catalog may provide a different fallback explicitly.
  */
 export function operationAccess(method: string, pathTemplate: string, unknownGetAccess: OperationAccess = OperationAccesses.live): OperationAccess {
-  const operation = `${method.toUpperCase()} ${pathTemplate}`
-  if (WRITE_OPERATIONS.has(operation)) return OperationAccesses.write
-  if (method.toUpperCase() !== 'GET' && READ_SEMANTIC_OPERATIONS.has(operation)) return OperationAccesses.stored
-  if (STORED_READ_OPERATIONS.has(operation)) return OperationAccesses.stored
-  if (method.toUpperCase() === 'GET' && LIVE_READ_OPERATIONS.has(operation)) return OperationAccesses.live
-  if (LIVE_READ_OPERATIONS.has(operation)) return OperationAccesses.live
-  if (method.toUpperCase() !== 'GET') return OperationAccesses.write
-  return unknownGetAccess
+  const verb = method.toUpperCase()
+  const operation = `${verb} ${pathTemplate}`
+  return classifyOperation(verb, {
+    write: WRITE_OPERATIONS.has(operation),
+    preview: READ_SEMANTIC_OPERATIONS.has(operation),
+    stored: STORED_READ_OPERATIONS.has(operation),
+    live: LIVE_READ_OPERATIONS.has(operation),
+  }, unknownGetAccess)
+}
+
+function classifyOperation(
+  method: string,
+  listed: { write: boolean; preview: boolean; stored: boolean; live: boolean },
+  fallback: OperationAccess,
+): OperationAccess {
+  if (listed.write) return OperationAccesses.write
+  if (listed.stored || (method !== 'GET' && listed.preview)) return OperationAccesses.stored
+  if (listed.live) return OperationAccesses.live
+  return method === 'GET' ? fallback : OperationAccesses.write
 }
 
 export function maxOperationAccess(accesses: readonly OperationAccess[]): OperationAccess {

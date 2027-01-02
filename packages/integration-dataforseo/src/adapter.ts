@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import {
   SeoAdapterOutcomes, SeoCapabilities, SeoKeywordGapModes, SeoProviders, SeoTargetKinds,
   dollarsToMicros, emptySeoResults, normalizeHostname, registrableDomain, seoDeviceSchema, seoKeywordGapModeSchema, seoProfileInputSchema, seoRankingSettingsSchema, validationError,
-  type SeoAdapter, type SeoAdapterEstimate, type SeoAdapterRequest, type SeoAdapterResult,
+  type SeoAdapter, type SeoAdapterRequest, type SeoAdapterResult,
   type SeoResults, type SeoTarget,
 } from '@canonry/canonry-contracts'
 import { dataForSeoFetch, DataForSeoTransportError, type DataForSeoCredentials } from './client.js'
@@ -20,26 +20,6 @@ const ENDPOINTS = {
 
 /** DataForSEO accepts a SERP keyword of up to 700 characters, counted after it decodes escapes: the text as searched. */
 const MAX_SEARCH_TEXT_LENGTH = 700
-
-/**
- * Google search operators that multiply a SERP task's charge by 5, as the `keyword` field of
- * https://docs.dataforseo.com/v3/serp/google/organic/live/advanced/ lists them (checked 2026-10-25).
- */
-const SURCHARGED_OPERATORS = [
-  'allinanchor:', 'allintext:', 'allintitle:', 'allinurl:', 'cache:', 'define:', 'definition:', 'filetype:',
-  'id:', 'inanchor:', 'info:', 'intext:', 'intitle:', 'inurl:', 'link:', 'site:',
-] as const
-const OPERATOR_SURCHARGE = 5
-
-/**
- * Whether a search may be charged as an operator search. DataForSEO does not publish how it matches
- * operators, so this matches them anywhere, ignoring case, without the help center's `-site:` exemption:
- * a false match only reserves more than the search spends, while a missed one spends past its reservation.
- */
-function usesSurchargedOperator(searchText: string): boolean {
-  const text = searchText.toLowerCase()
-  return SURCHARGED_OPERATORS.some(operator => text.includes(operator))
-}
 
 /** DataForSEO decodes `%##` in a SERP keyword and reads `+` as a space, so both are sent escaped, `%` first. */
 function serpKeyword(searchText: string): string {
@@ -154,19 +134,19 @@ function taskPayload(request: SeoAdapterRequest): Record<string, unknown> {
   }
 }
 
-function estimate(request: SeoAdapterRequest): SeoAdapterEstimate {
-  taskPayload(request)
-  if (request.capability === SeoCapabilities['market-rankings']) {
-    // Published live SERP prices checked 2026-10-25: $0.002 for each 10 results requested, five
-    // times that for a search using an operator. Location and device do not change the price.
-    const surcharge = usesSurchargedOperator(request.keywords[0]!) ? OPERATOR_SURCHARGE : 1
-    return { maxCostMicros: 2_000 * (request.search!.depth / 10) * surcharge, catalogRevision: 'dataforseo-google-serp-live-2026-10-25-operators' }
-  }
-  const rows = request.capability === SeoCapabilities['keyword-metrics']
-    ? request.keywords.length
-    : request.capability === SeoCapabilities['domain-intelligence'] ? 1 : request.limit
-  // Published Google Labs prices checked 2026-10-22; optional clickstream is disabled.
-  return { maxCostMicros: 12_000 + 120 * rows, catalogRevision: 'dataforseo-google-labs-2026-10-22' }
+function collectedTask(status: number, capability: SeoAdapterRequest['capability']): 'partial' | 'complete' | null {
+  if (status === 20000) return 'complete'
+  if (status === PARTIAL_RESULTS && capability === SeoCapabilities['market-rankings']) return 'partial'
+  return null
+}
+
+function collectionOutcome(total: number, complete: number, partial: number): SeoAdapterResult['outcome'] {
+  if (complete === total) return SeoAdapterOutcomes.completed
+  return complete + partial > 0 ? SeoAdapterOutcomes.partial : SeoAdapterOutcomes.failed
+}
+
+function retryableSearchReceipt(status: number, costMicros: number | null): boolean {
+  return status === SEARCH_ENGINE_ERROR && costMicros !== null
 }
 
 function appendResults(target: SeoResults, source: SeoResults): void {
@@ -186,7 +166,7 @@ export function createDataForSeoAdapter(credentials: DataForSeoCredentials): Seo
     provider: SeoProviders.dataforseo,
     accountKey,
     capabilities: seoProfileInputSchema.shape.capabilities.element.options,
-    estimate,
+    validate: request => { taskPayload(request) },
     async execute(request, options): Promise<SeoAdapterResult> {
       const payload = taskPayload(request)
       const results = emptySeoResults()
@@ -200,7 +180,7 @@ export function createDataForSeoAdapter(credentials: DataForSeoCredentials): Seo
           return {
             outcome: refused ? SeoAdapterOutcomes.failed : SeoAdapterOutcomes.unknown, results, fetchedAt,
             tasks: [{ remoteTaskId: null, statusCode: envelope.status_code, costMicros: refused ? 0 : null }],
-            error: refused ? 'SEO provider rejected the request.' : 'SEO provider returned no task receipt; reconciliation is required.',
+            error: refused ? 'SEO provider rejected the request.' : 'SEO provider returned no task receipt.',
           }
         }
         const receipts = tasks.map(task => ({
@@ -211,8 +191,9 @@ export function createDataForSeoAdapter(credentials: DataForSeoCredentials): Seo
         let partial = 0
         for (const task of tasks) {
           // Only a results page can arrive partly collected; Labs reads are kept only when complete.
-          const partly = task.status_code === PARTIAL_RESULTS && request.capability === SeoCapabilities['market-rankings']
-          if (task.status_code !== 20000 && !partly) continue
+          const collected = collectedTask(task.status_code, request.capability)
+          if (!collected) continue
+          const partly = collected === 'partial'
           try {
             appendResults(results, normalizeDataForSeoResults(task.result ?? [], request, fetchedAt, { partial: partly }))
             if (partly) partial++
@@ -221,11 +202,10 @@ export function createDataForSeoAdapter(credentials: DataForSeoCredentials): Seo
             // Preserve the financial receipt even when a changed payload cannot be decoded.
           }
         }
-        const outcome = complete === tasks.length ? SeoAdapterOutcomes.completed
-          : complete + partial > 0 ? SeoAdapterOutcomes.partial : SeoAdapterOutcomes.failed
+        const outcome = collectionOutcome(tasks.length, complete, partial)
         // Only a definite search-engine error with a known charge may be sent again; anything uncertain may already be paid for.
         const retryable = request.capability === SeoCapabilities['market-rankings'] && outcome === SeoAdapterOutcomes.failed
-          && receipts.every(receipt => receipt.statusCode === SEARCH_ENGINE_ERROR && receipt.costMicros !== null)
+          && receipts.every(receipt => retryableSearchReceipt(receipt.statusCode, receipt.costMicros))
         return {
           outcome, tasks: receipts, results, fetchedAt,
           error: outcome === SeoAdapterOutcomes.completed ? null : 'Some SEO provider results could not be collected.',
@@ -237,7 +217,7 @@ export function createDataForSeoAdapter(credentials: DataForSeoCredentials): Seo
           outcome: unaccepted ? SeoAdapterOutcomes.failed : SeoAdapterOutcomes.unknown,
           tasks: [{ remoteTaskId: null, statusCode: error instanceof DataForSeoTransportError ? error.status : null, costMicros: unaccepted ? 0 : null }],
           results, fetchedAt: new Date().toISOString(),
-          error: unaccepted ? 'SEO provider rejected the request.' : 'SEO provider acceptance is unknown; reconciliation is required.',
+          error: unaccepted ? 'SEO provider rejected the request.' : 'SEO provider acceptance is unknown.',
         }
       }
     },

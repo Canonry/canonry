@@ -11,10 +11,14 @@ const repoRoot = path.resolve(dirname, '../..')
 const args = process.argv.slice(2)
 if (args.some(arg => arg !== '--force')) throw new Error('Usage: build-web.ts [--force]')
 
-execFileSync('pnpm', ['--filter', '@canonry/canonry-web', 'build', ...args], {
-  cwd: repoRoot,
+const webRoot = path.join(repoRoot, 'apps/web')
+execFileSync(process.execPath, ['--import', 'tsx', 'build.ts', ...args], {
+  cwd: webRoot,
   stdio: 'inherit',
 })
 
-const count = copyWebAssets(path.join(repoRoot, 'apps/web/dist'), path.join(dirname, 'assets'))
+const count = copyWebAssets(path.join(webRoot, 'dist'), path.join(dirname, 'assets'), {
+  cacheFile: path.join(repoRoot, '.tmp/web-build/assets.sha256'),
+  force: args.includes('--force'),
+})
 console.log(`SPA assets ready (${count} references checked)`)

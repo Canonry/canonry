@@ -83,7 +83,7 @@ function isoDaysAgo(days: number): string {
  * from the same place is what keeps the two writers in agreement.
  */
 export function writeCoverageSnapshot(
-  db: DatabaseClient,
+  db: Pick<DatabaseClient, 'select' | 'insert' | 'delete'>,
   projectId: string,
   runId: string,
   opts: { windowDays?: number; now?: Date } = {},

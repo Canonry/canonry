@@ -1,10 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   MEASUREMENT_GROUP_MEMBERSHIP_CSV_MAX_BYTES,
   canonicalMeasurementPlanV2,
@@ -26,17 +23,16 @@ import {
   RunStatuses,
   RunTriggers,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   auditLog,
   competitors,
-  createClient,
   measurementOperationReceipts,
   measurementPlanDrafts,
   measurementPlans,
   measurementPlanVersions,
   measurementSegments,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -55,7 +51,6 @@ const ROOT_KEY = 'cnry_draft_root'
 const NOW = '2026-08-02T00:00:00.000Z'
 const PROJECT = 'northwind'
 
-let tmpDir: string
 let db: DatabaseClient
 let outcomes: OutcomeTelemetryEvent[]
 let app: ReturnType<typeof Fastify>
@@ -158,11 +153,8 @@ async function readyDraft(): Promise<DraftSession> {
   return session
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-draft-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-  seedKey('root', ROOT_KEY, ['*'])
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({
     id: 'prj_northwind',
     name: PROJECT,
@@ -188,20 +180,26 @@ beforeEach(async () => {
   }
   tracked = db.select({ id: queries.id, query: queries.query }).from(queries).all()
 
-  runnableProviders = ['gemini', 'openai']
-  outcomes = []
   app = Fastify()
   app.register(apiRoutes, { db, getRunnableProviderNames: () => runnableProviders, onOutcome: (event: OutcomeTelemetryEvent) => { outcomes.push(event) } })
   await app.ready()
 })
 
-afterEach(async () => {
+beforeEach(() => {
+  db.$client.exec('SAVEPOINT draft_fixture')
+  // A new principal isolates each preview rate-limit budget on the shared server.
+  seedKey('root', ROOT_KEY, ['*'])
+  runnableProviders = ['gemini', 'openai']
+  outcomes = []
+})
+afterEach(() => { db.$client.exec('ROLLBACK TO draft_fixture; RELEASE draft_fixture') })
+afterAll(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 describe('measurement draft lifecycle', () => {
-  it('creates exactly one draft per project and refuses a second', async () => {
+  it('seeds one draft from project defaults, refuses a second and clears it on discard', async () => {
     const empty = await request('GET', '/measurement-plan/draft')
     expect(empty.statusCode).toBe(200)
     expect(measurementDraftResponseSchema.safeParse(empty.json()).success).toBe(true)
@@ -218,29 +216,30 @@ describe('measurement draft lifecycle', () => {
     expect(created.headers.etag).toBe('"mpd_1"')
 
     const loaded = await request('GET', '/measurement-plan/draft')
-    expect(measurementDraftResponseSchema.safeParse(loaded.json()).success).toBe(true)
-    expect(loaded.json().draft).toMatchObject({
+    const saved = loaded.json()
+    expect(measurementDraftResponseSchema.safeParse(saved).success).toBe(true)
+    expect(saved.draft).toMatchObject({
       projectId: 'prj_northwind',
       schemaVersion: 2,
       baseActiveVersionId: null,
       baseActiveRevision: null,
       authoring: { targets: [], assignments: [], groups: [] },
     })
+    expect(saved.draft.authoring.defaultContext).toEqual({
+      providers: ['gemini', 'openai'],
+      models: { gemini: 'gemini-test', openai: 'gpt-test' },
+      locations: ['nyc'],
+    })
 
     const second = await action('create', { payload: { expectedActiveRevision: null } })
     expect(second.statusCode).toBe(409)
     expect(second.json()).toMatchObject({ error: { code: 'ALREADY_EXISTS' } })
     expect(db.select().from(measurementPlanDrafts).all()).toHaveLength(1)
-  })
 
-  it('seeds the default execution context from the project configuration', async () => {
-    await createDraft()
-    const loaded = await request('GET', '/measurement-plan/draft')
-    expect(loaded.json().draft.authoring.defaultContext).toEqual({
-      providers: ['gemini', 'openai'],
-      models: { gemini: 'gemini-test', openai: 'gpt-test' },
-      locations: ['nyc'],
-    })
+    const discarded = await action('discard', { ifMatch: saved.etag })
+    expect(discarded.statusCode, discarded.body).toBe(200)
+    expect(discarded.json()).toMatchObject({ discarded: true })
+    expect((await request('GET', '/measurement-plan/draft')).json()).toEqual({ draft: null, etag: null })
   })
 
   it('freezes the runnable provider roster when the project uses all configured providers', async () => {
@@ -1970,6 +1969,8 @@ describe('measurement draft collections', () => {
 
     await session.run('remove-competitor', { groupKey: 'catalog', competitorKey: 'rival' })
     expect((await request('GET', '/measurement-plan/draft/groups')).json().items[0].competitors).toEqual([])
+    await session.run('remove-group', { groupKey: 'catalog' })
+    expect((await request('GET', '/measurement-plan/draft/groups')).json().items).toEqual([])
   })
 })
 
@@ -2013,6 +2014,9 @@ describe('measurement query assets', () => {
       payload: { name: 'Broken', pattern: 'best supplier', variables: ['thing'] },
     })
     expect(mismatched.statusCode).toBe(400)
+    expect((await request('GET', '/measurement-query-templates')).json().templates).toMatchObject([
+      { id: 'tpl-1', name: 'Supplier questions', pattern: 'best {thing} supplier', variables: ['thing'] },
+    ])
 
     await request('PUT', '/measurement-query-sets/qs-core', { payload: { name: 'Core basket', queryIds: [] } })
     const applied = await request('POST', '/measurement-query-templates/tpl-1/apply', {

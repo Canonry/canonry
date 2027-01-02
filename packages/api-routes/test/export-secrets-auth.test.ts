@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { expect, test } from 'vitest'
-import { apiKeys, createClient, migrate, notifications, projects, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, notifications, projects, users } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey, hashUserPassword } from '../src/index.js'
 import { USER_SESSION_COOKIE_NAME } from '../src/user-session.js'
 
@@ -52,8 +53,7 @@ async function session(app: ReturnType<typeof Fastify>, name: string, password: 
 
 test('includeSecrets requires wildcard authority and an administrator session', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-export-secret-auth-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   db.insert(projects).values({

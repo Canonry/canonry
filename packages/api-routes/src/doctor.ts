@@ -27,7 +27,10 @@ export interface DoctorRoutesOptions {
   allowLoopbackWebhooks?: boolean
   ga4CredentialStore?: Ga4CredentialStore
   adsCredentialStore?: AdsCredentialStore
+  webAnalyticsCredentialStore?: DoctorContext['webAnalyticsCredentialStore']
+  socialStatsCredentialStore?: DoctorContext['socialStatsCredentialStore']
   getGoogleAuthConfig?: () => { clientId?: string; clientSecret?: string }
+  googleSignInService?: string
   /** Resolved Places config for the `gbp.places.api-key` check. See `DoctorContext.getPlacesConfig`. */
   getPlacesConfig?: () => { apiKey?: string; tier: 'atmosphere' | 'pro' | 'off'; refreshIntervalDays: number }
   /** Used to derive the redirect URI displayed by the redirect-uri check. */
@@ -100,7 +103,10 @@ export async function doctorRoutes(app: FastifyInstance, opts: DoctorRoutesOptio
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,
       adsCredentialStore: opts.adsCredentialStore,
+      webAnalyticsCredentialStore: opts.webAnalyticsCredentialStore,
+      socialStatsCredentialStore: opts.socialStatsCredentialStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
+      googleSignInService: opts.googleSignInService,
       getPlacesConfig: opts.getPlacesConfig,
       redirectUri,
       providerSummary: opts.providerSummary,
@@ -144,7 +150,10 @@ export async function doctorRoutes(app: FastifyInstance, opts: DoctorRoutesOptio
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,
       adsCredentialStore: opts.adsCredentialStore,
+      webAnalyticsCredentialStore: opts.webAnalyticsCredentialStore,
+      socialStatsCredentialStore: opts.socialStatsCredentialStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
+      googleSignInService: opts.googleSignInService,
       getPlacesConfig: opts.getPlacesConfig,
       redirectUri,
       providerSummary: opts.providerSummary,

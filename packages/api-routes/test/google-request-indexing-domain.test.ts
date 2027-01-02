@@ -11,12 +11,10 @@
  * off-domain URL is still a loud error rather than being silently dropped.
  */
 import { describe, it, beforeEach, afterEach, expect } from 'vitest'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
 import Fastify from 'fastify'
 import type { FastifyInstance } from 'fastify'
-import { createClient, migrate, projects, gscUrlInspections } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, gscUrlInspections } from '@canonry/canonry-db'
 import { AppError } from '@canonry/canonry-contracts'
 import { googleRoutes } from '../src/google.js'
 
@@ -24,9 +22,7 @@ const PROJECT_ID = 'p-indexing-domain'
 const PROJECT_NAME = 'migrated-site'
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-indexing-domain-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
 
   const now = new Date().toISOString()
   db.insert(projects).values({
@@ -70,7 +66,7 @@ function buildApp() {
     googleStateSecret: 'test-secret-32-bytes-long-enough!',
   })
 
-  return { app, db, tmpDir }
+  return { app, db }
 }
 
 function seedInspection(db: ReturnType<typeof createClient>, url: string, state: string): void {
@@ -120,7 +116,7 @@ describe('request-indexing: allUnindexed gathers only submittable URLs', () => {
   afterEach(async () => {
     globalThis.fetch = originalFetch
     await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+    ctx.db.$client.close()
   })
 
   it('skips a previous domain the project migrated away from', async () => {

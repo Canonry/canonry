@@ -24,6 +24,10 @@ export class DataForSeoTransportError extends Error {
   }
 }
 
+function rejectedWithoutCharge(status: number, cost: number | null | undefined): boolean {
+  return (status === 40202 || status === 40209) && cost === 0
+}
+
 /** `path` is the API path under `/v3/`, such as `dataforseo_labs/google/keyword_overview/live`. */
 async function fetchOnce(
   credentials: DataForSeoCredentials, path: string, task: Record<string, unknown>, signal?: AbortSignal,
@@ -45,12 +49,12 @@ async function fetchOnce(
   }
   const envelope = dataForSeoEnvelopeSchema.parse(await response.json())
   const tasks = envelope.tasks ?? []
-  const rateCodes = new Set([40202, 40209])
   // A whole request rejected with explicit zero task charges can be retried.
   // Never retry the successful siblings of a partially accepted batch.
-  const allTasksRejected = tasks.length > 0 && tasks.every(item => rateCodes.has(item.status_code) && item.cost === 0)
-  const requestRejected = tasks.length === 0 && rateCodes.has(envelope.status_code) && envelope.cost === 0
-  if (allTasksRejected || requestRejected) {
+  const rejected = tasks.length > 0
+    ? tasks.every(item => rejectedWithoutCharge(item.status_code, item.cost))
+    : rejectedWithoutCharge(envelope.status_code, envelope.cost)
+  if (rejected) {
     throw new DataForSeoTransportError(429, true, true, response.headers.get('Retry-After'))
   }
   return envelope
