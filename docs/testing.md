@@ -931,13 +931,14 @@ It retries failed pulls with backoff. For ECR Public's Docker Official Images, i
 When the Docker Hub copy is used, the script points that image's `FROM` lines in the Dockerfile at it, because Docker cannot retag a digest-pinned image. The build must read the same file.
 BuildKit then uses the local copy instead of the registry, so leave `pull` off in `docker/build-push-action`.
 
-After a push to `main`, the Docker build waits for the checks npm waits for: CI's `validate` job, or the owner package check.
-A manual **Publish** run skips that wait.
 Docker builds push commit tags and, on version changes, release tags. The queued Publish job checks
 `main`, each live version and revision, and the candidate digest before moving `latest`.
 If a tag update fails after the images have been pushed, run **Publish** on `main` with `promote_only` enabled.
 This reuses the image from the last commit that changed Docker inputs. Check that its digest matches
 `latest` on each registry. Missing labels or different candidate digests stop promotion.
+
+After a push to `main`, the Docker build waits for the checks npm waits for: CI's `validate` job, or the owner package check.
+A manual **Publish** run skips that wait.
 
 The build job includes the root README and packs Canonry once.
 Both release paths install the tarball in a scratch directory outside the checkout,
