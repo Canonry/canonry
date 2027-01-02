@@ -22,7 +22,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`architecture.md`](architecture.md) | current | operators, engineers | Server components, query execution, run states and follow-up work |
 | [`database-scheduler-architecture.md`](database-scheduler-architecture.md) | engineering proposal | engineers | SQLite contention, scheduler recovery and a durable handoff pilot |
 | [`data-model.md`](data-model.md) | current | engineers | Relationship diagrams, table groups and JSON column shapes |
-| [`deployment.md`](deployment.md) | current | operators | Current deployment and runtime guidance |
+| [`deployment.md`](deployment.md) | current | operators | Docker Compose, Fly.io, Render, Vercel DNS and reverse proxy setup |
 | [`aero-evaluation.md`](aero-evaluation.md) | current | contributors | Analyst replay tests and offline evaluation of captured native turns |
 | [`testing.md`](testing.md) | current | contributors | Validation and test workflow guidance |
 | [`plugins.md`](plugins.md) | current | agent users | Portable Agent Plugin structure, client adapters, installation, coexistence, and security boundaries |

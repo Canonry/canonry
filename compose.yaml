@@ -1,0 +1,18 @@
+services:
+  canonry:
+    build: .
+    user: node
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CANONRY_HOST_PORT:-4100}:${CANONRY_HOST_PORT:-4100}"
+    volumes:
+      - canonry-data:/data/canonry
+    environment:
+      - PORT=${CANONRY_HOST_PORT:-4100}
+      - CANONRY_PUBLIC_URL
+      - CANONRY_BASE_PATH
+      - CANONRY_TELEMETRY_DISABLED
+      - CANONRY_DISABLE_UPDATE_CHECK
+
+volumes:
+  canonry-data:

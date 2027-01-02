@@ -158,6 +158,8 @@ Connect the sources you use. Each one adds evidence or tools to the same project
 
 ## Quick start
 
+**Docker** — From a clone, run `docker compose up --build -d --wait`. [First sign-in and hosting guide](docs/deployment.md#docker) · [Deploy to Render](https://render.com/deploy?repo=https://github.com/Canonry/canonry)
+
 ### Inspect AI answers without an API key
 
 [Open the live demo](https://custom-demo.canonry.ai/projects/summit-roofing) or run the same [read-only demo](docs/public-demo.md) locally. It uses fictional data, makes no provider calls and leaves your existing projects alone.

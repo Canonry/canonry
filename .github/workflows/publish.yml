@@ -22,6 +22,7 @@ on:
       - '.claude-plugin/**'
       - 'scripts/sync-canonry-plugin.mjs'
       - 'scripts/artifact-cache.ts'
+      - 'scripts/check-node.mjs'
       - 'scripts/typecheck.mjs'
       - 'scripts/web-assets.ts'
   workflow_dispatch:
@@ -34,7 +35,7 @@ on:
 env:
   DOCKER_INPUTS: >-
     .dockerignore Dockerfile docker apps/api apps/web packages skills
-    scripts/artifact-cache.ts scripts/typecheck.mjs scripts/web-assets.ts
+    scripts/artifact-cache.ts scripts/check-node.mjs scripts/web-assets.ts
     package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json
 
 jobs:

@@ -252,6 +252,7 @@ describe('canonry', () => {
     vi.stubEnv('CANONRY_CONFIG_DIR', configDir)
     vi.stubEnv('CANONRY_DATABASE_PATH', databasePath)
     vi.stubEnv('CANONRY_API_URL', 'http://127.0.0.1:4999')
+    vi.stubEnv('CANONRY_PUBLIC_URL', 'https://team.example/canonry/')
     vi.stubEnv('CANONRY_API_KEY', 'cnry_provider_free')
     for (const name of [
       'GEMINI_API_KEY',
@@ -277,6 +278,7 @@ describe('canonry', () => {
 
       vi.stubEnv('CANONRY_DATABASE_PATH', undefined as unknown as string)
       vi.stubEnv('CANONRY_API_URL', undefined as unknown as string)
+      vi.stubEnv('CANONRY_PUBLIC_URL', undefined)
       output.length = 0
       await bootstrapCommand({ format: 'json' })
 
@@ -295,8 +297,28 @@ describe('canonry', () => {
       expect(loadConfig()).toMatchObject({
         database: databasePath,
         apiUrl: 'http://127.0.0.1:4999',
+        publicUrl: 'https://team.example/canonry/',
         providers: {},
       })
+      // Compose can pass an empty variable when no public URL is configured.
+      vi.stubEnv('CANONRY_PUBLIC_URL', '')
+      await bootstrapCommand({ format: 'json' })
+      expect(JSON.parse(output.at(-1)!)).toMatchObject({ status: 'unchanged' })
+      expect(loadConfig().publicUrl).toBe('https://team.example/canonry/')
+
+      // Refuse malformed redirects before rotating the key or writing config.
+      vi.stubEnv('CANONRY_API_KEY', 'cnry_replacement')
+      for (const invalid of ['file:///tmp', 'https://user:secret@team.example', 'https://team.example/?key=x', 'https://team.example/#x']) {
+        vi.stubEnv('CANONRY_PUBLIC_URL', invalid)
+        await expect(bootstrapCommand()).rejects.toMatchObject({ code: 'VALIDATION_ERROR', exitCode: 1 })
+      }
+      expect(loadConfig().apiKey).toBe('cnry_provider_free')
+      expect(db.select().from(apiKeys).where(eq(apiKeys.id, defaultKey.id)).get()?.keyHash).toBe(defaultKey.keyHash)
+      vi.stubEnv('CANONRY_API_KEY', undefined)
+      vi.stubEnv('CANONRY_PUBLIC_URL', 'https://new.example/canonry/')
+      await bootstrapCommand({ format: 'json' })
+      expect(JSON.parse(output.at(-1)!)).toMatchObject({ status: 'updated', serverReload: { status: 'unchanged' } })
+      expect(loadConfig().publicUrl).toBe('https://new.example/canonry/')
       expect(db.select().from(apiKeys).where(eq(apiKeys.id, defaultKey.id)).get()?.lastUsedAt).toBe(lastUsedAt)
     } finally {
       log.mockRestore()

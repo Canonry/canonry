@@ -13,6 +13,7 @@
 - [Social post stats](https://docs.canonry.ai/social-stats.md): Connect a Facebook Page and read its posts' numbers over time.
 - [Amplitude](https://docs.canonry.ai/web-analytics/amplitude.md): Connect and read AI-referral evidence.
 - [Getting started](https://docs.canonry.ai/quickstart.md): Install Canonry and run a first check.
+- [Deployment](https://docs.canonry.ai/deployment.md) covers Docker Compose, Fly.io, Render, Vercel DNS and persistent storage.
 - [For AI agents](https://docs.canonry.ai/agents.md): CLI, MCP, and documentation access.
 
 ## Guides
