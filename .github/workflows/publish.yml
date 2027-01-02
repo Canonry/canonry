@@ -126,7 +126,7 @@ jobs:
   ci:
     name: Wait for CI
     needs: [policy, version]
-    if: github.ref_name == github.event.repository.default_branch && github.event_name == 'push' && needs.policy.outputs.owner_only == 'false' && needs.version.outputs.version_changed == 'true'
+    if: github.ref_name == github.event.repository.default_branch && github.event_name == 'push' && needs.policy.outputs.owner_only == 'false' && (needs.version.outputs.version_changed == 'true' || needs.version.outputs.docker_changed == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -193,7 +193,8 @@ jobs:
     needs: [policy, version]
     if: >-
       github.ref_name == github.event.repository.default_branch && github.event_name == 'push' &&
-      needs.policy.outputs.owner_only == 'true' && needs.version.outputs.version_changed == 'true'
+      needs.policy.outputs.owner_only == 'true' &&
+      (needs.version.outputs.version_changed == 'true' || needs.version.outputs.docker_changed == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -369,16 +370,21 @@ jobs:
           event-type: canonry-published
           client-payload: '{"version": "${{ needs.version.outputs.version }}"}'
 
+  # A push publishes an image only after the checks npm waits for. A manual run
+  # has no push to check, so it stays a deliberate override.
   publish-docker:
     concurrency:
       group: canonry-docker-publish
       queue: max
-    needs: [policy, version, plugin-drift]
+    needs: [policy, version, plugin-drift, ci, owner-package]
     if: >-
       !cancelled() && needs.policy.result == 'success' && needs.version.result == 'success' &&
       (needs.policy.outputs.owner_only == 'true' || needs['plugin-drift'].result == 'success') &&
       github.ref_name == github.event.repository.default_branch &&
-      (github.event_name == 'workflow_dispatch' || needs.version.outputs.docker_changed == 'true')
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.version.outputs.docker_changed == 'true' &&
+        ((needs.policy.outputs.owner_only == 'true' && needs['owner-package'].result == 'success') ||
+         (needs.policy.outputs.owner_only == 'false' && needs.ci.result == 'success'))))
     runs-on: ubuntu-latest
     permissions:
       contents: read

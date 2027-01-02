@@ -144,6 +144,36 @@ test('only a successful owner package check authorizes its artifact for npm', ()
   }
 })
 
+test('a pushed Docker image waits for the same checks as npm', () => {
+  const docker = workflow.jobs['publish-docker']!
+  expect(docker.needs).toEqual(expect.arrayContaining(['ci', 'owner-package']))
+  const allowed = (condition: string, options: { ownerOnly: boolean; event?: string; result?: string; drift?: string; version?: boolean; image?: boolean }) =>
+    new Script(condition.replace(/^\$\{\{|\}\}$/g, '')).runInNewContext({
+      cancelled: () => false,
+      github: { ref_name: 'main', event_name: options.event ?? 'push', event: { repository: { default_branch: 'main' } } },
+      needs: {
+        policy: { result: 'success', outputs: { owner_only: String(options.ownerOnly) } },
+        version: { result: 'success', outputs: { version_changed: String(options.version ?? false), docker_changed: String(options.image ?? true) } },
+        'plugin-drift': { result: options.ownerOnly ? 'skipped' : options.drift ?? 'success' },
+        ci: { result: options.ownerOnly ? 'skipped' : options.result ?? 'success' },
+        'owner-package': { result: options.ownerOnly ? options.result ?? 'success' : 'skipped' },
+      },
+    }) as boolean
+  for (const ownerOnly of [true, false]) {
+    for (const result of ['success', 'failure', 'cancelled', 'skipped']) {
+      expect(allowed(docker.if!, { ownerOnly, result })).toBe(result === 'success')
+    }
+    expect(allowed(docker.if!, { ownerOnly, image: false })).toBe(false)
+    // The check runs whenever the image would, also without a new version.
+    const check = workflow.jobs[ownerOnly ? 'owner-package' : 'ci']!.if!
+    for (const [version, image] of [[true, false], [false, true], [false, false]] as const) {
+      expect(allowed(check, { ownerOnly, version, image })).toBe(version || image)
+    }
+  }
+  expect(allowed(docker.if!, { ownerOnly: false, drift: 'failure' })).toBe(false)
+  expect(allowed(docker.if!, { ownerOnly: false, event: 'workflow_dispatch', result: 'skipped' })).toBe(true)
+})
+
 test('the gate waits for CI to appear and validate to complete', async () => {
   const inProgress = run({ status: 'in_progress', conclusion: null })
   const gate = execute([[], [inProgress], [inProgress]], [[], [job({ status: 'in_progress', conclusion: null })], [job()]])
