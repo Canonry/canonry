@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: canonry
+    runtime: docker
+    plan: starter
+    numInstances: 1
+    autoDeployTrigger: "off"
+    healthCheckPath: /health
+    disk:
+      name: canonry-data
+      mountPath: /data/canonry
+      sizeGB: 1

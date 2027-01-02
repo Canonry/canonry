@@ -61,6 +61,13 @@ provider` registers a provider on the running server immediately. `cnry init` is
 wanted at the same time. An agent must ask the operator to run either
 secret-bearing command in a private terminal without pasting the output back.
 
+For a public host, `CANONRY_PUBLIC_URL=https://canonry.example.com cnry bootstrap`
+saves `publicUrl` separately from the local API address. A blank or unset
+variable keeps the saved URL. Restart the server to apply a change. The Docker image
+runs bootstrap on startup and keeps its output out of the logs. For Compose, use
+`docker compose exec canonry cnry` in place of `cnry`. See the
+[Docker guide](https://docs.canonry.ai/deployment#docker) for first sign-in.
+
 Rerunning `cnry bootstrap` saves provider settings and, when they changed,
 reloads a running local server whose config and database match. A provider key
 from the environment replaces that provider's saved credentials as a unit

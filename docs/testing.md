@@ -931,6 +931,13 @@ It retries failed pulls with backoff. For ECR Public's Docker Official Images, i
 When the Docker Hub copy is used, the script points that image's `FROM` lines in the Dockerfile at it, because Docker cannot retag a digest-pinned image. The build must read the same file.
 BuildKit then uses the local copy instead of the registry, so leave `pull` off in `docker/build-push-action`.
 
+After building the default image, run `bash scripts/smoke-docker.sh <local-tag>`
+with Docker, curl and jq. CI runs the same check. It creates a temporary volume,
+checks dashboard and API access through a public hostname, then recreates the
+container and reads the same project. It checks both boots for a logged root key.
+Connect keeps its own build command, `docker build --platform linux/amd64 -f apps/connect/Dockerfile .`.
+Build the gateway with `docker build --target mcp-gateway .`.
+
 Docker builds push commit tags and, on version changes, release tags. The queued Publish job checks
 `main`, each live version and revision, and the candidate digest before moving `latest`.
 If a tag update fails after the images have been pushed, run **Publish** on `main` with `promote_only` enabled.

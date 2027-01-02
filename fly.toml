@@ -1,0 +1,27 @@
+# Supply your unique app name with fly deploy --app <name> --ha=false.
+[build]
+  dockerfile = "Dockerfile"
+
+[mounts]
+  source = "canonry_data"
+  destination = "/data/canonry"
+  initial_size = "1gb"
+
+[http_service]
+  internal_port = 4100
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = false
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+    [http_service.checks.headers]
+      Host = "localhost"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

@@ -50,6 +50,7 @@ Open [Summit Roofing](http://127.0.0.1:4188/projects/summit-roofing) and look up
 ## Choose your next step
 
 - [Install Canonry](/quickstart) — Create a project and run your first check.
+- [Self-host with Docker](/deployment#docker) — Run Compose locally or deploy to Fly.io or Render.
 - [Connect an AI agent](/agents) — Work with Codex, Claude Code or another MCP client.
 - [Explore all features and integrations](/features) — Find the docs and interface references for a workflow.
 - [Browse the CLI](/cli) — Look up commands, flags and access requirements.
