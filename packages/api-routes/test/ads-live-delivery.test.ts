@@ -549,11 +549,12 @@ describe('GET /projects/:name/ads/live-delivery', () => {
   })
 
   afterEach(async () => {
-    vi.useRealTimers()
+    // Close first: the app clears timers it created while they were faked.
     if (ctx) {
       await ctx.app.close()
       fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
     }
+    vi.useRealTimers()
   })
 
   async function start(overrides: Overrides = {}) {
@@ -1208,8 +1209,9 @@ describe('live delivery credential safety', () => {
   })
 
   afterEach(async () => {
-    vi.useRealTimers()
+    // Close first: the app clears timers it created while they were faked.
     await ctx.app.close()
+    vi.useRealTimers()
     fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
   })
 
