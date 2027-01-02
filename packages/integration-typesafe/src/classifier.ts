@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { SentimentOutcomes, answerProseForMentions, asRecord, compileBrandAliases, hostOf, matcherMatchesText, sentimentClassifierInputSchema } from '@canonry/canonry-contracts'
+import { SentimentOutcomes, answerProseForMentions, asRecord, compileBrandAliases, hostOf, matcherMatchesText, sentimentClassifierInputSchema, textWritesAnyBrandAlias, usableBrandAliases } from '@canonry/canonry-contracts'
 import type { SentimentClassifier, SentimentClassifierInput, SentimentClassifierOutput, SentimentEvidence, SentimentOutcome, SentimentUsage } from '@canonry/canonry-contracts'
 import { requestJev } from './client.js'
 import type { JevChoiceQuestion, JevClientOptions, JevRequest } from './client.js'
@@ -17,7 +17,7 @@ const REQUEST_TOKEN_LIMIT = 64_000
 const STATE_AND_QUESTION_TOKEN_LIMIT = 32_000
 const EVIDENCE_SENTENCE_LIMIT = 254
 /** Template versions this request builder implements. Stored definitions with other versions never dispatch. */
-const TEMPLATE_VERSIONS = { verdictVersion: 'stance-v2', identityVersion: 'qualified-subject-v3', evidenceVersion: 'sentence-evidence-v1', segmentationVersion: 'sentence-spans-v2', preprocessingVersion: 'verbatim-v1' } as const
+const TEMPLATE_VERSIONS = { verdictVersion: 'stance-v2', identityVersion: 'qualified-subject-v4', evidenceVersion: 'sentence-evidence-v1', segmentationVersion: 'sentence-spans-v2', preprocessingVersion: 'verbatim-v1' } as const
 export interface SentimentTokenEstimate {
   method: 'calibrated-utf8-byte-bound-v2'
   inputTokens: number
@@ -71,13 +71,23 @@ export function buildJevSentimentRequest(input: SentimentClassifierInput): Reque
   const hasNonBrandUsage = input.context.queryClass === 'non-brand' || input.context.usageEdges.some(edge => edge.targetId === input.subject.id && edge.queryClass === 'non-brand')
   // Matched on the prose, like the mention signal: a subject that appears only
   // in a citation link (`([north.example](https://...))`) is cited, not named.
-  if (hasNonBrandUsage && !matcherMatchesText(identityMatcher, answerProseForMentions(input.sourceText))) {
+  const prose = answerProseForMentions(input.sourceText)
+  if (hasNonBrandUsage && !matcherMatchesText(identityMatcher, prose)) {
     return reject(SentimentOutcomes['subject-not-mentioned'], 'The non-brand answer does not mention the known intended subject by any frozen alias or domain.')
   }
+  // An answer that writes one of the subject's names is about the subject or about a namesake.
+  // "Absent" would leave the namesake's answer counted as a mention of the brand, so it is not
+  // offered. A web address is no such name: Properties of one portfolio can share it.
+  const named = textWritesAnyBrandAlias(prose, usableBrandAliases([...input.subject.aliases, ...input.subject.qualifiedAliases]))
   const sentences = Object.fromEntries(input.sentences.map(span => [span.id, span.text]))
   const evidence = { absent: 'No supporting sentence.', ...Object.fromEntries(input.sentences.map(span => [span.id, `Source sentence ${span.id}.`])) }
   const questions: Record<string, JevChoiceQuestion> = {
-    identity: choice(wording.identity, { correct: 'The intended subject is unambiguously discussed.', wrong: 'The answer discusses a different subject with a similar identity.', absent: 'The known intended subject is not discussed in the answer.', ambiguous: 'A shared name or incomplete identity makes the subject uncertain.' }),
+    identity: choice(wording.identity, {
+      correct: 'The answer names or discusses the intended subject, even briefly, beside others with a similar name, or only to say it found little about it.',
+      wrong: 'The answer uses the name only for something else (a different company, product, place or person, or an ordinary word or term), or covers only others with a similar name.',
+      ambiguous: 'The answer does not make clear whether it means the intended subject.',
+      ...(named ? {} : { absent: 'The answer does not name or describe the intended subject.' }),
+    }),
     judgment: choice(wording.judgment, { judged: 'There is an evaluative judgment about the subject.', factual: 'The answer only states facts without evaluation.', ambiguous: 'It is uncertain whether the answer judges the intended subject.' }),
     stance: choice(wording.stance, { favorable: 'Overall favorable or recommended, even if a caveat is present.', mixed: 'The overall conclusion balances substantial favorable and unfavorable evaluation without a clear direction.', unfavorable: 'Overall unfavorable or recommended against.' }),
     conclusion: choice(wording.conclusion, evidence),

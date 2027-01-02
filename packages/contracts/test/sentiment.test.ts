@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { sentimentFixtureSummary, sentimentCompleteFixtureSummary } from './fixtures/sentiment.js'
 import { sentimentCoverageSchema, sentimentSummarySchema, sentimentOverviewSchema, sentimentOverallHeadlineSchema, sentimentEvidencePageSchema, sentimentOutcomeSchema, sentimentEvaluationDefinitionSchema } from '../src/sentiment.js'
 import { RatioUnits, ratioUnitOf } from '../src/ratio-unit.js'
-import { aggregateSentiment, canonicalSentimentDefinitionJson, createSentimentEvaluationDefinition, hasCurrentSentimentTemplate, sentimentJobRequestSchema, sentimentJobsSchema, sentimentSummaryRequestSchema, sentimentClassifierOutputSchema, sentimentRateDisplay, sentimentSettingsUpdateSchema, sentimentSelectionSchema, sentimentCompareRequestSchema, sentimentAssessmentSummarySchema, sentimentEvidenceRequestSchema, storedSentimentEvaluationDefinitionSchema, storedSentimentClassifierOutputSchema, type SentimentAggregateItem, type SentimentOutcome } from '../src/sentiment.js'
+import { aggregateSentiment, canonicalSentimentDefinitionJson, createSentimentEvaluationDefinition, hasCurrentSentimentTemplate, sentimentJobRequestSchema, sentimentJobsSchema, sentimentSummaryRequestSchema, sentimentClassifierInputSchema, sentimentClassifierOutputSchema, sentimentRateDisplay, sentimentSettingsUpdateSchema, sentimentSelectionSchema, sentimentCompareRequestSchema, sentimentAssessmentSummarySchema, sentimentEvidenceRequestSchema, storedSentimentEvaluationDefinitionSchema, storedSentimentClassifierInputSchema, storedSentimentClassifierOutputSchema, type SentimentAggregateItem, type SentimentOutcome } from '../src/sentiment.js'
 
 const outcomes: SentimentOutcome[] = ['favorable', 'favorable', 'favorable', 'mixed', 'unfavorable', 'factual', 'wrong-subject', 'invalid-conclusion-evidence', 'failed', 'pending']
 const canonical: SentimentAggregateItem[] = outcomes.map((outcome, index) => ({ assessmentId: `a${index}`, sourceSnapshotId: `s${index}`, outcome }))
@@ -142,7 +142,7 @@ describe('sentiment measurement invariants', () => {
   it('pins the stance-only evaluator identity independently of answer text', () => {
     const definition = createSentimentEvaluationDefinition()
     const json = canonicalSentimentDefinitionJson(definition)
-    expect(definition).toMatchObject({ schemaVersion: 2, verdictVersion: 'stance-v2', identityVersion: 'qualified-subject-v3', segmentationVersion: 'sentence-spans-v2' })
+    expect(definition).toMatchObject({ schemaVersion: 2, verdictVersion: 'stance-v2', identityVersion: 'qualified-subject-v4', segmentationVersion: 'sentence-spans-v2' })
     expect(Object.keys(definition.questions)).toEqual(['identity', 'judgment', 'stance', 'conclusion', 'complaint'])
     expect(canonicalSentimentDefinitionJson({ ...definition, confidenceThreshold: 0.8 })).not.toBe(json)
     expect(json).not.toContain('sourceTextHash')
@@ -158,6 +158,16 @@ describe('sentiment measurement invariants', () => {
     }
     expect(hasCurrentSentimentTemplate({ ...current, identityVersion: 'qualified-subject-v2', segmentationVersion: 'sentence-spans-v1' })).toBe(false)
     expect(hasCurrentSentimentTemplate({ ...current, schemaVersion: 1 })).toBe(false)
+  })
+  it('reads a stored input that a newer release wrote another field into, and never sends one', () => {
+    const subject = { id: 'p', displayName: 'Acme', aliases: ['Acme'], qualifiedAliases: [], urls: ['https://acme.example'], mentionNotApplicable: false }
+    const context = { queryId: 'q', queryText: 'Is Acme good?', queryClass: 'branded', provider: 'openai', requestedModel: null, servedModel: null, location: null, revision: null, usageEdges: [], locationContext: null, nonBrandQueries: ['best widgets'] }
+    const input = { sourceSnapshotId: 's', sourceText: 'Acme is good.', sourceTextHash: 'h', subject, subjectHash: 'h', context, language: 'en', definition: createSentimentEvaluationDefinition(), sentences: [{ id: 's1', text: 'Acme is good.', start: 0, end: 13 }] }
+    for (const newer of [{ ...input, later: 1 }, { ...input, subject: { ...subject, later: 1 } }, { ...input, context: { ...context, later: 1 } }]) {
+      expect(storedSentimentClassifierInputSchema.parse(newer)).toEqual(input)
+      expect(sentimentClassifierInputSchema.safeParse(newer).success).toBe(false)
+    }
+    expect(sentimentClassifierInputSchema.parse(input)).toEqual(input)
   })
   it('freezes Jev route identity separately and rejects incompatible requested or served models', () => {
     const direct = createSentimentEvaluationDefinition()

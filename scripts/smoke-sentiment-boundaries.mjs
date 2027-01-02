@@ -204,7 +204,7 @@ try {
   assert.deepEqual(await all('evidence', 'simple', historical), evidence)
   assert.equal(evidence.items[0].subject.displayName, 'Aurora Service')
   assert.equal(evidence.items[0].context.queryClass, 'branded')
-  assert.equal(summary.evaluationDefinition.identityVersion, 'qualified-subject-v3')
+  assert.equal(summary.evaluationDefinition.identityVersion, 'qualified-subject-v4')
   assert(!Object.hasOwn(summary, 'themes'))
   mark('S18 live subject, language and evaluator changes leave historical frozen summary/evidence identical across installed REST/CLI and legacy/modern HTTP/stdio MCP')
   assert.equal(attemptCount(), 0)
