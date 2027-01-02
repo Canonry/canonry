@@ -704,7 +704,7 @@ reporter or starting inside a package bypasses this workspace check.
 
 The root test run shares Vite transforms across Node projects. Each project keeps its own discovery directory. A workspace or package environment file keeps the affected projects on separate Vite servers.
 
-Projects in `SHARED_WORKER_PROJECTS` (`vitest.config.ts`) run their test files in shared workers, so each worker imports the package graph once instead of once per file. Before each file, the shared setup file restores the environment, stubbed globals, the working directory, real timers, and the network guards. Module state persists between files, so a test that changes a module-level cache resets it.
+Projects in `SHARED_WORKER_PROJECTS` (`vitest.config.ts`) run their test files in shared workers, so each worker imports the package graph once instead of once per file. Before each file, the shared setup file restores the environment, stubbed globals, the working directory, real timers, and the network guards. Module state persists between files, so a test that changes a module-level cache resets it. The real `clearImmediate` rejects an immediate that fake timers created, because it corrupts Node's count and can stall a later file: close an app before `vi.useRealTimers()` if it started under fake timers.
 A cached import can hold a mocked dependency after Vitest restores its mock registry. Keep native module substitutions in separate processes. The Webflow upload suites use fresh VM contexts for their import-time transport. Select both `api-routes:shared` and `api-routes:isolated` with `--project 'api-routes:*'`.
 
 `--project canonry` and `--project web` each select all worker groups for that package. For split Node packages, use the wildcard form above, including `--project 'provider-cdp:*'` and `--project 'integration-commoncrawl:*'`.
@@ -936,6 +936,9 @@ Docker builds push commit tags and, on version changes, release tags. The queued
 If a tag update fails after the images have been pushed, run **Publish** on `main` with `promote_only` enabled.
 This reuses the image from the last commit that changed Docker inputs. Check that its digest matches
 `latest` on each registry. Missing labels or different candidate digests stop promotion.
+
+After a push to `main`, the Docker build waits for the checks npm waits for: CI's `validate` job, or the owner package check.
+A manual **Publish** run skips that wait.
 
 The build job includes the root README and packs Canonry once.
 Both release paths install the tarball in a scratch directory outside the checkout,

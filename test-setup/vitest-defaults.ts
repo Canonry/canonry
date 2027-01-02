@@ -30,6 +30,11 @@
  *      database (`migrated-database.ts`), instead of rerunning every
  *      migration. Custom version lists and non-empty databases still run
  *      the real migrations.
+ *   6. Makes the real `clearImmediate` reject an immediate that fake timers
+ *      created. Node counts it as one of its own, so its count of pending
+ *      immediates drops below zero. Once as many real ones are waiting, the
+ *      count reads zero and the worker sleeps with work still queued: a later,
+ *      unrelated test in the same worker then times out.
  *
  * Projects with `isolate: false` (vitest.config.ts) run many test files in one
  * worker, and this file runs again before each of them. It first puts back
@@ -59,6 +64,7 @@ interface WorkerStart {
   env: NodeJS.ProcessEnv
   cwd: string
   fetch: typeof globalThis.fetch
+  clearImmediate: typeof globalThis.clearImmediate
   resolve4: typeof dns.resolve4
   resolve6: typeof dns.resolve6
 }
@@ -70,6 +76,7 @@ const workerStart = workerGlobals.__canonryTestWorkerStart ??= {
   env: { ...process.env },
   cwd: process.cwd(),
   fetch: globalThis.fetch,
+  clearImmediate: globalThis.clearImmediate,
   resolve4: dns.resolve4,
   resolve6: dns.resolve6,
 }
@@ -85,6 +92,18 @@ for (const [key, value] of Object.entries(workerStart.env)) {
 if (process.cwd() !== workerStart.cwd) process.chdir(workerStart.cwd)
 process.exitCode = undefined
 vi.useRealTimers()
+
+const realClearImmediate = workerStart.clearImmediate
+globalThis.clearImmediate = (immediate) => {
+  // Fake timers return a plain object; Node's own class is not exported.
+  if (immediate && immediate.constructor?.name !== 'Immediate') {
+    throw new Error(
+      '[test] clearImmediate received an immediate created by fake timers. '
+      + 'Close the app before vi.useRealTimers() — see test-setup/vitest-defaults.ts.',
+    )
+  }
+  realClearImmediate(immediate)
+}
 
 process.env.CANONRY_TELEMETRY_DISABLED = '1'
 // Test output is never a terminal, so the CLI would default to JSON. Most CLI
